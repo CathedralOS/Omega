@@ -19,7 +19,9 @@ struct FlatOutputPaths {
 }
 
 impl FlatOutputPaths {
-    fn from_slices<Item: AsRef<[u8]>>(paths: impl IntoIterator<Item = Item>) -> Self {
+    fn try_from_slices<Item: AsRef<[u8]>>(
+        paths: impl IntoIterator<Item = Item>,
+    ) -> io::Result<Self> {
         let iterator = paths.into_iter();
         let (lower_bound, _) = iterator.size_hint();
         let mut pool = Self {
@@ -27,10 +29,17 @@ impl FlatOutputPaths {
             ends: Vec::with_capacity(lower_bound),
         };
         for path in iterator {
-            pool.bytes.extend_from_slice(path.as_ref());
+            let bytes = path.as_ref();
+            if !is_valid_private_relative_path(bytes) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "private file needs a canonical relative byte path",
+                ));
+            }
+            pool.bytes.extend_from_slice(bytes);
             pool.ends.push(pool.bytes.len());
         }
-        pool
+        Ok(pool)
     }
 
     #[cfg(target_os = "linux")]
@@ -68,10 +77,11 @@ impl PrivateFilesystemOutputs {
     pub fn channel<Item: AsRef<[u8]>>(
         paths: impl IntoIterator<Item = Item>,
     ) -> io::Result<(Self, std::os::fd::OwnedFd)> {
+        let paths = FlatOutputPaths::try_from_slices(paths)?;
         let (sender, receiver) = std::os::unix::net::UnixDatagram::pair()?;
         Ok((
             Self {
-                paths: FlatOutputPaths::from_slices(paths),
+                paths,
                 receiver: Some(receiver),
             },
             sender.into(),
@@ -191,12 +201,7 @@ impl Setup {
         files: PrivateFilesystemFiles,
         purpose: PrivateFilesystemPurpose,
     ) -> io::Result<(Self, PrivateFilesystemOutputs)> {
-        for path in files
-            .initial
-            .iter()
-            .map(|(path, _)| path)
-            .chain(&files.outputs)
-        {
+        for (path, _) in &files.initial {
             if !is_valid_private_relative_path(path) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -204,6 +209,7 @@ impl Setup {
                 ));
             }
         }
+        let output_paths = FlatOutputPaths::try_from_slices(&files.outputs)?;
         #[cfg(target_os = "linux")]
         let (contents, receiver) = linux::Contents::new(
             files.initial,
@@ -222,7 +228,7 @@ impl Setup {
                 contents,
             },
             PrivateFilesystemOutputs {
-                paths: FlatOutputPaths::from_slices(&files.outputs),
+                paths: output_paths,
                 #[cfg(target_os = "linux")]
                 receiver,
             },
@@ -542,6 +548,44 @@ mod tests {
                 (b"dir/out.txt".as_slice(), false),
             ]
         );
+    }
+
+    #[test]
+    fn flat_output_paths_rejects_non_canonical_paths_and_accepts_valid_ones() {
+        use super::FlatOutputPaths;
+
+        let valid = FlatOutputPaths::try_from_slices([b"out/result.txt".as_slice(), b"summary"])
+            .expect("canonical relative output paths should succeed");
+        assert!(!valid.is_empty());
+
+        for invalid in [
+            b"/etc/passwd".as_slice(),
+            b"../escape",
+            b"a//b",
+            b"a/",
+            b".",
+            b"a\0b",
+            b"",
+        ] {
+            assert!(matches!(
+                FlatOutputPaths::try_from_slices([invalid]),
+                Err(error) if error.kind() == io::ErrorKind::InvalidInput
+            ));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn observation_channel_rejects_non_canonical_output_paths() {
+        use super::PrivateFilesystemOutputs;
+
+        assert!(PrivateFilesystemOutputs::channel([b"dir/out.txt".as_slice()]).is_ok());
+        for invalid in [b"/absolute".as_slice(), b"../escape", b"a//b", b"a\0b", b""] {
+            assert!(matches!(
+                PrivateFilesystemOutputs::channel([invalid]),
+                Err(error) if error.kind() == io::ErrorKind::InvalidInput
+            ));
+        }
     }
 
     #[cfg(target_os = "linux")]

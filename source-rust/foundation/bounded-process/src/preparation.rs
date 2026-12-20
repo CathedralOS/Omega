@@ -393,12 +393,14 @@ impl BoundedProcessPrepared {
                     ),
                 ));
             }
+            validate_environment_variable_name(name, self.boundary)?;
             configuration_bytes = charge_bytes(
                 configuration_bytes,
                 os_str_bytes(name, self.boundary)?,
                 self.boundary,
             )?;
             if let Some(value) = value {
+                validate_environment_variable_value(value, self.boundary)?;
                 configuration_bytes = charge_bytes(
                     configuration_bytes,
                     os_str_bytes(value, self.boundary)?,
@@ -506,6 +508,57 @@ fn validate_limits(limits: BoundedProcessLimits) -> io::Result<()> {
     Ok(())
 }
 
+fn validate_environment_variable_name(name: &OsStr, boundary: &str) -> io::Result<()> {
+    #[cfg(unix)]
+    let invalid = {
+        use std::os::unix::ffi::OsStrExt;
+        let bytes = name.as_bytes();
+        bytes.is_empty() || bytes.contains(&b'=') || bytes.contains(&0)
+    };
+    #[cfg(windows)]
+    let invalid = {
+        use std::os::windows::ffi::OsStrExt;
+        let mut units = name.encode_wide().peekable();
+        units.peek().is_none() || units.any(|unit| unit == u16::from(b'=') || unit == 0)
+    };
+    #[cfg(not(any(unix, windows)))]
+    let invalid = {
+        let text = name.to_string_lossy();
+        text.is_empty() || text.contains('=') || text.contains('\0')
+    };
+    if invalid {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "{boundary} environment variable name must be non-empty and exclude '=' and NUL"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_environment_variable_value(value: &OsStr, boundary: &str) -> io::Result<()> {
+    #[cfg(unix)]
+    let has_nul = {
+        use std::os::unix::ffi::OsStrExt;
+        value.as_bytes().contains(&0)
+    };
+    #[cfg(windows)]
+    let has_nul = {
+        use std::os::windows::ffi::OsStrExt;
+        value.encode_wide().any(|unit| unit == 0)
+    };
+    #[cfg(not(any(unix, windows)))]
+    let has_nul = value.to_string_lossy().contains('\0');
+    if has_nul {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{boundary} environment variable value must not contain NUL"),
+        ));
+    }
+    Ok(())
+}
+
 fn os_str_bytes(value: &OsStr, _boundary: &str) -> io::Result<usize> {
     #[cfg(unix)]
     {
@@ -568,5 +621,44 @@ mod tests {
             ..valid
         };
         assert!(validate_limits(invalid_aggregate).is_err());
+    }
+
+    #[test]
+    fn validate_rejects_malformed_environment_entries_and_accepts_equals_in_values() {
+        let limits = BoundedProcessLimits::new(10, 64 << 20, 1 << 20, 16, 4, 32 << 20, 64 << 20);
+        let prepare = |configure: &dyn Fn(&mut Command)| -> io::Result<()> {
+            let mut command = Command::new("/bin/true");
+            configure(&mut command);
+            let mut prepared = BoundedProcessPrepared::new(command, limits, "test")?;
+            prepared.stdin_null().stdout_null().stderr_null();
+            prepared.validate()
+        };
+
+        assert!(
+            prepare(&|command| {
+                command.env("VALID_KEY", "a=b=c").env("EMPTY_VALUE", "");
+            })
+            .is_ok()
+        );
+
+        for bad_name in ["", "BAD=NAME", "NUL\0NAME"] {
+            let error = prepare(&|command| {
+                command.env(bad_name, "value");
+            })
+            .expect_err("malformed environment variable name must be rejected");
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+
+            let remove_error = prepare(&|command| {
+                command.env_remove(bad_name);
+            })
+            .expect_err("malformed environment variable removal name must be rejected");
+            assert_eq!(remove_error.kind(), io::ErrorKind::InvalidInput);
+        }
+
+        let value_error = prepare(&|command| {
+            command.env("GOOD_KEY", "bad\0value");
+        })
+        .expect_err("environment variable value containing NUL must be rejected");
+        assert_eq!(value_error.kind(), io::ErrorKind::InvalidInput);
     }
 }
