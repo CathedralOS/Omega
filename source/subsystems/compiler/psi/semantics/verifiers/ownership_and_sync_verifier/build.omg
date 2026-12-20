@@ -15,21 +15,9 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../structural/owned-shape-transfers" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../structural/nominal-cleanup-and-carriers" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/plain_affine/affine-schedule-and-prepared-owner" }));
-    // Lock-order deadlock-freedom.
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/lock_order/types" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/lock_order/checks" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/lock_order/transfer" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/lock_order/analyzer-engine" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/lock_order/analyzer-calls-cleanup" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/lock_order/analyzer-helpers" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/lock_order/execution-and-preemption" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/lock_order/orchestration" }));
-    // Synchronization, suspension, native borrows, escape and shared mutation.
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/adapter" }));
+    // Linear-token synchronization, suspension, native borrows, escape and shared mutation.
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/model" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/progress-and-reachability" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/facts-and-async-workers" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/component-and-owned-steps" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/linear" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../references/suspension-loans" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../execution/suspension-frontier" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/borrows/native-borrows" }));

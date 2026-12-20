@@ -1,12 +1,6 @@
-// Test rows and scratch for the synchronization checks.
-use {synchronization}/kernel.omg as sync_kernel;
-use {synchronization}/masked_cycles.omg as sync_masked;
-use {synchronization}/predicates.omg as sync_predicates;
-use {sync_model}/sync_model.omg;
+// Test rows and scratch for linear-token synchronization, suspension, and borrow checks.
+use {psi_semantics_sync_linear}/linear.omg as sync_linear;
 use {sync_model}/token_wait.omg;
-use {psi_semantics_sync_progress_and_reachability}/spin_reachability_and_boundaries.omg as sync_reach;
-use {psi_semantics_sync_facts_and_async_workers}/async_worker_mutations.omg as async_mutations;
-use {psi_semantics_sync_component_and_owned_steps}/selected_forwarding_and_owned_steps.omg as sync_forwarding;
 use {suspension_loans}/suspension_loans.omg;
 use {suspension_frontier}/suspension_frontier.omg;
 use {native_borrows}/native_borrows.omg;
@@ -18,36 +12,15 @@ use refusals.omg;
 use pillars/sync_and_borrows_verifier.omg;
 
 public data Fixture {
-    kernel: |sync_and_borrows_verifier|::SyncKernelScalarConfig;
-    discharge: |sync_and_borrows_verifier|::SyncWaitAndBoundaryScalarConfig;
-    workers: |sync_and_borrows_verifier|::SyncAsyncAndForwardingScalarConfig;
     suspension: |sync_and_borrows_verifier|::SyncSuspensionScalarConfig;
     borrows: |sync_and_borrows_verifier|::SyncBorrowsAndSharedMutScalarConfig;
 
     live_token_count: u64;
     live_tokens: [|token_wait|::LiveToken; 10];
+    sites: [|sync_linear|::TokenSiteMeta; 10];
     projections: [|token_wait|::Projection; 16];
     interrupt_lock_count: u64;
     interrupt_locks: [|token_wait|::PlacePath; 8];
-    kernel_edge_count: u64;
-    kernel_edges: [|sync_kernel|::LockEdge; 8];
-    masked_edges: [|sync_masked|::MaskedCfgEdge; 1];
-    protocol_pool_caps: [u64; 4];
-    protocol_steps: [|sync_kernel|::ProtocolStep; 2];
-    protocol_participants: [|sync_kernel|::ParticipantSlice; 4];
-
-    initial_writes: [|sync_model|::MustWriteRow; 4];
-    wait_participants: [|sync_model|::WaitParticipantRow; 2];
-    wait_obligations: [|sync_model|::WaitObligationRow; 1];
-    participant_writes: [|sync_model|::MustWriteRow; 1];
-
-    sync_types: [|sync_reach|::TypeNode; 1];
-    sync_boundaries: [|sync_reach|::BoundarySliceDecl; 1];
-
-    async_path_segs: [|async_mutations|::PathSeg; 1];
-    async_blocks: [|async_mutations|::BlockDesc; 1];
-
-    forward_nodes: [|sync_forwarding|::ForwardNode; 16];
 
     loan_arg_path: [|suspension_loans|::ArgPathSeg; 4];
     loan_births: [|suspension_loans|::BirthNode; 1];
@@ -70,143 +43,9 @@ public machine reset(
     returned_sources: @mutable |returned_addresses|::ReturnSources,
     returned_catalog: @mutable |returned_addresses|::BodyCatalog
 ) {
-    // 1. Acyclic synchronization kernel, acyclic masked CFG, valid predicate implication & protocol progress.
+    // 1. Empty linear-token summary (acyclic, zero violations).
     sync_input.live_token_count = 0u64;
     sync_input.interrupt_lock_count = 0u64;
-    sync_input.kernel.kernel_node_count = 2u64;
-    sync_input.kernel_edge_count = 1u64;
-    sync_input.kernel_edges[0u64] = |sync_kernel|::LockEdge { before: 0u64, after: 1u64 };
-    sync_input.kernel.masked_block_count = 2u64;
-    sync_input.masked_edges[0u64] = |sync_masked|::MaskedCfgEdge {
-        from: 0u64,
-        to: 1u64,
-        must_unmask: false,
-        consumed_wake_edge: false
-    };
-    sync_input.kernel.signal_write_effect = |sync_predicates|::eff_store(1u64);
-    sync_input.kernel.required_wait_predicate = |sync_predicates|::pred_ne(0u64);
-    sync_input.kernel.protocol_initial_signals = 0u64;
-    sync_input.kernel.protocol_pool_count = 1u64;
-    sync_input.protocol_pool_caps[0u64] = 1u64;
-    sync_input.protocol_steps[0u64] = |sync_kernel|::ProtocolStep {
-        kind: |sync_kernel|::STEP_ENABLE_SIGNAL,
-        signal_mask: 1u64,
-        pool: |sync_kernel|::NO_POOL,
-        permits: 0u64
-    };
-    sync_input.protocol_steps[1u64] = |sync_kernel|::ProtocolStep {
-        kind: |sync_kernel|::STEP_WAIT_SIGNAL,
-        signal_mask: 1u64,
-        pool: |sync_kernel|::NO_POOL,
-        permits: 0u64
-    };
-    sync_input.kernel.protocol_participant_count = 2u64;
-    sync_input.protocol_participants[0u64] = |sync_kernel|::ParticipantSlice { start: 0u64, len: 1u64 };
-    sync_input.protocol_participants[1u64] = |sync_kernel|::ParticipantSlice { start: 1u64, len: 1u64 };
-
-    // 2. Monotone wait discharge: participant 0 writes signal 1, participant 1 waits for signal 1 != 0.
-    sync_input.wait_participants[0u64] = |sync_model|::WaitParticipantRow {
-        wait_start: 0u64,
-        wait_len: 0u64,
-        write_start: 0u64,
-        write_len: 1u64,
-        may_diverge: false,
-        may_crash: false,
-        has_unknown_call: false
-    };
-    sync_input.wait_participants[1u64] = |sync_model|::WaitParticipantRow {
-        wait_start: 0u64,
-        wait_len: 1u64,
-        write_start: 1u64,
-        write_len: 0u64,
-        may_diverge: false,
-        may_crash: false,
-        has_unknown_call: false
-    };
-    sync_input.wait_obligations[0u64] = |sync_model|::WaitObligationRow {
-        resource_id: 1u64,
-        exact_path: true,
-        predicate: |sync_model|::ValuePredicateRow { kind: |sync_model|::PRED_NE, mask: 0u64, value: 0u64 },
-        machine_id: 2u64,
-        operation_id: 5u64
-    };
-    sync_input.participant_writes[0u64] = |sync_model|::MustWriteRow {
-        resource_id: 1u64,
-        exact_path: true,
-        effect: |sync_model|::WriteEffectRow { kind: |sync_model|::EFF_STORE_CONST, value: 1u64 }
-    };
-
-    // 3. Atomic external boundary explicitly admitted by synchronization policy.
-    sync_input.sync_types[0u64] = |sync_reach|::TypeNode {
-        type_id: 1u64,
-        has_erased_lifetimes: false,
-        shape: |sync_reach|::SHAPE_ATOMIC_CELL,
-        has_atomic_field: true,
-        child_a: 0u64,
-        child_b: 0u64
-    };
-    sync_input.sync_boundaries[0u64] = |sync_reach|::BoundarySliceDecl {
-        boundary_id: 50u64,
-        exec_kind: |sync_reach|::EXEC_NORMAL,
-        has_abi: true,
-        has_callbacks_or_sync: true,
-        attachment_type: 0u64,
-        result_type: 0u64,
-        params_start: 0u64,
-        params_len: 1u64
-    };
-    sync_input.discharge.checked_boundary_id = 50u64;
-    sync_input.discharge.sync_admission_granted = true;
-
-    // 4. Async worker enabling atomic write in entry-must block 0.
-    sync_input.async_path_segs[0u64] = |async_mutations|::PathSeg { kind: |async_mutations|::SEG_FIELD, id: 2u64 };
-    sync_input.workers.async_event_kind = |async_mutations|::EVENT_STORE;
-    sync_input.workers.async_has_known_scalar = true;
-    sync_input.workers.async_scalar_is_nonzero = true;
-    sync_input.async_blocks[0u64] = |async_mutations|::BlockDesc {
-        in_cycle: false,
-        has_trap_before_block: false,
-        has_blocking_call: false,
-        is_unconditional_jump: false,
-        jump_target: |async_mutations|::NO_BLOCK,
-        succ_a: |async_mutations|::NO_BLOCK,
-        succ_b: |async_mutations|::NO_BLOCK
-    };
-    sync_input.workers.async_entry_slot = 0u64;
-    sync_input.workers.async_target_block_slot = 0u64;
-    sync_input.workers.require_async_enabling_write = true;
-
-    // 5. Acyclic forwarded wait (node 0 -> leaf node 1) & valid activation prepare transfer.
-    sync_input.forward_nodes[0u64] = |sync_forwarding|::ForwardNode {
-        kind: |sync_forwarding|::NODE_FORWARD_LOCAL,
-        wait_tag: 0u64,
-        callee_id: 1u64,
-        remap_ok: true,
-        remap_delta: 0u64
-    };
-    sync_input.forward_nodes[1u64] = |sync_forwarding|::ForwardNode {
-        kind: |sync_forwarding|::NODE_LEAF_WAIT,
-        wait_tag: 3u64,
-        callee_id: 0u64,
-        remap_ok: true,
-        remap_delta: 0u64
-    };
-    sync_input.workers.forward_entry_node = 0u64;
-    sync_input.workers.require_forwarded_wait_found = true;
-    sync_input.workers.owned_step_spec = |sync_forwarding|::OwnedTransferSpec {
-        action: |sync_forwarding|::ACT_PREPARE,
-        has_structural_result: true,
-        has_backing_arg: true,
-        scalar_arg_count: 1u64,
-        extra_structural_arg_count: 0u64,
-        has_owner_arg: false,
-        token_is_ready: true,
-        shape_matches_worker: true,
-        has_rejected_case: false,
-        selected_arm: |sync_forwarding|::ARM_EXECUTE,
-        worker_scalar_param_count: 0u64,
-        worker_structural_param_count: 1u64
-    };
 
     // 6. Backed suspension loan (direct owner birth at pos 0, surviving at pos 1).
     sync_input.suspension.loan_arg_place_id = 10u64;
@@ -355,95 +194,21 @@ public machine kernel(
     input: @Fixture
 ) -> |refusals|::PillarVerifyOutcome
     crashes? Trap {
-    let offsets: [u64; 3] = [0u64, 1u64, 2u64];
-    let nodes: [u64; 2] = [0u64, 1u64];
-    let reachable: [bool; 2] = [true, true];
     mutable wait_edges: [|token_wait|::WaitEdge; 20];
-    mutable pool_capacities: [u64; 4] = input.protocol_pool_caps;
-    mutable graph_offsets: [u64; 9];
-    mutable graph_targets: [u64; 136];
-    mutable graph_color: [u8; 8];
-    mutable graph_stack_node: [u64; 8];
-    mutable graph_stack_cursor: [u64; 8];
-    mutable graph_active: [bool; 8];
-    mutable proto_rows: [|sync_model|::ProtocolStepRow; 8];
-    mutable proto_slices: [|sync_model|::ParticipantProtocolRow; 4];
-    mutable proto_pc: [u64; 4];
-    mutable proto_enabled: [bool; 64];
-    mutable proto_caps: [u64; 4];
-    transition input.live_token_count > input.live_tokens.length || input.interrupt_lock_count > input.interrupt_locks.length || input.kernel_edge_count > input.kernel_edges.length
-            || input.kernel.protocol_participant_count > input.protocol_participants.length {
+    transition input.live_token_count > input.live_tokens.length || input.live_token_count > input.sites.length || input.interrupt_lock_count > input.interrupt_locks.length {
         true -> {
             crash Trap;
         },
         false -> {
-            |verifier|::verifier_verify_sync_kernel_slices(
-                @input.kernel,
+            |verifier|::verifier_verify_linear_sync_slices(
                 @input.live_tokens[0u64..input.live_token_count],
+                @input.sites[0u64..input.live_token_count],
                 @input.projections[..0u64],
                 @input.interrupt_locks[0u64..input.interrupt_lock_count],
-                @mutable wait_edges[..],
-                @offsets[..],
-                @nodes[..],
-                @input.kernel_edges[0u64..input.kernel_edge_count],
-                @reachable[..],
-                @input.masked_edges[..],
-                @mutable pool_capacities[..],
-                @input.protocol_steps[..],
-                @input.protocol_participants[0u64..input.kernel.protocol_participant_count],
-                @mutable graph_offsets[..],
-                @mutable graph_targets[..],
-                @mutable graph_color[..],
-                @mutable graph_stack_node[..],
-                @mutable graph_stack_cursor[..],
-                @mutable graph_active[..],
-                @mutable proto_rows[..],
-                @mutable proto_slices[..],
-                @mutable proto_pc[..],
-                @mutable proto_enabled[..],
-                @mutable proto_caps[..]
+                @mutable wait_edges[..]
             )
         }
     }
-}
-
-public machine discharge(
-    input: @Fixture
-) -> u8
-    crashes? Trap {
-    mutable unblocked_participants: [bool; 4];
-    mutable reach_seen: [bool; 4];
-    mutable reach_queue: [u64; 4];
-    let parameters: [u64; 1] = [1u64];
-    |refusals|::pillar_refusal_code(|verifier|::verifier_verify_wait_discharge_and_boundaries_slices(
-        @input.discharge,
-        @input.initial_writes[..0u64],
-        @input.wait_participants[..],
-        @input.wait_obligations[..],
-        @input.participant_writes[..],
-        @mutable unblocked_participants[..],
-        @input.sync_types[..],
-        @input.sync_boundaries[..],
-        @parameters[..],
-        @mutable reach_seen[..],
-        @mutable reach_queue[..]
-    ))
-}
-
-public machine workers(
-    input: @Fixture
-) -> u8
-    crashes? Trap {
-    mutable async_reach_states: [u8; 4];
-    mutable async_stack: [u64; 4];
-    |refusals|::pillar_refusal_code(|verifier|::verifier_verify_async_and_forwarding_slices(
-        @input.workers,
-        @input.async_path_segs[..],
-        @input.async_blocks[..],
-        @mutable async_reach_states[..],
-        @mutable async_stack[..],
-        @input.forward_nodes[..]
-    ))
 }
 
 public machine suspension(

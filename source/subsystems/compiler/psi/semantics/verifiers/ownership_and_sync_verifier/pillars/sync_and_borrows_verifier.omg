@@ -1,13 +1,8 @@
-// Check token waits, synchronization progress, suspension loans and borrowing.
+// Check linear-token synchronization, suspension loans, and borrowing.
 
-use {synchronization}/kernel.omg as sync_kernel;
-use {synchronization}/masked_cycles.omg as sync_masked;
-use {synchronization}/predicates.omg as sync_predicates;
-use {sync_model}/sync_model.omg;
+use {psi_semantics_sync_linear}/linear.omg as sync_linear;
+use {psi_semantics_sync_linear}/verdict.omg as sync_verdict;
 use {sync_model}/token_wait.omg;
-use {psi_semantics_sync_progress_and_reachability}/spin_reachability_and_boundaries.omg as sync_reach;
-use {psi_semantics_sync_facts_and_async_workers}/async_worker_mutations.omg as async_mutations;
-use {psi_semantics_sync_component_and_owned_steps}/selected_forwarding_and_owned_steps.omg as sync_forwarding;
 use {suspension_loans}/surviving_index.omg as suspension_surviving;
 use {suspension_loans}/suspension_loans.omg;
 use {suspension_frontier}/suspension_frontier.omg;
@@ -20,33 +15,6 @@ use refusals.omg;
 public const NATIVE_AUTH_BIT_UPGRADE_MUT: u64 = 2u64;
 public const NATIVE_AUTH_BIT_RAW_READ: u64 = 4u64;
 public const NATIVE_AUTH_BIT_RAW_READ_WRITE: u64 = 8u64;
-
-public data SyncKernelScalarConfig [copy] {
-    kernel_node_count: u64;
-    masked_block_count: u64;
-    signal_write_effect: |sync_predicates|::WriteEffect;
-    required_wait_predicate: |sync_predicates|::ValuePredicate;
-    protocol_initial_signals: u64;
-    protocol_pool_count: u64;
-    protocol_participant_count: u64;
-}
-
-public data SyncWaitAndBoundaryScalarConfig [copy] {
-    checked_boundary_id: u64;
-    sync_admission_granted: bool;
-}
-
-public data SyncAsyncAndForwardingScalarConfig [copy] {
-    async_event_kind: u64;
-    async_has_known_scalar: bool;
-    async_scalar_is_nonzero: bool;
-    async_entry_slot: u64;
-    async_target_block_slot: u64;
-    require_async_enabling_write: bool;
-    forward_entry_node: u64;
-    require_forwarded_wait_found: bool;
-    owned_step_spec: |sync_forwarding|::OwnedTransferSpec;
-}
 
 public data SyncSuspensionScalarConfig [copy] {
     loan_arg_place_id: u64;
@@ -96,25 +64,6 @@ machine native_authority_is_admitted(
         |native_borrows|::AUTH_RAW_READ -> (admitted_mask & NATIVE_AUTH_BIT_RAW_READ) != 0u64,
         |native_borrows|::AUTH_RAW_READ_WRITE -> (admitted_mask & NATIVE_AUTH_BIT_RAW_READ_WRITE) != 0u64,
         _ -> false
-    }
-}
-
-machine is_inert_compiler_boundary_slice(
-    boundaries: @[|sync_reach|::BoundarySliceDecl],
-    idx: u64,
-    boundary_id: u64
-) -> bool
-    requires idx <= boundaries.length
-    terminates by boundaries.length - idx {
-    transition idx == boundaries.length {
-        true -> false,
-        false -> {
-            let b: |sync_reach|::BoundarySliceDecl = boundaries[idx];
-            transition b.boundary_id == boundary_id {
-                true -> b.exec_kind == |sync_reach|::EXEC_COMPILER_PRIMITIVE || b.exec_kind == |sync_reach|::EXEC_STATIC_INTERRUPT,
-                false -> is_inert_compiler_boundary_slice(boundaries, idx + 1u64, boundary_id)
-            }
-        }
     }
 }
 
@@ -182,216 +131,22 @@ machine find_escaping_returned_storage(
     }
 }
 
-// Stage 1: Token waits, synchronization kernel CSR acyclicity, masked subgraph acyclicity,
-// predicate implication, and protocol progress over caller-owned slices.
-public machine verify_sync_kernel_slices(
-    config: @SyncKernelScalarConfig,
+// Stage 1: Linear-token synchronization and unified Token-Wait DAG verification
+// over caller-owned slices and scratch.
+public machine verify_linear_sync_slices(
     live_tokens: @[|token_wait|::LiveToken],
+    sites: @[|sync_linear|::TokenSiteMeta],
     projections: @[|token_wait|::Projection],
     interrupt_locks: @[|token_wait|::PlacePath],
-    wait_edges: @mutable [|token_wait|::WaitEdge],
-    kernel_conflict_offsets: @[u64],
-    kernel_conflict_nodes: @[u64],
-    kernel_edges: @[|sync_kernel|::LockEdge],
-    masked_reachable: @[bool],
-    masked_edges: @[|sync_masked|::MaskedCfgEdge],
-    protocol_pool_caps: @mutable [u64],
-    protocol_steps: @[|sync_kernel|::ProtocolStep],
-    protocol_participants: @[|sync_kernel|::ParticipantSlice],
-    graph_offsets_scratch: @mutable [u64],
-    graph_targets_scratch: @mutable [u64],
-    graph_color_scratch: @mutable [u8],
-    graph_stack_node_scratch: @mutable [u64],
-    graph_stack_cursor_scratch: @mutable [u64],
-    graph_active_scratch: @mutable [bool],
-    proto_rows_scratch: @mutable [|sync_model|::ProtocolStepRow],
-    proto_slices_scratch: @mutable [|sync_model|::ParticipantProtocolRow],
-    proto_pc_scratch: @mutable [u64],
-    proto_enabled_scratch: @mutable [bool],
-    proto_caps_scratch: @mutable [u64]
-) -> |refusals|::PillarVerifyOutcome {
-    let waits: u32 = |token_wait|::verify_linear_tokens(live_tokens, projections, interrupt_locks, wait_edges);
-    let acyclic_status: u32 = match waits == |token_wait|::PROVED {
-        false -> waits,
-        true ->
-            |sync_kernel|::check_lock_order_acyclic_csr_with_scratch(
-                config.kernel_node_count,
-                kernel_conflict_offsets,
-                kernel_conflict_nodes,
-                kernel_edges,
-                graph_offsets_scratch,
-                graph_targets_scratch,
-                graph_color_scratch,
-                graph_stack_node_scratch,
-                graph_stack_cursor_scratch,
-                graph_active_scratch
-            )
-    };
-    transition acyclic_status != |sync_kernel|::RES_OK {
+    wait_edges: @mutable [|token_wait|::WaitEdge]
+) -> |refusals|::PillarVerifyOutcome
+    requires live_tokens.length == sites.length {
+    let outcome: |sync_verdict|::PrivateWaitFailure = |sync_linear|::verify_token_summary(live_tokens, sites, projections, interrupt_locks, wait_edges);
+    transition outcome.failed {
         true -> |refusals|::PillarVerifyOutcome::Refused {
-                reason: |refusals|::SemanticVerifyRefusal::SyncKernelCheckFailed { code: acyclic_status }
+                reason: |refusals|::SemanticVerifyRefusal::SyncKernelCheckFailed { code: outcome.cause as u32 }
             },
-        false -> {
-            let masked_acyclic: bool = |sync_masked|::masked_subgraph_is_acyclic_with_scratch(
-                config.masked_block_count,
-                masked_reachable,
-                masked_edges,
-                graph_offsets_scratch,
-                graph_targets_scratch,
-                graph_color_scratch,
-                graph_stack_node_scratch,
-                graph_stack_cursor_scratch
-            );
-            let effect_satisfies_wait: bool = |sync_predicates|::effect_implies(config.signal_write_effect, config.required_wait_predicate);
-            transition !masked_acyclic || !effect_satisfies_wait {
-                true ->
-                    |refusals|::PillarVerifyOutcome::Refused {
-                        reason: |refusals|::SemanticVerifyRefusal::SyncKernelCheckFailed { code: |sync_kernel|::RES_UNPROVED }
-                    },
-                false -> {
-                    let protocol_status: u32 = |sync_kernel|::check_protocol_progress_with_scratch(
-                        config.protocol_initial_signals,
-                        protocol_pool_caps,
-                        config.protocol_pool_count,
-                        protocol_steps,
-                        protocol_participants,
-                        config.protocol_participant_count,
-                        proto_rows_scratch,
-                        proto_slices_scratch,
-                        proto_pc_scratch,
-                        proto_enabled_scratch,
-                        proto_caps_scratch
-                    );
-                    transition protocol_status != |sync_kernel|::RES_OK {
-                        true ->
-                            |refusals|::PillarVerifyOutcome::Refused {
-                                reason: |refusals|::SemanticVerifyRefusal::SyncKernelCheckFailed { code: protocol_status }
-                            },
-                        false -> |refusals|::PillarVerifyOutcome::Admitted
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Stages 2–3: Monotone wait discharge and spin/atomic external boundary admission
-// over caller-owned slices and scratch.
-public machine verify_wait_discharge_and_boundaries_slices(
-    config: @SyncWaitAndBoundaryScalarConfig,
-    initial_writes: @[|sync_model|::MustWriteRow],
-    wait_participants: @[|sync_model|::WaitParticipantRow],
-    wait_obligations: @[|sync_model|::WaitObligationRow],
-    participant_writes: @[|sync_model|::MustWriteRow],
-    unblocked_participants_scratch: @mutable [bool],
-    sync_types: @[|sync_reach|::TypeNode],
-    sync_boundaries: @[|sync_reach|::BoundarySliceDecl],
-    sync_param_types_pool: @[u64],
-    reach_seen_scratch: @mutable [bool],
-    reach_queue_scratch: @mutable [u64]
-) -> |refusals|::PillarVerifyOutcome {
-    transition unblocked_participants_scratch.length < wait_participants.length {
-        true ->
-            |refusals|::PillarVerifyOutcome::Refused {
-                reason: |refusals|::SemanticVerifyRefusal::SyncWaitDischargeFailed {
-                    cause: |sync_model|::CAUSE_UNPROVED,
-                    machine_id: 0u64,
-                    operation_id: 0u64
-                }
-            },
-        false -> {
-            let discharge_failure: |sync_model|::SyncFailure = |sync_model|::check_wait_discharge(
-                initial_writes,
-                wait_participants,
-                wait_obligations,
-                participant_writes,
-                @mutable unblocked_participants_scratch[0u64..wait_participants.length]
-            );
-            transition discharge_failure.cause != |sync_model|::CAUSE_OK {
-                true ->
-                    |refusals|::PillarVerifyOutcome::Refused {
-                        reason: |refusals|::SemanticVerifyRefusal::SyncWaitDischargeFailed {
-                            cause: discharge_failure.cause,
-                            machine_id: discharge_failure.machine_id,
-                            operation_id: discharge_failure.operation_id
-                        }
-                    },
-                false -> {
-                    let boundary_is_inert: bool = is_inert_compiler_boundary_slice(sync_boundaries, 0u64, config.checked_boundary_id);
-                    let non_atomic_res: |sync_reach|::SpinBoolResult = |sync_reach|::is_non_atomic_external_boundary_into(
-                        sync_types,
-                        sync_boundaries,
-                        sync_param_types_pool,
-                        config.checked_boundary_id,
-                        reach_seen_scratch,
-                        reach_queue_scratch
-                    );
-                    let boundary_is_non_atomic: bool = non_atomic_res.ok && non_atomic_res.value;
-                    let boundary_admitted: bool = config.sync_admission_granted || boundary_is_inert || boundary_is_non_atomic;
-                    transition !boundary_admitted {
-                        true ->
-                            |refusals|::PillarVerifyOutcome::Refused {
-                                reason: |refusals|::SemanticVerifyRefusal::SyncBoundaryUnadmitted { boundary_id: config.checked_boundary_id }
-                            },
-                        false -> |refusals|::PillarVerifyOutcome::Admitted
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Stages 4–5: Unbounded async worker enabling-write reachability and forwarded
-// wait / owned activation step verification.
-public machine verify_async_and_forwarding_slices(
-    config: @SyncAsyncAndForwardingScalarConfig,
-    async_path_segs: @[|async_mutations|::PathSeg],
-    async_blocks: @[|async_mutations|::BlockDesc],
-    async_reach_states_scratch: @mutable [u8],
-    async_stack_scratch: @mutable [u64],
-    forward_nodes: @[|sync_forwarding|::ForwardNode]
-) -> |refusals|::PillarVerifyOutcome {
-    let normalized_path: |async_mutations|::NormPath = |async_mutations|::normalize_path(async_path_segs);
-    let enables_atomic: bool = |async_mutations|::is_enabling_atomic_write(
-        config.async_event_kind,
-        config.async_has_known_scalar,
-        config.async_scalar_is_nonzero
-    );
-    let reach_computed: bool = match async_blocks.length == 0u64 {
-        true -> !config.require_async_enabling_write,
-        false ->
-            |async_mutations|::compute_block_reach_states_unbounded(
-                async_blocks,
-                config.async_entry_slot,
-                |async_mutations|::REACH_ENTRY_MUST,
-                async_reach_states_scratch,
-                async_stack_scratch
-            )
-    };
-    let target_in_bounds: bool = config.async_target_block_slot < async_blocks.length && config.async_target_block_slot < async_reach_states_scratch.length;
-    let target_reach: u64 = match reach_computed && target_in_bounds {
-        true -> async_reach_states_scratch[config.async_target_block_slot] as u64,
-        false -> |async_mutations|::REACH_UNREACHABLE
-    };
-    let async_ok: bool = normalized_path.valid && reach_computed && (!config.require_async_enabling_write || (target_in_bounds && enables_atomic
-        && target_reach == |async_mutations|::REACH_ENTRY_MUST));
-    transition !async_ok {
-        true ->
-            |refusals|::PillarVerifyOutcome::Refused {
-                reason: |refusals|::SemanticVerifyRefusal::SyncAsyncWorkerMutationUnreachable { reach_state: target_reach }
-            },
-        false -> {
-            let forwarded: |sync_forwarding|::WaitResolveResult = |sync_forwarding|::resolve_forwarded_wait(forward_nodes, config.forward_entry_node);
-            let transfer_kind: u64 = |sync_forwarding|::classify_owned_step_transfer(config.owned_step_spec);
-            let forwarding_refused: bool = forwarded.cycle_detected || (config.require_forwarded_wait_found && !forwarded.found) || transfer_kind == |sync_forwarding|::TRANSFER_UNPROVED;
-            transition forwarding_refused {
-                true ->
-                    |refusals|::PillarVerifyOutcome::Refused {
-                        reason: |refusals|::SemanticVerifyRefusal::SyncForwardedWaitInvalid { transfer_code: transfer_kind }
-                    },
-                false -> |refusals|::PillarVerifyOutcome::Admitted
-            }
-        }
+        false -> |refusals|::PillarVerifyOutcome::Admitted
     }
 }
 

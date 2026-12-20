@@ -7,18 +7,8 @@ use {owned_shape_transfers}/owned_shape_transfers.omg as shape_transfers;
 use {partial_affine}/return_claims.omg as claim_catalog;
 use {partial_affine}/claim_catalogue.omg as flat_claims;
 use {psi_semantics_affine_schedule_and_prepared_owner}/affine_schedule_and_transfers.omg as affine_schedule;
-use {lock_order_types}/lock_order_types.omg;
-use {lock_order_checks}/lock_order_checks.omg;
-use {lock_order_transfer}/lock_order_transfer.omg;
-use {lock_order_orchestration}/lock_order_orchestration.omg as lock_orchestration;
-use {synchronization}/kernel.omg as sync_kernel;
-use {synchronization}/masked_cycles.omg as sync_masked;
-use {synchronization}/predicates.omg as sync_predicates;
-use {sync_model}/sync_model.omg;
+use {psi_semantics_sync_linear}/verdict.omg as sync_verdict;
 use {sync_model}/token_wait.omg;
-use {psi_semantics_sync_progress_and_reachability}/spin_reachability_and_boundaries.omg as sync_reach;
-use {psi_semantics_sync_facts_and_async_workers}/async_worker_mutations.omg as async_mutations;
-use {psi_semantics_sync_component_and_owned_steps}/selected_forwarding_and_owned_steps.omg as sync_forwarding;
 use {suspension_loans}/suspension_loans.omg;
 use {suspension_frontier}/suspension_frontier.omg;
 use {native_borrows}/native_borrows.omg;
@@ -26,18 +16,15 @@ use {psi_semantics_returned_addresses}/returned_addresses.omg;
 use {psi_semantics_shared_mutation}/inline_carriers.omg;
 use {psi_semantics_shared_mutation}/shared_mutation.omg;
 use pillars/affine_verifier.omg;
-use pillars/lock_order_verifier.omg;
 use ownership_and_sync_verifier.omg as verifier;
 use refusals.omg;
 use pillars/sync_and_borrows_verifier.omg;
 
 use tests/affine.omg as affine_cases;
-use tests/locks.omg as lock_cases;
 use tests/synchronization.omg as sync_cases;
 
 public data VerificationFixture {
     affine: |affine_cases|::Fixture;
-    lock_order: |lock_cases|::Fixture;
     sync_and_borrows: |sync_cases|::Fixture;
     returned_sources: |returned_addresses|::ReturnSources;
     returned_catalog: |returned_addresses|::BodyCatalog;
@@ -75,11 +62,10 @@ machine init_valid_bundle(
     bundle: @mutable VerificationFixture
 ) {
     |affine_cases|::reset(@mutable bundle.affine);
-    |lock_cases|::reset(@mutable bundle.lock_order);
     |sync_cases|::reset(@mutable bundle.sync_and_borrows, @mutable bundle.returned_sources, @mutable bundle.returned_catalog);
 }
 
-public machine test_valid_ownership_lock_order_and_sync_rows(
+public machine test_valid_ownership_and_sync_rows(
     bundle: @mutable VerificationFixture
 )
     satisfies OwnershipAndSyncVerifierTests::run
@@ -90,13 +76,7 @@ public machine test_valid_ownership_lock_order_and_sync_rows(
     require_true(|affine_cases|::shapes(@bundle.affine) == 0u8);
     require_true(|affine_cases|::catalogue(@bundle.affine) == 0u8);
     require_true(|affine_cases|::cleanup(@bundle.affine) == 0u8);
-    require_true(|lock_cases|::resources(@bundle.lock_order) == 0u8);
-    require_true(|lock_cases|::acquisition(@bundle.lock_order) == 0u8);
-    require_true(|lock_cases|::analysis(@bundle.lock_order) == 0u8);
-    require_true(|lock_cases|::ordering(@bundle.lock_order) == 0u8);
     require_true(|refusals|::pillar_refusal_code(|sync_cases|::kernel(@bundle.sync_and_borrows)) == 0u8);
-    require_true(|sync_cases|::discharge(@bundle.sync_and_borrows) == 0u8);
-    require_true(|sync_cases|::workers(@bundle.sync_and_borrows) == 0u8);
     require_true(|sync_cases|::suspension(@bundle.sync_and_borrows) == 0u8);
     require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) == 0u8);
 }
@@ -167,71 +147,7 @@ public machine test_negative_affine_ownership_and_cleanup_twins(
     require_true(|affine_cases|::cleanup(@bundle.affine) == |refusals|::REFUSAL_AFFINE_CLEANUP_SCHEDULE);
 }
 
-// Negative twins for Pillar 2: lock-order conflicts, protocol deadlocks,
-// non-owned transfers, divergence, unbalanced lock cleanup, preemption
-// deadlocks, and lock-order inversion cycles all fail closed.
-public machine test_negative_lock_order_deadlock_twins(
-    bundle: @mutable VerificationFixture
-)
-    satisfies OwnershipAndSyncVerifierTests::run
-    crashes? Trap {
-    // 1. Conflicting lock resources (identical formal field path).
-    init_valid_bundle(bundle);
-    bundle.lock_order.resources.second_resource.path_start = 0u64;
-    require_true(|lock_cases|::resources(@bundle.lock_order) == |refusals|::REFUSAL_LOCK_RESOURCE_CONFLICT);
-
-    // 2. Non-exclusive lock acquisition (CAS expected != unlocked value).
-    init_valid_bundle(bundle);
-    bundle.lock_order.acquisition.acquisition_expected = 1u64;
-    require_true(|lock_cases|::acquisition(@bundle.lock_order) == |refusals|::REFUSAL_LOCK_ACQUISITION_PROTOCOL);
-
-    // 3. Non-owned transfer type (borrowed/opaque shape rejected by lock-order transfer).
-    init_valid_bundle(bundle);
-    bundle.lock_order.owned_types[0u64].shape = |lock_order_transfer|::SHAPE_BORROW_OR_OPAQUE;
-    require_true(|lock_cases|::acquisition(@bundle.lock_order) == |refusals|::REFUSAL_LOCK_TRANSFER_OWNERSHIP);
-
-    // 4. Diverging analyzer summary (unranked control cycle).
-    init_valid_bundle(bundle);
-    bundle.lock_order.analysis.contract_terminates = false;
-    bundle.lock_order.analysis.has_control_cycle = true;
-    require_true(|lock_cases|::analysis(@bundle.lock_order) == |refusals|::REFUSAL_LOCK_ANALYZER_DIVERGENCE);
-
-    // 5. Unbalanced lock cleanup (unknown destructor while holding locks).
-    init_valid_bundle(bundle);
-    bundle.lock_order.analysis.cleanup_matches_guard = false;
-    bundle.lock_order.analysis.cleanup_has_destructor_summary = false;
-    require_true(|lock_cases|::analysis(@bundle.lock_order) == |refusals|::REFUSAL_LOCK_CLEANUP_UNBALANCED);
-
-    // 6. Unresolved cycle wait resource (targets not resolved).
-    init_valid_bundle(bundle);
-    bundle.lock_order.analysis.cycle_wait_targets_resolved = false;
-    require_true(|lock_cases|::analysis(@bundle.lock_order) == |refusals|::REFUSAL_LOCK_WAIT_UNRESOLVED);
-
-    // 7a. Interrupt preemption deadlock (held lock conflicts with interrupt handler acquisition).
-    init_valid_bundle(bundle);
-    bundle.lock_order.analysis.preemption_work_held_conflicts_handler_acquire = true;
-    require_true(|lock_cases|::analysis(@bundle.lock_order) == |refusals|::REFUSAL_LOCK_PREEMPTION_DEADLOCK);
-
-    // 7b. Worker holding lock on return fails closed.
-    init_valid_bundle(bundle);
-    bundle.lock_order.analysis.worker_holds_on_return = true;
-    require_true(|lock_cases|::analysis(@bundle.lock_order) == |refusals|::REFUSAL_LOCK_PREEMPTION_DEADLOCK);
-
-    // 8. Lock-order inversion cycle (lock_alpha -> lock_beta AND lock_beta -> lock_alpha).
-    init_valid_bundle(bundle);
-    let lock_alpha: |lock_orchestration|::LockKey = bundle.lock_order.order_edges[0u64].before;
-    let lock_beta: |lock_orchestration|::LockKey = bundle.lock_order.order_edges[0u64].after;
-    bundle.lock_order.order_edge_count = 2u64;
-    bundle.lock_order.order_edges[1u64] = |lock_orchestration|::OrderEdge {
-        before: lock_beta,
-        after: lock_alpha,
-        machine_id: 2u64,
-        operation_id: 9u64
-    };
-    require_true(|lock_cases|::ordering(@bundle.lock_order) == |refusals|::REFUSAL_LOCK_ORDER_CYCLE);
-}
-
-// Negative twins for Pillar 3: un-admitted synchronization, un-discharged waits,
+// Negative twins for Pillar 2: linear-token synchronization violations,
 // dangling suspension loans, unsafe suspension frontiers, un-admitted native
 // borrows, escaping returned local addresses, and conflicting shared mutations
 // all fail closed with exact refusal codes.
@@ -240,64 +156,43 @@ public machine test_negative_sync_suspension_borrows_and_escape_twins(
 )
     satisfies OwnershipAndSyncVerifierTests::run
     crashes? Trap {
-    // 1. Synchronization kernel cycle (lock 0 -> 1 and 1 -> 0).
+    // 1. Unknown callback under live linear token fails closed with REFUSAL_SYNC_KERNEL_FAILED.
     init_valid_bundle(bundle);
-    bundle.sync_and_borrows.kernel_edge_count = 2u64;
-    bundle.sync_and_borrows.kernel_edges[1u64] = |sync_kernel|::LockEdge { before: 1u64, after: 0u64 };
+    bundle.sync_and_borrows.live_token_count = 1u64;
+    bundle.sync_and_borrows.sites[0u64].is_unknown_callback = true;
     require_true(|refusals|::pillar_refusal_code(|sync_cases|::kernel(@bundle.sync_and_borrows)) == |refusals|::REFUSAL_SYNC_KERNEL_FAILED);
 
-    // 2. Un-discharged wait obligation (writer writes 0, waiter requires != 0).
-    init_valid_bundle(bundle);
-    bundle.sync_and_borrows.participant_writes[0u64].effect.value = 0u64;
-    require_true(|sync_cases|::discharge(@bundle.sync_and_borrows) == |refusals|::REFUSAL_SYNC_WAIT_DISCHARGE);
-
-    // 3. Un-admitted atomic external synchronization boundary.
-    init_valid_bundle(bundle);
-    bundle.sync_and_borrows.discharge.sync_admission_granted = false;
-    require_true(|sync_cases|::discharge(@bundle.sync_and_borrows) == |refusals|::REFUSAL_SYNC_BOUNDARY_UNADMITTED);
-
-    // 4. Async worker enabling write gated behind a cycle (wait-gated, not entry-must).
-    init_valid_bundle(bundle);
-    bundle.sync_and_borrows.async_blocks[0u64].in_cycle = true;
-    require_true(|sync_cases|::workers(@bundle.sync_and_borrows) == |refusals|::REFUSAL_SYNC_ASYNC_MUTATION);
-
-    // 5. Cyclic forwarded wait (node 0 -> node 1 -> node 0).
-    init_valid_bundle(bundle);
-    bundle.sync_and_borrows.forward_nodes[1u64].kind = |sync_forwarding|::NODE_FORWARD_LOCAL;
-    bundle.sync_and_borrows.forward_nodes[1u64].callee_id = 0u64;
-    require_true(|sync_cases|::workers(@bundle.sync_and_borrows) == |refusals|::REFUSAL_SYNC_FORWARDED_WAIT);
-
-    // 6. Dangling suspension loan (missing surviving birth at suspension position).
+    // 2. Dangling suspension loan (missing surviving birth at suspension position).
     init_valid_bundle(bundle);
     bundle.sync_and_borrows.suspension.loan_surviving_count = 0u64;
     require_true(|sync_cases|::suspension(@bundle.sync_and_borrows) == |refusals|::REFUSAL_SUSPENSION_LOAN_DANGLING);
 
-    // 7. Unsafe suspension frontier (suspending call with live borrow root and unmaterialized loans).
+    // 3. Unsafe suspension frontier (suspending call with live borrow root and unmaterialized loans).
     init_valid_bundle(bundle);
     bundle.sync_and_borrows.suspension.frontier_loans_materialized_for_suspension = false;
     require_true(|sync_cases|::suspension(@bundle.sync_and_borrows) == |refusals|::REFUSAL_SUSPENSION_FRONTIER_UNSAFE);
 
-    // 8. Un-admitted native borrow (Build admission mask is 0 for `OP_BORROW_AT`).
+    // 4. Un-admitted native borrow (Build admission mask is 0 for `OP_BORROW_AT`).
     init_valid_bundle(bundle);
     bundle.sync_and_borrows.borrows.build_admitted_native_borrow_mask = 0u64;
     require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) == |refusals|::REFUSAL_NATIVE_BORROW_UNADMITTED);
 
-    // 9a. Escaping returned local address in `native_borrows` (root 1 is `HOME_LOCAL`).
+    // 5a. Escaping returned local address in `native_borrows` (root 1 is `HOME_LOCAL`).
     init_valid_bundle(bundle);
     bundle.sync_and_borrows.borrows.native_return_root = 1u64;
     require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) == |refusals|::REFUSAL_RETURNED_ADDRESS_ESCAPE);
 
-    // 9b. Escaping returned local address in `returned_addresses` (machine 2 returns `STORAGE_LOCAL`).
+    // 5b. Escaping returned local address in `returned_addresses` (machine 2 returns `STORAGE_LOCAL`).
     init_valid_bundle(bundle);
     bundle.sync_and_borrows.borrows.address_call.callee_id = 2u64;
     require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) == |refusals|::REFUSAL_RETURNED_ADDRESS_ESCAPE);
 
-    // 10a. Conflicting unbounded shared mutation (`SM_SHAPE_BYTE_SEQ_MUT_VIEW` -> `MUT_UNBOUNDED`).
+    // 6a. Conflicting unbounded shared mutation (`SM_SHAPE_BYTE_SEQ_MUT_VIEW` -> `MUT_UNBOUNDED`).
     init_valid_bundle(bundle);
     bundle.sync_and_borrows.shared_types[0u64].shape = |shared_mutation|::SM_SHAPE_BYTE_SEQ_MUT_VIEW;
     require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
 
-    // 10b. Invalid inline carrier (mismatched payload tag).
+    // 6b. Invalid inline carrier (mismatched payload tag).
     init_valid_bundle(bundle);
     bundle.sync_and_borrows.inline_carrier_fields[0u64].payload_tag = 32u64;
     require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
@@ -311,616 +206,9 @@ public machine test_ownership_and_sync_verifier_entrypoints_wiring(
     init_valid_bundle(bundle);
     require_true(|verifier|::verifier_refusal_code(|refusals|::SemanticVerifyRefusal::SharedMutationConflict { mutation_kind: 1u8, carrier_status: 0u8 }) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
 
-    // Exercise lock analyzer & preemption scalar verifier through facade.
-    let analyzer_cfg: |lock_order_verifier|::LockAnalyzerAndPreemptionScalarConfig = |lock_order_verifier|::LockAnalyzerAndPreemptionScalarConfig {
-        contract_terminates: bundle.lock_order.analysis.contract_terminates,
-        has_control_cycle: bundle.lock_order.analysis.has_control_cycle,
-        callee_may_diverge: bundle.lock_order.analysis.callee_may_diverge,
-        has_unknown_call: bundle.lock_order.analysis.has_unknown_call,
-        has_nonformal_wait: bundle.lock_order.analysis.has_nonformal_wait,
-        write_initial_guaranteed: bundle.lock_order.analysis.write_initial_guaranteed,
-        write_block_must_execute: bundle.lock_order.analysis.write_block_must_execute,
-        write_preceded_by_later_rpo_wait: bundle.lock_order.analysis.write_preceded_by_later_rpo_wait,
-        require_guaranteed_signal_write: bundle.lock_order.analysis.require_guaranteed_signal_write,
-        cleanup_prior_any_may_fail: bundle.lock_order.analysis.cleanup_prior_any_may_fail,
-        cleanup_declared_may_crash: bundle.lock_order.analysis.cleanup_declared_may_crash,
-        cleanup_has_binding: bundle.lock_order.analysis.cleanup_has_binding,
-        cleanup_matches_guard: bundle.lock_order.analysis.cleanup_matches_guard,
-        cleanup_has_destructor_summary: bundle.lock_order.analysis.cleanup_has_destructor_summary,
-        cleanup_destructor_may_fail: bundle.lock_order.analysis.cleanup_destructor_may_fail,
-        cleanup_destructor_enables_interrupts: bundle.lock_order.analysis.cleanup_destructor_enables_interrupts,
-        cleanup_destructor_has_lock_or_worker: bundle.lock_order.analysis.cleanup_destructor_has_lock_or_worker,
-        cleanup_destructor_prepares_workers: bundle.lock_order.analysis.cleanup_destructor_prepares_workers,
-        cleanup_has_held_locks: bundle.lock_order.analysis.cleanup_has_held_locks,
-        cycle_wait_arg_present: bundle.lock_order.analysis.cycle_wait_arg_present,
-        cycle_wait_targets_resolved: bundle.lock_order.analysis.cycle_wait_targets_resolved,
-        cycle_wait_resource_kind: bundle.lock_order.analysis.cycle_wait_resource_kind,
-        cycle_wait_all_observed_backed: bundle.lock_order.analysis.cycle_wait_all_observed_backed,
-        worker_serial: bundle.lock_order.analysis.worker_serial,
-        worker_summarized: bundle.lock_order.analysis.worker_summarized,
-        worker_has_unresolved_binding: bundle.lock_order.analysis.worker_has_unresolved_binding,
-        worker_has_cycle_wait_formals: bundle.lock_order.analysis.worker_has_cycle_wait_formals,
-        worker_has_self_loop: bundle.lock_order.analysis.worker_has_self_loop,
-        worker_holds_on_return: bundle.lock_order.analysis.worker_holds_on_return,
-        worker_has_nonformal_or_unknown: bundle.lock_order.analysis.worker_has_nonformal_or_unknown,
-        worker_nested_count_after_push: bundle.lock_order.analysis.worker_nested_count_after_push,
-        worker_nested_has_local_arg: bundle.lock_order.analysis.worker_nested_has_local_arg,
-        preemption_has_unresolved_binding: bundle.lock_order.analysis.preemption_has_unresolved_binding,
-        preemption_work_held_conflicts_handler_acquire: bundle.lock_order.analysis.preemption_work_held_conflicts_handler_acquire,
-        preemption_cross_context_blocking_write: bundle.lock_order.analysis.preemption_cross_context_blocking_write,
-        preemption_has_handlers: bundle.lock_order.analysis.preemption_has_handlers,
-        preemption_work_unknown_while_holding: bundle.lock_order.analysis.preemption_work_unknown_while_holding
-    };
-    require_true(|verifier|::verifier_pillar_refusal_code(|verifier|::verifier_verify_lock_analyzer_and_preemption(@analyzer_cfg)) == 0u8);
-
     // Negative twin: corrupt inline carrier payload tag and verify refusal propagates through facade.
     bundle.sync_and_borrows.inline_carrier_fields[0u64].payload_tag = 32u64;
     require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
-}
-
-machine init_linear_csr_graph(
-    node_count: u64,
-    idx: u64,
-    conflict_offsets: @mutable [u64],
-    conflict_nodes: @mutable [u64],
-    kernel_edges: @mutable [|sync_kernel|::LockEdge],
-    masked_reachable: @mutable [bool],
-    masked_edges: @mutable [|sync_masked|::MaskedCfgEdge]
-)
-    requires node_count >= 2u64
-    requires node_count <= 128u64
-    requires node_count + 1u64 <= conflict_offsets.length
-    requires node_count <= conflict_nodes.length
-    requires node_count - 1u64 <= kernel_edges.length
-    requires node_count <= masked_reachable.length
-    requires node_count - 1u64 <= masked_edges.length
-    requires idx <= node_count
-    terminates by node_count - idx {
-    transition idx == node_count {
-        true -> {
-            conflict_offsets[idx] = node_count;
-        },
-        false -> {
-            conflict_offsets[idx] = idx;
-            conflict_nodes[idx] = idx;
-            masked_reachable[idx] = true;
-            match idx < node_count - 1u64 {
-                true -> {
-                    kernel_edges[idx] = |sync_kernel|::LockEdge { before: idx, after: idx + 1u64 };
-                    masked_edges[idx] = |sync_masked|::MaskedCfgEdge {
-                        from: idx,
-                        to: idx + 1u64,
-                        must_unmask: false,
-                        consumed_wake_edge: false
-                    };
-                },
-                false -> {}
-            };
-            init_linear_csr_graph(node_count, idx + 1u64, conflict_offsets, conflict_nodes, kernel_edges, masked_reachable, masked_edges)
-        }
-    }
-}
-
-machine test_stage1_kernel_slices()
-    crashes? Trap {
-    // 70 nodes (> 64 bitmask cap and > 8 legacy cap), 6 participants (> 4), 10 protocol steps (> 8).
-    mutable conflict_offsets: [u64; 71];
-    mutable conflict_nodes: [u64; 70];
-    mutable kernel_edges: [|sync_kernel|::LockEdge; 70];
-    mutable masked_reachable: [bool; 70];
-    mutable masked_edges: [|sync_masked|::MaskedCfgEdge; 70];
-    init_linear_csr_graph(
-        70u64,
-        0u64,
-        @mutable conflict_offsets[..],
-        @mutable conflict_nodes[..],
-        @mutable kernel_edges[..],
-        @mutable masked_reachable[..],
-        @mutable masked_edges[..]
-    );
-
-    // 6 participants, 10 steps: participant 0 enables signal 1, participants 1..5 wait on signal 1 then enable next signal.
-    mutable pool_caps: [u64; 6] = [1u64, 1u64, 1u64, 1u64, 1u64, 1u64];
-    mutable steps: [|sync_kernel|::ProtocolStep; 10];
-    steps[0u64] = |sync_kernel|::ProtocolStep {
-        kind: |sync_kernel|::STEP_ENABLE_SIGNAL,
-        signal_mask: 1u64,
-        pool: |sync_kernel|::NO_POOL,
-        permits: 0u64
-    };
-    steps[1u64] = |sync_kernel|::ProtocolStep {
-        kind: |sync_kernel|::STEP_WAIT_SIGNAL,
-        signal_mask: 1u64,
-        pool: |sync_kernel|::NO_POOL,
-        permits: 0u64
-    };
-    steps[2u64] = |sync_kernel|::ProtocolStep {
-        kind: |sync_kernel|::STEP_ENABLE_SIGNAL,
-        signal_mask: 2u64,
-        pool: |sync_kernel|::NO_POOL,
-        permits: 0u64
-    };
-    steps[3u64] = |sync_kernel|::ProtocolStep {
-        kind: |sync_kernel|::STEP_WAIT_SIGNAL,
-        signal_mask: 2u64,
-        pool: |sync_kernel|::NO_POOL,
-        permits: 0u64
-    };
-    steps[4u64] = |sync_kernel|::ProtocolStep {
-        kind: |sync_kernel|::STEP_ENABLE_SIGNAL,
-        signal_mask: 4u64,
-        pool: |sync_kernel|::NO_POOL,
-        permits: 0u64
-    };
-    steps[5u64] = |sync_kernel|::ProtocolStep {
-        kind: |sync_kernel|::STEP_WAIT_SIGNAL,
-        signal_mask: 4u64,
-        pool: |sync_kernel|::NO_POOL,
-        permits: 0u64
-    };
-    steps[6u64] = |sync_kernel|::ProtocolStep {
-        kind: |sync_kernel|::STEP_ENABLE_SIGNAL,
-        signal_mask: 8u64,
-        pool: |sync_kernel|::NO_POOL,
-        permits: 0u64
-    };
-    steps[7u64] = |sync_kernel|::ProtocolStep {
-        kind: |sync_kernel|::STEP_WAIT_SIGNAL,
-        signal_mask: 8u64,
-        pool: |sync_kernel|::NO_POOL,
-        permits: 0u64
-    };
-    steps[8u64] = |sync_kernel|::ProtocolStep {
-        kind: |sync_kernel|::STEP_ENABLE_SIGNAL,
-        signal_mask: 16u64,
-        pool: |sync_kernel|::NO_POOL,
-        permits: 0u64
-    };
-    steps[9u64] = |sync_kernel|::ProtocolStep {
-        kind: |sync_kernel|::STEP_WAIT_SIGNAL,
-        signal_mask: 16u64,
-        pool: |sync_kernel|::NO_POOL,
-        permits: 0u64
-    };
-    let participants: [|sync_kernel|::ParticipantSlice; 6] = [
-        |sync_kernel|::ParticipantSlice { start: 0u64, len: 1u64 },
-        |sync_kernel|::ParticipantSlice { start: 1u64, len: 2u64 },
-        |sync_kernel|::ParticipantSlice { start: 3u64, len: 2u64 },
-        |sync_kernel|::ParticipantSlice { start: 5u64, len: 2u64 },
-        |sync_kernel|::ParticipantSlice { start: 7u64, len: 2u64 },
-        |sync_kernel|::ParticipantSlice { start: 9u64, len: 1u64 }
-    ];
-
-    mutable graph_offsets: [u64; 71];
-    mutable graph_targets: [u64; 256];
-    mutable graph_color: [u8; 70];
-    mutable graph_stack_node: [u64; 70];
-    mutable graph_stack_cursor: [u64; 70];
-    mutable graph_active: [bool; 70];
-    mutable proto_rows: [|sync_model|::ProtocolStepRow; 10];
-    mutable proto_slices: [|sync_model|::ParticipantProtocolRow; 6];
-    mutable proto_pc: [u64; 6];
-    mutable proto_enabled: [bool; 64];
-    mutable proto_caps: [u64; 6];
-
-    let cfg: |sync_and_borrows_verifier|::SyncKernelScalarConfig = |sync_and_borrows_verifier|::SyncKernelScalarConfig {
-        kernel_node_count: 70u64,
-        masked_block_count: 70u64,
-        signal_write_effect: |sync_predicates|::eff_store(1u64),
-        required_wait_predicate: |sync_predicates|::pred_ne(0u64),
-        protocol_initial_signals: 0u64,
-        protocol_pool_count: 6u64,
-        protocol_participant_count: 6u64
-    };
-
-    mutable tokens: [|token_wait|::LiveToken; 10];
-    mutable projections: [|token_wait|::Projection; 1];
-    mutable interrupt_locks: [|token_wait|::PlacePath; 1];
-    mutable wait_edges: [|token_wait|::WaitEdge; 10];
-    let ok_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_sync_kernel_slices(
-        @cfg,
-        @tokens[..],
-        @projections[..0],
-        @interrupt_locks[..0],
-        @mutable wait_edges[..],
-        @conflict_offsets[..],
-        @conflict_nodes[..],
-        @kernel_edges[0u64..69u64],
-        @masked_reachable[..],
-        @masked_edges[0u64..69u64],
-        @mutable pool_caps[..],
-        @steps[..],
-        @participants[..],
-        @mutable graph_offsets[..],
-        @mutable graph_targets[..],
-        @mutable graph_color[..],
-        @mutable graph_stack_node[..],
-        @mutable graph_stack_cursor[..],
-        @mutable graph_active[..],
-        @mutable proto_rows[..],
-        @mutable proto_slices[..],
-        @mutable proto_pc[..],
-        @mutable proto_enabled[..],
-        @mutable proto_caps[..]
-    );
-    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
-
-    // Negative twin: undersized color scratch fails closed with REFUSAL_SYNC_KERNEL_FAILED.
-    let small_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_sync_kernel_slices(
-        @cfg,
-        @tokens[..],
-        @projections[..0],
-        @interrupt_locks[..0],
-        @mutable wait_edges[..],
-        @conflict_offsets[..],
-        @conflict_nodes[..],
-        @kernel_edges[0u64..69u64],
-        @masked_reachable[..],
-        @masked_edges[0u64..69u64],
-        @mutable pool_caps[..],
-        @steps[..],
-        @participants[..],
-        @mutable graph_offsets[..],
-        @mutable graph_targets[..],
-        @mutable graph_color[0u64..32u64],
-        @mutable graph_stack_node[..],
-        @mutable graph_stack_cursor[..],
-        @mutable graph_active[..],
-        @mutable proto_rows[..],
-        @mutable proto_slices[..],
-        @mutable proto_pc[..],
-        @mutable proto_enabled[..],
-        @mutable proto_caps[..]
-    );
-    require_true(|refusals|::pillar_refusal_code(small_res) == |refusals|::REFUSAL_SYNC_KERNEL_FAILED);
-
-    // Negative twin: lock-order cycle 69 -> 0 above 64 nodes fails closed.
-    kernel_edges[69u64] = |sync_kernel|::LockEdge { before: 69u64, after: 0u64 };
-    let cyc_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_sync_kernel_slices(
-        @cfg,
-        @tokens[..],
-        @projections[..0],
-        @interrupt_locks[..0],
-        @mutable wait_edges[..],
-        @conflict_offsets[..],
-        @conflict_nodes[..],
-        @kernel_edges[..],
-        @masked_reachable[..],
-        @masked_edges[0u64..69u64],
-        @mutable pool_caps[..],
-        @steps[..],
-        @participants[..],
-        @mutable graph_offsets[..],
-        @mutable graph_targets[..],
-        @mutable graph_color[..],
-        @mutable graph_stack_node[..],
-        @mutable graph_stack_cursor[..],
-        @mutable graph_active[..],
-        @mutable proto_rows[..],
-        @mutable proto_slices[..],
-        @mutable proto_pc[..],
-        @mutable proto_enabled[..],
-        @mutable proto_caps[..]
-    );
-    require_true(|refusals|::pillar_refusal_code(cyc_res) == |refusals|::REFUSAL_SYNC_KERNEL_FAILED);
-}
-
-machine test_stage2_3_wait_boundary_slices()
-    crashes? Trap {
-    // 6 wait participants (> 4 legacy cap) in a 5-step monotone discharge chain,
-    // plus a 5-parameter external boundary (> 3 legacy BoundaryDecl cap).
-    let initial_writes: [|sync_model|::MustWriteRow; 0] = [];
-    let wait_participants: [|sync_model|::WaitParticipantRow; 6] = [
-        |sync_model|::WaitParticipantRow {
-            wait_start: 0u64,
-            wait_len: 0u64,
-            write_start: 0u64,
-            write_len: 1u64,
-            may_diverge: false,
-            may_crash: false,
-            has_unknown_call: false
-        },
-        |sync_model|::WaitParticipantRow {
-            wait_start: 0u64,
-            wait_len: 1u64,
-            write_start: 1u64,
-            write_len: 1u64,
-            may_diverge: false,
-            may_crash: false,
-            has_unknown_call: false
-        },
-        |sync_model|::WaitParticipantRow {
-            wait_start: 1u64,
-            wait_len: 1u64,
-            write_start: 2u64,
-            write_len: 1u64,
-            may_diverge: false,
-            may_crash: false,
-            has_unknown_call: false
-        },
-        |sync_model|::WaitParticipantRow {
-            wait_start: 2u64,
-            wait_len: 1u64,
-            write_start: 3u64,
-            write_len: 1u64,
-            may_diverge: false,
-            may_crash: false,
-            has_unknown_call: false
-        },
-        |sync_model|::WaitParticipantRow {
-            wait_start: 3u64,
-            wait_len: 1u64,
-            write_start: 4u64,
-            write_len: 1u64,
-            may_diverge: false,
-            may_crash: false,
-            has_unknown_call: false
-        },
-        |sync_model|::WaitParticipantRow {
-            wait_start: 4u64,
-            wait_len: 1u64,
-            write_start: 5u64,
-            write_len: 0u64,
-            may_diverge: false,
-            may_crash: false,
-            has_unknown_call: false
-        }
-    ];
-    let wait_obligations: [|sync_model|::WaitObligationRow; 5] = [
-        |sync_model|::WaitObligationRow {
-            resource_id: 1u64,
-            exact_path: true,
-            predicate: |sync_model|::ValuePredicateRow { kind: |sync_model|::PRED_NE, mask: 0u64, value: 0u64 },
-            machine_id: 1u64,
-            operation_id: 1u64
-        },
-        |sync_model|::WaitObligationRow {
-            resource_id: 2u64,
-            exact_path: true,
-            predicate: |sync_model|::ValuePredicateRow { kind: |sync_model|::PRED_NE, mask: 0u64, value: 0u64 },
-            machine_id: 2u64,
-            operation_id: 2u64
-        },
-        |sync_model|::WaitObligationRow {
-            resource_id: 3u64,
-            exact_path: true,
-            predicate: |sync_model|::ValuePredicateRow { kind: |sync_model|::PRED_NE, mask: 0u64, value: 0u64 },
-            machine_id: 3u64,
-            operation_id: 3u64
-        },
-        |sync_model|::WaitObligationRow {
-            resource_id: 4u64,
-            exact_path: true,
-            predicate: |sync_model|::ValuePredicateRow { kind: |sync_model|::PRED_NE, mask: 0u64, value: 0u64 },
-            machine_id: 4u64,
-            operation_id: 4u64
-        },
-        |sync_model|::WaitObligationRow {
-            resource_id: 5u64,
-            exact_path: true,
-            predicate: |sync_model|::ValuePredicateRow { kind: |sync_model|::PRED_NE, mask: 0u64, value: 0u64 },
-            machine_id: 5u64,
-            operation_id: 5u64
-        }
-    ];
-    let participant_writes: [|sync_model|::MustWriteRow; 5] = [
-        |sync_model|::MustWriteRow {
-            resource_id: 1u64,
-            exact_path: true,
-            effect: |sync_model|::WriteEffectRow { kind: |sync_model|::EFF_STORE_CONST, value: 1u64 }
-        },
-        |sync_model|::MustWriteRow {
-            resource_id: 2u64,
-            exact_path: true,
-            effect: |sync_model|::WriteEffectRow { kind: |sync_model|::EFF_STORE_CONST, value: 1u64 }
-        },
-        |sync_model|::MustWriteRow {
-            resource_id: 3u64,
-            exact_path: true,
-            effect: |sync_model|::WriteEffectRow { kind: |sync_model|::EFF_STORE_CONST, value: 1u64 }
-        },
-        |sync_model|::MustWriteRow {
-            resource_id: 4u64,
-            exact_path: true,
-            effect: |sync_model|::WriteEffectRow { kind: |sync_model|::EFF_STORE_CONST, value: 1u64 }
-        },
-        |sync_model|::MustWriteRow {
-            resource_id: 5u64,
-            exact_path: true,
-            effect: |sync_model|::WriteEffectRow { kind: |sync_model|::EFF_STORE_CONST, value: 1u64 }
-        }
-    ];
-
-    let sync_types: [|sync_reach|::TypeNode; 2] = [
-        |sync_reach|::TypeNode {
-            type_id: 1u64,
-            has_erased_lifetimes: false,
-            shape: |sync_reach|::SHAPE_SCALAR,
-            has_atomic_field: false,
-            child_a: 0u64,
-            child_b: 0u64
-        },
-        |sync_reach|::TypeNode {
-            type_id: 2u64,
-            has_erased_lifetimes: false,
-            shape: |sync_reach|::SHAPE_ATOMIC_CELL,
-            has_atomic_field: true,
-            child_a: 0u64,
-            child_b: 0u64
-        }
-    ];
-    let sync_boundaries: [|sync_reach|::BoundarySliceDecl; 1] = [|sync_reach|::BoundarySliceDecl { boundary_id: 99u64, exec_kind: |sync_reach|::EXEC_NORMAL, has_abi: true, has_callbacks_or_sync: false, attachment_type: 0u64, result_type: 0u64, params_start: 0u64, params_len: 5u64 }];
-    mutable param_pool: [u64; 5] = [1u64, 1u64, 1u64, 1u64, 1u64];
-    mutable unblocked: [bool; 6];
-    mutable reach_seen: [bool; 4];
-    mutable reach_queue: [u64; 4];
-
-    let cfg: |sync_and_borrows_verifier|::SyncWaitAndBoundaryScalarConfig = |sync_and_borrows_verifier|::SyncWaitAndBoundaryScalarConfig {
-        checked_boundary_id: 99u64,
-        sync_admission_granted: false
-    };
-
-    let ok_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_wait_discharge_and_boundaries_slices(
-        @cfg,
-        @initial_writes[..],
-        @wait_participants[..],
-        @wait_obligations[..],
-        @participant_writes[..],
-        @mutable unblocked[..],
-        @sync_types[..],
-        @sync_boundaries[..],
-        @param_pool[..],
-        @mutable reach_seen[..],
-        @mutable reach_queue[..]
-    );
-    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
-
-    // Negative twin: undersized unblocked_participants scratch fails closed.
-    let small_unblocked: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_wait_discharge_and_boundaries_slices(
-        @cfg,
-        @initial_writes[..],
-        @wait_participants[..],
-        @wait_obligations[..],
-        @participant_writes[..],
-        @mutable unblocked[0u64..4u64],
-        @sync_types[..],
-        @sync_boundaries[..],
-        @param_pool[..],
-        @mutable reach_seen[..],
-        @mutable reach_queue[..]
-    );
-    require_true(|refusals|::pillar_refusal_code(small_unblocked) == |refusals|::REFUSAL_SYNC_WAIT_DISCHARGE);
-
-    // Negative twin: atomic type in 5th parameter (index 4, beyond legacy 3-param cap) is caught.
-    param_pool[4u64] = 2u64;
-    let atomic_p4: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_wait_discharge_and_boundaries_slices(
-        @cfg,
-        @initial_writes[..],
-        @wait_participants[..],
-        @wait_obligations[..],
-        @participant_writes[..],
-        @mutable unblocked[..],
-        @sync_types[..],
-        @sync_boundaries[..],
-        @param_pool[..],
-        @mutable reach_seen[..],
-        @mutable reach_queue[..]
-    );
-    require_true(|refusals|::pillar_refusal_code(atomic_p4) == |refusals|::REFUSAL_SYNC_BOUNDARY_UNADMITTED);
-}
-
-machine init_async_block_chain(
-    blocks: @mutable [|async_mutations|::BlockDesc],
-    count: u64,
-    idx: u64
-)
-    requires count >= 1u64
-    requires count <=
-    blocks.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
-        true -> {},
-        false -> {
-            let next_slot: u64 = match idx + 1u64 < count {
-                true -> idx + 1u64,
-                false -> |async_mutations|::NO_BLOCK
-            };
-            blocks[idx] = |async_mutations|::BlockDesc {
-                in_cycle: false,
-                has_trap_before_block: false,
-                has_blocking_call: false,
-                is_unconditional_jump: idx + 1u64 < count,
-                jump_target: next_slot,
-                succ_a: next_slot,
-                succ_b: |async_mutations|::NO_BLOCK
-            };
-            init_async_block_chain(blocks, count, idx + 1u64)
-        }
-    }
-}
-
-machine test_stage4_5_async_forwarding_slices()
-    crashes? Trap {
-    // 40 async blocks (> 32 bitmask cap and > 4 legacy struct cap), targeting block 39.
-    let path_segs: [|async_mutations|::PathSeg; 1] = [|async_mutations|::PathSeg { kind: |async_mutations|::SEG_FIELD, id: 2u64 }];
-    mutable blocks: [|async_mutations|::BlockDesc; 40];
-    init_async_block_chain(@mutable blocks[..], 40u64, 0u64);
-    mutable reach_states: [u8; 40];
-    mutable async_stack: [u64; 40];
-    let fwd_nodes: [|sync_forwarding|::ForwardNode; 2] = [
-        |sync_forwarding|::ForwardNode {
-            kind: |sync_forwarding|::NODE_FORWARD_LOCAL,
-            wait_tag: 0u64,
-            callee_id: 1u64,
-            remap_ok: true,
-            remap_delta: 0u64
-        },
-        |sync_forwarding|::ForwardNode {
-            kind: |sync_forwarding|::NODE_LEAF_WAIT,
-            wait_tag: 7u64,
-            callee_id: 0u64,
-            remap_ok: true,
-            remap_delta: 0u64
-        }
-    ];
-    let cfg: |sync_and_borrows_verifier|::SyncAsyncAndForwardingScalarConfig = |sync_and_borrows_verifier|::SyncAsyncAndForwardingScalarConfig {
-        async_event_kind: |async_mutations|::EVENT_STORE,
-        async_has_known_scalar: true,
-        async_scalar_is_nonzero: true,
-        async_entry_slot: 0u64,
-        async_target_block_slot: 39u64,
-        require_async_enabling_write: true,
-        forward_entry_node: 0u64,
-        require_forwarded_wait_found: true,
-        owned_step_spec: |sync_forwarding|::OwnedTransferSpec {
-            action: |sync_forwarding|::ACT_PREPARE,
-            has_structural_result: true,
-            has_backing_arg: true,
-            scalar_arg_count: 1u64,
-            extra_structural_arg_count: 0u64,
-            has_owner_arg: false,
-            token_is_ready: true,
-            shape_matches_worker: true,
-            has_rejected_case: false,
-            selected_arm: |sync_forwarding|::ARM_EXECUTE,
-            worker_scalar_param_count: 0u64,
-            worker_structural_param_count: 1u64
-        }
-    };
-
-    let ok_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_async_and_forwarding_slices(
-        @cfg,
-        @path_segs[..],
-        @blocks[..],
-        @mutable reach_states[..],
-        @mutable async_stack[..],
-        @fwd_nodes[..]
-    );
-    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
-
-    // Negative twin: undersized reach scratch fails closed.
-    let small_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_async_and_forwarding_slices(
-        @cfg,
-        @path_segs[..],
-        @blocks[..],
-        @mutable reach_states[0u64..32u64],
-        @mutable async_stack[..],
-        @fwd_nodes[..]
-    );
-    require_true(|refusals|::pillar_refusal_code(small_res) == |refusals|::REFUSAL_SYNC_ASYNC_MUTATION);
-
-    // Negative twin: cycle on block 35 prevents entry-must reachability at block 39.
-    blocks[35u64].in_cycle = true;
-    let cyc_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_async_and_forwarding_slices(
-        @cfg,
-        @path_segs[..],
-        @blocks[..],
-        @mutable reach_states[..],
-        @mutable async_stack[..],
-        @fwd_nodes[..]
-    );
-    require_true(|refusals|::pillar_refusal_code(cyc_res) == |refusals|::REFUSAL_SYNC_ASYNC_MUTATION);
 }
 
 machine init_suspension_births_and_surviving(
@@ -1362,418 +650,8 @@ public machine test_unbounded_sync_and_borrows_verifier_slices_and_fail_closed_b
 )
     satisfies OwnershipAndSyncVerifierTests::run
     crashes? Trap {
-    test_stage1_kernel_slices();
-    test_stage2_3_wait_boundary_slices();
-    test_stage4_5_async_forwarding_slices();
     test_stage6_7_suspension_slices();
     test_stage8_10_borrows_shared_mut_slices(bundle);
-}
-
-machine init_lock_protocol_chain(
-    events: @mutable [|lock_order_checks|::ProtocolEventRow],
-    initial_stores: @mutable [|lock_order_checks|::InitialStoreRow],
-    edge_count: u64,
-    idx: u64
-)
-    requires edge_count <= 32u64
-    requires edge_count <= initial_stores.length
-    requires edge_count + edge_count <= events.length
-    requires idx <= edge_count
-    terminates by edge_count - idx {
-    transition idx == edge_count {
-        true -> {},
-        false -> {
-            let wait_while_zero: |lock_order_checks|::SpinCond = |lock_order_checks|::SpinCond { positive: true, target: 0u64 };
-            let res_id: u64 = idx + 1u64;
-            initial_stores[idx] = |lock_order_checks|::InitialStoreRow { resource: res_id, value: 0u64 };
-            // Place each worker's wait before its write so worker k+1 waits on signal k+1 before writing signal k+2.
-            events[idx] = |lock_order_checks|::ProtocolEventRow {
-                worker: idx + 1u64,
-                kind: |lock_order_checks|::EV_WAIT_SIGNAL,
-                resource: res_id,
-                is_local: false,
-                cond: wait_while_zero,
-                value: 0u64,
-                guaranteed: false
-            };
-            events[edge_count + idx] = |lock_order_checks|::ProtocolEventRow {
-                worker: idx,
-                kind: |lock_order_checks|::EV_WRITE_SIGNAL,
-                resource: res_id,
-                is_local: false,
-                cond: wait_while_zero,
-                value: 1u64,
-                guaranteed: true
-            };
-            init_lock_protocol_chain(events, initial_stores, edge_count, idx + 1u64)
-        }
-    }
-}
-
-machine init_owned_type_chain(
-    types: @mutable [|lock_order_transfer|::OwnedType],
-    fields: @mutable [|lock_order_transfer|::OwnedField],
-    count: u64,
-    idx: u64
-)
-    requires count >= 2u64
-    requires count <= 64u64
-    requires count <= types.length
-    requires count - 1u64 <= fields.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
-        true -> {},
-        false -> {
-            match idx + 1u64 < count {
-                true -> {
-                    types[idx] = |lock_order_transfer|::OwnedType {
-                        id: idx + 1u64,
-                        shape: |lock_order_transfer|::SHAPE_RECORD,
-                        has_erased_lifetimes: false,
-                        element_type: 0u64,
-                        fields_start: idx,
-                        fields_len: 1u64
-                    };
-                    fields[idx] = |lock_order_transfer|::OwnedField {
-                        kind: |lock_order_transfer|::FIELD_STRUCTURAL,
-                        target_type: idx + 2u64,
-                        is_erased: false
-                    };
-                },
-                false -> {
-                    types[idx] = |lock_order_transfer|::OwnedType {
-                        id: idx + 1u64,
-                        shape: |lock_order_transfer|::SHAPE_OWNED_LEAF,
-                        has_erased_lifetimes: false,
-                        element_type: 0u64,
-                        fields_start: 0u64,
-                        fields_len: 0u64
-                    };
-                }
-            };
-            init_owned_type_chain(types, fields, count, idx + 1u64)
-        }
-    }
-}
-
-machine init_order_edge_chain(
-    edges: @mutable [|lock_orchestration|::OrderEdge],
-    count: u64,
-    idx: u64
-)
-    requires count <= 64u64
-    requires count <= edges.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
-        true -> {},
-        false -> {
-            edges[idx] = |lock_orchestration|::OrderEdge {
-                before: |lock_orchestration|::LockKey {
-                    kind: |lock_orchestration|::SUBJECT_FORMAL,
-                    root_id: 0u64,
-                    field_id: idx + 1u64
-                },
-                after: |lock_orchestration|::LockKey {
-                    kind: |lock_orchestration|::SUBJECT_FORMAL,
-                    root_id: 0u64,
-                    field_id: idx + 2u64
-                },
-                machine_id: 1u64,
-                operation_id: idx + 1u64
-            };
-            init_order_edge_chain(edges, count, idx + 1u64)
-        }
-    }
-}
-
-machine test_lock_stage1_resources_slices()
-    crashes? Trap {
-    // 6 base segments + 6 suffix segments = 12 extended segments (> 8 legacy cap).
-    let base_path: [|lock_order_types|::PathSeg; 6] = [
-        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 1u64 },
-        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 2u64 },
-        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 3u64 },
-        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 4u64 },
-        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 5u64 },
-        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 6u64 }
-    ];
-    let suffix_path: [|lock_order_types|::PathSeg; 6] = [
-        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 7u64 },
-        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 8u64 },
-        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 9u64 },
-        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 10u64 },
-        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 11u64 },
-        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 12u64 }
-    ];
-    mutable extended_buf: [|lock_order_types|::PathSeg; 12];
-    let regions: [|lock_order_types|::LockResourceSpec; 0] = [];
-    let segs: [|lock_order_types|::PathSeg; 2] = [
-        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 10u64 },
-        |lock_order_types|::PathSeg { kind: |lock_order_types|::SEG_FIELD, value: 20u64 }
-    ];
-    let cfg: |lock_order_verifier|::LockResourceScalarConfig = |lock_order_verifier|::LockResourceScalarConfig {
-        first_resource: |lock_order_types|::LockResourceSpec {
-            kind: |lock_order_types|::RES_FORMAL,
-            owner_id: 0u64,
-            path_start: 0u64,
-            path_len: 1u64,
-            regions_start: 0u64,
-            regions_len: 0u64
-        },
-        second_resource: |lock_order_types|::LockResourceSpec {
-            kind: |lock_order_types|::RES_FORMAL,
-            owner_id: 0u64,
-            path_start: 1u64,
-            path_len: 1u64,
-            regions_start: 0u64,
-            regions_len: 0u64
-        },
-        require_resources_disjoint: true
-    };
-
-    let ok_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_lock_resources_slices(
-        @cfg,
-        @base_path[..],
-        @suffix_path[..],
-        @mutable extended_buf[..],
-        @regions[..],
-        @segs[..]
-    );
-    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
-
-    // Negative twin: undersized extended_buf (8 < 12) fails closed.
-    let small_buf: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_lock_resources_slices(
-        @cfg,
-        @base_path[..],
-        @suffix_path[..],
-        @mutable extended_buf[0u64..8u64],
-        @regions[..],
-        @segs[..]
-    );
-    require_true(|refusals|::pillar_refusal_code(small_buf) == |refusals|::REFUSAL_LOCK_RESOURCE_CONFLICT);
-}
-
-machine test_lock_stage2_3_acquisition_transfer_slices()
-    crashes? Trap {
-    // 10 workers (> 8 legacy cap) & 18 protocol events (> 8 legacy cap),
-    // 36 owned types (> 32 legacy bitmask cap), and 12 merged held locks (> 8 legacy cap).
-    mutable events: [|lock_order_checks|::ProtocolEventRow; 18];
-    mutable init_stores: [|lock_order_checks|::InitialStoreRow; 9];
-    init_lock_protocol_chain(@mutable events[..], @mutable init_stores[..], 9u64, 0u64);
-    mutable signals: [|lock_order_checks|::ResourceEntry; 16];
-    mutable locks: [|lock_order_checks|::ResourceEntry; 4];
-    mutable signal_flags: [u8; 16];
-    mutable lock_owner: [u64; 4];
-    mutable held_locks: [bool; 4];
-    mutable cursors: [u64; 10];
-
-    mutable owned_types: [|lock_order_transfer|::OwnedType; 36];
-    mutable owned_fields: [|lock_order_transfer|::OwnedField; 35];
-    init_owned_type_chain(@mutable owned_types[..], @mutable owned_fields[..], 36u64, 0u64);
-    mutable owned_seen: [bool; 36];
-    mutable owned_stack: [u64; 36];
-
-    let existing_held: [|lock_order_transfer|::HeldLock; 6] = [
-        |lock_order_transfer|::HeldLock { resource_id: 1u64, condition: 0u64 },
-        |lock_order_transfer|::HeldLock { resource_id: 3u64, condition: 0u64 },
-        |lock_order_transfer|::HeldLock { resource_id: 5u64, condition: 0u64 },
-        |lock_order_transfer|::HeldLock { resource_id: 7u64, condition: 0u64 },
-        |lock_order_transfer|::HeldLock { resource_id: 9u64, condition: 0u64 },
-        |lock_order_transfer|::HeldLock { resource_id: 11u64, condition: 0u64 }
-    ];
-    let incoming_held: [|lock_order_transfer|::HeldLock; 6] = [
-        |lock_order_transfer|::HeldLock { resource_id: 2u64, condition: 0u64 },
-        |lock_order_transfer|::HeldLock { resource_id: 4u64, condition: 0u64 },
-        |lock_order_transfer|::HeldLock { resource_id: 6u64, condition: 0u64 },
-        |lock_order_transfer|::HeldLock { resource_id: 8u64, condition: 0u64 },
-        |lock_order_transfer|::HeldLock { resource_id: 10u64, condition: 0u64 },
-        |lock_order_transfer|::HeldLock { resource_id: 12u64, condition: 0u64 }
-    ];
-    mutable merged_held: [|lock_order_transfer|::HeldLock; 12];
-
-    let cfg: |lock_order_verifier|::LockAcquisitionAndTransferScalarConfig = |lock_order_verifier|::LockAcquisitionAndTransferScalarConfig {
-        acquisition_update_kind: |lock_order_checks|::UPDATE_COMPARE_EXCHANGE,
-        acquisition_expected: 0u64,
-        acquisition_replacement: 1u64,
-        acquisition_while_cond: |lock_order_checks|::SpinCond { positive: false, target: 0u64 },
-        protocol_worker_count: 10u64,
-        owned_root_type: 1u64
-    };
-
-    let ok_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_lock_acquisition_and_transfer_slices(
-        @cfg,
-        @events[..],
-        @init_stores[..],
-        @mutable signals[..],
-        @mutable locks[..],
-        @mutable signal_flags[..],
-        @mutable lock_owner[..],
-        @mutable held_locks[..],
-        @mutable cursors[..],
-        @owned_types[..],
-        @owned_fields[..],
-        @mutable owned_seen[..],
-        @mutable owned_stack[..],
-        @existing_held[..],
-        @incoming_held[..],
-        @mutable merged_held[..]
-    );
-    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
-
-    // Negative twin: undersized worker cursors (8 < 10) fails closed.
-    let small_cursors: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_lock_acquisition_and_transfer_slices(
-        @cfg,
-        @events[..],
-        @init_stores[..],
-        @mutable signals[..],
-        @mutable locks[..],
-        @mutable signal_flags[..],
-        @mutable lock_owner[..],
-        @mutable held_locks[..],
-        @mutable cursors[0u64..8u64],
-        @owned_types[..],
-        @owned_fields[..],
-        @mutable owned_seen[..],
-        @mutable owned_stack[..],
-        @existing_held[..],
-        @incoming_held[..],
-        @mutable merged_held[..]
-    );
-    require_true(|refusals|::pillar_refusal_code(small_cursors) == |refusals|::REFUSAL_LOCK_ACQUISITION_PROTOCOL);
-
-    // Negative twin: undersized owned_seen scratch (16 < 36) fails closed.
-    let small_seen: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_lock_acquisition_and_transfer_slices(
-        @cfg,
-        @events[..],
-        @init_stores[..],
-        @mutable signals[..],
-        @mutable locks[..],
-        @mutable signal_flags[..],
-        @mutable lock_owner[..],
-        @mutable held_locks[..],
-        @mutable cursors[..],
-        @owned_types[..],
-        @owned_fields[..],
-        @mutable owned_seen[0u64..16u64],
-        @mutable owned_stack[..],
-        @existing_held[..],
-        @incoming_held[..],
-        @mutable merged_held[..]
-    );
-    require_true(|refusals|::pillar_refusal_code(small_seen) == |refusals|::REFUSAL_LOCK_TRANSFER_OWNERSHIP);
-
-    // Negative twin: undersized merged_held_locks output (8 < 12) fails closed.
-    let small_merge: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_lock_acquisition_and_transfer_slices(
-        @cfg,
-        @events[..],
-        @init_stores[..],
-        @mutable signals[..],
-        @mutable locks[..],
-        @mutable signal_flags[..],
-        @mutable lock_owner[..],
-        @mutable held_locks[..],
-        @mutable cursors[..],
-        @owned_types[..],
-        @owned_fields[..],
-        @mutable owned_seen[..],
-        @mutable owned_stack[..],
-        @existing_held[..],
-        @incoming_held[..],
-        @mutable merged_held[0u64..8u64]
-    );
-    require_true(|refusals|::pillar_refusal_code(small_merge) == |refusals|::REFUSAL_LOCK_TRANSFER_OWNERSHIP);
-
-    // Negative twin: non-owned leaf at depth 35 (beyond 32-type bitmask cap) is caught.
-    owned_types[35u64].shape = |lock_order_transfer|::SHAPE_BORROW_OR_OPAQUE;
-    let bad_leaf: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_lock_acquisition_and_transfer_slices(
-        @cfg,
-        @events[..],
-        @init_stores[..],
-        @mutable signals[..],
-        @mutable locks[..],
-        @mutable signal_flags[..],
-        @mutable lock_owner[..],
-        @mutable held_locks[..],
-        @mutable cursors[..],
-        @owned_types[..],
-        @owned_fields[..],
-        @mutable owned_seen[..],
-        @mutable owned_stack[..],
-        @existing_held[..],
-        @incoming_held[..],
-        @mutable merged_held[..]
-    );
-    require_true(|refusals|::pillar_refusal_code(bad_leaf) == |refusals|::REFUSAL_LOCK_TRANSFER_OWNERSHIP);
-}
-
-machine test_lock_stage8_orchestration_slices(
-    bundle: @mutable VerificationFixture
-)
-    crashes? Trap {
-    init_valid_bundle(bundle);
-    // 16 acyclic order edges (> 8 legacy cap): 1 -> 2 -> ... -> 17.
-    mutable edges: [|lock_orchestration|::OrderEdge; 17];
-    init_order_edge_chain(@mutable edges[..], 16u64, 0u64);
-    mutable reached: [bool; 17];
-    let empty_events: [|lock_orchestration|::ProtoEvent; 0] = [];
-    let cfg: |lock_order_verifier|::LockOrchestrationScalarConfig = |lock_order_verifier|::LockOrchestrationScalarConfig {
-        worker_gate_state: bundle.lock_order.ordering.worker_gate_state
-    };
-
-    let ok_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_global_lock_order_slices(
-        @cfg,
-        @edges[0u64..16u64],
-        @mutable reached[..],
-        @empty_events[..],
-        @empty_events[..]
-    );
-    require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
-
-    // Negative twin: undersized reached scratch (8 < 16) fails closed.
-    let small_reached: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_global_lock_order_slices(
-        @cfg,
-        @edges[0u64..16u64],
-        @mutable reached[0u64..8u64],
-        @empty_events[..],
-        @empty_events[..]
-    );
-    require_true(|refusals|::pillar_refusal_code(small_reached) == |refusals|::REFUSAL_LOCK_ORDER_CYCLE);
-
-    // Negative twin: back-edge 17 -> 1 at index 16 creates a 17-edge cycle.
-    edges[16u64] = |lock_orchestration|::OrderEdge {
-        before: |lock_orchestration|::LockKey {
-            kind: |lock_orchestration|::SUBJECT_FORMAL,
-            root_id: 0u64,
-            field_id: 17u64
-        },
-        after: |lock_orchestration|::LockKey {
-            kind: |lock_orchestration|::SUBJECT_FORMAL,
-            root_id: 0u64,
-            field_id: 1u64
-        },
-        machine_id: 2u64,
-        operation_id: 99u64
-    };
-    let cyc_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_global_lock_order_slices(
-        @cfg,
-        @edges[..],
-        @mutable reached[..],
-        @empty_events[..],
-        @empty_events[..]
-    );
-    require_true(|refusals|::pillar_refusal_code(cyc_res) == |refusals|::REFUSAL_LOCK_ORDER_CYCLE);
-}
-
-public machine test_unbounded_lock_order_verifier_slices_and_fail_closed_bounds(
-    bundle: @mutable VerificationFixture
-)
-    satisfies OwnershipAndSyncVerifierTests::run
-    crashes? Trap {
-    test_lock_stage1_resources_slices();
-    test_lock_stage2_3_acquisition_transfer_slices();
-    test_lock_stage8_orchestration_slices(bundle);
 }
 
 machine init_perm_type_chain(
@@ -2388,14 +1266,15 @@ machine require_catalog_status(
 
 machine require_kernel_status(
     outcome: |refusals|::PillarVerifyOutcome,
-    expected: u32
+    expected: u8
 )
     crashes? Trap {
     match outcome {
-        |refusals|::PillarVerifyOutcome::Admitted -> require_true(expected == |token_wait|::PROVED),
+        |refusals|::PillarVerifyOutcome::Admitted -> require_true(expected == |sync_verdict|::FAIL_NONE),
         |refusals|::PillarVerifyOutcome::Refused { reason } ->
             match reason {
-                |refusals|::SemanticVerifyRefusal::SyncKernelCheckFailed { code } -> require_true(code == expected && expected != |token_wait|::PROVED),
+                |refusals|::SemanticVerifyRefusal::SyncKernelCheckFailed { code } ->
+                    require_true(code == (expected as u32) && expected != |sync_verdict|::FAIL_NONE),
                 _ -> {
                     crash Trap;
                 }
@@ -2418,12 +1297,12 @@ public machine test_mixed_token_wait_and_interrupt_cycles(
     guard.target = reply;
     bundle.sync_and_borrows.live_tokens[0] = guard;
     bundle.sync_and_borrows.live_token_count = 1;
-    require_kernel_status(|sync_cases|::kernel(@bundle.sync_and_borrows), |token_wait|::PROVED);
+    require_kernel_status(|sync_cases|::kernel(@bundle.sync_and_borrows), |sync_verdict|::FAIL_NONE);
     // The tenth live token must be checked even when the lock graph is valid.
     bundle.sync_and_borrows.live_token_count = 10;
-    require_kernel_status(|sync_cases|::kernel(@bundle.sync_and_borrows), |token_wait|::PROVED);
+    require_kernel_status(|sync_cases|::kernel(@bundle.sync_and_borrows), |sync_verdict|::FAIL_NONE);
     bundle.sync_and_borrows.live_tokens[9].recoverable_crash = true;
-    require_kernel_status(|sync_cases|::kernel(@bundle.sync_and_borrows), |token_wait|::RECOVERABLE_CRASH);
+    require_kernel_status(|sync_cases|::kernel(@bundle.sync_and_borrows), |sync_verdict|::FAIL_TOKEN_CRASH);
     mutable obligation: |token_wait|::LiveToken;
     obligation.point = 1;
     obligation.kind = |token_wait|::OBLIGATION;
@@ -2432,7 +1311,7 @@ public machine test_mixed_token_wait_and_interrupt_cycles(
     obligation.target = lock;
     bundle.sync_and_borrows.live_tokens[1] = obligation;
     bundle.sync_and_borrows.live_token_count = 2;
-    require_kernel_status(|sync_cases|::kernel(@bundle.sync_and_borrows), |token_wait|::WAIT_CYCLE);
+    require_kernel_status(|sync_cases|::kernel(@bundle.sync_and_borrows), |sync_verdict|::FAIL_LOCK_ORDER_CYCLE);
 
     // Replace the forward wait with preemption by an installed handler.
     bundle.sync_and_borrows.live_tokens[0].internal_wait = false;
@@ -2442,9 +1321,9 @@ public machine test_mixed_token_wait_and_interrupt_cycles(
     bundle.sync_and_borrows.live_tokens[2].kind = |token_wait|::INTERRUPT_MASK_GUARD;
     bundle.sync_and_borrows.live_tokens[2].point = 1;
     bundle.sync_and_borrows.live_token_count = 3;
-    require_kernel_status(|sync_cases|::kernel(@bundle.sync_and_borrows), |token_wait|::WAIT_CYCLE);
+    require_kernel_status(|sync_cases|::kernel(@bundle.sync_and_borrows), |sync_verdict|::FAIL_LOCK_ORDER_CYCLE);
     bundle.sync_and_borrows.live_tokens[3].kind = |token_wait|::INTERRUPT_MASK_GUARD;
     bundle.sync_and_borrows.live_tokens[3].point = 0;
     bundle.sync_and_borrows.live_token_count = 4;
-    require_kernel_status(|sync_cases|::kernel(@bundle.sync_and_borrows), |token_wait|::PROVED);
+    require_kernel_status(|sync_cases|::kernel(@bundle.sync_and_borrows), |sync_verdict|::FAIL_NONE);
 }
