@@ -25,7 +25,7 @@ on the host speaker. To cross-compile, use
 `omega build --target linux_x86_64 --build-dir build build.omg` and launch the ELF on Linux.
 
 Expected exit: `0` after printing `played scale_melody.wav`; `1` on a write
-error, `2` on a playback failure (the WAV is still written). Verify with `python ../verify_wav.py scale_melody.wav --expect scale_melody --blocks=2000`
-— expect `channels=1 sampwidth=1 rate=8000 frames=16000` and eight
+error, `2` on a playback failure (the WAV is still written).
+Expect `channels=1 sampwidth=1 rate=8000 frames=16000` and eight
 estimates near 8000/31, 8000/27, 8000/24, 8000/23, 8000/20, 8000/18,
 8000/16, 8000/15 Hz. Any media player opens the WAV directly.

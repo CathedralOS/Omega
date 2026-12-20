@@ -25,6 +25,6 @@ on the host speaker. To cross-compile, use
 `omega build --target linux_x86_64 --build-dir build build.omg` and launch the ELF on Linux.
 
 Expected exit: `0` after printing `played square_tone.wav`; `1` on a write
-error, `2` on a playback failure (the WAV is still written). Verify with `python ../verify_wav.py square_tone.wav --expect square_tone` — expect
-`channels=1 sampwidth=1 rate=8000 frames=8000` and an estimate near 444 Hz.
+error, `2` on a playback failure (the WAV is still written).
+Expect `channels=1 sampwidth=1 rate=8000 frames=8000` and an estimate near 444 Hz.
 Any media player opens the WAV directly.
