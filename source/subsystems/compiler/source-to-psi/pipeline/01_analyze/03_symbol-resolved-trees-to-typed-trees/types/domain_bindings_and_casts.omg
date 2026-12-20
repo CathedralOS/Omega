@@ -590,13 +590,9 @@ machine account_domain_entry_cast(
                 },
                 (resolved_sym != |rside|::SYMBOL_NONE || local) && |type_declarations|::is_policy_domain(resolved, typed, domain_sym) -> {
                     typed.membership_domains[slot] = domain_sym;
-                    let src_kind: u8 = |tside|::type_kind(@typed.pool, src_ty);
-                    let combined_valid: bool = cast.form.entry.after_carrier && !is_placeholder && cast.form.entry.kind == |semantics|::CAST_ENTRY_ADD
-                        && (src_kind == |tside|::TY_KIND_INT || src_kind == |tside|::TY_KIND_UNTYPED_INT);
-                    let operand: u32 = match {
-                        combined_valid -> base_produced,
-                        cast.form.entry.kind == |semantics|::CAST_ENTRY_ADD -> policy_operand(tables, cast.value, src_ty, expected, typed),
-                        _ -> src_ty
+                    let operand: u32 = match cast.form.entry.kind == |semantics|::CAST_ENTRY_ADD {
+                        true -> policy_operand(tables, cast.value, src_ty, expected, typed),
+                        false -> src_ty
                     };
                     |policy_casts|::account(tables, cast, operand, slot, span_start, span_end, typed)
                 },
