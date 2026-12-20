@@ -1,0 +1,114 @@
+// Exercise the same six families as block_wire/packed_selector_tests.rs
+// through the public operation reader, including operand consumption.
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/tags.omg;
+use codecs/sections/structure/machine_body_catalog.omg as body;
+
+public trait PackedSelectorTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// A recognized selector still needs its immediate or its first operand.
+// A reserved selector must fail before either field can be read.
+machine check_family(
+    operation: u8,
+    last: u8,
+    selector: u8
+)
+    terminates by selector
+    crashes? Trap {
+    let reserved: bool = (operation == 148 && (selector == 3 || selector == 7)) || (operation == 149 && (selector == 1 || selector == 2 || selector == 4));
+    let expected: u8 = match selector > last || reserved {
+        true -> |codec|::CODEC_ERR_INVALID_TAG,
+        false -> |codec|::CODEC_ERR_UNEXPECTED_END
+    };
+    let bytes: [u8; 1] = [selector];
+    mutable reader: |wire|::WireReader;
+    let status: u8 = |body|::skip_operation_kind_payload_pub(@mutable reader, @bytes[..], operation);
+    require_true(status == expected && reader.offset == 1);
+    // These contiguous suffixes carry no immediate. Check each complete
+    // payload so a new selector cannot consume the next wire field.
+    match {
+        (operation == 142 && selector >= 158 && selector <= 166) || (operation == 148 && selector >= 27 && selector <= 30) ->
+            check_operands(operation, selector, 27),
+        (operation == 143 && selector >= 82 && selector <= 84) || (operation == 153 && selector >= 27 && selector <= 29) ->
+            check_operands(operation, selector, 14),
+        (operation == 149 && selector == 8) || (operation == 156 && selector == 9) -> check_operands(operation, selector, 40),
+        _ -> {}
+    };
+    transition selector == 0 {
+        true -> {},
+        false -> check_family(operation, last, selector - 1)
+    }
+}
+
+// Each whole-place operand is a place id, shared access and an empty path.
+machine check_operands(
+    operation: u8,
+    selector: u8,
+    expected_end: u64
+)
+    crashes? Trap {
+    mutable bytes: [u8; 40];
+    bytes[0] = selector;
+    bytes[1] = 1;
+    bytes[9] = |tags|::ACCESS_SHARED_BORROW;
+    bytes[14] = 2;
+    bytes[22] = |tags|::ACCESS_SHARED_BORROW;
+    bytes[27] = 3;
+    bytes[35] = |tags|::ACCESS_SHARED_BORROW;
+    mutable reader: |wire|::WireReader;
+    let status: u8 = |body|::skip_operation_kind_payload_pub(@mutable reader, @bytes[..], operation);
+    require_true(status == |codec|::CODEC_OK && reader.offset == expected_end);
+}
+
+public machine test_packed_integer_selectors()
+    satisfies PackedSelectorTests::run
+    crashes? Trap {
+    check_family(142, 166, 255);
+    check_family(143, 84, 255);
+    check_family(156, 9, 255);
+}
+
+public machine test_packed_float_selectors()
+    satisfies PackedSelectorTests::run
+    crashes? Trap {
+    check_family(148, 30, 255);
+    check_family(153, 29, 255);
+    check_family(149, 8, 255);
+}
+
+public machine test_shuffle_requires_all_lanes_before_checking_indexes()
+    satisfies PackedSelectorTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 9];
+    bytes[0] = 2;
+    bytes[1] = 16;
+    mutable reader: |wire|::WireReader;
+    let short: u8 = |body|::skip_operation_kind_payload_pub(@mutable reader, @bytes[..8], 142);
+    require_true(short == |codec|::CODEC_ERR_UNEXPECTED_END);
+    reader.offset = 0;
+    let invalid: u8 = |body|::skip_operation_kind_payload_pub(@mutable reader, @bytes[..], 142);
+    require_true(invalid == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && reader.offset == 9);
+    reader.offset = 0;
+    bytes[1] = 15;
+    bytes[8] = 16;
+    require_true(|body|::skip_operation_kind_payload_pub(@mutable reader, @bytes[..], 142) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    reader.offset = 0;
+    bytes[8] = 15;
+    require_true(|body|::skip_operation_kind_payload_pub(@mutable reader, @bytes[..], 142) == |codec|::CODEC_ERR_UNEXPECTED_END);
+}

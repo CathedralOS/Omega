@@ -18,7 +18,7 @@
 // Provenance:
 // Wire regression tests for block operations and assembly exits live in
 // `assembly_exit/tests.rs`, `element_view_tests.rs`, `operation_row_tests.rs`,
-// `owned_value_tests.rs`, and `unknown_tag_tests.rs`.
+// `owned_value_tests.rs`, `packed_selector_tests.rs`, and `unknown_tag_tests.rs`.
 
 pub(crate) mod assembly_exit;
 use assembly_exit::AssemblyExit;
@@ -38,6 +38,8 @@ mod element_view_tests;
 mod operation_row_tests;
 #[cfg(test)]
 mod owned_value_tests;
+#[cfg(test)]
+mod packed_selector_tests;
 #[cfg(test)]
 mod unknown_tag_tests;
 

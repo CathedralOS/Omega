@@ -1,0 +1,102 @@
+// Packed operation fields in wire_fields.rs. Read the selector and any
+// immediate, then hand the structural operands back to machine_body_catalog.
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+
+const INTEGER_BINARY: u8 = 142;
+const INTEGER_UNARY: u8 = 143;
+const FLOAT_BINARY: u8 = 148;
+const FLOAT_TERNARY: u8 = 149;
+const FLOAT_UNARY: u8 = 153;
+const INTEGER_TERNARY: u8 = 156;
+
+public machine is_packed_operation(
+    tag: u8
+) -> bool {
+    tag == INTEGER_UNARY || tag == INTEGER_BINARY || tag == INTEGER_TERNARY || tag == FLOAT_UNARY || tag == FLOAT_BINARY || tag == FLOAT_TERNARY
+}
+
+public data Operands [copy] {
+    status: u8;
+    count: u64;
+}
+
+public machine read_selector(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    tag: u8
+) -> Operands {
+    let selector: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let value: u8 = selector.value;
+    transition {
+        selector.status != |codec|::CODEC_OK -> Operands { status: selector.status, .. },
+        tag == INTEGER_UNARY && value <= 84 -> Operands { status: read_unary_immediate(reader, bytes, value), count: 1 },
+        tag == INTEGER_BINARY && value <= 166 -> Operands {
+                status: read_binary_immediate(reader, bytes, value),
+                count: 2
+            },
+        tag == INTEGER_TERNARY && value <= 9 -> Operands { status: |codec|::CODEC_OK, count: 3 },
+        tag == FLOAT_UNARY && value <= 29 -> {
+            let status: u8 = match value == 7 {
+                true -> |wire|::read_u8(reader, bytes).status,
+                false -> |codec|::CODEC_OK
+            };
+            Operands { status: status, count: 1 }
+        },
+        tag == FLOAT_BINARY && value <= 30 && value != 3 && value != 7 -> Operands { status: |codec|::CODEC_OK, count: 2 },
+        tag == FLOAT_TERNARY && (value == 0 || value == 3 || (value >= 5 && value <= 8)) -> Operands { status: |codec|::CODEC_OK, count: 3 },
+        _ -> Operands { status: |codec|::CODEC_ERR_INVALID_TAG, .. }
+    }
+}
+
+machine read_binary_immediate(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    selector: u8
+) -> u8 {
+    transition {
+        selector == 2 -> {
+            // ShuffleI16x8 has eight byte indexes into sixteen input lanes.
+            // Read the whole array first. Each index must fit in four bits.
+            let lanes: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
+            transition {
+                lanes.status != |codec|::CODEC_OK -> lanes.status,
+                (lanes.value & 0xf0f0f0f0f0f0f0f0u64) != 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                _ -> |codec|::CODEC_OK
+            }
+        },
+        selector == 67 || selector == 148 -> read_bounded_count(reader, bytes, 15),
+        selector == 149 -> |wire|::read_u8(reader, bytes).status,
+        _ -> |codec|::CODEC_OK
+    }
+}
+
+machine read_unary_immediate(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    selector: u8
+) -> u8 {
+    transition {
+        selector == 0 || selector == 23 || selector == 24 || selector == 29 || selector == 30 || selector == 37 || selector == 73 ->
+            read_bounded_count(reader, bytes, 15),
+        selector == 7 || selector == 15 || selector == 20 || selector == 21 || selector == 32 || selector == 33 || selector == 38 || selector == 71 ->
+            read_bounded_count(reader, bytes, 31),
+        selector == 25 || selector == 26 -> read_bounded_count(reader, bytes, 63),
+        selector == 36 || selector == 41 -> read_bounded_count(reader, bytes, 8),
+        selector == 31 -> |wire|::read_u8(reader, bytes).status,
+        _ -> |codec|::CODEC_OK
+    }
+}
+
+machine read_bounded_count(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    maximum: u8
+) -> u8 {
+    let count: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    transition {
+        count.status != |codec|::CODEC_OK -> count.status,
+        count.value > maximum -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ -> |codec|::CODEC_OK
+    }
+}

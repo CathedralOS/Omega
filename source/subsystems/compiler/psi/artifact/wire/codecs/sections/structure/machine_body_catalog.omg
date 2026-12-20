@@ -6,6 +6,7 @@ use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/cpu_feature.omg;
 use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as scalar;
 use codecs/values/semantic_prefix.omg as prefix;
+use codecs/machines/packed_selectors.omg as packed;
 use verification/operation_evidence.omg as evidence;
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -1753,16 +1754,17 @@ machine decode_operation_kind_high(
         operation_tag == 134u8 -> decode_activate_task_register(reader, bytes, keys, sites),
         operation_tag == 136u8 -> decode_reload_segment_descriptors(reader, bytes, keys, sites),
         operation_tag == 137u8 -> decode_read_segment_selector(reader, bytes),
-        operation_tag == 142u8 -> decode_packed_integer_binary(reader, bytes, keys, sites),
-        operation_tag == 143u8 -> decode_packed_integer_unary(reader, bytes, keys, sites),
+        |packed|::is_packed_operation(operation_tag) -> {
+            let operands: |packed|::Operands = |packed|::read_selector(reader, bytes, operation_tag);
+            transition operands.status == |codec|::CODEC_OK {
+                true -> skip_fixed_structural_arguments(reader, bytes, keys, sites, operands.count),
+                false -> operands.status
+            }
+        },
         operation_tag == 144u8 -> decode_element_view_fixed_array(reader, bytes, keys, sites),
-        operation_tag == 148u8 -> decode_packed_float_binary(reader, bytes, keys, sites),
-        operation_tag == 149u8 -> decode_packed_float_ternary(reader, bytes, keys, sites),
         operation_tag == 152u8 -> decode_byte_sequence_write(reader, bytes, keys, sites),
-        operation_tag == 153u8 -> decode_packed_float_unary(reader, bytes, keys, sites),
         operation_tag == 154u8 -> decode_fx_state(reader, bytes, keys, sites),
         operation_tag == 155u8 -> decode_integer_bit_op(reader, bytes),
-        operation_tag == 156u8 -> decode_packed_integer_ternary(reader, bytes, keys, sites),
         operation_tag == 158u8 -> skip_fixed_ids(reader, bytes, 2u64),
         operation_tag == 159u8 -> |cpu_feature|::skip(reader, bytes),
         _ -> |codec|::CODEC_ERR_INVALID_TAG
@@ -3143,161 +3145,6 @@ machine decode_integer_bit_op(
         operation_tag.status != |codec|::CODEC_OK -> operation_tag.status,
         operation_tag.value > 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
         _ -> |wire|::read_id(reader, bytes).status
-    }
-}
-
-// ============================================================================
-// Packed SIMD operation selectors (wire_fields.rs)
-// ============================================================================
-
-machine decode_packed_integer_binary(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
-) -> u8 {
-    let selector: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    let immediate_status: u8 = match {
-        selector.status != |codec|::CODEC_OK -> selector.status,
-        selector.value == 2u8 -> skip_shuffle_lanes_u8(reader, bytes, 8u64),
-        selector.value == 67u8 || selector.value == 148u8 -> {
-            let align_count: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            match {
-                align_count.status != |codec|::CODEC_OK -> align_count.status,
-                align_count.value >= 16u8 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                _ -> |codec|::CODEC_OK
-            }
-        },
-        selector.value == 149u8 -> |wire|::read_u8(reader, bytes).status,
-        selector.value <= 157u8 -> |codec|::CODEC_OK,
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
-    };
-    let left_status: u8 = match immediate_status == |codec|::CODEC_OK {
-        true -> skip_structural_argument(reader, bytes, keys, sites),
-        false -> immediate_status
-    };
-    match left_status == |codec|::CODEC_OK {
-        true -> skip_structural_argument(reader, bytes, keys, sites),
-        false -> left_status
-    }
-}
-
-machine skip_shuffle_lanes_u8(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    remaining_lanes: u64
-) -> u8
-    terminates by remaining_lanes {
-    match remaining_lanes == 0u64 {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let lane_index: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            transition {
-                lane_index.status != |codec|::CODEC_OK -> lane_index.status,
-                lane_index.value >= 16u8 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                _ -> skip_shuffle_lanes_u8(reader, bytes, remaining_lanes - 1u64)
-            }
-        }
-    }
-}
-
-machine decode_packed_integer_unary(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
-) -> u8 {
-    let selector: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    let immediate_status: u8 = match {
-        selector.status != |codec|::CODEC_OK -> selector.status,
-        selector.value == 0u8 || selector.value == 23u8 || selector.value == 24u8 || selector.value == 29u8 || selector.value == 30u8 || selector.value == 37u8 || selector.value == 73u8 ->
-            skip_bounded_u8(reader, bytes, 15u8),
-        selector.value == 7u8 || selector.value == 15u8 || selector.value == 20u8 || selector.value == 21u8 || selector.value == 32u8 || selector.value == 33u8 || selector.value == 38u8 || selector.value == 71u8 ->
-            skip_bounded_u8(reader, bytes, 31u8),
-        selector.value == 25u8 || selector.value == 26u8 -> skip_bounded_u8(reader, bytes, 63u8),
-        selector.value == 36u8 || selector.value == 41u8 -> skip_bounded_u8(reader, bytes, 8u8),
-        selector.value == 31u8 -> |wire|::read_u8(reader, bytes).status,
-        selector.value <= 81u8 -> |codec|::CODEC_OK,
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
-    };
-    match immediate_status == |codec|::CODEC_OK {
-        true -> skip_structural_argument(reader, bytes, keys, sites),
-        false -> immediate_status
-    }
-}
-
-machine skip_bounded_u8(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    maximum_value: u8
-) -> u8 {
-    let byte_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
-        byte_result.status != |codec|::CODEC_OK -> byte_result.status,
-        byte_result.value > maximum_value -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        _ -> |codec|::CODEC_OK
-    }
-}
-
-machine decode_packed_integer_ternary(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
-) -> u8 {
-    let selector: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
-        selector.status != |codec|::CODEC_OK -> selector.status,
-        selector.value > 9u8 -> |codec|::CODEC_ERR_INVALID_TAG,
-        _ -> skip_fixed_structural_arguments(reader, bytes, keys, sites, 3u64)
-    }
-}
-
-machine decode_packed_float_binary(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
-) -> u8 {
-    let selector: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
-        selector.status != |codec|::CODEC_OK -> selector.status,
-        selector.value > 26u8 || selector.value == 3u8 || selector.value == 7u8 -> |codec|::CODEC_ERR_INVALID_TAG,
-        _ -> skip_fixed_structural_arguments(reader, bytes, keys, sites, 2u64)
-    }
-}
-
-machine decode_packed_float_unary(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
-) -> u8 {
-    let selector: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    let immediate_status: u8 = match {
-        selector.status != |codec|::CODEC_OK -> selector.status,
-        selector.value == 7u8 -> |wire|::read_u8(reader, bytes).status,
-        selector.value <= 26u8 -> |codec|::CODEC_OK,
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
-    };
-    match immediate_status == |codec|::CODEC_OK {
-        true -> skip_structural_argument(reader, bytes, keys, sites),
-        false -> immediate_status
-    }
-}
-
-machine decode_packed_float_ternary(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
-) -> u8 {
-    let selector: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
-        selector.status != |codec|::CODEC_OK -> selector.status,
-        selector.value == 0u8 || selector.value == 3u8 || selector.value == 5u8 || selector.value == 6u8 || selector.value == 7u8 ->
-            skip_fixed_structural_arguments(reader, bytes, keys, sites, 3u64),
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
     }
 }
 
