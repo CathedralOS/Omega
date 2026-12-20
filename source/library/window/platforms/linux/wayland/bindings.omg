@@ -1,0 +1,209 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use platforms/linux/wayland/wayland.omg;
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    Build::bind_native::<|wayland|::Transport::socket>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "socket",
+                version: "GLIBC_2.2.5"
+            }
+        }
+    );
+    Build::bind_native::<|wayland|::Transport::socket>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "socket", version: "GLIBC_2.17" }
+        }
+    );
+    Build::bind_native::<|wayland|::Transport::setsockopt>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "setsockopt",
+                version: "GLIBC_2.2.5"
+            }
+        }
+    );
+    Build::bind_native::<|wayland|::Transport::connect>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "connect",
+                version: "GLIBC_2.2.5"
+            }
+        }
+    );
+    Build::bind_native::<|wayland|::Transport::setsockopt>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "setsockopt",
+                version: "GLIBC_2.17"
+            }
+        }
+    );
+    Build::bind_native::<|wayland|::Transport::connect>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "connect",
+                version: "GLIBC_2.17"
+            }
+        }
+    );
+    Build::bind_native::<|wayland|::Transport::close>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "close", version: "GLIBC_2.2.5" }
+        }
+    );
+    Build::bind_native::<|wayland|::Transport::close>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "close", version: "GLIBC_2.17" }
+        }
+    );
+    Build::bind_native::<|wayland|::Transport::poll>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "poll", version: "GLIBC_2.2.5" }
+        }
+    );
+    Build::bind_native::<|wayland|::Transport::poll>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "poll", version: "GLIBC_2.17" }
+        }
+    );
+    Build::bind_native::<|wayland|::Transport::send>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "send", version: "GLIBC_2.2.5" }
+        }
+    );
+    Build::bind_native::<|wayland|::Transport::send>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "send", version: "GLIBC_2.17" }
+        }
+    );
+    Build::bind_native::<|wayland|::Transport::recv>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "recv", version: "GLIBC_2.2.5" }
+        }
+    );
+    Build::bind_native::<|wayland|::Transport::recv>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "recv", version: "GLIBC_2.17" }
+        }
+    );
+    Build::bind_native::<|wayland|::Transport::sendmsg>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "sendmsg",
+                version: "GLIBC_2.2.5"
+            }
+        }
+    );
+    Build::bind_native::<|wayland|::Transport::sendmsg>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "sendmsg",
+                version: "GLIBC_2.17"
+            }
+        }
+    );
+    Build::bind_native::<|wayland|::Transport::memfd_create>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "memfd_create",
+                version: "GLIBC_2.27"
+            }
+        }
+    );
+    Build::bind_native::<|wayland|::Transport::memfd_create>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "memfd_create",
+                version: "GLIBC_2.27"
+            }
+        }
+    );
+    Build::bind_native::<|wayland|::Transport::ftruncate>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "ftruncate",
+                version: "GLIBC_2.2.5"
+            }
+        }
+    );
+    Build::bind_native::<|wayland|::Transport::ftruncate>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "ftruncate",
+                version: "GLIBC_2.17"
+            }
+        }
+    );
+    Build::bind_native::<|wayland|::Transport::pwrite>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "pwrite",
+                version: "GLIBC_2.2.5"
+            }
+        }
+    );
+    Build::bind_native::<|wayland|::Transport::pwrite>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "pwrite", version: "GLIBC_2.17" }
+        }
+    );
+}

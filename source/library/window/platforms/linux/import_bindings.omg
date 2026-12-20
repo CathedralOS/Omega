@@ -1,0 +1,220 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use {omega}/language/core/types/reflect.omg;
+use platforms/linux/imports.omg;
+
+machine configure<'selection>(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|imports|::Calls, |imports|::X64Calls>(builder, linux_x86_64);
+    Build::bind_native::<|imports|::Loader::load>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "dlopen", version: "GLIBC_2.34" }
+        }
+    );
+    Build::bind_native::<|imports|::Loader::lookup>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "dlsym", version: "GLIBC_2.34" }
+        }
+    );
+    Build::bind_native::<|imports|::Loader::unload>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "dlclose",
+                version: "GLIBC_2.34"
+            }
+        }
+    );
+    let x64_open_display: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::open_display::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::open_display>(builder, linux_x86_64, x64_open_display);
+    let x64_close_display: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::close_display::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::close_display>(builder, linux_x86_64, x64_close_display);
+    let x64_default_root: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::default_root::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::default_root>(builder, linux_x86_64, x64_default_root);
+    let x64_create_simple: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::create_simple::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::create_simple>(builder, linux_x86_64, x64_create_simple);
+    let x64_select_input: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::select_input::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::select_input>(builder, linux_x86_64, x64_select_input);
+    let x64_intern_atom: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::intern_atom::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::intern_atom>(builder, linux_x86_64, x64_intern_atom);
+    let x64_set_protocol: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::set_protocol::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::set_protocol>(builder, linux_x86_64, x64_set_protocol);
+    let x64_map_window: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::map_window::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::map_window>(builder, linux_x86_64, x64_map_window);
+    let x64_flush: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::flush::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::flush>(builder, linux_x86_64, x64_flush);
+    let x64_pending: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::pending::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::pending>(builder, linux_x86_64, x64_pending);
+    let x64_next_event: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::next_event::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::next_event>(builder, linux_x86_64, x64_next_event);
+    let x64_default_screen: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::default_screen::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::default_screen>(builder, linux_x86_64, x64_default_screen);
+    let x64_default_depth: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::default_depth::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::default_depth>(builder, linux_x86_64, x64_default_depth);
+    let x64_default_gc: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::default_gc::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::default_gc>(builder, linux_x86_64, x64_default_gc);
+    let x64_init_image: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::init_image::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::init_image>(builder, linux_x86_64, x64_init_image);
+    let x64_put_image: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::put_image::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::put_image>(builder, linux_x86_64, x64_put_image);
+    Build::select_provider::<|imports|::Calls, |imports|::Arm64Calls>(builder, linux_arm64);
+    Build::bind_native::<|imports|::Loader::load>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "dlopen", version: "GLIBC_2.34" }
+        }
+    );
+    Build::bind_native::<|imports|::Loader::lookup>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "dlsym", version: "GLIBC_2.34" }
+        }
+    );
+    Build::bind_native::<|imports|::Loader::unload>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "dlclose",
+                version: "GLIBC_2.34"
+            }
+        }
+    );
+    let arm64_open_display: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::open_display::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::open_display>(builder, linux_arm64, arm64_open_display);
+    let arm64_close_display: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::close_display::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::close_display>(builder, linux_arm64, arm64_close_display);
+    let arm64_default_root: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::default_root::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::default_root>(builder, linux_arm64, arm64_default_root);
+    let arm64_create_simple: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::create_simple::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::create_simple>(builder, linux_arm64, arm64_create_simple);
+    let arm64_select_input: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::select_input::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::select_input>(builder, linux_arm64, arm64_select_input);
+    let arm64_intern_atom: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::intern_atom::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::intern_atom>(builder, linux_arm64, arm64_intern_atom);
+    let arm64_set_protocol: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::set_protocol::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::set_protocol>(builder, linux_arm64, arm64_set_protocol);
+    let arm64_map_window: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::map_window::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::map_window>(builder, linux_arm64, arm64_map_window);
+    let arm64_flush: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::flush::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::flush>(builder, linux_arm64, arm64_flush);
+    let arm64_pending: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::pending::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::pending>(builder, linux_arm64, arm64_pending);
+    let arm64_next_event: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::next_event::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::next_event>(builder, linux_arm64, arm64_next_event);
+    let arm64_default_screen: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::default_screen::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::default_screen>(builder, linux_arm64, arm64_default_screen);
+    let arm64_default_depth: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::default_depth::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::default_depth>(builder, linux_arm64, arm64_default_depth);
+    let arm64_default_gc: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::default_gc::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::default_gc>(builder, linux_arm64, arm64_default_gc);
+    let arm64_init_image: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::init_image::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::init_image>(builder, linux_arm64, arm64_init_image);
+    let arm64_put_image: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::put_image::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::put_image>(builder, linux_arm64, arm64_put_image);
+}

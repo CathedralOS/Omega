@@ -1,0 +1,955 @@
+use {omega}/language/core/memory/c_layout.omg as c;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+use {omega}/language/core/memory/unsafe.omg as trust;
+use {omega}/language/core/authority/native_execution_authority.omg as native;
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+use {system}/calling/calling.omg as abi;
+use {system}/calling/platforms/linux/x86_64/calling.omg as amd;
+use {system}/calling/platforms/linux/arm64/calling.omg as arm;
+use platforms/linux/x11.omg;
+use platforms/linux/surface.omg;
+
+// dlsym returns a single address in the native return register. Keep
+// provenance on that word and keep the library live through the final call.
+data Entry {
+    target: address;
+}
+data Symbol = |c|::CLayout<Entry>;
+domain Entry::Loaded access |layout|::IssuedBy<|reflect|::callable(Loader::lookup)>;
+boundary trait Loader {
+    machine load(
+        name: @[u8; 12],
+        flags: i32
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |native|::NativeImageLoad;
+
+    machine lookup(
+        handle: u64,
+        name: @u8
+    ) -> Symbol in Entry::Loaded
+        reaches |trust|::ForeignCodeExecution;
+
+    machine unload(
+        handle: u64
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution;
+}
+
+public data Symbols {
+    open_display: Symbol in Entry::Loaded;
+    close_display: Symbol in Entry::Loaded;
+    default_root: Symbol in Entry::Loaded;
+    create_simple: Symbol in Entry::Loaded;
+    select_input: Symbol in Entry::Loaded;
+    intern_atom: Symbol in Entry::Loaded;
+    set_protocol: Symbol in Entry::Loaded;
+    map_window: Symbol in Entry::Loaded;
+    flush: Symbol in Entry::Loaded;
+    pending: Symbol in Entry::Loaded;
+    next_event: Symbol in Entry::Loaded;
+    default_screen: Symbol in Entry::Loaded;
+    default_depth: Symbol in Entry::Loaded;
+    default_gc: Symbol in Entry::Loaded;
+    init_image: Symbol in Entry::Loaded;
+    put_image: Symbol in Entry::Loaded;
+}
+
+public data Cache {
+    case Empty;
+    case Ready(symbols: Symbols);
+}
+
+machine resolve_open_display(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let open_display_name: [u8; 13] = "XOpenDisplay\0";
+    Loader::lookup(handle, @open_display_name[0])
+}
+
+machine resolve_close_display(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let close_display_name: [u8; 14] = "XCloseDisplay\0";
+    Loader::lookup(handle, @close_display_name[0])
+}
+
+machine resolve_default_root(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let default_root_name: [u8; 19] = "XDefaultRootWindow\0";
+    Loader::lookup(handle, @default_root_name[0])
+}
+
+machine resolve_create_simple(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let create_simple_name: [u8; 20] = "XCreateSimpleWindow\0";
+    Loader::lookup(handle, @create_simple_name[0])
+}
+
+machine resolve_select_input(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let select_input_name: [u8; 13] = "XSelectInput\0";
+    Loader::lookup(handle, @select_input_name[0])
+}
+
+machine resolve_intern_atom(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let intern_atom_name: [u8; 12] = "XInternAtom\0";
+    Loader::lookup(handle, @intern_atom_name[0])
+}
+
+machine resolve_set_protocol(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let set_protocol_name: [u8; 16] = "XSetWMProtocols\0";
+    Loader::lookup(handle, @set_protocol_name[0])
+}
+
+machine resolve_map_window(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let map_window_name: [u8; 11] = "XMapWindow\0";
+    Loader::lookup(handle, @map_window_name[0])
+}
+
+machine resolve_flush(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let flush_name: [u8; 7] = "XFlush\0";
+    Loader::lookup(handle, @flush_name[0])
+}
+
+machine resolve_pending(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let pending_name: [u8; 9] = "XPending\0";
+    Loader::lookup(handle, @pending_name[0])
+}
+
+machine resolve_next_event(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let next_event_name: [u8; 11] = "XNextEvent\0";
+    Loader::lookup(handle, @next_event_name[0])
+}
+
+machine resolve_default_screen(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let default_screen_name: [u8; 15] = "XDefaultScreen\0";
+    Loader::lookup(handle, @default_screen_name[0])
+}
+
+machine resolve_default_depth(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let default_depth_name: [u8; 14] = "XDefaultDepth\0";
+    Loader::lookup(handle, @default_depth_name[0])
+}
+
+machine resolve_default_gc(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let default_gc_name: [u8; 11] = "XDefaultGC\0";
+    Loader::lookup(handle, @default_gc_name[0])
+}
+
+machine resolve_init_image(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let init_image_name: [u8; 11] = "XInitImage\0";
+    Loader::lookup(handle, @init_image_name[0])
+}
+
+machine resolve_put_image(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let put_image_name: [u8; 10] = "XPutImage\0";
+    Loader::lookup(handle, @put_image_name[0])
+}
+
+public machine resolve(
+    handle: u64
+) -> Cache {
+    let entries: Symbols = Symbols {
+        open_display: resolve_open_display(handle),
+        close_display: resolve_close_display(handle),
+        default_root: resolve_default_root(handle),
+        create_simple: resolve_create_simple(handle),
+        select_input: resolve_select_input(handle),
+        intern_atom: resolve_intern_atom(handle),
+        set_protocol: resolve_set_protocol(handle),
+        map_window: resolve_map_window(handle),
+        flush: resolve_flush(handle),
+        pending: resolve_pending(handle),
+        next_event: resolve_next_event(handle),
+        default_screen: resolve_default_screen(handle),
+        default_depth: resolve_default_depth(handle),
+        default_gc: resolve_default_gc(handle),
+        init_image: resolve_init_image(handle),
+        put_image: resolve_put_image(handle)
+    };
+    transition valid(@entries) {
+        true -> Cache::Ready { symbols: entries },
+        false -> Cache::Empty
+    }
+}
+
+machine valid(
+    entries: @Symbols
+) -> bool {
+    entries.open_display.target != (0 as address) && entries.close_display.target != (0 as address) && entries.default_root.target != (0 as address)
+        && entries.create_simple.target != (0 as address) && entries.select_input.target != (0 as address) && entries.intern_atom.target != (0 as address)
+        && entries.set_protocol.target != (0 as address) && entries.map_window.target != (0 as address) && entries.flush.target != (0 as address)
+        && entries.pending.target != (0 as address) && entries.next_event.target != (0 as address) && entries.default_screen.target != (0 as address)
+        && entries.default_depth.target != (0 as address) && entries.default_gc.target != (0 as address) && entries.init_image.target != (0 as address)
+        && entries.put_image.target != (0 as address)
+}
+
+public machine load(
+) -> u64 {
+    let name: [u8; 12] = "libX11.so.6\0";
+    Loader::load(@name, 2)
+}
+
+public machine unload(
+    handle: u64
+) {
+    _ = Loader::unload(handle);
+}
+
+public boundary trait Calls {
+    machine open_display(
+        name: u64,
+        symbols: @Symbols
+    ) -> u64
+        requires name == 0
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine close_display(
+        display: u64,
+        symbols: @Symbols
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine default_root(
+        display: u64,
+        symbols: @Symbols
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine create_simple(
+        display: u64,
+        parent: u64,
+        left: i32,
+        top: i32,
+        width: u32,
+        height: u32,
+        border_width: u32,
+        border: u64,
+        background: u64,
+        symbols: @Symbols
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine select_input(
+        display: u64,
+        window: u64,
+        mask: i64,
+        symbols: @Symbols
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine intern_atom(
+        display: u64,
+        name: @[u8; 32],
+        only_existing: i32,
+        symbols: @Symbols
+    ) -> u64
+        requires name[31] == 0
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine set_protocol(
+        display: u64,
+        window: u64,
+        protocol: @u64,
+        count: i32,
+        symbols: @Symbols
+    ) -> i32
+        requires count == 1
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine map_window(
+        display: u64,
+        window: u64,
+        symbols: @Symbols
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine flush(
+        display: u64,
+        symbols: @Symbols
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine pending(
+        display: u64,
+        symbols: @Symbols
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine next_event(
+        display: u64,
+        event: @mutable |x11|::Event,
+        symbols: @Symbols
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine default_screen(
+        display: u64,
+        symbols: @Symbols
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+
+    machine default_depth(
+        display: u64,
+        screen: i32,
+        symbols: @Symbols
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+
+    machine default_gc(
+        display: u64,
+        screen: i32,
+        symbols: @Symbols
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+
+    machine init_image(
+        image: @mutable |surface|::Image,
+        symbols: @Symbols
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+
+    machine put_image(
+        display: u64,
+        window: u64,
+        graphics: u64,
+        image: @|surface|::Image,
+        source_left: i32,
+        source_top: i32,
+        left: i32,
+        top: i32,
+        width: u32,
+        height: u32,
+        symbols: @Symbols
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+}
+
+// The last formal chooses the callee; the preceding formals use the ordinary C ABI.
+X64Calling satisfies |abi|::CallingPolicy {
+    machine plan(
+        signature: |abi|::BoundarySignature
+    ) -> |abi|::BoundaryPlanResult {
+        transition signature.parameter_count > 0 && signature.parameter_count <= 32 && signature.native_parameter_count == signature.parameter_count {
+            true -> {
+                let ordinal: u64 = signature.parameter_count - 1;
+                mutable args: |abi|::BoundarySignature = signature;
+                args.parameter_count = ordinal;
+                args.native_parameter_count = ordinal;
+                let native_plan: |abi|::BoundaryPlanResult = |amd|::LinuxX86_64CCalling::plan(args);
+                transition native_plan {
+                    |abi|::BoundaryPlanResult::Accepted { plan } -> {
+                        mutable adjusted: |abi|::BoundaryEntryPlan = plan;
+                        adjusted.table_arguments = |abi|::TableArguments::DispatchOnly { parameter: signature.native_parameters[ordinal].identity };
+                        |abi|::BoundaryPlanResult::Accepted { plan: adjusted }
+                    },
+                    |abi|::BoundaryPlanResult::Rejected { reason } -> |abi|::BoundaryPlanResult::Rejected { reason: reason }
+                }
+            },
+            false -> |abi|::BoundaryPlanResult::Rejected {
+                    reason: |abi|::CallingPolicyRejection { reason: "missing symbol" as + |abi|::Utf8 }
+                }
+        }
+    }
+}
+
+boundary trait X64Imports: |abi|::Calling<X64Calling> {
+    machine open_display(
+        name: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        requires name == 0
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine close_display(
+        display: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine default_root(
+        display: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine create_simple(
+        display: u64,
+        parent: u64,
+        left: i32,
+        top: i32,
+        width: u32,
+        height: u32,
+        border_width: u32,
+        border: u64,
+        background: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine select_input(
+        display: u64,
+        window: u64,
+        mask: i64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine intern_atom(
+        display: u64,
+        name: @[u8; 32],
+        only_existing: i32,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        requires name[31] == 0
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine set_protocol(
+        display: u64,
+        window: u64,
+        protocol: @u64,
+        count: i32,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        requires count == 1
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine map_window(
+        display: u64,
+        window: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine flush(
+        display: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine pending(
+        display: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine next_event(
+        display: u64,
+        event: @mutable |x11|::Event,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine default_screen(
+        display: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+
+    machine default_depth(
+        display: u64,
+        screen: i32,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+
+    machine default_gc(
+        display: u64,
+        screen: i32,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+
+    machine init_image(
+        image: @mutable |surface|::Image,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+
+    machine put_image(
+        display: u64,
+        window: u64,
+        graphics: u64,
+        image: @|surface|::Image,
+        source_left: i32,
+        source_top: i32,
+        left: i32,
+        top: i32,
+        width: u32,
+        height: u32,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+}
+
+X64Calls satisfies Calls {
+    machine open_display(
+        name: u64,
+        symbols: @Symbols
+    ) -> u64
+        requires name == 0 {
+        X64Imports::open_display(name, @symbols.open_display)
+    }
+
+    machine close_display(
+        display: u64,
+        symbols: @Symbols
+    ) -> i32 {
+        X64Imports::close_display(display, @symbols.close_display)
+    }
+
+    machine default_root(
+        display: u64,
+        symbols: @Symbols
+    ) -> u64 {
+        X64Imports::default_root(display, @symbols.default_root)
+    }
+
+    machine create_simple(
+        display: u64,
+        parent: u64,
+        left: i32,
+        top: i32,
+        width: u32,
+        height: u32,
+        border_width: u32,
+        border: u64,
+        background: u64,
+        symbols: @Symbols
+    ) -> u64 {
+        X64Imports::create_simple(display, parent, left, top, width, height, border_width, border, background, @symbols.create_simple)
+    }
+
+    machine select_input(
+        display: u64,
+        window: u64,
+        mask: i64,
+        symbols: @Symbols
+    ) -> i32 {
+        X64Imports::select_input(display, window, mask, @symbols.select_input)
+    }
+
+    machine intern_atom(
+        display: u64,
+        name: @[u8; 32],
+        only_existing: i32,
+        symbols: @Symbols
+    ) -> u64
+        requires name[31] == 0 {
+        X64Imports::intern_atom(display, name, only_existing, @symbols.intern_atom)
+    }
+
+    machine set_protocol(
+        display: u64,
+        window: u64,
+        protocol: @u64,
+        count: i32,
+        symbols: @Symbols
+    ) -> i32
+        requires count == 1 {
+        X64Imports::set_protocol(display, window, protocol, count, @symbols.set_protocol)
+    }
+
+    machine map_window(
+        display: u64,
+        window: u64,
+        symbols: @Symbols
+    ) -> i32 {
+        X64Imports::map_window(display, window, @symbols.map_window)
+    }
+
+    machine flush(
+        display: u64,
+        symbols: @Symbols
+    ) -> i32 {
+        X64Imports::flush(display, @symbols.flush)
+    }
+
+    machine pending(
+        display: u64,
+        symbols: @Symbols
+    ) -> i32 {
+        X64Imports::pending(display, @symbols.pending)
+    }
+
+    machine next_event(
+        display: u64,
+        event: @mutable |x11|::Event,
+        symbols: @Symbols
+    ) -> i32 {
+        X64Imports::next_event(display, event, @symbols.next_event)
+    }
+
+    machine default_screen(
+        display: u64,
+        symbols: @Symbols
+    ) -> i32 {
+        X64Imports::default_screen(display, @symbols.default_screen)
+    }
+
+    machine default_depth(
+        display: u64,
+        screen: i32,
+        symbols: @Symbols
+    ) -> i32 {
+        X64Imports::default_depth(display, screen, @symbols.default_depth)
+    }
+
+    machine default_gc(
+        display: u64,
+        screen: i32,
+        symbols: @Symbols
+    ) -> u64 {
+        X64Imports::default_gc(display, screen, @symbols.default_gc)
+    }
+
+    machine init_image(
+        image: @mutable |surface|::Image,
+        symbols: @Symbols
+    ) -> i32 {
+        X64Imports::init_image(image, @symbols.init_image)
+    }
+
+    machine put_image(
+        display: u64,
+        window: u64,
+        graphics: u64,
+        image: @|surface|::Image,
+        source_left: i32,
+        source_top: i32,
+        left: i32,
+        top: i32,
+        width: u32,
+        height: u32,
+        symbols: @Symbols
+    ) -> i32 {
+        X64Imports::put_image(display, window, graphics, image, source_left, source_top, left, top, width, height, @symbols.put_image)
+    }
+}
+// The last formal chooses the callee; the preceding formals use the ordinary C ABI.
+Arm64Calling satisfies |abi|::CallingPolicy {
+    machine plan(
+        signature: |abi|::BoundarySignature
+    ) -> |abi|::BoundaryPlanResult {
+        transition signature.parameter_count > 0 && signature.parameter_count <= 32 && signature.native_parameter_count == signature.parameter_count {
+            true -> {
+                let ordinal: u64 = signature.parameter_count - 1;
+                mutable args: |abi|::BoundarySignature = signature;
+                args.parameter_count = ordinal;
+                args.native_parameter_count = ordinal;
+                let native_plan: |abi|::BoundaryPlanResult = |arm|::LinuxArm64CCalling::plan(args);
+                transition native_plan {
+                    |abi|::BoundaryPlanResult::Accepted { plan } -> {
+                        mutable adjusted: |abi|::BoundaryEntryPlan = plan;
+                        adjusted.table_arguments = |abi|::TableArguments::DispatchOnly { parameter: signature.native_parameters[ordinal].identity };
+                        |abi|::BoundaryPlanResult::Accepted { plan: adjusted }
+                    },
+                    |abi|::BoundaryPlanResult::Rejected { reason } -> |abi|::BoundaryPlanResult::Rejected { reason: reason }
+                }
+            },
+            false -> |abi|::BoundaryPlanResult::Rejected {
+                    reason: |abi|::CallingPolicyRejection { reason: "missing symbol" as + |abi|::Utf8 }
+                }
+        }
+    }
+}
+
+boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
+    machine open_display(
+        name: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        requires name == 0
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine close_display(
+        display: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine default_root(
+        display: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine create_simple(
+        display: u64,
+        parent: u64,
+        left: i32,
+        top: i32,
+        width: u32,
+        height: u32,
+        border_width: u32,
+        border: u64,
+        background: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine select_input(
+        display: u64,
+        window: u64,
+        mask: i64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine intern_atom(
+        display: u64,
+        name: @[u8; 32],
+        only_existing: i32,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        requires name[31] == 0
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine set_protocol(
+        display: u64,
+        window: u64,
+        protocol: @u64,
+        count: i32,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        requires count == 1
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine map_window(
+        display: u64,
+        window: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine flush(
+        display: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine pending(
+        display: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine next_event(
+        display: u64,
+        event: @mutable |x11|::Event,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine default_screen(
+        display: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+
+    machine default_depth(
+        display: u64,
+        screen: i32,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+
+    machine default_gc(
+        display: u64,
+        screen: i32,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+
+    machine init_image(
+        image: @mutable |surface|::Image,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+
+    machine put_image(
+        display: u64,
+        window: u64,
+        graphics: u64,
+        image: @|surface|::Image,
+        source_left: i32,
+        source_top: i32,
+        left: i32,
+        top: i32,
+        width: u32,
+        height: u32,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |trust|::ForeignCodeExecution + |presentation|::SurfacePresentation;
+}
+
+Arm64Calls satisfies Calls {
+    machine open_display(
+        name: u64,
+        symbols: @Symbols
+    ) -> u64
+        requires name == 0 {
+        Arm64Imports::open_display(name, @symbols.open_display)
+    }
+
+    machine close_display(
+        display: u64,
+        symbols: @Symbols
+    ) -> i32 {
+        Arm64Imports::close_display(display, @symbols.close_display)
+    }
+
+    machine default_root(
+        display: u64,
+        symbols: @Symbols
+    ) -> u64 {
+        Arm64Imports::default_root(display, @symbols.default_root)
+    }
+
+    machine create_simple(
+        display: u64,
+        parent: u64,
+        left: i32,
+        top: i32,
+        width: u32,
+        height: u32,
+        border_width: u32,
+        border: u64,
+        background: u64,
+        symbols: @Symbols
+    ) -> u64 {
+        Arm64Imports::create_simple(display, parent, left, top, width, height, border_width, border, background, @symbols.create_simple)
+    }
+
+    machine select_input(
+        display: u64,
+        window: u64,
+        mask: i64,
+        symbols: @Symbols
+    ) -> i32 {
+        Arm64Imports::select_input(display, window, mask, @symbols.select_input)
+    }
+
+    machine intern_atom(
+        display: u64,
+        name: @[u8; 32],
+        only_existing: i32,
+        symbols: @Symbols
+    ) -> u64
+        requires name[31] == 0 {
+        Arm64Imports::intern_atom(display, name, only_existing, @symbols.intern_atom)
+    }
+
+    machine set_protocol(
+        display: u64,
+        window: u64,
+        protocol: @u64,
+        count: i32,
+        symbols: @Symbols
+    ) -> i32
+        requires count == 1 {
+        Arm64Imports::set_protocol(display, window, protocol, count, @symbols.set_protocol)
+    }
+
+    machine map_window(
+        display: u64,
+        window: u64,
+        symbols: @Symbols
+    ) -> i32 {
+        Arm64Imports::map_window(display, window, @symbols.map_window)
+    }
+
+    machine flush(
+        display: u64,
+        symbols: @Symbols
+    ) -> i32 {
+        Arm64Imports::flush(display, @symbols.flush)
+    }
+
+    machine pending(
+        display: u64,
+        symbols: @Symbols
+    ) -> i32 {
+        Arm64Imports::pending(display, @symbols.pending)
+    }
+
+    machine next_event(
+        display: u64,
+        event: @mutable |x11|::Event,
+        symbols: @Symbols
+    ) -> i32 {
+        Arm64Imports::next_event(display, event, @symbols.next_event)
+    }
+
+    machine default_screen(
+        display: u64,
+        symbols: @Symbols
+    ) -> i32 {
+        Arm64Imports::default_screen(display, @symbols.default_screen)
+    }
+
+    machine default_depth(
+        display: u64,
+        screen: i32,
+        symbols: @Symbols
+    ) -> i32 {
+        Arm64Imports::default_depth(display, screen, @symbols.default_depth)
+    }
+
+    machine default_gc(
+        display: u64,
+        screen: i32,
+        symbols: @Symbols
+    ) -> u64 {
+        Arm64Imports::default_gc(display, screen, @symbols.default_gc)
+    }
+
+    machine init_image(
+        image: @mutable |surface|::Image,
+        symbols: @Symbols
+    ) -> i32 {
+        Arm64Imports::init_image(image, @symbols.init_image)
+    }
+
+    machine put_image(
+        display: u64,
+        window: u64,
+        graphics: u64,
+        image: @|surface|::Image,
+        source_left: i32,
+        source_top: i32,
+        left: i32,
+        top: i32,
+        width: u32,
+        height: u32,
+        symbols: @Symbols
+    ) -> i32 {
+        Arm64Imports::put_image(display, window, graphics, image, source_left, source_top, left, top, width, height, @symbols.put_image)
+    }
+}

@@ -1,0 +1,118 @@
+use window.omg as api;
+use {system}/window/platforms/windows/gui_host.omg as win;
+
+public Win32WindowHost satisfies |api|::WindowHost {
+    machine open(
+        window: @mutable |api|::Window,
+        width: u32,
+        height: u32
+    ) -> bool
+        terminates? {
+        transition window.backend == 0 && width > 0 && width <= 8192 && height > 0 && height <= 8192 {
+            false -> false,
+            true -> {
+                let class_name: [u8; 7] = "#32770\0";
+                let title: [u8; 6] = "Omega\0";
+                window.handle = |win|::WindowsGuiHost::window_create_client(@class_name[..], @title[..], 0x10CF0000, 100, 100, width as i32, height as i32);
+                transition window.handle != 0 {
+                    false -> false,
+                    true -> {
+                        window.width = width;
+                        window.height = height;
+                        window.backend = 3;
+                        true
+                    }
+                }
+            }
+        }
+    }
+
+    machine poll(
+        window: @mutable |api|::Window,
+        event: @mutable |api|::Event
+    ) -> bool
+        terminates? {
+        mutable message: |win|::WindowsMessage;
+        event.kind = 0;
+        transition window.backend == 3 && |win|::WindowsGuiHost::pump_message(@mutable message) {
+            false -> false,
+            true -> {
+                let kind: u64 = |win|::windows_message_kind(@message);
+                transition {
+                    !|win|::WindowsGuiHost::is_window(window.handle) || kind == 18 -> {
+                        event.kind = |api|::DISCONNECTED;
+                        true
+                    },
+                    |win|::windows_message_window(@message) != window.handle -> false,
+                    kind == 15 -> {
+                        event.kind = |api|::REDRAW;
+                        true
+                    },
+                    kind == 16 -> {
+                        event.kind = |api|::CLOSE_REQUESTED;
+                        true
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine present(
+        window: @mutable |api|::Window,
+        pixels: @[u32]
+    ) -> bool
+        terminates? {
+        blit(window, pixels as @[i32])
+    }
+
+    machine close(
+        window: @mutable |api|::Window
+    )
+        terminates? {
+        transition window.backend == 3 {
+            true -> {
+                _ = |win|::WindowsGuiHost::window_destroy(window.handle);
+                window.backend = 0;
+            },
+            false -> {}
+        }
+    }
+}
+
+machine blit(
+    window: @|api|::Window,
+    words: @[i32]
+) -> bool {
+    transition window.backend == 3 && window.width <= 8192 && window.height <= 8192 && words.length > 0 && words.length == (window.width as u64) * (window.height as u64) {
+        false -> false,
+        true -> {
+            let width: i32 = window.width as i32;
+            let height: i32 = window.height as i32;
+            let info: [i32; 10] = [40, width, -height, 2097153, 0, 0, 0, 0, 0, 0];
+            let device: u64 = |win|::WindowsGuiHost::get_dc(window.handle);
+            transition device == 0 {
+                true -> false,
+                false -> {
+                    let copied: i32 = |win|::WindowsGuiHost::stretch_dibits(
+                        device,
+                        0,
+                        0,
+                        width,
+                        height,
+                        0,
+                        0,
+                        width,
+                        height,
+                        @words[0],
+                        @info[0],
+                        0,
+                        0x00CC0020
+                    );
+                    _ = |win|::WindowsGuiHost::release_dc(window.handle, device);
+                    copied > 0
+                }
+            }
+        }
+    }
+}

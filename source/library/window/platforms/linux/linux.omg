@@ -1,0 +1,274 @@
+use window.omg as api;
+use platforms/linux/wayland/wayland.omg;
+use platforms/linux/imports.omg;
+use platforms/linux/x11.omg;
+use platforms/linux/surface.omg;
+
+public LinuxWindowHost satisfies |api|::WindowHost {
+    machine open(
+        window: @mutable |api|::Window,
+        width: u32,
+        height: u32
+    ) -> bool
+        terminates? {
+        transition |wayland|::wayland_open(window, width, height) {
+            true -> true,
+            false -> x_open(window, width, height)
+        }
+    }
+
+    machine poll(
+        window: @mutable |api|::Window,
+        event: @mutable |api|::Event
+    ) -> bool
+        terminates? {
+        transition window.backend == 1 {
+            true -> |wayland|::poll_event(window, event),
+            false -> x_poll(window, event)
+        }
+    }
+
+    machine present(
+        window: @mutable |api|::Window,
+        pixels: @[u32]
+    ) -> bool
+        terminates? {
+        transition window.backend == 1 {
+            true -> |wayland|::wayland_present(window, pixels),
+            false -> x_present(window, pixels)
+        }
+    }
+
+    machine close(
+        window: @mutable |api|::Window
+    )
+        terminates? {
+        transition window.backend == 1 {
+            true -> {
+                |wayland|::wayland_close(window);
+            },
+            false -> {
+                x_close(window);
+            }
+        }
+    }
+}
+
+public X11WindowHost satisfies |api|::WindowHost {
+    machine open(
+        window: @mutable |api|::Window,
+        width: u32,
+        height: u32
+    ) -> bool
+        terminates? {
+        x_open(window, width, height)
+    }
+
+    machine poll(
+        window: @mutable |api|::Window,
+        event: @mutable |api|::Event
+    ) -> bool
+        terminates? {
+        x_poll(window, event)
+    }
+
+    machine present(
+        window: @mutable |api|::Window,
+        pixels: @[u32]
+    ) -> bool
+        terminates? {
+        x_present(window, pixels)
+    }
+
+    machine close(
+        window: @mutable |api|::Window
+    )
+        terminates? {
+        x_close(window);
+    }
+}
+
+machine setup(
+    window: @mutable |api|::Window,
+    width: u32,
+    height: u32,
+    symbols: @|imports|::Symbols
+) -> bool {
+    let display: u64 = |imports|::Calls::open_display(0, symbols);
+    transition display == 0 {
+        true -> false,
+        false -> {
+            window.display = display;
+            let root: u64 = |imports|::Calls::default_root(display, symbols);
+            let screen: i32 = |imports|::Calls::default_screen(display, symbols);
+            window.graphics = |imports|::Calls::default_gc(display, screen, symbols);
+            window.handle = |imports|::Calls::create_simple(display, root, 0, 0, width, height, 0, 0, 0, symbols);
+            let protocol_name: [u8; 32] = "WM_PROTOCOLS\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+            let delete_name: [u8; 32] = "WM_DELETE_WINDOW\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+            window.protocols = |imports|::Calls::intern_atom(display, @protocol_name, 0, symbols);
+            window.delete_window = |imports|::Calls::intern_atom(display, @delete_name, 0, symbols);
+            transition window.handle != 0 && window.graphics != 0 && |imports|::Calls::default_depth(display, screen, symbols) == 24 && |imports|::Calls::set_protocol(
+                    display,
+                    window.handle,
+                    @window.delete_window,
+                    1,
+                    symbols
+                ) != 0 {
+                true -> {
+                    _ = |imports|::Calls::select_input(display, window.handle, 163840, symbols);
+                    _ = |imports|::Calls::map_window(display, window.handle, symbols);
+                    _ = |imports|::Calls::flush(display, symbols);
+                    window.width = width;
+                    window.height = height;
+                    window.backend = 2;
+                    true
+                },
+                false -> {
+                    _ = |imports|::Calls::close_display(display, symbols);
+                    window.display = 0;
+                    false
+                }
+            }
+        }
+    }
+}
+
+machine x_open(
+    window: @mutable |api|::Window,
+    width: u32,
+    height: u32
+) -> bool {
+    transition window.backend == 0 && width > 0 && height > 0 && width <= 8192 && height <= 8192 {
+        false -> false,
+        true -> {
+            let library: u64 = |imports|::load();
+            transition library == 0 {
+                true -> false,
+                false -> {
+                    let cache: |imports|::Cache = |imports|::resolve(library);
+                    transition cache {
+                        |imports|::Cache::Ready { symbols } -> {
+                            transition setup(window, width, height, @symbols) {
+                                true -> {
+                                    window.library = library;
+                                    window.cache = |imports|::Cache::Ready { symbols: symbols };
+                                    true
+                                },
+                                false -> {
+                                    |imports|::unload(library);
+                                    false
+                                }
+                            }
+                        },
+                        _ -> {
+                            |imports|::unload(library);
+                            false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine x_close(
+    window: @mutable |api|::Window
+) {
+    transition window.cache {
+        |imports|::Cache::Ready { symbols } -> {
+            _ = |imports|::Calls::close_display(window.display, @symbols);
+            window.cache = |imports|::Cache::Empty;
+            |imports|::unload(window.library);
+            window.backend = 0;
+        },
+        _ -> {}
+    }
+}
+
+machine x_poll(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event
+) -> bool {
+    event.kind = 0;
+    transition window.cache {
+        |imports|::Cache::Ready { symbols } -> {
+            transition |imports|::Calls::pending(window.display, @symbols) > 0 {
+                false -> false,
+                true -> {
+                    mutable native: |x11|::Event;
+                    _ = |imports|::Calls::next_event(window.display, @mutable native, @symbols);
+                    let atoms: |x11|::Protocols = |x11|::Protocols {
+                        protocols: window.protocols,
+                        delete_window: window.delete_window
+                    };
+                    transition {
+                        |x11|::event_type(@native) == 12 -> {
+                            event.kind = |api|::REDRAW;
+                            true
+                        },
+                        |x11|::event_type(@native) == 22 -> {
+                            let width: u64 = native.words[7] & 0xFFFF_FFFF;
+                            let height: u64 = native.words[7] >> 32;
+                            transition width <= 65535 && height <= 65535 {
+                                true -> {
+                                    event.width = width as u32;
+                                    event.height = height as u32;
+                                    event.kind = |api|::RESIZED;
+                                    true
+                                },
+                                false -> false
+                            }
+                        },
+                        |x11|::close_requested(@native, window.handle, @atoms) -> {
+                            event.kind = |api|::CLOSE_REQUESTED;
+                            true
+                        },
+                        |x11|::event_type(@native) == 17 -> {
+                            event.kind = |api|::DISCONNECTED;
+                            true
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine x_present(
+    window: @|api|::Window,
+    pixels: @[u32]
+) -> bool {
+    transition window.cache {
+        |imports|::Cache::Ready { symbols } -> {
+            transition window.width > 0 && window.height > 0 && window.width <= 8192 && window.height <= 8192 && pixels.length != 0 && (window.width as u64) * (window.height as u64) == pixels.length {
+                false -> false,
+                true -> {
+                    mutable image: |surface|::Image = |surface|::descriptor(address_of(@pixels[0]), window.width, window.height);
+                    transition |imports|::Calls::init_image(@mutable image, @symbols) != 0 {
+                        false -> false,
+                        true -> {
+                            _ = |imports|::Calls::put_image(
+                                window.display,
+                                window.handle,
+                                window.graphics,
+                                @image,
+                                0,
+                                0,
+                                0,
+                                0,
+                                window.width,
+                                window.height,
+                                @symbols
+                            );
+                            _ = |imports|::Calls::flush(window.display, @symbols);
+                            true
+                        }
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}

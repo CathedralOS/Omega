@@ -1,0 +1,79 @@
+use window.omg as api;
+use {system}/window/platforms/darwin/gui.omg as cocoa;
+
+public AppKitWindowHost satisfies |api|::WindowHost {
+    machine open(
+        window: @mutable |api|::Window,
+        width: u32,
+        height: u32
+    ) -> bool
+        terminates? {
+        transition window.backend == 0 && width > 0 && width <= 8192 && height > 0 && height <= 8192 {
+            false -> false,
+            true -> {
+                let class_name: [u8; 7] = "#32770\0";
+                let title: [u8; 6] = "Omega\0";
+                window.mac = |cocoa|::macos_window_create::<6>(class_name, @title, 0, 100, 100, (width as i32) + 16, (height as i32) + 39);
+                window.handle = window.mac.window;
+                transition window.handle != 0 {
+                    false -> false,
+                    true -> {
+                        window.width = width;
+                        window.height = height;
+                        window.backend = 4;
+                        true
+                    }
+                }
+            }
+        }
+    }
+
+    machine poll(
+        window: @mutable |api|::Window,
+        event: @mutable |api|::Event
+    ) -> bool
+        terminates? {
+        mutable message: [u64; 6];
+        event.kind = 0;
+        transition window.backend == 4 && |cocoa|::macos_window_msg_peek(@mutable window.mac, message) != 0 {
+            false -> false,
+            true -> {
+                _ = |cocoa|::macos_window_msg_dispatch(@window.mac, message);
+                transition |cocoa|::macos_window_is_window(@window.mac, window.handle) == 0 {
+                    true -> {
+                        event.kind = |api|::DISCONNECTED;
+                        true
+                    },
+                    false -> {
+                        event.kind = |api|::REDRAW;
+                        true
+                    }
+                }
+            }
+        }
+    }
+
+    machine present(
+        window: @mutable |api|::Window,
+        pixels: @[u32]
+    ) -> bool
+        terminates? {
+        window.backend == 4 && |cocoa|::macos_window_present(@window.mac, window.width, window.height, pixels as @[i32]) != 0
+    }
+
+    machine close(
+        window: @mutable |api|::Window
+    )
+        terminates? {
+        transition window.backend == 4 {
+            true -> {
+                let previous: |cocoa|::Window = window.mac;
+                mutable empty: |cocoa|::Window;
+                window.mac = empty;
+                |cocoa|::macos_window_destroy(previous);
+                window.backend = 0;
+            },
+            false -> {}
+        }
+    }
+}

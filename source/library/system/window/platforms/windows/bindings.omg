@@ -1,10 +1,13 @@
 use {omega}/language/core/process/external_binding.omg as native;
+use window/platforms/windows/gui_host.omg as windows_gui_host;
 use window/platforms/windows/gui.omg as windows_gui_impl;
 
 // Window and message operations use User32. Bitmap presentation uses GDI32.
 machine configure(
     builder: @mutable BuildPlan
 ) {
+    Build::select_provider::<|windows_gui_host|::WindowsGuiHost, |windows_gui_impl|::NativeWindowsGui>(builder, windows_x86_64);
+    Build::select_provider::<|windows_gui_host|::WindowsGuiHost, |windows_gui_impl|::NativeWindowsGui>(builder, windows_arm64);
     Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::create_window>(
         builder,
         windows_x86_64,

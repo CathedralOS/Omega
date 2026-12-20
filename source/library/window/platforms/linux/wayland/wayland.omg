@@ -1,0 +1,624 @@
+use window.omg as api;
+use {system}/arguments/arguments.omg;
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+
+data Timeout {
+    seconds: i64;
+    microseconds: i64;
+}
+data PollEntry {
+    descriptor: i32;
+    events: i16;
+    ready: i16;
+}
+data Vector {
+    base: address;
+    length: u64;
+}
+data Control {
+    length: u64;
+    level: i32;
+    kind: i32;
+    descriptor: i32;
+    padding: u32;
+}
+data Message {
+    name: u64;
+    name_size: u64;
+    vectors: address;
+    count: u64;
+    control: address;
+    size: u64;
+    flags: u64;
+}
+
+boundary trait Transport {
+    machine socket(
+        family: i32,
+        kind: i32,
+        protocol: i32
+    ) -> i32
+        reaches |presentation|::WindowManagement;
+
+    machine setsockopt(
+        descriptor: i32,
+        level: i32,
+        option: i32,
+        timeout: @Timeout,
+        length: u32
+    ) -> i32
+        reaches |presentation|::WindowManagement;
+
+    machine connect(
+        descriptor: i32,
+        location: @[u8; 110],
+        size: u32
+    ) -> i32
+        reaches |presentation|::WindowManagement;
+
+    machine close(
+        descriptor: i32
+    ) -> i32
+        reaches |presentation|::WindowManagement;
+
+    machine poll(
+        entry: @mutable PollEntry,
+        count: u64,
+        timeout: i32
+    ) -> i32
+        reaches |presentation|::WindowEventObservation;
+
+    machine send(
+        descriptor: i32,
+        words: @[u32; 64],
+        length: u64,
+        flags: i32
+    ) -> i64
+        reaches |presentation|::WindowManagement;
+
+    machine recv(
+        descriptor: i32,
+        words: @mutable [u32; 1024],
+        length: u64,
+        flags: i32
+    ) -> i64
+        reaches |presentation|::WindowEventObservation;
+
+    machine sendmsg(
+        descriptor: i32,
+        header: @Message,
+        flags: i32
+    ) -> i64
+        reaches |presentation|::SurfacePresentation;
+
+    machine memfd_create(
+        name: @[u8; 7],
+        flags: u32
+    ) -> i32
+        reaches |presentation|::SurfacePresentation;
+
+    machine ftruncate(
+        descriptor: i32,
+        length: i64
+    ) -> i32
+        reaches |presentation|::SurfacePresentation;
+
+    machine pwrite(
+        descriptor: i32,
+        pixels: @u32,
+        length: u64,
+        offset: i64
+    ) -> i64
+        reaches |presentation|::SurfacePresentation;
+}
+
+public WaylandWindowHost satisfies |api|::WindowHost {
+    machine open(
+        window: @mutable |api|::Window,
+        width: u32,
+        height: u32
+    ) -> bool
+        terminates? {
+        wayland_open(window, width, height)
+    }
+
+    machine poll(
+        window: @mutable |api|::Window,
+        event: @mutable |api|::Event
+    ) -> bool
+        terminates? {
+        poll_event(window, event)
+    }
+
+    machine present(
+        window: @mutable |api|::Window,
+        pixels: @[u32]
+    ) -> bool
+        terminates? {
+        wayland_present(window, pixels)
+    }
+
+    machine close(
+        window: @mutable |api|::Window
+    )
+        terminates? {
+        wayland_close(window);
+    }
+}
+
+machine copy(
+    source: @[u8],
+    path: @mutable [u8; 110],
+    offset: u64,
+    index: u64
+) -> bool
+    terminates? {
+    transition {
+        index == source.length -> true,
+        index < source.length && offset < 109 -> {
+            path[offset] = source[index];
+            copy(source, path, offset + 1, index + 1)
+        },
+        _ -> false
+    }
+}
+
+machine endpoint(
+    path: @mutable [u8; 110]
+) -> bool
+    terminates? {
+    path[0] = 1;
+    mutable name: [u8; 108];
+    let variable: |arguments|::EnvironmentRead = |arguments|::ProcessEnvironmentReader::read_variable("WAYLAND_DISPLAY", @mutable name[..]);
+    transition variable {
+        |arguments|::EnvironmentRead::Ok { length } -> {
+            transition length > 0 && length < 108 {
+                true -> {
+                    transition name[0] == 47 {
+                        true -> copy(@name[0..length], path, 2, 0),
+                        false -> relative(@name[0..length], path)
+                    }
+                },
+                false -> false
+            }
+        },
+        |arguments|::EnvironmentRead::Missing -> relative("wayland-0", path),
+        _ -> false
+    }
+}
+
+machine relative(
+    name: @[u8],
+    path: @mutable [u8; 110]
+) -> bool
+    terminates? {
+    mutable directory: [u8; 108];
+    let variable: |arguments|::EnvironmentRead = |arguments|::ProcessEnvironmentReader::read_variable("XDG_RUNTIME_DIR", @mutable directory[..]);
+    transition variable {
+        |arguments|::EnvironmentRead::Ok { length } -> {
+            transition length > 0 && length < 106 && directory[0] == 47 {
+                true -> {
+                    path[length + 2] = 47;
+                    copy(@directory[0..length], path, 2, 0) && copy(name, path, length + 3, 0)
+                },
+                false -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+// Peek before consuming a frame. A fragmented socket read must not lose
+// the next header, and polling must not block for the rest of a message.
+machine receive(
+    descriptor: i32,
+    words: @mutable [u32; 1024],
+    wait: bool
+) -> i32 {
+    mutable entry: PollEntry = PollEntry { descriptor: descriptor, events: 1, ready: 0 };
+    let timeout: i32 = match wait {
+        true -> 3000,
+        false -> 0
+    };
+    let ready: i32 = Transport::poll(@mutable entry, 1, timeout);
+    transition {
+        ready == 0 && !wait -> 0,
+        ready != 1 || entry.ready != 1 -> -1,
+        _ -> {
+            let flags: i32 = match wait {
+                true -> 258,
+                false -> 66
+            };
+            let header: i64 = Transport::recv(descriptor, words, 8, flags);
+            let length: u64 = (words[1] >> 16) as u64;
+            transition {
+                header > 0 && header < 8 && !wait -> 0,
+                header != 8 || length < 8 || length > 4096 || (length & 3) != 0 -> -1,
+                !wait && Transport::recv(descriptor, words, length, 66) < (length as i64) -> 0,
+                Transport::recv(descriptor, words, length, match wait { true -> 256, false -> 64 }) == (length as i64) -> 1,
+                _ -> -1
+            }
+        }
+    }
+}
+
+// One connection per owner. Object IDs are fixed for the lifetime of this
+// connection: display 1, registry 2, sync 3, compositor 4, wm_base 5, shm 6,
+// surface 7, xdg_surface 8, toplevel 9, pool 10, buffers 11 and 12.
+machine discover(
+    window: @mutable |api|::Window
+) -> bool
+    terminates? {
+    mutable packet: [u32; 64];
+    packet[0] = 1;
+    packet[1] = 786433;
+    packet[2] = 2;
+    packet[3] = 1;
+    packet[4] = 786432;
+    packet[5] = 3;
+    Transport::send(window.descriptor, @packet, 24, 16384) == 24 && globals(window, 4096)
+}
+
+machine globals(
+    window: @mutable |api|::Window,
+    remaining: u64
+) -> bool
+    terminates? {
+    mutable words: [u32; 1024];
+    let status: i32 = receive(window.descriptor, @mutable words, true);
+    transition {
+        status != 1 || remaining == 0 || words[0] == 1 -> false,
+        words[0] == 3 -> window.compositor != 0 && window.shell != 0 && window.shared_memory != 0,
+        words[0] == 2 && (words[1] & 65535) == 0 -> {
+            record_global(window, @words);
+            globals(window, remaining - 1)
+        },
+        _ -> globals(window, remaining - 1)
+    }
+}
+
+// Compare the declared NUL-terminated interface names in little-endian
+// words. The last word's alignment padding is not protocol data.
+machine record_global(
+    window: @mutable |api|::Window,
+    words: @[u32; 1024]
+) {
+    transition {
+        // wl_compositor
+        words[1] == 2359296 && words[3] == 14 && words[4] == 0x635F6C77 && words[5] == 0x6F706D6F && words[6] == 0x6F746973 && (words[7] & 65535) == 0x72 && words[8] > 0 -> {
+            window.compositor = words[2];
+        },
+        // xdg_wm_base
+        words[1] == 2097152 && words[3] == 12 && words[4] == 0x5F676478 && words[5] == 0x625F6D77 && words[6] == 0x657361 && words[7] > 0 -> {
+            window.shell = words[2];
+        },
+        // wl_shm
+        words[1] == 1835008 && words[3] == 7 && words[4] == 0x735F6C77 && (words[5] & 16777215) == 0x6D68 && words[6] > 0 -> {
+            window.shared_memory = words[2];
+        },
+        _ -> {}
+    }
+}
+
+// Bind version 1 of each advertised interface, assign the xdg_toplevel
+// role and commit WITHOUT a buffer to request initial configuration.
+machine configure(
+    window: @mutable |api|::Window
+) -> bool {
+    mutable packet: [u32; 64];
+    packet[0] = 2;
+    packet[1] = 0x280000;
+    packet[2] = window.compositor;
+    packet[3] = 14;
+    packet[4] = 0x635F6C77;
+    packet[5] = 0x6F706D6F;
+    packet[6] = 0x6F746973;
+    packet[7] = 114;
+    packet[8] = 1;
+    packet[9] = 4;
+    packet[10] = 2;
+    packet[11] = 0x240000;
+    packet[12] = window.shell;
+    packet[13] = 12;
+    packet[14] = 0x5F676478;
+    packet[15] = 0x625F6D77;
+    packet[16] = 0x657361;
+    packet[17] = 1;
+    packet[18] = 5;
+    packet[19] = 2;
+    packet[20] = 0x200000;
+    packet[21] = window.shared_memory;
+    packet[22] = 7;
+    packet[23] = 0x735F6C77;
+    packet[24] = 28008;
+    packet[25] = 1;
+    packet[26] = 6;
+    packet[27] = 4;
+    packet[28] = 786432;
+    packet[29] = 7;
+    packet[30] = 5;
+    packet[31] = 0x100002;
+    packet[32] = 8;
+    packet[33] = 7;
+    packet[34] = 8;
+    packet[35] = 786433;
+    packet[36] = 9;
+    packet[37] = 7;
+    packet[38] = 524294;
+    Transport::send(window.descriptor, @packet, 156, 16384) == 156
+}
+
+machine reply(
+    descriptor: i32,
+    object: u32,
+    opcode: u32,
+    serial: u32
+) -> bool {
+    mutable packet: [u32; 64];
+    packet[0] = object;
+    packet[1] = 0x000C0000 | opcode;
+    packet[2] = serial;
+    Transport::send(descriptor, @packet, 12, 16384) == 12
+}
+
+machine pump(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event,
+    wait: bool,
+    remaining: u64
+) -> bool
+    terminates? {
+    mutable words: [u32; 1024];
+    let status: i32 = receive(window.descriptor, @mutable words, wait);
+    transition {
+        status == 0 -> false,
+        status < 0 || words[0] == 1 && (words[1] & 65535) == 0 -> {
+            event.kind = |api|::DISCONNECTED;
+            true
+        },
+        _ -> {
+            handle(window, event, @words);
+            transition {
+                event.kind != 0 -> true,
+                remaining == 0 -> false,
+                _ -> pump(window, event, wait, remaining - 1)
+            }
+        }
+    }
+}
+
+machine handle(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event,
+    words: @[u32; 1024]
+) {
+    transition {
+        words[0] == 5 && words[1] == 0xC0000 -> {
+            transition !reply(window.descriptor, 5, 3, words[2]) {
+                true -> {
+                    event.kind = |api|::DISCONNECTED;
+                },
+                false -> {}
+            }
+        },
+        words[0] == 8 && words[1] == 0xC0000 -> {
+            transition reply(window.descriptor, 8, 4, words[2]) {
+                true -> {
+                    window.configured = true;
+                    event.kind = |api|::REDRAW;
+                },
+                false -> {
+                    event.kind = |api|::DISCONNECTED;
+                }
+            }
+        },
+        // xdg_toplevel.configure suggests a new client size, not a
+        // replacement shm pool. Zero means the client chooses that axis.
+        words[0] == 9 && (words[1] & 65535) == 0 && (words[1] >> 16) >= 20 && words[2] > 0 && words[3] > 0 && words[2] <= 2147483647 && words[3] <= 2147483647 -> {
+            transition !window.configured {
+                true -> {},
+                false -> {
+                    event.width = words[2];
+                    event.height = words[3];
+                    event.kind = |api|::RESIZED;
+                }
+            }
+        },
+        words[0] == 9 && words[1] == 0x80001 -> {
+            event.kind = |api|::CLOSE_REQUESTED;
+        },
+        words[0] == 11 && words[1] == 0x80000 -> {
+            window.busy[0] = false;
+        },
+        words[0] == 12 && words[1] == 0x80000 -> {
+            window.busy[1] = false;
+        },
+        _ -> {}
+    }
+}
+
+// SCM_RIGHTS accompanies wl_shm.create_pool. The descriptor remains ours.
+machine share(
+    window: @|api|::Window,
+    size: u32
+) -> bool {
+    mutable packet: [u32; 64];
+    packet[0] = 6;
+    packet[1] = 0x100000;
+    packet[2] = 10;
+    packet[3] = size;
+    let vector: Vector = Vector { base: address_of(@packet), length: 16 };
+    let control: Control = Control {
+        length: 20,
+        level: 1,
+        kind: 1,
+        descriptor: window.pool,
+        padding: 0
+    };
+    let header: Message = Message {
+        name: 0,
+        name_size: 0,
+        vectors: address_of(@vector),
+        count: 1,
+        control: address_of(@control),
+        size: 24,
+        flags: 0
+    };
+    Transport::sendmsg(window.descriptor, @header, 16384) == 16
+}
+
+machine allocate(
+    window: @mutable |api|::Window
+) -> bool {
+    let name: [u8; 7] = "window\0";
+    let pool: i32 = Transport::memfd_create(@name, 1);
+    window.pool = pool;
+    transition pool >= 0 && window.width > 0 && window.width <= 8192 && window.height > 0 && window.height <= 8192 {
+        true -> {
+            let stride: u32 = window.width * 4;
+            let size: u32 = stride * window.height;
+            let total: u32 = size * 2;
+            mutable packet: [u32; 64];
+            packet[0] = 10;
+            packet[1] = 0x200000;
+            packet[2] = 11;
+            packet[3] = 0;
+            packet[4] = window.width;
+            packet[5] = window.height;
+            packet[6] = stride;
+            packet[7] = 1;
+            packet[8] = 10;
+            packet[9] = 0x200000;
+            packet[10] = 12;
+            packet[11] = size;
+            packet[12] = window.width;
+            packet[13] = window.height;
+            packet[14] = stride;
+            packet[15] = 1;
+            Transport::ftruncate(pool, total as i64) == 0 && share(window, total) && Transport::send(window.descriptor, @packet, 64, 16384) == 64
+        },
+        false -> false
+    }
+}
+
+machine submit(
+    window: @mutable |api|::Window,
+    pixels: @[u32],
+    slot: u64
+) -> bool
+    requires slot < 2 {
+    transition pixels.length > 0 && pixels.length <= 67108864 && pixels.length == (window.width as u64) * (window.height as u64) {
+        true -> {
+            let length: u64 = pixels.length * 4;
+            let offset: i64 = (length * slot) as i64;
+            mutable packet: [u32; 64];
+            packet[0] = 7;
+            packet[1] = 0x140001;
+            packet[2] = 11 + (slot as u32);
+            packet[3] = 0;
+            packet[4] = 0;
+            packet[5] = 7;
+            packet[6] = 0x180002;
+            packet[7] = 0;
+            packet[8] = 0;
+            packet[9] = window.width;
+            packet[10] = window.height;
+            packet[11] = 7;
+            packet[12] = 524294;
+            transition Transport::pwrite(window.pool, @pixels[0], length, offset) == (length as i64) && Transport::send(window.descriptor, @packet, 52, 16384) == 52 {
+                true -> {
+                    window.busy[slot] = true;
+                    true
+                },
+                false -> false
+            }
+        },
+        false -> false
+    }
+}
+
+public machine wayland_present(
+    window: @mutable |api|::Window,
+    pixels: @[u32]
+) -> bool {
+    transition {
+        window.backend != 1 || !window.configured -> false,
+        !window.busy[0] -> submit(window, pixels, 0),
+        !window.busy[1] -> submit(window, pixels, 1),
+        _ -> false
+    }
+}
+
+public machine poll_event(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event
+) -> bool
+    terminates? {
+    event.kind = 0;
+    window.backend == 1 && pump(window, event, false, 64)
+}
+
+public machine wayland_close(
+    window: @mutable |api|::Window
+) {
+    transition window.backend == 1 {
+        true -> {
+            _ = Transport::close(window.descriptor);
+            window.backend = 0;
+            transition window.pool >= 0 {
+                true -> {
+                    _ = Transport::close(window.pool);
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+public machine wayland_open(
+    window: @mutable |api|::Window,
+    width: u32,
+    height: u32
+) -> bool
+    terminates? {
+    mutable path: [u8; 110];
+    transition window.backend == 0 && width > 0 && width <= 8192 && height > 0 && height <= 8192 && endpoint(@mutable path) {
+        true -> {
+            let descriptor: i32 = Transport::socket(1, 524289, 0);
+            transition descriptor >= 0 {
+                true -> {
+                    window.backend = 1;
+                    window.descriptor = descriptor;
+                    window.pool = -1;
+                    window.width = width;
+                    window.height = height;
+                    window.shell = 0;
+                    window.compositor = 0;
+                    window.shared_memory = 0;
+                    window.busy[0] = false;
+                    window.busy[1] = false;
+                    window.configured = false;
+                    mutable event: |api|::Event;
+                    // Bound stalled sends and partial startup frames as well as poll.
+                    let timeout: Timeout = Timeout { seconds: 3, microseconds: 0 };
+                    transition Transport::setsockopt(descriptor, 1, 20, @timeout, 16) == 0 && Transport::setsockopt(descriptor, 1, 21, @timeout, 16) == 0
+                            && Transport::connect(descriptor, @path, 110) == 0 && discover(window) && configure(window) && pump(
+                            window,
+                            @mutable event,
+                            true,
+                            128
+                        ) && window.configured && allocate(window) {
+                        true -> true,
+                        false -> {
+                            wayland_close(window);
+                            false
+                        }
+                    }
+                },
+                false -> false
+            }
+        },
+        false -> false
+    }
+}

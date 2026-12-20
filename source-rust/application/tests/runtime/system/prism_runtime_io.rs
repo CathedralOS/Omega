@@ -90,6 +90,73 @@ fn build_target(project_dir: &Path, target: &str, out_dir: &Path) -> PathBuf {
     exe
 }
 
+fn check_linux_desktop(executable: &Path, wayland: bool, x11: bool) {
+    for (with_wayland, with_x11, expected) in [
+        (false, false, 77),
+        (true, false, if wayland { 0 } else { 77 }),
+        (false, true, if x11 { 0 } else { 77 }),
+    ] {
+        if (with_wayland && std::env::var_os("OMEGA_TEST_WAYLAND").is_none())
+            || (with_x11 && std::env::var_os("OMEGA_TEST_X11").is_none())
+        {
+            continue;
+        }
+        let mut command = Command::new("timeout");
+        command
+            .args(["-k", "2", "10"])
+            .arg(executable)
+            .stdin(Stdio::null());
+        if !with_wayland {
+            command.env("WAYLAND_DISPLAY", "/dev/null/omega-no-compositor");
+        }
+        if !with_x11 {
+            command.env_remove("DISPLAY");
+        }
+        let output = command.output().unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(expected),
+            "wayland={with_wayland} x11={with_x11}: {}",
+            show(&output)
+        );
+    }
+}
+
+#[test]
+fn portable_window_providers_build_and_honor_explicit_linux_selection() {
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linux_window/run/portable");
+    let scratch = TemporaryDirectory::create("omega_window", false).unwrap();
+    for target in all_targets() {
+        let executable = build_target(&fixture, target, &scratch.path().join(target));
+        if target == host_target() && target.starts_with("linux") {
+            check_linux_desktop(&executable, true, true);
+        }
+    }
+
+    // The client stays unchanged; only the application Build selects a backend.
+    for (module, provider, wayland) in [
+        ("wayland/wayland", "WaylandWindowHost", true),
+        ("linux", "X11WindowHost", false),
+    ] {
+        let root = scratch.path().join(provider);
+        fs::create_dir(&root).unwrap();
+        fs::copy(fixture.join("main.omg"), root.join("main.omg")).unwrap();
+        let build = fs::read_to_string(fixture.join("build.omg")).unwrap();
+        let body = build.trim_end().strip_suffix('}').unwrap();
+        let target = if host_target().starts_with("linux") {
+            host_target()
+        } else {
+            "linux_x86_64"
+        };
+        fs::write(root.join("build.omg"),format!("use {{window}}/window.omg as api;\nuse {{window}}/platforms/linux/{module}.omg as provider;\n{body}\n    Build::select_provider::<|api|::WindowHost, |provider|::{provider}>(builder, {target});\n}}\n")).unwrap();
+        let executable = build_target(&root, target, &root.join("output"));
+        if target == host_target() {
+            check_linux_desktop(&executable, wayland, !wayland);
+        }
+    }
+}
+
 #[test]
 fn linux_x11_windows_build_for_both_hosts_and_expose_on_request() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linux_window/run/x11");

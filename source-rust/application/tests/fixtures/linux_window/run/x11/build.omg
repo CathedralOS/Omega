@@ -15,7 +15,9 @@ machine build(
         Build::service::<|presentation|::WindowEventObservation>(plan),
         Build::service::<|process_exit|::ProcessExit>(plan)
     ];
-    _ = |dependency|::add(plan, system, @allowed[..]);
+    _ = |dependency|::add(plan, system, @allowed[3..4]);
+    let window: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "window" });
+    _ = |dependency|::add(plan, window, @allowed[0..3]);
     Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
     Build::bind_native::<|app|::Readback::read_image>(
