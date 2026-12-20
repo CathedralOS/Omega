@@ -323,6 +323,21 @@ def construction_unit_cases(encode):
     yield "forward-mistyped-argument", data, struct.pack(
         "<BII", 0, 1, rows[0][1] + bad_caller.index(b"false"))
 
+    # Enter per-file construction so the dependency body is parsed only
+    # when called. The first prefix beyond the depth limit owns the refusal.
+    prefix = b"public machine answer() -> u8 { match "
+    for name, depth, entry, expected in (
+        ("deferred-depth-limit", 128, caller, 42),
+        ("deferred-depth-overflow", 129, caller, None),
+        ("deferred-depth-unused", 129, caller.replace(b"|answer|::answer()", b"42"), 42),
+    ):
+        body = prefix + b"!" * depth + b"true { true -> 42, _ -> 1 } }"
+        data, _, _, rows = encode(packages, dependency, [(0, entry), (1, body.ljust(32768))],
+                                  0, b"main", paths=["main.omg", "answer.omg"])
+        if expected is None:
+            expected = struct.pack("<BII", 0, 3, rows[1][1] + len(prefix) + 128)
+        yield name, data, expected
+
     # Checking a service loads the file containing its domain. A scan of
     # that file's roots must never use the program-wide signature count.
     constants = [
