@@ -997,7 +997,22 @@ def ocreq_multifile_cases():
     strict = implementation.replace(b'none{', b'none blocks false{')
     via_helper = (b'use env.omg;machine relay()->u8 reaches none blocks?{blocks? |env|::Reader::read()}'
                   b'public machine start()->u8 reaches none blocks?{blocks? relay()}')
+    both = b'crashes? Trap crashes? Abort'
+    crash_bound = requirement.replace(b'blocks?', both)
+    crash_call = caller.replace(b'{blocks?', b'{').replace(b'blocks?', both)
+    trap_body = implementation.replace(b'none{', b'none crashes? Trap{')
+    via_crash = via_helper.replace(b'{blocks?', b'{').replace(b'blocks?', both)
     for label, interface, body, run, expected in (
+        ("provider-crash", crash_bound, trap_body, crash_call, 42),
+        ("provider-crash-narrow", crash_bound, implementation, via_crash, 42),
+        ("provider-crash-indexed", crash_bound, trap_body + b" " * 32768, crash_call, 42),
+        ("provider-crash-blocks", requirement.replace(b'blocks?', b'blocks? ' + both),
+         announced.replace(b'blocks?', b'blocks? crashes? Abort'), caller.replace(b'none blocks?', b'none blocks? ' + both), 42),
+        ("refuse-provider-crash-missing", crash_bound, implementation, crash_call.replace(both, b''), None),
+        ("refuse-provider-crash-transitive", crash_bound, trap_body, via_crash.replace(both + b'{ relay', b'crashes? Trap{ relay'), None),
+        ("refuse-provider-crash-other", crash_bound.replace(both, b'crashes? Abort'), trap_body, crash_call, None),
+        ("refuse-provider-crash-unannounced", requirement.replace(b'blocks?', b''), trap_body, crash_call, None),
+        ("refuse-provider-crash-guarantee", crash_bound.replace(both, b'crashes Trap'), trap_body, crash_call, None),
         ("provider-blocks", requirement, announced, caller, 42),
         ("provider-blocks-narrow", requirement, implementation, caller, 42),
         ("provider-blocks-false", requirement, strict, caller, 42),
