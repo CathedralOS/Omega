@@ -227,7 +227,9 @@ class FixedPointTests(unittest.TestCase):
             for name in (b"system", b"hardware"):
                 start = starts[name]
                 row = request[start:offsets[offsets.index(start) + 1]]
-                catalog += struct.pack("<I", len(row)) + row
+                catalog += struct.pack("<I", len(row)) + self.gate.blake3_digest(row)
+            self.assertEqual(len(catalog), 2 * 36)
+            self.assertNotIn(b"non-source", driver)
             self.assertIn(b"self.run(self.console.remaining_input, " + epsilon_literal(image)
                           + b", " + epsilon_literal(catalog) + b");", driver)
             self.assertNotIn(b"lib/data", image)

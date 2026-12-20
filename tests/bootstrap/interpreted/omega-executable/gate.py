@@ -5,8 +5,8 @@
 ENTRY_IDENTITIES = {
     "main.epsilon": (1769,
                      "bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f"),
-    "main_ocreq.epsilon": (18064,
-                           "250c3f117354409f8747270a168a49884cfdba980393e783c66a7d60bacf8bd3"),
+    "main_ocreq.epsilon": (18833,
+                           "7844cc632ba0eedc55e8c6f4357b6cc3fedfd65f3be0ee00ca3127794c28f34a"),
     "matrix/controls.epsilon": (3561,
                            "34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8"),
     "matrix/controls_b.epsilon": (3415,
@@ -79,7 +79,7 @@ def core_deployment(entry, root):
     if entry.count(hook) != 1:
         raise SystemExit("OCREQ core deployment hook changed")
     # Only core is appended to the request. The catalog is an independent
-    # sequence of length-prefixed, byte-exact OCREQ owner rows for comparison.
+    # sequence of (u32 length, BLAKE3) records over whole OCREQ owner rows.
     catalog = bytearray()
     library_id = construct.tree_identity(library, blake3_digest)
     for name, directory in construct.installed_catalog(library).items():
@@ -88,7 +88,7 @@ def core_deployment(entry, root):
                                             core_id, default_id, blake3_digest)
         row = ocreq_package_row(package)
         catalog.extend(struct.pack("<I", len(row)))
-        catalog.extend(row)
+        catalog.extend(blake3_digest(row))
     call = (b"self.run(self.console.remaining_input, " + epsilon_literal(image)
             + b", " + epsilon_literal(catalog) + b");")
     return entry.replace(hook, call), image

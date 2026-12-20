@@ -28,6 +28,7 @@ data Main {
     compiler: OmegaScalarCompiler;
     structure: OmegaRequestStructure;
     frame: OmegaOutcomeFrame;
+    hasher: OmegaBlake3;
 }
 
 machine Main::main(@mutable self) {
@@ -110,25 +111,43 @@ machine Main::run(@mutable self, request: @[u8], core: @[u8], catalog: @[u8]) {
         // The shape pass bounded each named owner's lineage field. Family 5
         // identifies a bundled supplier, never proof of its installation.
         transition (core.len > 0) && (name_end > name_start) && (request[name_end + 4] == 5) {
-            true -> installed_row(pkg, 0)
+            true -> installed_digest(pkg, self.structure.owners[pkg].build_offset - 4,
+                self.structure.owners[pkg].snapshot_end)
             _ -> snapshot(pkg)
         }
     }
 
-    // The deployment carries length-prefixed owner rows independent of the
-    // request. Compare the complete row, from owner kind through the last
-    // snapshot entry, before assigning any role or evaluating any Build.
-    machine installed_row(pkg: i32, cursor: i32) {
-        transition cursor < catalog.len {
-            true -> compare_row(pkg, cursor + 4, omega_request_u32(catalog, cursor))
+    // Hash the complete encoded owner (kind through last snapshot entry)
+    // once. No digest selected by the requester can stand in for that row.
+    machine installed_digest(pkg: i32, start: i32, end: i32) {
+        self.hasher.init();
+        self.hasher.update_slice(request, start, end);
+        self.hasher.finalize();
+        transition true { true -> installed_row(pkg, end - start, 0) }
+    }
+    // Deployment records are a u32 byte length and 32 BLAKE3 bytes.
+    machine installed_row(pkg: i32, length: i32, cursor: i32) {
+        transition cursor <= catalog.len - 36 {
+            true -> row_length(pkg, length, cursor)
             _ -> build_incomplete()
         }
     }
-    machine compare_row(pkg: i32, start: i32, length: i32) {
-        transition self.compiler.span_equals(request, self.structure.owners[pkg].build_offset - 4,
-            self.structure.owners[pkg].snapshot_end, catalog[start..start + length]) {
-            1 -> installed_package(pkg, self.compiler.parser.sources.packages[pkg].name)
-            _ -> installed_row(pkg, start + length)
+    machine row_length(pkg: i32, length: i32, cursor: i32) {
+        transition omega_request_u32(catalog, cursor) == length {
+            true -> compare_row(pkg, length, cursor, 0)
+            _ -> installed_row(pkg, length, cursor + 36)
+        }
+    }
+    machine compare_row(pkg: i32, length: i32, cursor: i32, index: i32) {
+        transition index == 32 {
+            true -> installed_package(pkg, self.compiler.parser.sources.packages[pkg].name)
+            _ -> row_byte(pkg, length, cursor, index)
+        }
+    }
+    machine row_byte(pkg: i32, length: i32, cursor: i32, index: i32) {
+        transition self.hasher.digest[index] == catalog[cursor + 4 + index] {
+            true -> compare_row(pkg, length, cursor, index + 1)
+            _ -> installed_row(pkg, length, cursor + 36)
         }
     }
     machine installed_package(pkg: i32, name: OmegaRelativeSpan) {
