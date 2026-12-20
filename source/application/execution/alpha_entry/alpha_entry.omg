@@ -19,6 +19,7 @@ public const ALPHA_REQUEST_STAGING_CAPACITY: u64 = |standalone|::OCREQ_STAGING_L
 public const ALPHA_PSIART_CAPACITY: u64 = 524288u64;
 public const ALPHA_RESPONSE_CAPACITY: u64 = 524288u64;
 public const ALPHA_MAX_CATALOG_FILES: u64 = 8192u64;
+public const ALPHA_MAX_OWNERS: u64 = 8192u64;
 public const ALPHA_MAX_BUILD_FILES: u64 = 2048u64;
 public const ALPHA_MAX_PRODUCT_EDGES: u64 = 8192u64;
 
@@ -47,6 +48,7 @@ public data AlphaCompileWorkspace {
     build_files: [|multi_file|::MultiFileEntry; ALPHA_MAX_BUILD_FILES];
     product_edges: [|multi_file|::MultiFileProductEdge; ALPHA_MAX_PRODUCT_EDGES];
     build_edges: [|standalone|::DependencyEdge; ALPHA_MAX_PRODUCT_EDGES];
+    activation_order: [u32; ALPHA_MAX_OWNERS];
     frontend: |multi_file|::ScaledMultiFileCompileWorkspace;
     psiart_bytes: [u8; ALPHA_PSIART_CAPACITY];
     backend_workspace: |native_driver|::AlphaNativeWorkspace;
@@ -273,6 +275,7 @@ machine collect_all_packages(
     limit: u64,
     catalog_files: @mutable [|multi_file|::MultiFileEntry],
     build_files: @mutable [|multi_file|::MultiFileEntry],
+    owners: @mutable [OwnerDependencies],
     current: SnapshotCollectResult
 ) -> SnapshotCollectResult
     requires package_index <= package_count
@@ -292,8 +295,12 @@ machine collect_all_packages(
             };
             transition {
                 !header.complete -> snapshot_failure(current, EXTRACT_MALFORMED, header.malformed_offset),
+                package_index as u64 >= owners.length -> snapshot_failure(current, EXTRACT_UNSUPPORTED_SEMANTICS, current.cursor),
+                header.owner_kind == |standalone|::OWNER_ANONYMOUS && (!is_root || package_index + 1u32 != package_count) ->
+                    snapshot_failure(current, EXTRACT_REJECT_SUBJECT, current.cursor),
                 header.role != expected_role -> snapshot_failure(current, EXTRACT_REJECT_SUBJECT, header.role_offset),
                 _ -> {
+                    owners[package_index as u64] = OwnerDependencies { incoming: 0u64, outgoing: 0u64, start: 0u64, end: 0u64 };
                     mutable initial: SnapshotCollectResult = current;
                     initial.cursor = header.snapshots_start;
                     initial.has_manifest = false;
@@ -321,6 +328,7 @@ machine collect_all_packages(
                                 limit,
                                 catalog_files,
                                 build_files,
+                                owners,
                                 collected
                             )
                     }
@@ -381,9 +389,94 @@ machine follows_dependency(
     }
 }
 
+// Rows for each requester are contiguous. Keep their byte range in the
+// request so the two scoped catalogs need no third copy of the edges.
+data OwnerDependencies [copy] {
+    incoming: u64;
+    outgoing: u64;
+    start: u64;
+    end: u64;
+}
+
+// Start at the selected root. A shared supplier becomes ready exactly once,
+// when the last reference in either scope is accounted for. Filling the queue
+// backwards puts suppliers before requesters in activation order.
+machine order_dependencies(
+    bytes: @[u8],
+    owners: @mutable [OwnerDependencies],
+    order: @mutable [u32],
+    head: u64,
+    ready: u64
+) -> bool
+    requires head <= order.length
+    reaches none
+    terminates by order.length - head {
+    transition {
+        head == ready -> head == order.length,
+        head >= order.length || ready > order.length || head > ready -> false,
+        _ -> {
+            let owner: u64 = order[order.length - head - 1u64] as u64;
+            transition owner < owners.length {
+                false -> false,
+                true -> {
+                    let row: OwnerDependencies = owners[owner];
+                    transition row.start <= row.end && row.end <= bytes.length {
+                        false -> false,
+                        true -> {
+                            let next: u64 = release_suppliers(bytes, owners, order, row.start, row.end, row.outgoing, ready);
+                            transition next == 0u64 {
+                                true -> false,
+                                false -> order_dependencies(bytes, owners, order, head + 1u64, next)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine release_suppliers(
+    bytes: @[u8],
+    owners: @mutable [OwnerDependencies],
+    order: @mutable [u32],
+    cursor: u64,
+    end: u64,
+    remaining_edges: u64,
+    ready: u64
+) -> u64
+    requires cursor <= end && end <= bytes.length
+    reaches none
+    terminates by remaining_edges {
+    transition {
+        remaining_edges == 0u64 && cursor == end -> ready,
+        remaining_edges == 0u64 -> 0u64,
+        _ -> {
+            let edge: |standalone|::DependencyEdge = |standalone|::read_dependency_edge(bytes, cursor, end);
+            let target: u64 = edge.target as u64;
+            transition {
+                !edge.complete || edge.next <= cursor || target >= owners.length -> 0u64,
+                owners[target].incoming == 0u64 -> 0u64,
+                _ -> {
+                    let remaining: u64 = owners[target].incoming - 1u64;
+                    owners[target].incoming = remaining;
+                    transition {
+                        remaining > 0u64 -> release_suppliers(bytes, owners, order, edge.next, end, remaining_edges - 1u64, ready),
+                        ready >= order.length -> 0u64,
+                        _ -> {
+                            order[order.length - ready - 1u64] = edge.target;
+                            release_suppliers(bytes, owners, order, edge.next, end, remaining_edges - 1u64, ready + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine collect_dependency_edges(
     bytes: @[u8],
-    package_count: u32,
+    owners: @mutable [OwnerDependencies],
     cursor: u64,
     limit: u64,
     remaining_edges: u64,
@@ -401,44 +494,62 @@ machine collect_dependency_edges(
         true -> current,
         false -> {
             let edge: |standalone|::DependencyEdge = |standalone|::read_dependency_edge(bytes, cursor, limit);
+            let requester: u64 = edge.requester as u64;
+            let target: u64 = edge.target as u64;
             let alias_slice: @[u8] = @bytes[edge.alias_start..edge.alias_end];
-            let collected: EdgeCollectResult = match {
+            transition {
                 !edge.complete -> edge_failure(EXTRACT_MALFORMED, edge.malformed_offset),
-                edge.requester >= package_count || edge.target >= package_count || edge.requester == edge.target -> edge_failure(EXTRACT_REJECT_SUBJECT, cursor),
+                requester >= owners.length || target >= owners.length || requester == target -> edge_failure(EXTRACT_REJECT_SUBJECT, cursor),
                 !is_valid_omega_identifier(alias_slice) || !follows_dependency(bytes, previous, edge) -> edge_failure(EXTRACT_REJECT_SUBJECT, edge.alias_start),
-                edge.scope == |standalone|::EDGE_SCOPE_BUILD && current.build_edge_count < build_edges.length -> {
-                    build_edges[current.build_edge_count] = edge;
-                    mutable advanced: EdgeCollectResult = current;
-                    advanced.build_edge_count = current.build_edge_count + 1u64;
-                    advanced
-                },
-                edge.scope == |standalone|::EDGE_SCOPE_PRODUCT && current.edge_count < product_edges.length -> {
-                    product_edges[current.edge_count] = |multi_file|::MultiFileProductEdge {
-                        requester_package: edge.requester,
-                        alias_start: edge.alias_start,
-                        alias_len: edge.alias_end - edge.alias_start,
-                        target_package: edge.target
+                _ -> {
+                    let incoming: u64 = owners[target].incoming;
+                    let outgoing: u64 = owners[requester].outgoing;
+                    let collected: EdgeCollectResult = match {
+                        edge.scope == |standalone|::EDGE_SCOPE_BUILD && current.build_edge_count < build_edges.length -> {
+                            build_edges[current.build_edge_count] = edge;
+                            mutable advanced: EdgeCollectResult = current;
+                            advanced.build_edge_count = current.build_edge_count + 1u64;
+                            advanced
+                        },
+                        edge.scope == |standalone|::EDGE_SCOPE_PRODUCT && current.edge_count < product_edges.length -> {
+                            product_edges[current.edge_count] = |multi_file|::MultiFileProductEdge {
+                                requester_package: edge.requester,
+                                alias_start: edge.alias_start,
+                                alias_len: edge.alias_end - edge.alias_start,
+                                target_package: edge.target
+                            };
+                            mutable advanced: EdgeCollectResult = current;
+                            advanced.edge_count = current.edge_count + 1u64;
+                            advanced
+                        },
+                        _ -> edge_failure(EXTRACT_UNSUPPORTED_SEMANTICS, edge.alias_start)
                     };
-                    mutable advanced: EdgeCollectResult = current;
-                    advanced.edge_count = current.edge_count + 1u64;
-                    advanced
-                },
-                _ -> edge_failure(EXTRACT_UNSUPPORTED_SEMANTICS, edge.alias_start)
-            };
-            transition collected.status == EXTRACT_OK {
-                false -> collected,
-                true ->
-                    collect_dependency_edges(
-                        bytes,
-                        package_count,
-                        edge.next,
-                        limit,
-                        remaining_edges - 1u64,
-                        product_edges,
-                        build_edges,
-                        PreviousDependency::After { edge: edge },
-                        collected
-                    )
+                    transition {
+                        collected.status != EXTRACT_OK -> collected,
+                        incoming >= bytes.length || outgoing >= bytes.length -> edge_failure(EXTRACT_REJECT_SUBJECT, cursor),
+                        _ -> {
+                            let first: u64 = match outgoing == 0u64 {
+                                true -> cursor,
+                                false -> owners[requester].start
+                            };
+                            owners[requester].start = first;
+                            owners[requester].end = edge.next;
+                            owners[requester].outgoing = outgoing + 1u64;
+                            owners[target].incoming = incoming + 1u64;
+                            collect_dependency_edges(
+                                bytes,
+                                owners,
+                                edge.next,
+                                limit,
+                                remaining_edges - 1u64,
+                                product_edges,
+                                build_edges,
+                                PreviousDependency::After { edge: edge },
+                                collected
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -464,7 +575,8 @@ machine extract_ocreq_subject(
     catalog_files: @mutable [|multi_file|::MultiFileEntry],
     build_files: @mutable [|multi_file|::MultiFileEntry],
     product_edges: @mutable [|multi_file|::MultiFileProductEdge],
-    build_edges: @mutable [|standalone|::DependencyEdge]
+    build_edges: @mutable [|standalone|::DependencyEdge],
+    activation_order: @mutable [u32]
 ) -> SubjectExtraction
     ensures result.file_count <= catalog_files.length
         && result.build_count <= build_files.length
@@ -474,10 +586,15 @@ machine extract_ocreq_subject(
     let envelope: |standalone|::RequestEnvelope = |standalone|::frame_ocreq(request_bytes);
     let subject_start: u64 = envelope.subject_start;
     let subject_limit: u64 = envelope.subject_end;
-    transition envelope.complete && subject_limit <= request_bytes.length && subject_limit <= |standalone|::OCREQ_STAGING_LIMIT_BYTES && subject_limit >= 4u64
-            && subject_start <= subject_limit - 4u64 && structure.package_count > 0u32 && structure.root_package < structure.package_count {
-        false -> extraction_failure(EXTRACT_MALFORMED, envelope.error_offset),
-        true -> {
+    let count: u64 = structure.package_count as u64;
+    let root: u64 = structure.root_package as u64;
+    mutable owners: [OwnerDependencies; ALPHA_MAX_OWNERS];
+    transition {
+        !(envelope.complete && subject_limit <= request_bytes.length && subject_limit <= |standalone|::OCREQ_STAGING_LIMIT_BYTES && subject_limit >= 8u64 && subject_start <= subject_limit - 4u64) ->
+            extraction_failure(EXTRACT_MALFORMED, envelope.error_offset),
+        count > ALPHA_MAX_OWNERS || count > activation_order.length -> extraction_failure(EXTRACT_UNSUPPORTED_SEMANTICS, 0u64),
+        count == 0u64 || root >= count -> extraction_failure(EXTRACT_REJECT_SUBJECT, subject_limit - 8u64),
+        _ -> {
             let snapshots: SnapshotCollectResult = collect_all_packages(
                 request_bytes,
                 0u32,
@@ -487,6 +604,7 @@ machine extract_ocreq_subject(
                 subject_limit,
                 catalog_files,
                 build_files,
+                @mutable owners[..count],
                 SnapshotCollectResult {
                     status: EXTRACT_OK,
                     cursor: subject_start + 4u64,
@@ -506,7 +624,7 @@ machine extract_ocreq_subject(
                 _ -> {
                     let edges: EdgeCollectResult = collect_dependency_edges(
                         request_bytes,
-                        structure.package_count,
+                        @mutable owners[..count],
                         snapshots.cursor + 4u64,
                         subject_limit,
                         structure.edge_count as u64,
@@ -520,6 +638,7 @@ machine extract_ocreq_subject(
                             error_offset: 0u64
                         }
                     );
+                    activation_order[count - 1u64] = structure.root_package;
                     // An authored owner requires activation, including when
                     // the root itself uses the default Build. No candidate
                     // Product file can stand in for a checked binding.
@@ -532,6 +651,8 @@ machine extract_ocreq_subject(
                     };
                     transition {
                         edges.status != EXTRACT_OK -> extraction_failure(edges.status, edges.error_offset),
+                        owners[root].incoming != 0u64 || !order_dependencies(request_bytes, @mutable owners[..count], @mutable activation_order[..count], 0u64, 1u64) ->
+                            extraction_failure(EXTRACT_REJECT_SUBJECT, subject_limit - 8u64),
                         !needs_activation && snapshots.root_file_count == 0u64 -> extraction_failure(EXTRACT_EMPTY_SUBJECT, 0u64),
                         !needs_activation && candidate >= snapshots.file_count -> extraction_failure(EXTRACT_REJECT_SUBJECT, subject_start),
                         _ ->
@@ -793,7 +914,8 @@ public machine handle_standalone_request_with_workspace(
                                         @mutable workspace.catalog_files[..],
                                         @mutable workspace.build_files[..],
                                         @mutable workspace.product_edges[..],
-                                        @mutable workspace.build_edges[..]
+                                        @mutable workspace.build_edges[..],
+                                        @mutable workspace.activation_order[..]
                                     );
                                     transition {
                                         extracted.status == EXTRACT_OK ->

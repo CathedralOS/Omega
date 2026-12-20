@@ -268,6 +268,24 @@ machine build_two_snapshot_ocreq(
     put_ocreq_header_and_invocation(buffer, subject_end, "alpha_bootstrap")
 }
 
+machine put_edge(
+    buffer: @mutable [u8],
+    cursor: u64,
+    requester: u32,
+    scope: u32,
+    alias: @[u8],
+    target: u32
+) -> u64
+    requires cursor <= buffer.length
+    ensures result <= buffer.length
+    reaches none
+    crashes? Trap {
+    let req: u64 = put_u32_checked(buffer, cursor, requester);
+    let kind: u64 = put_u32_checked(buffer, req, scope);
+    let name: u64 = put_len_bytes(buffer, kind, alias);
+    put_u32_checked(buffer, name, target)
+}
+
 machine build_two_package_ocreq(
     buffer: @mutable [u8],
     dep_build_kind: u32,
@@ -323,23 +341,62 @@ machine build_two_package_ocreq(
         false -> 1u32
     };
     let e_count: u64 = put_u32_checked(buffer, p1_s2, total_edges);
-    let e0_req: u64 = put_u32_checked(buffer, e_count, 1u32);
-    let e0_scope: u64 = put_u32_checked(buffer, e0_req, edge_scope);
-    let e0_alias: u64 = put_len_bytes(buffer, e0_scope, edge_alias);
-    let e0_target: u64 = put_u32_checked(buffer, e0_alias, 0u32);
+    let e0_target: u64 = put_edge(buffer, e_count, 1u32, edge_scope, edge_alias, 0u32);
     let after_edges: u64 = match include_extra_build_edge {
         false -> e0_target,
-        true -> {
-            let e1_req: u64 = put_u32_checked(buffer, e0_target, 1u32);
-            let e1_scope: u64 = put_u32_checked(buffer, e1_req, |standalone|::EDGE_SCOPE_BUILD);
-            let e1_alias: u64 = put_len_bytes(buffer, e1_scope, edge_alias);
-            put_u32_checked(buffer, e1_alias, 0u32)
-        }
+        true -> put_edge(buffer, e0_target, 1u32, |standalone|::EDGE_SCOPE_BUILD, edge_alias, 0u32)
     };
     let after_root_pkg: u64 = put_u32_checked(buffer, after_edges, 1u32);
     let subject_end: u64 = put_u32_checked(buffer, after_root_pkg, |standalone|::ROLE_APPLICATION);
     require_ok(subject_end >= 16u64 && subject_end <= 1800u64);
     put_ocreq_header_and_invocation(buffer, subject_end, "alpha_bootstrap")
+}
+
+machine put_local_owner(
+    buffer: @mutable [u8],
+    cursor: u64,
+    name: @[u8],
+    role: u32
+) -> u64
+    requires cursor <= buffer.length
+    ensures result <= buffer.length
+    reaches none
+    crashes? Trap {
+    let owner: u64 = put_u32_checked(buffer, cursor, |standalone|::OWNER_NAMED);
+    let build: u64 = put_u32_checked(buffer, owner, |standalone|::BUILD_LOCAL);
+    let core: u64 = put_zeroes_checked(buffer, build, 32u64);
+    let identity: u64 = put_named_workspace_identity(buffer, core, name);
+    let kind: u64 = put_u32_checked(buffer, identity, role);
+    let count: u64 = put_u32_checked(buffer, kind, 1u32);
+    put_regular_file_snapshot(buffer, count, "build.omg", 0u32, "machine build(builder: @mutable BuildPlan) {}")
+}
+
+// The root reaches both branches in different scopes. Repointing one
+// branch can close a cycle or strand an owner without breaking framing.
+machine build_owner_graph(
+    buffer: @mutable [u8],
+    left_target: u32,
+    right_target: u32,
+    root_second: u32
+) -> u64
+    requires buffer.length >= 2048u64
+    ensures result <= buffer.length
+    reaches none
+    crashes? Trap {
+    let count: u64 = put_u32_checked(buffer, 16u64, 4u32);
+    let shared: u64 = put_local_owner(buffer, count, "shared", |standalone|::ROLE_PACKAGE);
+    let left: u64 = put_local_owner(buffer, shared, "left", |standalone|::ROLE_PACKAGE);
+    let right: u64 = put_local_owner(buffer, left, "right", |standalone|::ROLE_PACKAGE);
+    let app: u64 = put_local_owner(buffer, right, "app", |standalone|::ROLE_APPLICATION);
+    let edges: u64 = put_u32_checked(buffer, app, 4u32);
+    let a: u64 = put_edge(buffer, edges, 1u32, |standalone|::EDGE_SCOPE_PRODUCT, "shared", left_target);
+    let b: u64 = put_edge(buffer, a, 2u32, |standalone|::EDGE_SCOPE_BUILD, "shared", right_target);
+    let c: u64 = put_edge(buffer, b, 3u32, |standalone|::EDGE_SCOPE_BUILD, "left", 1u32);
+    let d: u64 = put_edge(buffer, c, 3u32, |standalone|::EDGE_SCOPE_PRODUCT, "right", root_second);
+    let root: u64 = put_u32_checked(buffer, d, 3u32);
+    let end: u64 = put_u32_checked(buffer, root, |standalone|::ROLE_APPLICATION);
+    require_ok(end >= 16u64 && end <= 1800u64);
+    put_ocreq_header_and_invocation(buffer, end, "alpha_bootstrap")
 }
 
 machine contains_byte(
@@ -605,6 +662,32 @@ machine check_multi_file_same_package(
     );
     let link_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@request_buffer[..link], false, workspace, response);
     require_ok(link_out.encoded && link_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
+}
+
+machine check_owner_graph(
+    workspace: @mutable |entry|::AlphaCompileWorkspace,
+    response: @mutable [u8],
+    buffer: @mutable [u8]
+)
+    requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && buffer.length >= 2048u64
+    crashes? Trap {
+    let diamond: u64 = build_owner_graph(buffer, 0u32, 0u32, 2u32);
+    let valid: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@buffer[..diamond], false, workspace, response);
+    require_ok(valid.encoded && valid.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && response[12u64] == 25u8);
+    require_ok(workspace.activation_order[0u64] == 0u32 && workspace.activation_order[1u64] == 2u32);
+    require_ok(workspace.activation_order[2u64] == 1u32 && workspace.activation_order[3u64] == 3u32);
+
+    let cycle: u64 = build_owner_graph(buffer, 2u32, 1u32, 2u32);
+    let cyclic: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@buffer[..cycle], false, workspace, response);
+    require_ok(cyclic.encoded && cyclic.exit_code == |entry|::ALPHA_EXIT_REJECT && response[12u64] == 1u8);
+
+    let disconnected: u64 = build_owner_graph(buffer, 0u32, 0u32, 1u32);
+    let stranded: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@buffer[..disconnected], false, workspace, response);
+    require_ok(stranded.encoded && stranded.exit_code == |entry|::ALPHA_EXIT_REJECT && response[12u64] == 1u8);
+
+    let incoming: u64 = build_owner_graph(buffer, 3u32, 0u32, 2u32);
+    let back: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@buffer[..incoming], false, workspace, response);
+    require_ok(back.encoded && back.exit_code == |entry|::ALPHA_EXIT_REJECT && response[12u64] == 1u8);
 }
 
 machine check_cross_package_and_refusals(
@@ -930,5 +1013,6 @@ public machine test_alpha_entry_e2e_compile_and_fail_closed()
     mutable request_buffer: [u8; 2048];
     check_framing_and_single_file(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
     check_multi_file_same_package(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
+    check_owner_graph(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
     check_cross_package_and_refusals(@mutable workspace, @mutable response[..], @mutable request_buffer[..]);
 }
