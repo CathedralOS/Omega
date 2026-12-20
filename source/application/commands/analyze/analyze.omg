@@ -44,6 +44,7 @@ use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {psi_artifact_codec}/inspection/operation_reader.omg as rows;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operation_tags;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acatalog;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as mbody;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
@@ -80,6 +81,7 @@ use {system}/time/time_host.omg;
 use {omega_source}/source.omg as src;
 
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
+const OP_ESTABLISH_ACTIVATION_CLAIM: u8 = 127;
 const MAX_TYPES: u64 = 256u64;
 const MAX_FIELDS: u64 = 2048u64;
 const MAX_SEEDS: u64 = 2048u64;
@@ -1925,82 +1927,6 @@ machine read_decl_target_identity(
     }
 }
 
-machine read_param_value_ids_loop(
-    reader: @mutable |wire|::WireReader,
-    semantic: @[u8],
-    rem: u64,
-    out_ids: @mutable [u64],
-    count: u64
-) -> u64
-    requires count <= out_ids.length
-    ensures result <= out_ids.length
-    terminates by rem {
-    transition rem == 0u64 {
-        true -> count,
-        false -> {
-            let vid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            let ty: u8 = match vid.status == |codec|::CODEC_OK {
-                true -> |places|::decode_scalar_type_wire(reader, semantic).status,
-                false -> vid.status
-            };
-            let dom: u8 = match ty == |codec|::CODEC_OK {
-                true -> |wire|::read_u64(reader, semantic).status,
-                false -> ty
-            };
-            transition dom != |codec|::CODEC_OK {
-                true -> count,
-                false -> {
-                    let next_c: u64 = match count < out_ids.length {
-                        true -> {
-                            out_ids[count] = vid.value;
-                            count + 1u64
-                        },
-                        false -> count
-                    };
-                    read_param_value_ids_loop(reader, semantic, rem - 1u64, out_ids, next_c)
-                }
-            }
-        }
-    }
-}
-
-machine read_machine_scalar_param_ids(
-    semantic: @[u8],
-    params_offset: u64,
-    out_ids: @mutable [u64]
-) -> u64
-    ensures result <= out_ids.length {
-    mutable r: |wire|::WireReader = |wire|::WireReader { offset: params_offset };
-    let cnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 17u64);
-    transition cnt.status != |codec|::CODEC_OK {
-        true -> 0u64,
-        false -> read_param_value_ids_loop(@mutable r, semantic, cnt.value, out_ids, 0u64)
-    }
-}
-
-data ParamLookup [copy] {
-    found: bool;
-    ordinal: u64;
-}
-
-machine find_param_ordinal_loop(
-    ids: @[u64],
-    idx: u64,
-    count: u64,
-    target: u64
-) -> ParamLookup
-    requires count <= ids.length, idx <= count
-    terminates by count - idx {
-    transition idx >= count {
-        true -> ParamLookup { found: false, ordinal: 0u64 },
-        false ->
-            match ids[idx] == target {
-                true -> ParamLookup { found: true, ordinal: idx },
-                false -> find_param_ordinal_loop(ids, idx + 1u64, count, target)
-            }
-    }
-}
-
 data UnsignedLitRead [copy] {
     ok: bool;
     value: u64;
@@ -2124,55 +2050,48 @@ machine collect_machine_literals_blocks_loop(
 machine scan_block_claims_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    rem: u64,
-    machine_id: u64,
+    remaining: u64,
+    entry: @|catalog|::MachineEntryRow,
     callee_name: |model|::TextSlice,
-    param_ids: @[u64],
-    param_count: u64,
-    lit_count: u64,
+    literal_count: u64,
     claim_count: u64,
     scratch: @mutable AnalyzeScratch
 ) -> u64
-    requires param_count <= param_ids.length, lit_count <= 2048u64, claim_count <= 512u64
-    ensures result <= 512u64
-    terminates by rem {
-    transition rem == 0u64 {
+    requires literal_count <= 2048, claim_count <= 512
+    ensures result <= 512
+    terminates by remaining {
+    transition remaining == 0 || claim_count == 512 {
         true -> claim_count,
         false -> {
             let operation: |rows|::Operation = |rows|::read_operation(reader, semantic);
             transition operation.identity == 0 {
                 true -> claim_count,
                 false -> {
-                    let next_claim_count: u64 = match operation.tag == 127u8 && claim_count < 512u64 {
-                        true -> {
-                            let claim: ClaimPayloadRead = peek_establish_claim(semantic, operation.payload_start);
-                            match claim.ok {
-                                true -> {
-                                    let requested: |alloc_vis|::OptU64 = |alloc_vis|::lookup_scalar_literal(
-                                        @scratch.literals[..],
-                                        0u64,
-                                        lit_count,
-                                        claim.committed
-                                    );
-                                    let parameter: ParamLookup = find_param_ordinal_loop(param_ids, 0u64, param_count, claim.committed);
-                                    scratch.claims[claim_count] = |alloc_rule|::ActivationClaim {
-                                        machine_id: machine_id,
-                                        operation_id: operation.identity,
-                                        bound: claim.bound,
-                                        has_requested: requested.present,
-                                        requested: requested.value,
-                                        has_parameter_ordinal: parameter.found,
-                                        parameter_ordinal: parameter.ordinal,
-                                        callee_name: callee_name
-                                    };
-                                    claim_count + 1u64
-                                },
-                                false -> claim_count
-                            }
-                        },
-                        false -> claim_count
+                    let claim: ClaimPayloadRead = match operation.tag == OP_ESTABLISH_ACTIVATION_CLAIM {
+                        true -> peek_establish_claim(semantic, operation.payload_start),
+                        false -> ClaimPayloadRead { .. }
                     };
-                    scan_block_claims_loop(reader, semantic, rem - 1u64, machine_id, callee_name, param_ids, param_count, lit_count, next_claim_count, scratch)
+                    let next_count: u64 = match claim.ok {
+                        false -> claim_count,
+                        true -> {
+                            let requested: |alloc_vis|::OptU64 = |alloc_vis|::lookup_scalar_literal(@scratch.literals[..], 0, literal_count, claim.committed);
+                            let position: u64 = match requested.present {
+                                true -> 0,
+                                false -> |contracts|::scalar_parameter_position(semantic, @entry.contract, claim.committed)
+                            };
+                            scratch.claims[claim_count] = |alloc_rule|::ActivationClaim {
+                                machine_id: entry.body.machine_id,
+                                operation_id: operation.identity,
+                                bound: claim.bound,
+                                has_requested: requested.present,
+                                requested: requested.value,
+                                parameter_position: position,
+                                callee_name: callee_name
+                            };
+                            claim_count + 1
+                        }
+                    };
+                    scan_block_claims_loop(reader, semantic, remaining - 1, entry, callee_name, literal_count, next_count, scratch)
                 }
             }
         }
@@ -2180,78 +2099,61 @@ machine scan_block_claims_loop(
 }
 
 machine collect_machine_claims_blocks_loop(
-    bidx: u64,
-    bcount: u64,
+    block_index: u64,
+    block_count: u64,
     semantic: @[u8],
-    machine_id: u64,
+    entry: @|catalog|::MachineEntryRow,
     callee_name: |model|::TextSlice,
-    param_ids: @[u64],
-    param_count: u64,
-    lit_count: u64,
+    literal_count: u64,
     claim_count: u64,
     scratch: @mutable AnalyzeScratch
 ) -> u64
-    requires bcount <= MAX_BLOCKS, bidx <= bcount, param_count <= param_ids.length, lit_count <= 2048u64, claim_count <= 512u64
-    ensures result <= 512u64
-    terminates by bcount - bidx {
-    transition bidx >= bcount {
+    requires block_count <= MAX_BLOCKS, block_index <= block_count, literal_count <= 2048, claim_count <= 512
+    ensures result <= 512
+    terminates by block_count - block_index {
+    transition block_index == block_count || claim_count == 512 {
         true -> claim_count,
         false -> {
-            mutable r: |wire|::WireReader = |wire|::WireReader { offset: scratch.blk_ops_starts[bidx] };
-            let next_c: u64 = scan_block_claims_loop(
-                @mutable r,
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: scratch.blk_ops_starts[block_index] };
+            let next_count: u64 = scan_block_claims_loop(
+                @mutable reader,
                 semantic,
-                scratch.blk_op_counts[bidx],
-                machine_id,
+                scratch.blk_op_counts[block_index],
+                entry,
                 callee_name,
-                param_ids,
-                param_count,
-                lit_count,
+                literal_count,
                 claim_count,
                 scratch
             );
-            collect_machine_claims_blocks_loop(bidx + 1u64, bcount, semantic, machine_id, callee_name, param_ids, param_count, lit_count, next_c, scratch)
+            collect_machine_claims_blocks_loop(block_index + 1, block_count, semantic, entry, callee_name, literal_count, next_count, scratch)
         }
     }
 }
 
 machine collect_all_activation_claims_loop(
-    midx: u64,
-    mcount: u64,
+    machine_index: u64,
+    machine_count: u64,
     semantic: @[u8],
     claim_count: u64,
     scratch: @mutable AnalyzeScratch
 ) -> u64
-    requires mcount <= 512u64, midx <= mcount, claim_count <= 512u64
+    requires machine_count <= 512u64, machine_index <= machine_count, claim_count <= 512u64
     ensures result <= 512u64
     terminates? {
-    transition midx >= mcount {
+    transition machine_index >= machine_count || claim_count == 512 {
         true -> claim_count,
         false -> {
-            let entry: |catalog|::MachineEntryRow = scratch.tables.machines[midx];
-            let machine_name: |model|::TextSlice = scratch.machine_names[midx];
+            let entry: |catalog|::MachineEntryRow = scratch.tables.machines[machine_index];
+            let machine_name: |model|::TextSlice = scratch.machine_names[machine_index];
             let graph: MachineGraphResult = read_machine_graph(entry.body, semantic, scratch);
             let next_count: u64 = match graph.status == |codec|::CODEC_OK && graph.block_count <= MAX_BLOCKS {
                 false -> claim_count,
                 true -> {
-                    mutable param_ids: [u64; 64];
-                    let parameter_count: u64 = read_machine_scalar_param_ids(semantic, entry.contract.parameters_start, @mutable param_ids[..]);
                     let literal_count: u64 = collect_machine_literals_blocks_loop(0u64, graph.block_count, semantic, 0u64, scratch);
-                    collect_machine_claims_blocks_loop(
-                        0u64,
-                        graph.block_count,
-                        semantic,
-                        entry.body.machine_id,
-                        machine_name,
-                        @param_ids[..],
-                        parameter_count,
-                        literal_count,
-                        claim_count,
-                        scratch
-                    )
+                    collect_machine_claims_blocks_loop(0u64, graph.block_count, semantic, @entry, machine_name, literal_count, claim_count, scratch)
                 }
             };
-            collect_all_activation_claims_loop(midx + 1u64, mcount, semantic, next_count, scratch)
+            collect_all_activation_claims_loop(machine_index + 1u64, machine_count, semantic, next_count, scratch)
         }
     }
 }
@@ -2480,7 +2382,7 @@ machine extract_block_alloc_sites_loop(
                 true -> st,
                 false -> {
                     let next_st: SiteExtractState = match {
-                        operation.tag == 127u8 && st.site_count < 512u64 -> {
+                        operation.tag == OP_ESTABLISH_ACTIVATION_CLAIM && st.site_count < 512u64 -> {
                             let claim: ClaimPayloadRead = peek_establish_claim(semantic, operation.payload_start);
                             match claim.ok {
                                 true -> {

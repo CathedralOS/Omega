@@ -1076,6 +1076,52 @@ public machine decode_value_declaration(
     }
 }
 
+// Returns the one-based position among scalar parameters, matching the
+// order of scalar arguments at a call. Zero means no such parameter.
+// The catalog has already validated the contract and recorded both ends.
+public machine scalar_parameter_position(
+    bytes: @[u8],
+    contract: @MachineContractSummary,
+    identity: u64
+) -> u64 {
+    let start: u64 = contract.parameters_start;
+    let end: u64 = contract.parameter_order_start;
+    transition identity != 0 && start <= end && end <= bytes.length {
+        false -> 0,
+        true -> {
+            let parameters: @[u8] = @bytes[start..end];
+            mutable reader: |wire|::WireReader;
+            let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, parameters, 17);
+            transition count.status == |codec|::CODEC_OK && count.value == contract.scalar_parameter_count {
+                true -> find_parameter(@mutable reader, parameters, identity, 0, count.value),
+                false -> 0
+            }
+        }
+    }
+
+    machine find_parameter(
+        reader: @mutable |wire|::WireReader,
+        parameters: @[u8],
+        identity: u64,
+        index: u64,
+        count: u64
+    ) -> u64
+        requires index <= count
+        terminates by count - index {
+        transition index == count {
+            true -> 0,
+            false -> {
+                let declaration: ScalarDeclaration = decode_value_declaration(reader, parameters);
+                transition {
+                    declaration.status != |codec|::CODEC_OK -> 0,
+                    declaration.identity == identity -> index + 1,
+                    _ -> find_parameter(reader, parameters, identity, index + 1, count)
+                }
+            }
+        }
+    }
+}
+
 machine decode_value_declarations_loop(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],

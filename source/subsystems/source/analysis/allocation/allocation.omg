@@ -19,8 +19,8 @@ public data ActivationClaim [copy] {
     bound: u64;
     has_requested: bool;
     requested: u64;
-    has_parameter_ordinal: bool;
-    parameter_ordinal: u64;
+    // One-based scalar position, or zero for a non-parameter request.
+    parameter_position: u64;
     callee_name: |model|::TextSlice;
 }
 
@@ -566,7 +566,8 @@ machine emit_callee_claims(
                 false -> {
                     let requested: |visits|::OptU64 = match {
                         claim.has_requested -> |visits|::OptU64 { present: true, value: claim.requested },
-                        claim.has_parameter_ordinal -> argument_literal(argument_bytes, site.scalar_arguments, claim.parameter_ordinal, literals, literal_count),
+                        claim.parameter_position != 0 ->
+                            argument_literal(argument_bytes, site.scalar_arguments, claim.parameter_position - 1, literals, literal_count),
                         _ -> |visits|::OptU64 { .. }
                     };
                     transition !allocation_eligible(requested.present, requested.value, true, claim.bound, config.min_allocation) || (finding_count as u64) >= findings_out.length
