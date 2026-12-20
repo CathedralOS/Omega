@@ -3515,7 +3515,79 @@ machine OmegaScalarCompiler::same_index_read(@mutable self, expression: i32, oth
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::IndexedRead -> check_other()
         OmegaCheckedValueKind::SliceRead -> check_other_slice(self.value_payloads[expression])
+        OmegaCheckedValueKind::ProjectedRead -> check_other_proj(self.value_payloads[expression])
         _ -> 0
+    }
+    machine check_other_proj(fld: i32) {
+        let state: i32 = self.value_states[expression];
+        transition (fld >= 0) && (state >= 0) && (self.value_states[other] == state) &&
+            (self.value_payloads[other] == fld) &&
+            (self.cell_types[98304 + expression] == self.cell_types[98304 + other]) {
+            true -> check_other_proj_kind()
+            _ -> 0
+        }
+    }
+    machine check_other_proj_kind() {
+        transition self.value_kinds[other] {
+            OmegaCheckedValueKind::ProjectedRead -> proj_syntax(self.parser.expressions[expression], self.parser.expressions[other])
+            _ -> 0
+        }
+    }
+    machine proj_syntax(a: OmegaExpressionSyntax, b: OmegaExpressionSyntax) {
+        transition a.kind {
+            OmegaExpressionKind::Projection -> proj_syntax_b(a.payload0, b)
+            _ -> 0
+        }
+    }
+    machine proj_syntax_b(a_base: i32, b: OmegaExpressionSyntax) {
+        transition b.kind {
+            OmegaExpressionKind::Projection -> proj_base(a_base, b.payload0)
+            _ -> 0
+        }
+    }
+    machine proj_base(a_base: i32, b_base: i32) {
+        transition self.same_index_read(a_base, b_base) {
+            1 -> 1
+            _ -> proj_base_kind(a_base, b_base)
+        }
+    }
+    machine proj_base_kind(a_base: i32, b_base: i32) {
+        transition self.value_kinds[a_base] {
+            OmegaCheckedValueKind::Unchecked -> proj_base_other(a_base, b_base)
+            _ -> 0
+        }
+    }
+    machine proj_base_other(a_base: i32, b_base: i32) {
+        transition self.value_kinds[b_base] {
+            OmegaCheckedValueKind::Unchecked -> proj_base_plans(a_base, b_base, self.index_plans[a_base], self.index_plans[b_base])
+            _ -> 0
+        }
+    }
+    machine proj_base_plans(a_base: i32, b_base: i32, pa: OmegaIndexPlan, pb: OmegaIndexPlan) {
+        transition pa.bound_kind {
+            OmegaIndexBoundKind::SliceLength -> proj_slice_plan(a_base, b_base, pa, pb)
+            _ -> proj_array_plan(pa, pb)
+        }
+    }
+    machine proj_slice_plan(a_base: i32, b_base: i32, pa: OmegaIndexPlan, pb: OmegaIndexPlan) {
+        transition pb.bound_kind {
+            OmegaIndexBoundKind::SliceLength -> proj_slice_meta(a_base, b_base, pa, pb)
+            _ -> 0
+        }
+    }
+    machine proj_slice_meta(a_base: i32, b_base: i32, pa: OmegaIndexPlan, pb: OmegaIndexPlan) {
+        transition (pa.schema == 1) && (pb.schema == 1) && (pa.owner_state == pb.owner_state) &&
+            (pa.parent_root == pb.parent_root) && (pa.parent_offset == pb.parent_offset) &&
+            (pa.element_type == pb.element_type) && (pa.stride == pb.stride) {
+            true -> slice_syntax(self.parser.expressions[a_base], self.parser.expressions[b_base])
+            _ -> 0
+        }
+    }
+    machine proj_array_plan(pa: OmegaIndexPlan, pb: OmegaIndexPlan) {
+        transition pb.bound_kind {
+            OmegaIndexBoundKind::SliceLength -> 0
+            _ -> plans(pa, pb)
+        }
     }
     machine check_other() {
         transition self.value_kinds[other] {
