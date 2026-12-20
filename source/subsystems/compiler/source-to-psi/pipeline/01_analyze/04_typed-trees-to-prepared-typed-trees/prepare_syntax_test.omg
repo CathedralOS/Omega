@@ -80,6 +80,18 @@ machine make_name_node(
     }
 }
 
+machine prepare_one_constant(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    declaration: |decl|::ConstSyntax,
+    symbol: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    mutable constants: [|prep|::ConstDeclEntry; 1] = [|prep|::ConstDeclEntry { const_symbol: symbol, initializer: declaration.initializer }];
+    |prep|::prepare_constants(tables, resolved, typed, @mutable constants[..], prepared)
+}
+
 public machine test_const_eval_arithmetic_and_chaining()
     satisfies PrepareSyntaxTests::run
     crashes? Trap {
@@ -127,8 +139,8 @@ public machine test_const_eval_arithmetic_and_chaining()
 
     let const_alpha: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(0u64), .. };
     let const_beta: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(last), .. };
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, const_alpha, sym_alpha, @mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, const_beta, sym_beta, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, const_alpha, sym_alpha, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, const_beta, sym_beta, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
     require_ok(prepared.metrics.const_folded_count == 2u32);
 
@@ -189,7 +201,7 @@ public machine test_exact_shifts_use_the_value_width_before_folding()
         typed.expr_types[2] = carrier;
         mutable prepared: |pside|::PreparedSyntaxSideTable;
         |prep|::init_prepared_side_table(@mutable prepared);
-        |prep|::prepare_const_declaration(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(2),.. }, symbol, @mutable prepared);
+        prepare_one_constant(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(2),.. }, symbol, @mutable prepared);
         let result: |pside|::ConstValue = |pside|::get_sym_const(@prepared, symbol);
         match accepted {
             true -> require_ok(|prep|::is_ok(@prepared) && result.kind == |pside|::CONST_UINT && result.u64_val == expected),
@@ -261,19 +273,19 @@ public machine test_const_eval_refuses_div_by_zero_and_overflow()
 
     mutable prepared: |pside|::PreparedSyntaxSideTable;
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(2u64),.. }, sym_gamma, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(2u64),.. }, sym_gamma, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_DIV_BY_ZERO);
 
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(5u64),.. }, sym_gamma, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(5u64),.. }, sym_gamma, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
 
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(7u64),.. }, sym_gamma, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(7u64),.. }, sym_gamma, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
 
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(8u64),.. }, sym_gamma, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(8u64),.. }, sym_gamma, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
 }
 
@@ -301,14 +313,14 @@ public machine test_complement_uses_the_unsigned_width()
     let declaration: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(1), .. };
     mutable prepared: |pside|::PreparedSyntaxSideTable;
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
     let value: |pside|::ConstValue = |pside|::get_sym_const(@prepared, symbol);
     require_ok(value.kind == |pside|::CONST_UINT && value.u64_val == 254);
 
     tables.expressions.nodes[0] = make_uint_node(256);
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared));
 }
 
@@ -356,8 +368,8 @@ public machine test_signed_difference_and_named_operands()
     let b: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(5), .. };
     mutable prepared: |pside|::PreparedSyntaxSideTable;
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, a, first, @mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, b, second, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, a, first, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, b, second, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
     let value: |pside|::ConstValue = |pside|::get_sym_const(@prepared, second);
     require_ok(value.kind == |pside|::CONST_INT && value.i64_val == -128i64);
@@ -368,12 +380,12 @@ public machine test_signed_difference_and_named_operands()
     let unsigned: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 1, 0, 0);
     typed.expr_types[2] = signed;
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, a, first, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, a, first, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
     require_ok(|pside|::get_sym_const(@prepared, first).i64_val == -1i64);
     typed.expr_types[2] = unsigned;
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, a, first, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, a, first, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
     // -10i + 52i and 50u - 8u both land on 42.
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(-10), .. };
@@ -392,7 +404,7 @@ public machine test_signed_difference_and_named_operands()
     typed.expr_types[1] = signed;
     typed.expr_types[2] = signed;
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, a, first, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, a, first, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared) && |pside|::get_sym_const(@prepared, first).u64_val == 42);
     tables.expressions.nodes[0] = make_uint_node(50);
     tables.expressions.nodes[1] = make_uint_node(8);
@@ -401,7 +413,7 @@ public machine test_signed_difference_and_named_operands()
     typed.expr_types[1] = unsigned;
     typed.expr_types[2] = unsigned;
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, a, first, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, a, first, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared) && |pside|::get_sym_const(@prepared, first).u64_val == 42);
     tables.expressions.nodes[0] = make_uint_node(0);
     tables.expressions.nodes[1] = make_uint_node(1);
@@ -417,7 +429,7 @@ public machine test_signed_difference_and_named_operands()
         }
     };
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, a, first, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, a, first, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
     require_ok(|pside|::get_sym_const(@prepared, first).kind == |pside|::CONST_NONE);
 
@@ -433,10 +445,10 @@ public machine test_signed_difference_and_named_operands()
     typed.expr_types[4] = |tside|::TYPE_I64;
     typed.expr_types[5] = |tside|::TYPE_I64;
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, a, first, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, a, first, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
     require_ok(|pside|::get_sym_const(@prepared, first).i64_val == -9223372036854775808i64);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, b, second, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, b, second, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
 }
 
@@ -469,7 +481,7 @@ public machine test_comparison_checks_each_integer_carrier()
     let declaration: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(2), .. };
     mutable prepared: |pside|::PreparedSyntaxSideTable;
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
     let value: |pside|::ConstValue = |pside|::get_sym_const(@prepared, symbol);
     require_ok(|prep|::is_ok(@prepared) && value.kind == |pside|::CONST_BOOL && value.bool_val);
 
@@ -477,25 +489,25 @@ public machine test_comparison_checks_each_integer_carrier()
     tables.expressions.nodes[0] = make_uint_node(256);
     typed.expr_types[0] = |tside|::TYPE_U8;
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
 
     // An anonymous right operand must also fit the left operand's u8.
     tables.expressions.nodes[0] = make_uint_node(255);
     typed.expr_types[1] = |tside|::TYPE_UNTYPED_INT;
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
 
     // A wider Boolean result cannot widen either integer operand.
     typed.expr_types[2] = |tside|::intern_boolean(@mutable typed.pool, 24);
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
 
     tables.expressions.nodes[1] = make_uint_node(254);
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
     let folded: |pside|::ConstValue = |pside|::get_sym_const(@prepared, symbol);
     require_ok(|prep|::is_ok(@prepared) && folded.kind == |pside|::CONST_BOOL && !folded.bool_val);
 }
@@ -510,8 +522,8 @@ public machine test_const_eval_dependency_group_and_cycles()
     let name_first: u32 = |rside|::intern_name(@mutable resolved.names, "FIRST");
     let name_second: u32 = |rside|::intern_name(@mutable resolved.names, "SECOND");
     let name_self: u32 = |rside|::intern_name(@mutable resolved.names, "SELF_CYCLE");
-    let sym_first: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_first, true, 0u32, 0u64, 1u64);
     let sym_second: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_second, true, 1u32, 2u64, 3u64);
+    let sym_first: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_first, true, 0u32, 0u64, 1u64);
     let sym_self: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_self, true, 2u32, 4u64, 5u64);
 
     mutable tables: |trees|::SyntaxTreeTables;
@@ -559,44 +571,38 @@ public machine test_const_eval_dependency_group_and_cycles()
 
     mutable prepared: |pside|::PreparedSyntaxSideTable;
     |prep|::init_prepared_side_table(@mutable prepared);
-    let ordered_group: [|prep|::ConstDeclEntry; 2] = [
-        |prep|::ConstDeclEntry {
-            declaration: |decl|::ConstSyntax { initializer: make_handle(3u64), .. },
-            const_symbol: sym_second
-        },
-        |prep|::ConstDeclEntry {
-            declaration: |decl|::ConstSyntax { initializer: make_handle(0u64), .. },
-            const_symbol: sym_first
-        }
+    mutable ordered_group: [|prep|::ConstDeclEntry; 2] = [
+        |prep|::ConstDeclEntry { initializer: make_handle(0u64), const_symbol: sym_first },
+        |prep|::ConstDeclEntry { initializer: make_handle(3u64), const_symbol: sym_second }
     ];
-    |prep|::prepare_const_dependency_group(@tables, @resolved, @typed, @ordered_group[..], @mutable prepared);
+    |prep|::prepare_constants(@tables, @resolved, @typed, @mutable ordered_group[..], @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
     require_ok(|pside|::get_sym_const(@prepared, sym_second).u64_val == 42u64);
     require_ok(prepared.metrics.const_folded_count == 2);
 
     // A missing input has no path back to the requesting constant.
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_dependency_group(@tables, @resolved, @typed, @ordered_group[..1], @mutable prepared);
+    |prep|::prepare_constants(@tables, @resolved, @typed, @mutable ordered_group[..1], @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR && prepared.refusal.related_symbol == sym_first);
+
+    // Duplicates must be rejected before any initializer writes a value.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    ordered_group[1] = ordered_group[0];
+    |prep|::prepare_constants(@tables, @resolved, @typed, @mutable ordered_group[..], @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE && prepared.metrics.const_folded_count == 0);
 
     // Negative twin 1: direct self-cycle fails closed with PREP_REFUSAL_CONST_CYCLE.
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(5u64),.. }, sym_self, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(5u64),.. }, sym_self, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_CYCLE);
 
     // Negative twin 2: mutual cycle fails closed with PREP_REFUSAL_CONST_CYCLE.
     |prep|::init_prepared_side_table(@mutable prepared);
-    let cyclic_group: [|prep|::ConstDeclEntry; 2] = [
-        |prep|::ConstDeclEntry {
-            declaration: |decl|::ConstSyntax { initializer: make_handle(7u64), .. },
-            const_symbol: sym_first
-        },
-        |prep|::ConstDeclEntry {
-            declaration: |decl|::ConstSyntax { initializer: make_handle(3u64), .. },
-            const_symbol: sym_second
-        }
+    mutable cyclic_group: [|prep|::ConstDeclEntry; 2] = [
+        |prep|::ConstDeclEntry { initializer: make_handle(7u64), const_symbol: sym_first },
+        |prep|::ConstDeclEntry { initializer: make_handle(3u64), const_symbol: sym_second }
     ];
-    |prep|::prepare_const_dependency_group(@tables, @resolved, @typed, @cyclic_group[..], @mutable prepared);
+    |prep|::prepare_constants(@tables, @resolved, @typed, @mutable cyclic_group[..], @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_CYCLE);
 }
 
@@ -881,7 +887,7 @@ public machine test_call_site_binding_arity_and_runtime_merge()
     let constant_name: u32 = |rside|::intern_name(@mutable resolved.names, "SUM");
     let constant: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, constant_name, true, 3, 26, 29);
     let initializer: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(3), .. };
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, initializer, constant, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, initializer, constant, @mutable prepared);
     let deferred: |pside|::ConstValue = |pside|::get_sym_const(@prepared, constant);
     require_ok(|prep|::is_ok(@prepared) && deferred.kind == |pside|::CONST_DEFERRED_CALL && deferred.source_expression == 4);
     require_ok(prepared.calls[3].target in |pside|::CallTarget::Machine && prepared.metrics.const_folded_count == 0);
@@ -889,7 +895,7 @@ public machine test_call_site_binding_arity_and_runtime_merge()
     effectful.invokes = make_span(0, 1);
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_spec(@tables, @resolved, @typed, effectful, target_sym, 0, @mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, initializer, constant, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, initializer, constant, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR);
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_spec(@tables, @resolved, @typed, target_decl, target_sym, 0, @mutable prepared);
@@ -1866,24 +1872,24 @@ public machine test_prepare_syntax_fail_closed_spans_and_non_const_initializers(
     // 1. Positive / negative twin: valid integer const succeeds; missing initializer handle fails closed.
     |prep|::init_prepared_side_table(@mutable prepared);
     let ok_const: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(0u64), .. };
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, ok_const, const_sym, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, ok_const, const_sym, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared) && |pside|::get_sym_const(@prepared, const_sym).kind == |pside|::CONST_UINT);
 
     |prep|::init_prepared_side_table(@mutable prepared);
     let empty_const: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: |rel|::PageHandle { .. }, .. };
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, empty_const, const_sym, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, empty_const, const_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
 
     // 2. Negative twin: dereference in const initializer fails closed with PREP_REFUSAL_NON_CONST_EXPR.
     |prep|::init_prepared_side_table(@mutable prepared);
     let deref_const: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(1u64), .. };
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, deref_const, const_sym, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, deref_const, const_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR);
 
     // 3. Negative twin: unsupported boolean arithmetic in const initializer fails closed.
     |prep|::init_prepared_side_table(@mutable prepared);
     let bool_add_const: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(4u64), .. };
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, bool_add_const, const_sym, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, bool_add_const, const_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR);
 
     // 4. Negative twin: non-empty DataDefinition.members with zero start arena_index fails closed.
@@ -2073,7 +2079,7 @@ public machine test_ranking_cast_preserves_fractional_intermediates()
     // The ordinary expression worklist must land the same exact product.
     let constant: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(5), .. };
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, constant, 1, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, constant, 1, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
     require_ok(prepared.expr_const[5].kind == |pside|::CONST_UINT && prepared.expr_const[5].u64_val == 7);
     require_ok(prepared.expr_const[2].kind == |pside|::CONST_NONE);
@@ -2101,7 +2107,7 @@ public machine test_ranking_cast_preserves_fractional_intermediates()
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR);
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, constant, 1, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, constant, 1, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR);
 
     tables.expressions.nodes[1] = make_uint_node(0);
@@ -2109,7 +2115,7 @@ public machine test_ranking_cast_preserves_fractional_intermediates()
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_DIV_BY_ZERO);
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, constant, 1, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, constant, 1, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_DIV_BY_ZERO);
 
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
@@ -2125,7 +2131,7 @@ public machine test_ranking_cast_preserves_fractional_intermediates()
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, constant, 1, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, constant, 1, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
 }
 
@@ -3579,8 +3585,8 @@ public machine test_boundary_inferred_generics_const_float_struct_and_nominal_da
     // Positive: const float, const struct, inferred boundary generic call (without prepare_machine_spec),
     // and pure nominal data domain add/remove casts all prepare cleanly.
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, c_flt_decl, c_flt_sym, @mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, c_rec_decl, c_rec_sym, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, c_flt_decl, c_flt_sym, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, c_rec_decl, c_rec_sym, @mutable prepared);
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
     require_ok(prepared.expr_const[0].kind == |pside|::CONST_FLOAT && prepared.expr_const[2].kind == |pside|::CONST_AGGREGATE);
@@ -3606,7 +3612,7 @@ public machine test_boundary_inferred_generics_const_float_struct_and_nominal_da
     // Negative twin 2: const struct literal with non-const field fails closed with NON_CONST_EXPR.
     tables.expressions.fields[0] = |exprs|::TableStructLiteralField { value: make_handle(3u64), .. };
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, c_rec_decl, c_rec_sym, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, c_rec_decl, c_rec_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR);
 
     // Positive + negative twin 3: runtime predicate-bearing data domain addition (`facts.count > 0`)
@@ -3632,7 +3638,7 @@ public machine test_boundary_inferred_generics_const_float_struct_and_nominal_da
 
     let c_dom_decl: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(5u64), .. };
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, c_dom_decl, c_rec_sym, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, c_dom_decl, c_rec_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_DOMAIN_APPLICATION);
 }
 
@@ -3735,13 +3741,13 @@ public machine test_stage04_deferred_layout_data_domain_trailing_inference_and_b
 
     mutable prepared: |pside|::PreparedSyntaxSideTable;
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(3u64),.. }, observed_sym, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(3u64),.. }, observed_sym, @mutable prepared);
     let observed_val: |pside|::ConstValue = |pside|::get_sym_const(@prepared, observed_sym);
     require_ok(|prep|::is_ok(@prepared) && observed_val.kind == |pside|::CONST_DEFERRED_CALL && observed_val.source_expression == 4u32);
 
     // Negative twin: deferred layout combined with non-const local fails closed with PREP_REFUSAL_NON_CONST_EXPR.
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(5u64),.. }, observed_sym, @mutable prepared);
+    prepare_one_constant(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(5u64),.. }, observed_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR);
 
     // 2. Trailing type parameter inference (`visit_runtime_fields::<Value, scalar_field>(val, ctx)`)

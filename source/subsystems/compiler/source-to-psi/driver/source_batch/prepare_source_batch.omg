@@ -16,7 +16,6 @@ use driver/source_batch/type_source_batch.omg as typing;
 
 data Pass [copy] {
     case Declarations;
-    case Constants;
     case Bodies;
     case Requested;
     case Records;
@@ -117,16 +116,16 @@ machine prepare_page(
     requires roots.count <= roots.items.length {
     transition phase {
         Pass::Declarations -> {
-            mutable initializers: [|rel|::PageHandle; |rside|::MAX_SYMBOLS];
-            index_constants(roots, resolved, symbols, 0, @mutable initializers[..]);
             // A constant can call a machine declared later on the same page.
-            prepare_roots(roots, resolved, typed, symbols, phase, @initializers[..], 0, prepared);
-            prepare_roots(roots, resolved, typed, symbols, Pass::Constants, @initializers[..], 0, prepared);
+            prepare_roots(roots, resolved, typed, symbols, phase, 0, prepared);
+            mutable constants: [|stage04_prepare|::ConstDeclEntry; |parser|::ROOT_ITEM_CAPACITY];
+            let count: u64 = collect_constants(roots, resolved, symbols, 0, @mutable constants[..], 0);
+            match count <= constants.length {
+                true -> |stage04_prepare|::prepare_constants(@roots.tables, resolved, typed, @mutable constants[..count], prepared),
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
+            };
         },
-        _ -> {
-            let empty: [|rel|::PageHandle; 0] = [];
-            prepare_remaining(roots, resolved, typed, symbols, phase, @empty[..], prepared, |pside|::MAX_PREPARED_SYMS);
-        }
+        _ -> prepare_remaining(roots, resolved, typed, symbols, phase, prepared, |pside|::MAX_PREPARED_SYMS)
     }
 
     // A call may request an earlier declaration on this very page.
@@ -138,47 +137,41 @@ machine prepare_page(
         typed: @|tside|::TypedSyntaxSideTable,
         symbols: @[u32],
         phase: Pass,
-        initializers: @[|rel|::PageHandle],
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
         fuel: u64
     )
         requires roots.count <= roots.items.length
         terminates by fuel {
         let prior: u64 = prepared.prepared_bodies;
-        prepare_roots(roots, resolved, typed, symbols, phase, initializers, 0, prepared);
+        prepare_roots(roots, resolved, typed, symbols, phase, 0, prepared);
         match fuel > 0 && prepared.pending_bodies > 0 && prepared.prepared_bodies > prior && |pside|::is_ok(prepared) {
-            true -> prepare_remaining(roots, resolved, typed, symbols, Pass::Requested, initializers, prepared, fuel - 1),
+            true -> prepare_remaining(roots, resolved, typed, symbols, Pass::Requested, prepared, fuel - 1),
             false -> {}
         }
     }
 
-    machine index_constants(
+    machine collect_constants(
         roots: @|parser|::ParsedRootItems,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         symbols: @[u32],
         index: u64,
-        initializers: @mutable [|rel|::PageHandle]
-    )
-        requires index <= roots.count && roots.count <= roots.items.length
+        constants: @mutable [|stage04_prepare|::ConstDeclEntry],
+        count: u64
+    ) -> u64
+        requires count <= index && index <= roots.count && roots.count <= roots.items.length && roots.items.length == constants.length
         terminates by roots.count - index {
         transition index < roots.count {
-            false -> {},
+            false -> count,
             true -> {
                 let root: |parser|::Root = roots.items[index];
                 match root {
                     |parser|::Root::Constant { declaration } -> {
                         let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_CONSTANT);
-                        let slot: u64 = |stage04_prepare|::initializer_slot(symbol);
-                        match slot < initializers.length {
-                            true -> {
-                                initializers[slot] = declaration.initializer;
-                            },
-                            false -> {}
-                        };
+                        constants[count] = |stage04_prepare|::ConstDeclEntry { const_symbol: symbol, initializer: declaration.initializer };
+                        collect_constants(roots, resolved, symbols, index + 1, constants, count + 1)
                     },
-                    _ -> {}
-                };
-                index_constants(roots, resolved, symbols, index + 1, initializers)
+                    _ -> collect_constants(roots, resolved, symbols, index + 1, constants, count)
+                }
             }
         }
     }
@@ -190,7 +183,6 @@ machine prepare_roots(
     typed: @|tside|::TypedSyntaxSideTable,
     symbols: @[u32],
     phase: Pass,
-    initializers: @[|rel|::PageHandle],
     index: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
@@ -202,7 +194,6 @@ machine prepare_roots(
             let declarations: bool = declares(phase);
             let root: |parser|::Root = roots.items[index];
             match root {
-                _ if phase in Pass::Constants && !(root in |parser|::Root::Constant) -> {},
                 _ if phase in Pass::Machines && !(root in |parser|::Root::Machine) -> {},
                 _ if phase in Pass::Records && !(root in |parser|::Root::Data) -> {},
                 |parser|::Root::Machine { declaration } -> {
@@ -251,14 +242,6 @@ machine prepare_roots(
                         false -> {}
                     }
                 },
-                |parser|::Root::Constant { declaration } ->
-                    match phase in Pass::Constants {
-                        true -> {
-                            let symbol: u32 = lookup(resolved, symbols, index, |rside|::KIND_CONSTANT, prepared);
-                            |stage04_prepare|::prepare_constant(@roots.tables, resolved, typed, declaration.initializer, symbol, initializers, prepared);
-                        },
-                        false -> {}
-                    },
                 |parser|::Root::Domain { declaration } ->
                     match declarations {
                         true -> {},
@@ -292,7 +275,7 @@ machine prepare_roots(
                     },
                 _ -> {}
             };
-            prepare_roots(roots, resolved, typed, symbols, phase, initializers, index + 1, prepared)
+            prepare_roots(roots, resolved, typed, symbols, phase, index + 1, prepared)
         }
     }
 
