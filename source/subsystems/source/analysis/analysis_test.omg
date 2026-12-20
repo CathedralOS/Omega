@@ -1925,6 +1925,70 @@ public machine test_artifact_allocation_retains_only_the_reported_path()
     require_true(filtered.finding_count == 0 && filtered.text_pool_used == initial.text_pool_used);
 }
 
+public machine test_helper_label_uses_committed_names_and_fits_the_whole_operation()
+    satisfies SourceAnalysisTests::run
+    crashes? Trap {
+    mutable pool: [u8; 45];
+    let name: |model|::AppendTextOutcome = |model|::append_text_bytes(@mutable pool[..], 0, "helper");
+    let initial: |allocation|::AllocationCollectOutcome = |allocation|::AllocationCollectOutcome { text_pool_used: name.next_used, .. };
+    let cycle: |allocation|::AllocationCycle = |allocation|::AllocationCycle { machine_id: 1, representative: 2, .. };
+    let site: |allocation|::AllocationSiteOp = |allocation|::AllocationSiteOp {
+        site_kind: |allocation|::ALLOC_SITE_MODULE_CALL,
+        callee_machine_id: 5,
+        ..
+    };
+    mutable claims: [|allocation|::ActivationClaim; 1];
+    claims[0] = |allocation|::ActivationClaim {
+        machine_id: 5,
+        operation_id: 18446744073709551615,
+        bound: 128,
+        has_requested: true,
+        requested: 96,
+        callee_name: |model|::TextSlice { offset: 1, length: 6 },
+        ..
+    };
+    mutable findings: [|model|::Finding; 1];
+    mutable arguments: [u8; 1];
+    mutable literals: [|visits|::ScalarLiteral; 1];
+    pool[6] = 33;
+    // This name reaches one byte into uncommitted workspace.
+    let invalid: |allocation|::AllocationCollectOutcome = |allocation|::collect_artifact_site(
+        cycle,
+        site,
+        @arguments[..0],
+        @literals[..0],
+        @claims[..],
+        @mutable pool[..],
+        @mutable findings[..],
+        initial
+    );
+    require_true(invalid.finding_count == 0 && invalid.text_pool_used == 6 && pool[6] == 33);
+    claims[0].callee_name = name.slice;
+    let short: |allocation|::AllocationCollectOutcome = |allocation|::collect_artifact_site(
+        cycle,
+        site,
+        @arguments[..0],
+        @literals[..0],
+        @claims[..],
+        @mutable pool[..44],
+        @mutable findings[..],
+        initial
+    );
+    require_true(short.finding_count == 0 && short.text_pool_used == 6 && pool[6] == 33);
+    let exact: |allocation|::AllocationCollectOutcome = |allocation|::collect_artifact_site(
+        cycle,
+        site,
+        @arguments[..0],
+        @literals[..0],
+        @claims[..],
+        @mutable pool[..],
+        @mutable findings[..],
+        initial
+    );
+    require_true(exact.finding_count == 1 && exact.text_pool_used == 45);
+    require_true(|model|::text_slice_equals_bytes(@pool[..], findings[0].allocation.via, "helper (operation 18446744073709551615)"));
+}
+
 // Mirrors `allocation.rs`, `allocation/lifetime.rs`, and `allocation/visits.rs` tests.
 public machine test_allocation_eligibility_library_lifetime_visits_and_claims()
     satisfies SourceAnalysisTests::run

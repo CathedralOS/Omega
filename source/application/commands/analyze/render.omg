@@ -2,6 +2,7 @@
 // identities. These adapters commit successful names to the report text pool.
 
 use {psi_application_identity_display_and_package_apps}/callable_display.omg as display;
+use {omega_source}/source.omg;
 use {source_analysis}/model.omg;
 
 public const VIEW_BRIEF: u8 = 0u8;
@@ -69,56 +70,14 @@ machine out_slice(
     }
 }
 
-machine u64_digits_loop(
-    val: u64,
-    digits: @mutable [u8],
-    count: u64
-) -> u64
-    requires count <= digits.length
-    terminates by digits.length - count {
-    transition val == 0u64 || count >= digits.length {
-        true -> count,
-        false -> {
-            digits[count] = 48u8 + ((val % 10u64) as u8);
-            u64_digits_loop(val / 10u64, digits, count + 1u64)
-        }
-    }
-}
-
-machine out_u64_rev(
-    buf: @mutable [u8],
-    st: @mutable OutBuf,
-    digits: @[u8],
-    rem: u64
-)
-    requires rem <= digits.length
-    terminates by rem {
-    match rem == 0u64 {
-        true -> {},
-        false -> {
-            let idx: u64 = rem - 1u64;
-            out_byte(buf, st, digits[idx]);
-            out_u64_rev(buf, st, digits, idx)
-        }
-    }
-}
-
 machine out_u64(
-    buf: @mutable [u8],
-    st: @mutable OutBuf,
-    val: u64
+    buffer: @mutable [u8],
+    output: @mutable OutBuf,
+    value: u64
 ) {
-    match val == 0u64 {
-        true -> out_byte(buf, st, 48u8),
-        false -> {
-            mutable digits: [u8; 24];
-            let count: u64 = u64_digits_loop(val, @mutable digits[..], 0u64);
-            match count <= digits.length {
-                true -> out_u64_rev(buf, st, @digits[..], count),
-                false -> {}
-            }
-        }
-    }
+    mutable digits: [u8; 20];
+    let length: u64 = |source|::append_u64_decimal(@mutable digits[..], 0, value);
+    out_bytes(buffer, output, @digits[..length])
 }
 
 // Formats `100.0 * part / total` to 2 decimal places using exact round-half-to-even
