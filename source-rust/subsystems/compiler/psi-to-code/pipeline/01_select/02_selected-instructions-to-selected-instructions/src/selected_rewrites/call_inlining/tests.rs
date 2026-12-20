@@ -5808,6 +5808,14 @@ fn packed_literal_chain(
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     additions: usize,
 ) -> CallerAndCallee {
+    packed_literal_chain_with_copies(environment, additions, 1)
+}
+
+fn packed_literal_chain_with_copies(
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    additions: usize,
+    copies: usize,
+) -> CallerAndCallee {
     use crate::selected_rewrites::structural_rewrites::instruction_from_row;
     use selected_instructions::SelectedImageAddressReference;
     let mut pair = caller_and_callee(environment);
@@ -5875,12 +5883,14 @@ fn packed_literal_chain(
             temporary
         };
         let inputs = [source, literal, destination].map(|pointer| {
-            address(
-                &mut block,
-                SelectedInstructionKind::CopyI64,
-                keys.copy_i64,
-                &[pointer],
-            )
+            (0..copies).fold(pointer, |pointer, _| {
+                address(
+                    &mut block,
+                    SelectedInstructionKind::CopyI64,
+                    keys.copy_i64,
+                    &[pointer],
+                )
+            })
         });
         block.instructions.push(
             instruction_from_row(
@@ -5934,19 +5944,77 @@ fn packed_literal_leaf_still_pays_for_live_operations_and_repeated_expansion() {
     assert_eq!(functions[0].calls.len(), 1);
 
     let callee = packed_literal_chain(&environment, 68).callee;
-    let instructions = super::total_instructions(&callee);
-    let cost = super::CalleeCost::new(2);
-    assert!(cost.packed_leaf_fits(&callee, instructions, &environment));
-    let repeated = super::CalleeCost::new(9);
-    assert!(!repeated.packed_leaf_fits(&callee, instructions, &environment));
+    let fits = |sites| {
+        super::CalleeCost::new(sites)
+            .footprint(&callee, &environment)
+            .unwrap()
+            .fits_simd_budget
+    };
+    assert!(fits(9));
+    assert!(!fits(32));
 }
 
 #[test]
-fn packed_leaf_with_mixed_storage_keeps_the_original_cost_limit() {
+fn three_sites_inline_a_large_packed_leaf_under_both_policies() {
+    for target in [NativeTarget::windows_x64(), NativeTarget::linux_arm64()] {
+        let environment =
+            register_environment::baseline_target_register_environment(target).unwrap();
+        let CallerAndCallee { caller, callee, .. } =
+            packed_literal_chain_with_copies(&environment, 68, 5);
+        assert!(super::total_instructions(&callee) * 2 > super::SIMD_LEAF_MAX_GROWTH);
+        for explicit in [false, true] {
+            let mut second = caller.clone();
+            second.machine = MachineId::new(3).unwrap();
+            let mut third = caller.clone();
+            third.machine = MachineId::new(4).unwrap();
+            let mut functions = [caller.clone(), callee.clone(), second, third];
+            let outcome = super::baseline_simd::inline_with_policy(
+                &mut functions,
+                &environment,
+                |_| false,
+                explicit,
+            )
+            .unwrap();
+            assert_eq!(outcome.inlined_callees.len(), 3);
+            assert!(functions.iter().all(|function| function.calls.is_empty()));
+            assert_eq!(functions[1], callee);
+        }
+    }
+}
+
+#[test]
+fn oversized_scalar_leaf_stays_out_of_line() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let CallerAndCallee {
+        caller, mut callee, ..
+    } = caller_and_callee(&environment);
+    let address = callee.blocks[0].instructions[0].clone();
+    callee.blocks[0]
+        .instructions
+        .resize(super::MAX_INLINED_CALLEE_INSTRUCTIONS, address);
+    assert!(
+        super::CalleeCost::new(1)
+            .footprint(&callee, &environment)
+            .is_none()
+    );
+    let mut functions = [caller, callee];
+    inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+    assert_eq!(functions[0].calls.len(), 1);
+}
+
+#[test]
+fn packed_leaf_with_mixed_storage_uses_promoted_cost() {
     let environment =
         register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
             .unwrap();
-    let mut callee = packed_literal_chain(&environment, 68).callee;
+    let CallerAndCallee {
+        mut caller,
+        mut callee,
+        caller_op,
+        ..
+    } = packed_literal_chain(&environment, 68);
     callee.local_storage_slots.push(SelectedLocalStorageSlot {
         id: LocalStorageSlotId::Inlined {
             call_site: 0,
@@ -5955,8 +6023,29 @@ fn packed_leaf_with_mixed_storage_keeps_the_original_cost_limit() {
         byte_size: 8,
         alignment: 8,
     });
-    let cost = super::CalleeCost::new(2);
-    assert!(!cost.packed_leaf_fits(&callee, super::total_instructions(&callee), &environment));
+    let mut entry = caller_and_callee(&environment).callee.blocks[0].clone();
+    entry.instructions.clear();
+    callee.blocks[0].id = SelectedBlockId(1);
+    callee.blocks[0].origin = SelectedBlockOrigin::Source(BlockId::new(2).unwrap());
+    callee.blocks = vec![entry, callee.blocks[0].clone()].into();
+    selected_instructions::compaction::renumber_function(&mut callee);
+    let footprint = super::CalleeCost::new(2)
+        .footprint(&callee, &environment)
+        .unwrap();
+    assert!(footprint.fits_simd_budget);
+    assert!(footprint.local_bytes < super::local_bytes(&callee));
+    // Only eight bytes remain in the caller. Charging the raw 24 bytes would
+    // refuse this site before the temporary vector disappears.
+    caller.local_storage_slots.push(SelectedLocalStorageSlot {
+        id: LocalStorageSlotId::Boundary {
+            operation: caller_op,
+        },
+        byte_size: (super::MAX_CALLER_LOCAL_BYTES_AFTER_INLINE - 8) as u32,
+        alignment: 8,
+    });
+    let mut functions = [caller, callee];
+    inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+    assert!(functions[0].calls.is_empty());
 }
 
 #[test]
