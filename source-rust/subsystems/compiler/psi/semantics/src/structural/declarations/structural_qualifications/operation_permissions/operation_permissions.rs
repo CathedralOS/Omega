@@ -2289,6 +2289,21 @@ impl<'a> Permissions<'_, 'a> {
                 may_write,
                 &allowed_domains,
             )? {
+                // An opaque effect still needs the independent proof above.
+                // If a mutable value is protected, report the caller's denied
+                // operation before falling back to an unresolved frame.
+                if !allow_boundary_authority
+                    && !direct_bytes
+                    && formal.access == terminal_psi::StructuralAccess::MutableBorrow
+                {
+                    self.memory_query(
+                        machine,
+                        position,
+                        AccessOperation::CompoundMutation,
+                        query.clone(),
+                        None,
+                    )?;
+                }
                 return Ok(false);
             }
         }

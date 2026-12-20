@@ -897,11 +897,7 @@ machine build(builder: @mutable BuildPlan) {
         );
         assert_eq!(ok, allowed, "{label}: {report}");
         if !allowed {
-            assert!(
-                report.contains("not allowed to write")
-                    || report.contains("memory accesses are unresolved"),
-                "{label}: {report}"
-            );
+            assert!(report.contains("not allowed to write"), "{label}: {report}");
         }
     }
 }
