@@ -2,6 +2,8 @@
 // `native_layouts`, and sequential `decode_layout_catalogs` decoding.
 
 use codecs/sections/structure/layout_catalog.omg as layouts;
+use codecs/sections/structure/target_record_writer.omg as selected;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use codecs/sections/structure/structural_catalog.omg as structural;
 use codecs/values/semantic_prefix.omg as prefix;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
@@ -750,6 +752,135 @@ public machine test_target_record_fragment_coverage()
     require_true(end >= 65 && end <= bytes.length);
     check(@bytes[..end], @records[..], 1, |codec|::CODEC_OK);
     check(@bytes[..end], @records[..], 0, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    // The independent byte fixture above covers both the input roster
+    // and the target realization. Compare the complete layout section.
+    mutable encoded: [u8; 768];
+    mutable cursor: |wire|::WireWriter = |wire|::writer_new();
+    require_true(|wire|::write_bytes(@mutable cursor, @mutable encoded[..], @bytes[..79]) == |codec|::CODEC_OK);
+    put_u32(@mutable cursor, @mutable encoded[..], 1);
+    let application: |selected|::RecordApplication = |selected|::RecordApplication {
+        id: 3,
+        record: 11,
+        schema: 12,
+        policy_identity: 1,
+        plan_identity: 2
+    };
+    mutable targets: [|selected|::RecordRealization; 2];
+    targets[0] = |selected|::RecordRealization {
+        target_start: 1,
+        target_len: 2,
+        pointer_size: 8,
+        pointer_alignment: 8,
+        case_tag_size: 4,
+        case_tag_alignment: 4,
+        little_endian: true,
+        byte_size: 1,
+        byte_alignment: 1,
+        field_count: 1,
+        ..
+    };
+    mutable fields: [|selected|::SchemaField; 1];
+    fields[0] = |selected|::SchemaField {
+        record_field: 101,
+        schema_field: 201,
+        key: 1000,
+        byte_size: 1,
+        byte_alignment: 1,
+        kind: |layouts|::SCHEMA_FIELD_KIND_SCALAR,
+        layout_source: |layouts|::FIELD_LAYOUT_SOURCE_SCALAR,
+        ..
+    };
+    mutable storage: [|selected|::RequiredStorage; 2];
+    storage[0] = |selected|::RequiredStorage {
+        field: 101,
+        tag: |layouts|::FIELD_STORAGE_FRAGMENTED,
+        first_fragment: 1,
+        fragment_count: 1,
+        ..
+    };
+    mutable fragments: [|types|::BitFragmentRec; 2];
+    fragments[1] = |types|::BitFragmentRec { container_width_bits: 8, destination_lsb: 7, width: 1, .. };
+    mutable retired: [u64; 1];
+    require_true(end <= encoded.length);
+    let short: u8 = |selected|::encode_record_application(
+        @mutable cursor,
+        @mutable encoded[..end - 5],
+        application,
+        @targets[..1],
+        "_x6",
+        @fields[..],
+        @retired[..0],
+        @storage[..],
+        @fragments[..]
+    );
+    require_true(short == |codec|::CODEC_ERR_UNEXPECTED_END && cursor.offset == 83);
+    let missing: u8 = |selected|::encode_record_application(
+        @mutable cursor,
+        @mutable encoded[..],
+        application,
+        @targets[..1],
+        "_x6",
+        @fields[..],
+        @retired[..0],
+        @storage[..],
+        @fragments[..1]
+    );
+    require_true(missing == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && cursor.offset == 83);
+    let written: u8 = |selected|::encode_record_application(
+        @mutable cursor,
+        @mutable encoded[..],
+        application,
+        @targets[..1],
+        "_x6",
+        @fields[..],
+        @retired[..0],
+        @storage[..],
+        @fragments[..]
+    );
+    require_true(written == |codec|::CODEC_OK);
+    put_u32(@mutable cursor, @mutable encoded[..], 0);
+    require_true(cursor.offset == end && same_bytes(@bytes[..end], @encoded[..end], 0));
+    check(@encoded[..end], @records[..], 1, |codec|::CODEC_OK);
+
+    // A second target has a different transfer container. Retain the
+    // identity roster and only use the selected storage slice for each.
+    cursor.offset = 83;
+    fields[0].has_identity = true;
+    fields[0].identity = 8;
+    retired[0] = 5;
+    targets[0].retired_count = 1;
+    targets[1] = targets[0];
+    targets[1].target_start = 3;
+    targets[1].byte_size = 2;
+    targets[1].first_storage = 1;
+    storage[1] = storage[0];
+    storage[1].first_fragment = 0;
+    fragments[0] = |types|::BitFragmentRec {
+        container_byte_offset: 1,
+        container_width_bits: 8,
+        destination_lsb: 3,
+        width: 1,
+        ..
+    };
+    let pair: u8 = |selected|::encode_record_application(
+        @mutable cursor,
+        @mutable encoded[..],
+        application,
+        @targets[..],
+        "_x6x7",
+        @fields[..],
+        @retired[..],
+        @storage[..],
+        @fragments[..]
+    );
+    require_true(pair == |codec|::CODEC_OK);
+    put_u32(@mutable cursor, @mutable encoded[..], 0);
+    let stop: u64 = cursor.offset;
+    require_true(stop > end && stop <= encoded.length && stop >= 44);
+    require_true(encoded[stop - 44] == 1 && encoded[stop - 28] == 3);
+    check(@encoded[..stop], @records[..], 1, |codec|::CODEC_OK);
+    encoded[stop - 44] = 2;
+    check(@encoded[..stop], @records[..], 1, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[28] = 4; // stale application ID
     check(@bytes[..end], @records[..], 1, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     bytes[28] = 3;
@@ -768,6 +899,20 @@ public machine test_target_record_fragment_coverage()
     bytes[end - 57] = 101;
     bytes[end - 61] = 0; // missing live mapping
     check(@bytes[..end], @records[..], 1, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+
+    machine same_bytes(
+        expected: @[u8],
+        actual: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= expected.length
+        terminates by expected.length - index {
+        transition {
+            index == expected.length -> actual.length == index,
+            index >= actual.length || expected[index] != actual[index] -> false,
+            _ -> same_bytes(expected, actual, index + 1)
+        }
+    }
 
     machine check(
         bytes: @[u8],

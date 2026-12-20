@@ -1,0 +1,306 @@
+// ABI 4 record applications in target_layout_wire.rs. Schema arguments
+// follow member identity order. Required storage follows live declaration
+// order, so these lists must remain separate even when they have equal length.
+use codecs/sections/structure/layout_catalog.omg as layouts;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/wire.omg;
+
+public data RecordApplication [copy] {
+    id: u32;
+    record: u64;
+    schema: u64;
+    policy_identity: u32;
+    plan_identity: u32;
+}
+
+public data RecordRealization [copy] {
+    target_start: u64;
+    target_len: u64;
+    pointer_size: u64;
+    pointer_alignment: u64;
+    case_tag_size: u64;
+    case_tag_alignment: u64;
+    little_endian: bool;
+    byte_size: u64;
+    byte_alignment: u64;
+    first_field: u64;
+    first_storage: u64;
+    field_count: u64;
+    first_retired: u64;
+    retired_count: u64;
+}
+
+public data SchemaField [copy] {
+    record_field: u64;
+    schema_field: u64;
+    key: u64;
+    has_identity: bool;
+    identity: u64;
+    byte_size: u64;
+    byte_alignment: u64;
+    kind: u8;
+    layout_source: u8;
+}
+
+public data RequiredStorage [copy] {
+    field: u64;
+    tag: u8;
+    byte_offset: u64;
+    element_stride: u64;
+    stored_scalar: |places|::ScalarTypeWire;
+    first_fragment: u64;
+    fragment_count: u64;
+}
+
+// Encode one application, excluding its enclosing list count. The same
+// target inputs are written in the independent roster and each realization.
+// Commit the caller's cursor only after the entire application fits.
+public machine encode_record_application(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    application: RecordApplication,
+    targets: @[RecordRealization],
+    names: @[u8],
+    fields: @[SchemaField],
+    retired: @[u64],
+    storage: @[RequiredStorage],
+    fragments: @[|types|::BitFragmentRec]
+) -> u8 {
+    mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+    let status: u8 = match {
+        application.id == 0 || application.record == 0 || application.schema == 0 || application.policy_identity == 0 || application.plan_identity == 0 ->
+            |codec|::CODEC_ERR_ZERO_IDENTITY,
+        application.record == application.schema -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        |wire|::write_u32(@mutable cursor, bytes, application.id) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        |wire|::write_id(@mutable cursor, bytes, application.record) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        |wire|::write_id(@mutable cursor, bytes, application.schema) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        |wire|::write_u32(@mutable cursor, bytes, application.policy_identity) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        |wire|::write_u32(@mutable cursor, bytes, application.plan_identity) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        _ -> {
+            let roster: u8 = write_targets(@mutable cursor, bytes, targets, names, fields, retired, storage, fragments, false);
+            match roster == |codec|::CODEC_OK {
+                true -> write_targets(@mutable cursor, bytes, targets, names, fields, retired, storage, fragments, true),
+                false -> roster
+            }
+        }
+    };
+    match status == |codec|::CODEC_OK {
+        true -> {
+            writer.offset = cursor.offset;
+        },
+        false -> {}
+    };
+    status
+}
+
+machine write_targets(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    targets: @[RecordRealization],
+    names: @[u8],
+    fields: @[SchemaField],
+    retired: @[u64],
+    storage: @[RequiredStorage],
+    fragments: @[|types|::BitFragmentRec],
+    realized: bool
+) -> u8 {
+    let status: u8 = |wire|::write_len(writer, bytes, targets.length);
+    match status == |codec|::CODEC_OK {
+        true -> walk(writer, bytes, targets, names, fields, retired, storage, fragments, realized, 0),
+        false -> status
+    }
+
+    machine walk(
+        writer: @mutable |wire|::WireWriter,
+        bytes: @mutable [u8],
+        targets: @[RecordRealization],
+        names: @[u8],
+        fields: @[SchemaField],
+        retired: @[u64],
+        storage: @[RequiredStorage],
+        fragments: @[|types|::BitFragmentRec],
+        realized: bool,
+        index: u64
+    ) -> u8
+        requires index <= targets.length
+        terminates by targets.length - index {
+        transition index == targets.length {
+            true -> |codec|::CODEC_OK,
+            false -> {
+                let row: RecordRealization = targets[index];
+                let status: u8 = match realized {
+                    false -> write_input(writer, bytes, names, row),
+                    true -> write_realization(writer, bytes, names, row, fields, retired, storage, fragments)
+                };
+                match status == |codec|::CODEC_OK {
+                    false -> status,
+                    true -> walk(writer, bytes, targets, names, fields, retired, storage, fragments, realized, index + 1)
+                }
+            }
+        }
+    }
+}
+
+machine write_input(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    names: @[u8],
+    row: RecordRealization
+) -> u8 {
+    let first: u64 = row.target_start;
+    let len: u64 = row.target_len;
+    transition {
+        len == 0 || first > names.length || len > names.length - first -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ -> {
+            let status: u8 = |wire|::write_string(writer, bytes, @names[first..first + len]);
+            transition {
+                status != |codec|::CODEC_OK -> status,
+                |wire|::write_u64(writer, bytes, row.pointer_size) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                |wire|::write_u64(writer, bytes, row.pointer_alignment) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                |wire|::write_u64(writer, bytes, row.case_tag_size) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                |wire|::write_u64(writer, bytes, row.case_tag_alignment) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                _ -> |wire|::write_bool(writer, bytes, row.little_endian)
+            }
+        }
+    }
+}
+
+machine write_realization(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    names: @[u8],
+    row: RecordRealization,
+    fields: @[SchemaField],
+    retired: @[u64],
+    storage: @[RequiredStorage],
+    fragments: @[|types|::BitFragmentRec]
+) -> u8 {
+    let first: u64 = row.first_field;
+    let stored: u64 = row.first_storage;
+    let count: u64 = row.field_count;
+    let start: u64 = row.first_retired;
+    let len: u64 = row.retired_count;
+    transition {
+        first > fields.length || count > fields.length - first -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        stored > storage.length || count > storage.length - stored -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        start > retired.length || len > retired.length - start -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        |wire|::write_u16(writer, bytes, |layouts|::TARGET_LAYOUT_ABI_RECORD) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        _ -> {
+            let schema: u8 = write_fields(writer, bytes, @fields[first..first + count], 0);
+            let removed: u8 = match schema == |codec|::CODEC_OK {
+                true -> write_retired(writer, bytes, @retired[start..start + len], 0),
+                false -> schema
+            };
+            let input: u8 = match removed == |codec|::CODEC_OK {
+                true -> write_input(writer, bytes, names, row),
+                false -> removed
+            };
+            transition {
+                input != |codec|::CODEC_OK -> input,
+                |wire|::write_u64(writer, bytes, row.byte_size) != |codec|::CODEC_OK || |wire|::write_u64(writer, bytes, row.byte_alignment) != |codec|::CODEC_OK ->
+                    |codec|::CODEC_ERR_UNEXPECTED_END,
+                _ -> write_storage(writer, bytes, @storage[stored..stored + count], fragments, 0)
+            }
+        }
+    }
+}
+
+machine write_fields(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    fields: @[SchemaField],
+    index: u64
+) -> u8
+    requires index <= fields.length
+    terminates by fields.length - index {
+    let count: u8 = match index == 0 {
+        true -> |wire|::write_len(writer, bytes, fields.length),
+        false -> |codec|::CODEC_OK
+    };
+    transition {
+        count != |codec|::CODEC_OK || index == fields.length -> count,
+        _ -> {
+            let f: SchemaField = fields[index];
+            transition {
+                f.record_field == 0 || f.schema_field == 0 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+                f.kind > |layouts|::SCHEMA_FIELD_KIND_REPEATED || f.layout_source > |layouts|::FIELD_LAYOUT_SOURCE_EXPLICIT -> |codec|::CODEC_ERR_INVALID_TAG,
+                |wire|::write_id(writer, bytes, f.record_field) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                |wire|::write_id(writer, bytes, f.schema_field) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                |wire|::write_u64(writer, bytes, f.key) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                |wire|::write_bool(writer, bytes, f.has_identity) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                (f.has_identity && |wire|::write_u64(writer, bytes, f.identity) != |codec|::CODEC_OK) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                |wire|::write_u64(writer, bytes, f.byte_size) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                |wire|::write_u64(writer, bytes, f.byte_alignment) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                |wire|::write_u8(writer, bytes, f.kind) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                |wire|::write_u8(writer, bytes, f.layout_source) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                _ -> write_fields(writer, bytes, fields, index + 1)
+            }
+        }
+    }
+}
+
+machine write_retired(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    retired: @[u64],
+    index: u64
+) -> u8
+    requires index <= retired.length
+    terminates by retired.length - index {
+    let status: u8 = match index == 0 {
+        true -> |wire|::write_len(writer, bytes, retired.length),
+        false -> |codec|::CODEC_OK
+    };
+    transition {
+        status != |codec|::CODEC_OK || index == retired.length -> status,
+        |wire|::write_u64(writer, bytes, retired[index]) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        _ -> write_retired(writer, bytes, retired, index + 1)
+    }
+}
+
+machine write_storage(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    storage: @[RequiredStorage],
+    fragments: @[|types|::BitFragmentRec],
+    index: u64
+) -> u8
+    requires index <= storage.length
+    terminates by storage.length - index {
+    let status: u8 = match index == 0 {
+        true -> |wire|::write_len(writer, bytes, storage.length),
+        false -> |codec|::CODEC_OK
+    };
+    transition {
+        status != |codec|::CODEC_OK || index == storage.length -> status,
+        _ -> {
+            let row: RequiredStorage = storage[index];
+            let start: u64 = row.first_fragment;
+            let len: u64 = row.fragment_count;
+            transition {
+                row.field == 0 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+                row.tag == |types|::FIELD_STORAGE_NONE || (row.tag == |types|::FIELD_STORAGE_FRAGMENTED) != (len != 0) ->
+                    |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                start > fragments.length || len > fragments.length - start -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                |wire|::write_id(writer, bytes, row.field) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                _ -> {
+                    let encoded: u8 = |types|::encode_authored_field_storage(
+                        writer,
+                        bytes,
+                        row.tag,
+                        row.byte_offset,
+                        row.element_stride,
+                        row.stored_scalar,
+                        @fragments[start..start + len]
+                    );
+                    match encoded == |codec|::CODEC_OK {
+                        false -> encoded,
+                        true -> write_storage(writer, bytes, storage, fragments, index + 1)
+                    }
+                }
+            }
+        }
+    }
+}
