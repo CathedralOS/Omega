@@ -3,6 +3,7 @@
 // multi-file same-package, and cross-package demand-driven compilation.
 
 use alpha_entry.omg as entry;
+use installed_core.omg as installed;
 use {pm_bundled_build_store}/member.omg;
 use {standalone_request}/standalone_request.omg as standalone;
 
@@ -100,6 +101,17 @@ machine copy_bytes_at(
             copy_bytes_at(buffer, cursor + 1u64, source, index + 1u64)
         }
     }
+}
+
+machine put_revision(
+    buffer: @mutable [u8],
+    cursor: u64,
+    revision: [u8; 32]
+) -> u64
+    ensures result <= buffer.length
+    crashes? Trap {
+    require_ok(buffer.length >= 32 && cursor <= buffer.length - 32);
+    copy_bytes_at(buffer, cursor, @revision[..], 0)
 }
 
 machine put_len_bytes(
@@ -206,8 +218,8 @@ machine build_single_file_ocreq(
     let after_pkg_count: u64 = put_u32_checked(buffer, 16u64, 1u32);
     let after_owner: u64 = put_u32_checked(buffer, after_pkg_count, |standalone|::OWNER_ANONYMOUS);
     let after_build: u64 = put_u32_checked(buffer, after_owner, |standalone|::BUILD_DEFAULT);
-    let after_core: u64 = put_zeroes_checked(buffer, after_build, 32u64);
-    let after_default_rev: u64 = put_zeroes_checked(buffer, after_core, 32u64);
+    let after_core: u64 = put_revision(buffer, after_build, |installed|::snapshot());
+    let after_default_rev: u64 = put_revision(buffer, after_core, |installed|::default_build());
     let after_role: u64 = put_u32_checked(buffer, after_default_rev, |standalone|::ROLE_APPLICATION);
     let after_snapshots: u64 = match include_source_file {
         false -> put_u32_checked(buffer, after_role, 0u32),
@@ -239,9 +251,9 @@ machine build_two_snapshot_ocreq(
     let after_pkg_count: u64 = put_u32_checked(buffer, 16u64, 1u32);
     let after_owner: u64 = put_u32_checked(buffer, after_pkg_count, |standalone|::OWNER_ANONYMOUS);
     let after_build: u64 = put_u32_checked(buffer, after_owner, build_kind);
-    let after_core: u64 = put_zeroes_checked(buffer, after_build, 32u64);
+    let after_core: u64 = put_revision(buffer, after_build, |installed|::snapshot());
     let after_default_rev: u64 = match build_kind == |standalone|::BUILD_DEFAULT {
-        true -> put_zeroes_checked(buffer, after_core, 32u64),
+        true -> put_revision(buffer, after_core, |installed|::default_build()),
         false -> after_core
     };
     let after_role: u64 = put_u32_checked(buffer, after_default_rev, |standalone|::ROLE_APPLICATION);
@@ -307,9 +319,9 @@ machine build_two_package_ocreq(
     // Package 0: named dependency `my-lib` (ROLE_PACKAGE).
     let p0_owner: u64 = put_u32_checked(buffer, after_pkg_count, |standalone|::OWNER_NAMED);
     let p0_build: u64 = put_u32_checked(buffer, p0_owner, dep_build_kind);
-    let p0_core: u64 = put_zeroes_checked(buffer, p0_build, 32u64);
+    let p0_core: u64 = put_revision(buffer, p0_build, |installed|::snapshot());
     let p0_revs: u64 = match dep_build_kind == |standalone|::BUILD_DEFAULT {
-        true -> put_zeroes_checked(buffer, p0_core, 32u64),
+        true -> put_revision(buffer, p0_core, |installed|::default_build()),
         false -> p0_core
     };
     let p0_ident: u64 = put_named_workspace_identity(buffer, p0_revs, "my-lib");
@@ -329,8 +341,8 @@ machine build_two_package_ocreq(
     // Package 1: anonymous root application (ROLE_APPLICATION).
     let p1_owner: u64 = put_u32_checked(buffer, p0_snaps, |standalone|::OWNER_ANONYMOUS);
     let p1_build: u64 = put_u32_checked(buffer, p1_owner, |standalone|::BUILD_DEFAULT);
-    let p1_core: u64 = put_zeroes_checked(buffer, p1_build, 32u64);
-    let p1_revs: u64 = put_zeroes_checked(buffer, p1_core, 32u64);
+    let p1_core: u64 = put_revision(buffer, p1_build, |installed|::snapshot());
+    let p1_revs: u64 = put_revision(buffer, p1_core, |installed|::default_build());
     let p1_role: u64 = put_u32_checked(buffer, p1_revs, |standalone|::ROLE_APPLICATION);
     let p1_sc: u64 = put_u32_checked(buffer, p1_role, 2u32);
     let p1_s1: u64 = put_regular_file_snapshot(buffer, p1_sc, "helper.omg", 0u32, root_helper_source);
@@ -365,7 +377,7 @@ machine put_local_owner(
     crashes? Trap {
     let owner: u64 = put_u32_checked(buffer, cursor, |standalone|::OWNER_NAMED);
     let build: u64 = put_u32_checked(buffer, owner, |standalone|::BUILD_LOCAL);
-    let core: u64 = put_zeroes_checked(buffer, build, 32u64);
+    let core: u64 = put_revision(buffer, build, |installed|::snapshot());
     let identity: u64 = put_named_workspace_identity(buffer, core, name);
     let kind: u64 = put_u32_checked(buffer, identity, role);
     let count: u64 = put_u32_checked(buffer, kind, 1u32);
@@ -605,6 +617,17 @@ machine check_build_members(
     reject_snapshot_paths(workspace, response, request_buffer, "", "build.omg", 76u8);
     let nul: [u8; 3] = [97u8, 0u8, 98u8];
     reject_snapshot_paths(workspace, response, request_buffer, @nul[..], "build.omg", 76u8);
+
+    let wrong: u64 = build_two_snapshot_ocreq(request_buffer, |standalone|::BUILD_LOCAL, |standalone|::SNAPSHOT_DIRECTORY, "", "", "build.omg", "build");
+    require_ok(wrong > 59 && wrong <= request_buffer.length);
+    request_buffer[59] = request_buffer[59] ^ 1u8;
+    let untrusted: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@request_buffer[..wrong], false, workspace, response);
+    require_ok(untrusted.exit_code == |entry|::ALPHA_EXIT_REJECT && response[9] == |standalone|::SPACE_REQUEST && response[16] == 59);
+    let stale: u64 = build_single_file_ocreq(request_buffer, true, "machine main() {}", "alpha_bootstrap");
+    require_ok(stale > 60 && stale <= request_buffer.length);
+    request_buffer[60] = request_buffer[60] ^ 1u8;
+    let other: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@request_buffer[..stale], false, workspace, response);
+    require_ok(other.exit_code == |entry|::ALPHA_EXIT_REJECT && response[9] == |standalone|::SPACE_REQUEST && response[16] == 60);
 
     let rooted: u64 = build_two_snapshot_ocreq(request_buffer, |standalone|::BUILD_LOCAL, |standalone|::SNAPSHOT_DIRECTORY, "", "", "build.omg", "build");
     let accepted: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@request_buffer[..rooted], false, workspace, response);
@@ -1085,8 +1108,8 @@ public machine test_alpha_entry_five_file_import_chain(
     c = put_u32_checked(@mutable bufs.request_buffer[..], c, 1u32);
     c = put_u32_checked(@mutable bufs.request_buffer[..], c, |standalone|::OWNER_ANONYMOUS);
     c = put_u32_checked(@mutable bufs.request_buffer[..], c, |standalone|::BUILD_DEFAULT);
-    c = put_zeroes_checked(@mutable bufs.request_buffer[..], c, 32u64);
-    c = put_zeroes_checked(@mutable bufs.request_buffer[..], c, 32u64);
+    c = put_revision(@mutable bufs.request_buffer[..], c, |installed|::snapshot());
+    c = put_revision(@mutable bufs.request_buffer[..], c, |installed|::default_build());
     c = put_u32_checked(@mutable bufs.request_buffer[..], c, |standalone|::ROLE_APPLICATION);
     c = put_u32_checked(@mutable bufs.request_buffer[..], c, 5u32);
     c = put_regular_file_snapshot(
