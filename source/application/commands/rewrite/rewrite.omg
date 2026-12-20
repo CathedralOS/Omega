@@ -11,14 +11,12 @@ use arguments/invocation.omg as args;
 use commands/rewrite/commit.omg;
 use project_build/activation.omg;
 use project_build/bound_product.omg as bound;
-use project_build/build_inputs.omg as build_catalog;
 use project_build/build_sources.omg;
 use project_build/page_slabs.omg;
 use project_build/bundled_input.omg as bundled;
-use project_build/host_target.omg as hosted;
 use project_build/project_build.omg as project;
 use project_build/source_diagnostics.omg as diagnostics;
-use project_build/staged_entry.omg as staged;
+use project_build/source_path.omg;
 use read_file.omg as pages;
 use {backend_target}/target_profile.omg as targets;
 use {checked_program}/checked_program_verdict.omg as verdict;
@@ -33,7 +31,6 @@ use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
-use {omega_package_manager}/driver/staged_entry.omg as entries;
 use {omega_source}/source.omg as src;
 use {source_rewrite}/plan.omg as rw_plan;
 use {source_rewrite}/rules.omg as rw_rules;
@@ -345,144 +342,158 @@ machine execute_rewrite_in_workspace(
                     match |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, @mutable path_buf[..]) {
                         |argv|::ArgumentRead::Ok { length } -> {
                             transition length <= path_buf.length {
-                                false -> {
-                                    |err|::ErrorConsole::write_line("omega: could not read rewrite source path");
-                                    |cmd_policies|::REWRITE_FAILURE_EXIT
-                                },
-                                true -> {
-                                    let root_path: @[u8] = @path_buf[..length];
-                                    let host: u8 = |hosted|::HostTarget::profile();
-                                    let windows: bool = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
-                                    mutable resolved_path: [u8; 8192];
-                                    let prepared: |staged|::Preparation = blocks? |staged|::prepare(
-                                        |entries|::staged_entry(root_path, windows),
-                                        root_path,
-                                        windows,
-                                        @mutable resolved_path[..]
-                                    );
-                                    let admitted: |build_catalog|::Admission = blocks? |build_catalog|::admit(
-                                        inventory,
-                                        prepared,
-                                        @mutable resolved_path[..],
-                                        |build_catalog|::Mode::Build
-                                    );
-                                    transition admitted {
-                                        |build_catalog|::Admission::Refused -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
-                                        |build_catalog|::Admission::Selected { entry } -> {
-                                            transition entry {
-                                                |staged|::Preparation::Ready { root_end, name_start, end } -> {
-                                                    transition root_end <= name_start && name_start < end && end <= resolved_path.length {
-                                                        false -> {
-                                                            |diagnostics|::report_error("invalid source path", request.verbose);
-                                                            |cmd_policies|::REWRITE_FAILURE_EXIT
-                                                        },
-                                                        true -> {
-                                                            transition blocks? |pages|::read(@resolved_path[..end]) {
-                                                                |pages|::Result::Loaded { buffer, length as byte_len } -> {
-                                                                    let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
-                                                                    let code: i32 = match byte_len <= storage.length {
-                                                                        true -> {
-                                                                            let command: |project|::SourceCommand = |project|::SourceCommand::Build {
-                                                                                verbose: request.verbose
-                                                                            };
-                                                                            |bound|::begin(@mutable ws.bound);
-                                                                            let display_path: @[u8] = @resolved_path[..end];
-                                                                            let logical_path: @[u8] = @resolved_path[name_start..end];
-                                                                            let prefix: @[u8] = @resolved_path[..name_start];
-                                                                            let root: @[u8] = @resolved_path[..root_end];
-                                                                            let source: @[u8] = @storage[..byte_len];
-                                                                            let journal: u8 = match request.check {
-                                                                                true -> |rw_txn|::TXN_OK,
-                                                                                false -> blocks? |commit|::check_journal(prefix, @mutable ws.updated_bytes[..])
-                                                                            };
-                                                                            match {
-                                                                                journal != |rw_txn|::TXN_OK -> report_commit_failure(display_path, journal),
-                                                                                !|project|::parse_source(command, display_path, source, @mutable frontend_workspace.parsed, @mutable ws.roots) ->
-                                                                                    |cmd_policies|::rewrite_compiler_failure_exit(1i32),
-                                                                                _ -> {
-                                                                                    mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
-                                                                                    plan_request.check_only = true;
-                                                                                    let plan: |planner|::SelectedStage = |planner|::select_stage(
-                                                                                        ws.roots,
-                                                                                        logical_path,
-                                                                                        |targets|::profile_target_name(target),
-                                                                                        plan_request
-                                                                                    );
-                                                                                    match {
-                                                                                        plan.status != |planner|::PLAN_OK -> {
-                                                                                            |diagnostics|::report_error(
-                                                                                                |planner|::plan_status_message(plan.status),
-                                                                                                request.verbose
-                                                                                            );
-                                                                                            |cmd_policies|::rewrite_compiler_failure_exit(1i32)
-                                                                                        },
-                                                                                        plan.stage_selection.has_build_root ->
-                                                                                            blocks? build_and_rewrite_with_slabs(
-                                                                                                command,
-                                                                                                display_path,
-                                                                                                logical_path,
-                                                                                                prefix,
-                                                                                                root,
-                                                                                                source,
-                                                                                                @plan,
-                                                                                                plan_request,
-                                                                                                inventory,
-                                                                                                target,
-                                                                                                request,
-                                                                                                ws,
-                                                                                                frontend_workspace
-                                                                                            ),
-                                                                                        _ ->
-                                                                                            blocks? check_and_rewrite_with_slabs(
-                                                                                                display_path,
-                                                                                                logical_path,
-                                                                                                prefix,
-                                                                                                source,
-                                                                                                inventory,
-                                                                                                request,
-                                                                                                ws,
-                                                                                                frontend_workspace
-                                                                                            )
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        },
-                                                                        false -> {
-                                                                            |err|::ErrorConsole::write_line("omega: invalid source length");
-                                                                            |cmd_policies|::REWRITE_FAILURE_EXIT
-                                                                        }
-                                                                    };
-                                                                    |pages|::release(move buffer);
-                                                                    code
-                                                                },
-                                                                |pages|::Result::Failed { kind as _ } -> {
-                                                                    |diagnostics|::report_error("could not read source", request.verbose);
-                                                                    |cmd_policies|::REWRITE_FAILURE_EXIT
-                                                                },
-                                                                |pages|::Result::OutOfMemory -> {
-                                                                    |err|::ErrorConsole::write_line("omega: cannot allocate source storage");
-                                                                    |cmd_policies|::REWRITE_FAILURE_EXIT
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                _ -> {
-                                                    |diagnostics|::report_preparation(entry, root_path, @resolved_path[..], request.verbose);
-                                                    |cmd_policies|::rewrite_compiler_failure_exit(1i32)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                true -> blocks? rewrite_path(inventory, request, target, @path_buf[..length], ws, frontend_workspace),
+                                false -> unreadable_rewrite_path()
                             }
                         },
-                        _ -> {
-                            |err|::ErrorConsole::write_line("omega: could not read rewrite source path");
-                            |cmd_policies|::REWRITE_FAILURE_EXIT
-                        }
+                        _ -> unreadable_rewrite_path()
                     }
                 }
+            }
+        }
+    }
+}
+
+machine unreadable_rewrite_path(
+) -> i32
+    reaches |process|::StandardError {
+    |err|::ErrorConsole::write_line("omega: could not read rewrite source path");
+    |cmd_policies|::REWRITE_FAILURE_EXIT
+}
+
+machine rewrite_path(
+    inventory: @|capture|::Inventory,
+    request: |args|::RewriteRequest,
+    target: u8,
+    root_path: @[u8],
+    ws: @mutable RewriteWorkspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    mutable resolved_path: [u8; 8192];
+    transition blocks? |source_path|::resolve(inventory, root_path, request.verbose, @mutable resolved_path[..]) {
+        |source_path|::Result::Refused -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
+        |source_path|::Result::Ready { root_end, name_start, end } -> {
+            transition root_end <= name_start && name_start < end && end <= resolved_path.length {
+                false -> {
+                    |diagnostics|::report_error("invalid source path", request.verbose);
+                    |cmd_policies|::REWRITE_FAILURE_EXIT
+                },
+                true ->
+                    blocks? read_and_rewrite(
+                        inventory,
+                        request,
+                        target,
+                        @resolved_path[..end],
+                        @resolved_path[name_start..end],
+                        @resolved_path[..name_start],
+                        @resolved_path[..root_end],
+                        ws,
+                        frontend_workspace
+                    )
+            }
+        }
+    }
+}
+
+machine read_and_rewrite(
+    inventory: @|capture|::Inventory,
+    request: |args|::RewriteRequest,
+    target: u8,
+    display_path: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    root: @[u8],
+    ws: @mutable RewriteWorkspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition blocks? |pages|::read(display_path) {
+        |pages|::Result::Loaded { buffer, length as byte_len } -> {
+            let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
+            let code: i32 = match byte_len <= storage.length {
+                true ->
+                    blocks? rewrite_loaded(inventory, request, target, display_path, logical_path, prefix, root, @storage[..byte_len], ws, frontend_workspace),
+                false -> {
+                    |err|::ErrorConsole::write_line("omega: invalid source length");
+                    |cmd_policies|::REWRITE_FAILURE_EXIT
+                }
+            };
+            |pages|::release(move buffer);
+            code
+        },
+        |pages|::Result::Failed { kind as _ } -> {
+            |diagnostics|::report_error("could not read source", request.verbose);
+            |cmd_policies|::REWRITE_FAILURE_EXIT
+        },
+        |pages|::Result::OutOfMemory -> {
+            |err|::ErrorConsole::write_line("omega: cannot allocate source storage");
+            |cmd_policies|::REWRITE_FAILURE_EXIT
+        }
+    }
+}
+
+machine rewrite_loaded(
+    inventory: @|capture|::Inventory,
+    request: |args|::RewriteRequest,
+    target: u8,
+    display_path: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    root: @[u8],
+    source: @[u8],
+    ws: @mutable RewriteWorkspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let command: |project|::SourceCommand = |project|::SourceCommand::Build { verbose: request.verbose };
+    |bound|::begin(@mutable ws.bound);
+    let journal: u8 = match request.check {
+        true -> |rw_txn|::TXN_OK,
+        false -> blocks? |commit|::check_journal(prefix, @mutable ws.updated_bytes[..])
+    };
+    match {
+        journal != |rw_txn|::TXN_OK -> report_commit_failure(display_path, journal),
+        !|project|::parse_source(command, display_path, source, @mutable frontend_workspace.parsed, @mutable ws.roots) ->
+            |cmd_policies|::rewrite_compiler_failure_exit(1i32),
+        _ -> {
+            mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+            plan_request.check_only = true;
+            let plan: |planner|::SelectedStage = |planner|::select_stage(ws.roots, logical_path, |targets|::profile_target_name(target), plan_request);
+            match {
+                plan.status != |planner|::PLAN_OK -> {
+                    |diagnostics|::report_error(|planner|::plan_status_message(plan.status), request.verbose);
+                    |cmd_policies|::rewrite_compiler_failure_exit(1i32)
+                },
+                plan.stage_selection.has_build_root ->
+                    blocks? build_and_rewrite_with_slabs(
+                        command,
+                        display_path,
+                        logical_path,
+                        prefix,
+                        root,
+                        source,
+                        @plan,
+                        plan_request,
+                        inventory,
+                        target,
+                        request,
+                        ws,
+                        frontend_workspace
+                    ),
+                _ -> blocks? check_and_rewrite_with_slabs(display_path, logical_path, prefix, source, inventory, request, ws, frontend_workspace)
             }
         }
     }

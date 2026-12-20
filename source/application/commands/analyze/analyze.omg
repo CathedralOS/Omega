@@ -14,14 +14,12 @@ use new_file.omg;
 use saved_program/input.omg as saved;
 use project_build/activation.omg;
 use project_build/bound_product.omg as bound;
-use project_build/build_inputs.omg as build_catalog;
 use project_build/build_sources.omg;
 use project_build/page_slabs.omg;
 use project_build/bundled_input.omg as bundled;
-use project_build/host_target.omg as hosted;
 use project_build/project_build.omg as project;
 use project_build/source_diagnostics.omg as diagnostics;
-use project_build/staged_entry.omg as staged;
+use project_build/source_path.omg;
 use {backend_target}/target_profile.omg as targets;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
@@ -38,7 +36,6 @@ use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {omega_package_manager}/driver/staged_entry.omg as entries;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {psi_artifact_codec}/inspection/operation_reader.omg as rows;
@@ -5287,73 +5284,51 @@ machine execute_analyze_source(
                     mutable root_path_copy: [u8; 4096];
                     copy_bytes_into(@ws.analysis.scratch.path_buf[..path_len], @mutable root_path_copy[..], 0u64);
                     let root_path: @[u8] = @root_path_copy[..path_len];
-                    let host: u8 = |hosted|::HostTarget::profile();
-                    let windows: bool = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
                     mutable resolved_path: [u8; 8192];
-                    let prepared: |staged|::Preparation = blocks? |staged|::prepare(
-                        |entries|::staged_entry(root_path, windows),
-                        root_path,
-                        windows,
-                        @mutable resolved_path[..]
-                    );
-                    let admitted: |build_catalog|::Admission = blocks? |build_catalog|::admit(
-                        inventory,
-                        prepared,
-                        @mutable resolved_path[..],
-                        |build_catalog|::Mode::Build
-                    );
-                    transition admitted {
-                        |build_catalog|::Admission::Refused -> 1i32,
-                        |build_catalog|::Admission::Selected { entry } -> {
-                            transition entry {
-                                |staged|::Preparation::Ready { root_end, name_start, end } -> {
-                                    transition root_end <= name_start && name_start < end && end <= resolved_path.length {
-                                        false -> {
-                                            |diagnostics|::report_error("invalid source path", req.verbose);
-                                            1i32
-                                        },
-                                        true -> {
-                                            transition blocks? |pages|::read(@resolved_path[..end]) {
-                                                |pages|::Result::Loaded { buffer, length } -> {
-                                                    let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
-                                                    let code: i32 = match length <= storage.length {
-                                                        true ->
-                                                            blocks? compile_and_analyze_source(
-                                                                trace,
-                                                                inventory,
-                                                                @resolved_path[..root_end],
-                                                                @resolved_path[..name_start],
-                                                                @resolved_path[..end],
-                                                                @resolved_path[name_start..end],
-                                                                @storage[..length],
-                                                                target_profile,
-                                                                req,
-                                                                ws,
-                                                                frontend_workspace
-                                                            ),
-                                                        false -> {
-                                                            |diagnostics|::report_error("invalid source length", req.verbose);
-                                                            1i32
-                                                        }
-                                                    };
-                                                    |pages|::release(move buffer);
-                                                    code
-                                                },
-                                                |pages|::Result::Failed { kind as _ } -> {
-                                                    |diagnostics|::report_error("could not read source", req.verbose);
-                                                    1i32
-                                                },
-                                                |pages|::Result::OutOfMemory -> {
-                                                    |diagnostics|::report_error("could not allocate source storage", req.verbose);
+                    transition blocks? |source_path|::resolve(inventory, root_path, req.verbose, @mutable resolved_path[..]) {
+                        |source_path|::Result::Refused -> 1i32,
+                        |source_path|::Result::Ready { root_end, name_start, end } -> {
+                            transition root_end <= name_start && name_start < end && end <= resolved_path.length {
+                                false -> {
+                                    |diagnostics|::report_error("invalid source path", req.verbose);
+                                    1i32
+                                },
+                                true -> {
+                                    transition blocks? |pages|::read(@resolved_path[..end]) {
+                                        |pages|::Result::Loaded { buffer, length } -> {
+                                            let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
+                                            let code: i32 = match length <= storage.length {
+                                                true ->
+                                                    blocks? compile_and_analyze_source(
+                                                        trace,
+                                                        inventory,
+                                                        @resolved_path[..root_end],
+                                                        @resolved_path[..name_start],
+                                                        @resolved_path[..end],
+                                                        @resolved_path[name_start..end],
+                                                        @storage[..length],
+                                                        target_profile,
+                                                        req,
+                                                        ws,
+                                                        frontend_workspace
+                                                    ),
+                                                false -> {
+                                                    |diagnostics|::report_error("invalid source length", req.verbose);
                                                     1i32
                                                 }
-                                            }
+                                            };
+                                            |pages|::release(move buffer);
+                                            code
+                                        },
+                                        |pages|::Result::Failed { kind as _ } -> {
+                                            |diagnostics|::report_error("could not read source", req.verbose);
+                                            1i32
+                                        },
+                                        |pages|::Result::OutOfMemory -> {
+                                            |diagnostics|::report_error("could not allocate source storage", req.verbose);
+                                            1i32
                                         }
                                     }
-                                },
-                                _ -> {
-                                    |diagnostics|::report_preparation(entry, root_path, @resolved_path[..], req.verbose);
-                                    1i32
                                 }
                             }
                         }

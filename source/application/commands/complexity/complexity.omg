@@ -11,14 +11,12 @@ use arguments/build_inputs.omg as capture;
 use arguments/invocation.omg as args;
 use project_build/activation.omg;
 use project_build/bound_product.omg as bound;
-use project_build/build_inputs.omg as build_catalog;
 use project_build/build_sources.omg;
 use project_build/page_slabs.omg;
 use project_build/bundled_input.omg as bundled;
-use project_build/host_target.omg as hosted;
 use project_build/project_build.omg as project;
 use project_build/source_diagnostics.omg as diagnostics;
-use project_build/staged_entry.omg as staged;
+use project_build/source_path.omg;
 use read_file.omg as pages;
 use {backend_target}/target_profile.omg as targets;
 use {checked_program}/checked_program_verdict.omg as verdict;
@@ -34,7 +32,6 @@ use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
-use {omega_package_manager}/driver/staged_entry.omg as entries;
 use {omega_source}/source.omg as src;
 use {source_complexity}/helper_selection.omg as helpers;
 use {source_complexity}/inputs_and_estimate.omg as complexity_ie;
@@ -932,109 +929,97 @@ machine compile_and_analyze_path(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let host: u8 = |hosted|::HostTarget::profile();
-    let windows: bool = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
     mutable resolved_path: [u8; 8192];
-    let prepared: |staged|::Preparation = blocks? |staged|::prepare(|entries|::staged_entry(root_path, windows), root_path, windows, @mutable resolved_path[..]);
-    let admitted: |build_catalog|::Admission = blocks? |build_catalog|::admit(inventory, prepared, @mutable resolved_path[..], |build_catalog|::Mode::Build);
-    transition admitted {
-        |build_catalog|::Admission::Refused -> fail_analysis(),
-        |build_catalog|::Admission::Selected { entry } -> {
-            transition entry {
-                |staged|::Preparation::Ready { root_end, name_start, end } -> {
-                    transition root_end <= name_start && name_start < end && end <= resolved_path.length {
-                        false -> {
-                            |diagnostics|::report_error("invalid source path", request.verbose);
-                            fail_analysis()
-                        },
-                        true -> {
-                            transition blocks? |pages|::read(@resolved_path[..end]) {
-                                |pages|::Result::Loaded { buffer, length } -> {
-                                    let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
-                                    let outcome: SingleAnalysisOutcome = match length <= storage.length {
-                                        true -> {
-                                            let command: |project|::SourceCommand = |project|::SourceCommand::Build { verbose: request.verbose };
-                                            |bound|::begin(@mutable ws.bound);
-                                            let display_path: @[u8] = @resolved_path[..end];
-                                            let logical_path: @[u8] = @resolved_path[name_start..end];
-                                            let prefix: @[u8] = @resolved_path[..name_start];
-                                            let root: @[u8] = @resolved_path[..root_end];
-                                            let source: @[u8] = @storage[..length];
-                                            match !|project|::parse_source(command, display_path, source, @mutable frontend_workspace.parsed, @mutable ws.roots) {
-                                                true -> fail_analysis(),
-                                                false -> {
-                                                    mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
-                                                    plan_request.check_only = true;
-                                                    let plan: |planner|::SelectedStage = |planner|::select_stage(
-                                                        ws.roots,
-                                                        logical_path,
-                                                        |targets|::profile_target_name(target),
-                                                        plan_request
-                                                    );
-                                                    match {
-                                                        plan.status != |planner|::PLAN_OK -> {
-                                                            |diagnostics|::report_error(|planner|::plan_status_message(plan.status), request.verbose);
-                                                            fail_analysis()
-                                                        },
-                                                        plan.stage_selection.has_build_root ->
-                                                            blocks? build_and_analyze_with_slabs(
-                                                                command,
-                                                                display_path,
-                                                                logical_path,
-                                                                prefix,
-                                                                root,
-                                                                source,
-                                                                @plan,
-                                                                plan_request,
-                                                                inventory,
-                                                                target,
-                                                                request,
-                                                                effective_limit,
-                                                                write_baseline,
-                                                                ws,
-                                                                frontend_workspace
-                                                            ),
-                                                        _ ->
-                                                            blocks? check_product_and_analyze_with_slabs(
-                                                                display_path,
-                                                                logical_path,
-                                                                prefix,
-                                                                source,
-                                                                inventory,
-                                                                target,
-                                                                request,
-                                                                effective_limit,
-                                                                write_baseline,
-                                                                ws,
-                                                                frontend_workspace
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                        },
+    transition blocks? |source_path|::resolve(inventory, root_path, request.verbose, @mutable resolved_path[..]) {
+        |source_path|::Result::Refused -> fail_analysis(),
+        |source_path|::Result::Ready { root_end, name_start, end } -> {
+            transition root_end <= name_start && name_start < end && end <= resolved_path.length {
+                false -> {
+                    |diagnostics|::report_error("invalid source path", request.verbose);
+                    fail_analysis()
+                },
+                true -> {
+                    transition blocks? |pages|::read(@resolved_path[..end]) {
+                        |pages|::Result::Loaded { buffer, length } -> {
+                            let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
+                            let outcome: SingleAnalysisOutcome = match length <= storage.length {
+                                true -> {
+                                    let command: |project|::SourceCommand = |project|::SourceCommand::Build { verbose: request.verbose };
+                                    |bound|::begin(@mutable ws.bound);
+                                    let display_path: @[u8] = @resolved_path[..end];
+                                    let logical_path: @[u8] = @resolved_path[name_start..end];
+                                    let prefix: @[u8] = @resolved_path[..name_start];
+                                    let root: @[u8] = @resolved_path[..root_end];
+                                    let source: @[u8] = @storage[..length];
+                                    match !|project|::parse_source(command, display_path, source, @mutable frontend_workspace.parsed, @mutable ws.roots) {
+                                        true -> fail_analysis(),
                                         false -> {
-                                            |diagnostics|::report_error("invalid source length", request.verbose);
-                                            fail_analysis()
+                                            mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+                                            plan_request.check_only = true;
+                                            let plan: |planner|::SelectedStage = |planner|::select_stage(
+                                                ws.roots,
+                                                logical_path,
+                                                |targets|::profile_target_name(target),
+                                                plan_request
+                                            );
+                                            match {
+                                                plan.status != |planner|::PLAN_OK -> {
+                                                    |diagnostics|::report_error(|planner|::plan_status_message(plan.status), request.verbose);
+                                                    fail_analysis()
+                                                },
+                                                plan.stage_selection.has_build_root ->
+                                                    blocks? build_and_analyze_with_slabs(
+                                                        command,
+                                                        display_path,
+                                                        logical_path,
+                                                        prefix,
+                                                        root,
+                                                        source,
+                                                        @plan,
+                                                        plan_request,
+                                                        inventory,
+                                                        target,
+                                                        request,
+                                                        effective_limit,
+                                                        write_baseline,
+                                                        ws,
+                                                        frontend_workspace
+                                                    ),
+                                                _ ->
+                                                    blocks? check_product_and_analyze_with_slabs(
+                                                        display_path,
+                                                        logical_path,
+                                                        prefix,
+                                                        source,
+                                                        inventory,
+                                                        target,
+                                                        request,
+                                                        effective_limit,
+                                                        write_baseline,
+                                                        ws,
+                                                        frontend_workspace
+                                                    )
+                                            }
                                         }
-                                    };
-                                    |pages|::release(move buffer);
-                                    outcome
+                                    }
                                 },
-                                |pages|::Result::Failed { kind as _ } -> {
-                                    |diagnostics|::report_error("could not read source", request.verbose);
-                                    fail_analysis()
-                                },
-                                |pages|::Result::OutOfMemory -> {
-                                    |diagnostics|::report_error("could not allocate source storage", request.verbose);
+                                false -> {
+                                    |diagnostics|::report_error("invalid source length", request.verbose);
                                     fail_analysis()
                                 }
-                            }
+                            };
+                            |pages|::release(move buffer);
+                            outcome
+                        },
+                        |pages|::Result::Failed { kind as _ } -> {
+                            |diagnostics|::report_error("could not read source", request.verbose);
+                            fail_analysis()
+                        },
+                        |pages|::Result::OutOfMemory -> {
+                            |diagnostics|::report_error("could not allocate source storage", request.verbose);
+                            fail_analysis()
                         }
                     }
-                },
-                _ -> {
-                    |diagnostics|::report_preparation(entry, root_path, @resolved_path[..], request.verbose);
-                    fail_analysis()
                 }
             }
         }

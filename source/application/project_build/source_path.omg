@@ -1,0 +1,42 @@
+// Source inspection and rewriting share Build admission. The caller owns
+// the selected path bytes and decides how to read and check that source.
+use arguments/build_inputs.omg as capture;
+use project_build/build_inputs.omg as catalog;
+use project_build/host_target.omg as hosted;
+use project_build/source_diagnostics.omg as diagnostics;
+use project_build/staged_entry.omg as staged;
+use {backend_target}/target_profile.omg as targets;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega_package_manager}/driver/staged_entry.omg as entries;
+
+public data Result [copy] {
+    case Refused;
+    case Ready(root_end: u64, name_start: u64, end: u64);
+}
+
+public machine resolve(
+    inventory: @|capture|::Inventory,
+    path: @[u8],
+    verbose: bool,
+    storage: @mutable [u8]
+) -> Result
+    reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
+    blocks?
+    terminates? {
+    let host: u8 = |hosted|::HostTarget::profile();
+    let windows: bool = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
+    let prepared: |staged|::Preparation = blocks? |staged|::prepare(|entries|::staged_entry(path, windows), path, windows, storage);
+    transition blocks? |catalog|::admit(inventory, prepared, storage, |catalog|::Mode::Build) {
+        |catalog|::Admission::Refused -> Result::Refused,
+        |catalog|::Admission::Selected { entry } -> {
+            transition entry {
+                |staged|::Preparation::Ready { root_end, name_start, end } -> Result::Ready { root_end: root_end, name_start: name_start, end: end },
+                _ -> {
+                    |diagnostics|::report_preparation(entry, path, @storage[..], verbose);
+                    Result::Refused
+                }
+            }
+        }
+    }
+}
