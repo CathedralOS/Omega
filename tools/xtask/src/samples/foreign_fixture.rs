@@ -138,7 +138,8 @@ pub(super) fn prepare(
         return Ok(fixtures);
     }
     fs::create_dir_all(evidence).map_err(|e| e.to_string())?;
-    let directory = evidence.canonicalize().map_err(|e| e.to_string())?;
+    let directory =
+        strip_windows_verbatim_prefix(&evidence.canonicalize().map_err(|e| e.to_string())?);
     let host = producer::fixture_host(root, &directory)?;
     let host_digest = execution::digest(&host)?;
     let mut prepare_tool: Option<PathBuf> = None;
@@ -157,9 +158,12 @@ pub(super) fn prepare(
             let library = match libraries.entry(kind) {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::btree_map::Entry::Vacant(entry) => {
-                    let output = directory.join(family);
+                    let output = join_relative_components(&directory, family);
                     fs::create_dir_all(&output).map_err(|e| e.to_string())?;
-                    let fixture = root.join("samples/spec").join(family).join("fixture");
+                    let fixture = join_relative_components(
+                        &strip_windows_verbatim_prefix(root),
+                        &format!("samples/spec/{family}/fixture"),
+                    );
                     entry.insert(match kind {
                         HostFixture::HostAudioPlayback => {
                             Library::locate_linux_alsa(&output, target)?
@@ -391,10 +395,12 @@ impl Library {
                 .as_str()
                 .ok_or("C fixture omitted library path")?,
         );
-        let library = library.canonicalize().map_err(|e| e.to_string())?;
-        if library.parent() != Some(directory) {
+        let canonical_library = library.canonicalize().map_err(|e| e.to_string())?;
+        let canonical_directory = directory.canonicalize().map_err(|e| e.to_string())?;
+        if canonical_library.parent() != Some(canonical_directory.as_path()) {
             return Err("C fixture library is outside its output directory".into());
         }
+        let library = strip_windows_verbatim_prefix(&canonical_library);
         Ok(Self {
             path: library,
             digest: receipt["library_sha256"]
@@ -462,5 +468,56 @@ impl Fixture {
             })
             .collect::<Result<Vec<_>, _>>()?;
         std::env::join_paths(names).map_err(|e| e.to_string())
+    }
+}
+
+fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(raw) = path.to_str() {
+            if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+                return PathBuf::from(format!(r"\\{unc}"));
+            }
+            if let Some(local) = raw.strip_prefix(r"\\?\") {
+                return PathBuf::from(local);
+            }
+        }
+    }
+    path.to_path_buf()
+}
+
+fn join_relative_components(base: &Path, relative: &str) -> PathBuf {
+    relative
+        .split('/')
+        .fold(base.to_path_buf(), |path, segment| path.join(segment))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn join_relative_components_splits_posix_separators() {
+        let joined = join_relative_components(Path::new("base"), "build/fixture/arrays");
+        assert_eq!(
+            joined,
+            Path::new("base")
+                .join("build")
+                .join("fixture")
+                .join("arrays")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn strip_windows_verbatim_prefix_removes_local_and_unc_prefixes() {
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\C:\Users\jarod\Omega")),
+            PathBuf::from(r"C:\Users\jarod\Omega")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\UNC\server\share\dir")),
+            PathBuf::from(r"\\server\share\dir")
+        );
     }
 }

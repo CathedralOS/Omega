@@ -617,17 +617,24 @@ machine execute_prepare(
             1
         },
         false -> {
+            let path_sep: @[u8] = match ws.host_os == OS_WINDOWS {
+                true -> "\\",
+                false -> "/"
+            };
+
             mutable provider_c: [u8; 512];
-            let pc_len: u64 = path_append(@mutable provider_c, copy_to_512(@ws.fixture_dir[0..flen], @mutable provider_c), "/provider.c");
+            let pc0: u64 = path_append(@mutable provider_c, copy_to_512(@ws.fixture_dir[0..flen], @mutable provider_c), path_sep);
+            let pc_len: u64 = path_append(@mutable provider_c, pc0, "provider.c");
 
             mutable provider_map: [u8; 512];
-            let pm_len: u64 = path_append(@mutable provider_map, copy_to_512(@ws.fixture_dir[0..flen], @mutable provider_map), "/provider.map");
+            let pm0: u64 = path_append(@mutable provider_map, copy_to_512(@ws.fixture_dir[0..flen], @mutable provider_map), path_sep);
+            let pm_len: u64 = path_append(@mutable provider_map, pm0, "provider.map");
 
             mutable test_exe: [u8; 512];
-            let te0: u64 = copy_to_512(@ws.output_dir[0..olen], @mutable test_exe);
+            let te0: u64 = path_append(@mutable test_exe, copy_to_512(@ws.output_dir[0..olen], @mutable test_exe), path_sep);
             let te_len: u64 = match ws.host_os == OS_WINDOWS {
-                true -> path_append(@mutable test_exe, te0, "/provider-test.exe"),
-                false -> path_append(@mutable test_exe, te0, "/provider-test")
+                true -> path_append(@mutable test_exe, te0, "provider-test.exe"),
+                false -> path_append(@mutable test_exe, te0, "provider-test")
             };
 
             mutable lib_name: [u8; 512];
@@ -649,7 +656,7 @@ machine execute_prepare(
             };
 
             mutable lib_path: [u8; 512];
-            let lp0: u64 = path_append(@mutable lib_path, copy_to_512(@ws.output_dir[0..olen], @mutable lib_path), "/");
+            let lp0: u64 = path_append(@mutable lib_path, copy_to_512(@ws.output_dir[0..olen], @mutable lib_path), path_sep);
             let lp_len: u64 = path_append(@mutable lib_path, lp0, @lib_name[0..ln_len]);
 
             mutable def_flag: [u8; 512];
