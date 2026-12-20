@@ -1,8 +1,8 @@
 // Requirement-based tests for `cpu_features.omg`, `packed_integer_intrinsics.omg`,
 // and `inline_assembly.omg` in `source/subsystems/compiler/foundation/language-core/`.
 // Mirrors Rust unit tests in `inline_assembly/tests.rs` and `sealed_intrinsics/tests.rs`
-// plus exhaustive roundtrips for all 19 x86 features, 5 AArch64 features, 312 packed
-// integer SIMD primitives, 51 scratch register views, and inline-assembly contracts.
+// plus exhaustive roundtrips for CPU features, packed primitives, scratch register
+// views and inline-assembly contracts.
 
 use language-core/bundled_files.omg;
 use language-core/machine/cpu_features.omg;
@@ -299,7 +299,8 @@ public machine test_packed_integer_intrinsics_exhaustive_catalog()
     let req_avx: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_ADD_F32X8);
     let req_avx2: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_WRAPPING_ADD_I16X16);
     let req_sse2: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_WRAPPING_ADD_I16X8);
-    let req_invalid: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(312u16);
+    let invalid_ordinal: u64 = |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT;
+    let req_invalid: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(invalid_ordinal as u16);
 
     let tiers_ok: bool = immediate_total == 24u64 && |cpu_features|::x86_feature_set_contains(req_f16c.x86_64, |cpu_features|::X86_FEATURE_F16C)
         && |cpu_features|::aarch64_feature_set_contains(req_f16c.aarch64, |cpu_features|::AARCH64_FEATURE_NEON) && |cpu_features|::x86_feature_set_contains(
@@ -326,9 +327,13 @@ public machine test_packed_integer_intrinsics_exhaustive_catalog()
     ) && |cpu_features|::x86_feature_set_contains(req_avx2.x86_64, |cpu_features|::X86_FEATURE_AVX2) && |cpu_features|::x86_feature_set_contains(
         req_sse2.x86_64,
         |cpu_features|::X86_FEATURE_SSE2
-    ) && |cpu_features|::x86_feature_set_is_empty(req_invalid.x86_64) && |cpu_features|::aarch64_feature_set_is_empty(req_invalid.aarch64) && !|packed_intrinsics|::packed_integer_is_valid(312u16)
-        && !|packed_intrinsics|::packed_integer_from_ordinal(312u64).found && !|packed_intrinsics|::packed_integer_from_mnemonic("not_a_simd_op").found
-        && bytes_equal(|packed_intrinsics|::packed_integer_contract_file(), "hardware/assembly_packed_integer.omg") && |packed_intrinsics|::packed_integer_contract_bundled_file() == |bundled_files|::BF_CORE_ASSEMBLY_PACKED_INTEGER;
+    ) && |cpu_features|::x86_feature_set_is_empty(req_invalid.x86_64) && |cpu_features|::aarch64_feature_set_is_empty(req_invalid.aarch64) && !|packed_intrinsics|::packed_integer_is_valid(invalid_ordinal as u16)
+        && !|packed_intrinsics|::packed_integer_from_ordinal(invalid_ordinal).found && |packed_intrinsics|::packed_integer_mnemonic(invalid_ordinal as u16).length == 0
+        && |packed_intrinsics|::packed_integer_inputs(invalid_ordinal as u16) == 0 && |packed_intrinsics|::packed_integer_immediates(invalid_ordinal as u16) == 0
+        && !|packed_intrinsics|::packed_integer_from_mnemonic("not_a_simd_op").found && bytes_equal(
+        |packed_intrinsics|::packed_integer_contract_file(),
+        "hardware/assembly_packed_integer.omg"
+    ) && |packed_intrinsics|::packed_integer_contract_bundled_file() == |bundled_files|::BF_CORE_ASSEMBLY_PACKED_INTEGER;
 
     require_true(lanes_ok && tiers_ok);
 

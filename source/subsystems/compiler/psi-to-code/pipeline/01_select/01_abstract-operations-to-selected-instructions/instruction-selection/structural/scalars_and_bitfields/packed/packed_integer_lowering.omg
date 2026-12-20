@@ -368,7 +368,7 @@ public const MK_PACKED_FMA_F32X4: u16 = 130u16;
 public const MK_PACKED_FMA_F64X2: u16 = 131u16;
 public const MK_PACKED_BIT_SELECT_F32X4: u16 = 132u16;
 
-const PACKED_128_OP_TABLE: [[u16; 6]; 312] = [
+const PACKED_128_OP_TABLE: [[u16; 6]; |ppm|::NO_PRIMITIVE] = [
     [1u16, 1u16, 16u16, 16u16, 0u16, 0u16], // [0] WrappingAddI16x8 -> PackedAddI16x8
     [3u16, 2u16, 16u16, 16u16, 0u16, 0u16], // [1] WrappingSubI16x8 -> PackedSubI16x8
     [7u16, 58u16, 16u16, 16u16, 0u16, 0u16], // [2] UnpackLowWords -> PackedShuffleI16x8
@@ -561,126 +561,137 @@ const PACKED_128_OP_TABLE: [[u16; 6]; 312] = [
     [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [189] WidenI16x8ToI32x8 (non-128)
     [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [190] WrappingAddU8x32 (non-128)
     [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [191] WrappingSubU8x32 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [192] BitXorU8x32 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [193] BitAndU8x32 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [194] BitOrU8x32 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [195] MinU8x32 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [196] ShuffleBytesU8x32 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [197] MaxU8x32 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [198] EqualU8x32 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [199] UnpackLowWordsInLanesI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [200] UnpackHighWordsInLanesI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [201] PackI32x8PairInLanesToI16x16Saturating (non-128)
-    [42u16, 128u16, 16u16, 16u16, 16u16, 1u16], // [202] UdotAddU8x16ToU32x4 -> PackedUdotAddU8x16ToU32x4
-    [44u16, 128u16, 16u16, 16u16, 16u16, 1u16], // [203] SdotAddI8x16ToI32x4 -> PackedSdotAddI8x16ToI32x4
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [204] SdotAddI8x32ToI32x8 (non-128)
-    [46u16, 129u16, 16u16, 16u16, 16u16, 1u16], // [205] UsdotAddU8I8x16ToI32x4 -> PackedUsdotAddU8I8x16ToI32x4
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [206] UsdotAddU8I8x32ToI32x8 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [207] UsdotAddU8I8x64ToI32x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [208] UnpackLowDoublewordsInLanesI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [209] UnpackHighDoublewordsInLanesI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [210] UnpackLowQuadwordsInLanesI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [211] UnpackHighQuadwordsInLanesI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [212] NarrowPairInLanesI16x16ToU8x32Saturating (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [213] BroadcastPairI16x4ToI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [214] ConcatPairU8x16ToU8x32 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [215] WidenLowInLanesU8x32ToI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [216] WidenHighInLanesU8x32ToI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [217] LowHalfU8x32 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [218] HighHalfU8x32 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [219] LowHalfI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [220] HighHalfI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [221] LowHalfI32x8 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [222] HighHalfI32x8 (non-128)
-    [50u16, 63u16, 16u16, 16u16, 0u16, 1u16], // [223] CmpGeU16x8 -> PackedCmpGeU16x8Reg
-    [51u16, 63u16, 16u16, 16u16, 0u16, 1u16], // [224] CmpGtU16x8 -> PackedCmpGtU16x8Reg
-    [52u16, 63u16, 16u16, 16u16, 0u16, 1u16], // [225] SubHalvingU16x8 -> PackedSubHalvingU16x8Reg
-    [55u16, 64u16, 16u16, 16u16, 0u16, 1u16], // [226] ShiftLanesI16x8 -> PackedShiftLanesI16x8Reg
-    [56u16, 64u16, 16u16, 16u16, 0u16, 1u16], // [227] ShiftLanesU16x8 -> PackedShiftLanesU16x8Reg
-    [49u16, 78u16, 16u16, 0u16, 0u16, 1u16], // [228] RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating -> PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg
-    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [229] ReduceAddU8x16 -> PackedReduceIntReg
-    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [230] ReduceMinU8x16 -> PackedReduceIntReg
-    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [231] ReduceMaxU8x16 -> PackedReduceIntReg
-    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [232] ReduceAddI16x8 -> PackedReduceIntReg
-    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [233] ReduceMinI16x8 -> PackedReduceIntReg
-    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [234] ReduceMaxI16x8 -> PackedReduceIntReg
-    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [235] ReduceMinU16x8 -> PackedReduceIntReg
-    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [236] ReduceMaxU16x8 -> PackedReduceIntReg
-    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [237] ReduceAddI32x4 -> PackedReduceIntReg
-    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [238] ReduceMinI32x4 -> PackedReduceIntReg
-    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [239] ReduceMaxI32x4 -> PackedReduceIntReg
-    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [240] ReduceMinU32x4 -> PackedReduceIntReg
-    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [241] ReduceMaxU32x4 -> PackedReduceIntReg
-    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [242] LoadLeI16x8 -> PackedCopy128Reg
-    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [243] StoreLeI16x8 -> PackedCopy128Reg
-    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [244] LoadLeU16x8 -> PackedCopy128Reg
-    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [245] StoreLeU16x8 -> PackedCopy128Reg
-    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [246] LoadLeI32x4 -> PackedCopy128Reg
-    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [247] StoreLeI32x4 -> PackedCopy128Reg
-    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [248] StoreLeU32x4 -> PackedCopy128Reg
-    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [249] CastU16x8ToI16x8 -> PackedCopy128Reg
-    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [250] CastI16x8ToU16x8 -> PackedCopy128Reg
-    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [251] CastU32x4ToI32x4 -> PackedCopy128Reg
-    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [252] CastI32x4ToU32x4 -> PackedCopy128Reg
-    [57u16, 78u16, 16u16, 0u16, 0u16, 1u16], // [253] AbsF32x4 -> PackedAbsF32x4Reg
-    [58u16, 78u16, 16u16, 0u16, 0u16, 1u16], // [254] AbsF64x2 -> PackedAbsF64x2Reg
-    [59u16, 78u16, 16u16, 0u16, 0u16, 1u16], // [255] NegF64x2 -> PackedNegF64x2Reg
-    [60u16, 78u16, 16u16, 0u16, 0u16, 1u16], // [256] HsumF32x4 -> PackedReduceFloatReg
-    [60u16, 78u16, 16u16, 0u16, 0u16, 1u16], // [257] HminF32x4 -> PackedReduceFloatReg
-    [60u16, 78u16, 16u16, 0u16, 0u16, 1u16], // [258] HmaxF32x4 -> PackedReduceFloatReg
-    [60u16, 78u16, 16u16, 0u16, 0u16, 1u16], // [259] HsumF64x2 -> PackedReduceFloatReg
-    [60u16, 78u16, 16u16, 0u16, 0u16, 1u16], // [260] HminF64x2 -> PackedReduceFloatReg
-    [60u16, 78u16, 16u16, 0u16, 0u16, 1u16], // [261] HmaxF64x2 -> PackedReduceFloatReg
-    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [262] LoadLeF32x4 -> PackedCopy128Reg
-    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [263] StoreLeF32x4 -> PackedCopy128Reg
-    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [264] LoadLeF64x2 -> PackedCopy128Reg
-    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [265] StoreLeF64x2 -> PackedCopy128Reg
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [266] WrappingMulI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [267] MulHighRoundScaleI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [268] UnpackLowDwordsInLanesI32x8 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [269] UnpackHighDwordsInLanesI32x8 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [270] WidenU8x8ToI32x8 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [271] UnpackLowBytesInLanesU8x32 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [272] UnpackHighBytesInLanesU8x32 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [273] UnpackLowWordsInLanesU8x32 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [274] UnpackHighWordsInLanesU8x32 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [275] MinI32x8 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [276] MaxI32x8 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [277] BitAndI32x8 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [278] BitOrI32x8 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [279] ShiftRightLogicalI32x8 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [280] PermuteVarI32x8 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [281] BitcastI32x8ToU8x32 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [282] MinI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [283] MaxI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [284] BitOrI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [285] ShiftLeftI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [286] BitcastI16x16ToU8x32 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [287] MinF32x8 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [288] MaxF32x8 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [289] ConvertF32x8ToI32x8Saturating (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [290] ConvertI32x8ToF32x8 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [291] CmpGtI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [292] BitAndI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [293] BitAndNotI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [294] AbsDiffI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [295] ConcatPairI16x8ToI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [296] MulHighI16x16 (non-128)
-    [243u16, 39u16, 16u16, 16u16, 0u16, 0u16], // [297] MulAddBytesU8x16I8x16SaturatingToI16x8 -> PackedMulAddBytesU8I8SatToI16x8
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [298] MulAddBytesU8x32I8x32SaturatingToI16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [299] AlignRightBytesU8x32 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [300] Permute2x128I16x16 (non-128)
-    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [301] LoadLeI32x8 (non-128)
-    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [302] CastU64x2ToU8x16 -> PackedCopy128Reg
-    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [303] CastU8x16ToU64x2 -> PackedCopy128Reg
-    [53u16, 57u16, 16u16, 16u16, 0u16, 1u16], // [304] UnpackLowBytesU8x16 -> PackedUnpackLowBytesU8x16Reg
-    [54u16, 57u16, 16u16, 16u16, 0u16, 1u16], // [305] UnpackHighBytesU8x16 -> PackedUnpackHighBytesU8x16Reg
-    [7u16, 58u16, 16u16, 16u16, 0u16, 0u16], // [306] UnpackLowWordsU8x16 -> PackedShuffleI16x8
-    [7u16, 58u16, 16u16, 16u16, 0u16, 0u16], // [307] UnpackHighWordsU8x16 -> PackedShuffleI16x8
-    [7u16, 58u16, 16u16, 16u16, 0u16, 0u16], // [308] UnpackLowDoublewordsU8x16 -> PackedShuffleI16x8
-    [7u16, 58u16, 16u16, 16u16, 0u16, 0u16], // [309] UnpackHighDoublewordsU8x16 -> PackedShuffleI16x8
-    [7u16, 58u16, 16u16, 16u16, 0u16, 0u16], // [310] UnpackLowQuadwordsU8x16 -> PackedShuffleI16x8
-    [7u16, 58u16, 16u16, 16u16, 0u16, 0u16] // [311] UnpackHighQuadwordsU8x16 -> PackedShuffleI16x8
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [192] SaturatingAddU8x32 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [193] SaturatingSubU8x32 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [194] BitXorU8x32 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [195] BitAndU8x32 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [196] BitOrU8x32 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [197] MinU8x32 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [198] ShuffleBytesU8x32 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [199] MaxU8x32 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [200] EqualU8x32 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [201] UnpackLowWordsInLanesI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [202] UnpackHighWordsInLanesI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [203] PackI32x8PairInLanesToI16x16Saturating (non-128)
+    [42u16, 128u16, 16u16, 16u16, 16u16, 1u16], // [204] UdotAddU8x16ToU32x4 -> PackedUdotAddU8x16ToU32x4
+    [44u16, 128u16, 16u16, 16u16, 16u16, 1u16], // [205] SdotAddI8x16ToI32x4 -> PackedSdotAddI8x16ToI32x4
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [206] SdotAddI8x32ToI32x8 (non-128)
+    [46u16, 129u16, 16u16, 16u16, 16u16, 1u16], // [207] UsdotAddU8I8x16ToI32x4 -> PackedUsdotAddU8I8x16ToI32x4
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [208] UsdotAddU8I8x32ToI32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [209] UsdotAddU8I8x64ToI32x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [210] UnpackLowDoublewordsInLanesI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [211] UnpackHighDoublewordsInLanesI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [212] UnpackLowQuadwordsInLanesI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [213] UnpackHighQuadwordsInLanesI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [214] NarrowPairInLanesI16x16ToU8x32Saturating (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [215] BroadcastPairI16x4ToI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [216] ConcatPairU8x16ToU8x32 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [217] WidenLowInLanesU8x32ToI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [218] WidenHighInLanesU8x32ToI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [219] LowHalfU8x32 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [220] HighHalfU8x32 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [221] LowHalfI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [222] HighHalfI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [223] LowHalfI32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [224] HighHalfI32x8 (non-128)
+    [50u16, 63u16, 16u16, 16u16, 0u16, 1u16], // [225] CmpGeU16x8 -> PackedCmpGeU16x8Reg
+    [51u16, 63u16, 16u16, 16u16, 0u16, 1u16], // [226] CmpGtU16x8 -> PackedCmpGtU16x8Reg
+    [52u16, 63u16, 16u16, 16u16, 0u16, 1u16], // [227] SubHalvingU16x8 -> PackedSubHalvingU16x8Reg
+    [55u16, 64u16, 16u16, 16u16, 0u16, 1u16], // [228] ShiftLanesI16x8 -> PackedShiftLanesI16x8Reg
+    [56u16, 64u16, 16u16, 16u16, 0u16, 1u16], // [229] ShiftLanesU16x8 -> PackedShiftLanesU16x8Reg
+    [49u16, 78u16, 16u16, 0u16, 0u16, 1u16], // [230] RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating -> PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg
+    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [231] ReduceAddU8x16 -> PackedReduceIntReg
+    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [232] ReduceMinU8x16 -> PackedReduceIntReg
+    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [233] ReduceMaxU8x16 -> PackedReduceIntReg
+    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [234] ReduceAddI16x8 -> PackedReduceIntReg
+    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [235] ReduceMinI16x8 -> PackedReduceIntReg
+    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [236] ReduceMaxI16x8 -> PackedReduceIntReg
+    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [237] ReduceMinU16x8 -> PackedReduceIntReg
+    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [238] ReduceMaxU16x8 -> PackedReduceIntReg
+    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [239] ReduceAddI32x4 -> PackedReduceIntReg
+    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [240] ReduceMinI32x4 -> PackedReduceIntReg
+    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [241] ReduceMaxI32x4 -> PackedReduceIntReg
+    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [242] ReduceMinU32x4 -> PackedReduceIntReg
+    [61u16, 101u16, 16u16, 0u16, 0u16, 9u16], // [243] ReduceMaxU32x4 -> PackedReduceIntReg
+    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [244] LoadLeI16x8 -> PackedCopy128Reg
+    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [245] StoreLeI16x8 -> PackedCopy128Reg
+    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [246] LoadLeU16x8 -> PackedCopy128Reg
+    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [247] StoreLeU16x8 -> PackedCopy128Reg
+    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [248] LoadLeI32x4 -> PackedCopy128Reg
+    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [249] StoreLeI32x4 -> PackedCopy128Reg
+    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [250] StoreLeU32x4 -> PackedCopy128Reg
+    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [251] CastU16x8ToI16x8 -> PackedCopy128Reg
+    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [252] CastI16x8ToU16x8 -> PackedCopy128Reg
+    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [253] CastU32x4ToI32x4 -> PackedCopy128Reg
+    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [254] CastI32x4ToU32x4 -> PackedCopy128Reg
+    [57u16, 78u16, 16u16, 0u16, 0u16, 1u16], // [255] AbsF32x4 -> PackedAbsF32x4Reg
+    [58u16, 78u16, 16u16, 0u16, 0u16, 1u16], // [256] AbsF64x2 -> PackedAbsF64x2Reg
+    [59u16, 78u16, 16u16, 0u16, 0u16, 1u16], // [257] NegF64x2 -> PackedNegF64x2Reg
+    [60u16, 78u16, 16u16, 0u16, 0u16, 1u16], // [258] HsumF32x4 -> PackedReduceFloatReg
+    [60u16, 78u16, 16u16, 0u16, 0u16, 1u16], // [259] HminF32x4 -> PackedReduceFloatReg
+    [60u16, 78u16, 16u16, 0u16, 0u16, 1u16], // [260] HmaxF32x4 -> PackedReduceFloatReg
+    [60u16, 78u16, 16u16, 0u16, 0u16, 1u16], // [261] HsumF64x2 -> PackedReduceFloatReg
+    [60u16, 78u16, 16u16, 0u16, 0u16, 1u16], // [262] HminF64x2 -> PackedReduceFloatReg
+    [60u16, 78u16, 16u16, 0u16, 0u16, 1u16], // [263] HmaxF64x2 -> PackedReduceFloatReg
+    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [264] LoadLeF32x4 -> PackedCopy128Reg
+    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [265] StoreLeF32x4 -> PackedCopy128Reg
+    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [266] LoadLeF64x2 -> PackedCopy128Reg
+    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [267] StoreLeF64x2 -> PackedCopy128Reg
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [268] WrappingMulI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [269] MulHighRoundScaleI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [270] UnpackLowDwordsInLanesI32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [271] UnpackHighDwordsInLanesI32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [272] WidenU8x8ToI32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [273] UnpackLowBytesInLanesU8x32 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [274] UnpackHighBytesInLanesU8x32 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [275] UnpackLowWordsInLanesU8x32 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [276] UnpackHighWordsInLanesU8x32 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [277] MinI32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [278] MaxI32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [279] BitAndI32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [280] BitOrI32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [281] ShiftRightLogicalI32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [282] PermuteVarI32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [283] BitcastI32x8ToU8x32 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [284] MinI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [285] MaxI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [286] BitOrI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [287] ShiftLeftI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [288] BitcastI16x16ToU8x32 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [289] MinF32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [290] MaxF32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [291] ConvertF32x8ToI32x8Saturating (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [292] ConvertI32x8ToF32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [293] CmpGtI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [294] BitAndI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [295] BitAndNotI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [296] AbsDiffI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [297] ConcatPairI16x8ToI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [298] ConcatPairI32x4ToI32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [299] MulHighI16x16 (non-128)
+    [243u16, 39u16, 16u16, 16u16, 0u16, 0u16], // [300] MulAddBytesU8x16I8x16SaturatingToI16x8 -> PackedMulAddBytesU8I8SatToI16x8
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [301] MulAddBytesU8x32I8x32SaturatingToI16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [302] AlignRightBytesU8x32 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [303] Permute2x128I16x16 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [304] LoadLeI32x8 (non-128)
+    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [305] CastU64x2ToU8x16 -> PackedCopy128Reg
+    [62u16, 100u16, 16u16, 0u16, 0u16, 1u16], // [306] CastU8x16ToU64x2 -> PackedCopy128Reg
+    [53u16, 57u16, 16u16, 16u16, 0u16, 1u16], // [307] UnpackLowBytesU8x16 -> PackedUnpackLowBytesU8x16Reg
+    [54u16, 57u16, 16u16, 16u16, 0u16, 1u16], // [308] UnpackHighBytesU8x16 -> PackedUnpackHighBytesU8x16Reg
+    [7u16, 58u16, 16u16, 16u16, 0u16, 0u16], // [309] UnpackLowWordsU8x16 -> PackedShuffleI16x8
+    [7u16, 58u16, 16u16, 16u16, 0u16, 0u16], // [310] UnpackHighWordsU8x16 -> PackedShuffleI16x8
+    [7u16, 58u16, 16u16, 16u16, 0u16, 0u16], // [311] UnpackLowDoublewordsU8x16 -> PackedShuffleI16x8
+    [7u16, 58u16, 16u16, 16u16, 0u16, 0u16], // [312] UnpackHighDoublewordsU8x16 -> PackedShuffleI16x8
+    [7u16, 58u16, 16u16, 16u16, 0u16, 0u16], // [313] UnpackLowQuadwordsU8x16 -> PackedShuffleI16x8
+    [7u16, 58u16, 16u16, 16u16, 0u16, 0u16], // [314] UnpackHighQuadwordsU8x16 -> PackedShuffleI16x8
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [315] LowHalfF32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [316] HighHalfF32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [317] ConcatPairF32x4ToF32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [318] NegF32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [319] CmpEqF32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [320] CmpLtF32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16], // [321] CmpLeF32x8 (non-128)
+    [0u16, 0u16, 0u16, 0u16, 0u16, 0u16] // [322] BitSelectF32x8 (non-128)
 ];
 
 // Mirrors top-of-emit dispatch (packed_integer.rs lines 226-231).
