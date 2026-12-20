@@ -2007,3 +2007,6 @@ named128-sibling	refuse	2	0	+ step.amount
 named128-unchecked	refuse	2	0	keep(next)
 named128-too-high	refuse	2	0	+ b
 named128-too-low	refuse	2	0	+ b
+pr323_inline_param_sum_call_ok	exit	42
+pr323_inline_param_sum_call_bad	refuse	2	0	let direct: u64 = need(pad_up(1990u64, 16u64));
+pr323_inline_param_sum_field_bad	refuse	2	0	ensures result.size <= 2000u64 {

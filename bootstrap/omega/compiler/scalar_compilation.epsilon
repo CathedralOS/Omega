@@ -12578,6 +12578,25 @@ machine OmegaScalarCompiler::prove_bound(
             ((minimum <= 0) && (maximum >= 0) &&
              (self.prove_call_arg_bound(source, state_index, before, expression, callee, -1, 0, maximum, guard, truth) == 1)) {
             true -> 1
+            _ -> call_upper_check(callee)
+        }
+    }
+    machine call_upper_check(callee: i32) {
+        transition (minimum <= 0) && (maximum >= 0) &&
+            (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) {
+            true -> call_upper_fit(callee, self.expr_u64_upper(source, state_index, before, expression, guard, truth, 32))
+            _ -> call_param_lower(callee)
+        }
+    }
+    machine call_upper_fit(callee: i32, up: OmegaWordUpper) {
+        transition up {
+            OmegaWordUpper::AtMost{low, high} -> call_upper_ok(callee, low, high)
+            _ -> call_param_lower(callee)
+        }
+    }
+    machine call_upper_ok(callee: i32, low: i32, high: i32) {
+        transition omega_word_at_most(low, high, maximum, 0) {
+            1 -> 1
             _ -> call_param_lower(callee)
         }
     }

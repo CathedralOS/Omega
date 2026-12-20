@@ -1,0 +1,29 @@
+machine need(
+    v: u64
+) -> u64
+    requires v <= 2000u64
+    ensures result <= 2000u64 {
+    v
+}
+
+machine pad_up(
+    value: u64,
+    alignment: u64
+) -> u64
+    requires alignment >= 1u64 && alignment <= 65536u64 && value <= 2147483648u64
+    ensures result >= value && result <= value + alignment {
+    let rem: u64 = value % alignment;
+    match rem == 0u64 {
+        true -> value,
+        false -> value + (alignment - rem)
+    }
+}
+
+public machine main(
+) -> u8 {
+    let direct: u64 = need(pad_up(1990u64, 16u64));
+    match direct == 2000u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

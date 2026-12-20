@@ -349,6 +349,48 @@ machine OmegaScalarCompiler::prove_word_ceiling(
             (b.param_offset >= 0) && (b.param_offset < crow.argument_count) && (b.guard_value >= 0) {
             true -> call_param_offset_lim(callee, crow, offset, b,
                 self.parser.call_arguments[crow.first_argument + b.param_offset])
+            _ -> call_param_sum_scalar(callee, crow, offset, b)
+        }
+    }
+    machine call_param_sum_scalar(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.field < 0) && (b.is_slice_len == 39) &&
+            (b.outer_field >= 0) && (b.outer_field < crow.argument_count) &&
+            (b.param_offset >= 0) && (b.param_offset < crow.argument_count) &&
+            (b.guard_value >= 0) && (b.guard_value <= 3) {
+            true -> call_param_sum_a(callee, crow, offset, b,
+                self.parser.call_arguments[crow.first_argument + b.outer_field],
+                self.parser.call_arguments[crow.first_argument + b.param_offset])
+            _ -> call_param_offset_scan(callee, crow, offset + 1)
+        }
+    }
+    machine call_param_sum_a(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound,
+        a_arg: i32, b_arg: i32) {
+        transition (b.guard_value & 1) == 1 {
+            true -> call_param_sum_b(callee, crow, offset, b,
+                self.call_slice_word_upper(source, state_index, before, a_arg, 0, guard, truth, 32), b_arg)
+            _ -> call_param_sum_b(callee, crow, offset, b,
+                self.call_arg_word_upper(source, state_index, before, a_arg, 0, 0, guard, truth, 32), b_arg)
+        }
+    }
+    machine call_param_sum_b(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound,
+        a_upper: OmegaWordUpper, b_arg: i32) {
+        transition (b.guard_value & 2) == 2 {
+            true -> call_param_sum_check(callee, crow, offset, b, a_upper,
+                self.call_slice_word_upper(source, state_index, before, b_arg, 0, guard, truth, 32))
+            _ -> call_param_sum_check(callee, crow, offset, b, a_upper,
+                self.call_arg_word_upper(source, state_index, before, b_arg, 0, 0, guard, truth, 32))
+        }
+    }
+    machine call_param_sum_check(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound,
+        a_upper: OmegaWordUpper, b_upper: OmegaWordUpper) {
+        transition omega_word_upper_strict(omega_u64_add_upper(a_upper, b_upper), b.strict) {
+            OmegaWordUpper::AtMost{low, high} -> call_param_sum_fit(callee, crow, offset, low, high)
+            _ -> call_param_offset_scan(callee, crow, offset + 1)
+        }
+    }
+    machine call_param_sum_fit(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, low: i32, high: i32) {
+        transition omega_word_at_most(low, high, maximum, cap_high) {
+            1 -> 1
             _ -> call_param_offset_scan(callee, crow, offset + 1)
         }
     }
@@ -692,7 +734,7 @@ machine OmegaScalarCompiler::prove_word_ceiling(
         }
     }
     machine place_upper() {
-        transition self.expr_u64_upper(source, state_index, before, expression, guard, truth, 16) {
+        transition self.expr_u64_upper(source, state_index, before, expression, guard, truth, 32) {
             OmegaWordUpper::AtMost{low, high} -> check_place_upper(low, high)
             _ -> indexed_place_ceiling()
         }
