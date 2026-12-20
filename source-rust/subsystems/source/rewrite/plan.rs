@@ -79,97 +79,79 @@ pub fn plan_file_edits(
     }
 
     let mut line_lookup = LineLookup::new(source);
-    let mut clause_edits = Vec::with_capacity(candidates.len());
-    let mut call_marker_edits = Vec::new();
-    let mut marker_spans = Vec::new();
+    let marker_candidates = candidates
+        .iter()
+        .filter(|candidate| matches!(candidate.target, RewriteTarget::CallMarker { .. }))
+        .count();
+    let mut clause_edits = Vec::with_capacity(candidates.len() - marker_candidates);
+    let mut call_marker_edits = Vec::with_capacity(marker_candidates);
     for candidate in candidates {
-        match &candidate.target {
+        let mut deletion = |span: Span| {
+            let (line, column) = line_lookup.line_and_column(span.start);
+            PlannedEdit {
+                span,
+                replacement: String::new(),
+                rule: candidate.rule,
+                description: candidate.description.clone(),
+                line,
+                column,
+            }
+        };
+        let clause = match candidate.target {
             RewriteTarget::CallMarker {
                 call_span,
                 strip_suspend,
                 strip_block,
             } => {
-                resolve_call_marker_spans(
-                    source,
-                    &code_tokens,
-                    *call_span,
-                    *strip_suspend,
-                    *strip_block,
-                    &mut marker_spans,
-                )?;
-                for &deletion_span in &marker_spans {
-                    let (line, column) = line_lookup.line_and_column(deletion_span.start);
-                    call_marker_edits.push(PlannedEdit {
-                        span: deletion_span,
-                        replacement: String::new(),
-                        rule: candidate.rule,
-                        description: candidate.description.clone(),
-                        line,
-                        column,
-                    });
+                let previous_count = call_marker_edits.len();
+                let mut prefix = call_marker_prefix(&code_tokens, call_span);
+                while prefix.start < prefix.end {
+                    let marker = code_tokens[prefix.start];
+                    let selected = if is_ident(marker, "suspends") {
+                        strip_suspend
+                    } else if is_ident(marker, "blocks") {
+                        strip_block
+                    } else {
+                        break;
+                    };
+                    let mut span = marker.span;
+                    prefix.start += 1;
+                    if let Some(&question) = code_tokens.get(prefix.start)
+                        && attached_question(marker, question)
+                    {
+                        span.end = question.span.end;
+                        prefix.start += 1;
+                    }
+                    if selected {
+                        call_marker_edits
+                            .push(deletion(expand_inline_prefix_deletion(source, span)));
+                    }
                 }
+                if call_marker_edits.len() == previous_count {
+                    return Err(format!(
+                        "cannot locate requested call-site acknowledgement marker around bytes {}..{}",
+                        call_span.start, call_span.end
+                    ));
+                }
+                continue;
             }
             RewriteTarget::MachineTerminatesOptOut { machine_span } => {
-                let raw_span = resolve_terminates_opt_out(&code_tokens, *machine_span)?;
-                let (line, column) = line_lookup.line_and_column(raw_span.start);
-                clause_edits.push(PlannedEdit {
-                    span: raw_span,
-                    replacement: String::new(),
-                    rule: candidate.rule,
-                    description: candidate.description.clone(),
-                    line,
-                    column,
-                });
+                resolve_terminates_opt_out(&code_tokens, machine_span)?
             }
             RewriteTarget::MachineSuspendsOptOut { keyword_span } => {
-                let raw_span = resolve_keyword_question(&code_tokens, *keyword_span, "suspends")?;
-                let (line, column) = line_lookup.line_and_column(raw_span.start);
-                clause_edits.push(PlannedEdit {
-                    span: raw_span,
-                    replacement: String::new(),
-                    rule: candidate.rule,
-                    description: candidate.description.clone(),
-                    line,
-                    column,
-                });
+                resolve_keyword_question(&code_tokens, keyword_span, "suspends")?
             }
             RewriteTarget::MachineBlocksOptOut { keyword_span } => {
-                let raw_span = resolve_keyword_question(&code_tokens, *keyword_span, "blocks")?;
-                let (line, column) = line_lookup.line_and_column(raw_span.start);
-                clause_edits.push(PlannedEdit {
-                    span: raw_span,
-                    replacement: String::new(),
-                    rule: candidate.rule,
-                    description: candidate.description.clone(),
-                    line,
-                    column,
-                });
+                resolve_keyword_question(&code_tokens, keyword_span, "blocks")?
             }
             RewriteTarget::MachineCrashesOptOut { keyword_span } => {
-                let raw_span = resolve_crashes_opt_out(&code_tokens, *keyword_span)?;
-                let (line, column) = line_lookup.line_and_column(raw_span.start);
-                clause_edits.push(PlannedEdit {
-                    span: raw_span,
-                    replacement: String::new(),
-                    rule: candidate.rule,
-                    description: candidate.description.clone(),
-                    line,
-                    column,
-                });
+                resolve_crashes_opt_out(&code_tokens, keyword_span)?
             }
             RewriteTarget::MachineInvokesClause { clause_span } => {
-                let raw_span = resolve_invokes_clause(&code_tokens, *clause_span)?;
-                let (line, column) = line_lookup.line_and_column(raw_span.start);
-                clause_edits.push(PlannedEdit {
-                    span: raw_span,
-                    replacement: String::new(),
-                    rule: candidate.rule,
-                    description: candidate.description.clone(),
-                    line,
-                    column,
-                });
+                resolve_invokes_clause(&code_tokens, clause_span)?
             }
-        }
+        };
+        clause_edits.push(deletion(clause));
     }
 
     // Deduplicate identical raw header-clause spans, reject overlapping raw spans,
@@ -460,93 +442,36 @@ fn is_header_clause_start(tokens: &[CodeTok<'_>], token_index: usize) -> bool {
     }
 }
 
-/// Resolve `suspends`/`suspends?` and/or `blocks`/`blocks?` prefix tokens
-/// attached immediately before (or at the start of) `call_span` into `deletions`.
-fn resolve_call_marker_spans(
-    source: &str,
-    tokens: &[CodeTok<'_>],
-    call_span: Span,
-    strip_suspend: bool,
-    strip_block: bool,
-    deletions: &mut Vec<Span>,
-) -> Result<(), String> {
-    // In Omega, the call expression's span may start AT the acknowledgement
-    // prefix (`suspends? foo()`) OR at the callee (`foo()`), so inspect both
-    // tokens inside the start of `call_span` and tokens immediately preceding it.
-    let call_start_token_index = token_lower_bound(tokens, call_span.start);
-    deletions.clear();
-    let mut found_any_marker = false;
+fn is_call_marker(token: CodeTok<'_>) -> bool {
+    is_ident(token, "suspends") || is_ident(token, "blocks")
+}
 
-    // 1. Scan forward from `call_start_token_index` for leading acknowledgement prefixes inside `call_span`.
-    let mut token_index = call_start_token_index;
-    while token_index < tokens.len() && tokens[token_index].span.start < call_span.end {
-        if is_ident(tokens[token_index], "suspends") || is_ident(tokens[token_index], "blocks") {
-            let is_suspend = tokens[token_index].text == "suspends";
-            let marker_end_index = if token_index + 1 < tokens.len()
-                && is_punct(tokens[token_index + 1], PunctuationKind::Question)
-                && tokens[token_index + 1].span.start == tokens[token_index].span.end
-            {
-                token_index + 1
-            } else {
-                token_index
-            };
-            found_any_marker = true;
-            if (is_suspend && strip_suspend) || (!is_suspend && strip_block) {
-                let raw = Span {
-                    start: tokens[token_index].span.start,
-                    end: tokens[marker_end_index].span.end,
-                };
-                deletions.push(expand_inline_prefix_deletion(source, raw));
-            }
-            token_index = marker_end_index + 1;
-        } else {
+fn attached_question(marker: CodeTok<'_>, next: CodeTok<'_>) -> bool {
+    is_punct(next, PunctuationKind::Question) && next.span.start == marker.span.end
+}
+
+// A span beginning on an acknowledgement owns only its leading markers.
+// A span beginning on the callee owns the adjacent prefix to its left.
+fn call_marker_prefix(tokens: &[CodeTok<'_>], call_span: Span) -> std::ops::Range<usize> {
+    let anchor = token_lower_bound(tokens, call_span.start);
+    if let Some(&first) = tokens.get(anchor)
+        && first.span.start < call_span.end
+        && is_call_marker(first)
+    {
+        return anchor..token_lower_bound(tokens, call_span.end);
+    }
+    let mut start = anchor;
+    while start > 0 {
+        let mut previous = start - 1;
+        if previous > 0 && attached_question(tokens[previous - 1], tokens[previous]) {
+            previous -= 1;
+        }
+        if !is_call_marker(tokens[previous]) {
             break;
         }
+        start = previous;
     }
-
-    // 2. If none were inside `call_span`, scan backward immediately before `call_start_token_index`.
-    if !found_any_marker {
-        let mut backward_token_index = call_start_token_index;
-        while backward_token_index > 0 {
-            let previous_token_index = backward_token_index - 1;
-            let (marker_start_index, marker_end_index, is_suspend) =
-                if is_punct(tokens[previous_token_index], PunctuationKind::Question)
-                    && previous_token_index > 0
-                    && (is_ident(tokens[previous_token_index - 1], "suspends")
-                        || is_ident(tokens[previous_token_index - 1], "blocks"))
-                    && tokens[previous_token_index].span.start
-                        == tokens[previous_token_index - 1].span.end
-                {
-                    let is_suspend = tokens[previous_token_index - 1].text == "suspends";
-                    backward_token_index = previous_token_index - 1;
-                    (previous_token_index - 1, previous_token_index, is_suspend)
-                } else if is_ident(tokens[previous_token_index], "suspends")
-                    || is_ident(tokens[previous_token_index], "blocks")
-                {
-                    let is_suspend = tokens[previous_token_index].text == "suspends";
-                    backward_token_index = previous_token_index;
-                    (previous_token_index, previous_token_index, is_suspend)
-                } else {
-                    break;
-                };
-            if (is_suspend && strip_suspend) || (!is_suspend && strip_block) {
-                let raw = Span {
-                    start: tokens[marker_start_index].span.start,
-                    end: tokens[marker_end_index].span.end,
-                };
-                deletions.push(expand_inline_prefix_deletion(source, raw));
-            }
-        }
-        deletions.reverse();
-    }
-
-    if deletions.is_empty() {
-        return Err(format!(
-            "cannot locate requested call-site acknowledgement marker around bytes {}..{}",
-            call_span.start, call_span.end
-        ));
-    }
-    Ok(())
+    start..anchor
 }
 
 /// Delete a prefix marker token (`suspends? `, `blocks `) and any horizontal

@@ -1400,60 +1400,62 @@ machine resolve_and_insert_call_markers_slice(
     edit_count: @mutable u64
 ) -> u8
     reaches none {
-    let call_start_index: u64 = find_token_lower_bound(tokens, candidate.anchor.start);
-    let forward_status: u8 = scan_forward_markers(source, tokens, line_starts, line_count, candidate, out_edits, edit_count, call_start_index, 0u64);
-    // Return codes: 0 = inserted >= 1, 254 = found 0 forward markers, else PLAN_ERR_*
-    transition forward_status == 254u8 {
-        false -> forward_status,
-        true -> scan_backward_markers(source, tokens, line_starts, line_count, candidate, out_edits, edit_count, call_start_index, 0u64)
-    }
+    let anchor: u64 = find_token_lower_bound(tokens, candidate.anchor.start);
+    // The first marker chooses the scan direction before any filtering.
+    // Only a callee anchor can take markers preceding the supplied span.
+    let starts_on_marker: bool = anchor < tokens.length && tokens[anchor].start < candidate.anchor.end && is_call_marker(tokens[anchor].kind);
+    let start: u64 = match starts_on_marker {
+        true -> anchor,
+        false -> prefix_before(source.length, tokens, anchor)
+    };
+    let limit: u64 = match starts_on_marker {
+        true -> find_token_lower_bound(tokens, candidate.anchor.end),
+        false -> anchor
+    };
+    insert_prefix(source, tokens, line_starts, line_count, candidate, out_edits, edit_count, start, limit, false)
 
-    machine is_call_ack_kind(
+    machine is_call_marker(
         kind: u16
     ) -> bool
         reaches none {
         kind == |lex|::TOK_SUSPENDS || kind == |lex|::TOK_BLOCKS
     }
 
-    machine record_marker(
-        source: @[u8],
-        tokens: @[|lex|::CodeToken],
-        line_starts: @[u64],
-        line_count: u64,
-        candidate: RewriteCandidateRow,
-        out_edits: @mutable [PlannedEditRow],
-        edit_count: @mutable u64,
-        start_token_index: u64,
-        end_token_index: u64,
-        is_suspend: bool
-    ) -> u8
-        requires start_token_index < tokens.length && end_token_index < tokens.length
+    machine attached_question(
+        source_length: u64,
+        marker: |lex|::CodeToken,
+        following: |lex|::CodeToken
+    ) -> bool
         reaches none {
-        let should_strip: bool = (is_suspend && candidate.strip_suspend) || ((!is_suspend) && candidate.strip_block);
-        transition !should_strip {
-            true -> 253u8,
-            _ -> {
-                let raw: ByteSpan = ByteSpan {
-                    start: tokens[start_token_index].start,
-                    end: token_end(source.length, tokens[end_token_index])
+        following.kind == |lex|::TOK_QUESTION && following.start == token_end(source_length, marker)
+    }
+
+    machine prefix_before(
+        source_length: u64,
+        tokens: @[|lex|::CodeToken],
+        cursor: u64
+    ) -> u64
+        requires cursor <= tokens.length
+        ensures result <= cursor
+        reaches none
+        terminates by cursor {
+        transition cursor == 0u64 {
+            true -> cursor,
+            false -> {
+                let previous: u64 = cursor - 1u64;
+                let marker: u64 = match previous > 0u64 && attached_question(source_length, tokens[previous - 1u64], tokens[previous]) {
+                    true -> previous - 1u64,
+                    false -> previous
                 };
-                let deletion: ByteSpan = expand_inline_prefix_deletion(source, raw);
-                let location: LineColumn = line_col_from_starts_slice(line_starts, line_count, source.length, deletion.start);
-                insert_planned_edit_slice(
-                    out_edits,
-                    edit_count,
-                    PlannedEditRow {
-                        span: deletion,
-                        rule: candidate.rule,
-                        line: location.line,
-                        column: location.column
-                    }
-                )
+                match is_call_marker(tokens[marker].kind) {
+                    true -> prefix_before(source_length, tokens, marker),
+                    false -> cursor
+                }
             }
         }
     }
 
-    machine scan_forward_markers(
+    machine insert_prefix(
         source: @[u8],
         tokens: @[|lex|::CodeToken],
         line_starts: @[u64],
@@ -1461,173 +1463,54 @@ machine resolve_and_insert_call_markers_slice(
         candidate: RewriteCandidateRow,
         out_edits: @mutable [PlannedEditRow],
         edit_count: @mutable u64,
-        token_index: u64,
-        inserted_count: u64
+        cursor: u64,
+        limit: u64,
+        matched: bool
     ) -> u8
-        requires token_index <= tokens.length
+        requires cursor <= tokens.length && limit <= tokens.length
         reaches none
-        terminates by tokens.length - token_index {
-        transition token_index < tokens.length && tokens[token_index].start < candidate.anchor.end {
-            true -> {
-                let kind: u16 = tokens[token_index].kind;
-                transition is_call_ack_kind(kind) {
-                    false -> {
-                        match inserted_count > 0u64 {
-                            true -> PLAN_OK,
-                            false -> 254u8
-                        }
-                    },
-                    true -> {
-                        let is_suspend: bool = kind == |lex|::TOK_SUSPENDS;
-                        let next_index: u64 = token_index + 1u64;
-                        let current_end: u64 = token_end(source.length, tokens[token_index]);
-                        let has_question: bool = next_index < tokens.length && tokens[next_index].kind == |lex|::TOK_QUESTION && tokens[next_index].start == current_end;
-                        let marker_end_index: u64 = match has_question {
-                            true -> next_index,
-                            false -> token_index
-                        };
-                        let status: u8 = record_marker(
-                            source,
-                            tokens,
-                            line_starts,
-                            line_count,
-                            candidate,
-                            out_edits,
-                            edit_count,
-                            token_index,
-                            marker_end_index,
-                            is_suspend
-                        );
-                        transition status != PLAN_OK && status != 253u8 {
-                            true -> status,
-                            _ -> {
-                                let next_count: u64 = match status == PLAN_OK && inserted_count < 18446744073709551615u64 {
-                                    true -> inserted_count + 1u64,
-                                    false -> inserted_count
-                                };
-                                scan_forward_markers(
-                                    source,
-                                    tokens,
-                                    line_starts,
-                                    line_count,
-                                    candidate,
-                                    out_edits,
-                                    edit_count,
-                                    marker_end_index + 1u64,
-                                    next_count
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            _ -> {
-                match inserted_count > 0u64 {
-                    true -> PLAN_OK,
-                    false -> 254u8
-                }
-            }
-        }
-    }
-
-    machine scan_backward_markers(
-        source: @[u8],
-        tokens: @[|lex|::CodeToken],
-        line_starts: @[u64],
-        line_count: u64,
-        candidate: RewriteCandidateRow,
-        out_edits: @mutable [PlannedEditRow],
-        edit_count: @mutable u64,
-        cursor_index: u64,
-        inserted_count: u64
-    ) -> u8
-        requires cursor_index <= tokens.length
-        reaches none
-        terminates by cursor_index {
-        transition cursor_index > 0u64 {
-            true -> {
-                let previous_index: u64 = cursor_index - 1u64;
-                let previous_kind: u16 = tokens[previous_index].kind;
-                let attached_question: bool = previous_kind == |lex|::TOK_QUESTION && previous_index > 0u64 && is_call_ack_kind(tokens[previous_index - 1u64].kind)
-                    && tokens[previous_index].start == token_end(source.length, tokens[previous_index - 1u64]);
-                transition attached_question {
-                    true -> {
-                        let ack_index: u64 = previous_index - 1u64;
-                        let is_suspend: bool = tokens[ack_index].kind == |lex|::TOK_SUSPENDS;
-                        let status: u8 = record_marker(
-                            source,
-                            tokens,
-                            line_starts,
-                            line_count,
-                            candidate,
-                            out_edits,
-                            edit_count,
-                            ack_index,
-                            previous_index,
-                            is_suspend
-                        );
-                        transition status != PLAN_OK && status != 253u8 {
-                            true -> status,
-                            _ -> {
-                                let next_count: u64 = match status == PLAN_OK && inserted_count < 18446744073709551615u64 {
-                                    true -> inserted_count + 1u64,
-                                    false -> inserted_count
-                                };
-                                scan_backward_markers(source, tokens, line_starts, line_count, candidate, out_edits, edit_count, ack_index, next_count)
-                            }
-                        }
-                    },
-                    _ -> {
-                        transition is_call_ack_kind(previous_kind) {
-                            true -> {
-                                let is_suspend: bool = previous_kind == |lex|::TOK_SUSPENDS;
-                                let status: u8 = record_marker(
-                                    source,
-                                    tokens,
-                                    line_starts,
-                                    line_count,
-                                    candidate,
-                                    out_edits,
-                                    edit_count,
-                                    previous_index,
-                                    previous_index,
-                                    is_suspend
-                                );
-                                transition status != PLAN_OK && status != 253u8 {
-                                    true -> status,
-                                    _ -> {
-                                        let next_count: u64 = match status == PLAN_OK && inserted_count < 18446744073709551615u64 {
-                                            true -> inserted_count + 1u64,
-                                            false -> inserted_count
-                                        };
-                                        scan_backward_markers(
-                                            source,
-                                            tokens,
-                                            line_starts,
-                                            line_count,
-                                            candidate,
-                                            out_edits,
-                                            edit_count,
-                                            previous_index,
-                                            next_count
-                                        )
-                                    }
-                                }
-                            },
-                            _ -> {
-                                match inserted_count > 0u64 {
-                                    true -> PLAN_OK,
-                                    false -> PLAN_ERR_MARKER_NOT_FOUND
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            _ -> {
-                match inserted_count > 0u64 {
+        terminates by tokens.length - cursor {
+        transition cursor < limit && is_call_marker(tokens[cursor].kind) {
+            false ->
+                match matched {
                     true -> PLAN_OK,
                     false -> PLAN_ERR_MARKER_NOT_FOUND
+                },
+            true -> {
+                let marker: |lex|::CodeToken = tokens[cursor];
+                let following: u64 = cursor + 1u64;
+                let last: u64 = match following < tokens.length && attached_question(source.length, marker, tokens[following]) {
+                    true -> following,
+                    false -> cursor
+                };
+                let selected: bool = match marker.kind == |lex|::TOK_SUSPENDS {
+                    true -> candidate.strip_suspend,
+                    false -> candidate.strip_block
+                };
+                let status: u8 = match selected {
+                    false -> PLAN_OK,
+                    true -> {
+                        let raw: ByteSpan = ByteSpan {
+                            start: marker.start,
+                            end: token_end(source.length, tokens[last])
+                        };
+                        let deletion: ByteSpan = expand_inline_prefix_deletion(source, raw);
+                        let location: LineColumn = line_col_from_starts_slice(line_starts, line_count, source.length, deletion.start);
+                        insert_planned_edit_slice(
+                            out_edits,
+                            edit_count,
+                            PlannedEditRow {
+                                span: deletion,
+                                rule: candidate.rule,
+                                line: location.line,
+                                column: location.column
+                            }
+                        )
+                    }
+                };
+                transition status == PLAN_OK {
+                    false -> status,
+                    true -> insert_prefix(source, tokens, line_starts, line_count, candidate, out_edits, edit_count, last + 1u64, limit, matched || selected)
                 }
             }
         }

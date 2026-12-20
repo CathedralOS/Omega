@@ -303,6 +303,64 @@ public machine test_rewrite_effect_clauses_and_guaranteed_refusal(
     require_true(|plan|::plan_file_edits(@guaranteed[..], @workspace.stream.tokens[0u64..guaranteed_count], @bad_crash[..], @mutable workspace.edits) == |plan|::PLAN_ERR_GUARANTEED_CLAUSE);
 }
 
+public machine test_call_marker_selection_stays_with_the_prefix_inside_the_span(
+    workspace: @mutable RewriteTestWorkspace
+)
+    satisfies RewriteTests::run
+    crashes? Trap {
+    let source: @[u8] = "machine caller() -> u64 { suspends? blocks? work() }\n";
+    let prefix: @[u8] = "blocks? work()";
+    let start: u64 = find_substring(source, prefix);
+    require_true(|tok|::scan_code_tokens(source, @mutable workspace.stream));
+    let count: u64 = clamp_token_count(workspace.stream.token_count);
+    let tokens: @[|tok|::CodeToken] = @workspace.stream.tokens[..count];
+    mutable candidates: [|plan|::RewriteCandidateRow; 1] = [|plan|::RewriteCandidateRow { rule: |rules|::RULE_REDUNDANT_CALL_MARKERS, target_kind: |plan|::TARGET_CALL_MARKER, anchor: make_test_span(start, prefix.length), strip_suspend: true, strip_block: false }];
+    require_true(|plan|::plan_file_edits(source, tokens, @candidates[..], @mutable workspace.edits) == |plan|::PLAN_ERR_MARKER_NOT_FOUND);
+    require_true(workspace.edits.edit_count == 0u64);
+    candidates[0u64].strip_block = true;
+    require_true(|plan|::plan_file_edits(source, tokens, @candidates[..], @mutable workspace.edits) == |plan|::PLAN_OK);
+    require_true(workspace.edits.edit_count == 1u64);
+    let applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(source, @workspace.edits, @mutable workspace.output[..]);
+    require_true(applied.status == |plan|::PLAN_OK);
+    transition applied.written_length <= workspace.output.length {
+        true -> require_true(slice_bytes_equal(@workspace.output[..applied.written_length], "machine caller() -> u64 { suspends? work() }\n")),
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_call_marker_anchors_preserve_intervening_comments(
+    workspace: @mutable RewriteTestWorkspace
+)
+    satisfies RewriteTests::run
+    crashes? Trap {
+    let source: @[u8] = "machine caller() -> u64 { suspends? // keep\n    blocks? work() }\n";
+    require_true(|tok|::scan_code_tokens(source, @mutable workspace.stream));
+    verify_anchor(workspace, source, "suspends? // keep\n    blocks? work()");
+    verify_anchor(workspace, source, "work()")
+
+    machine verify_anchor(
+        workspace: @mutable RewriteTestWorkspace,
+        source: @[u8],
+        anchor: @[u8]
+    )
+        crashes? Trap {
+        let count: u64 = clamp_token_count(workspace.stream.token_count);
+        let candidates: [|plan|::RewriteCandidateRow; 1] = [|plan|::RewriteCandidateRow { rule: |rules|::RULE_REDUNDANT_CALL_MARKERS, target_kind: |plan|::TARGET_CALL_MARKER, anchor: make_test_span(find_substring(source, anchor), anchor.length), strip_suspend: true, strip_block: true }];
+        require_true(|plan|::plan_file_edits(source, @workspace.stream.tokens[..count], @candidates[..], @mutable workspace.edits) == |plan|::PLAN_OK);
+        require_true(workspace.edits.edit_count == 2u64);
+        require_true(workspace.edits.edits[0u64].line == 1u64 && workspace.edits.edits[1u64].line == 2u64);
+        let applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(source, @workspace.edits, @mutable workspace.output[..]);
+        transition applied.status == |plan|::PLAN_OK && applied.written_length <= workspace.output.length {
+            true -> require_true(slice_bytes_equal(@workspace.output[..applied.written_length], "machine caller() -> u64 { // keep\n    work() }\n")),
+            false -> {
+                crash Trap;
+            }
+        }
+    }
+}
+
 public machine test_rewrite_call_markers_dedup_and_refusals(
     workspace: @mutable RewriteTestWorkspace
 )
