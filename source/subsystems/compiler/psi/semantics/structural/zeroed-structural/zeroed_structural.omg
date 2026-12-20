@@ -21,6 +21,7 @@ public const SHAPE_SUM: u32 = 6u32;
 public const SHAPE_MIXED: u32 = 7u32;
 public const SHAPE_REFERENCE: u32 = 8u32;
 public const SHAPE_OTHER: u32 = 9u32;
+public const SHAPE_TARGET_SUM: u32 = 10u32;
 
 public const ACCESS_NONE: u32 = 0u32;
 public const ACCESS_SHARED: u32 = 1u32;
@@ -716,7 +717,7 @@ public machine zeroed_declaration_graph_into(
                                                                                     _ -> {
                                                                                         let is_record: bool = decl.shape == SHAPE_RECORD;
                                                                                         let is_sum: bool = decl.shape == SHAPE_SUM;
-                                                                                        let is_mixed: bool = decl.shape == SHAPE_MIXED;
+                                                                                        let is_mixed: bool = decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM;
                                                                                         match !is_record && !is_sum && !is_mixed {
                                                                                             true -> ZeroedGraphResult { ok: true, valid: false },
                                                                                             _ ->
@@ -1235,9 +1236,9 @@ public machine zeroed_sum_summary_into(
                                         }
                                     },
                                     _ ->
-                                        match decl.shape == SHAPE_SUM || decl.shape == SHAPE_MIXED {
+                                        match (decl.shape == SHAPE_SUM || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM) && decl.has_zero_case {
                                             true -> {
-                                                let r1: ZeroedSumSummary = match decl.shape == SHAPE_MIXED {
+                                                let r1: ZeroedSumSummary = match decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM {
                                                     true ->
                                                         accum_fields(
                                                             types,
