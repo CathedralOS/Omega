@@ -96,8 +96,10 @@ public machine validate_byte_view_completion_metadata(
     current_descriptor_length: u64
 ) -> u8
     reaches none {
-    let mismatch: bool = buffer.identity_token != expected_identity_token || buffer.argument_index != expected_argument_index || buffer.access != expected_access
-        || !buffer.has_original_storage || buffer.byte_length != current_descriptor_length || (buffer.access == BUFFER_ACCESS_MUTABLE_BORROW && !buffer.acknowledged);
+    let readable_borrow: bool = expected_access == BUFFER_ACCESS_SHARED_BORROW || expected_access == BUFFER_ACCESS_MUTABLE_BORROW;
+    let mismatch: bool = !readable_borrow || buffer.identity_token != expected_identity_token || buffer.argument_index != expected_argument_index
+        || buffer.access != expected_access || !buffer.has_original_storage || buffer.byte_length != current_descriptor_length || (buffer.access == BUFFER_ACCESS_MUTABLE_BORROW
+        && !buffer.acknowledged);
     match mismatch {
         true -> BUFFER_STATUS_ERR_METADATA_MISMATCH,
         false -> BUFFER_STATUS_OK

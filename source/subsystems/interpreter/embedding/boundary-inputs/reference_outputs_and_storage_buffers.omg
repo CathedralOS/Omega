@@ -68,12 +68,16 @@ public machine ref_access_covers(
     requested_access: u8
 ) -> bool
     reaches none {
-    match available_access == requested_access {
-        true -> true,
-        false ->
-            match available_access == REF_ACCESS_MUTABLE_BORROW {
-                true -> requested_access == REF_ACCESS_SHARED_BORROW || requested_access == REF_ACCESS_WRITE_ONLY_BORROW,
-                false -> false
+    match available_access <= REF_ACCESS_WRITE_ONLY_BORROW && requested_access <= REF_ACCESS_WRITE_ONLY_BORROW {
+        false -> false,
+        true ->
+            match available_access == requested_access {
+                true -> true,
+                false ->
+                    match available_access == REF_ACCESS_MUTABLE_BORROW {
+                        true -> requested_access == REF_ACCESS_SHARED_BORROW || requested_access == REF_ACCESS_WRITE_ONLY_BORROW,
+                        false -> false
+                    }
             }
     }
 }
@@ -85,9 +89,9 @@ public machine validate_storage_buffer_reference_selection(
     requested_access: u8
 ) -> u8
     reaches none {
-    match buffer_kind == STORAGE_BUFFER_BYTE_VIEW {
-        true -> REF_STAGE_ERR_BYTE_VIEW_DISALLOWED,
-        false -> {
+    match buffer_kind == STORAGE_BUFFER_SCALAR || buffer_kind == STORAGE_BUFFER_STRUCTURAL {
+        false -> REF_STAGE_ERR_BYTE_VIEW_DISALLOWED,
+        true -> {
             let valid_borrow_target: bool = requested_access == REF_ACCESS_SHARED_BORROW || requested_access == REF_ACCESS_MUTABLE_BORROW || requested_access == REF_ACCESS_WRITE_ONLY_BORROW;
             match ref_access_covers(available_access, requested_access) && valid_borrow_target {
                 true -> REF_STAGE_OK,
@@ -809,9 +813,13 @@ public machine validate_reference_output_normal_memberships(
     actual_projected_rows: @[ProjectedQualificationEntry]
 ) -> u8
     reaches none {
-    match selected_access != REF_ACCESS_SHARED_BORROW && !normal_qualifications_preserved {
-        true -> REF_STAGE_ERR_NORMAL_QUALIFICATION_UNPRESERVED,
-        false -> scan_rows(destination_argument_index, required_rows, actual_whole_domains, actual_projected_rows, 0u64)
+    match selected_access > REF_ACCESS_WRITE_ONLY_BORROW {
+        true -> REF_STAGE_ERR_INVALID_ENDPOINT_OR_BINDING_ACCESS,
+        false ->
+            match selected_access != REF_ACCESS_SHARED_BORROW && !normal_qualifications_preserved {
+                true -> REF_STAGE_ERR_NORMAL_QUALIFICATION_UNPRESERVED,
+                false -> scan_rows(destination_argument_index, required_rows, actual_whole_domains, actual_projected_rows, 0u64)
+            }
     }
 
     machine contains_whole_domain(

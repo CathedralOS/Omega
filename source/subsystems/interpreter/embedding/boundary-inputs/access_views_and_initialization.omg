@@ -43,10 +43,14 @@ public machine access_view_source_covers_target(
     source_access: u8,
     target_access: u8
 ) -> bool {
-    match source_access == STRUCTURAL_ACCESS_MUTABLE_BORROW {
+    match source_access <= STRUCTURAL_ACCESS_WRITE_ONLY_BORROW && target_access <= STRUCTURAL_ACCESS_WRITE_ONLY_BORROW {
+        false -> false,
         true ->
-            target_access == STRUCTURAL_ACCESS_SHARED_BORROW || target_access == STRUCTURAL_ACCESS_MUTABLE_BORROW || target_access == STRUCTURAL_ACCESS_WRITE_ONLY_BORROW,
-        false -> source_access == target_access
+            match source_access == STRUCTURAL_ACCESS_MUTABLE_BORROW {
+                true ->
+                    target_access == STRUCTURAL_ACCESS_SHARED_BORROW || target_access == STRUCTURAL_ACCESS_MUTABLE_BORROW || target_access == STRUCTURAL_ACCESS_WRITE_ONLY_BORROW,
+                false -> source_access == target_access
+            }
     }
 }
 
@@ -280,24 +284,29 @@ machine validate_establishment_keys_loop(
             },
         true -> {
             let row: AccessViewEstablishmentRow = establishments[establishment_index];
-            let matched_index: u64 = lookup_sorted_u64_index(sorted_expected_keys, expected_count, row.input_key);
-            match matched_index < expected_count {
+            match row.access <= STRUCTURAL_ACCESS_WRITE_ONLY_BORROW {
                 false -> ACCESS_VIEW_STATUS_UNEXPECTED,
-                true ->
-                    match handles[matched_index] != 0u64 {
-                        true -> ACCESS_VIEW_STATUS_DUPLICATE,
-                        false -> {
-                            handles[matched_index] = establishment_index + 1u64;
-                            validate_establishment_keys_loop(
-                                sorted_expected_keys,
-                                expected_count,
-                                establishments,
-                                establishment_count,
-                                establishment_index + 1u64,
-                                handles
-                            )
-                        }
+                true -> {
+                    let matched_index: u64 = lookup_sorted_u64_index(sorted_expected_keys, expected_count, row.input_key);
+                    match matched_index < expected_count {
+                        false -> ACCESS_VIEW_STATUS_UNEXPECTED,
+                        true ->
+                            match handles[matched_index] != 0u64 {
+                                true -> ACCESS_VIEW_STATUS_DUPLICATE,
+                                false -> {
+                                    handles[matched_index] = establishment_index + 1u64;
+                                    validate_establishment_keys_loop(
+                                        sorted_expected_keys,
+                                        expected_count,
+                                        establishments,
+                                        establishment_count,
+                                        establishment_index + 1u64,
+                                        handles
+                                    )
+                                }
+                            }
                     }
+                }
             }
         }
     }
@@ -356,8 +365,26 @@ machine check_establishment_aliasing_outer_loop(
     }
 }
 
-// Supply zeroed slots in expected key order. Each match records the
-// one-based index of its establishment, leaving missing inputs at zero.
+machine clear_handle_slots_loop(
+    handles: @mutable [u64],
+    expected_count: u64,
+    index: u64
+)
+    requires expected_count <= handles.length
+    requires index <= expected_count
+    terminates by expected_count - index {
+    transition index < expected_count {
+        false -> {},
+        true -> {
+            handles[index] = 0u64;
+            clear_handle_slots_loop(handles, expected_count, index + 1u64)
+        }
+    }
+}
+
+// Clears `handles[0..expected_count]` before matching so reused scratch buffers
+// start fresh. Each match records the one-based index of its establishment,
+// leaving missing inputs at zero.
 public machine validate_access_view_establishments(
     segments: @[u32],
     sorted_expected_keys: @[u64],
@@ -369,6 +396,7 @@ public machine validate_access_view_establishments(
     requires expected_count <= sorted_expected_keys.length
     requires expected_count <= handles.length
     requires establishment_count <= establishments.length {
+    clear_handle_slots_loop(handles, expected_count, 0u64);
     let key_status: u8 = validate_establishment_keys_loop(sorted_expected_keys, expected_count, establishments, establishment_count, 0u64, handles);
     match key_status == ACCESS_VIEW_STATUS_OK {
         false -> key_status,

@@ -182,7 +182,8 @@ public data BorrowedCompletionHeader [copy] {
 public machine validate_borrowed_completion_header(
     header: BorrowedCompletionHeader
 ) -> u8 {
-    match !header.identity_matches || header.buffer_argument_index != header.binding_argument_index || header.buffer_access != header.binding_access
+    let valid_borrow_access: bool = header.binding_access == ACCESS_SHARED_BORROW || header.binding_access == ACCESS_MUTABLE_BORROW || header.binding_access == ACCESS_WRITE_ONLY_BORROW;
+    match !header.identity_matches || !valid_borrow_access || header.buffer_argument_index != header.binding_argument_index || header.buffer_access != header.binding_access
             || header.buffer_structural_type_id != header.binding_structural_type_id {
         true -> COMPLETION_STATUS_HEADER_MISMATCH,
         false ->
@@ -235,6 +236,46 @@ machine lower_bound_parent_key_loop(
     }
 }
 
+machine preflight_contiguous_bytes_loop(
+    sorted_values: @[SortedLeafByteValue],
+    value_count: u64,
+    value_index: u64,
+    target_parent_key: u64,
+    expected_element_index: u64,
+    array_length: u64
+) -> u8
+    requires value_count <= sorted_values.length
+    requires value_index <= value_count
+    requires expected_element_index <= array_length
+    terminates by array_length - expected_element_index {
+    match expected_element_index < array_length {
+        false -> COMPLETION_STATUS_OK,
+        true ->
+            match value_index < value_count {
+                false -> COMPLETION_STATUS_MISSING_BYTE_ELEMENT,
+                true -> {
+                    let entry: SortedLeafByteValue = sorted_values[value_index];
+                    match entry.parent_path_key != target_parent_key || entry.element_index != expected_element_index {
+                        true -> COMPLETION_STATUS_MISSING_BYTE_ELEMENT,
+                        false ->
+                            match !entry.is_unsigned_scalar || entry.scalar_word > 255u64 {
+                                true -> COMPLETION_STATUS_BYTE_OUT_OF_RANGE,
+                                false ->
+                                    preflight_contiguous_bytes_loop(
+                                        sorted_values,
+                                        value_count,
+                                        value_index + 1u64,
+                                        target_parent_key,
+                                        expected_element_index + 1u64,
+                                        array_length
+                                    )
+                            }
+                    }
+                }
+            }
+    }
+}
+
 machine extract_contiguous_bytes_loop(
     sorted_values: @[SortedLeafByteValue],
     value_count: u64,
@@ -280,6 +321,24 @@ machine extract_contiguous_bytes_loop(
     }
 }
 
+machine extract_contiguous_bytes_atomic(
+    sorted_values: @[SortedLeafByteValue],
+    value_count: u64,
+    start_index: u64,
+    target_parent_key: u64,
+    array_length: u64,
+    output_bytes: @mutable [u8]
+) -> u8
+    requires value_count <= sorted_values.length
+    requires start_index <= value_count
+    requires array_length <= output_bytes.length {
+    let preflight: u8 = preflight_contiguous_bytes_loop(sorted_values, value_count, start_index, target_parent_key, 0u64, array_length);
+    match preflight != COMPLETION_STATUS_OK {
+        true -> preflight,
+        false -> extract_contiguous_bytes_loop(sorted_values, value_count, start_index, target_parent_key, 0u64, array_length, output_bytes)
+    }
+}
+
 // Entry staging has already selected the complete parent span. Require
 // an exact fit before streaming its scalars into the declared byte storage.
 public machine stage_entry_byte_array(
@@ -289,7 +348,7 @@ public machine stage_entry_byte_array(
 ) -> u8 {
     match elements.length == output_bytes.length {
         false -> COMPLETION_STATUS_BYTE_COUNT_MISMATCH,
-        true -> extract_contiguous_bytes_loop(elements, elements.length, 0u64, parent_path_key, 0u64, elements.length, output_bytes)
+        true -> extract_contiguous_bytes_atomic(elements, elements.length, 0u64, parent_path_key, elements.length, output_bytes)
     }
 }
 
@@ -313,19 +372,18 @@ public machine extract_contiguous_byte_array_elements(
                         true -> COMPLETION_STATUS_MISSING_BYTE_ELEMENT,
                         false ->
                             match target_parent_key == first_key {
-                                true -> extract_contiguous_bytes_loop(sorted_values, value_count, 0u64, target_parent_key, 0u64, array_length, output_bytes),
+                                true -> extract_contiguous_bytes_atomic(sorted_values, value_count, 0u64, target_parent_key, array_length, output_bytes),
                                 false -> {
                                     let last_key: u64 = sorted_values[value_count - 1u64].parent_path_key;
                                     match target_parent_key > last_key {
                                         true -> COMPLETION_STATUS_MISSING_BYTE_ELEMENT,
                                         false -> {
                                             let start_index: u64 = lower_bound_parent_key_loop(sorted_values, value_count, target_parent_key, 0u64, value_count);
-                                            extract_contiguous_bytes_loop(
+                                            extract_contiguous_bytes_atomic(
                                                 sorted_values,
                                                 value_count,
                                                 start_index,
                                                 target_parent_key,
-                                                0u64,
                                                 array_length,
                                                 output_bytes
                                             )
@@ -358,9 +416,13 @@ public machine reference_access_covers(
     source_access: u8,
     required_access: u8
 ) -> bool {
-    match source_access == ACCESS_MUTABLE_BORROW {
-        true -> required_access == ACCESS_SHARED_BORROW || required_access == ACCESS_MUTABLE_BORROW || required_access == ACCESS_WRITE_ONLY_BORROW,
-        false -> source_access == required_access
+    match source_access <= ACCESS_WRITE_ONLY_BORROW && required_access <= ACCESS_WRITE_ONLY_BORROW {
+        false -> false,
+        true ->
+            match source_access == ACCESS_MUTABLE_BORROW {
+                true -> required_access == ACCESS_SHARED_BORROW || required_access == ACCESS_MUTABLE_BORROW || required_access == ACCESS_WRITE_ONLY_BORROW,
+                false -> source_access == required_access
+            }
     }
 }
 
@@ -936,7 +998,6 @@ machine inspect_fields_requirement_loop(
                         true -> InspectReqResult { required: true, pending_len: pending_len },
                         false ->
                             match field.field_kind == SCALAR_REQ_FIELD_STRUCTURAL {
-                                false -> inspect_fields_requirement_loop(fields, field_start, field_count, offset + 1u64, pending, pending_len),
                                 true ->
                                     match pending_len < pending.length {
                                         false -> InspectReqResult { required: true, pending_len: pending_len },
@@ -944,6 +1005,11 @@ machine inspect_fields_requirement_loop(
                                             pending[pending_len] = field.child_type_id;
                                             inspect_fields_requirement_loop(fields, field_start, field_count, offset + 1u64, pending, pending_len + 1u64)
                                         }
+                                    },
+                                false ->
+                                    match field.field_kind == SCALAR_REQ_FIELD_PLAIN {
+                                        true -> inspect_fields_requirement_loop(fields, field_start, field_count, offset + 1u64, pending, pending_len),
+                                        false -> InspectReqResult { required: true, pending_len: pending_len }
                                     }
                             }
                     }
@@ -998,9 +1064,21 @@ machine inspect_type_contents_requirement(
                                                 }
                                             },
                                         false ->
-                                            match decl.field_start <= fields.length && decl.field_count <= fields.length - decl.field_start {
+                                            match decl.shape_kind == SCALAR_REQ_SHAPE_RECORD || decl.shape_kind == SCALAR_REQ_SHAPE_SUM_OR_MIXED {
                                                 false -> InspectReqResult { required: true, pending_len: pending_len },
-                                                true -> inspect_fields_requirement_loop(fields, decl.field_start, decl.field_count, 0u64, pending, pending_len)
+                                                true ->
+                                                    match decl.field_start <= fields.length && decl.field_count <= fields.length - decl.field_start {
+                                                        false -> InspectReqResult { required: true, pending_len: pending_len },
+                                                        true ->
+                                                            inspect_fields_requirement_loop(
+                                                                fields,
+                                                                decl.field_start,
+                                                                decl.field_count,
+                                                                0u64,
+                                                                pending,
+                                                                pending_len
+                                                            )
+                                                    }
                                             }
                                     }
                             }
@@ -1649,67 +1727,16 @@ machine validate_required_type_loop(
                                                             )
                                                     },
                                                 false ->
-                                                    match field.field_kind == SCALAR_REQ_FIELD_STRUCTURAL && type_contents_requires_contents_with_scratch(
-                                                            known_words,
-                                                            requiring_words,
-                                                            visited_words,
-                                                            pending,
-                                                            decls,
-                                                            decl_count,
-                                                            fields,
-                                                            field.child_type_id,
-                                                            req_step_budget
-                                                        ) {
+                                                    match field.field_kind == SCALAR_REQ_FIELD_STRUCTURAL {
                                                         false ->
-                                                            validate_required_type_loop(
-                                                                known_words,
-                                                                requiring_words,
-                                                                visited_words,
-                                                                pending,
-                                                                req_step_budget,
-                                                                decls,
-                                                                decl_count,
-                                                                fields,
-                                                                evidence,
-                                                                evidence_count,
-                                                                evidence_segs,
-                                                                opaque_identity,
-                                                                argument_index,
-                                                                stack,
-                                                                popped_stack,
-                                                                active,
-                                                                active_len,
-                                                                path_stack,
-                                                                path_len,
-                                                                remaining_steps - 1u64
-                                                            ),
-                                                        true -> {
-                                                            let next1: u64 = popped_stack + 1u64;
-                                                            match path_len < path_stack.length && next1 < stack.length {
+                                                            match field.field_kind == SCALAR_REQ_FIELD_PLAIN {
                                                                 false ->
                                                                     ScalarFieldValidateResult {
                                                                         status: SCALAR_FIELD_ERR_MALFORMED,
                                                                         failed_argument_index: argument_index,
-                                                                        failed_field_id: 0u64
+                                                                        failed_field_id: field.field_id
                                                                     },
-                                                                true -> {
-                                                                    let next2: u64 = next1 + 1u64;
-                                                                    path_stack[path_len] = ScalarFieldPathSegment {
-                                                                        kind: SCALAR_PATH_SEG_FIELD,
-                                                                        value: field.field_identity
-                                                                    };
-                                                                    stack[popped_stack] = ValVisitFrame {
-                                                                        kind: VAL_FRAME_POP_PATH,
-                                                                        primary: 0u64,
-                                                                        secondary: 0u64,
-                                                                        length: 0u64
-                                                                    };
-                                                                    stack[next1] = ValVisitFrame {
-                                                                        kind: VAL_FRAME_TYPE,
-                                                                        primary: field.child_type_id,
-                                                                        secondary: 0u64,
-                                                                        length: 0u64
-                                                                    };
+                                                                true ->
                                                                     validate_required_type_loop(
                                                                         known_words,
                                                                         requiring_words,
@@ -1725,16 +1752,102 @@ machine validate_required_type_loop(
                                                                         opaque_identity,
                                                                         argument_index,
                                                                         stack,
-                                                                        next2,
+                                                                        popped_stack,
                                                                         active,
                                                                         active_len,
                                                                         path_stack,
-                                                                        path_len + 1u64,
+                                                                        path_len,
                                                                         remaining_steps - 1u64
                                                                     )
+                                                            },
+                                                        true ->
+                                                            match type_contents_requires_contents_with_scratch(
+                                                                    known_words,
+                                                                    requiring_words,
+                                                                    visited_words,
+                                                                    pending,
+                                                                    decls,
+                                                                    decl_count,
+                                                                    fields,
+                                                                    field.child_type_id,
+                                                                    req_step_budget
+                                                                ) {
+                                                                false ->
+                                                                    validate_required_type_loop(
+                                                                        known_words,
+                                                                        requiring_words,
+                                                                        visited_words,
+                                                                        pending,
+                                                                        req_step_budget,
+                                                                        decls,
+                                                                        decl_count,
+                                                                        fields,
+                                                                        evidence,
+                                                                        evidence_count,
+                                                                        evidence_segs,
+                                                                        opaque_identity,
+                                                                        argument_index,
+                                                                        stack,
+                                                                        popped_stack,
+                                                                        active,
+                                                                        active_len,
+                                                                        path_stack,
+                                                                        path_len,
+                                                                        remaining_steps - 1u64
+                                                                    ),
+                                                                true -> {
+                                                                    let next1: u64 = popped_stack + 1u64;
+                                                                    match path_len < path_stack.length && next1 < stack.length {
+                                                                        false ->
+                                                                            ScalarFieldValidateResult {
+                                                                                status: SCALAR_FIELD_ERR_MALFORMED,
+                                                                                failed_argument_index: argument_index,
+                                                                                failed_field_id: 0u64
+                                                                            },
+                                                                        true -> {
+                                                                            let next2: u64 = next1 + 1u64;
+                                                                            path_stack[path_len] = ScalarFieldPathSegment {
+                                                                                kind: SCALAR_PATH_SEG_FIELD,
+                                                                                value: field.field_identity
+                                                                            };
+                                                                            stack[popped_stack] = ValVisitFrame {
+                                                                                kind: VAL_FRAME_POP_PATH,
+                                                                                primary: 0u64,
+                                                                                secondary: 0u64,
+                                                                                length: 0u64
+                                                                            };
+                                                                            stack[next1] = ValVisitFrame {
+                                                                                kind: VAL_FRAME_TYPE,
+                                                                                primary: field.child_type_id,
+                                                                                secondary: 0u64,
+                                                                                length: 0u64
+                                                                            };
+                                                                            validate_required_type_loop(
+                                                                                known_words,
+                                                                                requiring_words,
+                                                                                visited_words,
+                                                                                pending,
+                                                                                req_step_budget,
+                                                                                decls,
+                                                                                decl_count,
+                                                                                fields,
+                                                                                evidence,
+                                                                                evidence_count,
+                                                                                evidence_segs,
+                                                                                opaque_identity,
+                                                                                argument_index,
+                                                                                stack,
+                                                                                next2,
+                                                                                active,
+                                                                                active_len,
+                                                                                path_stack,
+                                                                                path_len + 1u64,
+                                                                                remaining_steps - 1u64
+                                                                            )
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
-                                                        }
                                                     }
                                             }
                                         }

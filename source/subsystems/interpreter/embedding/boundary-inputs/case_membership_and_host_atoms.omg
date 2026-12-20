@@ -220,17 +220,21 @@ public machine validate_projected_host_atom_binding(
     reaches none {
     match check.parameter_access == ATOM_ACCESS_OWNED {
         true -> HOST_ATOM_ERR_OWNED_PARAMETER,
-        false -> {
-            let metadata_matches: bool = check.atom_path_is_empty && check.structural_type_matches && check.qualifications_match && check.projected_qualifications_match;
-            match !metadata_matches {
-                true -> HOST_ATOM_ERR_METADATA_MISMATCH,
-                false ->
-                    match check.overlaps_owned_home || check.overlaps_existing_host_atom {
-                        true -> HOST_ATOM_ERR_HOME_OVERLAP,
-                        false -> HOST_ATOM_OK
+        false ->
+            match check.parameter_access == ATOM_ACCESS_SHARED_BORROW || check.parameter_access == ATOM_ACCESS_MUTABLE_BORROW {
+                false -> HOST_ATOM_ERR_METADATA_MISMATCH,
+                true -> {
+                    let metadata_matches: bool = check.atom_path_is_empty && check.structural_type_matches && check.qualifications_match && check.projected_qualifications_match;
+                    match !metadata_matches {
+                        true -> HOST_ATOM_ERR_METADATA_MISMATCH,
+                        false ->
+                            match check.overlaps_owned_home || check.overlaps_existing_host_atom {
+                                true -> HOST_ATOM_ERR_HOME_OVERLAP,
+                                false -> HOST_ATOM_OK
+                            }
                     }
+                }
             }
-        }
     }
 }
 
@@ -316,7 +320,38 @@ public machine filter_active_projected_qualifications(
 ) -> ActiveQualificationFilterResult
     requires count <= rows.length
     reaches none {
-    scan_rows(rows, count, discriminators, 0u64, 0u64)
+    let preflight_status: u8 = preflight_rows(@rows[..], count, discriminators, 0u64);
+    match preflight_status != CASE_PROJ_ACTIVE {
+        true -> ActiveQualificationFilterResult { status: preflight_status, kept_count: 0u64 },
+        false -> scan_rows(rows, count, discriminators, 0u64, 0u64)
+    }
+
+    machine preflight_rows(
+        rows: @[ProjectedQualificationRow],
+        count: u64,
+        discriminators: @[CaseDiscriminatorCheck],
+        index: u64
+    ) -> u8
+        requires count <= rows.length && index <= count
+        terminates by count - index {
+        transition index < count {
+            false -> CASE_PROJ_ACTIVE,
+            true -> {
+                let row: ProjectedQualificationRow = rows[index];
+                match row.discriminator_start <= discriminators.length && row.discriminator_count <= discriminators.length - row.discriminator_start {
+                    false -> CASE_PROJ_ERR_MISSING_DISCRIMINATOR,
+                    true -> {
+                        let disc_slice: @[CaseDiscriminatorCheck] = @discriminators[row.discriminator_start..row.discriminator_start + row.discriminator_count];
+                        let verdict: u8 = evaluate_case_projection_discriminators(disc_slice);
+                        match verdict == CASE_PROJ_ACTIVE || verdict == CASE_PROJ_INACTIVE {
+                            true -> preflight_rows(rows, count, discriminators, index + 1u64),
+                            false -> verdict
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     machine scan_rows(
         rows: @mutable [ProjectedQualificationRow],

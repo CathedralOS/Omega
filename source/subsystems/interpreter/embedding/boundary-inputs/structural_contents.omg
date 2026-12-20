@@ -268,9 +268,16 @@ public machine verify_contents_paths_strictly_sorted(
 ) -> bool
     requires count <= paths.length
     reaches none {
-    match count <= 1u64 {
+    match count == 0u64 {
         true -> true,
-        false -> verify_strictly_sorted_loop(paths, count, segs, 1u64)
+        false ->
+            match count == 1u64 {
+                true -> {
+                    let only: ContentsPathSpan = paths[0u64];
+                    only.start <= segs.length && only.len <= segs.length - only.start
+                },
+                false -> verify_strictly_sorted_loop(paths, count, segs, 1u64)
+            }
     }
 }
 
@@ -1081,7 +1088,7 @@ machine all_sequence_paths_in_range(
         false -> true,
         true -> {
             let span: ContentsPathSpan = paths[index];
-            let head_ok: bool = match span.len > 0u64 && span.start < segs.length {
+            let head_ok: bool = match span.len > 0u64 && span.start < segs.length && span.len <= segs.length - span.start {
                 false -> false,
                 true -> {
                     let head: ContentsPathSegment = segs[span.start];

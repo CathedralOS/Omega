@@ -113,11 +113,12 @@ public machine validate_byte_view_handback(
     argument_access: u8
 ) -> u8
     reaches none {
+    let access_valid: bool = argument_access <= BYTE_ACCESS_WRITE_ONLY_BORROW;
     let mutable_bidirectional_ok: bool = match argument_access == BYTE_ACCESS_MUTABLE_BORROW {
         true -> required_implies_original,
         false -> true
     };
-    match projected_qualifications_empty && original_implies_required && mutable_bidirectional_ok {
+    match access_valid && projected_qualifications_empty && original_implies_required && mutable_bidirectional_ok {
         true -> BYTE_ARRAY_OK,
         false -> BYTE_ARRAY_ERR_HANDBACK_MISMATCH
     }
@@ -522,12 +523,16 @@ public machine classify_byte_array_establishment(
             match spec.collection_storage == COLLECTION_STORAGE_BORROWED {
                 true -> classify_borrowed_establishment(spec),
                 false ->
-                    match spec.source_access == BYTE_ACCESS_SHARED_BORROW && spec.extent_kind == COLLECTION_EXTENT_LIVE_LENGTH {
-                        true -> ESTABLISH_BOUNDED_OWNER_SNAPSHOT,
-                        false ->
-                            match spec.has_aggregate_view_tip {
-                                true -> classify_aggregate_tip_establishment(spec),
-                                false -> classify_backing_establishment(spec)
+                    match spec.collection_storage == COLLECTION_STORAGE_BACKING {
+                        false -> ESTABLISH_ERR_INVALID_BACKING,
+                        true ->
+                            match spec.source_access == BYTE_ACCESS_SHARED_BORROW && spec.extent_kind == COLLECTION_EXTENT_LIVE_LENGTH {
+                                true -> ESTABLISH_BOUNDED_OWNER_SNAPSHOT,
+                                false ->
+                                    match spec.has_aggregate_view_tip {
+                                        true -> classify_aggregate_tip_establishment(spec),
+                                        false -> classify_backing_establishment(spec)
+                                    }
                             }
                     }
             }
