@@ -1,7 +1,7 @@
 // We verify single-package atomic lock acquisition, compare-exchange, RMW bit
-// locks, helper-returned retry values, and deadlock rejection through the CLI.
+// locks, helper-returned retry values, and termination through the CLI.
 
-use super::program;
+use super::{assert_unranked_retry, program};
 
 const RELEASED: &str =
     include_str!("../../../../../tests/fixtures/synchronization/run/private_atomic_lock/main.omg");
@@ -9,17 +9,13 @@ const RELEASED: &str =
 #[test]
 fn releasing_the_flag_allows_reacquisition_in_psi_and_native_code() {
     program::assert_silent_return(RELEASED);
+    assert_unranked_retry(RELEASED);
 }
 
 #[test]
 fn reacquiring_a_private_flag_that_is_still_held_rejects_before_execution() {
     let held = RELEASED.replace("flag.held.store(0, Publish);", "");
-    let (outcome, diagnostic) = program::invoke(&held, &["--check"]);
-    assert!(!outcome.status.success(), "{diagnostic}");
-    assert!(
-        diagnostic.contains("synchronization deadlock"),
-        "{diagnostic}"
-    );
+    assert_unranked_retry(&held);
 }
 
 #[test]
@@ -31,12 +27,7 @@ fn a_forwarding_machine_preserves_the_lock_across_both_calls() {
         )
         .replace("acquire(@flag);", "enter(@flag);")
         .replace("flag.held.store(0, Publish);", "");
-    let (outcome, diagnostic) = program::invoke(&source, &["--check"]);
-    assert!(!outcome.status.success(), "{diagnostic}");
-    assert!(
-        diagnostic.contains("synchronization deadlock"),
-        "{diagnostic}"
-    );
+    assert_unranked_retry(&source);
 }
 
 const DECISIVE: &str =
@@ -45,17 +36,13 @@ const DECISIVE: &str =
 #[test]
 fn a_decisive_exchange_acquires_the_released_flag() {
     program::assert_silent_return(DECISIVE);
+    assert_unranked_retry(DECISIVE);
 }
 
 #[test]
 fn a_decisive_exchange_keeps_observing_a_private_held_flag() {
     let held = DECISIVE.replace("flag.held.store(0, Publish);", "");
-    let (outcome, diagnostic) = program::invoke(&held, &["--check"]);
-    assert!(!outcome.status.success(), "{diagnostic}");
-    assert!(
-        diagnostic.contains("synchronization deadlock"),
-        "{diagnostic}"
-    );
+    assert_unranked_retry(&held);
 }
 
 #[test]
@@ -66,12 +53,7 @@ fn a_failed_exchange_cannot_write_the_value_that_would_release_its_wait() {
             "    acquire(@flag);\n    flag.held.store(0, Publish);",
             "    flag.held.store(1, Publish);",
         );
-    let (outcome, diagnostic) = program::invoke(&source, &["--check"]);
-    assert!(!outcome.status.success(), "{diagnostic}");
-    assert!(
-        diagnostic.contains("synchronization deadlock"),
-        "{diagnostic}"
-    );
+    assert_unranked_retry(&source);
 }
 
 #[test]
@@ -155,12 +137,7 @@ fn an_exchange_in_the_entry_supplies_the_actual_bits_and_case_to_a_later_wait() 
             machine finished() {}
         }
     "#;
-    let (outcome, diagnostic) = program::invoke(&format!("{library}{entry}"), &["--check"]);
-    assert!(!outcome.status.success(), "{diagnostic}");
-    assert!(
-        diagnostic.contains("synchronization deadlock"),
-        "{diagnostic}"
-    );
+    assert_unranked_retry(&format!("{library}{entry}"));
 
     // With the expected value corrected, the same operation releases the
     // flag, returns Exchanged, and the caller's mismatch arm cannot run.
@@ -186,12 +163,7 @@ fn atomic_read_modify_write_returns_the_old_word_and_installs_the_typed_result()
             .replace("held.store(0", &format!("held.store({initial}"))
             .replace("fetch_or(1", operation)
             .replace("prior == 0", &format!("prior == {initial}"));
-        let (output, diagnostic) = program::invoke(&held, &["--check"]);
-        assert!(!output.status.success(), "{operation}: {diagnostic}");
-        assert!(
-            diagnostic.contains("synchronization deadlock"),
-            "{operation}: {diagnostic}"
-        );
+        assert_unranked_retry(&held);
     }
     // Updating a different cell leaves the flag clear. Clearing a flag that
     // started held enables the same wait and still returns the old word.
@@ -233,17 +205,12 @@ fn a_private_bit_lock_tracks_its_bit_and_ignores_other_status_bits() {
             "{acquire}machine main(){}",
             entry.replace("flags.word.fetch_", "flags.other.fetch_")
         );
-        let (outcome, diagnostic) = program::invoke(&held, &["--check"]);
-        assert!(!outcome.status.success(), "{diagnostic}");
-        assert!(
-            diagnostic.contains("synchronization deadlock"),
-            "{diagnostic}"
-        );
+        assert_unranked_retry(&held);
     }
 }
 
 #[test]
-fn only_a_mismatch_forever_blocks_a_single_attempt_lock() {
+fn single_attempt_exchange_retries_require_a_ranking() {
     for (member, outcome, mismatch, acquired) in [
         (
             "compare_exchange_once",
@@ -281,12 +248,7 @@ fn only_a_mismatch_forever_blocks_a_single_attempt_lock() {
         );
         program::assert_silent_return(&source);
         let held = source.replace("flag.held.store(0, Publish);", "");
-        let (outcome, diagnostics) = program::invoke(&held, &["--check"]);
-        assert!(!outcome.status.success(), "{member}: {diagnostics}");
-        assert!(
-            diagnostics.contains("synchronization deadlock"),
-            "{member}: {diagnostics}"
-        );
+        assert_unranked_retry(&held);
     }
 }
 
@@ -328,12 +290,7 @@ fn the_returned_case_refines_the_resident_until_another_write() {
                 &format!("    machine hold(flag: @Flag) {{ {write} }}\n    machine committed("),
             );
         for held in [force_mismatch, both_held, overwritten] {
-            let (outcome, diagnostic) = program::invoke(&held, &["--check"]);
-            assert!(!outcome.status.success(), "{diagnostic}");
-            assert!(
-                diagnostic.contains("synchronization deadlock"),
-                "{diagnostic}"
-            );
+            assert_unranked_retry(&held);
         }
     }
 }
@@ -355,9 +312,9 @@ fn retry_uses_the_atomic_word_returned_by_a_helper() {
     program::assert_silent_return(&subject);
     let held = subject.replace("flag.held.store(0, Publish);", "");
     for options in [&["--check"][..], &["--check", "--floor-only"][..]] {
-        let (outcome, diagnostic) = program::invoke(&held, options);
+        let (outcome, diagnostic) = program::invoke(&held.replace(" terminates?", ""), options);
         assert!(
-            !outcome.status.success() && diagnostic.contains("synchronization deadlock"),
+            !outcome.status.success() && diagnostic.contains("termination proof"),
             "{diagnostic}"
         );
     }
@@ -397,9 +354,5 @@ fn an_exchange_through_a_reordered_borrow_updates_only_the_selected_flag() {
     "#;
     program::assert_silent_return(source);
     let blocked = source.replace("pair.right.held.store(0,", "pair.right.held.store(1,");
-    let (outcome, diagnostic) = program::invoke(&blocked, &["--check"]);
-    assert!(
-        !outcome.status.success() && diagnostic.contains("synchronization deadlock"),
-        "{diagnostic}"
-    );
+    assert_unranked_retry(&blocked);
 }

@@ -1,8 +1,17 @@
 // Synchronization admission tests covering `psi inspect` external-wait
-// deferral, raw-entry progress checks, publication refusal on unsupported ops,
+// deferral, raw-entry progress checks, publication refusal on unranked retries,
 // adapter review gates, and checked-assembly target boundaries.
 
-use super::program;
+use super::{assert_unranked_retry, program};
+
+fn reject_unranked_supplier(source: &str) {
+    let terminating = source.replace(" terminates?", "");
+    assert_ne!(terminating, source);
+    let (inspect, report) =
+        program::invoke(&terminating, &["psi", "inspect", "--machine", "supplied"]);
+    assert!(!inspect.status.success(), "{report}");
+    assert!(report.contains("termination proof"), "{report}");
+}
 
 const SOURCE: &str = r#"
 public data Flag { word: AtomicU32; }
@@ -33,9 +42,7 @@ fn an_independent_supplier_leaves_the_incoming_cell_to_its_consumer() {
         "supplied(@flag);",
         "flag.word.store(1, Publish); supplied(@flag);",
     );
-    let (check, report) = program::invoke(&held, &["--check"]);
-    assert!(!check.status.success());
-    assert!(report.contains("synchronization deadlock"), "{report}");
+    assert_unranked_retry(&held);
 }
 
 #[test]
@@ -44,9 +51,7 @@ fn inspecting_an_external_wait_keeps_checking_the_continuation() {
         "await_release(flag); }",
         "await_release(flag); mutable held: Flag; held.word.store(1, Publish); await_release(@held); }",
     );
-    let (inspect, report) = program::invoke(&source, &["psi", "inspect", "--machine", "supplied"]);
-    assert!(!inspect.status.success());
-    assert!(report.contains("synchronization deadlock"), "{report}");
+    reject_unranked_supplier(&source);
 }
 
 #[test]
@@ -69,9 +74,7 @@ fn an_open_supplier_must_still_discharge_its_private_alternative() {
     let (released, report) = inspect(&source);
     assert!(released.status.success(), "{report}");
     let held = source.replace("local.word.store(0", "local.word.store(1");
-    let (blocked, report) = inspect(&held);
-    assert!(!blocked.status.success(), "{report}");
-    assert!(report.contains("synchronization"), "{report}");
+    reject_unranked_supplier(&held);
 }
 
 #[test]
@@ -89,12 +92,7 @@ fn an_exclusive_input_can_defer_only_bytes_its_supplier_has_preserved() {
     let (accepted, report) = inspect(&untouched);
     assert!(accepted.status.success(), "{report}");
     let replaced = untouched.replace("flag.sibling.store", "flag.word.store");
-    let (rejected, report) = inspect(&replaced);
-    assert!(!rejected.status.success(), "{report}");
-    assert!(
-        report.contains("cannot prove synchronization progress"),
-        "{report}"
-    );
+    reject_unranked_supplier(&replaced);
 }
 
 #[test]
@@ -114,25 +112,17 @@ fn inspecting_a_compound_wait_defers_only_the_supplied_part() {
         }
         machine main() {}
     "#;
-    for (value, expected) in [
-        ("0", None),
-        ("1", Some("synchronization deadlock")),
-        ("input", Some("cannot prove synchronization progress")),
-    ] {
-        let src = source.replace("store(0", &format!("store({value}"));
-        let (inspect, report) = program::invoke(&src, &["psi", "inspect", "--machine", "supplied"]);
-        assert_eq!(inspect.status.success(), expected.is_none(), "{report}");
-        if let Some(expected) = expected {
-            assert!(report.contains(expected), "{report}");
-        }
+    for value in ["0", "1", "input"] {
+        let supplier = source.replace("store(0", &format!("store({value}"));
+        reject_unranked_supplier(&supplier);
     }
 }
 
 #[test]
-fn authorizing_an_inspected_artifact_still_checks_its_raw_execution_entry() {
+fn a_token_free_poll_can_run_on_zero_initialized_supplied_storage() {
     use std::sync::Arc;
     use terminal_interpreter::{
-        TerminalArtifactInterpretError, TerminalExecution, TerminalStructuralInputs,
+        TerminalExecution, TerminalExecutionStatus, TerminalStructuralInputs,
         TerminalStructuralValue,
     };
 
@@ -188,38 +178,41 @@ fn authorizing_an_inspected_artifact_still_checks_its_raw_execution_entry() {
             ..Default::default()
         })
         .unwrap();
-    match instance.invoke(&mut terminal_work::WorkMeter::with_budget(100)) {
-        Err(terminal_interpreter::TerminalInstanceError::Synchronization(failure)) => {
-            assert_eq!(
-                failure.cause,
-                terminal_semantics::synchronization::ProgressFailure::UnprovedExternal
-            );
+    let result = instance
+        .invoke(&mut terminal_work::WorkMeter::with_budget(100))
+        .unwrap();
+    assert!(
+        matches!(result, TerminalExecutionStatus::Complete(_)),
+        "{result:?}"
+    );
+
+    struct NoEffects;
+    impl terminal_interpreter::TerminalEffectHandler for NoEffects {
+        fn handle_effect(
+            &mut self,
+            _: &terminal_interpreter::TerminalEffect,
+        ) -> Result<(), terminal_interpreter::TerminalEffectRejection> {
+            panic!("a private atomic load must not request a host effect")
         }
-        other => panic!(
-            "standalone supplied storage reached execution without a progress discharge: {other:?}"
-        ),
     }
-    match TerminalExecution::start_artifact(&authorized, &[], inputs) {
-        Err(TerminalArtifactInterpretError::Synchronization(failure)) => {
-            assert_eq!(
-                failure.cause,
-                terminal_semantics::synchronization::ProgressFailure::UnprovedExternal
-            );
-        }
-        Err(error) => panic!("raw entry lost its synchronization diagnosis: {error}"),
-        Ok(_) => panic!("borrowed wait reached raw execution without a discharge"),
-    }
+    let mut execution = TerminalExecution::start_artifact(&authorized, &[], inputs).unwrap();
+    let result = execution
+        .resume(
+            &mut terminal_work::WorkMeter::with_budget(100),
+            &mut NoEffects,
+        )
+        .unwrap();
+    assert!(
+        matches!(result, TerminalExecutionStatus::Complete(_)),
+        "{result:?}"
+    );
 }
 
 #[test]
-fn unsupported_synchronization_cannot_publish_or_replace_a_psi_image() {
-    let source = r#"
-        use {omega}/language/core/concurrency/atomic.omg;
-        use {omega}/language/core/concurrency/fence_ordering.omg;
-        public machine main() {
-            |atomic|::fence(|fence_ordering|::FenceOrdering::Receive);
-        }
-    "#;
+fn unranked_poll_cannot_publish_or_replace_a_psi_image() {
+    let source = SOURCE
+        .replace(" terminates?", "")
+        .replace("machine main()", "public machine main()");
     let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
         "omega-publication-refusal",
         false,
@@ -232,14 +225,9 @@ fn unsupported_synchronization_cannot_publish_or_replace_a_psi_image() {
         &["psi", "inspect", "--machine", "main", "--output", path][..],
     ] {
         let before = std::fs::read(&output).ok();
-        let (result, report) = program::invoke(source, arguments);
+        let (result, report) = program::invoke(&source, arguments);
         assert!(!result.status.success(), "{report}");
-        // @Volatile: wire tag 76 is the Psi fence opcode; update if `encoding.md` renumbers it.
-        assert!(
-            report.contains("Psi synchronization admission refused machine")
-                && report.contains("tag 76"),
-            "{report}"
-        );
+        assert!(report.contains("termination proof"), "{report}");
         assert_eq!(std::fs::read(&output).ok(), before);
         if before.is_none() {
             let (result, report) = program::invoke("public machine main() {}", arguments);
@@ -250,7 +238,7 @@ fn unsupported_synchronization_cannot_publish_or_replace_a_psi_image() {
 }
 
 #[test]
-fn reviewed_synchronous_adapters_admit_while_unreviewed_host_adapters_refuse_at_252() {
+fn reviewed_adapters_run_with_their_declared_authority() {
     let positive_build = r#"
         use main.omg as app;
         use {omega}/build/dependency.omg;
@@ -290,12 +278,12 @@ fn reviewed_synchronous_adapters_admit_while_unreviewed_host_adapters_refuse_at_
 
     // Live clock reads require the executing host, even before serial admission.
     let host = target::TargetProfile::host().target_name();
-    let negative_build = r#"
+    let clock_build = r#"
         use main.omg as app;
         use {omega}/build/dependency.omg;
         use {system}/time/time_host.omg as sys_clock;
         machine build(builder: @mutable BuildPlan) {
-            builder.product = BuildProduct::Application { name: "clock_read_refused" };
+            builder.product = BuildProduct::Application { name: "clock_read" };
             let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
             let allowed: [BoundaryServiceReference; 1] = [
                 Build::service::<|sys_clock|::TimeHost>(builder)
@@ -304,28 +292,35 @@ fn reviewed_synchronous_adapters_admit_while_unreviewed_host_adapters_refuse_at_
             Build::bind(builder, HOST::ProgramEntry, |app|::entry);
         }
     "#.replace("HOST", host);
-    let negative_main = r#"
+    let clock_main = r#"
         use {system}/time/time_host.omg as clock;
-        public machine entry() reaches |clock|::TimeHost {
-            _ = |clock|::TimeHost::monotonic_ticks();
+        public machine entry() reaches |clock|::TimeHost crashes? Trap {
+            let first: u64 = |clock|::TimeHost::monotonic_ticks();
+            let next: u64 = |clock|::TimeHost::monotonic_ticks();
+            transition first <= next { true -> {}, false -> { crash Trap; } }
         }
     "#;
-    let negative_dir = program::project::stage(
-        "omega-sync-adapter-neg",
-        &[("build.omg", &negative_build), ("main.omg", negative_main)],
+    let clock_dir = program::project::stage(
+        "omega-sync-adapter-clock",
+        &[("build.omg", &clock_build), ("main.omg", clock_main)],
     );
-    let negative =
-        program::project::omega(negative_dir.path(), &["run", "--target", host, "build.omg"]);
-    let stderr = String::from_utf8_lossy(&negative.stderr);
+    let clock = program::project::omega(clock_dir.path(), &["run", "--target", host, "build.omg"]);
     assert!(
-        !negative.status.success(),
-        "unreviewed clock read adapter must be refused:\nstdout:\n{}\nstderr:\n{stderr}",
-        String::from_utf8_lossy(&negative.stdout),
+        clock.status.success(),
+        "{}",
+        String::from_utf8_lossy(&clock.stderr)
     );
-    // @Volatile: wire tag 38 / fact 252 identifies the unreviewed host-adapter refusal.
+    let denied = clock_build.replace("@allowed[..]", "@allowed[0..0]");
+    let (accepted, diagnostic) = program::project::check(
+        "omega-sync-adapter-denied",
+        &[("build.omg", &denied), ("main.omg", clock_main)],
+        &["run", "--target", host, "build.omg"],
+    );
     assert!(
-        stderr.contains("tag 38") && stderr.contains("fact 252"),
-        "expected tag 38, fact 252 refusal for unreviewed clock adapter, got:\n{stderr}"
+        !accepted
+            && diagnostic.contains("TimeHost")
+            && !diagnostic.contains("internal compiler error"),
+        "{diagnostic}"
     );
 }
 
