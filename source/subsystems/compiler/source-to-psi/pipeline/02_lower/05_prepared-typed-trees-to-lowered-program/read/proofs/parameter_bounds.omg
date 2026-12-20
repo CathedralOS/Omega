@@ -133,11 +133,10 @@ machine retain_membership_interval(
                 false ->
                     match required.interval {
                         |ir|::EntryRange::Bounded { minimum, maximum } -> {
-                            let lower: |ir|::EntryRange = intersect(typed, current.carrier, current.interval, true, false, false, minimum);
-                            let both: |ir|::EntryRange = intersect(typed, current.carrier, lower, false, true, false, maximum);
-                            transition lower in |ir|::EntryRange::Bounded && both in |ir|::EntryRange::Bounded {
+                            let overlap: |ir|::EntryRange = intersect_membership(typed, current.carrier, current.interval, minimum, maximum);
+                            transition overlap in |ir|::EntryRange::Bounded {
                                 true -> {
-                                    current.interval = both;
+                                    current.interval = overlap;
                                     |ir|::set_domain_bounds(program, symbol, current);
                                     true
                                 },
@@ -1663,11 +1662,7 @@ machine narrow_bool_subject(
                 unwrapped,
                 false,
                 is_deref,
-                false,
-                true,
-                true,
-                false,
-                endpoint,
+                ParameterBound::Comparison { lower: true, upper: true, strict: false, endpoint: endpoint },
                 program
             );
             match narrowed && postcondition && machine_index < program.guarantees.length {
@@ -1717,7 +1712,7 @@ machine retain_machine_domain(
                                 false -> false,
                                 true -> {
                                     let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
-                                    let ok_lo: bool = narrow(
+                                    let narrowed: bool = narrow(
                                         resolved,
                                         typed,
                                         machine_row,
@@ -1726,36 +1721,16 @@ machine retain_machine_domain(
                                         subject,
                                         false,
                                         false,
-                                        false,
-                                        true,
-                                        false,
-                                        false,
-                                        minimum,
+                                        ParameterBound::Membership { minimum: minimum, maximum: maximum },
                                         program
                                     );
-                                    let ok_hi: bool = ok_lo && narrow(
-                                        resolved,
-                                        typed,
-                                        machine_row,
-                                        machine_index,
-                                        postcondition,
-                                        subject,
-                                        false,
-                                        false,
-                                        false,
-                                        false,
-                                        true,
-                                        false,
-                                        maximum,
-                                        program
-                                    );
-                                    match ok_hi && postcondition && machine_index < program.guarantees.length {
+                                    match narrowed && postcondition && machine_index < program.guarantees.length {
                                         true -> {
                                             program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
                                         },
                                         false -> {}
                                     };
-                                    ok_hi
+                                    narrowed
                                 }
                             }
                         }
@@ -2491,11 +2466,7 @@ machine compare_float(
                                         deref_var,
                                         false,
                                         is_deref,
-                                        false,
-                                        lower,
-                                        upper,
-                                        strict,
-                                        fp.key,
+                                        ParameterBound::Comparison { lower: lower, upper: upper, strict: strict, endpoint: fp.key },
                                         program
                                     );
                                     match narrowed && postcondition && !is_deref && machine_index < program.guarantees.length {
@@ -2850,11 +2821,15 @@ machine compare(
                                         subject,
                                         receiver != 0,
                                         is_deref,
-                                        scalar_ne,
-                                        lower,
-                                        upper,
-                                        strict,
-                                        endpoint,
+                                        match scalar_ne {
+                                            true -> ParameterBound::Exclusion { value: endpoint },
+                                            false -> ParameterBound::Comparison {
+                                                    lower: lower,
+                                                    upper: upper,
+                                                    strict: strict,
+                                                    endpoint: endpoint
+                                                }
+                                        },
                                         program
                                     );
                                     match narrowed && postcondition && !is_deref && machine_index < program.guarantees.length {
@@ -3098,6 +3073,14 @@ machine narrow_boundary_result(
     }
 }
 
+// Membership supplies a closed interval. Only a written comparison can
+// supply the operator for a failed call's diagnostic.
+data ParameterBound [copy] {
+    case Membership(minimum: i128, maximum: i128);
+    case Comparison(lower: bool, upper: bool, strict: bool, endpoint: i128);
+    case Exclusion(value: i128);
+}
+
 machine narrow(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -3107,11 +3090,7 @@ machine narrow(
     variable: u64,
     length: bool,
     deref: bool,
-    is_ne: bool,
-    lower: bool,
-    upper: bool,
-    strict: bool,
-    endpoint: i128,
+    bound: ParameterBound,
     program: @mutable |ir|::LoweredProgram
 ) -> bool
     requires variable < resolved.expr_syms.length && variable < resolved.result_owner.length {
@@ -3156,8 +3135,8 @@ machine narrow(
             let kind: u8 = |tside|::type_kind(@typed.pool, ty);
             let width: u64 = |tside|::type_data_b(@typed.pool, ty) as u64;
             let is_float: bool = ty == |tside|::TYPE_F32 || ty == |tside|::TYPE_F64;
-            let scalar_ok: bool = (kind == |tside|::TY_KIND_INT && width > 0 && width <= 64) || (!length && !is_ne && (kind == |tside|::TY_KIND_BOOL
-                || is_float));
+            let scalar_ok: bool = (kind == |tside|::TY_KIND_INT && width > 0 && width <= 64) || (!length && !(bound in ParameterBound::Exclusion)
+                && (kind == |tside|::TY_KIND_BOOL || is_float));
             let deref_conflict: bool = returned && deref && owner < program.deref_ensures.length && program.deref_ensures[owner].param_local != 0u32
                 && (program.deref_ensures[owner].param_local as u64) != id;
             transition {
@@ -3168,74 +3147,94 @@ machine narrow(
                         returned && deref && owner < program.deref_ensures.length -> program.deref_ensures[owner].range,
                         _ -> parameter.entry_range
                     };
-                    let range: |ir|::EntryRange = match is_ne {
-                        true -> intersect_ne(typed, ty, prior, endpoint),
-                        false -> intersect(typed, ty, prior, lower, upper, strict, endpoint)
+                    let range: |ir|::EntryRange = match bound {
+                        ParameterBound::Exclusion { value } -> intersect_ne(typed, ty, prior, value),
+                        ParameterBound::Comparison { lower, upper, strict, endpoint } -> intersect(typed, ty, prior, lower, upper, strict, endpoint),
+                        ParameterBound::Membership { minimum, maximum } -> intersect_membership(typed, ty, prior, minimum, maximum)
                     };
-                    transition {
-                        !(range in |ir|::EntryRange::Bounded) -> false,
-                        is_result -> {
-                            program.result_ranges[owner] = range;
-                            true
-                        },
-                        returned && deref -> {
-                            program.deref_ensures[owner] = |ir|::DerefPostcondition { param_local: id as u32, range: range };
-                            true
-                        },
-                        _ -> {
-                            // Keep the comparison only on the endpoint it established.
-                            // A later, weaker clause leaves the tighter one in force.
-                            match range {
-                                |ir|::EntryRange::Bounded { minimum, maximum } -> {
-                                    let written: bool = !length && kind == |tside|::TY_KIND_INT && !is_ne;
-                                    let step: i128 = match strict {
-                                        true -> 1,
-                                        false -> 0
-                                    };
-                                    program.locals[id - 1].minimum_op = match written && lower && endpoint +% step == minimum {
-                                        true ->
-                                            match {
-                                                upper -> |ir|::OP_EQ,
-                                                strict -> |ir|::OP_GT,
-                                                _ -> |ir|::OP_GE
-                                            },
-                                        false ->
-                                            match prior {
-                                                |ir|::EntryRange::Bounded { minimum as old,.. } ->
-                                                    match old == minimum {
-                                                        true -> parameter.minimum_op,
-                                                        false -> 0
-                                                    },
-                                                |ir|::EntryRange::Unrestricted -> 0
-                                            }
-                                    };
-                                    program.locals[id - 1].maximum_op = match written && upper && endpoint -% step == maximum {
-                                        true ->
-                                            match {
-                                                lower -> |ir|::OP_EQ,
-                                                strict -> |ir|::OP_LT,
-                                                _ -> |ir|::OP_LE
-                                            },
-                                        false ->
-                                            match prior {
-                                                |ir|::EntryRange::Bounded { maximum as old,.. } ->
-                                                    match old == maximum {
-                                                        true -> parameter.maximum_op,
-                                                        false -> 0
-                                                    },
-                                                |ir|::EntryRange::Unrestricted -> 0
-                                            }
-                                    };
+                    transition range {
+                        |ir|::EntryRange::Unrestricted -> false,
+                        |ir|::EntryRange::Bounded { minimum, maximum } ->
+                            match {
+                                is_result -> {
+                                    program.result_ranges[owner] = range;
+                                    true
                                 },
-                                |ir|::EntryRange::Unrestricted -> {}
-                            };
-                            program.locals[id - 1].entry_range = range;
-                            true
-                        }
+                                returned && deref -> {
+                                    program.deref_ensures[owner] = |ir|::DerefPostcondition { param_local: id as u32, range: range };
+                                    true
+                                },
+                                _ -> {
+                                    let integer_parameter: bool = !length && kind == |tside|::TY_KIND_INT;
+                                    record_interval(@mutable program.locals[id - 1], minimum, maximum, bound, integer_parameter);
+                                    true
+                                }
+                            }
                     }
                 }
             }
         }
+    }
+
+    machine record_interval(
+        parameter: @mutable |ir|::LoweredLocal,
+        minimum: i128,
+        maximum: i128,
+        bound: ParameterBound,
+        integer_parameter: bool
+    ) {
+        // Retain each prior comparison only as long as its endpoint survives.
+        parameter.minimum_op = match parameter.entry_range {
+            |ir|::EntryRange::Bounded { minimum as previous,.. } if minimum == previous -> parameter.minimum_op,
+            _ -> |ir|::OP_NONE
+        };
+        parameter.maximum_op = match parameter.entry_range {
+            |ir|::EntryRange::Bounded { maximum as previous,.. } if maximum == previous -> parameter.maximum_op,
+            _ -> |ir|::OP_NONE
+        };
+        match bound {
+            ParameterBound::Comparison { lower, upper, strict, endpoint } if integer_parameter -> {
+                let step: i128 = match strict {
+                    true -> 1,
+                    false -> 0
+                };
+                let comparison: u8 = match {
+                    lower && upper -> |ir|::OP_EQ,
+                    lower && strict -> |ir|::OP_GT,
+                    lower -> |ir|::OP_GE,
+                    strict -> |ir|::OP_LT,
+                    _ -> |ir|::OP_LE
+                };
+                match lower && endpoint +% step == minimum {
+                    true -> {
+                        parameter.minimum_op = comparison;
+                    },
+                    false -> {}
+                };
+                match upper && endpoint -% step == maximum {
+                    true -> {
+                        parameter.maximum_op = comparison;
+                    },
+                    false -> {}
+                };
+            },
+            _ -> {}
+        };
+        parameter.entry_range = |ir|::EntryRange::Bounded { minimum: minimum, maximum: maximum };
+    }
+}
+
+machine intersect_membership(
+    typed: @|tside|::TypedSyntaxSideTable,
+    carrier: u32,
+    prior: |ir|::EntryRange,
+    minimum: i128,
+    maximum: i128
+) -> |ir|::EntryRange {
+    let from_minimum: |ir|::EntryRange = intersect(typed, carrier, prior, true, false, false, minimum);
+    transition from_minimum {
+        |ir|::EntryRange::Bounded { .. } -> intersect(typed, carrier, from_minimum, false, true, false, maximum),
+        |ir|::EntryRange::Unrestricted -> |ir|::EntryRange::Unrestricted
     }
 }
 
