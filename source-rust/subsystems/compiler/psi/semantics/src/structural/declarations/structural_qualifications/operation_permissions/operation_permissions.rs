@@ -1844,11 +1844,12 @@ impl<'a> Permissions<'_, 'a> {
         Ok(())
     }
 
-    // The selected implementations are checked independently. Admit whole
+    // Check operands against the requirement even when no target selects
+    // a provider for the enclosing implementation. Admit whole
     // values and mutable element views for the caller-side proof below. A
     // view still needs one traceable loan of inline data. Raw byte views
     // and nested loans stay on the public effect path.
-    fn selected_operand_call(&self, boundary: semantic_vocabulary::BoundaryMachineId) -> bool {
+    fn provider_operand_call(&self, boundary: semantic_vocabulary::BoundaryMachineId) -> bool {
         let Some(header) = self.module.boundary_machine(boundary) else {
             return false;
         };
@@ -1881,11 +1882,8 @@ impl<'a> Permissions<'_, 'a> {
         {
             return false;
         }
-        crate::descriptor_results::boundary_calls::selected_checked_provider_bodies(
-            self.module,
-            header,
-        )
-        .is_some_and(|bodies| !bodies.is_empty())
+        crate::descriptor_results::boundary_calls::checked_provider_bodies(self.module, header)
+            .is_some()
     }
 
     fn accesses_through_public_calls(
@@ -1938,12 +1936,12 @@ impl<'a> Permissions<'_, 'a> {
                             .any(|service| !self.module.is_core_operand_bounded_service(service))
                     })
             {
-                // A direct native call or a selected provider can still
+                // A direct native call or a provider requirement can still
                 // have entirely unrestricted operands.
                 // Prove this from the caller's actual storage, independently
                 // of any authority the implementation holds.
                 if !(self.direct_calling_signature(*boundary)
-                    || self.selected_operand_call(*boundary))
+                    || self.provider_operand_call(*boundary))
                     || !self.ungoverned_boundary_call(
                         machine,
                         *position,

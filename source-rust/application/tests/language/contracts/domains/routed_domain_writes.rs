@@ -973,6 +973,66 @@ machine build(builder: @mutable BuildPlan) {
 }
 
 #[test]
+fn an_unselected_host_call_checks_its_operands_without_supplying_a_provider() {
+    let declarations = DECLARATIONS
+        .replace("WRITERS", "[]")
+        .replace("amount: u32", "amount: [Counter; 2]");
+    let source = r#"use {omega}/language/core/authority/presentation_authority.omg as presentation;
+DECLARATIONS
+public data Counter [copy] { value: u32; }
+
+public boundary trait Change {
+    machine update(counters: @mutable [Counter]) -> bool
+        reaches |presentation|::WindowManagement;
+}
+
+machine forward(counters: @mutable [Counter]) -> bool
+    reaches |presentation|::WindowManagement {
+    Change::update(counters)
+}
+
+public machine edit() reaches |presentation|::WindowManagement {
+    let zero: Counter = Counter { value: 0 };
+    mutable fixed: Ticket in Stamped = stamp(Ticket { amount: [zero, zero] });
+    mutable scratch: Ticket = Ticket { amount: [zero, zero] };
+    _ = forward(@mutable FIELD.amount[1..2]);
+}
+
+public machine idle() {}
+"#;
+    let build = r#"use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "record_slice" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::ENTRY);
+}"#;
+    for (label, entry, field, refusal) in [
+        ("unused-host", "idle", "scratch", None),
+        (
+            "unused-sealed",
+            "idle",
+            "fixed",
+            Some("not allowed to write"),
+        ),
+        ("required-host", "edit", "scratch", Some("no provider")),
+    ] {
+        let main = source
+            .replace("DECLARATIONS", &declarations)
+            .replace("FIELD", field);
+        let build = build.replace("ENTRY", entry);
+        let (ok, report) = project::check(
+            label,
+            &[("main.omg", &main), ("build.omg", &build)],
+            &["--check", "--target", "linux_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, refusal.is_none(), "{label}: {report}");
+        if let Some(message) = refusal {
+            assert!(report.contains(message), "{label}: {report}");
+        }
+    }
+}
+
+#[test]
 fn native_mutable_byte_view_checks_the_callers_backing() {
     // Native calls are checked only. No foreign routine is loaded or executed.
     let source = r#"use {omega}/language/core/memory/access.omg;
