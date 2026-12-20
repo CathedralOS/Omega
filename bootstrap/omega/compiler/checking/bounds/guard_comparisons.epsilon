@@ -3821,11 +3821,19 @@ machine OmegaScalarCompiler::same_scalar_place(@mutable self, left: i32, right: 
 // Checked fixed-array or slice reads can recur at distinct source positions on
 // a pure edge. Retain both the backing descriptor and the selected element's identity.
 machine OmegaScalarCompiler::same_index_read(@mutable self, expression: i32, other: i32) -> i32 {
-    transition self.value_kinds[expression] {
-        OmegaCheckedValueKind::IndexedRead -> check_other()
-        OmegaCheckedValueKind::SliceRead -> check_other_slice(self.value_payloads[expression])
-        OmegaCheckedValueKind::ProjectedRead -> check_other_proj(self.value_payloads[expression])
-        _ -> 0
+    let lhs: i32 = self.unwrap_unsigned_widening(expression);
+    let rhs: i32 = self.unwrap_unsigned_widening(other);
+    transition (lhs != expression) || (rhs != other) {
+        true -> self.same_index_read(lhs, rhs)
+        _ -> dispatch()
+    }
+    machine dispatch() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::IndexedRead -> check_other()
+            OmegaCheckedValueKind::SliceRead -> check_other_slice(self.value_payloads[expression])
+            OmegaCheckedValueKind::ProjectedRead -> check_other_proj(self.value_payloads[expression])
+            _ -> 0
+        }
     }
     machine check_other_proj(fld: i32) {
         let state: i32 = self.value_states[expression];
