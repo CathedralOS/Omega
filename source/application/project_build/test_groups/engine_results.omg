@@ -55,12 +55,12 @@ public machine judge(
                         true -> psi_result,
                         false -> |diagnostic|::Failure::NativeUnavailable
                     },
-                Native::Unavailable -> optional(plan, compare, psi_result, |diagnostic|::Failure::NativeUnavailable),
-                Native::Unsupported -> optional(plan, compare, psi_result, |diagnostic|::Failure::NativeUnsupported),
-                Native::SpawnFailed -> optional(plan, compare, psi_result, |diagnostic|::Failure::NativeSpawnFailed),
-                Native::EmissionFailed -> |diagnostic|::Failure::NativeEmissionFailed,
-                Native::StageFailed -> |diagnostic|::Failure::NativeStageFailed,
-                Native::Incomplete -> |diagnostic|::Failure::NativeIncomplete,
+                Native::Unavailable -> missing(plan, compare, psi_result, |diagnostic|::Failure::NativeUnavailable),
+                Native::Unsupported -> missing(plan, compare, psi_result, |diagnostic|::Failure::NativeUnsupported),
+                Native::SpawnFailed -> missing(plan, compare, psi_result, |diagnostic|::Failure::NativeSpawnFailed),
+                Native::EmissionFailed -> missing(plan, compare, psi_result, |diagnostic|::Failure::NativeEmissionFailed),
+                Native::StageFailed -> missing(plan, compare, psi_result, |diagnostic|::Failure::NativeStageFailed),
+                Native::Incomplete -> missing(plan, compare, psi_result, |diagnostic|::Failure::NativeIncomplete),
                 Native::Observed { status, stdout_length, stderr_length } -> {
                     let exits: bool = match psi {
                         Psi::Disabled -> false,
@@ -97,14 +97,18 @@ public machine judge(
     }
 }
 
-machine optional(
+// Only pre-start unavailability may be skipped, and only after a
+// successful Psi run. A missing observation never permits comparison.
+machine missing(
     plan: |engine_plan|::Plan,
     compare: bool,
-    psi_result: |diagnostic|::Failure,
-    unavailable: |diagnostic|::Failure
+    psi: |diagnostic|::Failure,
+    native: |diagnostic|::Failure
 ) -> |diagnostic|::Failure {
-    match plan.psi && !compare && !plan.native_required {
-        true -> psi_result,
-        false -> unavailable
+    let unavailable: bool = native in |diagnostic|::Failure::NativeUnavailable || native in |diagnostic|::Failure::NativeUnsupported || native in |diagnostic|::Failure::NativeSpawnFailed;
+    transition {
+        !plan.psi -> native,
+        unavailable && !compare && !plan.native_required && psi in |diagnostic|::Failure::None -> psi,
+        _ -> |diagnostic|::partial(psi, native, compare)
     }
 }

@@ -1,3 +1,4 @@
+use comparison_diagnostic_test.omg as messages;
 use engine_results.omg as results;
 use comparison_diagnostic.omg as diagnostic;
 use engine_plan.omg;
@@ -57,7 +58,10 @@ public machine only_comparison_requires_equal_observations()
     let plan: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native: true, .. };
     check(outcome(plan, false, returned(), observed(0i32)) in |diagnostic|::Failure::None);
     check(outcome(plan, true, returned(), observed(0i32)) in |diagnostic|::Failure::StdoutDiffers);
-    check(outcome(plan, true, returned(), |results|::Native::SpawnFailed) in |diagnostic|::Failure::NativeSpawnFailed);
+    |messages|::verify(
+        outcome(plan, true, returned(), |results|::Native::SpawnFailed),
+        "not run on native: could not start executable; passed on Psi interpreter; native/Psi comparison unavailable because both observations are required"
+    );
 }
 
 public machine optional_does_not_hide_a_started_failure()
@@ -65,12 +69,22 @@ public machine optional_does_not_hide_a_started_failure()
     crashes? Trap {
     let plan: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native: true, .. };
     check(outcome(plan, false, returned(), |results|::Native::SpawnFailed) in |diagnostic|::Failure::None);
-    check(outcome(plan, false, returned(), |results|::Native::Incomplete) in |diagnostic|::Failure::NativeIncomplete);
-    check(outcome(plan, false, returned(), |results|::Native::EmissionFailed) in |diagnostic|::Failure::NativeEmissionFailed);
+    |messages|::verify(
+        outcome(plan, false, returned(), |results|::Native::Incomplete),
+        "has an incomplete result on the native engine; passed on Psi interpreter"
+    );
+    |messages|::verify(
+        outcome(plan, false, returned(), |results|::Native::EmissionFailed),
+        "could not compile registered test to native executable; passed on Psi interpreter"
+    );
     check(outcome(plan, false, returned(), observed(1i32)) in |diagnostic|::Failure::Expectations);
     let bad: |results|::Psi = |results|::Psi::Ran {
         capture: |engine|::CapturedExecution { event: |engine|::RunEvent::Crashed { cause: 1u8 }, .. }
     };
+    |messages|::verify(
+        outcome(plan, true, bad, |results|::Native::Incomplete),
+        "failed on the Psi interpreter engine: crashed with Trap; has an incomplete result on the native engine; native/Psi comparison unavailable because both observations are required"
+    );
     check(outcome(plan, false, bad, observed(0i32)) in |diagnostic|::Failure::Expectations);
 }
 
@@ -103,8 +117,14 @@ public machine required_and_disabled_engines_stay_distinct()
     satisfies EngineResultTests::run
     crashes? Trap {
     let must: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native: true, native_required: true, .. };
-    check(outcome(must, false, returned(), |results|::Native::SpawnFailed) in |diagnostic|::Failure::NativeSpawnFailed);
-    check(outcome(must, false, returned(), |results|::Native::Unsupported) in |diagnostic|::Failure::NativeUnsupported);
+    |messages|::verify(
+        outcome(must, false, returned(), |results|::Native::SpawnFailed),
+        "not run on native: could not start executable; passed on Psi interpreter"
+    );
+    |messages|::verify(
+        outcome(must, false, returned(), |results|::Native::Unsupported),
+        "not run on native: unsupported services or termination handling; passed on Psi interpreter"
+    );
     let psi: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native_disabled: true, .. };
     check(outcome(psi, false, returned(), |results|::Native::Disabled) in |diagnostic|::Failure::None);
     check(outcome(psi, false, returned(), observed(0i32)) in |diagnostic|::Failure::NativeUnavailable);

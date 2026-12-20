@@ -26,6 +26,49 @@ public data Failure [copy] {
     case MissingObservation;
 }
 
+// Combine two independently assessed runs when at least one lacks a
+// complete observation. Never compare captured prefixes or infer agreement.
+public machine partial(
+    psi: Failure,
+    native: Failure,
+    compare: bool
+) -> Failure {
+    Failure::Expectations {
+        psi: psi_report(psi),
+        native: native_report(native),
+        compared: compare,
+        verdict: |assess|::OBS_CMP_MISSING_OBSERVATION,
+        offset: 0
+    }
+}
+
+machine psi_report(
+    result: Failure
+) -> |streams|::Report {
+    match result {
+        Failure::Expectations { psi,.. } -> psi,
+        Failure::None -> |streams|::Report { termination: |streams|::End::Returned, .. },
+        Failure::PsiWorkExhausted -> |streams|::Report { termination: |streams|::End::WorkExhausted, .. },
+        Failure::PsiIncomplete -> |streams|::Report { termination: |streams|::End::Incomplete, .. },
+        _ -> |streams|::Report { termination: |streams|::End::InvalidPsi, .. }
+    }
+}
+
+machine native_report(
+    result: Failure
+) -> |streams|::Report {
+    match result {
+        Failure::Expectations { native,.. } -> native,
+        Failure::None -> |streams|::Report { termination: |streams|::End::Returned, .. },
+        Failure::NativeUnavailable -> |streams|::Report { termination: |streams|::End::NoNativeHost, .. },
+        Failure::NativeUnsupported -> |streams|::Report { termination: |streams|::End::Unsupported, .. },
+        Failure::NativeSpawnFailed -> |streams|::Report { termination: |streams|::End::SpawnFailed, .. },
+        Failure::NativeEmissionFailed -> |streams|::Report { termination: |streams|::End::EmissionFailed, .. },
+        Failure::NativeStageFailed -> |streams|::Report { termination: |streams|::End::StageFailed, .. },
+        _ -> |streams|::Report { termination: |streams|::End::Incomplete, .. }
+    }
+}
+
 public machine from_verdict(
     assessed: |assess|::AssessmentOutcome,
     comparison: |assess|::CompareObservationsResult

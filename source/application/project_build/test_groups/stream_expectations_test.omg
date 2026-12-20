@@ -93,7 +93,10 @@ public machine incomplete_capture_never_matches_a_prefix()
     crashes? Trap {
     mutable expected: |streams|::Expectations;
     |streams|::clear(@mutable expected);
-    check(compare(@expected, "x", "x", 2) in |diagnostic|::Failure::NativeIncomplete);
+    |messages|::verify(
+        compare(@expected, "x", "x", 2),
+        "has an incomplete result on the native engine; passed on Psi interpreter; native/Psi comparison unavailable because both observations are required"
+    );
     let run: |engine|::CapturedExecution = |engine|::CapturedExecution { event: |engine|::RunEvent::CompleteUnit, stdout_length: 2, .. };
     check(|expectations|::psi(@expected, 0, run, "x", "") in |diagnostic|::Failure::PsiIncomplete);
     let full: |engine|::CapturedExecution = |engine|::CapturedExecution {
@@ -122,9 +125,12 @@ public machine differing_bytes_precede_ambiguous_termination()
     };
     |messages|::verify(
         |expectations|::pair(true, @expected, 0, run, "42", "", term, 2, 0, "43", "", |plan|::TARGET_PROFILE_LINUX_X64, true),
-        "native/Psi comparison differs at stdout byte 1"
+        "has an incomplete result on the native engine: exit 0 cannot distinguish a normal return from explicit process exit; passed on Psi interpreter; native/Psi comparison differs at stdout byte 1"
     );
-    check(|expectations|::pair(true, @expected, 0, run, "42", "", term, 2, 0, "42", "", |plan|::TARGET_PROFILE_LINUX_X64, true) in |diagnostic|::Failure::TerminationUnverified);
+    |messages|::verify(
+        |expectations|::pair(true, @expected, 0, run, "42", "", term, 2, 0, "42", "", |plan|::TARGET_PROFILE_LINUX_X64, true),
+        "has an incomplete result on the native engine: exit 0 cannot distinguish a normal return from explicit process exit; passed on Psi interpreter; native/Psi comparison unavailable because the host cannot distinguish the exact termination"
+    );
 }
 
 public machine both_engines_keep_independent_differences()
@@ -225,8 +231,14 @@ public machine abort_and_invalid_events_are_not_traps()
         termination_pair(abort, false, |assess|::EXIT_OBS_SIGNALED, 4i32, "", ""),
         "failed on the Psi interpreter engine: crashed with Abort; failed on the native engine: terminated abnormally: signal 4; native/Psi comparison unavailable because the host cannot distinguish the exact termination"
     );
-    check(termination_pair(|engine|::RunEvent::Crashed { cause: 0u8 }, false, |assess|::EXIT_OBS_SIGNALED, 4i32, "", "") in |diagnostic|::Failure::PsiInvalid);
-    check(termination_pair(|engine|::RunEvent::Malformed { code: 1u8 }, false, |assess|::EXIT_OBS_EXITED, 0i32, "", "") in |diagnostic|::Failure::PsiInvalid)
+    |messages|::verify(
+        termination_pair(|engine|::RunEvent::Crashed { cause: 0u8 }, false, |assess|::EXIT_OBS_SIGNALED, 4i32, "", ""),
+        "invalid Psi execution state while running a registered test; failed on the native engine: terminated abnormally: signal 4; native/Psi comparison unavailable because both observations are required"
+    );
+    |messages|::verify(
+        termination_pair(|engine|::RunEvent::Malformed { code: 1u8 }, false, |assess|::EXIT_OBS_EXITED, 0i32, "", ""),
+        "invalid Psi execution state while running a registered test; passed on native; native/Psi comparison unavailable because both observations are required"
+    )
 }
 
 public machine keep_stream_failures_when_both_engines_trap()
