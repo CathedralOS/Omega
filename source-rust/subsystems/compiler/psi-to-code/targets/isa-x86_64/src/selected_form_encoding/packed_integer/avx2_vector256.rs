@@ -183,6 +183,8 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedUnpackHighBytesU8x32Reg
             | Kind::PackedAddU8x32Reg
             | Kind::PackedSubU8x32Reg
+            | Kind::PackedSaturatingAddU8x32Reg
+            | Kind::PackedSaturatingSubU8x32Reg
             | Kind::PackedXorU8x32Reg
             | Kind::PackedAndU8x32Reg
             | Kind::PackedOrU8x32Reg
@@ -742,6 +744,8 @@ fn spec(
         | Kind::PackedAndNotU8x32Reg
         | Kind::PackedAddU8x32Reg
         | Kind::PackedSubU8x32Reg
+        | Kind::PackedSaturatingAddU8x32Reg
+        | Kind::PackedSaturatingSubU8x32Reg
         | Kind::PackedXorU8x32Reg
         | Kind::PackedAndU8x32Reg
         | Kind::PackedOrU8x32Reg
@@ -793,6 +797,8 @@ fn spec(
                 Kind::PackedAndNotU8x32Reg => Family::PackedAndNotU8x32Reg,
                 Kind::PackedAddU8x32Reg => Family::PackedAddU8x32Reg,
                 Kind::PackedSubU8x32Reg => Family::PackedSubU8x32Reg,
+                Kind::PackedSaturatingAddU8x32Reg => Family::PackedSaturatingAddU8x32Reg,
+                Kind::PackedSaturatingSubU8x32Reg => Family::PackedSaturatingSubU8x32Reg,
                 Kind::PackedXorU8x32Reg => Family::PackedXorU8x32Reg,
                 Kind::PackedAndU8x32Reg => Family::PackedAndU8x32Reg,
                 Kind::PackedOrU8x32Reg => Family::PackedOrU8x32Reg,
@@ -981,6 +987,16 @@ fn spec(
                     right_ymm,
                 },
                 Kind::PackedSubU8x32Reg => Insn::VpsubbYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedSaturatingAddU8x32Reg => Insn::VpaddusbYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedSaturatingSubU8x32Reg => Insn::VpsubusbYmm {
                     destination_ymm,
                     left_ymm,
                     right_ymm,

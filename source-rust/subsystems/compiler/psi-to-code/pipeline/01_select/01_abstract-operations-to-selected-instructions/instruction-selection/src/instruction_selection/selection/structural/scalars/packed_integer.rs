@@ -966,6 +966,8 @@ pub(crate) fn emit(
                 | PackedIntegerBinaryOperation::NarrowPairI16x16ToU8x32Saturating
                 | PackedIntegerBinaryOperation::WrappingAddU8x32
                 | PackedIntegerBinaryOperation::WrappingSubU8x32
+                | PackedIntegerBinaryOperation::SaturatingAddU8x32
+                | PackedIntegerBinaryOperation::SaturatingSubU8x32
                 | PackedIntegerBinaryOperation::BitXorU8x32
                 | PackedIntegerBinaryOperation::BitAndU8x32
                 | PackedIntegerBinaryOperation::BitOrU8x32

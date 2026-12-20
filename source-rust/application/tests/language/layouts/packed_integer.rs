@@ -9522,7 +9522,30 @@ public machine main() crashes? Trap {
         && p88.values[0] == 0i16 && p88.values[7] == 0i16
         && p88.values[8] == 0i16 && p88.values[15] == 0i16;
 
-    transition ok_al0 && ok_al5 && ok_al15 && ok_perm {
+    // 3. u8x32::saturating_add (vpaddusb_u8x32), saturating_sub (vpsubusb_u8x32),
+    //    and from_halves (vinserti128_u8x32 reg-to-reg).
+    let sat_add: |simd|::Lanes<u8, 32> = |u8x32|::saturating_add(@low_u8, @high_u8);
+    let sat_sub: |simd|::Lanes<u8, 32> = |u8x32|::saturating_sub(@low_u8, @high_u8);
+    let lo_half: |simd|::Lanes<u8, 16> = |u8x32|::low(@low_u8);
+    let hi_half: |simd|::Lanes<u8, 16> = |u8x32|::high(@high_u8);
+    let joined: |simd|::Lanes<u8, 32> = |u8x32|::from_halves(@lo_half, @hi_half);
+    let ok_u8x32_sat_and_halves: bool =
+        sat_add.values[0] == 20u8
+        && sat_add.values[15] == 50u8
+        && sat_add.values[16] == 255u8
+        && sat_add.values[31] == 255u8
+        && sat_sub.values[0] == 0u8
+        && sat_sub.values[15] == 0u8
+        && sat_sub.values[16] == 0u8
+        && sat_sub.values[31] == 0u8
+        && |u8x32|::saturating_sub(@high_u8, @low_u8).values[0] == 20u8
+        && |u8x32|::saturating_sub(@high_u8, @low_u8).values[16] == 100u8
+        && joined.values[0] == 0u8
+        && joined.values[15] == 15u8
+        && joined.values[16] == 200u8
+        && joined.values[31] == 215u8;
+
+    transition ok_al0 && ok_al5 && ok_al15 && ok_perm && ok_u8x32_sat_and_halves {
         true -> {},
         false -> { crash Trap; }
     }

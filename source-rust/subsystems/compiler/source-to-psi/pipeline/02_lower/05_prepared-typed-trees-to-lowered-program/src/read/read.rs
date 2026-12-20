@@ -396,6 +396,16 @@ impl Program {
                     PackedIntegerBinaryOperation::WrappingSubU8x32,
                 )
             }
+            PackedIntegerPrimitive::SaturatingAddU8x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::SaturatingAddU8x32,
+                )
+            }
+            PackedIntegerPrimitive::SaturatingSubU8x32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::SaturatingSubU8x32,
+                )
+            }
             PackedIntegerPrimitive::BitXorU8x32 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::BitXorU8x32,
             ),

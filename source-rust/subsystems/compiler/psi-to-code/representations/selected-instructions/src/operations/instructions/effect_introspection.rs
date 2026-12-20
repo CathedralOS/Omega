@@ -517,6 +517,8 @@ impl SelectedInstructionKind {
             | Self::PackedWidenI16x8ToI32x8Reg
             | Self::PackedAddU8x32Reg
             | Self::PackedSubU8x32Reg
+            | Self::PackedSaturatingAddU8x32Reg
+            | Self::PackedSaturatingSubU8x32Reg
             | Self::PackedXorU8x32Reg
             | Self::PackedAndU8x32Reg
             | Self::PackedOrU8x32Reg
@@ -1624,6 +1626,8 @@ impl SelectedInstructionKind {
             | Self::PackedWidenI16x8ToI32x8Reg
             | Self::PackedAddU8x32Reg
             | Self::PackedSubU8x32Reg
+            | Self::PackedSaturatingAddU8x32Reg
+            | Self::PackedSaturatingSubU8x32Reg
             | Self::PackedXorU8x32Reg
             | Self::PackedAndU8x32Reg
             | Self::PackedOrU8x32Reg

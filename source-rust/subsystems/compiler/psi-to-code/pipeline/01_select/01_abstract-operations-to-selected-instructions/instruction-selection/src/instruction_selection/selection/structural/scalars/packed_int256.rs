@@ -26,6 +26,8 @@ pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
                 | Bin::NarrowPairI16x16ToU8x32Saturating
                 | Bin::WrappingAddU8x32
                 | Bin::WrappingSubU8x32
+                | Bin::SaturatingAddU8x32
+                | Bin::SaturatingSubU8x32
                 | Bin::BitXorU8x32
                 | Bin::BitAndU8x32
                 | Bin::BitOrU8x32
@@ -557,7 +559,7 @@ pub(super) fn emit_int256(
                 }
             }
             LegalizedScalarInstructionKind::PackedIntegerBinary {
-                operation: Bin::ConcatPairI16x8ToI16x16,
+                operation: Bin::ConcatPairI16x8ToI16x16 | Bin::ConcatPairU8x16ToU8x32,
                 ..
             } => {
                 // Load each 128-bit half via `PackedLoad128` so `vec128_promotion`
@@ -603,7 +605,7 @@ pub(super) fn emit_int256(
                 out
             }
             LegalizedScalarInstructionKind::PackedIntegerBinary {
-                operation: op @ (Bin::BroadcastPairI16x4ToI16x16 | Bin::ConcatPairU8x16ToU8x32),
+                operation: Bin::BroadcastPairI16x4ToI16x16,
                 ..
             } => {
                 // Broadcast each half from memory (a pure load, no shuffle uop),
@@ -626,12 +628,12 @@ pub(super) fn emit_int256(
                         bytes,
                         SelectedMemoryAccessRole::ReadPlace,
                     )?;
-                    let kind = if matches!(op, Bin::BroadcastPairI16x4ToI16x16) {
-                        SelectedInstructionKind::PackedBroadcastLoad64To256 { byte_offset: 0 }
-                    } else {
-                        SelectedInstructionKind::PackedBroadcastLoad128To256 { byte_offset: 0 }
-                    };
-                    builder.emit(kind, load256, &[ptr, v], provenance(row))?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedBroadcastLoad64To256 { byte_offset: 0 },
+                        load256,
+                        &[ptr, v],
+                        provenance(row),
+                    )?;
                     *half = v;
                 }
                 let out = push_typed_scratch(builder, blend_key, 2, vec256_ty)?;
@@ -812,6 +814,14 @@ pub(super) fn emit_int256(
                     Bin::WrappingSubU8x32 => (
                         SelectedInstructionKind::PackedSubU8x32Reg,
                         MachineSemanticKind::PackedSubU8x32Reg,
+                    ),
+                    Bin::SaturatingAddU8x32 => (
+                        SelectedInstructionKind::PackedSaturatingAddU8x32Reg,
+                        MachineSemanticKind::PackedSaturatingAddU8x32Reg,
+                    ),
+                    Bin::SaturatingSubU8x32 => (
+                        SelectedInstructionKind::PackedSaturatingSubU8x32Reg,
+                        MachineSemanticKind::PackedSaturatingSubU8x32Reg,
                     ),
                     Bin::BitXorU8x32 => (
                         SelectedInstructionKind::PackedXorU8x32Reg,
@@ -1290,6 +1300,8 @@ fn emit_integer_chunks_128(
             | Bin::WrappingMulI32x8
             | Bin::WrappingAddU8x32
             | Bin::WrappingSubU8x32
+            | Bin::SaturatingAddU8x32
+            | Bin::SaturatingSubU8x32
             | Bin::BitXorU8x32
             | Bin::BitAndU8x32
             | Bin::BitOrU8x32
@@ -1427,6 +1439,14 @@ fn emit_integer_chunks_128(
                     Bin::WrappingSubU8x32 => (
                         SelectedInstructionKind::PackedSubU8x16Reg,
                         MachineSemanticKind::PackedSubU8x16Reg,
+                    ),
+                    Bin::SaturatingAddU8x32 => (
+                        SelectedInstructionKind::PackedSaturatingAddU8x16Reg,
+                        MachineSemanticKind::PackedSaturatingAddU8x16Reg,
+                    ),
+                    Bin::SaturatingSubU8x32 => (
+                        SelectedInstructionKind::PackedSaturatingSubU8x16Reg,
+                        MachineSemanticKind::PackedSaturatingSubU8x16Reg,
                     ),
                     Bin::BitXorU8x32 => (
                         SelectedInstructionKind::PackedBitXorU64x2Reg,

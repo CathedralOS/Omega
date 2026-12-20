@@ -238,6 +238,8 @@ pub fn packed_integer_array_type<'types>(
         | (
             WrappingAddU8x32
             | WrappingSubU8x32
+            | SaturatingAddU8x32
+            | SaturatingSubU8x32
             | BitXorU8x32
             | BitAndU8x32
             | BitOrU8x32

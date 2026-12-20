@@ -199,6 +199,8 @@ pub enum PackedIntegerPrimitive {
     WidenI16x8ToI32x8,
     WrappingAddU8x32,
     WrappingSubU8x32,
+    SaturatingAddU8x32,
+    SaturatingSubU8x32,
     BitXorU8x32,
     BitAndU8x32,
     BitOrU8x32,
@@ -349,7 +351,7 @@ macro_rules! packed_integer_mnemonics {
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 320] = [
+    pub const ALL: [Self; 322] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -542,6 +544,8 @@ impl PackedIntegerPrimitive {
         Self::WidenI16x8ToI32x8,
         Self::WrappingAddU8x32,
         Self::WrappingSubU8x32,
+        Self::SaturatingAddU8x32,
+        Self::SaturatingSubU8x32,
         Self::BitXorU8x32,
         Self::BitAndU8x32,
         Self::BitOrU8x32,
@@ -868,6 +872,8 @@ impl PackedIntegerPrimitive {
             Self::WidenI16x8ToI32x8 => "vpmovsxwd_i16x8",
             Self::WrappingAddU8x32 => "vpaddb_u8x32",
             Self::WrappingSubU8x32 => "vpsubb_u8x32",
+            Self::SaturatingAddU8x32 => "vpaddusb_u8x32",
+            Self::SaturatingSubU8x32 => "vpsubusb_u8x32",
             Self::BitXorU8x32 => "vpxor_u8x32",
             Self::BitAndU8x32 => "vpand_u8x32",
             Self::BitOrU8x32 => "vpor_u8x32",
@@ -1140,6 +1146,8 @@ impl PackedIntegerPrimitive {
             | Self::NarrowPairI16x16ToU8x32Saturating
             | Self::WrappingAddU8x32
             | Self::WrappingSubU8x32
+            | Self::SaturatingAddU8x32
+            | Self::SaturatingSubU8x32
             | Self::BitXorU8x32
             | Self::BitAndU8x32
             | Self::BitOrU8x32

@@ -3806,6 +3806,401 @@ fn is_indirect_callable_call(kind: &SelectedInstructionKind) -> bool {
     )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UpperYmmState {
+    Clean,
+    Dirty,
+    Mixed,
+}
+
+impl UpperYmmState {
+    fn join(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Clean, Self::Clean) => Self::Clean,
+            (Self::Dirty, Self::Dirty) => Self::Dirty,
+            _ => Self::Mixed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum VZeroUpperVerificationError {
+    VZeroUpperOnNonAvxPath {
+        block: SelectedBlockId,
+        instruction: SelectedInstructionId,
+        avx_proven: bool,
+    },
+    DirtyUpperYmmAtCallBoundary {
+        block: SelectedBlockId,
+        instruction: SelectedInstructionId,
+    },
+    DirtyUpperYmmAtReturn {
+        block: SelectedBlockId,
+    },
+}
+
+fn terminator_successor_blocks(terminator: &SelectedTerminator) -> [Option<SelectedBlockId>; 2] {
+    match terminator {
+        SelectedTerminator::EliminateEmpty { .. }
+        | SelectedTerminator::InvokeNoNormal { .. }
+        | SelectedTerminator::OperationInvokeNoNormal { .. }
+        | SelectedTerminator::OperationTrap { .. }
+        | SelectedTerminator::Crash { .. }
+        | SelectedTerminator::PrivilegeExit { .. }
+        | SelectedTerminator::HostedExitProcess { .. }
+        | SelectedTerminator::Return { .. }
+        | SelectedTerminator::TailCall { .. } => [None, None],
+        SelectedTerminator::Jump { successor, .. } => [Some(successor.block), None],
+        SelectedTerminator::ConditionalBranch {
+            when_nonzero,
+            when_zero,
+            ..
+        } => [Some(when_nonzero.block), Some(when_zero.block)],
+        SelectedTerminator::ConditionalBranchZero {
+            when_zero,
+            when_nonzero,
+            ..
+        } => [Some(when_zero.block), Some(when_nonzero.block)],
+        SelectedTerminator::ConditionalBranchU64LessThan {
+            when_less,
+            when_not_less,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchI64LessThan {
+            when_less,
+            when_not_less,
+            ..
+        } => [Some(when_less.block), Some(when_not_less.block)],
+        SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+            when_not_less,
+            when_less,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+            when_not_less,
+            when_less,
+            ..
+        } => [Some(when_not_less.block), Some(when_less.block)],
+        SelectedTerminator::ConditionalBranchU64LessOrEqual {
+            when_less_or_equal,
+            when_greater,
+            ..
+        } => [Some(when_less_or_equal.block), Some(when_greater.block)],
+        SelectedTerminator::ConditionalBranchU64GreaterThan {
+            when_greater,
+            when_less_or_equal,
+            ..
+        } => [Some(when_greater.block), Some(when_less_or_equal.block)],
+    }
+}
+
+fn terminator_successors_mut(
+    terminator: &mut SelectedTerminator,
+) -> [Option<&mut selected_instructions::SelectedSuccessor>; 2] {
+    match terminator {
+        SelectedTerminator::EliminateEmpty { .. }
+        | SelectedTerminator::InvokeNoNormal { .. }
+        | SelectedTerminator::OperationInvokeNoNormal { .. }
+        | SelectedTerminator::OperationTrap { .. }
+        | SelectedTerminator::Crash { .. }
+        | SelectedTerminator::PrivilegeExit { .. }
+        | SelectedTerminator::HostedExitProcess { .. }
+        | SelectedTerminator::Return { .. }
+        | SelectedTerminator::TailCall { .. } => [None, None],
+        SelectedTerminator::Jump { successor, .. } => [Some(successor), None],
+        SelectedTerminator::ConditionalBranch {
+            when_nonzero,
+            when_zero,
+            ..
+        } => [Some(when_nonzero), Some(when_zero)],
+        SelectedTerminator::ConditionalBranchZero {
+            when_zero,
+            when_nonzero,
+            ..
+        } => [Some(when_zero), Some(when_nonzero)],
+        SelectedTerminator::ConditionalBranchU64LessThan {
+            when_less,
+            when_not_less,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchI64LessThan {
+            when_less,
+            when_not_less,
+            ..
+        } => [Some(when_less), Some(when_not_less)],
+        SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+            when_not_less,
+            when_less,
+            ..
+        }
+        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+            when_not_less,
+            when_less,
+            ..
+        } => [Some(when_not_less), Some(when_less)],
+        SelectedTerminator::ConditionalBranchU64LessOrEqual {
+            when_less_or_equal,
+            when_greater,
+            ..
+        } => [Some(when_less_or_equal), Some(when_greater)],
+        SelectedTerminator::ConditionalBranchU64GreaterThan {
+            when_greater,
+            when_less_or_equal,
+            ..
+        } => [Some(when_greater), Some(when_less_or_equal)],
+    }
+}
+
+fn build_vec256_vreg_table(
+    function: &SelectedFunction,
+    vec256_class: RegisterClassId,
+) -> Vec<bool> {
+    let max_vreg = function
+        .virtual_registers
+        .iter()
+        .map(|vr| vr.id.0 as usize)
+        .max()
+        .map_or(0, |max| max + 1);
+    let mut table = vec![false; max_vreg];
+    for vr in &function.virtual_registers {
+        if vr.class == vec256_class {
+            table[vr.id.0 as usize] = true;
+        }
+    }
+    table
+}
+
+fn instruction_dirties_upper_ymm(
+    inst: &SelectedInstruction,
+    vec256_vregs: &[bool],
+    direct_callee_dirty: &dyn Fn(semantic_vocabulary::MachineId) -> bool,
+) -> bool {
+    if matches!(
+        inst.kind,
+        SelectedInstructionKind::VectorZeroBytes
+            | SelectedInstructionKind::VectorCopyBytes
+            | SelectedInstructionKind::StreamingCopy
+    ) {
+        return true;
+    }
+    if inst.operands.iter().any(|operand| {
+        vec256_vregs
+            .get(operand.virtual_register.0 as usize)
+            .copied()
+            .unwrap_or(false)
+    }) {
+        return true;
+    }
+    if let Some(target_machine) = direct_call_target(&inst.kind) {
+        return direct_callee_dirty(target_machine);
+    }
+    false
+}
+
+fn build_block_index_map(function: &SelectedFunction) -> Vec<Option<usize>> {
+    let max_block_id = function
+        .blocks
+        .iter()
+        .map(|block| block.id.0 as usize)
+        .max()
+        .map_or(0, |max| max + 1);
+    let mut map = vec![None; max_block_id];
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        map[block.id.0 as usize] = Some(block_index);
+    }
+    map
+}
+
+fn compute_upper_ymm_states(
+    function: &SelectedFunction,
+    entry_state: UpperYmmState,
+    vec256_vregs: &[bool],
+    direct_callee_dirty: &dyn Fn(semantic_vocabulary::MachineId) -> bool,
+) -> (Vec<Option<UpperYmmState>>, Vec<Option<UpperYmmState>>) {
+    let block_count = function.blocks.len();
+    let block_index_by_id = build_block_index_map(function);
+    let mut in_state = vec![None; block_count];
+    let mut out_state = vec![None; block_count];
+    let Some(entry_index) = block_index_by_id
+        .get(function.entry_block.0 as usize)
+        .copied()
+        .flatten()
+    else {
+        return (in_state, out_state);
+    };
+    in_state[entry_index] = Some(entry_state);
+
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            let Some(mut state) = in_state[block_index] else {
+                continue;
+            };
+            for inst in &block.instructions {
+                if inst.kind == SelectedInstructionKind::VZeroUpper {
+                    state = UpperYmmState::Clean;
+                } else if instruction_dirties_upper_ymm(inst, vec256_vregs, direct_callee_dirty) {
+                    state = UpperYmmState::Dirty;
+                }
+            }
+            let term_inst = terminator_instruction(&block.terminator);
+            if instruction_dirties_upper_ymm(term_inst, vec256_vregs, direct_callee_dirty) {
+                state = UpperYmmState::Dirty;
+            }
+            if out_state[block_index] != Some(state) {
+                out_state[block_index] = Some(state);
+            }
+            for successor_block in terminator_successor_blocks(&block.terminator)
+                .into_iter()
+                .flatten()
+            {
+                let Some(successor_index) = block_index_by_id
+                    .get(successor_block.0 as usize)
+                    .copied()
+                    .flatten()
+                else {
+                    continue;
+                };
+                let merged = match in_state[successor_index] {
+                    None => state,
+                    Some(previous) => previous.join(state),
+                };
+                if in_state[successor_index] != Some(merged) {
+                    in_state[successor_index] = Some(merged);
+                    changed = true;
+                }
+            }
+        }
+    }
+    (in_state, out_state)
+}
+
+/// Verifies path-sensitive upper-YMM safety across every reachable CFG path:
+/// 1. `VZeroUpper` never executes on a path where AVX/YMM has not already been
+///    proven executed (preventing SIGILL on non-AVX paths of multiversioned
+///    functions).
+/// 2. No foreign/indirect/hosted call boundary or (when `emit_before_return`
+///    is true) `Return` terminator is reachable with dirty upper YMM registers.
+pub(crate) fn verify_path_sensitive_vzeroupper(
+    function: &SelectedFunction,
+    entry_state: UpperYmmState,
+    vec256_class: RegisterClassId,
+    emit_before_return: bool,
+    direct_callee_dirty: &dyn Fn(semantic_vocabulary::MachineId) -> bool,
+) -> Result<(), VZeroUpperVerificationError> {
+    let vec256_vregs = build_vec256_vreg_table(function, vec256_class);
+    let block_count = function.blocks.len();
+    let block_index_by_id = build_block_index_map(function);
+    let Some(entry_index) = block_index_by_id
+        .get(function.entry_block.0 as usize)
+        .copied()
+        .flatten()
+    else {
+        return Ok(());
+    };
+
+    // Track two independent path-sensitive facts per block:
+    // - `avx_proven_in` (must-analysis: true iff every path reaching the block
+    //   has executed an AVX-256 instruction, so `vzeroupper` cannot SIGILL).
+    // - `dirty_in` (may-analysis: true iff some path reaching the block may
+    //   still have dirty upper YMM halves).
+    let mut avx_proven_in: Vec<Option<bool>> = vec![None; block_count];
+    let mut dirty_in: Vec<Option<bool>> = vec![None; block_count];
+    avx_proven_in[entry_index] = Some(entry_state == UpperYmmState::Dirty);
+    dirty_in[entry_index] = Some(entry_state != UpperYmmState::Clean);
+
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            let (Some(mut avx_proven), Some(mut dirty)) =
+                (avx_proven_in[block_index], dirty_in[block_index])
+            else {
+                continue;
+            };
+            for inst in &block.instructions {
+                if inst.kind == SelectedInstructionKind::VZeroUpper {
+                    dirty = false;
+                } else if instruction_dirties_upper_ymm(inst, &vec256_vregs, direct_callee_dirty) {
+                    avx_proven = true;
+                    dirty = true;
+                }
+            }
+            let term_inst = terminator_instruction(&block.terminator);
+            if instruction_dirties_upper_ymm(term_inst, &vec256_vregs, direct_callee_dirty) {
+                avx_proven = true;
+                dirty = true;
+            }
+            for successor_block in terminator_successor_blocks(&block.terminator)
+                .into_iter()
+                .flatten()
+            {
+                let Some(successor_index) = block_index_by_id
+                    .get(successor_block.0 as usize)
+                    .copied()
+                    .flatten()
+                else {
+                    continue;
+                };
+                let next_avx = match avx_proven_in[successor_index] {
+                    None => avx_proven,
+                    Some(previous) => previous && avx_proven,
+                };
+                let next_dirty = match dirty_in[successor_index] {
+                    None => dirty,
+                    Some(previous) => previous || dirty,
+                };
+                if avx_proven_in[successor_index] != Some(next_avx) {
+                    avx_proven_in[successor_index] = Some(next_avx);
+                    changed = true;
+                }
+                if dirty_in[successor_index] != Some(next_dirty) {
+                    dirty_in[successor_index] = Some(next_dirty);
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        let (Some(mut avx_proven), Some(mut dirty)) =
+            (avx_proven_in[block_index], dirty_in[block_index])
+        else {
+            continue;
+        };
+        for inst in &block.instructions {
+            if inst.kind == SelectedInstructionKind::VZeroUpper {
+                if !avx_proven {
+                    return Err(VZeroUpperVerificationError::VZeroUpperOnNonAvxPath {
+                        block: block.id,
+                        instruction: inst.id,
+                        avx_proven,
+                    });
+                }
+                dirty = false;
+            } else if needs_vzeroupper_before_inst(&inst.kind) {
+                if dirty {
+                    return Err(VZeroUpperVerificationError::DirtyUpperYmmAtCallBoundary {
+                        block: block.id,
+                        instruction: inst.id,
+                    });
+                }
+            } else if instruction_dirties_upper_ymm(inst, &vec256_vregs, direct_callee_dirty) {
+                avx_proven = true;
+                dirty = true;
+            }
+        }
+        if emit_before_return
+            && matches!(block.terminator, SelectedTerminator::Return { .. })
+            && dirty
+        {
+            return Err(VZeroUpperVerificationError::DirtyUpperYmmAtReturn { block: block.id });
+        }
+    }
+    Ok(())
+}
+
 fn insert_module_late_vzeroupper(
     functions: &mut [SelectedFunction],
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
@@ -3872,6 +4267,8 @@ fn insert_module_late_vzeroupper(
         index.sort_unstable_by_key(|&(machine, _)| machine);
         index
     });
+    let machine_ids: Vec<semantic_vocabulary::MachineId> =
+        functions.iter().map(|func| func.machine).collect();
     let lookup_machine = |machine: semantic_vocabulary::MachineId| -> Option<usize> {
         if let Some(index) = sorted_machines.as_deref() {
             index
@@ -3879,9 +4276,7 @@ fn insert_module_late_vzeroupper(
                 .ok()
                 .map(|pos| index[pos].1)
         } else {
-            functions
-                .binary_search_by_key(&machine, |func| func.machine)
-                .ok()
+            machine_ids.binary_search(&machine).ok()
         }
     };
 
@@ -3965,45 +4360,55 @@ fn insert_module_late_vzeroupper(
         returns_to_foreign.fill(true);
     }
 
-    // 3. Emit VZeroUpper only at actual foreign ABI boundaries:
-    //    - Before foreign / indirect / hosted calls in functions that may dirty YMM.
-    //    - Before Return in foreign-returning functions that may dirty YMM.
-    //    Internal Omega-to-Omega direct calls and non-exported returns stay VEX-clean
-    //    with zero VZeroUpper overhead.
+    // 3. Emit VZeroUpper path-sensitively only on AVX-dirty paths at actual
+    //    foreign ABI boundaries (and on dirty predecessor edges entering mixed
+    //    merge blocks so non-AVX paths never execute VZeroUpper).
+    let direct_callee_dirty = |machine: semantic_vocabulary::MachineId| -> bool {
+        lookup_machine(machine).is_some_and(|callee_idx| may_dirty_ymm[callee_idx])
+    };
     for (i, function) in functions.iter_mut().enumerate() {
         if !may_dirty_ymm[i] {
             continue;
         }
         if insert_late_vzeroupper(
             function,
+            UpperYmmState::Clean,
+            vec256_class,
             vzeroupper_key,
             vzeroupper_row,
+            keys.jump,
             returns_to_foreign[i],
+            &direct_callee_dirty,
         ) {
             renumber_function(function);
         }
+        debug_assert_eq!(
+            verify_path_sensitive_vzeroupper(
+                function,
+                UpperYmmState::Clean,
+                vec256_class,
+                returns_to_foreign[i],
+                &direct_callee_dirty,
+            ),
+            Ok(()),
+            "path-sensitive VZeroUpper invariant violated in function {:?}",
+            function.machine
+        );
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn insert_late_vzeroupper(
     function: &mut SelectedFunction,
+    entry_state: UpperYmmState,
+    vec256_class: RegisterClassId,
     vzeroupper_key: RegisterConstraintKey,
     vzeroupper_row: &RegisterInstructionConstraint,
+    jump_key: RegisterConstraintKey,
     emit_before_return: bool,
+    direct_callee_dirty: &dyn Fn(semantic_vocabulary::MachineId) -> bool,
 ) -> bool {
-    let any_block_needs = function.blocks.iter().any(|block| {
-        (emit_before_return
-            && matches!(block.terminator, SelectedTerminator::Return { .. })
-            && block.instructions.last().map(|prev| prev.kind)
-                != Some(SelectedInstructionKind::VZeroUpper))
-            || block
-                .instructions
-                .iter()
-                .any(|inst| needs_vzeroupper_before_inst(&inst.kind))
-    });
-    if !any_block_needs {
-        return false;
-    }
+    let vec256_vregs = build_vec256_vreg_table(function, vec256_class);
     let mut next_inst_id = function
         .blocks
         .iter()
@@ -4013,6 +4418,13 @@ fn insert_late_vzeroupper(
                 .map(|i| i.id.0)
                 .chain(std::iter::once(terminator_instruction(&b.terminator).id.0))
         })
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    let mut next_block_id = function
+        .blocks
+        .iter()
+        .map(|b| b.id.0)
         .max()
         .unwrap_or(0)
         .saturating_add(1);
@@ -4030,35 +4442,180 @@ fn insert_late_vzeroupper(
         *id = id.saturating_add(1);
         inst
     };
+    let make_jump = |id: &mut u32| {
+        let inst = SelectedInstruction {
+            id: SelectedInstructionId(*id),
+            kind: SelectedInstructionKind::Jump,
+            constraint: jump_key,
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        *id = id.saturating_add(1);
+        inst
+    };
 
     let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
     let mut settlement_remaps: Vec<(SelectedBlockId, Vec<u32>)> = Vec::new();
-
     let mut inserted = false;
-    for block in &mut function.blocks {
-        let block_needs_call = block
-            .instructions
-            .iter()
-            .any(|inst| needs_vzeroupper_before_inst(&inst.kind));
-        let block_needs_return = emit_before_return
-            && matches!(block.terminator, SelectedTerminator::Return { .. })
-            && block.instructions.last().map(|prev| prev.kind)
-                != Some(SelectedInstructionKind::VZeroUpper);
-        if !block_needs_call && !block_needs_return {
-            continue;
+
+    // Phase 1: Resolve mixed merges that can reach a foreign call or Return
+    // without first re-dirtying or cleaning upper YMM, by emitting VZeroUpper
+    // on every Dirty predecessor edge entering such a Mixed merge block so
+    // Clean paths never execute VZeroUpper and hot AVX loops never clean on
+    // their backedges.
+    let max_rounds = function.blocks.len().saturating_add(1);
+    for _ in 0..max_rounds {
+        let (in_state, out_state) =
+            compute_upper_ymm_states(function, entry_state, &vec256_vregs, direct_callee_dirty);
+        let block_index_by_id = build_block_index_map(function);
+        let block_count = function.blocks.len();
+        let mut transparent = vec![false; block_count];
+        let mut needs_clean_entry = vec![false; block_count];
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            let mut opaque = false;
+            for inst in &block.instructions {
+                if inst.kind == SelectedInstructionKind::VZeroUpper
+                    || instruction_dirties_upper_ymm(inst, &vec256_vregs, direct_callee_dirty)
+                {
+                    opaque = true;
+                    break;
+                }
+                if needs_vzeroupper_before_inst(&inst.kind) {
+                    needs_clean_entry[block_index] = true;
+                    opaque = true;
+                    break;
+                }
+            }
+            if !opaque {
+                if emit_before_return
+                    && matches!(block.terminator, SelectedTerminator::Return { .. })
+                {
+                    needs_clean_entry[block_index] = true;
+                } else {
+                    transparent[block_index] = true;
+                }
+            }
         }
+        let mut backward_changed = true;
+        while backward_changed {
+            backward_changed = false;
+            for (block_index, block) in function.blocks.iter().enumerate() {
+                if !transparent[block_index] || needs_clean_entry[block_index] {
+                    continue;
+                }
+                let reaches_boundary = terminator_successor_blocks(&block.terminator)
+                    .into_iter()
+                    .flatten()
+                    .any(|succ_id| {
+                        block_index_by_id
+                            .get(succ_id.0 as usize)
+                            .copied()
+                            .flatten()
+                            .is_some_and(|succ_index| needs_clean_entry[succ_index])
+                    });
+                if reaches_boundary {
+                    needs_clean_entry[block_index] = true;
+                    backward_changed = true;
+                }
+            }
+        }
+        let mut dirty_edges_to_mixed: Vec<(usize, SelectedBlockId)> = Vec::new();
+        for (pred_index, pred_block) in function.blocks.iter().enumerate() {
+            if out_state[pred_index] != Some(UpperYmmState::Dirty) {
+                continue;
+            }
+            for succ_id in terminator_successor_blocks(&pred_block.terminator)
+                .into_iter()
+                .flatten()
+            {
+                let Some(succ_index) = block_index_by_id.get(succ_id.0 as usize).copied().flatten()
+                else {
+                    continue;
+                };
+                if in_state[succ_index] == Some(UpperYmmState::Mixed)
+                    && needs_clean_entry[succ_index]
+                {
+                    dirty_edges_to_mixed.push((pred_index, succ_id));
+                }
+            }
+        }
+        if dirty_edges_to_mixed.is_empty() {
+            break;
+        }
+        let mut new_blocks: Vec<SelectedBlock> = Vec::new();
+        for (pred_index, succ_id) in dirty_edges_to_mixed {
+            let pred_block = &mut function.blocks[pred_index];
+            if matches!(pred_block.terminator, SelectedTerminator::Jump { .. }) {
+                if pred_block.instructions.last().map(|prev| prev.kind)
+                    != Some(SelectedInstructionKind::VZeroUpper)
+                {
+                    let old_len = pred_block.instructions.len();
+                    pred_block
+                        .instructions
+                        .push(make_vzeroupper(&mut next_inst_id));
+                    if has_settlements && settled_blocks.contains(pred_block.id.0) {
+                        let mut pos_map: Vec<u32> = (0..old_len).map(|i| i as u32).collect();
+                        pos_map.push((old_len + 1) as u32);
+                        settlement_remaps.push((pred_block.id, pos_map));
+                    }
+                    inserted = true;
+                }
+            } else {
+                let pred_origin = pred_block.origin;
+                for successor in terminator_successors_mut(&mut pred_block.terminator)
+                    .into_iter()
+                    .flatten()
+                {
+                    if successor.block != succ_id {
+                        continue;
+                    }
+                    let tramp_id = SelectedBlockId(next_block_id);
+                    next_block_id = next_block_id.saturating_add(1);
+                    let mut continuation = successor.clone();
+                    continuation.role = SelectedSuccessorRole::EdgeTransferContinuation;
+                    continuation.work.clear();
+                    let tramp_origin = match successor.psi_edge {
+                        Some(edge) => SelectedBlockOrigin::EdgeTransfer {
+                            edge,
+                            target: successor.source_target,
+                        },
+                        None => pred_origin,
+                    };
+                    successor.block = tramp_id;
+                    successor.bindings.clear();
+                    successor.structural_bindings.clear();
+                    successor.structural_case = None;
+                    new_blocks.push(SelectedBlock {
+                        id: tramp_id,
+                        origin: tramp_origin,
+                        instructions: vec![make_vzeroupper(&mut next_inst_id)],
+                        terminator: SelectedTerminator::Jump {
+                            instruction: make_jump(&mut next_inst_id),
+                            successor: continuation,
+                        },
+                    });
+                    inserted = true;
+                }
+            }
+        }
+        if !new_blocks.is_empty() {
+            function.blocks.extend(new_blocks);
+        }
+    }
+
+    // Phase 2: Emit VZeroUpper before foreign/indirect/hosted calls and
+    // foreign-returning Returns strictly when upper YMM is Dirty at that site.
+    let (in_state, _) =
+        compute_upper_ymm_states(function, entry_state, &vec256_vregs, direct_callee_dirty);
+    for (block_index, block) in function.blocks.iter_mut().enumerate() {
+        let Some(mut state) = in_state[block_index] else {
+            continue;
+        };
         let track_settlement = has_settlements && settled_blocks.contains(block.id.0);
         let old_len = block.instructions.len();
-        if !block_needs_call {
-            block.instructions.push(make_vzeroupper(&mut next_inst_id));
-            if track_settlement {
-                let mut pos_map: Vec<u32> = (0..old_len).map(|i| i as u32).collect();
-                pos_map.push((old_len + 1) as u32);
-                settlement_remaps.push((block.id, pos_map));
-            }
-            inserted = true;
-            continue;
-        }
         let mut pos_map = if track_settlement {
             vec![0u32; old_len + 1]
         } else {
@@ -4067,40 +4624,51 @@ fn insert_late_vzeroupper(
         let mut out = Vec::with_capacity(old_len + 2);
         let mut block_inserted = false;
         for (old_idx, inst) in block.instructions.drain(..).enumerate() {
-            if needs_vzeroupper_before_inst(&inst.kind) {
-                if matches!(
-                    inst.kind,
-                    SelectedInstructionKind::NormalizedForeignCall { .. }
-                ) && let Some(save_index) = out.iter().rposition(|prev: &SelectedInstruction| {
-                    matches!(
-                        prev.kind,
-                        SelectedInstructionKind::SaveFloatingControl {
-                            slot: LocalStorageSlotId::Boundary { operation },
-                        } if inst.provenance.operations.contains(&operation)
-                    )
-                }) {
-                    let already_zeroed = save_index > 0
-                        && out[save_index - 1].kind == SelectedInstructionKind::VZeroUpper;
-                    if !already_zeroed {
-                        out.insert(save_index, make_vzeroupper(&mut next_inst_id));
-                        if track_settlement {
-                            let threshold = save_index as u32;
-                            for p in &mut pos_map[..old_idx] {
-                                if *p >= threshold {
-                                    *p += 1;
+            if inst.kind == SelectedInstructionKind::VZeroUpper {
+                state = UpperYmmState::Clean;
+            } else if needs_vzeroupper_before_inst(&inst.kind) {
+                if state == UpperYmmState::Dirty {
+                    if matches!(
+                        inst.kind,
+                        SelectedInstructionKind::NormalizedForeignCall { .. }
+                    ) && let Some(save_index) =
+                        out.iter().rposition(|prev: &SelectedInstruction| {
+                            matches!(
+                                prev.kind,
+                                SelectedInstructionKind::SaveFloatingControl {
+                                    slot: LocalStorageSlotId::Boundary { operation },
+                                } if inst.provenance.operations.contains(&operation)
+                            )
+                        })
+                    {
+                        let already_zeroed = save_index > 0
+                            && out[save_index - 1].kind == SelectedInstructionKind::VZeroUpper;
+                        if !already_zeroed {
+                            out.insert(save_index, make_vzeroupper(&mut next_inst_id));
+                            if track_settlement {
+                                let threshold = save_index as u32;
+                                for p in &mut pos_map[..old_idx] {
+                                    if *p >= threshold {
+                                        *p += 1;
+                                    }
                                 }
                             }
+                            inserted = true;
+                            block_inserted = true;
                         }
+                    } else if out.last().map(|prev: &SelectedInstruction| prev.kind)
+                        != Some(SelectedInstructionKind::VZeroUpper)
+                    {
+                        out.push(make_vzeroupper(&mut next_inst_id));
                         inserted = true;
                         block_inserted = true;
                     }
-                } else if out.last().map(|prev: &SelectedInstruction| prev.kind)
-                    != Some(SelectedInstructionKind::VZeroUpper)
-                {
-                    out.push(make_vzeroupper(&mut next_inst_id));
-                    inserted = true;
-                    block_inserted = true;
+                    // Keep `state = Dirty` after a call entered from a Dirty
+                    // (AVX-proven) path so any subsequent foreign boundary or
+                    // Return conservatively cleans again if needed.
                 }
+            } else if instruction_dirties_upper_ymm(&inst, &vec256_vregs, direct_callee_dirty) {
+                state = UpperYmmState::Dirty;
             }
             if track_settlement {
                 pos_map[old_idx] = out.len() as u32;
@@ -4109,6 +4677,7 @@ fn insert_late_vzeroupper(
         }
         if emit_before_return
             && matches!(block.terminator, SelectedTerminator::Return { .. })
+            && state == UpperYmmState::Dirty
             && out.last().map(|prev| prev.kind) != Some(SelectedInstructionKind::VZeroUpper)
         {
             out.push(make_vzeroupper(&mut next_inst_id));
@@ -4809,16 +5378,76 @@ mod cfg_analysis_tests {
                         psi_return_edge: semantic_vocabulary::EdgeId::new(2).unwrap(),
                     },
                 },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: selected_instructions::SelectedBlockOrigin::Source(
+                        semantic_vocabulary::BlockId::new(3).unwrap(),
+                    ),
+                    instructions: vec![],
+                    terminator: SelectedTerminator::ConditionalBranch {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(5),
+                            kind: SelectedInstructionKind::BranchIfNonZeroI64,
+                            constraint: keys.jump,
+                            operands: vec![],
+                            implicit_uses: vec![],
+                            implicit_defs: vec![],
+                            clobbers: vec![],
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        when_nonzero: selected_instructions::SelectedSuccessor {
+                            role: SelectedSuccessorRole::Semantic,
+                            psi_edge: Some(semantic_vocabulary::EdgeId::new(3).unwrap()),
+                            block: SelectedBlockId(0),
+                            source_target: semantic_vocabulary::BlockId::new(1).unwrap(),
+                            bindings: vec![],
+                            structural_bindings: vec![],
+                            structural_case: None,
+                            work: vec![],
+                        },
+                        when_zero: selected_instructions::SelectedSuccessor {
+                            role: SelectedSuccessorRole::Semantic,
+                            psi_edge: Some(semantic_vocabulary::EdgeId::new(4).unwrap()),
+                            block: SelectedBlockId(1),
+                            source_target: semantic_vocabulary::BlockId::new(2).unwrap(),
+                            bindings: vec![],
+                            structural_bindings: vec![],
+                            structural_case: None,
+                            work: vec![],
+                        },
+                    },
+                },
             ]
             .into(),
         };
+        func.entry_block = SelectedBlockId(2);
+        let vec256_class = keys
+            .packed_copy_256_reg
+            .and_then(|key| env.constraint(key))
+            .and_then(|row| row.operands.first())
+            .map(|op| op.class)
+            .expect("x86_64 vec256 register class");
 
         assert!(insert_late_vzeroupper(
             &mut func,
+            UpperYmmState::Dirty,
+            vec256_class,
             vzeroupper_key,
             vzeroupper_row,
+            keys.jump,
             true,
+            &|_| false,
         ));
+        assert_eq!(
+            verify_path_sensitive_vzeroupper(
+                &func,
+                UpperYmmState::Dirty,
+                vec256_class,
+                true,
+                &|_| false,
+            ),
+            Ok(())
+        );
         assert_eq!(func.blocks[0].instructions.len(), 4);
         assert_eq!(
             func.blocks[0].instructions[0].kind,
@@ -4837,6 +5466,292 @@ mod cfg_analysis_tests {
         assert_eq!(func.boundary_settlements[1].instruction_index, 4);
         assert_eq!(func.blocks[1].instructions.len(), 1);
         assert_eq!(func.boundary_settlements[2].instruction_index, 1);
+    }
+
+    #[test]
+    fn path_sensitive_vzeroupper_never_runs_on_non_avx_paths_and_splits_mixed_merges() {
+        use super::*;
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_x64(),
+        )
+        .unwrap();
+        let keys = env.selected_keys();
+        let vzeroupper_key = keys.vzeroupper.expect("x86_64 vzeroupper constraint");
+        let vzeroupper_row = env.constraint(vzeroupper_key).expect("vzeroupper row");
+        let vec256_class = keys
+            .packed_copy_256_reg
+            .and_then(|key| env.constraint(key))
+            .and_then(|row| row.operands.first())
+            .map(|op| op.class)
+            .expect("x86_64 vec256 register class");
+        let zero_key = keys.zero_bytes.expect("x86_64 zero_bytes");
+
+        let make_succ = |block_id: u32, edge_id: u64, target_id: u64| {
+            selected_instructions::SelectedSuccessor {
+                role: SelectedSuccessorRole::Semantic,
+                psi_edge: Some(semantic_vocabulary::EdgeId::new(edge_id).unwrap()),
+                block: SelectedBlockId(block_id),
+                source_target: semantic_vocabulary::BlockId::new(target_id).unwrap(),
+                bindings: vec![],
+                structural_bindings: vec![],
+                structural_case: None,
+                work: vec![],
+            }
+        };
+        let make_inst = |id: u32, kind: SelectedInstructionKind, constraint| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint,
+            operands: vec![],
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let make_return = |id: u32, edge_id: u64| SelectedTerminator::Return {
+            instruction: make_inst(id, SelectedInstructionKind::ReturnUnit, keys.return_unit),
+            psi_return_edge: semantic_vocabulary::EdgeId::new(edge_id).unwrap(),
+        };
+        let make_jump_term =
+            |id: u32, block_id: u32, edge_id: u64, target_id: u64| SelectedTerminator::Jump {
+                instruction: make_inst(id, SelectedInstructionKind::Jump, keys.jump),
+                successor: make_succ(block_id, edge_id, target_id),
+            };
+        let make_branch_term = |id: u32, t_blk: u32, t_edge: u64, f_blk: u32, f_edge: u64| {
+            SelectedTerminator::ConditionalBranch {
+                instruction: make_inst(id, SelectedInstructionKind::BranchIfNonZeroI64, keys.jump),
+                when_nonzero: make_succ(t_blk, t_edge, u64::from(t_blk) + 1),
+                when_zero: make_succ(f_blk, f_edge, u64::from(f_blk) + 1),
+            }
+        };
+        let base_contracts = || {
+            std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                local_storage_slots: vec![],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![],
+                structural_block_parameters: vec![],
+                virtual_registers: vec![],
+            })
+        };
+
+        // Case 1: Multiversioned function with shared merge return block:
+        //   entry(0) -> avx_block(1, VectorZeroBytes, Jump(3))
+        //            -> sse_block(2, clean, Jump(3))
+        //   merge(3, Return)
+        // Expected: VZeroUpper inserted at end of avx_block(1); ZERO VZeroUpper
+        // in sse_block(2) or merge(3).
+        let mut shared_merge = SelectedFunction {
+            contracts: base_contracts(),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(
+                        semantic_vocabulary::BlockId::new(1).unwrap(),
+                    ),
+                    instructions: vec![],
+                    terminator: make_branch_term(1, 1, 1, 2, 2),
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(
+                        semantic_vocabulary::BlockId::new(2).unwrap(),
+                    ),
+                    instructions: vec![make_inst(
+                        2,
+                        SelectedInstructionKind::VectorZeroBytes,
+                        zero_key,
+                    )],
+                    terminator: make_jump_term(3, 3, 3, 4),
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(
+                        semantic_vocabulary::BlockId::new(3).unwrap(),
+                    ),
+                    instructions: vec![],
+                    terminator: make_jump_term(4, 3, 4, 4),
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(3),
+                    origin: SelectedBlockOrigin::Source(
+                        semantic_vocabulary::BlockId::new(4).unwrap(),
+                    ),
+                    instructions: vec![],
+                    terminator: make_return(5, 5),
+                },
+            ]
+            .into(),
+        };
+        assert!(insert_late_vzeroupper(
+            &mut shared_merge,
+            UpperYmmState::Clean,
+            vec256_class,
+            vzeroupper_key,
+            vzeroupper_row,
+            keys.jump,
+            true,
+            &|_| false,
+        ));
+        assert_eq!(
+            verify_path_sensitive_vzeroupper(
+                &shared_merge,
+                UpperYmmState::Clean,
+                vec256_class,
+                true,
+                &|_| false,
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            shared_merge.blocks[1].instructions.last().map(|i| i.kind),
+            Some(SelectedInstructionKind::VZeroUpper),
+            "AVX branch must clean upper YMM before joining shared merge"
+        );
+        assert!(
+            shared_merge.blocks[2].instructions.is_empty(),
+            "non-AVX branch must not emit VZeroUpper"
+        );
+        assert!(
+            shared_merge.blocks[3].instructions.is_empty(),
+            "shared merge reachable from non-AVX branch must not emit VZeroUpper"
+        );
+
+        // Case 2: Critical edge from AVX loop back to itself or to shared merge:
+        //   entry(0) -> avx_loop(1, VectorZeroBytes, Branch(1, 3))
+        //            -> sse_block(2, clean, Jump(3))
+        //   merge(3, Return)
+        // Expected: avx_loop(1) stays free of VZeroUpper; edge 1->3 is split
+        // with a trampoline block(4) holding VZeroUpper -> Jump(3).
+        let mut critical_edge = SelectedFunction {
+            contracts: base_contracts(),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(
+                        semantic_vocabulary::BlockId::new(1).unwrap(),
+                    ),
+                    instructions: vec![],
+                    terminator: make_branch_term(1, 1, 1, 2, 2),
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(
+                        semantic_vocabulary::BlockId::new(2).unwrap(),
+                    ),
+                    instructions: vec![make_inst(
+                        2,
+                        SelectedInstructionKind::VectorZeroBytes,
+                        zero_key,
+                    )],
+                    terminator: make_branch_term(3, 1, 3, 3, 4),
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(
+                        semantic_vocabulary::BlockId::new(3).unwrap(),
+                    ),
+                    instructions: vec![],
+                    terminator: make_jump_term(4, 3, 5, 4),
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(3),
+                    origin: SelectedBlockOrigin::Source(
+                        semantic_vocabulary::BlockId::new(4).unwrap(),
+                    ),
+                    instructions: vec![],
+                    terminator: make_return(5, 6),
+                },
+            ]
+            .into(),
+        };
+        assert!(insert_late_vzeroupper(
+            &mut critical_edge,
+            UpperYmmState::Clean,
+            vec256_class,
+            vzeroupper_key,
+            vzeroupper_row,
+            keys.jump,
+            true,
+            &|_| false,
+        ));
+        assert_eq!(
+            verify_path_sensitive_vzeroupper(
+                &critical_edge,
+                UpperYmmState::Clean,
+                vec256_class,
+                true,
+                &|_| false,
+            ),
+            Ok(())
+        );
+        assert!(
+            !critical_edge.blocks[1]
+                .instructions
+                .iter()
+                .any(|i| i.kind == SelectedInstructionKind::VZeroUpper),
+            "AVX loop body must not contain VZeroUpper"
+        );
+        assert_eq!(critical_edge.blocks.len(), 5, "critical edge must be split");
+        assert_eq!(
+            critical_edge.blocks[4].instructions.len(),
+            1,
+            "trampoline must hold VZeroUpper"
+        );
+        assert_eq!(
+            critical_edge.blocks[4].instructions[0].kind,
+            SelectedInstructionKind::VZeroUpper
+        );
+        assert!(critical_edge.blocks[2].instructions.is_empty());
+        assert!(critical_edge.blocks[3].instructions.is_empty());
+
+        // Case 3: Negative verifier checks.
+        // 3a. Placing VZeroUpper in the shared merge block (reachable from Clean
+        //     sse_block) must be rejected as VZeroUpperOnNonAvxPath.
+        let mut bad_merge = shared_merge.clone();
+        bad_merge.blocks[1].instructions.pop();
+        bad_merge.blocks[3].instructions.push(make_inst(
+            99,
+            SelectedInstructionKind::VZeroUpper,
+            vzeroupper_key,
+        ));
+        assert!(matches!(
+            verify_path_sensitive_vzeroupper(
+                &bad_merge,
+                UpperYmmState::Clean,
+                vec256_class,
+                true,
+                &|_| false,
+            ),
+            Err(VZeroUpperVerificationError::VZeroUpperOnNonAvxPath {
+                block: SelectedBlockId(3),
+                ..
+            })
+        ));
+
+        // 3b. Returning with dirty upper YMM must be rejected.
+        let mut bad_dirty_return = shared_merge.clone();
+        bad_dirty_return.blocks[1].instructions.pop();
+        assert!(matches!(
+            verify_path_sensitive_vzeroupper(
+                &bad_dirty_return,
+                UpperYmmState::Clean,
+                vec256_class,
+                true,
+                &|_| false,
+            ),
+            Err(VZeroUpperVerificationError::DirtyUpperYmmAtReturn {
+                block: SelectedBlockId(3),
+            })
+        ));
     }
 
     #[test]

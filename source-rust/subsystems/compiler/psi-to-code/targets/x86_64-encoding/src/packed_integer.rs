@@ -1260,6 +1260,16 @@ pub enum Instruction {
         left_ymm: u8,
         right_ymm: u8,
     },
+    VpaddusbYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpsubusbYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
     VpxorYmm {
         destination_ymm: u8,
         left_ymm: u8,

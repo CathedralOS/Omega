@@ -405,6 +405,8 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             UnpackHighDoublewordsU8x16 => writer.u8(155),
             UnpackLowQuadwordsU8x16 => writer.u8(156),
             UnpackHighQuadwordsU8x16 => writer.u8(157),
+            SaturatingAddU8x32 => writer.u8(158),
+            SaturatingSubU8x32 => writer.u8(159),
         }
         Ok(())
     }
@@ -598,6 +600,8 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             155 => UnpackHighDoublewordsU8x16,
             156 => UnpackLowQuadwordsU8x16,
             157 => UnpackHighQuadwordsU8x16,
+            158 => SaturatingAddU8x32,
+            159 => SaturatingSubU8x32,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }
@@ -1424,8 +1428,10 @@ mod packed_operation_tests {
                 (155, UnpackHighDoublewordsU8x16),
                 (156, UnpackLowQuadwordsU8x16),
                 (157, UnpackHighQuadwordsU8x16),
+                (158, SaturatingAddU8x32),
+                (159, SaturatingSubU8x32),
             ],
-            &[158],
+            &[160],
         );
         check_selectors::<PackedIntegerUnary, _>(
             &[
