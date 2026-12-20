@@ -2520,6 +2520,39 @@ public machine test_build_edit_planning_and_root_git_edges()
     verify_extract_root_git_edges_cases();
 }
 
+// Exercise the same edit as commands/packages/packages.rs, including mixed
+// line endings and a last line with no newline.
+public machine test_pending_decision_edits_preserve_review_bytes()
+    satisfies PublicationRecoveryTests::run
+    crashes? Trap {
+    let original: @[u8] = "header\r\ndecision root-role pending\r\nrow pending\ndecision row example pending";
+    let expected: @[u8] = "header\r\ndecision root-role accept\r\nrow pending\ndecision row example accept";
+    mutable output: [u8; 128];
+    let edited: |tx_driver|::AcceptDecisionsOutcome = |tx_driver|::accept_pending_decisions_in_bytes(original, @mutable output[..expected.length]);
+    require_condition(edited.ok && edited.accepted_count == 2u64);
+    require_condition(|review_render|::bytes_eq(@output[..edited.written], expected));
+
+    let unchanged: |tx_driver|::AcceptDecisionsOutcome = |tx_driver|::accept_pending_decisions_in_bytes(expected, @mutable output[..]);
+    require_condition(unchanged.ok && unchanged.accepted_count == 0u64);
+    require_condition(|review_render|::bytes_eq(@output[..unchanged.written], expected));
+
+    let short: |tx_driver|::AcceptDecisionsOutcome = |tx_driver|::accept_pending_decisions_in_bytes(original, @mutable output[..expected.length - 1u64]);
+    require_condition(!short.ok && short.accepted_count == 0u64 && short.written == 0u64);
+}
+
+public machine test_pending_decision_edits_require_a_subject_and_complete_value()
+    satisfies PublicationRecoveryTests::run
+    crashes? Trap {
+    let malformed: @[u8] = "decision pending\ndecision  pending\ndecision root-role pending\r";
+    mutable output: [u8; 128];
+    let unchanged: |tx_driver|::AcceptDecisionsOutcome = |tx_driver|::accept_pending_decisions_in_bytes(malformed, @mutable output[..]);
+    require_condition(unchanged.ok && unchanged.accepted_count == 0u64);
+    require_condition(|review_render|::bytes_eq(@output[..unchanged.written], malformed));
+    require_condition(|tx_driver|::inspect_policy_review_document("omega-policy-decisions 2\ndecision accept\nend\n") == |tx_driver|::REVIEW_PARSE_ERROR);
+    require_condition(|tx_driver|::inspect_policy_review_document("omega-policy-decisions 2\ndecision  accept\nend\n") == |tx_driver|::REVIEW_PARSE_ERROR);
+    require_condition(|tx_driver|::inspect_policy_review_document("omega-policy-decisions 2\ndecision root-role accept\nend\r") == |tx_driver|::REVIEW_PARSE_ERROR);
+}
+
 public machine test_transaction_driver_end_to_end_and_refusals()
     satisfies PublicationRecoveryTests::run
     crashes? Trap {

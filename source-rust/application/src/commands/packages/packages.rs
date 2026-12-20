@@ -194,9 +194,13 @@ fn accept_pending_decisions(path: &Path) -> Result<usize, PackageCommandError> {
             .strip_suffix("\r\n")
             .or_else(|| line.strip_suffix('\n'))
             .unwrap_or(line);
-        match body.strip_suffix(" pending") {
-            Some(subject) if subject.starts_with("decision ") => {
+        let pending_subject = body
+            .strip_prefix("decision ")
+            .and_then(|decision| decision.strip_suffix(" pending"));
+        match pending_subject {
+            Some(subject) if !subject.is_empty() => {
                 accepted += 1;
+                rewritten.push_str("decision ");
                 rewritten.push_str(subject);
                 rewritten.push_str(" accept");
                 rewritten.push_str(&line[body.len()..]);
@@ -230,13 +234,19 @@ mod tests {
         )
         .unwrap();
         let path = directory.path().join("review");
-        let original = "header\r\ndecision root-role pending\r\nrow data\ndecision row x pending";
+        let original =
+            "header\r\ndecision root-role pending\r\nrow pending\ndecision row example pending";
+        let expected =
+            "header\r\ndecision root-role accept\r\nrow pending\ndecision row example accept";
         std::fs::write(&path, original).unwrap();
         assert_eq!(accept_pending_decisions(&path).unwrap(), 2);
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            original.replace(" pending", " accept")
-        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
         assert_eq!(accept_pending_decisions(&path).unwrap(), 0);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+
+        let malformed = "decision pending\ndecision  pending\ndecision root-role pending\r";
+        std::fs::write(&path, malformed).unwrap();
+        assert_eq!(accept_pending_decisions(&path).unwrap(), 0);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), malformed);
     }
 }
