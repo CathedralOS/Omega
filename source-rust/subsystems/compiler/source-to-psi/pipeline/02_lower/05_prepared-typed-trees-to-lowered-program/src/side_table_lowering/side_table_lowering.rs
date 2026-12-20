@@ -5657,6 +5657,8 @@ fn lower_from_side_tables_internal(
             }
         }
     }
+    elaboration.data_type_requires_origins =
+        std::mem::take(&mut context.data_type_requires_origins);
     if publication == terminal_codec::TerminalPublication::Invocation {
         elaboration.build_protocol_boundaries = std::mem::take(&mut context.build_protocols);
         elaboration.build_request_boundaries = context

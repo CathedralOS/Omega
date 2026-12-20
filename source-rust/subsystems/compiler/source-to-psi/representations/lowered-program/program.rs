@@ -487,6 +487,12 @@ pub struct Elaboration {
     /// Diagnostic-only source clause indices for each callable's canonical requirements.
     pub callable_requires_origins:
         IdTable<semantic_vocabulary::CallableContractId, Vec<Option<usize>>>,
+    /// Diagnostic-only source clause indices for each data type's canonical `requires`.
+    pub data_type_requires_origins:
+        Vec<(semantic_vocabulary::StructuralTypeId, Vec<Option<usize>>)>,
+    /// Diagnostic-only authored clause indices for `DataDomain` obligations
+    /// whose canonical index differs from authored source order.
+    pub data_requires_origins: Vec<(MachineId, semantic_vocabulary::OperationId, u32, u32)>,
     /// Authored application lowered by each semantic domain.
     pub domain_sources: IdTable<DomainSemanticId, DomainSource>,
     /// Source span of the `Calling<Policy>` relationship for each published

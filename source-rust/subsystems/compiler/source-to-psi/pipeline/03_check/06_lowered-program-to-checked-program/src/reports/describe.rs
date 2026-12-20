@@ -367,11 +367,19 @@ pub(crate) fn unproved(
                 )
             }
         }
-        ObligationKind::DataDomain { clause, .. } => format!(
-            "cannot prove requires clause {} of a data type in {}",
-            u64::from(clause) + 1,
-            owner(names, site)
-        ),
+        ObligationKind::DataDomain { operation, clause } => {
+            let authored = elaboration.data_requires_origins.iter().find_map(
+                |&(machine_id, op_id, canonical_clause, authored_clause)| {
+                    (machine_id == machine && op_id == operation && canonical_clause == clause)
+                        .then_some(authored_clause)
+                },
+            );
+            format!(
+                "cannot prove requires clause {} of a data type in {}",
+                u64::from(authored.unwrap_or(clause)) + 1,
+                owner(names, site)
+            )
+        }
         ObligationKind::ArrivalInvariant { edge } => {
             head_arrival(elaboration, machine, tables, edge, site)
                 .or_else(|| {
