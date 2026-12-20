@@ -4,6 +4,9 @@ file- and module-scoped cross-subsystem import contracts for Omega packages;
 a registration grants only the listed modules, never siblings or callers.
 */
 
+const LOWERING_BODY: &str =
+    "source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/body";
+const INHABITATION: &str = "psi/semantics/proofs/claims/inhabitation";
 const COMPILER: &str = "source/subsystems/compiler/";
 const EXECUTION_INPUTS: &str = "build/inputs/build_execution/build-execution-inputs";
 const SYMBOLS: &str = "source-to-psi/representations/symbol-resolved-trees/symbol-table";
@@ -73,6 +76,12 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
     }
 
     match (consumer, input) {
+        // Stage 05 consults the same emptiness facts as Psi. It owns the
+        // result-type decision, while the solver has no source dependency.
+        (LOWERING_BODY, INHABITATION) => {
+            reads_from("/inhabitation.omg", "inhabitation.omg")
+                || reads_from("/body_test.omg", "inhabitation.omg")
+        }
         // Wasm starts with Stage 00 output. Only the driver inspects artifacts.
         // The published entry carries the terminal fingerprint by value.
         (WASM, "psi-to-code/representations/function-identity") => imported.is_none(),
@@ -270,6 +279,41 @@ mod tests {
     use super::*;
     use crate::boundary::{build_fixture, source_subsystem_violations};
     use std::fs;
+
+    #[test]
+    fn lowering_body_reads_only_the_semantic_inhabitation_solver() {
+        let owner = format!("{COMPILER}{LOWERING_BODY}");
+        let provider = format!("{COMPILER}{INHABITATION}");
+        let solver = Some("inhabitation.omg");
+        assert!(permits(
+            &owner,
+            &provider,
+            &format!("{owner}/build.omg"),
+            None
+        ));
+        for module in ["inhabitation.omg", "body_test.omg"] {
+            let file = format!("{owner}/{module}");
+            assert!(permits(&owner, &provider, &file, solver));
+            assert!(!permits(
+                &owner,
+                &provider,
+                &file,
+                Some("inhabitation_test.omg")
+            ));
+        }
+        assert!(!permits(
+            &owner,
+            &provider,
+            &format!("{owner}/outcome.omg"),
+            solver
+        ));
+        assert!(!permits(
+            &provider,
+            &owner,
+            &format!("{provider}/inhabitation.omg"),
+            solver
+        ));
+    }
 
     #[test]
     fn type_analysis_limits_arena_access_to_the_declared_fnv_lookups() {

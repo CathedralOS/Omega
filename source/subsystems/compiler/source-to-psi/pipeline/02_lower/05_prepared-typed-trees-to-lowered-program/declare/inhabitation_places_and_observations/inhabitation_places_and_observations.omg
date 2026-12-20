@@ -1,16 +1,14 @@
 // Package entry point for Stage 05 `declare/inhabitation_places_and_observations`.
 //
 // Directory map:
-// - `inhabitation_places_and_observations.omg`: package entry point wiring inhabitation, places, calls, and byte observations.
+// - `inhabitation_places_and_observations.omg`: package entry point wiring places, calls, and byte observations.
 // - `byte_observations.omg`: byte observation declaration lowering.
 // - `calls.omg`: declared call signature helpers.
-// - `inhabitation.omg`: type inhabitation declaration checks.
 // - `places.omg`: place declaration lowering.
 // - `inhabitation_places_and_observations_test.omg`: Psi + native verification suite.
 
 use byte_observations.omg;
 use calls.omg;
-use inhabitation.omg;
 use places.omg;
 
 public machine byte_observation(
@@ -25,19 +23,6 @@ public machine argument_source(
     place_span: u64
 ) -> u64 {
     |calls|::argument_source(arg_is_borrow, arg_span, place_span)
-}
-
-public machine empty_contract_type(
-) -> |inhabitation|::ContractType {
-    |inhabitation|::empty_contract_type()
-}
-
-public machine excludes_result(
-    res: @|inhabitation|::InhabitationResult,
-    has_record_result: bool,
-    record_id: u64
-) -> bool {
-    |inhabitation|::excludes_result(res, has_record_result, record_id)
 }
 
 public machine observed_root(

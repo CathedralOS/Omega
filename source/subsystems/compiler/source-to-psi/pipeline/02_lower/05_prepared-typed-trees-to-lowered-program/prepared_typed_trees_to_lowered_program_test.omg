@@ -1,7 +1,16 @@
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/types/types.omg as references;
-use prepared_typed_trees_to_lowered_program.omg as stage05;
+use {stage05_array_storage}/extents.omg;
+use {stage05_callables_and_abis}/callables.omg;
+use {stage05_clauses_stratum_and_content}/content_contracts.omg as content;
+use {stage05_machine_contracts}/contracts.omg;
+use {stage05_machine_shape_and_components}/components.omg;
+use {stage05_place_overlap_and_waves}/specialization_waves.omg as waves;
+use {stage05_rankings_and_theorems}/rankings.omg;
+use {stage05_storage_shapes_and_witness_stubs}/shapes.omg;
+use {stage05_typing_quotients}/quotients.omg;
+use {stage05_typing_types}/literals.omg;
 use lower/lower_syntax.omg;
 use private_progress.omg;
 
@@ -22,83 +31,91 @@ machine require_ok(
     }
 }
 
-public machine test_stage05_lowering_envelope()
+public machine test_extent_and_rank_widths()
     satisfies PreparedTypedTreesToLoweredProgramTests::run
     crashes? Trap {
-    let ok_res: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::validate_stage05_lowering_envelope(64u64, 0u64, 64u64);
-    require_ok(ok_res.status == |stage05|::STAGE05_OK);
-    require_ok(ok_res.extent_carrier_ok);
-    require_ok(ok_res.rank_integer_ok);
-    require_ok(ok_res.checked_subpackages == 82u64);
-    require_ok(|stage05|::stage05_prepared_typed_trees_to_lowered_program_ready());
-
-    // Negative twin 1: over-wide (128-bit) extent carrier must be refused.
-    let bad_ext: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::validate_stage05_lowering_envelope(128u64, 0u64, 64u64);
-    require_ok(bad_ext.status == |stage05|::STAGE05_ERR_EXTENT_CARRIER);
-
-    // Negative twin 2: zero-bit rank integer width must be refused.
-    let bad_rank: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::validate_stage05_lowering_envelope(64u64, 0u64, 0u64);
-    require_ok(bad_rank.status == |stage05|::STAGE05_ERR_RANK_INTEGER);
-    require_ok(bad_rank.checked_subpackages == 1u64);
-
-    // Negative twin 3 (Phase 1): boundary-opaque data exposing fields must be refused.
-    mutable bad_p1: |stage05|::Stage05LoweringEnvelopeInput = |stage05|::default_stage05_envelope_input(64u64, 0u64, 64u64);
-    bad_p1.opaque_field_count = 1u64;
-    let res_p1: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::admit_stage05_lowering_envelope(bad_p1);
-    require_ok(res_p1.status == |stage05|::STAGE05_ERR_STORAGE_AND_LAYOUTS);
-    require_ok(res_p1.checked_subpackages == 0u64);
-
-    // Negative twin 4 (Phase 2): open callable axes or already-published boundary conflict must be refused.
-    mutable bad_p2_axes: |stage05|::Stage05LoweringEnvelopeInput = |stage05|::default_stage05_envelope_input(64u64, 0u64, 64u64);
-    bad_p2_axes.callable_axes_closed = false;
-    let res_p2_axes: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::admit_stage05_lowering_envelope(bad_p2_axes);
-    require_ok(res_p2_axes.status == |stage05|::STAGE05_ERR_CALLS_AND_BOUNDARIES);
-    require_ok(res_p2_axes.checked_subpackages == 17u64);
-
-    mutable bad_p2_pub: |stage05|::Stage05LoweringEnvelopeInput = |stage05|::default_stage05_envelope_input(64u64, 0u64, 64u64);
-    bad_p2_pub.existing_published_boundaries = 1u32;
-    let res_p2_pub: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::admit_stage05_lowering_envelope(bad_p2_pub);
-    require_ok(res_p2_pub.status == |stage05|::STAGE05_ERR_CALLS_AND_BOUNDARIES);
-
-    // Negative twin 5 (Phase 3): conflicting crash ceiling or unapplied generic map body must be refused.
-    mutable bad_p3_crash: |stage05|::Stage05LoweringEnvelopeInput = |stage05|::default_stage05_envelope_input(64u64, 0u64, 64u64);
-    bad_p3_crash.has_crash_clauses = true;
-    let res_p3_crash: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::admit_stage05_lowering_envelope(bad_p3_crash);
-    require_ok(res_p3_crash.status == |stage05|::STAGE05_ERR_MACHINES_AND_CONTRACTS);
-    require_ok(res_p3_crash.checked_subpackages == 34u64);
-
-    mutable bad_p3_map: |stage05|::Stage05LoweringEnvelopeInput = |stage05|::default_stage05_envelope_input(64u64, 0u64, 64u64);
-    bad_p3_map.map_type_param_count = 1u64;
-    let res_p3_map: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::admit_stage05_lowering_envelope(bad_p3_map);
-    require_ok(res_p3_map.status == |stage05|::STAGE05_ERR_MACHINES_AND_CONTRACTS);
-
-    // Negative twin 6 (Phase 4): non-positional content call must be refused.
-    mutable bad_p4: |stage05|::Stage05LoweringEnvelopeInput = |stage05|::default_stage05_envelope_input(64u64, 0u64, 64u64);
-    bad_p4.ordinary_positional_content_call = false;
-    let res_p4: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::admit_stage05_lowering_envelope(bad_p4);
-    require_ok(res_p4.status == |stage05|::STAGE05_ERR_CLAUSES_AND_SUPPLY);
-    require_ok(res_p4.checked_subpackages == 50u64);
-
-    // Negative twin 7 (Phase 5): missing quotient conformance or non-integral anonymous integer landing must be refused.
-    mutable bad_p5_quot: |stage05|::Stage05LoweringEnvelopeInput = |stage05|::default_stage05_envelope_input(64u64, 0u64, 64u64);
-    bad_p5_quot.quotient_conformance_exists = false;
-    let res_p5_quot: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::admit_stage05_lowering_envelope(bad_p5_quot);
-    require_ok(res_p5_quot.status == |stage05|::STAGE05_ERR_SIGNATURES_AND_TYPING);
-    require_ok(res_p5_quot.checked_subpackages == 66u64);
-
-    mutable bad_p5_land: |stage05|::Stage05LoweringEnvelopeInput = |stage05|::default_stage05_envelope_input(64u64, 0u64, 64u64);
-    bad_p5_land.anonymous_landing_integral = false;
-    let res_p5_land: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::admit_stage05_lowering_envelope(bad_p5_land);
-    require_ok(res_p5_land.status == |stage05|::STAGE05_ERR_SIGNATURES_AND_TYPING);
+    require_ok(|extents|::extent_carrier_valid(false, true, true, 64u64));
+    require_ok(!|extents|::extent_carrier_valid(false, true, true, 128u64));
+    require_ok(|rankings|::is_supported_rank_integer(0u64, 64u64));
+    require_ok(!|rankings|::is_supported_rank_integer(0u64, 0u64));
 }
 
-public machine test_prepared_typed_trees_to_lowered_program_entrypoints_wiring()
+public machine test_opaque_storage_and_publication()
     satisfies PreparedTypedTreesToLoweredProgramTests::run
     crashes? Trap {
-    require_ok(|stage05|::stage05_prepared_typed_trees_to_lowered_program_ready());
-    let env: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::validate_stage05_lowering_envelope(64u64, 0u64, 64u64);
-    require_ok(env.status == |stage05|::STAGE05_OK);
+    mutable shape: |shapes|::DataShapeSpec = |shapes|::DataShapeSpec {
+        is_boundary_opaque: true,
+        has_requires_facts: false,
+        has_type_params: false,
+        has_generic_instance_or_bounds: false,
+        has_application: false,
+        has_quotient: false,
+        field_count: 0u64,
+        variant_count: 0u64,
+        any_variant_has_requires: false
+    };
+    require_ok(|shapes|::record_shape_check(shape) == 0u64);
+    shape.field_count = 1u64;
+    require_ok(|shapes|::record_shape_check(shape) != 0u64);
+    require_ok(|waves|::classify_boundary_publish_gate(0u32, 1u32) == |waves|::BOUNDARY_GATE_PUBLISH);
+    require_ok(|waves|::classify_boundary_publish_gate(1u32, 1u32) != |waves|::BOUNDARY_GATE_PUBLISH);
+}
 
+public machine test_callable_and_contract_restrictions()
+    satisfies PreparedTypedTreesToLoweredProgramTests::run
+    crashes? Trap {
+    require_ok(|callables|::require_closed_callable(true, true, |callables|::CRASH_AXIS_NONE, false) == |callables|::CB_OK);
+    require_ok(|callables|::require_closed_callable(false, true, |callables|::CRASH_AXIS_NONE, false) != |callables|::CB_OK);
+    require_ok(|contracts|::resolve_crash_ceiling(|contracts|::DECLARER_MACHINE, true, true, false).status == |contracts|::MC_OK);
+    require_ok(|contracts|::resolve_crash_ceiling(|contracts|::DECLARER_MACHINE, true, true, true).status != |contracts|::MC_OK);
+    mutable row: |components|::ConformanceMapRow = |components|::ConformanceMapRow {
+        owner_symbol: 1u64,
+        type_param_count: 0u64,
+        lifetime_param_count: 0u64
+    };
+    require_ok(!|components|::is_unapplied_map_body(true, row));
+    row.type_param_count = 1u64;
+    require_ok(|components|::is_unapplied_map_body(true, row));
+    mutable call: |content|::ContentCallMeta = |content|::ContentCallMeta {
+        is_ordinary_positional: true,
+        has_build_selection: false,
+        has_exact_coercion: false,
+        has_req_application: false,
+        acknowledges_suspend: false,
+        acknowledges_block: false,
+        direct_selection_ok: true,
+        applies_nothing_ok: true
+    };
+    require_ok(|content|::validate_content_call(call) == |content|::CC_OK);
+    call.is_ordinary_positional = false;
+    require_ok(|content|::validate_content_call(call) != |content|::CC_OK);
+}
+
+public machine test_quotient_and_literal_admission()
+    satisfies PreparedTypedTreesToLoweredProgramTests::run
+    crashes? Trap {
+    mutable input: |quotients|::EquivalenceInput = |quotients|::EquivalenceInput {
+        has_selection: true,
+        selection_relation: 7u64,
+        quotient_relation: 7u64,
+        conformance_exists: true,
+        conformance_trait_matches: true,
+        is_mere_equivalence: true,
+        type_params_empty: true,
+        conformance_arg_count: 2u64,
+        arg_carrier_matches: true,
+        arg_relation_symbol: 7u64
+    };
+    require_ok(|quotients|::check_quotient_equivalence(input) == |quotients|::STATUS_OK);
+    input.conformance_exists = false;
+    require_ok(|quotients|::check_quotient_equivalence(input) != |quotients|::STATUS_OK);
+    require_ok(|literals|::check_anonymous_integer_landing(|literals|::SCALAR_INTEGER, true, false, |literals|::LANDING_IMPLICIT) == |literals|::LAND_OK);
+    require_ok(|literals|::check_anonymous_integer_landing(|literals|::SCALAR_INTEGER, false, false, |literals|::LANDING_IMPLICIT) != |literals|::LAND_OK);
+}
+
+public machine test_empty_progress_and_missing_argument_regions()
+    satisfies PreparedTypedTreesToLoweredProgramTests::run
+    crashes? Trap {
     mutable prog: [|ir|::MachineProgress; 1];
     require_ok(!|private_progress|::needed(@prog[..], 0u64));
 

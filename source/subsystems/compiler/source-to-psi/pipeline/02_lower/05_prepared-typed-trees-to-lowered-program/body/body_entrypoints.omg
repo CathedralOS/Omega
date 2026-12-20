@@ -2,7 +2,6 @@
 // into `stage05_lowering_body`.
 
 use {stage05_body_and_signatures}/body.omg as body_sig;
-use inhabitation.omg as inh;
 use outcome.omg as out;
 use signatures.omg as sig;
 
@@ -25,16 +24,6 @@ public machine body_domain_key_cmp(
         identity: right_identity
     };
     |body_sig|::domain_key_cmp(left_key, right_key)
-}
-
-public machine body_find_type_index(
-    sparse_ids: @[u64],
-    count: u64,
-    dense_count: u64,
-    target_id: u64
-) -> u64
-    ensures result <= count {
-    |inh|::find_type_index(sparse_ids, count, dense_count, target_id)
 }
 
 public machine body_empty_outcome(
