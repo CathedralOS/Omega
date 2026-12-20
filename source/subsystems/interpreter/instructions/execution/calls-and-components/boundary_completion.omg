@@ -123,7 +123,7 @@ public machine should_retire_boundary_root_argument(
     parameter_access: u8,
     parameter_multiplicity: u8
 ) -> bool {
-    argument_path_is_empty && parameter_access == RETIRE_ACCESS_OWNED && parameter_multiplicity != RETIRE_MULT_UNRESTRICTED
+    argument_path_is_empty && parameter_access == RETIRE_ACCESS_OWNED && (parameter_multiplicity == RETIRE_MULT_AFFINE || parameter_multiplicity == RETIRE_MULT_LINEAR)
 }
 
 public machine pure_scalar_callee_admitted(

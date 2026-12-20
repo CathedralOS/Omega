@@ -113,13 +113,44 @@ machine partition_params_slice_loop(
     }
 }
 
+data ProviderParamBucketCounts [copy] {
+    owned_array_count: u64;
+    opaque_count: u64;
+}
+
+machine count_provider_param_buckets_loop(
+    specs: @[ProviderParamSpec],
+    spec_index: u64,
+    owned_count: u64,
+    opaque_count: u64
+) -> ProviderParamBucketCounts
+    requires spec_index <= specs.length
+    requires owned_count <= spec_index
+    requires opaque_count <= spec_index
+    terminates by specs.length - spec_index {
+    transition (spec_index >= specs.length) {
+        true -> ProviderParamBucketCounts { owned_array_count: owned_count, opaque_count: opaque_count },
+        false -> {
+            let spec: ProviderParamSpec = specs[spec_index];
+            transition (spec.is_owned && spec.is_scalar_array) {
+                true -> count_provider_param_buckets_loop(specs, spec_index + 1u64, owned_count + 1u64, opaque_count),
+                false -> count_provider_param_buckets_loop(specs, spec_index + 1u64, owned_count, opaque_count + 1u64)
+            }
+        }
+    }
+}
+
 // Unbounded single-pass partition of checked-provider parameters into caller-owned slices.
 public machine partition_provider_parameters_into(
     specs: @[ProviderParamSpec],
     out_owned_array_positions: @mutable [u64],
     out_opaque_positions: @mutable [u64]
 ) -> ProviderPartitionSliceResult {
-    partition_params_slice_loop(specs, 0u64, out_owned_array_positions, 0u64, out_opaque_positions, 0u64)
+    let required: ProviderParamBucketCounts = count_provider_param_buckets_loop(specs, 0u64, 0u64, 0u64);
+    transition (required.owned_array_count > out_owned_array_positions.length || required.opaque_count > out_opaque_positions.length) {
+        true -> ProviderPartitionSliceResult { ok: false, owned_array_count: 0u64, opaque_count: 0u64 },
+        false -> partition_params_slice_loop(specs, 0u64, out_owned_array_positions, 0u64, out_opaque_positions, 0u64)
+    }
 }
 
 // Single-pass partition of checked-provider parameters into owned scalar arrays vs opaque positions.
