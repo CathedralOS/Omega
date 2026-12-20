@@ -152,24 +152,31 @@ public machine normalize_content_equation(
     ensures result.part_count <= parts_out.length {
     match parts_out.length < 2u64 {
         true -> ResidualUnwrapResult { status: CC_FOREIGN, whole_expr: 0u64, part_count: 0u64 },
-        false ->
-            match right_expr < nodes.length && nodes[right_expr].is_residual {
-                true -> {
-                    let rn: ResidualNode = nodes[right_expr];
-                    match !rn.call_valid || rn.arg_count != 2u64 {
-                        true -> ResidualUnwrapResult { status: CC_FOREIGN, whole_expr: 0u64, part_count: 0u64 },
+        false -> {
+            let left_is_residual: bool = left_expr < nodes.length && nodes[left_expr].is_residual;
+            let right_is_residual: bool = right_expr < nodes.length && nodes[right_expr].is_residual;
+            match left_is_residual && right_is_residual {
+                true -> ResidualUnwrapResult { status: CC_REJECTED, whole_expr: 0u64, part_count: 0u64 },
+                false ->
+                    match right_is_residual {
+                        true -> {
+                            let right_node: ResidualNode = nodes[right_expr];
+                            match !right_node.call_valid || right_node.arg_count != 2u64 {
+                                true -> ResidualUnwrapResult { status: CC_FOREIGN, whole_expr: 0u64, part_count: 0u64 },
+                                false -> {
+                                    parts_out[0u64] = left_expr;
+                                    parts_out[1u64] = right_node.kept_expr;
+                                    unwrap_residual_loop(nodes, right_node.whole_expr, parts_out, 2u64, 16u64)
+                                }
+                            }
+                        },
                         false -> {
-                            parts_out[0u64] = left_expr;
-                            parts_out[1u64] = rn.kept_expr;
-                            unwrap_residual_loop(nodes, rn.whole_expr, parts_out, 2u64, 16u64)
+                            parts_out[0u64] = right_expr;
+                            unwrap_residual_loop(nodes, left_expr, parts_out, 1u64, 16u64)
                         }
                     }
-                },
-                false -> {
-                    parts_out[0u64] = right_expr;
-                    unwrap_residual_loop(nodes, left_expr, parts_out, 1u64, 16u64)
-                }
             }
+        }
     }
 }
 
@@ -190,7 +197,7 @@ public machine classify_content_term(
                             },
                         false ->
                             match spec.kind == EXPR_RESIDUAL {
-                                true -> ContentTermResult { status: CC_UNSUPPORTED, version: VERSION_CURRENT },
+                                true -> ContentTermResult { status: CC_REJECTED, version: VERSION_CURRENT },
                                 false ->
                                     match spec.arg_count != 1u64 {
                                         true -> ContentTermResult { status: CC_REJECTED, version: VERSION_CURRENT },

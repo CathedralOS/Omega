@@ -711,7 +711,11 @@ machine statement(
                 |dispatch|::STATEMENT_WORD_RETIRED_RELAX -> refused(Issue::RetiredRelax, cursor),
                 |dispatch|::STATEMENT_WORD_RETIRED_SPAWN -> refused(Issue::RetiredSpawn, cursor),
                 |dispatch|::STATEMENT_WORD_RETIRED_IF -> refused(Issue::RetiredIf, cursor),
-                |dispatch|::STATEMENT_WORD_ASM -> refused(Issue::Assembly { issue: |assembly|::Issue::RetiredStatement }, cursor),
+                |dispatch|::STATEMENT_WORD_ASM ->
+                    match in_block {
+                        true -> refused(Issue::BlockStatement, cursor),
+                        false -> refused(Issue::Assembly { issue: |assembly|::Issue::RetiredStatement }, cursor)
+                    },
                 |dispatch|::STATEMENT_WORD_CRASH -> {
                     transition parse_crash(source, stream, cursor, generation) {
                         CrashStep::Invalid { issue, site } -> refused(issue, site),

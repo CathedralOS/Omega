@@ -376,6 +376,30 @@ public machine test_indexed_symbol_chains_and_rebuild_parity(
     require_true(|side|::find_child_by_decl_and_kind(@table, blk_a, 1u32, |side|::KIND_LOCAL) == x_local_a);
     require_true(|side|::find_child_by_decl_and_kind(@table, blk_a, 2u32, |side|::KIND_LOCAL) == |side|::SYMBOL_NONE);
 
+    // Nested data scope boundary (#23942): enclosing `data` runtime value-index parameters
+    // (`Frame<Limit: u32>`) are visible in the enclosing data scope itself, but blocked across
+    // a `KIND_DATA` boundary in nested data declarations, while `const` parameters stay visible.
+    let outer_name: u32 = |side|::intern_name(@mutable table.names, "OuterFrame");
+    let inner_name: u32 = |side|::intern_name(@mutable table.names, "InnerData");
+    let limit_name: u32 = |side|::intern_name(@mutable table.names, "Limit");
+    let const_name: u32 = |side|::intern_name(@mutable table.names, "Cap");
+    let outer_data: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_DATA, |side|::ROOT_SYMBOL, outer_name, true, 10u32, 0u64, 0u64);
+    let limit_param: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_GENERIC_PARAM, outer_data, limit_name, false, 0u32, 0u64, 0u64);
+    let const_param: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_GENERIC_PARAM, outer_data, const_name, false, 1u32, 0u64, 0u64);
+    require_true(|side|::record_non_inheritable_data_value_param(@mutable table, limit_param));
+    let inner_data: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_DATA, outer_data, inner_name, false, 11u32, 0u64, 0u64);
+    // Indexed lookup: Limit is visible inside OuterFrame, blocked in InnerData; Cap is visible in both.
+    require_true(|side|::lookup_lexical(@table, outer_data, limit_name, |side|::NS_VALUE) == limit_param);
+    require_true(|side|::lookup_lexical(@table, outer_data, const_name, |side|::NS_VALUE) == const_param);
+    require_true(|side|::lookup_lexical(@table, inner_data, const_name, |side|::NS_VALUE) == const_param);
+    require_true(|side|::lookup_lexical(@table, inner_data, limit_name, |side|::NS_VALUE) == |side|::SYMBOL_NONE);
+    // Fallback scan lookup (force stale indexed_symbol_count) agrees 1:1.
+    table.indexed_symbol_count = 0u32;
+    require_true(|side|::lookup_lexical(@table, outer_data, limit_name, |side|::NS_VALUE) == limit_param);
+    require_true(|side|::lookup_lexical(@table, inner_data, const_name, |side|::NS_VALUE) == const_param);
+    require_true(|side|::lookup_lexical(@table, inner_data, limit_name, |side|::NS_VALUE) == |side|::SYMBOL_NONE);
+    |side|::sync_symbol_index(@mutable table);
+
     // Duplicate (parent, decl_index, kind) preserves first-match semantics, and
     // mutation helpers reindex cleanly.
     let dup_param: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_PARAMETER, fn_scope, x_name, false, 0u32, 0u64, 0u64);

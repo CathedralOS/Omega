@@ -362,6 +362,10 @@ public data ResolvedSyntaxSideTable {
     has_applied_boundary_parent: [bool; MAX_SYMBOLS];
     boundary_parents: [BoundaryParent; 1024];
     boundary_parent_count: u64;
+    // Runtime value-index parameters on `data` declarations (e.g. `Frame<Limit: u32>`),
+    // which nested `data` declarations do not inherit across a `KIND_DATA` scope boundary.
+    non_inheritable_data_value_params: [u32; 1024];
+    non_inheritable_data_value_param_count: u64;
     generic_binders: [GenericBinders; MAX_SYMBOLS];
     // Per binder symbol, independent of the caller's syntax page.
     value_parameter: [bool; MAX_SYMBOLS];
@@ -1346,12 +1350,58 @@ machine is_runtime_binding(
     kind == KIND_LOCAL || kind == KIND_PARAMETER || kind == KIND_PATTERN_BINDING
 }
 
-machine find_lexical_child(
+public machine record_non_inheritable_data_value_param(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    let count: u64 = resolved.non_inheritable_data_value_param_count;
+    transition count < resolved.non_inheritable_data_value_params.length {
+        false -> false,
+        true -> {
+            resolved.non_inheritable_data_value_params[count] = symbol;
+            resolved.non_inheritable_data_value_param_count = count + 1u64;
+            true
+        }
+    }
+}
+
+public machine is_non_inheritable_data_value_param(
+    resolved: @ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    let count: u64 = resolved.non_inheritable_data_value_param_count;
+    transition count == 0u64 || count > resolved.non_inheritable_data_value_params.length {
+        true -> false,
+        false -> scan_non_inheritable(resolved, symbol, 0u64, count)
+    }
+
+    machine scan_non_inheritable(
+        resolved: @ResolvedSyntaxSideTable,
+        symbol: u32,
+        entry_index: u64,
+        count: u64
+    ) -> bool
+        requires entry_index <= count && count <= resolved.non_inheritable_data_value_params.length
+        terminates by count - entry_index {
+        transition entry_index == count {
+            true -> false,
+            false -> {
+                transition resolved.non_inheritable_data_value_params[entry_index] == symbol {
+                    true -> true,
+                    false -> scan_non_inheritable(resolved, symbol, entry_index + 1u64, count)
+                }
+            }
+        }
+    }
+}
+
+machine find_lexical_child_in_scope(
     resolved: @ResolvedSyntaxSideTable,
     parent_symbol: u32,
     name_id: u32,
     namespace_mask: u32,
-    allow_runtime: bool
+    allow_runtime: bool,
+    crossed_data_boundary: bool
 ) -> u32 {
     let limit: u64 = resolved.symbol_count as u64;
     transition {
@@ -1359,11 +1409,11 @@ machine find_lexical_child(
         symbol_index_fresh(resolved) -> {
             let bucket: u64 = lookup_parent_name_bucket(resolved, parent_symbol, name_id);
             transition bucket < SYMBOL_HASH_BUCKETS {
-                true -> walk_reverse(resolved, resolved.parent_name_last[bucket], namespace_mask, allow_runtime, limit, limit),
+                true -> walk_reverse(resolved, resolved.parent_name_last[bucket], namespace_mask, allow_runtime, crossed_data_boundary, limit, limit),
                 false -> SYMBOL_NONE
             }
         },
-        _ -> scan_reverse(resolved, parent_symbol, name_id, namespace_mask, allow_runtime, limit)
+        _ -> scan_reverse(resolved, parent_symbol, name_id, namespace_mask, allow_runtime, crossed_data_boundary, limit)
     }
 
     machine walk_reverse(
@@ -1371,6 +1421,7 @@ machine find_lexical_child(
         cursor: u32,
         namespace_mask: u32,
         allow_runtime: bool,
+        crossed_data_boundary: bool,
         limit: u64,
         fuel: u64
     ) -> u32
@@ -1384,9 +1435,19 @@ machine find_lexical_child(
                     false -> SYMBOL_NONE,
                     true -> {
                         let kind: u8 = resolved.symbol_kind[slot];
-                        transition (allow_runtime || !is_runtime_binding(kind)) && kind_in_namespace(kind, namespace_mask) {
+                        let blocked_by_data: bool = crossed_data_boundary && is_non_inheritable_data_value_param(resolved, cursor);
+                        transition !blocked_by_data && (allow_runtime || !is_runtime_binding(kind)) && kind_in_namespace(kind, namespace_mask) {
                             true -> cursor,
-                            false -> walk_reverse(resolved, resolved.parent_name_prev[slot], namespace_mask, allow_runtime, limit, fuel - 1u64)
+                            false ->
+                                walk_reverse(
+                                    resolved,
+                                    resolved.parent_name_prev[slot],
+                                    namespace_mask,
+                                    allow_runtime,
+                                    crossed_data_boundary,
+                                    limit,
+                                    fuel - 1u64
+                                )
                         }
                     }
                 }
@@ -1400,6 +1461,7 @@ machine find_lexical_child(
         name_id: u32,
         namespace_mask: u32,
         allow_runtime: bool,
+        crossed_data_boundary: bool,
         remaining: u64
     ) -> u32
         requires remaining <= MAX_SYMBOLS
@@ -1408,10 +1470,12 @@ machine find_lexical_child(
             true -> {
                 let slot: u64 = remaining - 1u64;
                 let kind: u8 = resolved.symbol_kind[slot];
-                transition resolved.symbol_parent[slot] == parent_symbol && resolved.symbol_name[slot] == name_id && (allow_runtime || !is_runtime_binding(kind))
-                        && kind_in_namespace(kind, namespace_mask) {
-                    true -> (slot + 1u64) as u32,
-                    false -> scan_reverse(resolved, parent_symbol, name_id, namespace_mask, allow_runtime, slot)
+                let candidate: u32 = (slot + 1u64) as u32;
+                let blocked_by_data: bool = crossed_data_boundary && is_non_inheritable_data_value_param(resolved, candidate);
+                transition !blocked_by_data && resolved.symbol_parent[slot] == parent_symbol && resolved.symbol_name[slot] == name_id && (allow_runtime
+                        || !is_runtime_binding(kind)) && kind_in_namespace(kind, namespace_mask) {
+                    true -> candidate,
+                    false -> scan_reverse(resolved, parent_symbol, name_id, namespace_mask, allow_runtime, crossed_data_boundary, slot)
                 }
             },
             false -> SYMBOL_NONE
@@ -1564,7 +1628,7 @@ public machine lexical_candidate(
     name_id: u32,
     namespace_mask: u32
 ) -> u32 {
-    walk_scopes(resolved, scope_symbol, name_id, namespace_mask, true, MAX_WALK_DEPTH)
+    walk_scopes(resolved, scope_symbol, name_id, namespace_mask, true, false, MAX_WALK_DEPTH)
 
     machine walk_scopes(
         resolved: @ResolvedSyntaxSideTable,
@@ -1572,13 +1636,14 @@ public machine lexical_candidate(
         name_id: u32,
         namespace_mask: u32,
         allow_runtime: bool,
+        crossed_data_boundary: bool,
         fuel: u64
     ) -> u32
         terminates by fuel {
         transition fuel == 0u64 || current_scope == SYMBOL_NONE {
             true -> SYMBOL_NONE,
             false -> {
-                let found: u32 = find_lexical_child(resolved, current_scope, name_id, namespace_mask, allow_runtime);
+                let found: u32 = find_lexical_child_in_scope(resolved, current_scope, name_id, namespace_mask, allow_runtime, crossed_data_boundary);
                 transition found != SYMBOL_NONE {
                     true -> found,
                     false -> {
@@ -1589,6 +1654,7 @@ public machine lexical_candidate(
                                 // and sibling machines, but never enclosing runtime bindings.
                                 let kind: u8 = resolved.symbol_kind[scope_index];
                                 let inherit_runtime: bool = allow_runtime && kind != KIND_MACHINE && kind != KIND_STATE;
+                                let next_crossed_data: bool = crossed_data_boundary || kind == KIND_DATA;
                                 // Named prelude modules and Build imports see the
                                 // shared declarations indexed after the entry file.
                                 // Product imports still inherit only builtins.
@@ -1602,7 +1668,16 @@ public machine lexical_candidate(
                                             false -> SYMBOL_NONE
                                         }
                                     },
-                                    false -> walk_scopes(resolved, resolved.symbol_parent[scope_index], name_id, namespace_mask, inherit_runtime, fuel - 1u64)
+                                    false ->
+                                        walk_scopes(
+                                            resolved,
+                                            resolved.symbol_parent[scope_index],
+                                            name_id,
+                                            namespace_mask,
+                                            inherit_runtime,
+                                            next_crossed_data,
+                                            fuel - 1u64
+                                        )
                                 }
                             },
                             false -> SYMBOL_NONE
@@ -1935,6 +2010,7 @@ public machine init_side_table(
     resolved.first_fixed_core = SYMBOL_NONE;
     resolved.active_module = ROOT_SYMBOL;
     resolved.file_alias_count = 0;
+    resolved.non_inheritable_data_value_param_count = 0u64;
     resolved.deferred_bodies = |sources|::DeferredBodies::None;
     resolved.outstanding_bodies = 0;
     resolved.operator_heads = zero_value::<[u32; |semantics|::OP_COUNT]>();

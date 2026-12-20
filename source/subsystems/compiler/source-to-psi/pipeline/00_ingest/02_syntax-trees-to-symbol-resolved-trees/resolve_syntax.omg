@@ -647,6 +647,23 @@ machine index_generic_parameters(
                             true -> {
                                 resolved.multiplicity[(binder - 1) as u64] = param.bounds.multiplicity;
                                 resolved.value_parameter[(binder - 1) as u64] = param.kind in |decl|::TypeParameterKind::Const || param.kind in |decl|::TypeParameterKind::Value;
+                                match (param.kind in |decl|::TypeParameterKind::Value) && owner_symbol > 0 && (owner_symbol as u64) <= MAX_SYMBOLS
+                                        && resolved.symbol_kind[(owner_symbol - 1) as u64] == |rside|::KIND_DATA {
+                                    true ->
+                                        match |rside|::record_non_inheritable_data_value_param(resolved, binder) {
+                                            true -> {},
+                                            false ->
+                                                record_refusal(
+                                                    resolved,
+                                                    REFUSAL_CAPACITY,
+                                                    param.name.source_span.span.start,
+                                                    param.name.source_span.span.end,
+                                                    0u32,
+                                                    0u32
+                                                )
+                                        },
+                                    false -> {}
+                                };
                             },
                             false -> {}
                         };
