@@ -4,7 +4,6 @@
 use {backend_target}/target_profile.omg as tp;
 use {backend_target}/image/elf_loader.omg as el;
 use {compiler_build_settings}/normalized_settings.omg as ns;
-use cpu_features.omg as cf;
 
 // Configuration decoding status codes (`configuration.rs`).
 public const CONFIG_OK: u8 = 0u8;
@@ -82,23 +81,21 @@ public machine decode_x86_deployment_claim(
     variant: @[u8],
     has_payload: bool
 ) -> X86ClaimDecodeResult {
-    let start: u64 = |cf|::strip_case_qualifier(variant);
-    let name: @[u8] = @variant[start..variant.length];
     transition {
         has_payload -> X86ClaimDecodeResult {
                 status: CONFIG_ERR_X86_CLAIM_PAYLOAD,
                 claim: |ns|::X86_CLAIM_BASELINE
             },
-        |tp|::bytes_eq(name, "Baseline") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_BASELINE },
-        |tp|::bytes_eq(name, "AvxFma3") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AVX_FMA3 },
-        |tp|::bytes_eq(name, "Avx512Vnni") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AVX512_VNNI },
-        |tp|::bytes_eq(name, "Avx512F") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AVX512F },
-        |tp|::bytes_eq(name, "AvxVnni") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AVX_VNNI },
-        |tp|::bytes_eq(name, "AvxFma3AvxVnni") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AVX_FMA3_AVX_VNNI },
-        |tp|::bytes_eq(name, "AesNi") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AES_NI },
-        |tp|::bytes_eq(name, "ShaNi") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_SHA_NI },
-        |tp|::bytes_eq(name, "AesNiShaNi") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AES_NI_SHA_NI },
-        |tp|::bytes_eq(name, "CompareExchange16Bytes") -> X86ClaimDecodeResult {
+        |tp|::bytes_eq(variant, "Baseline") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_BASELINE },
+        |tp|::bytes_eq(variant, "AvxFma3") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AVX_FMA3 },
+        |tp|::bytes_eq(variant, "Avx512Vnni") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AVX512_VNNI },
+        |tp|::bytes_eq(variant, "Avx512F") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AVX512F },
+        |tp|::bytes_eq(variant, "AvxVnni") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AVX_VNNI },
+        |tp|::bytes_eq(variant, "AvxFma3AvxVnni") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AVX_FMA3_AVX_VNNI },
+        |tp|::bytes_eq(variant, "AesNi") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AES_NI },
+        |tp|::bytes_eq(variant, "ShaNi") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_SHA_NI },
+        |tp|::bytes_eq(variant, "AesNiShaNi") -> X86ClaimDecodeResult { status: CONFIG_OK, claim: |ns|::X86_CLAIM_AES_NI_SHA_NI },
+        |tp|::bytes_eq(variant, "CompareExchange16Bytes") -> X86ClaimDecodeResult {
                 status: CONFIG_OK,
                 claim: |ns|::X86_CLAIM_COMPARE_EXCHANGE_16_BYTES
             },
@@ -115,13 +112,11 @@ public machine decode_subsystem(
     has_value: bool,
     value: i64
 ) -> SubsystemDecodeResult {
-    let start: u64 = |cf|::strip_case_qualifier(variant);
-    let name: @[u8] = @variant[start..variant.length];
     transition {
-        |tp|::bytes_eq(name, "Console") -> named(has_value, |tp|::INTENT_CONSOLE, 3u16),
-        |tp|::bytes_eq(name, "Gui") -> named(has_value, |tp|::INTENT_GUI, 2u16),
-        |tp|::bytes_eq(name, "EfiApplication") -> named(has_value, |tp|::INTENT_NONE, 10u16),
-        !|tp|::bytes_eq(name, "Unspecified") -> invalid(CONFIG_ERR_UNKNOWN_SUBSYSTEM),
+        |tp|::bytes_eq(variant, "Console") -> named(has_value, |tp|::INTENT_CONSOLE, 3u16),
+        |tp|::bytes_eq(variant, "Gui") -> named(has_value, |tp|::INTENT_GUI, 2u16),
+        |tp|::bytes_eq(variant, "EfiApplication") -> named(has_value, |tp|::INTENT_NONE, 10u16),
+        !|tp|::bytes_eq(variant, "Unspecified") -> invalid(CONFIG_ERR_UNKNOWN_SUBSYSTEM),
         !has_value -> invalid(CONFIG_ERR_SUBSYSTEM_MISSING_VALUE),
         value < 0i64 || value > 65535i64 -> invalid(CONFIG_ERR_SUBSYSTEM_RANGE),
         _ -> SubsystemDecodeResult {
