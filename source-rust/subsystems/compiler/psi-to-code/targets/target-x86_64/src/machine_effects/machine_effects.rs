@@ -1435,13 +1435,13 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::SwapBytesU64
         | Semantic::BitwiseXorI64 => crate::encoder_resolved(3, Some(6)),
         Semantic::SwapBytesU32 => crate::encoder_resolved(2, Some(6)),
-        Semantic::TrailingZerosU64
-        | Semantic::LeadingZerosU64
-        | Semantic::Bmi2WrappingShiftI64
-        | Semantic::Bmi2ExactShiftI64 => Size::ExactBytes(5),
-        Semantic::TrailingZerosU32 | Semantic::LeadingZerosU32 => {
-            crate::encoder_resolved(4, Some(5))
-        }
+        // Baseline BSF/BSR + JNZ + MOV r32,imm32 (+ XOR r32,imm8 for leading zeros); the maxima add REX.B
+        // on an extended destination (encode_trailing_zeros/ppend_baseline_bit_scan).
+        Semantic::TrailingZerosU64 => crate::encoder_resolved(11, Some(12)),
+        Semantic::TrailingZerosU32 => crate::encoder_resolved(10, Some(12)),
+        Semantic::LeadingZerosU64 => crate::encoder_resolved(14, Some(16)),
+        Semantic::LeadingZerosU32 => crate::encoder_resolved(13, Some(16)),
+        Semantic::Bmi2WrappingShiftI64 | Semantic::Bmi2ExactShiftI64 => Size::ExactBytes(5),
         Semantic::ByteViewAddress
         | Semantic::AddShiftedLeftI64
         | Semantic::WrappingAddI64

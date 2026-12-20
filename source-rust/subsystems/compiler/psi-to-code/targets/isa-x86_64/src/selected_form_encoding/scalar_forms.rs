@@ -192,6 +192,62 @@ fn append_lea_scaled(
     Ok(())
 }
 
+/// Which end of the operand a baseline bit scan counts from.
+#[derive(Clone, Copy)]
+enum BitScan {
+    Leading,
+    Trailing,
+}
+
+/// Appends a count-zeros sequence that runs on every x86-64 CPU (no LZCNT/TZCNT).
+///
+/// `BSF`/`BSR` leave the destination undefined and set ZF when the source is zero, and the
+/// `F3`-prefixed `LZCNT`/`TZCNT` encodings silently decode as `BSR`/`BSF` on CPUs without
+/// ABM/BMI1. So the zero case is patched explicitly:
+///
+/// ```text
+/// trailing:  bsf dst, src ; jnz +mov ; mov dst32, width
+/// leading:   bsr dst, src ; jnz +mov ; mov dst32, 2*width-1 ; xor dst32, width-1
+/// ```
+///
+/// For leading zeros `(width-1) ^ bsr` is the zero count, and a zero source loads the sentinel
+/// `2*width-1` so the same `xor` yields `width`. `src == dst` is safe because the destination is
+/// only read after being written. Mirrors `encode_leading_zeros`/`encode_trailing_zeros` in
+/// `source/.../isa-x86_64/encoding/scalar_and_float_forms.omg`.
+fn append_baseline_bit_scan(bytes: &mut Vec<u8>, scan: BitScan, is_64: bool, src: u8, dst: u8) {
+    let opcode = match scan {
+        BitScan::Trailing => 0xbc,
+        BitScan::Leading => 0xbd,
+    };
+    if is_64 {
+        bytes.push(rex64(dst, 0, src));
+    } else {
+        let rex = 0x40 | ((dst >> 3) << 2) | (src >> 3);
+        if rex != 0x40 {
+            bytes.push(rex);
+        }
+    }
+    bytes.extend([0x0f, opcode, modrm(3, dst, src)]);
+    let width: u32 = if is_64 { 64 } else { 32 };
+    let zero_value = match scan {
+        BitScan::Trailing => width,
+        BitScan::Leading => 2 * width - 1,
+    };
+    let extended = dst >= 8;
+    // JNZ skips the `mov r32, imm32` (5 bytes, 6 with REX.B).
+    bytes.extend([0x75, if extended { 6 } else { 5 }]);
+    if extended {
+        bytes.push(0x41);
+    }
+    bytes.push(0xb8 | (dst & 7));
+    bytes.extend(zero_value.to_le_bytes());
+    if matches!(scan, BitScan::Leading) {
+        if extended {
+            bytes.push(0x41);
+        }
+        bytes.extend([0x83, modrm(3, 6, dst), (width - 1) as u8]);
+    }
+}
 fn append_lea_imm(bytes: &mut Vec<u8>, base: u8, dst: u8, disp: i32) {
     let d8 = i8::try_from(disp).is_ok();
     // `rm == 4` (`rsp`/`r12`) is the SIB escape in ModRM, so we must emit a
@@ -778,32 +834,22 @@ pub(crate) fn encode_unchecked(
             bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 2, regs[1])]);
         }
         Kind::TrailingZerosU64 | Kind::TrailingZerosU32 => {
-            let (src, dst) = (regs[0], regs[1]);
-            let is_64 = matches!(kind, Kind::TrailingZerosU64);
-            bytes.push(0xf3);
-            if is_64 {
-                bytes.extend([rex64(dst, 0, src), 0x0f, 0xbc, modrm(3, dst, src)]);
-            } else {
-                let rex = 0x40 | ((dst >> 3) << 2) | (src >> 3);
-                if rex != 0x40 {
-                    bytes.push(rex);
-                }
-                bytes.extend([0x0f, 0xbc, modrm(3, dst, src)]);
-            }
+            append_baseline_bit_scan(
+                &mut bytes,
+                BitScan::Trailing,
+                matches!(kind, Kind::TrailingZerosU64),
+                regs[0],
+                regs[1],
+            );
         }
         Kind::LeadingZerosU64 | Kind::LeadingZerosU32 => {
-            let (src, dst) = (regs[0], regs[1]);
-            let is_64 = matches!(kind, Kind::LeadingZerosU64);
-            bytes.push(0xf3);
-            if is_64 {
-                bytes.extend([rex64(dst, 0, src), 0x0f, 0xbd, modrm(3, dst, src)]);
-            } else {
-                let rex = 0x40 | ((dst >> 3) << 2) | (src >> 3);
-                if rex != 0x40 {
-                    bytes.push(rex);
-                }
-                bytes.extend([0x0f, 0xbd, modrm(3, dst, src)]);
-            }
+            append_baseline_bit_scan(
+                &mut bytes,
+                BitScan::Leading,
+                matches!(kind, Kind::LeadingZerosU64),
+                regs[0],
+                regs[1],
+            );
         }
         Kind::SwapBytesU64 => {
             let (src, dst) = (regs[0], regs[1]);
