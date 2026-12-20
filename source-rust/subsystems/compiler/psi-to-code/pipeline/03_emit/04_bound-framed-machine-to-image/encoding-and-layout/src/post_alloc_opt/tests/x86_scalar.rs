@@ -13,6 +13,184 @@ fn optimize(instructions: &[&[u8]], live: u16) -> Vec<Vec<u8>> {
 }
 
 #[test]
+fn frame_address_exposes_a_reload_after_cfg_forwarding() {
+    use super::super::{optimize_function_fragment, replay_optimized_source};
+
+    // The original store has an unknown base to the CFG pass. Folding
+    // [r10+8] exposes the exact slot, and the reload kills the address.
+    let original = make_x86_single_block_fragment(&[
+        &[0x4c, 0x8d, 0x54, 0x24, 0x18], // lea r10, [rsp+24]
+        &[0x49, 0x89, 0x42, 8],          // mov [r10+8], rax
+        &[0x4c, 0x8b, 0x54, 0x24, 0x20], // mov r10, [rsp+32]
+    ]);
+    let mut fragment = original.clone();
+    optimize_function_fragment(&mut fragment, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(
+        fragment.bytes,
+        [0x48, 0x89, 0x44, 0x24, 0x20, 0x49, 0x89, 0xc2]
+    );
+    let replay = replay_optimized_source(&original, Architecture::X86_64, None, None).unwrap();
+    assert_eq!(replay.bytes, fragment.bytes);
+}
+
+#[test]
+fn stack_forwarding_tracks_width_and_registers_across_independent_work() {
+    let store: &[u8] = &[0x4c, 0x89, 0x54, 0x24, 0xf0]; // [rsp-16] = r10
+    let reload: &[u8] = &[0x4c, 0x8b, 0x4c, 0x24, 0xf0]; // r9 = [rsp-16]
+    let compare: &[u8] = &[0x48, 0x39, 0xc8];
+    let mut rows = vec![store];
+    rows.extend_from_slice(&[&[0x48, 0x83, 0xc0, 1][..]; 12]); // add rax, 1
+    rows.extend_from_slice(&[&[0x48, 0x89, 0x44, 0x24, 0xf8], compare, reload]);
+    let output = optimize(&rows, u16::MAX);
+    assert_eq!(output[0], store);
+    assert_eq!(output[14], compare);
+    assert_eq!(output[15], [0x4d, 0x89, 0xd1]); // mov r9, r10
+    let same = [0x4c, 0x8b, 0x54, 0x24, 0xf0];
+    assert!(optimize(&[store, &same], u16::MAX)[1].is_empty());
+    assert_eq!(
+        optimize(&[&same, compare, reload], u16::MAX)[2],
+        [0x4d, 0x89, 0xd1]
+    );
+    let narrow = [0x44, 0x8b, 0x54, 0x24, 0xf0];
+    for source in [store, &[0x44, 0x89, 0x54, 0x24, 0xf0]] {
+        assert_eq!(
+            optimize(&[source, &narrow], u16::MAX)[1],
+            [0x45, 0x89, 0xd2]
+        );
+    }
+    let pair = optimize(&[&narrow, compare, &[0x8b, 0x44, 0x24, 0xf0]], u16::MAX);
+    assert_eq!(pair[2], [0x44, 0x89, 0xd0]); // eax = r10d
+    let disjoint_vector: &[u8] = &[0xc5, 0xfc, 0x11, 0x04, 0x24];
+    let output = optimize(&[store, disjoint_vector, reload], u16::MAX);
+    assert_eq!(output[2], [0x4d, 0x89, 0xd1]);
+    let other_slot: &[u8] = &[0x4c, 0x89, 0x14, 0x24];
+    let output = optimize(&[store, other_slot, reload], u16::MAX);
+    assert_eq!(output[2], [0x4d, 0x89, 0xd1]);
+}
+
+#[test]
+fn stack_forwarding_stops_at_possible_aliases_and_clobbers() {
+    let store: &[u8] = &[0x48, 0x89, 0x44, 0x24, 8];
+    let load: &[u8] = &[0x48, 0x8b, 0x4c, 0x24, 8];
+    for barrier in [
+        &[0xe8, 0, 0, 0, 0][..],         // call
+        &[0x48, 0x89, 0x11],             // [rcx] may alias the frame
+        &[0x48, 0x89, 0x14, 0x44],       // [rsp + 2*rax]
+        &[0x49, 0x89, 0x54, 0x24, 8],    // [r12+8]
+        &[0x48, 0x89, 0x54, 0x24, 1],    // overlaps by one byte
+        &[0x40, 0x88, 0x54, 0x24, 15],   // last byte
+        &[0xc5, 0xfc, 0x11, 0x04, 0x24], // overlapping YMM store
+        &[0xc5, 0xfc, 0x11, 0x02],       // YMM store through rdx
+        &[0x48, 0x83, 0xec, 8],          // stack adjustment
+        &[0x48, 0x8b, 0x24, 0x24],       // reload rsp
+        &[0x48, 0x83, 0xc0, 1],          // new rax
+        &[0x0f, 0x94, 0xc0],             // sete al
+        &[0x48, 0x0f, 0x44, 0xc2],       // cmove rax, rdx
+        &[0x0f, 0xa2],                   // unknown instruction
+        &[0x48, 0x89, 0x04, 0x24, 0x90], // compound span
+    ] {
+        assert_eq!(
+            optimize(&[store, barrier, load], u16::MAX)[2],
+            load,
+            "{barrier:02x?}"
+        );
+    }
+    for other in [
+        &[0x89, 0x44, 0x24, 8][..],   // too narrow
+        &[0x48, 0x89, 0x44, 0x24, 9], // displaced
+        &[0x4a, 0x89, 0x44, 0x24, 8], // r12 index
+        &[0x48, 0x89, 0x64, 0x24, 8], // rsp source
+    ] {
+        assert_eq!(optimize(&[other, load], u16::MAX)[1], load);
+    }
+}
+
+#[test]
+fn self_extension_folds_preserve_address_size_and_signed_load_width() {
+    let compare: &[u8] = &[0x48, 0x39, 0xc8];
+    let truncate: &[u8] = &[0x89, 0xc0];
+    let lea: &[u8] = &[0x48, 0x8d, 0x40, 0xff];
+    let output = optimize(&[lea, compare, truncate], u16::MAX);
+    assert_eq!(output[0], lea);
+    assert_eq!(output[2], truncate); // cmp observed the high bits
+    let independent: &[u8] = &[0x48, 0x39, 0xd1];
+    let output = optimize(&[lea, independent, truncate], u16::MAX);
+    assert_eq!(output[0], [0x8d, 0x40, 0xff]);
+    assert_eq!(output[1], independent);
+    assert!(output[2].is_empty());
+    let indexed = [0x4f, 0x8d, 0x54, 0x65, 0x10];
+    let output = optimize(&[&indexed, &[0x45, 0x89, 0xd2]], u16::MAX);
+    assert_eq!(output[0], [0x47, 0x8d, 0x54, 0x65, 0x10]);
+    assert!(output[1].is_empty());
+}
+
+#[test]
+fn stack_extensions_keep_sign_and_zero_extension_distinct() {
+    let truncate: &[u8] = &[0x89, 0xc0];
+    let dword: &[u8] = &[0x44, 0x8b, 0x8c, 0x24, 0x98, 0, 0, 0];
+    let sign: &[u8] = &[0x4d, 0x63, 0xc9];
+    let other_load: &[u8] = &[0x48, 0x8b, 0x54, 0x24, 0x78];
+    let output = optimize(&[dword, other_load, sign], u16::MAX);
+    assert_eq!(output[0], [0x4c, 0x63, 0x8c, 0x24, 0x98, 0, 0, 0]);
+    assert_eq!(output[1], other_load);
+    assert!(output[2].is_empty());
+    let output = optimize(
+        &[&[0x8b, 0x04, 0x24], &[0x89, 0x44, 0x24, 8], truncate],
+        u16::MAX,
+    );
+    assert!(output[2].is_empty());
+    for middle in [
+        &[0x4c, 0x39, 0xc8][..],   // compare r9
+        &[0x49, 0x8b, 0x01],       // address depends on r9
+        &[0x41, 0x0f, 0x94, 0xc1], // partial write
+        &[0x48, 0x83, 0xc4, 8],
+        &[0xe8, 0, 0, 0, 0],
+    ] {
+        assert_eq!(optimize(&[dword, middle, sign], u16::MAX)[2], sign);
+    }
+    for source in [
+        &[0x4c, 0x8b, 0x0c, 0x24][..], // qword access
+        &[0x44, 0x8b, 0x0f],           // non-stack
+        &[0x44, 0x8b, 0x04, 0x24],     // different destination
+        &[0x45, 0x01, 0xc1],           // bit 31 may be set
+    ] {
+        assert_eq!(optimize(&[source, sign], u16::MAX)[1], sign);
+    }
+}
+
+#[test]
+fn frame_address_folding_checks_first_use_liveness_and_signed_displacement() {
+    let address: &[u8] = &[0x4c, 0x8d, 0x54, 0x24, 0x78]; // r10 = rsp + 120
+    let load: &[u8] = &[0x48, 0x8b, 0x44, 0x24, 8];
+    let store: &[u8] = &[0x49, 0x89, 0x42, 8]; // [r10+8] = rax
+    let dead = !(1 << 10);
+    let output = optimize(&[address, load, store], dead);
+    assert!(output[0].is_empty());
+    assert_eq!(output[1], load);
+    assert_eq!(output[2], [0x48, 0x89, 0x84, 0x24, 0x80, 0, 0, 0]);
+    let output = optimize(&[address, &[0x45, 0x0f, 0xb6, 0x52, 0x88]], u16::MAX);
+    assert!(output[0].is_empty());
+    assert_eq!(output[1], [0x44, 0x0f, 0xb6, 0x14, 0x24]); // r10d = byte [rsp]
+    assert_eq!(optimize(&[address, load, store], u16::MAX)[0], address);
+    for middle in [
+        &[0x49, 0x39, 0xd2][..], // reads address
+        &[0x48, 0x83, 0xec, 8],  // changes rsp
+        &[0xe8, 0, 0, 0, 0],
+    ] {
+        assert_eq!(optimize(&[address, middle, store], dead)[0], address);
+    }
+    for consumer in [
+        &[0x4d, 0x89, 0x52, 8][..],   // stored value is also r10
+        &[0x49, 0x89, 0x44, 0x4a, 8], // index rcx
+        &[0x41, 0x8a, 0x52, 8, 0x90], // trailing instruction
+    ] {
+        assert_eq!(optimize(&[address, consumer], dead)[0], address);
+    }
+    let maximum = [0x4c, 0x8d, 0x94, 0x24, 0xff, 0xff, 0xff, 0x7f];
+    assert_eq!(optimize(&[&maximum, store], dead)[0], maximum);
+}
+
+#[test]
 fn bmi2_forwards_both_inputs_and_preserves_direction_width_and_flags() {
     let copy = [0x4c, 0x89, 0xea]; // rdx = r13
     for control in [0xe9, 0xea, 0xeb, 0x69, 0x6a, 0x6b] {
