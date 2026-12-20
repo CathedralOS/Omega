@@ -12,7 +12,7 @@ public data Failure [copy] {
     case PsiFailed;
     case PsiIncomplete;
     case Expectations(psi: |streams|::Report, native: |streams|::Report, compared: bool, verdict: u8, offset: u64);
-    case NativeUnavailable;
+    case NativeUnavailable(required: bool);
     case NativeUnsupported;
     case NativeEmissionFailed;
     case NativeStageFailed;
@@ -60,7 +60,14 @@ machine native_report(
     match result {
         Failure::Expectations { native,.. } -> native,
         Failure::None -> |streams|::Report { termination: |streams|::End::Returned, .. },
-        Failure::NativeUnavailable -> |streams|::Report { termination: |streams|::End::NoNativeHost, .. },
+        Failure::NativeUnavailable { required } ->
+            |streams|::Report {
+                termination: match required {
+                    true -> |streams|::End::RequiredNativeUnavailable,
+                    false -> |streams|::End::NoNativeHost
+                },
+                ..
+            },
         Failure::NativeUnsupported -> |streams|::Report { termination: |streams|::End::Unsupported, .. },
         Failure::NativeSpawnFailed -> |streams|::Report { termination: |streams|::End::SpawnFailed, .. },
         Failure::NativeEmissionFailed -> |streams|::Report { termination: |streams|::End::EmissionFailed, .. },
@@ -143,7 +150,11 @@ machine description(
         Failure::Expectations { .. } -> "registered test failed stream expectations",
         Failure::PsiFailed -> "registered test failed on Psi interpreter",
         Failure::NativeUnsupported -> "native execution unavailable because this test requires unsupported services or termination handling",
-        Failure::NativeUnavailable -> "native/Psi comparison unavailable because native execution requires the host target",
+        Failure::NativeUnavailable { required } ->
+            match required {
+                true -> |streams|::required_native_unavailable(),
+                false -> "native/Psi comparison unavailable because native execution requires the host target"
+            },
         Failure::NativeEmissionFailed -> "could not compile registered test to native executable",
         Failure::NativeStageFailed -> "could not stage registered native test executable",
         Failure::NativeSpawnFailed -> "could not start registered native test executable",

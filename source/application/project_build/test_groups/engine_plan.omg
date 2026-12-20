@@ -9,14 +9,17 @@ use {build_registered_tests_observations}/plan_and_wasm.omg as planner;
 public data Plan [copy] {
     psi: bool;
     native: bool;
+    // Only the Build can require an engine explicitly. Comparison has
+    // its own coverage rule even when the Build permits either engine.
     native_required: bool;
     native_disabled: bool;
 }
 
-public machine available(
+public machine for_build(
     registration: @|returned|::Registration,
     target: u8,
-    host: u8
+    host: u8,
+    compare: bool
 ) -> Plan {
     let choice: |engines|::Policies = |engines|::for_profile(@registration.engines, target);
     let supported: bool = |targets|::profile_supports_host_cpu_observations(host);
@@ -28,7 +31,10 @@ public machine available(
         registration.private_filesystem,
         planner_policy(choice.psi),
         planner_policy(choice.native),
-        |planner|::EXECUTION_MODE_AVAILABLE
+        match compare {
+            true -> |planner|::EXECUTION_MODE_COMPARE,
+            false -> |planner|::EXECUTION_MODE_AVAILABLE
+        }
     );
     // The planner also knows about Wasmtime. The hosted launcher can only
     // execute a desktop image for its own operating system and architecture.

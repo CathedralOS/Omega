@@ -11,8 +11,7 @@ use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg as tests;
 
 public data Route [copy] {
     case Psi;
-    case Compare;
-    case Available(host: u8);
+    case Build(host: u8, compare: bool);
 }
 
 public data Reason [copy] {
@@ -194,25 +193,25 @@ public machine evaluate(
     scheduled: @mutable |engine_plan|::Plan
 ) -> Result {
     transition route {
-        Route::Available { host } -> {
-            let plan: |engine_plan|::Plan = |engine_plan|::available(registration, target, host);
+        Route::Build { host, compare } -> {
+            let plan: |engine_plan|::Plan = |engine_plan|::for_build(registration, target, host, compare);
             $scheduled = plan;
+            // Missing native coverage blocks success, but a scheduled Psi
+            // run still produces an independent observation for each test.
             transition {
-                plan.native_required && !plan.native -> Result::Incomplete { group: index, reason: Reason::NativeUnavailable },
+                compare && !plan.psi -> Result::Incomplete { group: index, reason: Reason::PsiDisabled },
+                compare && plan.native_disabled -> Result::Incomplete { group: index, reason: Reason::NativeDisabled },
+                !plan.psi && !plan.native && plan.native_required -> Result::Incomplete { group: index, reason: Reason::NativeUnavailable },
                 !plan.psi && !plan.native -> Result::Incomplete { group: index, reason: Reason::NoEngine },
                 _ -> Result::Ready
             }
         },
-        _ -> {
-            let compare: bool = route in Route::Compare;
-            $scheduled = |engine_plan|::Plan { psi: true, native: compare, native_required: compare, .. };
+        Route::Psi -> {
+            $scheduled = |engine_plan|::Plan { psi: true, .. };
             let choice: |engines|::Policies = |engines|::for_profile(@registration.engines, target);
             transition {
                 choice.psi == |settings|::ENGINE_POLICY_DISABLED -> Result::Incomplete { group: index, reason: Reason::PsiDisabled },
-                route in Route::Compare && choice.native == |settings|::ENGINE_POLICY_DISABLED ->
-                    Result::Incomplete { group: index, reason: Reason::NativeDisabled },
-                route in Route::Psi && choice.native == |settings|::ENGINE_POLICY_REQUIRED ->
-                    Result::Incomplete { group: index, reason: Reason::NativeRequired },
+                choice.native == |settings|::ENGINE_POLICY_REQUIRED -> Result::Incomplete { group: index, reason: Reason::NativeRequired },
                 _ -> Result::Ready
             }
         }

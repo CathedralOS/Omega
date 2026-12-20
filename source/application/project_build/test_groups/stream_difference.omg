@@ -26,6 +26,7 @@ public data End [copy] {
     case WorkExhausted;
     case InvalidPsi;
     case NoNativeHost;
+    case RequiredNativeUnavailable;
     case Unsupported;
     case SpawnFailed;
     case EmissionFailed;
@@ -125,6 +126,11 @@ public machine write(
     }
 }
 
+public machine required_native_unavailable(
+) -> @[u8] {
+    "has an incomplete result on the native engine: required by the Build group but unavailable: its target does not execute on this host"
+}
+
 machine append_failure(
     output: @mutable [u8],
     start: u64,
@@ -145,7 +151,9 @@ machine append_failure(
         },
         report.termination in End::InvalidPsi ->
             |text|::append_bytes(output, separator(output, start), "invalid Psi execution state while running a registered test"),
-        report.termination in End::NoNativeHost -> |text|::append_bytes(output, separator(output, start), "not run on native: requires the host target"),
+        report.termination in End::RequiredNativeUnavailable -> |text|::append_bytes(output, separator(output, start), required_native_unavailable()),
+        report.termination in End::NoNativeHost ->
+            |text|::append_bytes(output, separator(output, start), "not run on native: its target does not execute on this host"),
         report.termination in End::Unsupported ->
             |text|::append_bytes(output, separator(output, start), "not run on native: unsupported services or termination handling"),
         report.termination in End::SpawnFailed -> |text|::append_bytes(output, separator(output, start), "not run on native: could not start executable"),

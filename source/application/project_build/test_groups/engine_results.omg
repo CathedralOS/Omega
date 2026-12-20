@@ -39,7 +39,6 @@ public machine judge(
 ) -> |diagnostic|::Failure {
     transition {
         plan.psi != (psi in Psi::Ran) || (compare && !plan.psi) -> |diagnostic|::Failure::PsiFailed,
-        (compare || plan.native_required) && !plan.native -> |diagnostic|::Failure::NativeUnavailable,
         _ -> {
             let psi_result: |diagnostic|::Failure = match psi {
                 Psi::Disabled -> |diagnostic|::Failure::None,
@@ -51,11 +50,11 @@ public machine judge(
             };
             match native {
                 Native::Disabled ->
-                    match plan.native_disabled && !plan.native && plan.psi {
+                    match plan.native_disabled && !plan.native && plan.psi && !plan.native_required && !compare {
                         true -> psi_result,
-                        false -> |diagnostic|::Failure::NativeUnavailable
+                        false -> |diagnostic|::Failure::NativeUnavailable { required: plan.native_required }
                     },
-                Native::Unavailable -> missing(plan, compare, psi_result, |diagnostic|::Failure::NativeUnavailable),
+                Native::Unavailable -> missing(plan, compare, psi_result, |diagnostic|::Failure::NativeUnavailable { required: plan.native_required }),
                 Native::Unsupported -> missing(plan, compare, psi_result, |diagnostic|::Failure::NativeUnsupported),
                 Native::SpawnFailed -> missing(plan, compare, psi_result, |diagnostic|::Failure::NativeSpawnFailed),
                 Native::EmissionFailed -> missing(plan, compare, psi_result, |diagnostic|::Failure::NativeEmissionFailed),
@@ -68,7 +67,7 @@ public machine judge(
                     };
                     let term: |assess|::NativeTermination = |assess|::NativeTermination { target_profile: host, status: status, can_exit: exits };
                     transition {
-                        !plan.native -> |diagnostic|::Failure::NativeUnavailable,
+                        !plan.native -> |diagnostic|::Failure::NativeUnavailable { required: plan.native_required },
                         _ ->
                             match psi {
                                 Psi::Disabled ->

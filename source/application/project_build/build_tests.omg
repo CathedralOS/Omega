@@ -52,10 +52,7 @@ public machine execute(
     crashes? Abort {
     report.count = 0;
     mutable roster: |roster|::Plan;
-    let route: |preflight|::Route = match compare {
-        true -> |preflight|::Route::Compare,
-        false -> |preflight|::Route::Available { host: |hosted|::HostTarget::profile() }
-    };
+    let route: |preflight|::Route = |preflight|::Route::Build { host: |hosted|::HostTarget::profile(), compare: compare };
     let discovery: |test_entries|::DiscoveryOutcome = match typed_pages.length == 0 {
         true -> |test_entries|::DiscoveryOutcome::DiscoveryFailed,
         false ->

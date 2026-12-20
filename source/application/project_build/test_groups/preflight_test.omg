@@ -113,7 +113,7 @@ public machine test_comparison_needs_both_engines_and_psi_cannot_satisfy_require
     entries[0].symbol = 2;
     entries[0].direct = true;
     let psi: |policy|::Route = |policy|::Route::Psi;
-    let compare: |policy|::Route = |policy|::Route::Compare;
+    let compare: |policy|::Route = |policy|::Route::Build { host: 2, compare: true };
     check(|engines|::configure(@mutable groups[1].engines, 1, 1, 1));
     check(incomplete(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, psi), |policy|::Reason::NativeRequired));
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, compare) in |policy|::Result::Ready);
@@ -131,26 +131,26 @@ public machine test_build_schedules_each_permitted_host_engine()
     mutable scheduled: |engine_plan|::Plan;
     mutable group: |returned|::Registration;
     let host: u8 = |targets|::PROFILE_LINUX_X64;
-    let route: |policy|::Route = |policy|::Route::Available { host: host };
-    let both: |engine_plan|::Plan = |engine_plan|::available(@group, host, host);
+    let route: |policy|::Route = |policy|::Route::Build { host: host, compare: false };
+    let both: |engine_plan|::Plan = |engine_plan|::for_build(@group, host, host, false);
     check(both.psi && both.native && !both.native_required && !both.native_disabled);
     // Linux x86-64 has product code 1 and target profile 2.
     check(|engines|::configure(@mutable group.engines, 1, 0, 2));
-    let native_only: |engine_plan|::Plan = |engine_plan|::available(@group, host, host);
+    let native_only: |engine_plan|::Plan = |engine_plan|::for_build(@group, host, host, false);
     check(!native_only.psi && native_only.native);
     check(|policy|::evaluate(@group, host, route, 1, @mutable scheduled) in |policy|::Result::Ready);
     check(|engines|::configure(@mutable group.engines, 1, 1, 2));
     check(incomplete(|policy|::evaluate(@group, host, route, 1, @mutable scheduled), |policy|::Reason::NoEngine));
     check(|engines|::configure(@mutable group.engines, 1, 0, 1));
-    let psi_only: |engine_plan|::Plan = |engine_plan|::available(@group, host, host);
+    let psi_only: |engine_plan|::Plan = |engine_plan|::for_build(@group, host, host, false);
     check(psi_only.psi && !psi_only.native && psi_only.native_disabled && !psi_only.native_required);
     check(|policy|::evaluate(@group, host, route, 1, @mutable scheduled) in |policy|::Result::Ready);
     let wasm: u8 = |targets|::PROFILE_WASM32_WASI;
-    let module: |engine_plan|::Plan = |engine_plan|::available(@group, wasm, host);
+    let module: |engine_plan|::Plan = |engine_plan|::for_build(@group, wasm, host, false);
     check(module.psi && !module.native && !module.native_disabled);
 }
 
-public machine test_only_selected_matching_groups_require_an_available_native_target()
+public machine test_cross_target_keeps_psi_and_records_missing_required_native()
     satisfies EnginePolicyTests::run
     crashes? Trap {
     mutable roster: |roster|::Plan;
@@ -163,22 +163,30 @@ public machine test_only_selected_matching_groups_require_an_available_native_ta
     entries[0].requirement = 11;
     let host: u8 = |targets|::PROFILE_LINUX_ARM64;
     let target: u8 = |targets|::PROFILE_LINUX_X64;
-    let route: |policy|::Route = |policy|::Route::Available { host: host };
+    let route: |policy|::Route = |policy|::Route::Build { host: host, compare: false };
     check(|engines|::configure(@mutable groups[1].engines, 1, 1, 1));
-    let plan: |engine_plan|::Plan = |engine_plan|::available(@groups[1], target, host);
+    let plan: |engine_plan|::Plan = |engine_plan|::for_build(@groups[1], target, host, false);
     check(plan.psi && !plan.native && plan.native_required && !plan.native_disabled);
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], target, route) in |policy|::Result::Ready);
     entries[0].symbol = 2;
     entries[0].direct = true;
+    check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], target, route) in |policy|::Result::Ready);
+    check(roster.count == 1 && roster.groups[1].engines.psi && !roster.groups[1].engines.native && roster.groups[1].engines.native_required);
+    check(|engines|::configure(@mutable groups[1].engines, 1, 0, 2));
     check(incomplete(
         |policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], target, route),
         |policy|::Reason::NativeUnavailable
     ));
+    check(|engines|::configure(@mutable groups[1].engines, 1, 0, 0));
     selected[1] = false;
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], target, route) in |policy|::Result::Ready);
     selected[1] = true;
     check(|engines|::configure(@mutable groups[1].engines, 1, 1, 0));
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], target, route) in |policy|::Result::Ready);
+    check(!roster.groups[1].engines.native_required);
+    let compare: |policy|::Route = |policy|::Route::Build { host: host, compare: true };
+    check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], target, compare) in |policy|::Result::Ready);
+    check(roster.count == 1 && roster.groups[1].engines.psi && !roster.groups[1].engines.native && !roster.groups[1].engines.native_required);
     check(|engines|::configure(@mutable groups[1].engines, 1, 0, 2));
     check(incomplete(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], target, route), |policy|::Reason::NoEngine));
 }
@@ -201,8 +209,8 @@ public machine test_later_unsupported_inputs_stop_both_runners_before_execution(
     entries[1].direct = true;
     entries[1].requirement = 11;
     let psi: |policy|::Route = |policy|::Route::Psi;
-    let compare: |policy|::Route = |policy|::Route::Compare;
-    let available: |policy|::Route = |policy|::Route::Available { host: 2 };
+    let compare: |policy|::Route = |policy|::Route::Build { host: 2, compare: true };
+    let available: |policy|::Route = |policy|::Route::Build { host: 2, compare: false };
     rows[1].adapter_symbol_id = 99;
     check(incomplete(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, available), |policy|::Reason::Adapter));
     check(incomplete(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, psi), |policy|::Reason::Adapter));
