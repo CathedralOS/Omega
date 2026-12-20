@@ -53,6 +53,7 @@ use publication/publication_provenance.omg;
 use publication/semantic_sections.omg;
 
 public const CANONICAL_MAX_MACHINES: u64 = 256u64;
+public const CANONICAL_MAX_BEHAVIOR_EDGES: u64 = 65536u64;
 public const CANONICAL_MAX_PARAMS: u64 = 1024u64;
 // The system Build lowers over 9,000 instructions across 54+ machines with
 // 1,033+ Build selections passing two scalar arguments each (> 2,048).
@@ -63,6 +64,7 @@ public const CANONICAL_MAX_ARGS: u64 = 4096u64;
 // width triples. Their coordinates, fields and cases share this pool with
 // the hosted schemas, boundary names and policy names.
 public const CANONICAL_MAX_NAMES: u64 = 524288u64;
+const CANONICAL_MAX_TYPE_NAME_BYTES: u64 = 16384u64;
 public const CANONICAL_MAX_IDENTITIES: u64 = 1024u64;
 public const CANONICAL_MAX_ID_TEXT: u64 = 262144u64;
 // Reserve 2.5 MiB for the encoded semantic section of the full system Build.
@@ -613,7 +615,7 @@ public data CanonicalPublishInput {
     machine_count: u64;
     machines: [PublishedMachineSpec; CANONICAL_MAX_MACHINES];
     param_count: u64;
-    params: [PublishedParameter; 1024];
+    params: [PublishedParameter; CANONICAL_MAX_PARAMS];
     op_count: u64;
     ops: [|scalar|::ScalarOperation; CANONICAL_MAX_OPS];
     arg_count: u64;
@@ -627,19 +629,19 @@ public data CanonicalPublishInput {
     structural_case_count: u64;
     structural_cases: [PublishedStructuralCase; CANONICAL_MAX_STRUCTURAL_CASES];
     structural_referent_count: u64;
-    structural_referents: [PublishedStructuralReferentSpec; 32];
+    structural_referents: [PublishedStructuralReferentSpec; CANONICAL_MAX_STRUCTURAL_REFERENTS];
     structural_domain_count: u64;
-    structural_domains: [PublishedStructuralDomainSpec; 32];
+    structural_domains: [PublishedStructuralDomainSpec; CANONICAL_MAX_STRUCTURAL_DOMAINS];
     domain_prereq_count: u64;
-    domain_prereqs: [u64; 64];
+    domain_prereqs: [u64; CANONICAL_MAX_DOMAIN_PREREQS];
     domain_route_count: u64;
-    domain_routes: [PublishedStructuralDomainRoute; 64];
+    domain_routes: [PublishedStructuralDomainRoute; CANONICAL_MAX_DOMAIN_ROUTES];
     service_count: u64;
-    services: [PublishedServiceSpec; 32];
+    services: [PublishedServiceSpec; CANONICAL_MAX_SERVICES];
     service_parent_count: u64;
-    service_parents: [u64; 64];
+    service_parents: [u64; CANONICAL_MAX_SERVICE_PARENTS];
     root_service_reach_concrete_count: u64;
-    root_service_reach_concrete: [u64; 32];
+    root_service_reach_concrete: [u64; CANONICAL_MAX_ROOT_REACH];
     boundary_machine_count: u64;
     boundary_machines: [PublishedBoundaryMachineSpec; CANONICAL_MAX_BOUNDARY_MACHINES];
     boundary_param_order_count: u64;
@@ -650,25 +652,25 @@ public data CanonicalPublishInput {
     boundary_struct_param_count: u64;
     boundary_struct_params: [PublishedBoundaryStructuralParam; CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS];
     boundary_require_count: u64;
-    boundary_requires: [PublishedBoundaryDomainReq; 64];
+    boundary_requires: [PublishedBoundaryDomainReq; CANONICAL_MAX_BOUNDARY_REQUIRES];
     boundary_service_id_count: u64;
     boundary_service_ids: [u64; CANONICAL_MAX_BOUNDARY_SERVICE_IDS];
     root_reach_dep_count: u64;
-    root_reach_deps: [PublishedRootReachDependencySpec; 32];
+    root_reach_deps: [PublishedRootReachDependencySpec; CANONICAL_MAX_ROOT_REACH_DEPS];
     root_reach_dep_bound_count: u64;
-    root_reach_dep_bounds: [u64; 64];
+    root_reach_dep_bounds: [u64; CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS];
     machine_service_id_count: u64;
     machine_service_ids: [u64; CANONICAL_MAX_MACHINE_SERVICE_IDS];
     ranked_component_count: u64;
-    ranked_components: [PublishedRankedComponent; 32];
+    ranked_components: [PublishedRankedComponent; CANONICAL_MAX_RANKED_COMPONENTS];
     ranked_block_count: u64;
-    ranked_blocks: [PublishedRankedBlock; 64];
+    ranked_blocks: [PublishedRankedBlock; CANONICAL_MAX_RANKED_BLOCKS];
     ranked_edge_count: u64;
-    ranked_edges: [PublishedRankedEdge; 64];
+    ranked_edges: [PublishedRankedEdge; CANONICAL_MAX_RANKED_EDGES];
     rank_value_count: u64;
-    rank_values: [PublishedRankValue; 128];
+    rank_values: [PublishedRankValue; CANONICAL_MAX_RANK_VALUES];
     external_exit_count: u64;
-    external_exits: [PublishedExternalExit; 32];
+    external_exits: [PublishedExternalExit; CANONICAL_MAX_EXTERNAL_EXITS];
     // Slice D1/E2 structural machine pools.
     machine_param_order_count: u64;
     machine_param_order: [u8; CANONICAL_MAX_MACHINE_PARAM_ORDER];
@@ -681,13 +683,13 @@ public data CanonicalPublishInput {
     path_seg_count: u64;
     path_segs: [PublishedPathSeg; CANONICAL_MAX_PATH_SEGS];
     path_qual_count: u64;
-    path_quals: [PublishedPathQual; 128];
+    path_quals: [PublishedPathQual; CANONICAL_MAX_PATH_QUALS];
     struct_arg_count: u64;
     struct_args: [PublishedStructArg; CANONICAL_MAX_STRUCT_ARGS];
     record_field_init_count: u64;
     record_field_inits: [PublishedRecordFieldInit; CANONICAL_MAX_RECORD_FIELD_INITS];
     cleanup_action_count: u64;
-    cleanup_actions: [PublishedCleanupAction; 128];
+    cleanup_actions: [PublishedCleanupAction; CANONICAL_MAX_CLEANUP_ACTIONS];
     struct_op_result_count: u64;
     struct_op_results: [PublishedStructOpResult; CANONICAL_MAX_STRUCT_OP_RESULTS];
     struct_op_count: u64;
@@ -695,11 +697,11 @@ public data CanonicalPublishInput {
     block_ext_count: u64;
     block_exts: [PublishedBlockExt; CANONICAL_MAX_BLOCK_EXTS];
     case_succ_count: u64;
-    case_succs: [PublishedCaseSucc; 96];
+    case_succs: [PublishedCaseSucc; CANONICAL_MAX_CASE_SUCCS];
     evidence_seal_count: u64;
-    evidence_seals: [PublishedObligationSeal; 256];
+    evidence_seals: [PublishedObligationSeal; CANONICAL_MAX_EVIDENCE_SEALS];
     evidence_payload_len: u64;
-    evidence_payload_bytes: [u8; 65536];
+    evidence_payload_bytes: [u8; CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES];
     contract_require_count: u64;
     contract_requires: [|evidence|::ScalarContractProp; CANONICAL_MAX_CONTRACT_REQUIRES];
     contract_ensure_count: u64;
@@ -741,7 +743,7 @@ public data PublishedCalls {
     summary_count: u64;
     direct_count: u64;
     // Provenance retains just the first occurrence of each direct edge.
-    edges: [|provenance|::BehaviorEdge; CANONICAL_MAX_MACHINES * CANONICAL_MAX_MACHINES];
+    edges: [|provenance|::BehaviorEdge; CANONICAL_MAX_BEHAVIOR_EDGES];
     count: u64;
     caller: u64;
     seen: [u64; CANONICAL_MAX_MACHINES];
@@ -779,29 +781,29 @@ public data CanonicalPublishScratch {
     identity_heads: [u32; CANONICAL_MAX_IDENTITIES];
     identity_links: [IdentityLink; CANONICAL_MAX_IDENTITIES];
     identity_text_len: u64;
-    identity_text: [u8; 262144];
+    identity_text: [u8; CANONICAL_MAX_ID_TEXT];
     machine_id_idx: [u32; CANONICAL_MAX_MACHINES];
     state_id_idx: [u32; CANONICAL_MAX_MACHINES];
     semantic_decl_idx: [u32; CANONICAL_MAX_MACHINES];
     callable_id_idx: [u32; CANONICAL_MAX_MACHINES];
     result_type_idx: [u32; CANONICAL_MAX_MACHINES];
-    param_type_idx: [u32; 1024];
+    param_type_idx: [u32; CANONICAL_MAX_PARAMS];
     structural_type_id_idx: [u32; CANONICAL_MAX_STRUCTURAL_TYPES];
     structural_field_id_idx: [u32; CANONICAL_MAX_STRUCTURAL_FIELDS];
     structural_case_id_idx: [u32; CANONICAL_MAX_STRUCTURAL_CASES];
-    structural_referent_id_idx: [u32; 32];
-    structural_domain_id_idx: [u32; 32];
-    structural_domain_subject_idx: [u32; 32];
-    domain_route_decl_idx: [u32; 64];
-    domain_route_target_idx: [u32; 64];
-    service_id_idx: [u32; 32];
+    structural_referent_id_idx: [u32; CANONICAL_MAX_STRUCTURAL_REFERENTS];
+    structural_domain_id_idx: [u32; CANONICAL_MAX_STRUCTURAL_DOMAINS];
+    structural_domain_subject_idx: [u32; CANONICAL_MAX_STRUCTURAL_DOMAINS];
+    domain_route_decl_idx: [u32; CANONICAL_MAX_DOMAIN_ROUTES];
+    domain_route_target_idx: [u32; CANONICAL_MAX_DOMAIN_ROUTES];
+    service_id_idx: [u32; CANONICAL_MAX_SERVICES];
     boundary_sources: [|acall|::BoundarySource; CANONICAL_MAX_BOUNDARY_MACHINES];
     boundary_parameter_types: [u32; CANONICAL_MAX_BOUNDARY_PARAM_ORDER];
     checked_boundaries: [u64; CANONICAL_MAX_BOUNDARY_MACHINES];
     checked_boundary_count: u64;
     boundary_id_idx: [u32; CANONICAL_MAX_BOUNDARY_MACHINES];
     boundary_owner_idx: [u32; CANONICAL_MAX_BOUNDARY_MACHINES];
-    root_reach_dep_id_idx: [u32; 32];
+    root_reach_dep_id_idx: [u32; CANONICAL_MAX_ROOT_REACH_DEPS];
     structural_record_count: u64;
     direct_call_count: [u64; CANONICAL_MAX_MACHINES];
     crash_count: [u64; CANONICAL_MAX_MACHINES];
@@ -810,9 +812,9 @@ public data CanonicalPublishScratch {
     decl_start: [u64; CANONICAL_MAX_MACHINES];
     decl_end: [u64; CANONICAL_MAX_MACHINES];
     semantic_bytes: [u8; CANONICAL_MAX_SEMANTIC_BYTES];
-    meta_bytes: [u8; 16384];
-    evidence_bytes: [u8; 81920];
-    pub_bytes: [u8; 98304];
+    meta_bytes: [u8; CANONICAL_MAX_META_BYTES];
+    evidence_bytes: [u8; CANONICAL_MAX_EVIDENCE_BYTES];
+    pub_bytes: [u8; CANONICAL_MAX_PUB_BYTES];
     metadata: |pub_entry|::PublishedEntryMetadata;
 }
 
@@ -1764,7 +1766,7 @@ public machine nominal_sequence_type(
                     0,
                 size == 0 || start > input.name_pool.length || size > input.name_pool.length - start -> 0,
                 _ -> {
-                    mutable text: [u8; CANONICAL_MAX_NAMES];
+                    mutable text: [u8; CANONICAL_MAX_TYPE_NAME_BYTES];
                     mutable writer: |identity|::Writer = |identity|::start();
                     let wrap_named: bool = !primitive && !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY;
                     match {
@@ -2494,7 +2496,7 @@ public machine reference_type(
                 row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && primitive_cell(input, target).tag == 0 -> 0,
                 size == 0 || start > input.name_pool.length || size > input.name_pool.length - start -> 0,
                 _ -> {
-                    mutable text: [u8; CANONICAL_MAX_NAMES];
+                    mutable text: [u8; CANONICAL_MAX_TYPE_NAME_BYTES];
                     mutable writer: |identity|::Writer = |identity|::start();
                     let wrap_named: bool = !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY && row.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR;
                     let prefix: @[u8] = match {
