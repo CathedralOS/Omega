@@ -44,7 +44,7 @@ public machine classify_static_argument_head(
     let code: u8 = |tokens|::code_at(kinds, 0u64);
     match {
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> STATIC_ARGUMENT_RETIRED_MACHINE,
-        code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE -> STATIC_ARGUMENT_CONST_EXPRESSION,
+        |tokens|::compact_is_boolean_literal(code) -> STATIC_ARGUMENT_CONST_EXPRESSION,
         |tokens|::compact_is_numeric(code) -> STATIC_ARGUMENT_CONST_EXPRESSION,
         code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_MINUS || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EXCLAMATION || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_TILDE ->
             STATIC_ARGUMENT_CONST_EXPRESSION,

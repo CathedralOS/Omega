@@ -689,6 +689,8 @@ machine read_argument(
                 false -> ArgumentStep::Stop { result: Result::Incomplete }
             }
         },
+        // A bare Boolean is a value even though keywords can also name path members.
+        can_suspend && |tokens|::compact_is_boolean_literal(head) -> suspend_operand(list, cursor, Route::Value),
         can_suspend && head != |input|::PUNCT_PIPE && !|tokens|::compact_is_identifier_for_parser(head) -> suspend_operand(list, cursor, Route::Value),
         _ -> {
             let route: Route = match can_suspend {

@@ -9,7 +9,7 @@ use syntax_trees::identifier::Identifier;
 use syntax_trees::types::{
     DomainConstraint, FixedArrayLength, TypeReferenceHandle, TypeReferenceNode,
 };
-use tokens::PunctuationKind;
+use tokens::{KeywordKind, PunctuationKind};
 
 pub(crate) const INLINE_CALLABLE_TYPE_ERROR: &str =
     "declare the callable signature with `data Name = machine(...);` and use its alias here";
@@ -643,13 +643,9 @@ fn parse_reference<'tokens, 'source>(
                 break;
             },
             Step::StaticArg => {
-                let is_boolean_literal = match input.current_word_spelling() {
-                    Some("machine") => {
-                        return Err(input.error_here(INLINE_CALLABLE_TYPE_ERROR));
-                    }
-                    Some("true" | "false") => true,
-                    _ => false,
-                };
+                if input.at_keyword(KeywordKind::Machine) {
+                    return Err(input.error_here(INLINE_CALLABLE_TYPE_ERROR));
+                }
                 let starts_const_punctuation = match input.first_punctuation() {
                     Some(
                         PunctuationKind::Minus
@@ -662,7 +658,7 @@ fn parse_reference<'tokens, 'source>(
                     _ => false,
                 };
 
-                if is_boolean_literal || starts_const_punctuation || input.at_numeric() {
+                if input.at_boolean_literal() || starts_const_punctuation || input.at_numeric() {
                     let checkpoint = syntax_trees.append_checkpoint();
                     let Some((expression, rest)) =
                         parse_static_argument_expression(syntax_trees, input)

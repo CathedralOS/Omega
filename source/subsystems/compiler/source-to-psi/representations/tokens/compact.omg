@@ -233,6 +233,13 @@ public machine compact_is_identifier_for_parser(
     code == KIND_IDENTIFIER || (compact_is_keyword(code) && code != KEYWORD_BASE + |keywords|::KW_SELF_VALUE)
 }
 
+// Boolean keywords can occur in paths. In value position they are literals.
+public machine compact_is_boolean_literal(
+    code: u8
+) -> bool {
+    code == KEYWORD_BASE + |keywords|::KW_TRUE || code == KEYWORD_BASE + |keywords|::KW_FALSE
+}
+
 public machine compact_is_punctuation(
     code: u8
 ) -> bool {

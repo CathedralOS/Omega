@@ -140,7 +140,7 @@ public machine classify_primary_head(
                 false -> PRIMARY_DISPATCH_FLOAT
             },
         code == |tokens|::KIND_STRING_LITERAL -> PRIMARY_DISPATCH_STRING,
-        code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE -> PRIMARY_DISPATCH_BOOL,
+        |tokens|::compact_is_boolean_literal(code) -> PRIMARY_DISPATCH_BOOL,
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_SELF_VALUE ->
             match allows_logical_subject {
                 true -> PRIMARY_DISPATCH_SELF,
