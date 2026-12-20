@@ -498,20 +498,10 @@ impl<'input> SideTableTyper<'input> {
                                 self.resolved
                                     .expression_symbol(self.dense_index, call.callee)
                             });
-                        let return_type_ref = callee_symbol.and_then(|sym| {
-                            self.ast.roots.items.iter().copied().find_map(|item| {
-                                if self.resolved.item_symbol(self.dense_index, item) != Some(sym) {
-                                    return None;
-                                }
-                                let Item::Machine(machine) = self.ast.items.item(item) else {
-                                    return None;
-                                };
-                                let &entry_state =
-                                    self.ast.items.state_handles(machine.states).first()?;
-                                Some(self.ast.items.state(entry_state).return_type)
-                            })
-                        });
-                        let Some(return_type_ref) = return_type_ref else {
+                        let Some((symbol, machine)) = callee_symbol.and_then(|symbol| {
+                            self.find_machine_for_symbol(symbol)
+                                .map(|machine| (symbol, machine))
+                        }) else {
                             if self.eval_const_u64(expr, 0).is_none() {
                                 self.record_refusal(
                                     TypeRefusalKind::ContractMismatch,
@@ -523,11 +513,36 @@ impl<'input> SideTableTyper<'input> {
                             }
                             return true;
                         };
-                        let actual = if return_type_ref.is_valid() {
-                            self.lower_type_reference(return_type_ref, span)
-                        } else {
-                            Some(TypeId::UNIT)
-                        };
+                        // Alias expansions can precede machine declarations. Check the selected
+                        // signature before comparing the result to the index carrier.
+                        let signature = self
+                            .symbol_type(symbol)
+                            .unwrap_or_else(|| self.lower_machine_signature(machine, symbol.raw()));
+                        let call_span = self.ast.expressions.source_span(expr);
+                        let arguments = self.lower_explicit_call_type_arguments(
+                            expr,
+                            call,
+                            Some(symbol.raw()),
+                            call_span,
+                        );
+                        let bindings = generic_bindings_for_owner(
+                            &self.generic_params,
+                            symbol.raw(),
+                            &arguments,
+                        );
+                        let before = self.typed.refusals().len();
+                        let actual = self.check_signature_call(
+                            expr,
+                            signature,
+                            Some(symbol.raw()),
+                            None,
+                            self.ast.expressions.expression_handles(call.arguments),
+                            bindings,
+                            call_span,
+                        );
+                        if self.typed.refusals().len() != before {
+                            return false;
+                        }
                         if let (Some(expected), Some(actual)) = (expected_type, actual)
                             && !self.types_compatible_with_generic_expected(expected, actual, 0)
                         {
