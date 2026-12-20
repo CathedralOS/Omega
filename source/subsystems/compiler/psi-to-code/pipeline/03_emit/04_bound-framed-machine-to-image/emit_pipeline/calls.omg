@@ -68,7 +68,7 @@ machine x86_push_call_args_loop(
                 false -> arg_index - stack_slots
             };
             let next_len: u64 = match source_index >= arguments.length {
-                true -> |frames|::emit_x86_adjust_rsp(text_store, false, 8, text_len, workspace),
+                true -> |frames|::emit_x86_adjust_rsp(text_store, false, 8, text_len),
                 false -> {
                     let src_preg: u8 = arguments[source_index].preg;
                     let src_spill: u16 = arguments[source_index].spill_slot;
@@ -269,7 +269,7 @@ machine emit_call_arg_marshaling(
                                     // Without stack words the caller's frame already reserves shadow space.
                                     match slots == 0 {
                                         true -> after_pop,
-                                        false -> |frames|::emit_x86_adjust_rsp(text_store, false, layout.shadow_bytes as u64, after_pop, workspace)
+                                        false -> |frames|::emit_x86_adjust_rsp(text_store, false, layout.shadow_bytes as u64, after_pop)
                                     }
                                 }
                             }

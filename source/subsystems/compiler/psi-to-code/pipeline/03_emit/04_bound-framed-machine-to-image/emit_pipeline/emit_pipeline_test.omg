@@ -1259,6 +1259,81 @@ machine seed_two_function_call_program(
     };
 }
 
+public machine test_hosted_frame_growth(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap {
+    seed_two_function_call_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    bufs.bound.functions[1].frame_size_bytes = 8208;
+    bufs.bound.functions[1].spill_slot_count = 1026;
+
+    // The helper crosses two 4 KiB pages. Touch each one and the final 16 bytes.
+    check_arm_probes(bufs, |target_profile_mod|::PROFILE_WINDOWS_ARM64);
+    check_arm_probes(bufs, |target_profile_mod|::PROFILE_LINUX_ARM64);
+
+    // The same frame fits in one macOS arm64 commit granule.
+    let mac: u64 = helper_start(bufs, |target_profile_mod|::PROFILE_MACOS_ARM64);
+    require_ok(mac <= bufs.workspace.text_bytes.length && bufs.workspace.text_bytes.length - mac >= 8);
+    require_ok(word(@bufs.workspace.text_bytes[..], mac) == 0xd1400bff);
+    require_ok(word(@bufs.workspace.text_bytes[..], mac +| 4) == 0xd10043ff);
+
+    bufs.bound.functions[1].frame_size_bytes = |bound_ir|::MAX_FRAME_BYTES + 16;
+    require_ok(!emit_image(@bufs.bound, |target_profile_mod|::PROFILE_LINUX_ARM64, @mutable bufs.workspace, @mutable bufs.image_output[..]).admitted);
+
+    seed_two_function_call_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.functions[1].frame_size_bytes = 4096;
+    let single: u64 = helper_start(bufs, |target_profile_mod|::PROFILE_WINDOWS_X64);
+    require_ok(single <= bufs.workspace.text_bytes.length && bufs.workspace.text_bytes.length - single >= 11);
+    require_ok(word(@bufs.workspace.text_bytes[..], single +| 3) == 4096);
+    require_ok(word(@bufs.workspace.text_bytes[..], single +| 7) != 0x00243c80);
+
+    // PUSH RBX accounts for eight bytes of the first page. The remaining
+    // adjustments are 4088, 4096 and 16, each followed by CMP byte [rsp], 0.
+    bufs.bound.functions[1].frame_size_bytes = 8208;
+    bufs.bound.functions[1].callee_saved_mask = 1u32 << 3u32;
+    bufs.bound.functions[1].callee_saved_count = 1;
+    let x: u64 = helper_start(bufs, |target_profile_mod|::PROFILE_WINDOWS_X64);
+    require_ok(x <= bufs.workspace.text_bytes.length && bufs.workspace.text_bytes.length - x >= 31);
+    let code: @[u8] = @bufs.workspace.text_bytes[x..x + 31];
+    require_ok(word(code, 0) == 0xec814853);
+    require_ok(word(code, 4) == 4088 && word(code, 8) == 0x00243c80);
+    require_ok(word(code, 15) == 4096 && word(code, 19) == 0x00243c80);
+    require_ok(word(code, 23) == 0x10ec8348 && word(code, 27) == 0x00243c80);
+
+    machine word(
+        bytes: @[u8],
+        offset: u64
+    ) -> u32
+        crashes? Trap {
+        require_ok(bytes.length >= 4 && offset <= bytes.length - 4);
+        read_le_u32_test(bytes, offset)
+    }
+
+    machine helper_start(
+        state: @mutable EmitTestBuffers,
+        profile: u8
+    ) -> u64
+        crashes? Trap {
+        let image: |emitter|::EmittedNativeImage = emit_image(@state.bound, profile, @mutable state.workspace, @mutable state.image_output[..]);
+        require_ok(image.admitted && image.status == |emitter|::EMIT_OK);
+        state.workspace.function_offsets[1]
+    }
+
+    machine check_arm_probes(
+        state: @mutable EmitTestBuffers,
+        profile: u8
+    )
+        crashes? Trap {
+        let start: u64 = helper_start(state, profile);
+        require_ok(start <= state.workspace.text_bytes.length && state.workspace.text_bytes.length - start >= 24);
+        let bytes: @[u8] = @state.workspace.text_bytes[start..start + 24];
+        require_ok(word(bytes, 0) == 0xd14007ff && word(bytes, 4) == 0xf94003ff);
+        require_ok(word(bytes, 8) == 0xd14007ff && word(bytes, 12) == 0xf94003ff);
+        require_ok(word(bytes, 16) == 0xd10043ff && word(bytes, 20) == 0xf94003ff);
+    }
+}
+
 public machine test_emit_multifunction_direct_calls_and_frames_x86_64_and_aarch64(
     bufs: @mutable EmitTestBuffers
 )
@@ -1288,26 +1363,6 @@ public machine test_emit_multifunction_direct_calls_and_frames_x86_64_and_aarch6
     require_ok(bufs.workspace.state.call_patch_count == 1u64);
     require_ok(bufs.workspace.function_offsets[1] > bufs.workspace.function_offsets[0]);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
-
-    // The helper has no saved registers. Its adjustment comprises
-    // two pages and 16 bytes, in both directions.
-    bufs.bound.functions[1].frame_size_bytes = 8208;
-    bufs.bound.functions[1].spill_slot_count = 1026;
-    let wide: |emitter|::EmittedNativeImage = emit_image(
-        @bufs.bound,
-        |target_profile_mod|::PROFILE_LINUX_ARM64,
-        @mutable bufs.workspace,
-        @mutable bufs.image_output[..]
-    );
-    let start: u64 = bufs.workspace.function_offsets[1];
-    require_ok(wide.admitted && start <= bufs.workspace.text_bytes.length && bufs.workspace.text_bytes.length - start >= 8);
-    let bytes: @[u8] = @bufs.workspace.text_bytes[start..start + 8];
-    require_ok(bytes[0] == 0xff && bytes[1] == 0x0b && bytes[2] == 0x40 && bytes[3] == 0xd1);
-    require_ok(bytes[4] == 0xff && bytes[5] == 0x43 && bytes[6] == 0 && bytes[7] == 0xd1);
-    bufs.bound.functions[1].frame_size_bytes = |bound_ir|::MAX_FRAME_BYTES + 16;
-    require_ok(!emit_image(@bufs.bound, |target_profile_mod|::PROFILE_LINUX_ARM64, @mutable bufs.workspace, @mutable bufs.image_output[..]).admitted);
-    bufs.bound.functions[1].frame_size_bytes = 0;
-    bufs.bound.functions[1].spill_slot_count = 0;
 
     // 3. Negative twin: direct call to nonexistent machine_id = 99 fails closed.
     bufs.bound.instructions[0].call_target_id = 99u64;

@@ -1667,7 +1667,7 @@ machine encode_x86_64_instruction(
                     let after_call: u64 = match {
                         slots == 0 -> returned,
                         slots > |bound_ir|::MAX_PARAMETERS || layout.shadow_bytes > 32 -> |text|::INVALID_OFFSET,
-                        _ -> |frames|::emit_x86_adjust_rsp(text_store, true, slots * 8 + (layout.shadow_bytes as u64), returned, workspace)
+                        _ -> |frames|::emit_x86_adjust_rsp(text_store, true, slots * 8 + (layout.shadow_bytes as u64), returned)
                     };
                     transition after_call > |text|::REL32_SPAN {
                         true ->
@@ -1718,7 +1718,7 @@ machine encode_x86_64_instruction(
             let after_call: u64 = match {
                 slots == 0 -> returned,
                 slots > |bound_ir|::MAX_PARAMETERS || layout.shadow_bytes > 32 -> |text|::INVALID_OFFSET,
-                _ -> |frames|::emit_x86_adjust_rsp(text_store, true, slots * 8 + (layout.shadow_bytes as u64), returned, workspace)
+                _ -> |frames|::emit_x86_adjust_rsp(text_store, true, slots * 8 + (layout.shadow_bytes as u64), returned)
             };
             let recorded: bool = after_call <= |text|::REL32_SPAN && |patches|::record_call_patch(
                 workspace,

@@ -36,9 +36,11 @@ machine emit_hosted_image(
         true -> native_target.architecture == |target_profile_mod|::ARCH_X86_64,
         false -> bound.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && native_target.architecture == |target_profile_mod|::ARCH_AARCH64
     };
-    transition !arch_ok {
-        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
-        false -> {
+    let granule: |target_profile_mod|::OptU64 = |target_profile_mod|::stack_commit_granule_bytes(native_target);
+    transition {
+        !granule.some || granule.value == 0 -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
+        !arch_ok -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
+        _ -> {
             transition total > function_ids.length || total > function_offsets.length || first > total || bound.function_count > total - first
                     || first > function_ids.length || bound.function_count > function_ids.length - first || first > function_offsets.length || bound.function_count > function_offsets.length - first
                     || bound.function_count == 0u64 || bound.block_count == 0u64 || bound.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS || bound.block_count > |bound_ir|::MAX_BOUND_BLOCKS
@@ -64,6 +66,7 @@ machine emit_hosted_image(
                         text_store,
                         bound,
                         selected_profile,
+                        granule.value,
                         0u64,
                         bound.function_count,
                         first,
@@ -151,6 +154,7 @@ machine emit_hosted_image(
         text_store: @mutable [u8],
         prog: @|bound_ir|::BoundFramedMachineProgram,
         profile: u8,
+        probe_interval: u64,
         fn_index: u64,
         fn_count: u64,
         base: u64,
@@ -218,7 +222,6 @@ machine emit_hosted_image(
                                     true -> aligned_frame | 8u64,
                                     false -> aligned_frame
                                 };
-                                // Keep PE frames within a page until stack probing is available.
                                 let stack_ok: bool = |hosted_stack|::begin_function(
                                     @mutable ws.frames,
                                     base + fn_index,
@@ -226,13 +229,14 @@ machine emit_hosted_image(
                                     frame_bytes,
                                     ws.call_patch_count
                                 );
-                                let saved_entry: u64 = match !stack_ok || (|target_profile_mod|::profile_imports_through_pe(profile) && frame_bytes > 4080) {
+                                let saved_entry: u64 = match !stack_ok {
                                     true -> |text|::INVALID_OFFSET,
                                     false ->
                                         |frames|::emit_function_prologue(
                                             text_store,
                                             prog.target_arch,
                                             frame_bytes,
+                                            probe_interval,
                                             spill_slots,
                                             func.has_calls,
                                             func.callee_saved_mask,
@@ -314,6 +318,7 @@ machine emit_hosted_image(
                                                             text_store,
                                                             prog,
                                                             profile,
+                                                            probe_interval,
                                                             fn_index + 1u64,
                                                             fn_count,
                                                             base,
