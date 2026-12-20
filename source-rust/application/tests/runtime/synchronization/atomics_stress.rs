@@ -1255,7 +1255,7 @@ public machine main() {
     collide(@mutable counter, @mutable counter);
 }"#,
         ),
-        // --- Unauthorized synchronization crossings & deadlocks ---
+        // --- Unauthorized synchronization crossings ---
         (
             "calling blocking sync machine without blocks? marker",
             r#"use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
@@ -1272,56 +1272,12 @@ public machine main() blocks? reaches none {
     let _: |core_wait|::WaitOutcome = blocks? |core_wait|::WaitWake::wait(@word, 1u64);
 }"#,
         ),
-        (
-            "self-deadlock reacquiring held atomic lock before release",
-            r#"use {omega}/language/core/memory/layout.omg;
-data Flag { held: AtomicU32; }
-machine acquire(flag: @Flag) terminates? {
-    match flag.held.compare_exchange(0u32, 1u32, ReceivePublish, Receive) {
-        |layout|::AtomicCompareExchangeOutcome::Exchanged -> done(),
-        |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> acquire(flag),
-    }
-    machine done() {}
-}
-public machine main() terminates? {
-    mutable flag: Flag;
-    flag.held.store(0u32, Publish);
-    acquire(@flag);
-    acquire(@flag);
-}"#,
-        ),
-        (
-            "missing release in guard cleanup causes deadlock on next acquire",
-            r#"use {omega}/language/core/memory/layout.omg;
-data Flag { held: AtomicU32; }
-data BadGuard<'s> { flag: @'s Flag; }
-machine acquire(flag: @Flag) terminates? {
-    match flag.held.compare_exchange(0u32, 1u32, ReceivePublish, Receive) {
-        |layout|::AtomicCompareExchangeOutcome::Exchanged -> done(),
-        |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> acquire(flag),
-    }
-    machine done() {}
-}
-machine lock<'s>(flag: @'s Flag) -> BadGuard<'s> terminates? {
-    acquire(flag);
-    BadGuard { flag: flag }
-}
-machine use_without_release(flag: @Flag) terminates? {
-    let _guard: BadGuard = lock(flag);
-}
-public machine main() terminates? {
-    mutable flag: Flag;
-    flag.held.store(0u32, Publish);
-    use_without_release(@flag);
-    acquire(@flag);
-}"#,
-        ),
     ];
 
     for (label, source) in cases {
         fs::write(app_dir.join("main.omg"), source).unwrap();
         let output = omega_command(&app_dir)
-            .args(["build", "--check", "build.omg"])
+            .args(["--check", "build.omg"])
             .output()
             .expect("run omega build --check");
         assert_no_ice(label, &output);
@@ -1330,6 +1286,41 @@ public machine main() terminates? {
             "negative twin `{label}` unexpectedly succeeded!\nstdout:\n{}\nstderr:\n{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr),
+        );
+    }
+}
+
+#[test]
+fn linear_lock_refusals_identify_the_failed_obligation() {
+    let source = include_str!("../../fixtures/synchronization/positive/linear_waits/main.omg");
+    let build = include_str!("../../fixtures/synchronization/positive/linear_waits/hosted.omg");
+    let directory = ScratchDir::new("guard-refusals");
+    let root = directory.path();
+    fs::write(root.join("build.omg"), build).unwrap();
+    for (program, reason) in [
+        (
+            source.replace("@first, @second", "@first, @first"),
+            "deadlock",
+        ),
+        (
+            source.replace("|synchronization|::release::<u64>(move outer);", ""),
+            "component disposition needs an established active case",
+        ),
+    ] {
+        fs::write(root.join("main.omg"), program).unwrap();
+        let output = omega_command(root)
+            .args(["--check", "build.omg"])
+            .output()
+            .unwrap();
+        assert_no_ice(reason, &output);
+        let report = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !output.status.success() && report.contains(reason),
+            "{reason}: {report}"
         );
     }
 }

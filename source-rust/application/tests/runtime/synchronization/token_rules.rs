@@ -259,3 +259,23 @@ machine exercise"#,
         }
     }
 }
+
+#[test]
+fn an_unverified_callback_cannot_run_with_a_live_guard() {
+    let open = GUARD
+        .replace(
+            "public boundary trait Device",
+            "data Callback = machine() reaches none blocks?;\npublic boundary trait Device",
+        )
+        .replace("remaining: u64", "callback: Callback")
+        .replace("Device::write(remaining)", "callback()");
+    let known = open.replace(", callback: Callback", "").replace(
+        "blocks? callback();",
+        "let callback: Callback = noop;\n    blocks? callback();",
+    ) + "\nmachine noop() reaches none blocks? {}";
+    inspect(&known, None);
+    inspect(
+        &open,
+        Some("callback has no checked synchronization contract"),
+    );
+}

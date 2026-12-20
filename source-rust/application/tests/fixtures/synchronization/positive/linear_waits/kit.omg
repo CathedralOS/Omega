@@ -1,0 +1,36 @@
+use {omega}/language/core/concurrency/synchronization.omg;
+use {omega}/language/core/concurrency/wait_wake.omg;
+
+public machine add<'storage>(
+    counter: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>,
+    gate: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>,
+    delta: u64
+) reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort {
+    mutable outer: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(counter);
+    let inner: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(gate);
+    let previous: u64 = |synchronization|::protected_value::<u64>(@outer);
+    |synchronization|::set_protected_value::<u64>(@mutable outer, previous +% delta);
+    |synchronization|::release::<u64>(move inner);
+    |synchronization|::release::<u64>(move outer);
+}
+
+public machine read<'storage>(
+    counter: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>
+) -> u64 reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort {
+    let guard: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(counter);
+    let total: u64 = |synchronization|::protected_value::<u64>(@guard);
+    |synchronization|::release::<u64>(move guard);
+    total
+}
+
+public machine answer<'storage>(
+    counter: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>,
+    request: |synchronization|::Await<'storage, u64> in |synchronization|::Await::Waiting<u64>,
+    reply: |synchronization|::Obligation<'storage, u64> in |synchronization|::Obligation::Pending<u64>
+) reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort {
+    let expected: u64 = blocks? |synchronization|::wait::<u64>(move request);
+    let guard: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(counter);
+    let total: u64 = |synchronization|::protected_value::<u64>(@guard);
+    |synchronization|::release::<u64>(move guard);
+    |synchronization|::fulfill::<u64>(move reply, total -% expected);
+}

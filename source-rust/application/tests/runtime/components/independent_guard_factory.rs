@@ -50,3 +50,28 @@ fn check_protocol(mode: &str) {
         .replace("let inner:", &format!("{release}\n    let inner:"));
     verify(mode, "Protect", "Factory", PROVIDER, &early, None);
 }
+
+#[test]
+fn a_fallible_factory_call_requires_releasing_the_first_guard() {
+    // The provider may trap. Even a distinct second lock cannot make
+    // that call safe while the first guard is outstanding.
+    let nested = CALLER.replace(
+        "|synchronization|::acquire::<u64>",
+        "|signals|::Protect::hold",
+    );
+    let release = "|synchronization|::release::<u64>(move kept);";
+    let sequential = nested
+        .replace(release, "")
+        .replace("let inner:", &format!("{release}\n    let inner:"));
+    for mode in ["Independent", "Fused"] {
+        verify(mode, "Protect", "Factory", PROVIDER, &sequential, None);
+        verify(
+            mode,
+            "Protect",
+            "Factory",
+            PROVIDER,
+            &nested,
+            Some("recoverable crash"),
+        );
+    }
+}

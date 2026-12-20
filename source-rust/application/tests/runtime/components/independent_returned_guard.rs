@@ -1,5 +1,5 @@
 // We verify that a returned borrow of atomic storage preserves its input
-// lifetime, lock-state aliasing, and destructor body across independent
+// lifetime, atomic storage identity, and destructor body across independent
 // package boundaries.
 
 use super::project;
@@ -93,18 +93,17 @@ fn returned_borrow_keeps_its_input_lifetime_across_atomic_storage() {
     );
 }
 
-const LOCK_USER: &str = r#"use {cells}/main.omg as cells;
-machine acquire(cell: @|cells|::Cell) terminates? {
-    let prior: u32 = cell.word.swap(1, ReceivePublish);
-    transition prior == 1 { true -> acquire(cell), _ -> done() }
-    machine done() {}
+const ATOMIC_USER: &str = r#"use {cells}/main.omg as cells;
+machine observe(cell: @|cells|::Cell) -> u32 {
+    cell.word.swap(1, ReceivePublish)
 }
-machine main() reaches |cells|::Loan terminates? {
+machine main() reaches |cells|::Loan crashes? Trap {
     mutable first: |cells|::Cell;
     let borrowed: |cells|::BorrowedCell = |cells|::Loan::lend(@first);
-    acquire(borrowed.cell);
+    let initial: u32 = observe(borrowed.cell);
     first.word.store(0, Publish);
-    acquire(@first);
+    let next: u32 = observe(@first);
+    transition initial == 0u32 && next == 0u32 { true -> {}, false -> { crash Trap; } }
 }
 "#;
 
@@ -142,14 +141,14 @@ fn forwarding_cell_provider() -> String {
 }
 
 #[test]
-fn returned_cell_and_its_input_share_the_same_lock_state() {
+fn returned_cell_and_its_input_share_the_same_atomic_storage() {
     let target = target::TargetProfile::host().target_name();
     let forwarded = forwarding_cell_provider();
-    let retake_returned = LOCK_USER.replace("acquire(@first);", "acquire(borrowed.cell);");
-    let release_returned = LOCK_USER
-        .replace("acquire(borrowed.cell);", "acquire(@first);")
+    let retake_returned = ATOMIC_USER.replace("observe(@first)", "observe(borrowed.cell)");
+    let release_returned = ATOMIC_USER
+        .replace("observe(borrowed.cell)", "observe(@first)")
         .replace("first.word.store", "borrowed.cell.word.store");
-    let missing_release = LOCK_USER.replace("first.word.store(0, Publish);", "");
+    let missing_release = ATOMIC_USER.replace("first.word.store(0, Publish);", "");
     let already_held = SOURCE.replace(
         "BorrowedCell { cell: cell }",
         "cell.word.store(1, Publish); BorrowedCell { cell: cell }",
@@ -179,60 +178,75 @@ fn returned_cell_and_its_input_share_the_same_lock_state() {
         );
     let shared_fields = distinct_fields.replace("other: sibling", "other: cell");
     let release_first_field = two_inputs
-        .replace("acquire(borrowed.cell);", "acquire(borrowed.other);")
+        .replace("observe(borrowed.cell)", "observe(borrowed.other)")
         .replace("first.word.store", "borrowed.cell.word.store");
     let release_sibling =
         release_first_field.replace("borrowed.cell.word.store", "sibling.word.store");
-    for (name, provider, consumer, stuck) in [
-        ("release through input", SOURCE, LOCK_USER, false),
+    for (name, provider, consumer, expected) in [
+        ("release through input", SOURCE, ATOMIC_USER, None),
         (
             "reacquire through returned field",
             SOURCE,
             retake_returned.as_str(),
-            false,
+            None,
         ),
         (
             "release through returned field",
             SOURCE,
             release_returned.as_str(),
-            false,
+            None,
         ),
-        ("forwarded return", forwarded.as_str(), LOCK_USER, false),
+        ("forwarded return", forwarded.as_str(), ATOMIC_USER, None),
         (
             "provider returns released input",
             choose_input.as_str(),
             two_inputs.as_str(),
-            false,
+            None,
         ),
         (
             "provider returns held sibling",
             choose_sibling.as_str(),
             two_inputs.as_str(),
-            true,
+            Some("next"),
         ),
         (
             "returned fields name the same lock",
             shared_fields.as_str(),
             release_first_field.as_str(),
-            false,
+            None,
         ),
         (
             "release through a different returned lock",
             distinct_fields.as_str(),
             release_first_field.as_str(),
-            true,
+            Some("next"),
         ),
         (
             "second returned field selects the sibling",
             distinct_fields.as_str(),
             release_sibling.as_str(),
-            false,
+            None,
         ),
-        ("missing release", SOURCE, missing_release.as_str(), true),
-        ("provider sets held", already_held.as_str(), LOCK_USER, true),
+        (
+            "missing release",
+            SOURCE,
+            missing_release.as_str(),
+            Some("next"),
+        ),
+        (
+            "provider sets held",
+            already_held.as_str(),
+            ATOMIC_USER,
+            Some("initial"),
+        ),
     ] {
-        let program = if stuck {
-            consumer.replace(" terminates?", "")
+        // A single exchange distinguishes the selected cell without spinning.
+        // Keep the rejection of an unranked wait as a separate obligation.
+        let program = if let Some(observation) = expected {
+            consumer.replace(
+                &format!("{observation} == 0u32"),
+                &format!("{observation} == 1u32"),
+            )
         } else {
             consumer.to_owned()
         };
@@ -248,24 +262,37 @@ fn returned_cell_and_its_input_share_the_same_lock_state() {
                     "build.omg",
                 ],
             ));
-            assert_eq!(built, !stuck, "{name}: {report}");
-            if stuck {
-                assert!(report.contains("termination proof"), "{name}: {report}");
-            } else {
-                let executable = format!("omega-program{}", std::env::consts::EXE_SUFFIX);
-                project::assert_native_returns(&app.join("out").join(executable), name);
-                let (ran, report) = project::status(&project::omega(
+            assert!(built, "{name}: {report}");
+            let executable = format!("omega-program{}", std::env::consts::EXE_SUFFIX);
+            project::assert_native_returns(&app.join("out").join(executable), name);
+            let (ran, report) = project::status(&project::omega(
+                app,
+                &[
+                    "run",
+                    "--target",
+                    target,
+                    "--psi-work-budget",
+                    "10000",
+                    "build.omg",
+                ],
+            ));
+            assert!(ran, "{name}: {report}");
+            if expected.is_some() {
+                let retry = consumer.replace(
+                    "    cell.word.swap(1, ReceivePublish)",
+                    r#"    let previous: u32 = cell.word.swap(1, ReceivePublish);
+    transition previous == 1 { true -> observe(cell), false -> done(previous) }
+    machine done(value: u32) -> u32 { value }"#,
+                );
+                project::write(app, &[("main.omg", &retry)]);
+                let (built, report) = project::status(&project::omega(
                     app,
-                    &[
-                        "run",
-                        "--target",
-                        target,
-                        "--psi-work-budget",
-                        "10000",
-                        "build.omg",
-                    ],
+                    &["--check", "--target", target, "build.omg"],
                 ));
-                assert!(ran, "{name}: {report}");
+                assert!(
+                    !built && report.contains("termination proof"),
+                    "{name}: {report}"
+                );
             }
         });
     }
@@ -274,7 +301,7 @@ fn returned_cell_and_its_input_share_the_same_lock_state() {
 #[test]
 fn psi_runs_the_worker_using_the_returned_cell() {
     for provider in [SOURCE, forwarding_cell_provider().as_str()] {
-        with_cell_provider(provider, LOCK_USER, "linux_x86_64", |app| {
+        with_cell_provider(provider, ATOMIC_USER, "linux_x86_64", |app| {
             let (ran, report) = project::status(&project::omega(
                 app,
                 &[

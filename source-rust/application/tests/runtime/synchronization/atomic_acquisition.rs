@@ -13,13 +13,13 @@ fn releasing_the_flag_allows_reacquisition_in_psi_and_native_code() {
 }
 
 #[test]
-fn reacquiring_a_private_flag_that_is_still_held_rejects_before_execution() {
+fn a_raw_retry_requires_a_ranking_even_without_a_release() {
     let held = RELEASED.replace("flag.held.store(0, Publish);", "");
     assert_unranked_retry(&held);
 }
 
 #[test]
-fn a_forwarding_machine_preserves_the_lock_across_both_calls() {
+fn forwarding_does_not_rank_a_raw_retry() {
     let source = RELEASED
         .replace(
             "machine main() terminates?",
@@ -40,7 +40,7 @@ fn a_decisive_exchange_acquires_the_released_flag() {
 }
 
 #[test]
-fn a_decisive_exchange_keeps_observing_a_private_held_flag() {
+fn a_decisive_exchange_retry_requires_a_ranking() {
     let held = DECISIVE.replace("flag.held.store(0, Publish);", "");
     assert_unranked_retry(&held);
 }
