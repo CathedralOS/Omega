@@ -41,6 +41,28 @@ fn result_for<'a>(output: &'a str, test: &str) -> &'a str {
 }
 
 #[test]
+fn a_trapping_callback_preserves_the_adapters_own_trap_dependency() {
+    // The adapter checks the mutated fixture. Both callbacks also check
+    // the initial value. Plan each specialization separately on a Psi target.
+    let build = BUILD.replace("linux_x86_64", "wasm32_wasi");
+    let package = project::stage(
+        "omega-adapter-shared-trap",
+        &[("main.omg", PRODUCT), ("build.omg", &build)],
+    );
+    let (passed, output) = project::status(&project::omega(
+        package.path(),
+        &["run", "--tests", "--target", "wasm32_wasi", "build.omg"],
+    ));
+    assert!(passed, "{output}");
+    for name in ["edit", "second"] {
+        assert!(
+            result_for(&output, name).contains("passed on Psi interpreter"),
+            "{output}"
+        );
+    }
+}
+
+#[test]
 fn each_test_receives_fresh_registers_and_hands_them_back_on_both_engines() {
     let Some(host) = target::TargetProfile::host_if_supported() else {
         return;
