@@ -34,7 +34,11 @@ selected package's transitive hosted dependencies in first-visit order.
 The last three rungs also include the implicitly imported bundled core.
 The probe reads unmodified working files, excluding Build and `*_test.omg`
 units. Counts include the caller. This measures source construction only.
-The Alpha checks exercise the indicated API or constant in each caller.
+The `isa-alpha` caller checks the return opcode and calls the production
+entry stub encoder. It checks refusals for an invalid address and a short
+buffer, then verifies the reported length, register setup, call target bytes
+and halt instruction for a valid stub. The `alpha_entry` caller reads the
+completion constant. It does not invoke the compiler request handler.
 
 A pass requires a nonempty tape, exit 42 and empty output streams. The probe
 exits 1 if any rung fails. Compiler exits 1, 2 and 3 indicate invalid input,
@@ -42,9 +46,9 @@ unsupported constructs and capacity or framing failures respectively.
 The histogram counts only reported absolute arena byte offsets, including
 zero. A dash means no coordinate was supplied or no source matched it.
 Adjacent files share a boundary, so both can appear at the same offset.
-The bytes column counts the entire request. A host exit such as 253 for
-input over the native construction adapter's 8 MiB limit precedes the
-Epsilon observation and contributes no offset.
+The bytes column counts the entire request. The native construction adapter accepts
+up to 128 MiB of input. A host exit such as 253 for an oversized request
+precedes the Epsilon observation and contributes no offset.
 
 ## Follow a particular stage
 
