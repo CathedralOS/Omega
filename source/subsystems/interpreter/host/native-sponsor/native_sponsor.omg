@@ -93,7 +93,7 @@ public machine validate_sponsor_timeout_nanos(
 public machine allocate_next_sponsor_era(
     current_era: u64
 ) -> EraAllocationResult {
-    match current_era == 18446744073709551615u64 {
+    match current_era == 0u64 || current_era == 18446744073709551615u64 {
         true -> EraAllocationResult { exhausted: true, issued_era: 0u64, next_era: current_era },
         false -> EraAllocationResult {
                 exhausted: false,
@@ -103,11 +103,11 @@ public machine allocate_next_sponsor_era(
     }
 }
 
-// Mirrors `FixtureWorker::exchange`: rejects empty packets and raw tag-1 install probes.
+// Mirrors `FixtureWorker::exchange`: rejects empty, oversized, and raw tag-1 install packets.
 public machine allow_fixture_exchange_operation(
     operation_bytes: @[u8]
 ) -> bool {
-    match operation_bytes.length == 0u64 {
+    match operation_bytes.length == 0u64 || operation_bytes.length > |wire|::MAXIMUM_PACKET_BYTES {
         true -> false,
         false -> operation_bytes[0u64] != INSTALL_COMMAND_TAG
     }
@@ -183,7 +183,11 @@ public machine install_packet_payload_size(
             max_budget + 1u64
         },
         _ -> {
-            32u64 + export_length + contents_length + digest_length + storage_length
+            let payload_len: u64 = 32u64 + export_length + contents_length + digest_length + storage_length;
+            match payload_len >= max_budget {
+                true -> max_budget + 1u64,
+                false -> payload_len
+            }
         }
     }
 }
@@ -214,20 +218,26 @@ public machine encode_install_image_packet(
     storage_bytes: @[u8],
     output: @mutable [u8]
 ) -> |wire|::PacketWriter {
-    let w0: |wire|::PacketWriter = |nw_entry|::nw_packet_new(output, INSTALL_COMMAND_TAG);
-    let w1: |wire|::PacketWriter = |nw_entry|::nw_packet_number(w0, output, ordinal);
-    let w2: |wire|::PacketWriter = |nw_entry|::nw_packet_bytes(w1, output, export_name);
-    let w3: |wire|::PacketWriter = |nw_entry|::nw_packet_bytes(w2, output, image_contents);
-    let w4: |wire|::PacketWriter = |nw_entry|::nw_packet_bytes(w3, output, image_digest);
-    match w4.err != |wire|::WIRE_OK {
-        true -> w4,
+    let max_bytes: u64 = |wire|::MAXIMUM_PACKET_BYTES;
+    let payload_size: u64 = install_packet_payload_size(export_name.length, image_contents.length, image_digest.length, storage_bytes.length);
+    match payload_size >= max_bytes || (1u64 + payload_size) > output.length {
+        true -> |wire|::PacketWriter { len: 0u64, err: |wire|::WIRE_ERR_BUDGET },
         false -> {
-            let max_bytes: u64 = |wire|::MAXIMUM_PACKET_BYTES;
-            match w4.len <= max_bytes && w4.len <= output.length && storage_bytes.length <= max_bytes - w4.len && storage_bytes.length <= output.length - w4.len {
-                false -> |wire|::PacketWriter { len: w4.len, err: |wire|::WIRE_ERR_BUDGET },
-                true -> {
-                    append_raw_bytes_loop(@mutable output[w4.len..w4.len + storage_bytes.length], storage_bytes, 0u64);
-                    |wire|::PacketWriter { len: w4.len + storage_bytes.length, err: |wire|::WIRE_OK }
+            let w0: |wire|::PacketWriter = |nw_entry|::nw_packet_new(output, INSTALL_COMMAND_TAG);
+            let w1: |wire|::PacketWriter = |nw_entry|::nw_packet_number(w0, output, ordinal);
+            let w2: |wire|::PacketWriter = |nw_entry|::nw_packet_bytes(w1, output, export_name);
+            let w3: |wire|::PacketWriter = |nw_entry|::nw_packet_bytes(w2, output, image_contents);
+            let w4: |wire|::PacketWriter = |nw_entry|::nw_packet_bytes(w3, output, image_digest);
+            match w4.err != |wire|::WIRE_OK {
+                true -> w4,
+                false -> {
+                    match w4.len <= max_bytes && w4.len <= output.length && storage_bytes.length <= max_bytes - w4.len && storage_bytes.length <= output.length - w4.len {
+                        false -> |wire|::PacketWriter { len: 0u64, err: |wire|::WIRE_ERR_BUDGET },
+                        true -> {
+                            append_raw_bytes_loop(@mutable output[w4.len..w4.len + storage_bytes.length], storage_bytes, 0u64);
+                            |wire|::PacketWriter { len: w4.len + storage_bytes.length, err: |wire|::WIRE_OK }
+                        }
+                    }
                 }
             }
         }
