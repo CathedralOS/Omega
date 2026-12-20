@@ -1,0 +1,167 @@
+use filesystem/filesystem.omg as fs;
+use virtual_memory/virtual_memory.omg as vm;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use filesystem/mapping.omg;
+use filesystem/platforms/posix/filesystem_adapter.omg as posix;
+use calling/calling.omg as abi;
+use calling/platforms/posix/byte_view_calling.omg as views;
+data Range [copy] {
+    base: u64;
+    length: u64;
+}
+
+boundary trait X86Io: |abi|::Calling<|views|::LinuxX86ByteViewCalling> {
+    machine map(
+        hint: u64,
+        length: u64,
+        protection: u64,
+        flags: u64,
+        descriptor: i64,
+        offset: u64
+    ) -> i64
+        requires hint == 0 && protection == 1 && flags == 2 && offset == 0
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead;
+
+    machine unmap(
+        base: u64,
+        length: u64
+    ) -> i64
+        blocks?
+        reaches |vm|::OsPageMemory;
+
+    machine pid(
+    ) -> i32
+        reaches none;
+
+    machine read(
+        process: i32,
+        output: @Range,
+        outputs: u64,
+        source: @Range,
+        sources: u64,
+        flags: u64
+    ) -> i64
+        requires outputs == 1 && sources == 1 && flags == 0
+        blocks?
+        reaches |authority|::FilesystemContentRead;
+}
+X86Provider satisfies |mapping|::NativeMapping {
+    machine install(
+        file: |fs|::File,
+        length: u64
+    ) -> u64
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead {
+        let descriptor: i32 = |posix|::posix_filesystem_descriptor(file);
+        let base: i64 = blocks? X86Io::map(0, length, 1, 2, descriptor as i64, 0);
+        match base > 0 {
+            true -> base as u64,
+            false -> 0
+        }
+    }
+
+    machine copy_bytes(
+        base: u64,
+        destination: @mutable [u8]
+    ) -> bool
+        requires destination.length > 0
+        blocks?
+        reaches |authority|::FilesystemContentRead {
+        let target: Range = Range {
+            base: address_of(@mutable destination[0]) as u64,
+            length: destination.length
+        };
+        let source: Range = Range { base: base, length: destination.length };
+        let count: i64 = blocks? X86Io::read(X86Io::pid(), @target, 1, @source, 1, 0);
+        count >= 0 && (count as u64) == destination.length
+    }
+
+    machine release(
+        base: u64,
+        length: u64
+    ) -> bool
+        blocks?
+        reaches |vm|::OsPageMemory {
+        let status: i64 = blocks? X86Io::unmap(base, length);
+        status == 0
+    }
+}
+
+boundary trait Arm64Io: |abi|::Calling<|views|::LinuxArm64ByteViewCalling> {
+    machine map(
+        hint: u64,
+        length: u64,
+        protection: u64,
+        flags: u64,
+        descriptor: i64,
+        offset: u64
+    ) -> i64
+        requires hint == 0 && protection == 1 && flags == 2 && offset == 0
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead;
+
+    machine unmap(
+        base: u64,
+        length: u64
+    ) -> i64
+        blocks?
+        reaches |vm|::OsPageMemory;
+
+    machine pid(
+    ) -> i32
+        reaches none;
+
+    machine read(
+        process: i32,
+        output: @Range,
+        outputs: u64,
+        source: @Range,
+        sources: u64,
+        flags: u64
+    ) -> i64
+        requires outputs == 1 && sources == 1 && flags == 0
+        blocks?
+        reaches |authority|::FilesystemContentRead;
+}
+Arm64Provider satisfies |mapping|::NativeMapping {
+    machine install(
+        file: |fs|::File,
+        length: u64
+    ) -> u64
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead {
+        let descriptor: i32 = |posix|::posix_filesystem_descriptor(file);
+        let base: i64 = blocks? Arm64Io::map(0, length, 1, 2, descriptor as i64, 0);
+        match base > 0 {
+            true -> base as u64,
+            false -> 0
+        }
+    }
+
+    machine copy_bytes(
+        base: u64,
+        destination: @mutable [u8]
+    ) -> bool
+        requires destination.length > 0
+        blocks?
+        reaches |authority|::FilesystemContentRead {
+        let target: Range = Range {
+            base: address_of(@mutable destination[0]) as u64,
+            length: destination.length
+        };
+        let source: Range = Range { base: base, length: destination.length };
+        let count: i64 = blocks? Arm64Io::read(Arm64Io::pid(), @target, 1, @source, 1, 0);
+        count >= 0 && (count as u64) == destination.length
+    }
+
+    machine release(
+        base: u64,
+        length: u64
+    ) -> bool
+        blocks?
+        reaches |vm|::OsPageMemory {
+        let status: i64 = blocks? Arm64Io::unmap(base, length);
+        status == 0
+    }
+}

@@ -1,0 +1,123 @@
+use filesystem/filesystem.omg as fs;
+use virtual_memory/virtual_memory.omg as vm;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+// The OS retains the file independently of the descriptor. This is neither
+// anonymous vacant memory nor a stable borrow: other writers may change it.
+public data Region {
+    base: u64;
+    length: u64;
+}
+public domain Region::Installed access MappingAccess;
+MappingAccess satisfies |layout|::AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(map)] });
+        |access|::allow_writers(@mutable plan, schema, []);
+        |access|::allow_readers(@mutable plan, schema, [|reflect|::callable(read), |reflect|::callable(length), |reflect|::callable(unmap)]);
+        plan
+    }
+}
+
+public data Mapping [linear] {
+    region: Region in Region::Installed;
+}
+public data MapResult {
+    case Error;
+    case Ok(mapping: Mapping);
+}
+
+boundary trait NativeMapping {
+    machine install(
+        file: |fs|::File,
+        length: u64
+    ) -> u64
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead;
+
+    machine copy_bytes(
+        base: u64,
+        destination: @mutable [u8]
+    ) -> bool
+        requires destination.length > 0
+        blocks?
+        reaches |authority|::FilesystemContentRead;
+
+    machine release(
+        base: u64,
+        length: u64
+    ) -> bool
+        blocks?
+        reaches |vm|::OsPageMemory;
+}
+
+// Map a nonempty regular file read-only at an OS-chosen address.
+public machine map(
+    file: |fs|::File
+) -> MapResult
+    blocks?
+    reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery {
+    let size: i64 = match blocks? |fs|::Filesystem::metadata(file) {
+        |fs|::MetadataResult::Ok { meta } ->
+            match |fs|::metadata_is_file(@meta) {
+                true -> meta.length,
+                false -> -1
+            },
+        _ -> -1
+    };
+    transition size > 0 {
+        true -> {
+            let count: u64 = size as u64;
+            let base: u64 = blocks? NativeMapping::install(file, count);
+            match base != 0 {
+                true -> MapResult::Ok {
+                        mapping: Mapping {
+                            region: Region { base: base, length: count } as + Region::Installed
+                        }
+                    },
+                false -> MapResult::Error
+            }
+        },
+        false -> MapResult::Error
+    }
+}
+
+public machine length(
+    mapping: @Mapping
+) -> u64 {
+    mapping.region.length
+}
+
+// Success fills exactly the requested range. A failed OS read may have
+// modified a prefix; it never extends the submitted destination.
+public machine read(
+    mapping: @Mapping,
+    offset: u64,
+    destination: @mutable [u8]
+) -> bool
+    blocks?
+    reaches |authority|::FilesystemContentRead {
+    transition {
+        offset > mapping.region.length -> false,
+        destination.length > mapping.region.length - offset -> false,
+        destination.length == 0 -> true,
+        offset <= 18446744073709551615u64 - mapping.region.base -> blocks? NativeMapping::copy_bytes(mapping.region.base + offset, destination),
+        _ -> false
+    }
+}
+
+// The mapping is consumed even on OS failure; report any lost capacity.
+public machine unmap(
+    mapping: Mapping
+) -> bool
+    blocks?
+    reaches |vm|::OsPageMemory {
+    let released: bool = blocks? NativeMapping::release(mapping.region.base, mapping.region.length);
+    let Mapping { region } = move mapping;
+    released
+}

@@ -1,0 +1,96 @@
+use filesystem/filesystem.omg as fs;
+use virtual_memory/virtual_memory.omg as vm;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use filesystem/mapping.omg;
+
+// copy_bytes owns the entire destination loan through the synchronous call.
+// Only this adapter lowers it to an address and its exact byte length.
+boundary trait Views {
+    machine create(
+        file: u64,
+        security: u64,
+        protection: u32,
+        high: u32,
+        low: u32,
+        name: u64
+    ) -> u64
+        requires security == 0 && protection == 2 && high == 0 && low == 0 && name == 0
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead;
+
+    machine view(
+        section: u64,
+        flags: u32,
+        high: u32,
+        low: u32,
+        length: u64
+    ) -> u64
+        requires flags == 4 && high == 0 && low == 0
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead;
+
+    machine close(
+        section: u64
+    ) -> i32
+        blocks?
+        reaches |vm|::OsPageMemory;
+
+    machine release(
+        base: u64
+    ) -> i32
+        blocks?
+        reaches |vm|::OsPageMemory;
+
+    machine read(
+        process: i64,
+        base: u64,
+        output: u64,
+        count: u64,
+        transferred: @mutable u64
+    ) -> i32
+        requires process == -1
+        blocks?
+        reaches |authority|::FilesystemContentRead;
+}
+
+Provider satisfies |mapping|::NativeMapping {
+    machine install(
+        file: |fs|::File,
+        length: u64
+    ) -> u64
+        blocks?
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead {
+        let section: u64 = blocks? Views::create(file.handle, 0, 2, 0, 0, 0);
+        transition section != 0 {
+            true -> {
+                let base: u64 = blocks? Views::view(section, 4, 0, 0, length);
+                _ = blocks? Views::close(section);
+                base
+            },
+            false -> 0
+        }
+    }
+
+    machine copy_bytes(
+        base: u64,
+        destination: @mutable [u8]
+    ) -> bool
+        requires destination.length > 0
+        blocks?
+        reaches |authority|::FilesystemContentRead {
+        mutable transferred: u64;
+        let count: u64 = destination.length;
+        let ok: i32 = blocks? Views::read(-1, base, address_of(@mutable destination[0]) as u64, count, @mutable transferred);
+        ok != 0 && transferred == count
+    }
+
+    machine release(
+        base: u64,
+        length: u64
+    ) -> bool
+        blocks?
+        reaches |vm|::OsPageMemory {
+        let status: i32 = blocks? Views::release(base);
+        status != 0
+    }
+}
