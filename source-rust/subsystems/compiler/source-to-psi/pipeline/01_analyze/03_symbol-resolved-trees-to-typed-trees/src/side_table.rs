@@ -352,6 +352,7 @@ fn new_typer<'input>(
         active_lifetimes: Vec::new(),
         state_parameter_lifetimes: Vec::new(),
         state_binding_type_refs: Vec::new(),
+        state_opened_packages: Vec::new(),
         state_return_lifetime: None,
         state_return_type_ref: TypeReferenceHandle::invalid(),
         state_return_has_declared_lifetime: false,
@@ -847,6 +848,7 @@ struct SideTableTyper<'input> {
     active_lifetimes: Vec<&'input str>, // Lexical stack saved and truncated by `push_lifetimes`.
     state_parameter_lifetimes: Vec<(&'input str, Option<LifetimeBinding>)>,
     state_binding_type_refs: Vec<(&'input str, TypeReferenceHandle)>,
+    state_opened_packages: Vec<OpenedPackageState<'input>>,
     state_return_lifetime: Option<LifetimeBinding>,
     state_return_type_ref: TypeReferenceHandle,
     state_return_has_declared_lifetime: bool,
@@ -1217,4 +1219,14 @@ impl<'input> SideTableTyper<'input> {
                 })
         })
     }
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct OpenedPackageState<'input> {
+    pub(super) binder_name: &'input str,
+    pub(super) witness_names: Vec<&'input str>,
+    pub(super) witness_symbols: Vec<SymbolId>,
+    pub(super) collection_root: Option<&'input str>,
+    pub(super) dependent_locals: Vec<&'input str>,
+    pub(super) invalidated: bool,
 }

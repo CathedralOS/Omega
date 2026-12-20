@@ -202,21 +202,72 @@ fn review_crossings(module: &TerminalModule, waits: &[BuildTransfer], portable: 
                     let Ok(values) = &*origins else {
                         return false;
                     };
-                    let Some(descriptors) =
-                        values.closed_descriptors(machine.id, call.callee, call.contract)
-                    else {
-                        return false;
-                    };
+                    let entry_closed_callables = matches!(
+                        module.entry,
+                        Some(TargetMachineCallable::Machine(entry_id))
+                            if module.machine(entry_id).is_some_and(|entry_machine| {
+                                entry_machine.parameters.iter().all(|param| {
+                                    !matches!(
+                                        param.scalar_type,
+                                        semantic_vocabulary::ScalarType::Callable(_)
+                                    )
+                                }) && entry_machine.structural_parameters.is_empty()
+                            })
+                    );
                     let mut suspends = false;
-                    for id in &descriptors {
-                        let Some(body) = execution
-                            .callables
-                            .descriptor(*id)
-                            .and_then(|descriptor| module.machine(descriptor.machine))
-                        else {
-                            return false;
-                        };
-                        suspends |= body.published_may_suspend;
+                    if let Some(descriptors) =
+                        values.closed_descriptors(machine.id, call.callee, call.contract)
+                    {
+                        for id in &descriptors {
+                            let Some(body) = execution
+                                .callables
+                                .descriptor(*id)
+                                .and_then(|descriptor| module.machine(descriptor.machine))
+                            else {
+                                return false;
+                            };
+                            suspends |= body.published_may_suspend;
+                        }
+                    } else if entry_closed_callables
+                        && let Ok(selected) =
+                            terminal_semantics::callable_values::resolve_callable_value(
+                                values,
+                                terminal_semantics::callable_values::CallableValueQuery::Scalar {
+                                    machine: machine.id,
+                                    value: call.callee,
+                                    contract: call.contract,
+                                },
+                            )
+                        && selected.unresolved_ceilings.is_empty()
+                        && (!selected.descriptors.is_empty() || !selected.inputs.is_empty())
+                    {
+                        for id in &selected.descriptors {
+                            let Some(body) = execution
+                                .callables
+                                .descriptor(*id)
+                                .and_then(|descriptor| module.machine(descriptor.machine))
+                            else {
+                                return false;
+                            };
+                            suspends |= body.published_may_suspend;
+                        }
+                        for input in &selected.inputs {
+                            let Some(contract) = execution.callables.contract(input.contract)
+                            else {
+                                return false;
+                            };
+                            suspends |= contract.envelope.suspends;
+                        }
+                    } else {
+                        return false;
+                    }
+                    if !suspends && instruction.suspension_crossing.is_some() {
+                        suspends = terminal_semantics::suspension_frontier::call_may_suspend_in(
+                            module,
+                            machine.id,
+                            instruction,
+                            Some(values),
+                        ) == Some(true);
                     }
                     suspends.then_some(Target::Callable {
                         callee: call.callee,

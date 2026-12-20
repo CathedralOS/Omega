@@ -408,6 +408,7 @@ pub enum TypeLookup {
     DuplicateLocal(syntax_trees::statement::StatementHandle),
     ImplementationOperation(ExpressionHandle),
     DataMember(ExpressionHandle),
+    SomeOpeningSlot,
 }
 
 /// Structured Stage 02 resolution refusal anchored to an authored source span.
@@ -1669,6 +1670,9 @@ impl ResolvedSyntaxProgram {
                     "public machine exposes private declaration `{}` in its interface",
                     name.as_str(&self.ast)
                 ));
+            }
+            TypeLookup::SomeOpeningSlot => {
+                return Some("a named opening must occupy a declared `some` slot".to_owned());
             }
             TypeLookup::ConformanceTrait(handle) => {
                 let Item::Conformance(conformance) = self.ast.root_item(handle) else {

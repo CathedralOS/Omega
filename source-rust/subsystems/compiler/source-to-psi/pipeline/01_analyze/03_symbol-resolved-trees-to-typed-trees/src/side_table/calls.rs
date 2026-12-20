@@ -79,6 +79,114 @@ impl<'input> SideTableTyper<'input> {
             let Some(trait_row) = self.typed.type_pool.row(const_ty) else {
                 continue;
             };
+            if trait_row.kind == TypeKind::Machine {
+                let arg_pos = if align_const {
+                    const_idx
+                } else {
+                    param_index as usize
+                };
+                let Some(argument) = static_args.get(arg_pos) else {
+                    continue;
+                };
+                let Some(supplied) = self
+                    .resolved
+                    .static_argument_symbol(self.dense_index, argument)
+                else {
+                    continue;
+                };
+                let expected_sig = substitute_type(
+                    &mut self.typed.type_pool,
+                    const_ty,
+                    &effective_call_bindings,
+                );
+                let Some(actual_sig) = self.symbol_type(supplied) else {
+                    continue;
+                };
+                let (Some(exp_row), Some(act_row)) = (
+                    self.typed.type_pool.row(expected_sig),
+                    self.typed.type_pool.row(actual_sig),
+                ) else {
+                    continue;
+                };
+                if exp_row.kind != TypeKind::Machine || act_row.kind != TypeKind::Machine {
+                    continue;
+                }
+                let callback_name = argument
+                    .selected_members(self.ast)
+                    .last()
+                    .map(|ident| ident.as_str(self.ast))
+                    .unwrap_or("callback");
+                let param_name = self
+                    .generic_params
+                    .iter()
+                    .find(|entry| entry.owner_symbol == owner && entry.param_index == param_index)
+                    .map(|entry| entry.param_name.as_str())
+                    .unwrap_or("callback");
+                let owner_name = self
+                    .ast
+                    .roots
+                    .items
+                    .iter()
+                    .find_map(|&item| {
+                        let Item::Machine(m) = self.ast.items.item(item) else {
+                            return None;
+                        };
+                        (self
+                            .resolved
+                            .item_symbol(self.dense_index, item)
+                            .map(SymbolId::raw)
+                            == Some(owner))
+                        .then_some(m.name.as_str(self.ast))
+                    })
+                    .unwrap_or("machine");
+                let exp_ret = TypeId::new(exp_row.data_third).unwrap_or(TypeId::UNIT);
+                let act_ret = TypeId::new(act_row.data_third).unwrap_or(TypeId::UNIT);
+                let ret_is_generic = self.typed.type_pool.kind(exp_ret)
+                    == Some(TypeKind::GenericParam)
+                    || self.typed.type_pool.kind(act_ret) == Some(TypeKind::GenericParam);
+                if !ret_is_generic && exp_ret != act_ret {
+                    self.record_diagnostic(
+                        TypeRefusalKind::ContractMismatch,
+                        span,
+                        Some(exp_ret),
+                        Some(act_ret),
+                        format!(
+                            "`{callback_name}` does not satisfy the callback binder of `{owner_name}::{param_name}`: its result type is not the binder's"
+                        ),
+                    );
+                } else {
+                    let exp_params = self
+                        .typed
+                        .type_pool
+                        .arguments_slice(exp_row.data_first, exp_row.data_second);
+                    let act_params = self
+                        .typed
+                        .type_pool
+                        .arguments_slice(act_row.data_first, act_row.data_second);
+                    let params_match = exp_params.len() == act_params.len()
+                        && exp_params.iter().zip(act_params).all(|(&e, &a)| {
+                            e == a
+                                || TypeId::new(e).is_some_and(|t| {
+                                    self.typed.type_pool.kind(t) == Some(TypeKind::GenericParam)
+                                })
+                                || TypeId::new(a).is_some_and(|t| {
+                                    self.typed.type_pool.kind(t) == Some(TypeKind::GenericParam)
+                                })
+                        });
+                    if !params_match {
+                        self.record_diagnostic(
+                            TypeRefusalKind::ContractMismatch,
+                            span,
+                            Some(expected_sig),
+                            Some(actual_sig),
+                            format!(
+                                "`{callback_name}` does not satisfy the callback binder of `{owner_name}::{param_name}`: its parameter signature is not the binder's"
+                            ),
+                        );
+                    }
+                }
+                continue;
+            }
             if !matches!(trait_row.kind, TypeKind::Data | TypeKind::GenericInstance) {
                 continue;
             }
@@ -1442,6 +1550,48 @@ impl<'input> SideTableTyper<'input> {
             return Some(TypeId::BOOL);
         }
 
+        if !self.state_opened_packages.is_empty() {
+            if call.callee.is_valid()
+                && let ExpressionNode::Name { members, .. } =
+                    self.ast.expressions.expression(call.callee)
+            {
+                let path = self.ast.expressions.identifier_path_members(*members);
+                if path.len() == 1 {
+                    let name_text = path[0].as_str(self.ast);
+                    if self
+                        .state_opened_packages
+                        .iter()
+                        .any(|pkg| pkg.invalidated && pkg.dependent_locals.contains(&name_text))
+                    {
+                        self.record_diagnostic(
+                            TypeRefusalKind::ContractMismatch,
+                            self.ast.expressions.source_span(call.callee),
+                            None,
+                            None,
+                            "replacing the whole package invalidates a live dependent projection"
+                                .to_owned(),
+                        );
+                    }
+                }
+            }
+            if !call.callee.is_valid() {
+                let target_name = call.target.as_str(self.ast);
+                if self
+                    .state_opened_packages
+                    .iter()
+                    .any(|pkg| pkg.invalidated && pkg.dependent_locals.contains(&target_name))
+                {
+                    self.record_diagnostic(
+                        TypeRefusalKind::ContractMismatch,
+                        span,
+                        None,
+                        None,
+                        "replacing the whole package invalidates a live dependent projection"
+                            .to_owned(),
+                    );
+                }
+            }
+        }
         let has_resolved_direct_callee = call.callee.is_valid()
             && self
                 .resolved

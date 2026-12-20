@@ -1260,6 +1260,21 @@ impl<'input> SideTableTyper<'input> {
                 let resolved_symbol = self.resolved.expression_symbol(self.dense_index, handle);
                 let idents = self.ast.expressions.identifier_path_members(*members);
                 let name_text = idents.last().map_or("", |ident| ident.as_str(self.ast));
+                if idents.len() == 1
+                    && self
+                        .state_opened_packages
+                        .iter()
+                        .any(|pkg| pkg.invalidated && pkg.dependent_locals.contains(&name_text))
+                {
+                    self.record_diagnostic(
+                        TypeRefusalKind::ContractMismatch,
+                        span,
+                        None,
+                        None,
+                        "replacing the whole package invalidates a live dependent projection"
+                            .to_owned(),
+                    );
+                }
                 // Handle applied member paths such as `Header::<'bytes>::window` where
                 // `members` is `["Header"]` and `application.member` carries `"window"`.
                 if let Some(app) = application

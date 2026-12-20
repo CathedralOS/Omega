@@ -17,45 +17,117 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .statements
             .statement(statement_handle)
             .clone();
+        if let Some((pat_expr, _)) = self.active_pattern_case {
+            let keeps_pattern_case = matches!(
+                &node,
+                StatementNode::LocalData(local)
+                    if local.role == language_core::LocalBindingRole::Value
+                        && local.initial_value.is_valid()
+                        && matches!(
+                            self.context.syntax.expressions.expression(local.initial_value),
+                            ExpressionNode::Member(member) if member.receiver == pat_expr
+                        )
+            );
+            if !keeps_pattern_case {
+                self.active_pattern_case = None;
+            }
+        }
         match node {
             StatementNode::LocalData(local)
                 if local.role == language_core::LocalBindingRole::RecordPattern =>
             {
-                // The parser emits the field bindings separately. The marker consumes
-                // the subject in place, without moving it to an unused temporary.
+                // The parser emits the field bindings separately. The marker proves
+                // any sum case and consumes owned non-copy subjects in place.
                 let subject = self.lower_expression(local.initial_value)?;
-                let Some(ValueType::Record(record, ..)) = subject.result else {
+                let Some(ValueType::Record(record_id, ..)) = subject.result else {
                     return Err(refuse(
                         self.machine_id,
                         Construct::Machine,
                         Unserved::Expression("record pattern needs a record"),
                     ));
                 };
-                let definition = self.context.records.get(record).ok_or_else(|| {
-                    refuse(
-                        self.machine_id,
-                        Construct::Machine,
-                        Unserved::Expression("record pattern has no definition"),
+                let is_borrowed = self
+                    .context
+                    .effective_expression_type(self.active_spec, local.initial_value)
+                    .map(|ty| substitute_generic_param_type(self.context, ty, self.spec_type_args))
+                    .is_some_and(|ty| self.context.reference_access(ty).is_some())
+                    || {
+                        let mut place = &subject;
+                        while let ExpressionKind::Field { base, .. } = &place.kind {
+                            place = base;
+                        }
+                        matches!(place.kind, ExpressionKind::Slot(slot) if self.scope.borrowed_access(slot).is_some())
+                    };
+                let (is_sum, is_record_shape, is_copyable, has_cleanup, field_count) = {
+                    let definition = self.context.records.get(record_id).ok_or_else(|| {
+                        refuse(
+                            self.machine_id,
+                            Construct::Machine,
+                            Unserved::Expression("record pattern has no definition"),
+                        )
+                    })?;
+                    (
+                        matches!(definition.shape, StorageShape::Sum(_)),
+                        matches!(definition.shape, StorageShape::Record(_)),
+                        definition.is_copyable(),
+                        definition.cleanup.is_some(),
+                        definition.fields().len(),
                     )
-                })?;
-                if !definition.is_copyable() {
+                };
+                if is_sum && local.type_reference.is_valid() {
+                    let case_index = self
+                        .context
+                        .resolved
+                        .type_symbol(self.context.dense_index, local.type_reference)
+                        .and_then(|sym| self.context.resolved.variant_owner(sym))
+                        .map(|(_, ordinal)| ordinal as usize)
+                        .ok_or_else(|| {
+                            refuse(
+                                self.machine_id,
+                                Construct::Machine,
+                                Unserved::Statement("case let pattern missing sum variant"),
+                            )
+                        })?;
+                    let decompose = !is_borrowed && (!is_copyable || has_cleanup);
+                    out.push(Statement::ProveCase {
+                        subject,
+                        case: case_index,
+                        decompose,
+                    });
+                    self.active_pattern_case = Some((local.initial_value, case_index));
+                    return Ok(());
+                }
+                self.active_pattern_case = None;
+                if !is_borrowed && (!is_copyable || has_cleanup) {
                     let roster = self
                         .context
                         .syntax
                         .expressions
                         .match_fields(local.pattern_fields);
-                    if !matches!(definition.shape, StorageShape::Record(_))
-                        || roster.len() != definition.fields().len()
-                        || !definition.fields().iter().all(|field| {
+                    let field_names: Vec<String> = self
+                        .context
+                        .record_metadata_for(record_id)
+                        .map(|meta| meta.field_names.clone())
+                        .unwrap_or_default();
+                    let covers_all = is_record_shape
+                        && roster.len() == field_count
+                        && field_names.len() == field_count
+                        && field_names.iter().enumerate().all(|(index, name)| {
                             roster
                                 .iter()
-                                .filter(|entry| {
-                                    entry.member.as_str(self.context.syntax) == field.identity
+                                .filter(|entry| match entry.selector {
+                                    language_core::PatternSelector::Name => {
+                                        entry.member.as_str(self.context.syntax) == name
+                                    }
+                                    language_core::PatternSelector::Position(position) => {
+                                        position as usize == index
+                                    }
+                                    language_core::PatternSelector::Rest => false,
                                 })
                                 .count()
                                 == 1
-                        })
-                    {
+                        });
+                    if !covers_all {
                         return Err(crate::reject(
                             self.machine_id,
                             subject.source,
@@ -67,66 +139,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 Ok(())
             }
             StatementNode::LocalData(local) => {
-                // A record pattern is a marker. The parser emits its bound
-                // fields as the following locals, reading the original place.
-                if local.role == language_core::LocalBindingRole::RecordPattern {
-                    let subject = self.lower_expression(local.initial_value)?;
-                    let mut place = &subject;
-                    while let ExpressionKind::Field { base, .. } = &place.kind {
-                        place = base;
-                    }
-                    if let ExpressionKind::Slot(slot) = place.kind
-                        && let Some(ValueType::Record(record_id, ..)) = subject.result
-                        && let Some(record) = self.context.records.get(record_id)
-                        && matches!(record.shape, StorageShape::Record(_))
-                    {
-                        let fields = self
-                            .context
-                            .syntax
-                            .expressions
-                            .match_fields(local.pattern_fields);
-                        let names = &self
-                            .context
-                            .record_metadata_for(record_id)
-                            .ok_or_else(|| {
-                                refuse(
-                                    self.machine_id,
-                                    Construct::Machine,
-                                    Unserved::Statement("missing pattern record"),
-                                )
-                            })?
-                            .field_names;
-                        if fields.len() != names.len()
-                            || names.iter().enumerate().any(|(index, name)| {
-                                fields
-                                    .iter()
-                                    .filter(|field| match field.selector {
-                                        language_core::PatternSelector::Name => {
-                                            field.member.as_str(self.context.syntax) == name
-                                        }
-                                        language_core::PatternSelector::Position(position) => {
-                                            position as usize == index
-                                        }
-                                        _ => false,
-                                    })
-                                    .count()
-                                    != 1
-                            })
-                        {
-                            return Err(refuse(
-                                self.machine_id,
-                                Construct::Machine,
-                                Unserved::Statement("incomplete record pattern"),
-                            ));
-                        }
-                        if self.scope.borrowed_access(slot).is_none()
-                            && (!record.is_copyable() || record.cleanup.is_some())
-                        {
-                            out.push(Statement::Decompose { subject });
-                        }
-                        return Ok(());
-                    }
-                }
                 if super::super::indexed::family(self.context, local.type_reference).is_some() {
                     if local.relevance != language_core::BindingRelevance::Erased
                         || local.is_mutable
@@ -583,8 +595,29 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         out.push(Statement::CaptureReference { slot, original });
                     } else if is_ref
                         && !is_stored_ref_local
-                        && let ExpressionKind::Borrow { place, home, .. } = init_expr.kind
+                        && let ExpressionKind::Borrow {
+                            access,
+                            place,
+                            home,
+                            ..
+                        } = init_expr.kind
                     {
+                        if access == language_core::ReferenceAccess::WriteOnly {
+                            return Err(crate::reject(
+                                self.machine_id,
+                                init_expr.source,
+                                "reference capture of a write-only borrow",
+                            ));
+                        }
+                        if access == language_core::ReferenceAccess::Mutable
+                            && !self.writable_window_backing(&place)
+                        {
+                            return Err(crate::reject(
+                                self.machine_id,
+                                init_expr.source,
+                                "cannot borrow immutable or shared storage mutably",
+                            ));
+                        }
                         if let ExpressionKind::Slot(original) = place.kind {
                             out.push(Statement::CaptureReference { slot, original });
                         } else {
@@ -1113,29 +1146,88 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if let Some(ValueType::Record(record_id, _, _)) = subject_expr.result {
                         if !matches!(subject_expr.kind, ExpressionKind::Slot(_)) {
                             let subject_type = subject_expr.result.expect("record result type");
+                            let borrow_access = match &subject_expr.kind {
+                                ExpressionKind::Borrow { access, place, .. } => {
+                                    if *access == language_core::ReferenceAccess::WriteOnly {
+                                        return Err(crate::reject(
+                                            self.machine_id,
+                                            subject_expr.source,
+                                            "reference capture of a write-only borrow",
+                                        ));
+                                    }
+                                    if *access == language_core::ReferenceAccess::Mutable
+                                        && !self.writable_window_backing(place)
+                                    {
+                                        return Err(crate::reject(
+                                            self.machine_id,
+                                            subject_expr.source,
+                                            "cannot borrow immutable or shared storage mutably",
+                                        ));
+                                    }
+                                    Some(*access)
+                                }
+                                _ => None,
+                            };
+                            let (slot_type, bind_value) = if let Some(access) = borrow_access {
+                                let structural_access =
+                                    crate::lower::places::borrowed_access(access);
+                                let ref_record_id = self.context.intern_reference_record(
+                                    self.machine_id,
+                                    subject_type,
+                                    structural_access,
+                                )?;
+                                let ref_regions = match subject_type {
+                                    ValueType::Record(_, _, regions) => regions,
+                                    _ => Default::default(),
+                                };
+                                let ref_type = ValueType::Record(
+                                    ref_record_id,
+                                    subject_type.qualification(),
+                                    ref_regions,
+                                );
+                                subject_expr.result = Some(ref_type);
+                                (ref_type, subject_expr)
+                            } else {
+                                (subject_type, subject_expr)
+                            };
                             let temp_slot = self.scope.push_local(
-                                subject_type,
+                                slot_type,
                                 None,
                                 format!("__dispatch_subject_{}", self.scope.slots.len()),
                             );
+                            if let Some(access) = borrow_access {
+                                self.scope.mark_borrowed(temp_slot, access);
+                            }
                             // Freeze selectors without moving the selected storage.
-                            out.push(if is_place_expression(&subject_expr) {
-                                Statement::Observe {
-                                    slot: temp_slot,
-                                    value: subject_expr,
-                                    home: None,
-                                }
-                            } else {
-                                Statement::Bind {
-                                    slot: temp_slot,
-                                    value: subject_expr,
-                                }
-                            });
-                            subject_expr = Expression {
+                            out.push(
+                                if borrow_access.is_none() && is_place_expression(&bind_value) {
+                                    Statement::Observe {
+                                        slot: temp_slot,
+                                        value: bind_value,
+                                        home: None,
+                                    }
+                                } else {
+                                    Statement::Bind {
+                                        slot: temp_slot,
+                                        value: bind_value,
+                                    }
+                                },
+                            );
+                            let slot_expr = Expression {
                                 call_context: None,
                                 kind: ExpressionKind::Slot(temp_slot),
-                                result: Some(subject_type),
+                                result: Some(slot_type),
                                 source: SourceOrigin::of(dispatch.source_span),
+                            };
+                            subject_expr = if borrow_access.is_some() {
+                                Expression {
+                                    call_context: None,
+                                    kind: ExpressionKind::Referent(Box::new(slot_expr)),
+                                    result: Some(subject_type),
+                                    source: SourceOrigin::of(dispatch.source_span),
+                                }
+                            } else {
+                                slot_expr
                             };
                         }
                         let is_sum = self
@@ -1582,6 +1674,134 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         };
                     }
                     lowered_subjects.push(subject_expr);
+                }
+                let col_domains: Vec<Option<usize>> = lowered_subjects
+                    .iter()
+                    .map(|subject| match subject.result {
+                        Some(ValueType::Record(record_id, _, _)) => self
+                            .context
+                            .records
+                            .get(record_id)
+                            .and_then(|rec| match &rec.shape {
+                                StorageShape::Sum(cases) => Some(cases.len()),
+                                _ => None,
+                            }),
+                        Some(ValueType::Scalar(ScalarType::Boolean, _)) => Some(2),
+                        _ => None,
+                    })
+                    .collect();
+                if col_domains.iter().any(Option::is_some) {
+                    let mut matrix: Vec<Vec<Option<usize>>> =
+                        Vec::with_capacity(dispatch.arms.len());
+                    for arm in &dispatch.arms {
+                        let mut row = Vec::with_capacity(lowered_subjects.len());
+                        for (subject_index, subject) in lowered_subjects.iter().enumerate() {
+                            let pat = arm.patterns.get(subject_index).map(|slot| slot.pattern);
+                            let cell = match (pat, subject.result) {
+                                (
+                                    Some(MatchPattern::Destructure(destructure)),
+                                    Some(ValueType::Record(record_id, _, _)),
+                                ) if destructure.head.is_valid()
+                                    && !destructure.subject_binding.is_valid() =>
+                                {
+                                    self.resolve_case_index(record_id, destructure.head).ok()
+                                }
+                                (
+                                    Some(MatchPattern::Value(expr_handle)),
+                                    Some(ValueType::Record(record_id, _, _)),
+                                ) => self.resolve_case_index(record_id, expr_handle).ok(),
+                                (
+                                    Some(MatchPattern::Value(expr_handle)),
+                                    Some(ValueType::Scalar(ScalarType::Boolean, _)),
+                                ) => {
+                                    match self.context.syntax.expressions.expression(expr_handle) {
+                                        ExpressionNode::Boolean(false) => Some(0),
+                                        ExpressionNode::Boolean(true) => Some(1),
+                                        _ => None,
+                                    }
+                                }
+                                _ => None,
+                            };
+                            row.push(cell);
+                        }
+                        matrix.push(row);
+                    }
+                    fn matrix_is_exhaustive(
+                        rows: &[Vec<Option<usize>>],
+                        domains: &[Option<usize>],
+                    ) -> bool {
+                        if rows.is_empty() {
+                            return false;
+                        }
+                        let Some((&first_domain, rest_domains)) = domains.split_first() else {
+                            return true;
+                        };
+                        if rows
+                            .iter()
+                            .all(|row| row.first().copied().flatten().is_none())
+                        {
+                            let narrowed: Vec<Vec<Option<usize>>> =
+                                rows.iter().map(|row| row[1..].to_vec()).collect();
+                            return matrix_is_exhaustive(&narrowed, rest_domains);
+                        }
+                        match first_domain {
+                            Some(ctor_count) => (0..ctor_count).all(|ctor| {
+                                let specialized: Vec<Vec<Option<usize>>> = rows
+                                    .iter()
+                                    .filter(|row| match row.first().copied().flatten() {
+                                        None => true,
+                                        Some(tag) => tag == ctor,
+                                    })
+                                    .map(|row| row[1..].to_vec())
+                                    .collect();
+                                matrix_is_exhaustive(&specialized, rest_domains)
+                            }),
+                            None => {
+                                let wildcards: Vec<Vec<Option<usize>>> = rows
+                                    .iter()
+                                    .filter(|row| row.first().copied().flatten().is_none())
+                                    .map(|row| row[1..].to_vec())
+                                    .collect();
+                                matrix_is_exhaustive(&wildcards, rest_domains)
+                            }
+                        }
+                    }
+                    if !matrix_is_exhaustive(&matrix, &col_domains) {
+                        let (machine_name, state_name) = self
+                            .context
+                            .machine_plans
+                            .iter()
+                            .find(|plan| plan.machine_id == self.machine_id)
+                            .and_then(|plan| {
+                                let decl = self.context.machine_decl(plan.source)?;
+                                let m = decl.name.as_str(self.context.syntax).to_owned();
+                                let s = self
+                                    .context
+                                    .syntax
+                                    .items
+                                    .state_handles(decl.states)
+                                    .get(plan.state_index)
+                                    .map(|&h| {
+                                        self.context
+                                            .syntax
+                                            .items
+                                            .state(h)
+                                            .name
+                                            .as_str(self.context.syntax)
+                                            .to_owned()
+                                    })
+                                    .unwrap_or_else(|| "entry".to_owned());
+                                Some((m, s))
+                            })
+                            .unwrap_or_else(|| ("machine".to_owned(), "entry".to_owned()));
+                        return Err(crate::reject(
+                            self.machine_id,
+                            SourceOrigin::of(dispatch.source_span),
+                            format!(
+                                "transition pattern matrix in `{machine_name}::{state_name}` is not exhaustive"
+                            ),
+                        ));
+                    }
                 }
                 let arm_count = dispatch.arms.len();
                 for (arm_index, arm) in dispatch.arms.iter().enumerate() {

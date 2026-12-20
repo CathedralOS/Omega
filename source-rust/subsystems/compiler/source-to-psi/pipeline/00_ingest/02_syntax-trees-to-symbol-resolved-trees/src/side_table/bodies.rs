@@ -1067,10 +1067,7 @@ fn check_interface_type(
     };
     if !record.is_public
         && let Some(handle) = record.item_handle
-        && matches!(
-            ast.root_item(handle),
-            Item::Data(_) | Item::TypeAlias(_) | Item::Trait(_)
-        )
+        && matches!(ast.root_item(handle), Item::Data(_) | Item::Trait(_))
     {
         sink.side_table.record_refusal(ResolveRefusal {
             kind: ResolveRefusalKind::PrivateInterface,
@@ -2500,10 +2497,20 @@ fn validate_package_type_application(
     let Some(item_handle) = symbols.record(target).and_then(|record| record.item_handle) else {
         return;
     };
-    let Item::Data(data) = ast.root_item(item_handle) else {
-        return;
+    let type_params = match ast.root_item(item_handle) {
+        Item::Data(data) => ast.items.type_parameters(data.type_parameters),
+        Item::TypeAlias(alias) => ast.items.type_parameters(alias.type_parameters),
+        Item::Capability(_)
+        | Item::Conformance(_)
+        | Item::Const(_)
+        | Item::Domain(_)
+        | Item::Measure(_)
+        | Item::Package(_)
+        | Item::Proposition(_)
+        | Item::Use(_)
+        | Item::Machine(_)
+        | Item::Trait(_) => return,
     };
-    let type_params = ast.items.type_parameters(data.type_parameters);
     if type_params.is_empty() && arg_handles.is_empty() {
         return;
     }
@@ -2538,13 +2545,13 @@ fn validate_package_type_application(
                     Some(TypeParameterKind::SomeType)
                 )
             {
-                SideTableSymbolIndex::record_refusal(
-                    sink.side_table,
-                    ResolveRefusalKind::InvalidConstructorApplication,
-                    ident.source_span(),
-                    None,
-                    Some(target),
-                );
+                sink.side_table.record_refusal(ResolveRefusal {
+                    kind: ResolveRefusalKind::InvalidConstructorApplication,
+                    span: ident.source_span(),
+                    existing_symbol: None,
+                    related_symbol: Some(target),
+                    type_lookup: Some(TypeLookup::SomeOpeningSlot),
+                });
             }
         }
     } else if hidden_some_count > 0 && arg_handles.len() != public_count {

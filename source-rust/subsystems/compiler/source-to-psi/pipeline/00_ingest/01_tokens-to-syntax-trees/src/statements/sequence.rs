@@ -76,6 +76,10 @@ pub(crate) fn parse_block_value<'tokens, 'source>(
     let mut tail_expression = ExpressionHandle::invalid();
     while !input.at_punctuation(PunctuationKind::RightBrace) {
         let statement_start = input;
+        if input.current_word_spelling() == Some("asm") {
+            return Err(statement_start
+                .error_here(syntax_trees::root_bindings::BLOCK_VALUE_STATEMENT_ERROR));
+        }
         let (parsed_statements, remaining_input) = parse_statement_handles(syntax_trees, input)?;
         for &statement in syntax_trees.items.statements(parsed_statements) {
             match syntax_trees.statements.statement(statement) {

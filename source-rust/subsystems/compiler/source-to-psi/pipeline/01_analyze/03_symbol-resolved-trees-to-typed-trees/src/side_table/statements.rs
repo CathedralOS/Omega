@@ -1068,6 +1068,86 @@ impl<'input> SideTableTyper<'input> {
                         } else {
                             init_ty
                         }
+                    } else if is_record_pattern && annotated_type.is_some() {
+                        let init_ty = self.type_expression(local.initial_value, None);
+                        if let (Some(expected), Some(actual)) = (annotated_type, init_ty) {
+                            let expected_carrier = self.typed.type_pool.peel_references(expected);
+                            let actual_carrier = self.typed.type_pool.peel_references(actual);
+                            let expected_owner = self
+                                .typed
+                                .type_pool
+                                .row(expected_carrier)
+                                .filter(|row| {
+                                    matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                                })
+                                .map(|row| row.data_first);
+                            let actual_owner = self
+                                .typed
+                                .type_pool
+                                .row(actual_carrier)
+                                .filter(|row| {
+                                    matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                                })
+                                .map(|row| row.data_first);
+                            if let (Some(exp_sym), Some(act_sym)) = (expected_owner, actual_owner)
+                                && exp_sym != act_sym
+                            {
+                                let exp_name = self
+                                    .type_description(expected_carrier, 0, None)
+                                    .unwrap_or_else(|| "record".to_owned());
+                                let act_name = self
+                                    .type_description(actual_carrier, 0, None)
+                                    .unwrap_or_else(|| "record".to_owned());
+                                let subject_desc = self.format_pattern_subject(local.initial_value);
+                                let head_span = match self
+                                    .ast
+                                    .type_references
+                                    .type_reference(local.type_reference)
+                                {
+                                    TypeReferenceNode::Named(ident)
+                                    | TypeReferenceNode::Generic {
+                                        base_name: ident, ..
+                                    } => ident.source_span(),
+                                    TypeReferenceNode::Reference { .. }
+                                    | TypeReferenceNode::Constrained { .. }
+                                    | TypeReferenceNode::FixedArray { .. }
+                                    | TypeReferenceNode::Slice { .. }
+                                    | TypeReferenceNode::StaticSelection(_)
+                                    | TypeReferenceNode::ConstructorCarrier(_)
+                                    | TypeReferenceNode::Callable { .. }
+                                    | TypeReferenceNode::ConstExpression(_)
+                                    | TypeReferenceNode::SomeOpening(_)
+                                    | TypeReferenceNode::Unit => local.name.source_span(),
+                                };
+                                self.record_diagnostic(
+                                    TypeRefusalKind::PatternMismatch,
+                                    head_span,
+                                    Some(expected_carrier),
+                                    Some(actual_carrier),
+                                    format!(
+                                        "this pattern names `{exp_name}`, but `{subject_desc}` is a `{act_name}`"
+                                    ),
+                                );
+                                Some(actual)
+                            } else if expected_carrier == actual_carrier {
+                                self.check_record_pattern_lifetimes(
+                                    local.type_reference,
+                                    local.initial_value,
+                                    expected_carrier,
+                                );
+                                annotated_type = Some(actual);
+                                Some(actual)
+                            } else {
+                                self.apply_at_destination(
+                                    local.initial_value,
+                                    expected,
+                                    actual,
+                                    let_dest,
+                                )
+                            }
+                        } else {
+                            init_ty
+                        }
                     } else {
                         self.type_at_destination(local.initial_value, annotated_type, let_dest)
                     }
@@ -1088,6 +1168,14 @@ impl<'input> SideTableTyper<'input> {
                     }
                 };
                 if let Some(local_type) = resolved_local_type {
+                    if is_record_pattern {
+                        self.check_positional_pattern_fields(
+                            local_type,
+                            local.pattern_fields,
+                            Some(local.initial_value),
+                            false,
+                        );
+                    }
                     if let Some(statement_slot) = self.dense_index.statement_slot(handle) {
                         let _ = self.typed.bind_local_type(statement_slot, local_type);
                     }
@@ -1116,6 +1204,20 @@ impl<'input> SideTableTyper<'input> {
                     let local_lt = if local.type_reference.is_valid() {
                         self.state_binding_type_refs
                             .push((local_name, local.type_reference));
+                        let init_opt = local
+                            .initial_value
+                            .is_valid()
+                            .then_some(local.initial_value);
+                        self.register_opened_package_binding(
+                            local_name,
+                            local.type_reference,
+                            init_opt,
+                        );
+                        self.record_dependent_package_local(
+                            local_name,
+                            local.type_reference,
+                            init_opt,
+                        );
                         self.reference_lifetime(local.type_reference)
                     } else if local.initial_value.is_valid() {
                         self.expression_reference_lifetime(local.initial_value)
@@ -1158,6 +1260,7 @@ impl<'input> SideTableTyper<'input> {
                 self.receiving.local = outer;
             }
             StatementNode::Assignment(assignment) => {
+                self.invalidate_opened_packages_for_write(assignment.target);
                 if self.is_discard_assignment_target(assignment.target) {
                     let _ = self.type_expression(assignment.value, None);
                 } else {
@@ -1197,7 +1300,11 @@ impl<'input> SideTableTyper<'input> {
                     } else {
                         None
                     };
-                    self.type_destructure_pattern(pattern.pattern, subject_type);
+                    self.type_destructure_pattern(
+                        pattern.pattern,
+                        subject_type,
+                        pattern.subject.is_valid().then_some(pattern.subject),
+                    );
                 }
                 if let TransitionGuardNode::When(guard) = transition.guard {
                     self.check_bool_condition(guard);
@@ -1729,7 +1836,11 @@ impl<'input> SideTableTyper<'input> {
                 }
             }
             MatchPattern::Destructure(destructure) => {
-                self.type_destructure_pattern(destructure, subject_type);
+                self.type_destructure_pattern(
+                    destructure,
+                    subject_type,
+                    subject.map(|(expr, _)| expr),
+                );
             }
         }
     }
@@ -1745,6 +1856,7 @@ impl<'input> SideTableTyper<'input> {
         &mut self,
         destructure: TableDestructurePattern,
         subject_type: Option<TypeId>,
+        subject_expr: Option<ExpressionHandle>,
     ) {
         let mut pattern_type = subject_type;
         if destructure.application_type.is_valid()
@@ -1812,7 +1924,18 @@ impl<'input> SideTableTyper<'input> {
                 }
                 self.push_case_type_equations_for_variant(target_ty, var_name);
             }
-            if !destructure.subject_binding.is_valid() && !destructure.has_rest {
+            let positional_failed = !destructure.subject_binding.is_valid()
+                && variant_name.is_none()
+                && self.check_positional_pattern_fields(
+                    target_ty,
+                    destructure.fields,
+                    subject_expr,
+                    destructure.has_rest,
+                );
+            if !positional_failed
+                && !destructure.subject_binding.is_valid()
+                && !destructure.has_rest
+            {
                 self.check_destructure_field_completeness(target_ty, variant_name, destructure);
             }
             let bind_target_ty = if subject_type.is_some_and(|st| {
@@ -1851,6 +1974,240 @@ impl<'input> SideTableTyper<'input> {
         if destructure.guard.is_valid() {
             self.check_bool_condition(destructure.guard);
         }
+    }
+
+    fn check_record_pattern_lifetimes(
+        &mut self,
+        pattern_head: TypeReferenceHandle,
+        subject_expr: ExpressionHandle,
+        expected_carrier: TypeId,
+    ) {
+        let Some((_, expected_map)) = self.data_field_type_ref_and_lifetime_map(pattern_head)
+        else {
+            return;
+        };
+        let actual_type_ref = match self.ast.expressions.expression(subject_expr) {
+            ExpressionNode::Name { members, .. } => {
+                let path = self.ast.expressions.identifier_path_members(*members);
+                if path.len() == 1 {
+                    let name = path[0].as_str(self.ast);
+                    self.state_binding_type_refs
+                        .iter()
+                        .rev()
+                        .find(|(binding_name, _)| *binding_name == name)
+                        .map(|(_, type_ref)| *type_ref)
+                } else {
+                    None
+                }
+            }
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
+        };
+        let Some(mut actual_tr) = actual_type_ref else {
+            return;
+        };
+        while let TypeReferenceNode::Reference { referee, .. }
+        | TypeReferenceNode::Constrained {
+            base_type: referee, ..
+        } = self.ast.type_references.type_reference(actual_tr)
+        {
+            actual_tr = *referee;
+        }
+        let Some((_, actual_map)) = self.data_field_type_ref_and_lifetime_map(actual_tr) else {
+            return;
+        };
+        for (lt_param, exp_binding) in &expected_map {
+            let Some((_, act_binding)) = actual_map.iter().find(|(p, _)| p == lt_param) else {
+                continue;
+            };
+            if let (LifetimeBinding::Parameter(exp_idx), LifetimeBinding::Parameter(act_idx)) =
+                (exp_binding, act_binding)
+                && exp_idx != act_idx
+            {
+                self.record_diagnostic(
+                    TypeRefusalKind::PatternMismatch,
+                    self.ast.expressions.source_span(subject_expr),
+                    Some(expected_carrier),
+                    Some(expected_carrier),
+                    "this view is of the region of another lifetime of the machine than the record pattern names: nothing relates two lifetimes of one machine".to_owned(),
+                );
+                return;
+            }
+        }
+    }
+
+    fn format_pattern_subject(&self, expr: ExpressionHandle) -> String {
+        match self.ast.expressions.expression(expr) {
+            ExpressionNode::Name { members, .. } => self
+                .ast
+                .expressions
+                .identifier_path_members(*members)
+                .iter()
+                .map(|ident| ident.as_str(self.ast))
+                .collect::<Vec<_>>()
+                .join("::"),
+            ExpressionNode::Member(member) => format!(
+                "{}.{}",
+                self.format_pattern_subject(member.receiver),
+                member.member.as_str(self.ast)
+            ),
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => "this subject".to_owned(),
+        }
+    }
+
+    fn check_positional_pattern_fields(
+        &mut self,
+        target_type: TypeId,
+        fields_span: arena::HandleSpan<syntax_trees::expression::TableMatchField>,
+        subject_expr: Option<ExpressionHandle>,
+        has_rest_flag: bool,
+    ) -> bool {
+        let written_fields = self.ast.expressions.match_fields(fields_span);
+        let has_positional = written_fields
+            .iter()
+            .any(|field| matches!(field.selector, language_core::PatternSelector::Position(_)));
+        if !has_positional {
+            return false;
+        }
+        let has_rest = has_rest_flag
+            || written_fields
+                .iter()
+                .any(|field| matches!(field.selector, language_core::PatternSelector::Rest));
+        let first_span = written_fields
+            .first()
+            .map(|field| field.member.source_span())
+            .unwrap_or_default();
+        let subject_desc = subject_expr
+            .map(|expr| self.format_pattern_subject(expr))
+            .unwrap_or_else(|| "this subject".to_owned());
+        let carrier = self.typed.type_pool.peel_references(target_type);
+        let owner_symbol = match self.typed.type_pool.row(carrier) {
+            Some(row) if matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) => {
+                row.data_first
+            }
+            _ => {
+                self.record_diagnostic(
+                    TypeRefusalKind::PatternMismatch,
+                    first_span,
+                    Some(carrier),
+                    None,
+                    format!(
+                        "a positional pattern decomposes a record into its fields, and `{subject_desc}` is not a record"
+                    ),
+                );
+                return true;
+            }
+        };
+        let type_name = self
+            .type_description(carrier, 0, None)
+            .unwrap_or_else(|| "record".to_owned());
+        let has_variants = self
+            .data_variants
+            .iter()
+            .any(|variant| variant.owner_symbol == owner_symbol);
+        let field_count = self
+            .data_fields
+            .iter()
+            .filter(|field| field.owner_symbol == owner_symbol)
+            .count();
+        if has_variants && field_count == 0 {
+            self.record_diagnostic(
+                TypeRefusalKind::PatternMismatch,
+                first_span,
+                Some(carrier),
+                None,
+                format!(
+                    "a positional pattern decomposes a record into its fields, and `{subject_desc}` is the sum `{type_name}`: match its cases instead"
+                ),
+            );
+            return true;
+        }
+        let component_count = written_fields
+            .iter()
+            .filter(|field| matches!(field.selector, language_core::PatternSelector::Position(_)))
+            .count();
+        if component_count > field_count {
+            let extra_span = written_fields
+                .iter()
+                .find(|field| {
+                    matches!(
+                        field.selector,
+                        language_core::PatternSelector::Position(pos) if pos as usize >= field_count
+                    )
+                })
+                .map(|field| field.member.source_span())
+                .unwrap_or(first_span);
+            self.record_diagnostic(
+                TypeRefusalKind::PatternMismatch,
+                extra_span,
+                Some(carrier),
+                None,
+                format!(
+                    "this pattern has {component_count} components, but `{type_name}` has only {field_count} fields"
+                ),
+            );
+            return true;
+        }
+        if !has_rest && component_count < field_count {
+            let comp_word = if component_count == 1 {
+                "component"
+            } else {
+                "components"
+            };
+            self.record_diagnostic(
+                TypeRefusalKind::PatternMismatch,
+                first_span,
+                Some(carrier),
+                None,
+                format!(
+                    "this pattern has {component_count} {comp_word}, but `{type_name}` has {field_count} fields: give every field a place in declaration order, or end the pattern with `..` to waive the rest"
+                ),
+            );
+            return true;
+        }
+        false
     }
 
     fn check_destructure_field_completeness(
@@ -2038,6 +2395,278 @@ impl<'input> SideTableTyper<'input> {
                 Some(TypeId::BOOL),
                 Some(condition_type),
             );
+        }
+    }
+
+    fn collect_some_openings_in_type_ref(
+        &self,
+        handle: TypeReferenceHandle,
+        names: &mut Vec<&'input str>,
+        symbols: &mut Vec<SymbolId>,
+        depth: u8,
+    ) {
+        if !handle.is_valid() || depth > 12 {
+            return;
+        }
+        match self.ast.type_references.type_reference(handle) {
+            TypeReferenceNode::SomeOpening(ident) => {
+                names.push(ident.as_str(self.ast));
+                if let Some(sym) = self.resolved.type_symbol(self.dense_index, handle) {
+                    symbols.push(sym);
+                }
+            }
+            TypeReferenceNode::Reference { referee, .. } => {
+                self.collect_some_openings_in_type_ref(*referee, names, symbols, depth + 1);
+            }
+            TypeReferenceNode::Constrained { base_type, .. } => {
+                self.collect_some_openings_in_type_ref(*base_type, names, symbols, depth + 1);
+            }
+            TypeReferenceNode::FixedArray { element_type, .. }
+            | TypeReferenceNode::Slice { element_type } => {
+                self.collect_some_openings_in_type_ref(*element_type, names, symbols, depth + 1);
+            }
+            TypeReferenceNode::Generic { arguments, .. } => {
+                for &arg in self.ast.type_references.type_reference_handles(*arguments) {
+                    self.collect_some_openings_in_type_ref(arg, names, symbols, depth + 1);
+                }
+            }
+            TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::Named(_)
+            | TypeReferenceNode::Unit => {}
+        }
+    }
+
+    fn type_ref_mentions_any_witness(
+        &self,
+        handle: TypeReferenceHandle,
+        names: &[&str],
+        symbols: &[SymbolId],
+        depth: u8,
+    ) -> bool {
+        if !handle.is_valid() || depth > 12 {
+            return false;
+        }
+        match self.ast.type_references.type_reference(handle) {
+            TypeReferenceNode::Named(ident) => {
+                let text = ident.as_str(self.ast);
+                names.contains(&text)
+                    || self
+                        .resolved
+                        .type_symbol(self.dense_index, handle)
+                        .is_some_and(|sym| symbols.contains(&sym))
+            }
+            TypeReferenceNode::Reference { referee, .. } => {
+                self.type_ref_mentions_any_witness(*referee, names, symbols, depth + 1)
+            }
+            TypeReferenceNode::Constrained { base_type, .. } => {
+                self.type_ref_mentions_any_witness(*base_type, names, symbols, depth + 1)
+            }
+            TypeReferenceNode::FixedArray { element_type, .. }
+            | TypeReferenceNode::Slice { element_type } => {
+                self.type_ref_mentions_any_witness(*element_type, names, symbols, depth + 1)
+            }
+            TypeReferenceNode::Generic { arguments, .. } => self
+                .ast
+                .type_references
+                .type_reference_handles(*arguments)
+                .iter()
+                .any(|&arg| self.type_ref_mentions_any_witness(arg, names, symbols, depth + 1)),
+            TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => false,
+        }
+    }
+
+    pub(super) fn type_ref_mentions_opened_witness(&self, handle: TypeReferenceHandle) -> bool {
+        self.state_opened_packages.iter().any(|pkg| {
+            self.type_ref_mentions_any_witness(handle, &pkg.witness_names, &pkg.witness_symbols, 0)
+        })
+    }
+
+    pub(super) fn register_opened_package_binding(
+        &mut self,
+        binder_name: &'input str,
+        type_ref: TypeReferenceHandle,
+        initializer: Option<ExpressionHandle>,
+    ) {
+        let mut witness_names = Vec::new();
+        let mut witness_symbols = Vec::new();
+        self.collect_some_openings_in_type_ref(
+            type_ref,
+            &mut witness_names,
+            &mut witness_symbols,
+            0,
+        );
+        if witness_names.is_empty() && witness_symbols.is_empty() {
+            return;
+        }
+        let collection_root = initializer.and_then(|mut expr| {
+            for _ in 0..4 {
+                match self.ast.expressions.expression(expr) {
+                    ExpressionNode::Borrow(borrow) => expr = borrow.target,
+                    ExpressionNode::Indexed(indexed) => {
+                        if let ExpressionNode::Name { members, .. } =
+                            self.ast.expressions.expression(indexed.collection)
+                        {
+                            let path = self.ast.expressions.identifier_path_members(*members);
+                            if path.len() == 1 {
+                                return Some(path[0].as_str(self.ast));
+                            }
+                        }
+                        return None;
+                    }
+                    ExpressionNode::Match(_)
+                    | ExpressionNode::Block(_)
+                    | ExpressionNode::SavedSubject(_)
+                    | ExpressionNode::ArrayLiteral(_)
+                    | ExpressionNode::Atomic(_)
+                    | ExpressionNode::Binary(_)
+                    | ExpressionNode::Boolean(_)
+                    | ExpressionNode::Cast(_)
+                    | ExpressionNode::Call(_)
+                    | ExpressionNode::Float(_)
+                    | ExpressionNode::UndeterminedNaN(_)
+                    | ExpressionNode::Integer(_)
+                    | ExpressionNode::Membership(_)
+                    | ExpressionNode::Member(_)
+                    | ExpressionNode::Name { .. }
+                    | ExpressionNode::Range(_)
+                    | ExpressionNode::RequirementBinding(_)
+                    | ExpressionNode::StructLiteral(_)
+                    | ExpressionNode::String(_)
+                    | ExpressionNode::Unary(_)
+                    | ExpressionNode::TypeExpression(_)
+                    | ExpressionNode::ZeroValue(_) => return None,
+                }
+            }
+            None
+        });
+        self.state_opened_packages.push(super::OpenedPackageState {
+            binder_name,
+            witness_names,
+            witness_symbols,
+            collection_root,
+            dependent_locals: Vec::new(),
+            invalidated: false,
+        });
+    }
+
+    fn record_dependent_package_local(
+        &mut self,
+        local_name: &'input str,
+        type_ref: TypeReferenceHandle,
+        initializer: Option<ExpressionHandle>,
+    ) {
+        if self.state_opened_packages.is_empty() {
+            return;
+        }
+        let recv_name = initializer.and_then(|expr| {
+            if let ExpressionNode::Member(member) = self.ast.expressions.expression(expr)
+                && let ExpressionNode::Name { members, .. } =
+                    self.ast.expressions.expression(member.receiver)
+            {
+                let path = self.ast.expressions.identifier_path_members(*members);
+                if path.len() == 1 {
+                    return Some(path[0].as_str(self.ast));
+                }
+            }
+            None
+        });
+        for idx in 0..self.state_opened_packages.len() {
+            let pkg_binder = self.state_opened_packages[idx].binder_name;
+            let mentions = {
+                let pkg = &self.state_opened_packages[idx];
+                self.type_ref_mentions_any_witness(
+                    type_ref,
+                    &pkg.witness_names,
+                    &pkg.witness_symbols,
+                    0,
+                )
+            };
+            if mentions || recv_name == Some(pkg_binder) {
+                self.state_opened_packages[idx]
+                    .dependent_locals
+                    .push(local_name);
+            }
+        }
+    }
+
+    fn invalidate_opened_packages_for_write(&mut self, target: ExpressionHandle) {
+        if self.state_opened_packages.is_empty() || !target.is_valid() {
+            return;
+        }
+        match self.ast.expressions.expression(target) {
+            ExpressionNode::Unary(unary)
+                if unary.operator == syntax_trees::expression::UnaryOperator::Dereference =>
+            {
+                if let ExpressionNode::Name { members, .. } =
+                    self.ast.expressions.expression(unary.operand)
+                {
+                    let path = self.ast.expressions.identifier_path_members(*members);
+                    if path.len() == 1 {
+                        let name = path[0].as_str(self.ast);
+                        for pkg in &mut self.state_opened_packages {
+                            if pkg.binder_name == name {
+                                pkg.invalidated = true;
+                            }
+                        }
+                    }
+                }
+            }
+            ExpressionNode::Indexed(indexed) => {
+                if let ExpressionNode::Name { members, .. } =
+                    self.ast.expressions.expression(indexed.collection)
+                {
+                    let path = self.ast.expressions.identifier_path_members(*members);
+                    if path.len() == 1 {
+                        let name = path[0].as_str(self.ast);
+                        for pkg in &mut self.state_opened_packages {
+                            if pkg.collection_root == Some(name) {
+                                pkg.invalidated = true;
+                            }
+                        }
+                    }
+                }
+            }
+            ExpressionNode::Name { members, .. } => {
+                let path = self.ast.expressions.identifier_path_members(*members);
+                if path.len() == 1 {
+                    let name = path[0].as_str(self.ast);
+                    for pkg in &mut self.state_opened_packages {
+                        if pkg.binder_name == name || pkg.collection_root == Some(name) {
+                            pkg.invalidated = true;
+                        }
+                    }
+                }
+            }
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => {}
         }
     }
 }

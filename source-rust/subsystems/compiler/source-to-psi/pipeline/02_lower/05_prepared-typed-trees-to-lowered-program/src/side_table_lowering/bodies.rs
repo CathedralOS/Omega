@@ -202,6 +202,7 @@ pub(crate) fn lower_const_initializer_body(
         active_domains: Vec::new(),
         borrowed_local_names: Vec::new(),
         active_dispatch_case: None,
+        active_pattern_case: None,
         assembly_target_requirement: Default::default(),
         skip_top_level_const_fold: true,
         erased_context: false,
@@ -286,6 +287,7 @@ pub(crate) fn lower_open_generic_layout_body(
         active_domains: Vec::new(),
         borrowed_local_names,
         active_dispatch_case: None,
+        active_pattern_case: None,
         assembly_target_requirement: state.assembly_target_requirement,
         skip_top_level_const_fold: false,
         erased_context: false,
@@ -903,6 +905,7 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     active_domains: Vec<&'ctx str>, // Cycle guard (capped at depth 64) for domain membership expansion.
     borrowed_local_names: Vec<String>, // Locals whose address or borrow is taken in this state.
     active_dispatch_case: Option<usize>, // Enclosing sum case index inside a dispatch/match arm.
+    active_pattern_case: Option<(ExpressionHandle, usize)>, // Case-headed `let` subject + case index.
     pub(super) assembly_target_requirement: language_core::inline_assembly::AsmTargetApplicability,
     skip_top_level_const_fold: bool, // True once for `const` initializers so Stage 06 checks `data requires`.
     erased_context: bool, // Permits reading `erased_slots` inside witness/erased-argument lowering.
@@ -1112,6 +1115,7 @@ fn lower_single_machine(
         active_domains: Vec::new(),
         borrowed_local_names,
         active_dispatch_case: None,
+        active_pattern_case: None,
         assembly_target_requirement,
         skip_top_level_const_fold: false,
         erased_context: false,

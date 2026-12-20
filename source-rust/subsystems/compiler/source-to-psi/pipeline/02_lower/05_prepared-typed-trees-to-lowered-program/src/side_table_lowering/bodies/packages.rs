@@ -296,6 +296,11 @@ impl BodyLowerer<'_, '_> {
             crate::body::Qualification,
             crate::body::Regions,
         )> = Vec::new();
+        let mut deferred_callable_fields: Vec<(
+            usize,
+            semantic_vocabulary::CallableContractId,
+            crate::body::Qualification,
+        )> = Vec::new();
         for (field_pos, (field, value)) in fields.iter_mut().enumerate() {
             let declared = self
                 .context
@@ -403,7 +408,10 @@ impl BodyLowerer<'_, '_> {
                         }
                     }
                 }
-                (ValueType::Scalar(ScalarType::Callable(expected), _), _) => {
+                (ValueType::Scalar(ScalarType::Callable(expected), expected_qual), _) => {
+                    if matches!(value.kind, ExpressionKind::MachineValue { .. }) {
+                        deferred_callable_fields.push((field_pos, expected, expected_qual));
+                    }
                     let selected_contract = match &value.kind {
                         ExpressionKind::MachineValue { contract, .. } => Some(*contract),
                         _ => match value.result {
@@ -496,6 +504,111 @@ impl BodyLowerer<'_, '_> {
                 self.substitute_nominal_record_witnesses(formal_rec, &binders, &resolved)?
             {
                 fields[field_pos].1.result = Some(ValueType::Record(concrete_rec, qual, regions));
+            }
+        }
+        for (field_pos, expected_contract, qual) in deferred_callable_fields {
+            let ExpressionKind::MachineValue {
+                contract: current_contract,
+                descriptor: current_descriptor,
+            } = fields[field_pos].1.kind
+            else {
+                continue;
+            };
+            let Some(original) = self
+                .context
+                .callables
+                .contracts
+                .get(expected_contract)
+                .cloned()
+            else {
+                continue;
+            };
+            let Some(selection) = self
+                .context
+                .callables
+                .descriptors
+                .get(current_descriptor)
+                .cloned()
+            else {
+                continue;
+            };
+            let mut signature = original.signature.clone();
+            let substitute_witness = |formal: StructuralTypeId| {
+                binders
+                    .iter()
+                    .position(|&binder| binder == formal)
+                    .map(|position| resolved[position])
+            };
+            for parameter in &mut signature.parameters {
+                if let ValueType::Record(formal, ..) = parameter {
+                    if let Some(actual) = substitute_witness(*formal) {
+                        *formal = actual;
+                    } else if let Some(StorageShape::Reference { referent, access }) = self
+                        .context
+                        .records
+                        .get(*formal)
+                        .map(|row| row.shape.clone())
+                        && let Some(actual) = substitute_witness(referent)
+                    {
+                        *formal = self.context.intern_reference_record(
+                            self.machine_id,
+                            ValueType::record(actual),
+                            access,
+                        )?;
+                    } else if let Some(substituted) =
+                        self.substitute_nominal_record_witnesses(*formal, &binders, &resolved)?
+                    {
+                        *formal = substituted;
+                    }
+                }
+            }
+            if let Some(ValueType::Record(formal, ..)) = &mut signature.result {
+                if let Some(actual) = substitute_witness(*formal) {
+                    *formal = actual;
+                } else if let Some(StorageShape::Reference { referent, access }) = self
+                    .context
+                    .records
+                    .get(*formal)
+                    .map(|row| row.shape.clone())
+                    && let Some(actual) = substitute_witness(referent)
+                {
+                    *formal = self.context.intern_reference_record(
+                        self.machine_id,
+                        ValueType::record(actual),
+                        access,
+                    )?;
+                } else if let Some(substituted) =
+                    self.substitute_nominal_record_witnesses(*formal, &binders, &resolved)?
+                {
+                    *formal = substituted;
+                }
+            }
+            let concrete_contract = self.context.intern_callable_contract(
+                format!(
+                    "package#{}:{}:{}",
+                    self.machine_id.get(),
+                    expected_contract.get(),
+                    selection.machine.get()
+                ),
+                signature,
+                original.requires_origins,
+                original.envelope.invocations,
+            );
+            if concrete_contract != current_contract {
+                let concrete_descriptor = self.context.intern_machine_descriptor(
+                    selection.machine,
+                    concrete_contract,
+                    selection.application,
+                    selection.requirement,
+                );
+                fields[field_pos].1.kind = ExpressionKind::MachineValue {
+                    contract: concrete_contract,
+                    descriptor: concrete_descriptor,
+                };
+                fields[field_pos].1.result = Some(ValueType::Scalar(
+                    ScalarType::Callable(concrete_contract),
+                    qual,
+                ));
             }
         }
         Ok(resolved)
