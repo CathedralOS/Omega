@@ -1,0 +1,13 @@
+public domain Slot::Pages;
+
+public domain Slot::Pages;
+
+public data Slot {
+    id: u8;
+}
+
+machine main(
+) -> u8 {
+    let slot: Slot = Slot { id: 42 };
+    slot.id
+}

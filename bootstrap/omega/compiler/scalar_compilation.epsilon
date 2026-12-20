@@ -1457,7 +1457,7 @@ machine OmegaScalarCompiler::first_unsupported_domain(@mutable self, source: @[u
         transition (self.core_policy_domain(source, index) == 1) ||
             (self.carrier_family(source, index) == 1) ||
             (self.no_nul_domain(source, index) == 1) ||
-            (self.extent_domain_candidate(self.parser.domains[index]) == 1) ||
+            (self.record_domain_candidate(self.parser.domains[index]) == 1) ||
             (self.is_subject_unit(self.parser.sources.unit_at(self.parser.domains[index].keyword_start)) == 0) {
             true -> scan(index + 1)
             _ -> index
@@ -6517,7 +6517,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine domain_predicates() {
-        transition self.check_extent_domains(source) {
+        transition self.check_record_domains(source) {
             1 -> qualified_loans(self.parser.data_count)
             _ -> {}
         }

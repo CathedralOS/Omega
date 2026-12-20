@@ -921,14 +921,24 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
         }
     }
     machine domain_body(row: OmegaDomainSyntax) {
-        transition self.extent_domain_candidate(row) {
-            1 -> predicate(row)
+        transition self.record_domain_candidate(row) {
+            1 -> record_domain(row)
             _ -> pop()
         }
     }
-    machine predicate(row: OmegaDomainSyntax) {
+    machine record_domain(row: OmegaDomainSyntax) {
         self.demand_push_type(row.carrier);
+        transition row.requirement_count {
+            0 -> drain_domain()
+            1 -> predicate(row)
+            _ -> 0
+        }
+    }
+    machine predicate(row: OmegaDomainSyntax) {
         self.demand_push_expr(self.parser.requirements[row.first_requirement].expression);
+        transition true { true -> drain_domain() }
+    }
+    machine drain_domain() {
         self.demand_drain_stacks(source);
         transition true { true -> pop() }
     }

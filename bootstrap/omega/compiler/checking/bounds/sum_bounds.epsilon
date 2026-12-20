@@ -222,9 +222,11 @@ data OmegaExtentDomain {
     case Range(owner: i32, base: i32, length: i32);
 }
 
-machine OmegaScalarCompiler::extent_domain_candidate(@mutable self, row: OmegaDomainSyntax) -> i32 {
+// An unindexed record marker has the same carrier obligations as a
+// record predicate. Its declaration contributes no range facts.
+machine OmegaScalarCompiler::record_domain_candidate(@mutable self, row: OmegaDomainSyntax) -> i32 {
     transition (row.application < 0) && (row.access_policy < 0) && (row.static_parameter_count == 0) &&
-        (row.requirement_count == 1) && (row.carrier >= 0) {
+        ((row.requirement_count == 0) || (row.requirement_count == 1)) && (row.carrier >= 0) {
         true -> carrier(self.parser.type_references[row.carrier])
         _ -> 0
     }
@@ -242,7 +244,7 @@ machine OmegaScalarCompiler::local_domain_row(@mutable self, unit: i32, index: i
 
 // Demand already visited the carrier and formula. Resolve them after
 // layout in the original file and keep only permanent declaration IDs.
-machine OmegaScalarCompiler::check_extent_domains(@mutable self, source: @[u8]) -> i32 {
+machine OmegaScalarCompiler::check_record_domains(@mutable self, source: @[u8]) -> i32 {
     transition true { true -> scan(0, self.declaration_count(OmegaDeclarationKind::Domain)) }
     machine scan(index: i32, end: i32) {
         transition index < end {
@@ -263,28 +265,39 @@ machine OmegaScalarCompiler::check_extent_domains(@mutable self, source: @[u8]) 
         }
     }
     machine candidate(index: i32, end: i32, unit: i32, row: OmegaDomainSyntax) {
-        transition self.extent_domain_candidate(row) {
-            1 -> resolved(index, end, unit, row, self.parser.requirements[row.first_requirement].expression,
-                self.parser.type_references[row.carrier])
+        transition self.record_domain_candidate(row) {
+            1 -> resolved(index, end, unit, row, self.parser.type_references[row.carrier])
             _ -> scan(index + 1, end)
         }
     }
-    machine resolved(index: i32, end: i32, unit: i32, row: OmegaDomainSyntax, expression: i32, ref: OmegaTypeReferenceSyntax) {
+    machine resolved(index: i32, end: i32, unit: i32, row: OmegaDomainSyntax, ref: OmegaTypeReferenceSyntax) {
         transition (self.parser.reserved_namespace(source, row.name.start, row.name.end) == 0) &&
             (self.resolve_declaration(source, row.name.start, row.name.end, OmegaDeclarationKind::Domain) == index) {
-            true -> carrier(index, end, unit, row, expression,
+            true -> carrier(index, end, unit, row,
                 self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::Data))
             _ -> unsupported(row.keyword_start)
         }
     }
-    machine carrier(index: i32, end: i32, unit: i32, row: OmegaDomainSyntax, expression: i32, owner: i32) {
+    machine carrier(index: i32, end: i32, unit: i32, row: OmegaDomainSyntax, owner: i32) {
         transition (owner >= 0) && (self.declaration_unit(OmegaDeclarationKind::Data, owner) == unit) &&
             ((row.is_public == 0) || (self.declaration_public(OmegaDeclarationKind::Data, owner) == 1)) &&
             (self.parser.data_items[owner].static_parameter_count == 0) &&
             (self.parser.data_items[owner].field_count > 0) &&
             (self.demand.types[owner] == 1) &&
-            ((self.has_known_layout(owner) == 1) || (self.borrow_only_extent(100000 + owner) > 0)) &&
-            (self.record_extent_requirement(source, owner, expression, index) == 1) {
+            ((self.has_known_layout(owner) == 1) || (self.borrow_only_extent(100000 + owner) > 0)) {
+            true -> predicate(index, end, owner, row)
+            _ -> unsupported(row.keyword_start)
+        }
+    }
+    machine predicate(index: i32, end: i32, owner: i32, row: OmegaDomainSyntax) {
+        transition row.requirement_count {
+            0 -> scan(index + 1, end)
+            1 -> extent(index, end, owner, row, self.parser.requirements[row.first_requirement].expression)
+            _ -> unsupported(row.keyword_start)
+        }
+    }
+    machine extent(index: i32, end: i32, owner: i32, row: OmegaDomainSyntax, expression: i32) {
+        transition self.record_extent_requirement(source, owner, expression, index) {
             true -> scan(index + 1, end)
             _ -> unsupported(row.keyword_start)
         }
