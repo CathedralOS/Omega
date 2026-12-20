@@ -12,6 +12,11 @@ The entry point checks continuation state before dispatching a batch.
   [ELF](../image-elf/static_executable.omg), [PE](../image-pe/emit_pe.omg) or
   [Mach-O](../image-macho/emit_macho.omg) writer.
 
+On AArch64, [external calls](arm64_instructions.omg) use up to six register arguments
+for Linux syscalls and up to eight for macOS imports. Linux exits use `exit_group`.
+The Mach-O planner assigns each import a pointer slot before [container dispatch](container.omg)
+patches the page and load offsets for calls through X16, including `_exit`.
+
 ## Inside a hosted function
 
 The [frame encoder](frames.omg) handles saved registers, parameters and spills.

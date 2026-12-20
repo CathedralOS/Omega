@@ -294,3 +294,20 @@ public machine test_linux_external_registration(
     |fixtures|::require_ok(!|bridge|::register_linux_syscall(@mutable linux, exit, 0u64));
     |fixtures|::require_ok(linux.table.count == 2 && linux.table.has_process_exit && linux.table.process_exit_import_index == 1);
 }
+
+public machine test_arm64_process_exit_imports(
+    bufs: @mutable |fixtures|::CanonicalNativeTestBufs
+)
+    satisfies SavedPsiPipelineTests::run
+    crashes? Trap {
+    mutable linux: |bridge|::ExternalImports = |bridge|::no_imports();
+    |fixtures|::require_ok(|bridge|::register_process_exit(@mutable linux, |profile|::PROFILE_LINUX_ARM64));
+    |fixtures|::require_ok(linux.table.has_process_exit && linux.table.count == 1 && linux.table.name_len == 0 && linux.table.entries[0].is_linux_syscall);
+    mutable mac: |bridge|::ExternalImports = |bridge|::no_imports();
+    |fixtures|::require_ok(|bridge|::register_process_exit(@mutable mac, |profile|::PROFILE_MACOS_ARM64));
+    |fixtures|::require_ok(mac.table.has_process_exit && mac.table.count == 1 && !mac.table.entries[0].is_linux_syscall && mac.table.entries[0].symbol_len == 5);
+    |fixtures|::require_ok(!|bridge|::register_process_exit(@mutable mac, |profile|::PROFILE_MACOS_ARM64));
+    mutable unsupported: |bridge|::ExternalImports = |bridge|::no_imports();
+    |fixtures|::require_ok(!|bridge|::register_process_exit(@mutable unsupported, |profile|::PROFILE_WINDOWS_ARM64));
+    |fixtures|::require_ok(unsupported.table.count == 0);
+}

@@ -1,3 +1,8 @@
+use {backend_isa_aarch64}/encoding/immediate_offset.omg as arm64_offset;
+use {backend_isa_aarch64}/encoding/scalar_float_and_system_forms.omg as arm64_scalar;
+use {image_pe}/imports/imports.omg as pe_imports;
+use {target_vocabulary}/publication.omg;
+use container.omg;
 use emit_pipeline.omg as pipeline;
 use text_buffer.omg as text;
 use arm64_opcodes.omg as opcodes;
@@ -1117,17 +1122,21 @@ machine encode_aarch64_instruction(
                     }
             }
         },
-        op == |selected_ir|::SEL_OP_CALL_DIRECT -> {
+        op == |selected_ir|::SEL_OP_CALL_DIRECT || op == |selected_ir|::SEL_OP_CALL_EXTERNAL -> {
             let patch_off: u64 = cursor.text_len;
-            let after_bl: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_BL, cursor.text_len, text_store);
-            let recorded: bool = after_bl <= |text|::REL32_SPAN && |patches|::record_call_patch(
+            let external: bool = op == |selected_ir|::SEL_OP_CALL_EXTERNAL;
+            let after_call: u64 = match external {
+                true -> emit_external_call(text_store, inst, patch_off, workspace),
+                false -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_BL, patch_off, text_store)
+            };
+            let recorded: bool = after_call <= |text|::REL32_SPAN && (external || |patches|::record_call_patch(
                 workspace,
                 call_patch_offsets,
                 call_target_machines,
                 patch_off,
                 inst.call_target_id,
                 inst.outgoing_bytes as u64
-            );
+            ));
             transition !recorded {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1136,7 +1145,7 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let restored: u64 = |frames|::arm64_adjust_sp(text_store, true, inst.outgoing_bytes, after_bl);
+                    let restored: u64 = |frames|::arm64_adjust_sp(text_store, true, inst.outgoing_bytes, after_call);
                     let next_len: u64 = match {
                         // AAPCS64 does not return the hidden pointer in X0. Re-form the
                         // address of the result slot after restoring this frame's SP.
@@ -1268,5 +1277,50 @@ machine encode_aarch64_instruction(
                 text_len: 0u64,
                 encoded_count: cursor.encoded_count
             }
+    }
+}
+
+machine emit_external_call(
+    text_store: @mutable [u8],
+    inst: |bound_ir|::BoundInstructionEntry,
+    offset: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64 {
+    let index: u64 = inst.call_target_id;
+    let slot: u64 = workspace.pe_iat_call_count;
+    transition {
+        index >= workspace.external_imports.count || index >= workspace.external_imports.entries.length || inst.result_storage_bytes != 0 || inst.high_result.present || inst.outgoing_bytes != 0 || inst.call_arg_count > 8 || (offset & 3) != 0 ->
+            |text|::INVALID_OFFSET,
+        _ -> {
+            let entry: |publication|::ExternalImportEntry = workspace.external_imports.entries[index];
+            transition {
+                entry.is_process_exit && inst.call_arg_count != 1 -> |text|::INVALID_OFFSET,
+                entry.is_linux_syscall && inst.call_arg_count > 6 -> |text|::INVALID_OFFSET,
+                entry.is_linux_syscall -> {
+                    // AAPCS64 already placed the flattened arguments in X0..X5.
+                    let encoded: |arm64_offset|::AppendBytesResult = match entry.is_process_exit {
+                        true -> |arm64_scalar|::encode_hosted_exit_process_form(false, 0, @mutable workspace.instruction_scratch[..]),
+                        false -> |arm64_scalar|::encode_system_call_form(entry.syscall_number as u64, @mutable workspace.instruction_scratch[..])
+                    };
+                    match encoded.ok && encoded.next_len <= workspace.instruction_scratch.length {
+                        true -> |text|::append_text_slice(@workspace.instruction_scratch[..], encoded.next_len, offset, text_store),
+                        false -> |text|::INVALID_OFFSET
+                    }
+                },
+                slot >= workspace.pe_iat_calls.length -> |text|::INVALID_OFFSET,
+                _ -> {
+                    let sequence: [u8; 12] = |container|::macho_arm64_call();
+                    let end: u64 = |text|::append_text_slice(@sequence[..], 12, offset, text_store);
+                    transition end <= |text|::REL32_SPAN {
+                        false -> |text|::INVALID_OFFSET,
+                        true -> {
+                            workspace.pe_iat_calls[slot] = |pe_imports|::PeIatCallSite { text_offset: offset, import_index: index };
+                            workspace.pe_iat_call_count = slot + 1;
+                            end
+                        }
+                    }
+                }
+            }
+        }
     }
 }

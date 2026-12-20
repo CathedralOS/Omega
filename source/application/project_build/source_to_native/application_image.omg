@@ -271,17 +271,7 @@ machine populate_external_imports(
     let count: u64 = workspace.publication.publication.published_native_binding_count;
     let bindings_ok: bool = register_bindings(checked, target, workspace, imports, 0u64, count);
     let needs_exit: bool = workspace.publication.publication.input.external_exit_count != 0u64;
-    transition {
-        !bindings_ok -> false,
-        needs_exit && target == |targets|::PROFILE_WINDOWS_X64 ->
-            |psiart_bridge|::register_import(imports, |psiart_bridge|::ImportSource::ProcessExit, "kernel32.dll", "ExitProcess"),
-        needs_exit && target == |targets|::PROFILE_MACOS_X64 ->
-            |psiart_bridge|::register_import(imports, |psiart_bridge|::ImportSource::ProcessExit, "/usr/lib/libSystem.B.dylib", "_exit"),
-        needs_exit && target == |targets|::PROFILE_LINUX_X64 ->
-            |psiart_bridge|::register_linux_syscall(imports, |psiart_bridge|::ImportSource::ProcessExit, 0u64),
-        needs_exit -> false,
-        _ -> true
-    }
+    bindings_ok && (!needs_exit || |psiart_bridge|::register_process_exit(imports, target))
 
     machine register_bindings(
         checked: @|frontend|::Stage06Workspace,
@@ -300,7 +290,7 @@ machine populate_external_imports(
                 let pub_b: |stage07_pub|::PublishedNativeBinding = workspace.publication.publication.published_native_bindings[index];
                 let b: |lowered_ir|::NativeBinding = pub_b.binding;
                 transition {
-                    b.binding_kind == |lowered_ir|::NATIVE_BINDING_SYSCALL && target == |targets|::PROFILE_LINUX_X64 -> {
+                    b.binding_kind == |lowered_ir|::NATIVE_BINDING_SYSCALL && (target == |targets|::PROFILE_LINUX_X64 || target == |targets|::PROFILE_LINUX_ARM64) -> {
                         mutable kinds: [u8; 8];
                         let count: u64 = classify_external_param_kinds(@checked.typed, b.requirement_member, @mutable kinds);
                         transition count <= 6u64 && |psiart_bridge|::register_linux_syscall(
@@ -317,7 +307,7 @@ machine populate_external_imports(
                         }
                     },
                     b.binding_kind == |lowered_ir|::NATIVE_BINDING_INTRINSIC -> register_bindings(checked, target, workspace, imports, index + 1u64, limit),
-                    b.binding_kind != |lowered_ir|::NATIVE_BINDING_DLL_IMPORT || (target != |targets|::PROFILE_WINDOWS_X64 && target != |targets|::PROFILE_MACOS_X64) ->
+                    b.binding_kind != |lowered_ir|::NATIVE_BINDING_DLL_IMPORT || (target != |targets|::PROFILE_WINDOWS_X64 && target != |targets|::PROFILE_MACOS_X64 && target != |targets|::PROFILE_MACOS_ARM64) ->
                         false,
                     _ -> {
                         let lib_start: u64 = b.object_start as u64;
