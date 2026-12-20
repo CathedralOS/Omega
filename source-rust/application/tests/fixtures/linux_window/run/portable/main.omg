@@ -1,0 +1,37 @@
+use {window}/window.omg as api;
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+use {omega}/language/core/authority/process_authority.omg as streams;
+use {omega}/language/core/process/process_exit.omg as process;
+use {omega}/language/core/authority/time_authority.omg as time;
+use {omega}/language/core/memory/unsafe.omg as trust;
+
+public machine main()
+    reaches |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
+    crashes? Trap
+    terminates? {
+    mutable window: |api|::Window;
+    transition |api|::WindowHost::open(@mutable window, 128, 96) {
+        true -> {
+            mutable pixels: [u32; 12288];
+            pixels[0] = 0x118844;
+            let first: bool = |api|::WindowHost::present(@mutable window, @pixels[..]);
+            let second: bool = |api|::WindowHost::present(@mutable window, @pixels[..]);
+            let busy: bool = |api|::WindowHost::present(@mutable window, @pixels[..]);
+            mutable event: |api|::Event;
+            _ = |api|::WindowHost::poll(@mutable window, @mutable event);
+            let correct: bool = event.kind != |api|::DISCONNECTED && first && second && (window.backend != 1 || !busy);
+            |api|::WindowHost::close(@mutable window);
+            transition correct && window.backend == 0 {
+                true -> {},
+                false -> {
+                    crash Trap;
+                }
+            }
+        },
+        false -> {
+            |process|::ProcessExit::exit_process(77);
+        }
+    }
+}

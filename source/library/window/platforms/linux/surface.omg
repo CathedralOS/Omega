@@ -2,7 +2,7 @@ use {omega}/language/core/authority/presentation_authority.omg as presentation;
 
 // LP64 XImage (Xlib.h). XInitImage fills the method table in caller storage;
 // XPutImage borrows the pixel data only for the duration of the call.
-data Image {
+public data Image {
     width: i32;
     height: i32;
     offset: i32;
@@ -107,25 +107,7 @@ public machine present(
             || damage.left > 32767 || damage.top > 32767 || (damage.left as u64) + (damage.width as u64) >(width as u64) || (damage.top as u64) + (damage.height as u64) >(height as u64) {
         true -> false,
         false -> {
-            mutable image: Image = Image {
-                width: width as i32,
-                height: height as i32,
-                offset: 0,
-                format: 2,
-                pixels: address_of(@pixels[0]),
-                byte_order: 0,
-                bitmap_unit: 32,
-                bit_order: 0,
-                bitmap_pad: 32,
-                depth: 24,
-                pitch: (width as i32) * 4,
-                bits_per_pixel: 32,
-                red_mask: 0xFF0000,
-                green_mask: 0xFF00,
-                blue_mask: 0xFF,
-                private_data: 0,
-                methods: [0, 0, 0, 0, 0, 0]
-            };
+            mutable image: Image = descriptor(address_of(@pixels[0]), width, height);
             transition XImageIo::init_image(@mutable image) == 0 {
                 true -> false,
                 false -> {
@@ -145,5 +127,32 @@ public machine present(
                 }
             }
         }
+    }
+}
+
+public machine descriptor(
+    base: address,
+    width: u32,
+    height: u32
+) -> Image
+    requires width <= 32768 && height <= 32768 {
+    Image {
+        width: width as i32,
+        height: height as i32,
+        offset: 0,
+        format: 2,
+        pixels: base,
+        byte_order: 0,
+        bitmap_unit: 32,
+        bit_order: 0,
+        bitmap_pad: 32,
+        depth: 24,
+        pitch: (width as i32) * 4,
+        bits_per_pixel: 32,
+        red_mask: 0xFF0000,
+        green_mask: 0xFF00,
+        blue_mask: 0xFF,
+        private_data: 0,
+        methods: [0, 0, 0, 0, 0, 0]
     }
 }
