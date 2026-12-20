@@ -1300,6 +1300,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 slot_expr
                             };
                         }
+                        // Stabilize the selector before projecting. Binding the referent
+                        // itself to a temporary would move a borrowed non-copy sum.
+                        let (subject_expr, record_id) = self.project_sum_subject(
+                            subject_expr,
+                            record_id,
+                            dispatch
+                                .arms
+                                .iter()
+                                .filter_map(|arm| arm.patterns.first().map(|slot| slot.pattern)),
+                        );
                         let is_sum = self
                             .context
                             .record_metadata_for(record_id)
@@ -1715,7 +1725,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 // Multi-subject dispatch: evaluate all subjects once, then lower each arm's
                 // per-subject patterns into a conjoined guard + payload bindings.
                 let mut lowered_subjects = Vec::with_capacity(subjects.len());
-                for subject_handle in subjects {
+                for (position, subject_handle) in subjects.into_iter().enumerate() {
                     let mut subject_expr = self.lower_suspension_root(subject_handle)?;
                     if !matches!(subject_expr.kind, ExpressionKind::Slot(_))
                         && let Some(subject_type) = subject_expr.result
@@ -1743,6 +1753,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             result: Some(subject_type),
                             source: SourceOrigin::of(dispatch.source_span),
                         };
+                    }
+                    if let Some(ValueType::Record(record, _, _)) = subject_expr.result {
+                        subject_expr = self
+                            .project_sum_subject(
+                                subject_expr,
+                                record,
+                                dispatch.arms.iter().filter_map(|arm| {
+                                    arm.patterns.get(position).map(|slot| slot.pattern)
+                                }),
+                            )
+                            .0;
                     }
                     lowered_subjects.push(subject_expr);
                 }

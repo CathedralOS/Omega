@@ -1758,6 +1758,45 @@ fn boolean_integer_casts_evaluate_the_operand_once() {
 }
 
 #[test]
+fn stored_sum_dispatch_requires_the_selected_case_to_belong_to_the_referent() {
+    use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus};
+
+    let source = include_str!("../../tests/fixtures/sum_pattern_owner/run/borrowed/main.omg");
+    let artifact = publish_additive_portable_for_entry(source, "main", false)
+        .expect("both cases belong to the stored Status");
+    assert_eq!(
+        execute_sealed_psi_artifact(&artifact),
+        SealedPsiExecutionOutcome::Executed(TerminalExecutionStatus::Complete(
+            TerminalExecutionResult::Unit
+        ))
+    );
+    for (pattern, wrong_owner, case) in [
+        ("Status::Ready ->", "Result::Ready ->", "Result::Ready"),
+        (
+            "Status::<u64>::Error { code }",
+            "Result::<u64>::Error { code }",
+            "Result::Error",
+        ),
+    ] {
+        let mismatched = source.replace(pattern, wrong_owner);
+        let errors = check_additive_pipeline(&mismatched)
+            .err()
+            .expect("a case with the same name on another sum must be rejected");
+        let start = mismatched.find(wrong_owner).unwrap();
+        assert!(
+            errors.iter().any(|error| {
+                error.message.contains(case)
+                    && error.message.contains("does not belong to `Status<u64>`")
+                    && error
+                        .source_span
+                        .is_some_and(|location| location.span.start == start)
+            }),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn saved_match_reads_the_sum_behind_a_stored_reference() {
     let source = r#"
 data Packet [copy] {

@@ -453,6 +453,38 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         )
     }
 
+    // Formal loans already expose the sum. For a stored loan, use the same
+    // referent for the case test and every payload read. A wildcard or a
+    // binding of the whole reference does not itself inspect a case.
+    pub(super) fn project_sum_subject(
+        &self,
+        subject: Expression,
+        record: semantic_vocabulary::StructuralTypeId,
+        mut patterns: impl Iterator<Item = MatchPattern>,
+    ) -> (Expression, semantic_vocabulary::StructuralTypeId) {
+        if let Some(StorageShape::Reference { referent, .. }) =
+                self.context.records.get(record).map(|row| &row.shape)
+            && self
+                .context
+                .record_metadata_for(*referent)
+                .is_some_and(|metadata| !metadata.case_names.is_empty())
+            && patterns.any(|pattern| match pattern {
+                MatchPattern::Wildcard => false,
+                MatchPattern::Destructure(pattern) => pattern.head.is_valid(),
+                MatchPattern::Value(head) => self.context
+                    .effective_expression_symbol(self.active_spec, head)
+                    .and_then(|symbol| self.context.resolved.variant_owner(symbol))
+                    .is_some() || matches!(
+                        self.context.syntax.expressions.expression(head),
+                        ExpressionNode::Name { application: Some(applied), .. } if applied.member.is_valid()
+                    ),
+            })
+        {
+            return self.project_record(subject, record);
+        }
+        (subject, record)
+    }
+
     pub(super) fn lower_match_expression(
         &mut self,
         match_handle: ExpressionHandle,
@@ -483,24 +515,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .match_subject(*capture_handle)
                 .subject;
             let mut value = self.lower_expression(subject_handle)?;
-            // A formal loan already exposes its referent. A stored loan
-            // carries a reference record. Project the sum once before saving
-            // the subject so the case test and payload read see the same value.
-            if let Some(ValueType::Record(record, _, _)) = value.result
-                && let Some(StorageShape::Reference { referent, .. }) =
-                    self.context.records.get(record).map(|row| &row.shape)
-                && self
-                    .context
-                    .record_metadata_for(*referent)
-                    .is_some_and(|metadata| !metadata.case_names.is_empty())
-                && arm_rows.iter().any(|arm| {
-                    matches!(
-                        self.context.syntax.expressions.match_patterns(arm.patterns).get(position),
-                        Some(MatchPattern::Destructure(pattern)) if pattern.head.is_valid()
+            if let Some(ValueType::Record(record, _, _)) = value.result {
+                value = self
+                    .project_sum_subject(
+                        value,
+                        record,
+                        arm_rows.iter().filter_map(|arm| {
+                            self.context
+                                .syntax
+                                .expressions
+                                .match_patterns(arm.patterns)
+                                .get(position)
+                                .copied()
+                        }),
                     )
-                })
-            {
-                value = self.project_record(value, record).0;
+                    .0;
             }
             let operand = MatchOperand {
                 capture: arena::Handle::from_parts(
@@ -1569,13 +1598,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         record_id: semantic_vocabulary::StructuralTypeId,
         pattern_expr: ExpressionHandle,
     ) -> Checked<usize> {
-        let metadata = self.context.record_metadata_for(record_id).ok_or_else(|| {
-            refuse(
+        let pattern_refusal = |detail| {
+            let mut error = refuse(
                 self.machine_id,
                 Construct::Machine,
-                Unserved::Transition("missing sum metadata for dispatch case"),
-            )
-        })?;
+                Unserved::Transition(detail),
+            );
+            error.source_span = Some(self.context.syntax.expressions.source_span(pattern_expr));
+            error
+        };
+        let metadata = self
+            .context
+            .record_metadata_for(record_id)
+            .ok_or_else(|| pattern_refusal("missing sum metadata for dispatch case"))?;
         if let ExpressionNode::Name {
             members,
             application,
@@ -1614,12 +1649,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if owner_matches && (ordinal as usize) < metadata.case_names.len() {
                         return Ok(ordinal as usize);
                     }
-                    return Err(refuse(
-                        self.machine_id,
-                        Construct::Machine,
-                        Unserved::Transition(
-                            "sum case pattern owner does not match subject carrier",
-                        ),
+                    return Err(pattern_refusal(
+                        "sum case pattern owner does not match subject carrier",
                     ));
                 }
                 if let Some(applied_case) = trailing_applied_name
@@ -1631,10 +1662,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     return Ok(index);
                 }
                 if path.len() >= 2 {
-                    return Err(refuse(
-                        self.machine_id,
-                        Construct::Machine,
-                        Unserved::Transition("qualified sum case has no resolved declaration"),
+                    return Err(pattern_refusal(
+                        "qualified sum case has no resolved declaration",
                     ));
                 }
                 let case_name = last.as_str(self.context.syntax);
@@ -1647,13 +1676,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
             }
         }
-        let mut err = refuse(
-            self.machine_id,
-            Construct::Machine,
-            Unserved::Transition("unresolved sum case pattern in dispatch"),
-        );
-        err.source_span = Some(self.context.syntax.expressions.source_span(pattern_expr));
-        Err(err)
+        Err(pattern_refusal("unresolved sum case pattern in dispatch"))
     }
 
     pub(super) fn bind_irrefutable_subject(

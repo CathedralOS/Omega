@@ -993,6 +993,16 @@ impl<'a> Storage<'a> {
         // contents retain their original path. With no single name, the
         // trace retains only the part of the current path established on
         // every arrival, inside the value supplied by another machine.
+        // A dispatch copies the payload on its outgoing edge. The arm keeps
+        // the scalar even when the local reference used to read it expires
+        // on that edge. Trace its storage while the loan is still live.
+        let (block, before) = if selected_case.is_some()
+            && let Construct::Edge(edge) = concerns
+        {
+            self.graph.locate(ProgramPoint::Edge(edge))?
+        } else {
+            (block, before)
+        };
         let mut budget = self.provenance_budget();
         budget.selected_payload_case = selected_case;
         let reached = self.reaching(
@@ -1397,9 +1407,9 @@ impl<'a> Storage<'a> {
     /// of the arm's block would take (`Storage::premises`), stated on the
     /// parameter. structural_access.md: "A validated field read or
     /// selected-case payload copy instantiates that invariant on its fresh
-    /// scalar snapshot". Asked at the head of the arm, a case the clause
-    /// tests is the one the edge that entered it selected, and no case when
-    /// several edges enter it.
+    /// scalar snapshot". Trace the storage at dispatch, before edge cleanup.
+    /// Test clauses at the arm entry, where all incoming edges must agree
+    /// on the selected case.
     pub(crate) fn payload_premises(
         &self,
         references: &mut DescriptorAnalysis<'a>,

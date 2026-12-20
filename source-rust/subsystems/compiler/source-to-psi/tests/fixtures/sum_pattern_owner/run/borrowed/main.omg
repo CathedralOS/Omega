@@ -1,0 +1,43 @@
+data Status<Payload [copy]> {
+    case Ready;
+    case Error(code: Payload);
+}
+
+data Result<Payload [copy]> [copy] {
+    case Error(code: Payload);
+    case Ready;
+}
+
+data Request {
+    status: Status<u64>;
+}
+
+machine status(
+    request: @Request
+) -> @Status<u64> {
+    (@request.status)
+}
+
+machine read_code(
+    request: @Request
+) -> u64 {
+    let value: @Status<u64> = status(request);
+    transition value {
+        Status::Ready -> 1,
+        Status::<u64>::Error { code } -> code
+    }
+}
+
+machine main()
+    crashes? Trap {
+    let ready: Status<u64> = Status::<u64>::Ready;
+    let error: Status<u64> = Status::<u64>::Error { code: 7 };
+    let first: Request = Request { status: move ready };
+    let second: Request = Request { status: move error };
+    transition read_code(@first) == 1 && read_code(@second) == 7 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
