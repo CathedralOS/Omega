@@ -48,6 +48,65 @@ fn array_module() -> TerminalModule {
 }
 
 #[test]
+fn boundary_tag_requires_a_single_case_without_payload_storage() {
+    let mut module = TerminalModule::declarations();
+    let case = terminal_psi::StructuralCaseDeclaration {
+        declaration_identity: Default::default(),
+        id: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
+        identity: TerminalIdentityIndex::ABSENT,
+        fields: vec![StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralFieldId::new(1).unwrap(),
+            identity: TerminalIdentityIndex::ABSENT,
+            inline_carrier: None,
+            relevance: terminal_psi::BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Structural(identity(1)),
+            storage: None,
+        }],
+    };
+    module.types.structural_types = vec![
+        declaration(
+            1,
+            StructuralTypeShape::Record {
+                fields: Vec::new(),
+                storage: StructuralRecordStorage::Packed,
+            },
+        ),
+        declaration(
+            2,
+            StructuralTypeShape::Sum {
+                cases: vec![case.clone()],
+            },
+        ),
+    ];
+    assert!(
+        module.types.structural_types[1]
+            .shape
+            .sole_case_tag(|id| module.structural_type(id))
+            .is_some()
+    );
+    module.types.structural_types[0].shape =
+        StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean);
+    assert!(
+        module.types.structural_types[1]
+            .shape
+            .sole_case_tag(|id| module.structural_type(id))
+            .is_none()
+    );
+    let mut other = case.clone();
+    other.id = semantic_vocabulary::StructuralCaseId::new(2).unwrap();
+    module.types.structural_types[1].shape = StructuralTypeShape::Sum {
+        cases: vec![case, other],
+    };
+    assert!(
+        module.types.structural_types[1]
+            .shape
+            .sole_case_tag(|id| module.structural_type(id))
+            .is_none()
+    );
+}
+
+#[test]
 fn finite_storage_depth_is_not_a_new_foreign_dependency_limit() {
     let mut module = array_module();
     for value in 3..=131 {

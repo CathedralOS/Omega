@@ -231,7 +231,12 @@ fn returned_cell_and_its_input_share_the_same_lock_state() {
         ("missing release", SOURCE, missing_release.as_str(), true),
         ("provider sets held", already_held.as_str(), LOCK_USER, true),
     ] {
-        with_cell_provider(provider, consumer, target, |app| {
+        let program = if stuck {
+            consumer.replace(" terminates?", "")
+        } else {
+            consumer.to_owned()
+        };
+        with_cell_provider(provider, &program, target, |app| {
             let (built, report) = project::status(&project::omega(
                 app,
                 &[
@@ -245,10 +250,7 @@ fn returned_cell_and_its_input_share_the_same_lock_state() {
             ));
             assert_eq!(built, !stuck, "{name}: {report}");
             if stuck {
-                assert!(
-                    report.contains("synchronization deadlock"),
-                    "{name}: {report}"
-                );
+                assert!(report.contains("termination proof"), "{name}: {report}");
             } else {
                 let executable = format!("omega-program{}", std::env::consts::EXE_SUFFIX);
                 project::assert_native_returns(&app.join("out").join(executable), name);

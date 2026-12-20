@@ -1,0 +1,10 @@
+use {omega}/language/core/concurrency/synchronization.omg;
+use main.omg as application;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "linear_waits" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |application|::main);
+    Build::select_provider::<|synchronization|::AtomicParking, |application|::UncontendedWaitWake>(builder, linux_x86_64);
+}

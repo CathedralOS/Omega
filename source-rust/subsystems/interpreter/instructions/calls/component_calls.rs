@@ -181,14 +181,20 @@ impl<'artifact> TerminalExecution<'artifact> {
                 let provider_type = provider_types
                     .get(&right.structural_type)
                     .ok_or_else(|| reject("component producer lost its result type".to_owned()))?;
+                let borrowed_claims = !returned.claims.is_empty()
+                    && left.multiplicity == terminal_psi::StructuralMultiplicity::Affine
+                    && receiver_type.nominal_cleanup.is_none()
+                    && !receiver_type.descriptor_cleanup
+                    && provider_type.nominal_cleanup.is_none()
+                    && !provider_type.descriptor_cleanup;
                 if returned.value.structural_type != right.structural_type
                     || left.multiplicity != right.multiplicity
-                    || !left.projected_qualifications.is_empty()
-                    || !right.projected_qualifications.is_empty()
+                    || returned.value.projected_qualifications != right.projected_qualifications
                     || receiver_type.owns_linear_claim
                         != (left.multiplicity == terminal_psi::StructuralMultiplicity::Linear)
                     || provider_type.owns_linear_claim != receiver_type.owns_linear_claim
                     || (!receiver_type.owns_linear_claim
+                        && !borrowed_claims
                         && (!receiver_type.no_code_affine_cleanup
                             || !provider_type.no_code_affine_cleanup))
                     || !self
@@ -324,6 +330,29 @@ impl<'artifact> TerminalExecution<'artifact> {
                                 .to_owned(),
                         ));
                     }
+                } else if borrowed_claims {
+                    // The provider has relinquished each claim. Rebind only
+                    // after its exact field and active case map to the caller.
+                    let mut remaining = result.claims.iter().collect::<Vec<_>>();
+                    for binding in claims {
+                        let (path, leaf) = self.component_result_path(
+                            completed.execution(),
+                            right.structural_type,
+                            left.structural_type,
+                            &binding.path,
+                        )?;
+                        let Some(index) = remaining.iter().position(|claim| claim.path == path)
+                        else {
+                            return Err(reject("component result claim path differs".to_owned()));
+                        };
+                        if !types.declaration(&leaf)?.owns_linear_claim {
+                            return Err(reject("component result claim has no owner".to_owned()));
+                        }
+                        remaining.swap_remove(index);
+                    }
+                    if !remaining.is_empty() {
+                        return Err(reject("component result omitted a linear claim".to_owned()));
+                    }
                 } else if !claims.is_empty()
                     || !returned.claims.is_empty()
                     || !result.claims.is_empty()
@@ -346,7 +375,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                 if result.structural_type != left.structural_type
                     || result.multiplicity != left.multiplicity
                     || result.qualifications != left.qualifications
-                    || !result.projected_qualifications.is_empty()
+                    || result.projected_qualifications != left.projected_qualifications
                 {
                     return Err(reject(
                         "component result differs from the receiving declaration".to_owned(),
@@ -363,6 +392,11 @@ impl<'artifact> TerminalExecution<'artifact> {
                     self.commit_component_references(result, references)?;
                     None
                 } else {
+                    if borrowed_claims || !result.projected_qualifications.is_empty() {
+                        return Err(reject(
+                            "component result requires borrowed storage".to_owned(),
+                        ));
+                    }
                     self.local_structural_identities.reserve_host_at_cursor(
                         &value,
                         self.local_structural_identities.cursor(),

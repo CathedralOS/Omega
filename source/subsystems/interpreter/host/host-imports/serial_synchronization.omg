@@ -103,6 +103,7 @@ public machine resolution_valid(
                 11u8 -> target == 0u64,
                 12u8 -> target == 0u64,
                 13u8 -> target == 0u64,
+                18u8 -> target == 0u64,
                 253u8 -> target == 0u64,
                 _ -> false
             },
@@ -143,6 +144,7 @@ public machine row_allowed(
                 11u8 -> true,
                 12u8 -> true,
                 13u8 -> true,
+                18u8 -> true,
                 253u8 -> !live,
                 _ -> false
             },

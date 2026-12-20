@@ -50,11 +50,12 @@ pub(super) fn admit_result_memberships(
             Ok(Vec::new())
         }
         (BoundaryMachineResult::Structural(left), BoundaryMachineResult::Structural(right)) => {
-            if !left.projected_qualifications.is_empty()
-                || !right.projected_qualifications.is_empty()
-            {
-                return Err("component result requires projected membership transfer".into());
-            }
+            admit_projections(
+                provider,
+                &left.projected_qualifications,
+                receiver,
+                &right.projected_qualifications,
+            )?;
             admit_memberships(
                 provider,
                 left.structural_type,
@@ -67,6 +68,61 @@ pub(super) fn admit_result_memberships(
         }
         _ => Err("component result kinds or scalar contracts differ".into()),
     }
+}
+
+fn admit_projections(
+    source: &TerminalModule,
+    supplied: &[terminal_psi::StructuralPathQualification],
+    target: &TerminalModule,
+    required: &[terminal_psi::StructuralPathQualification],
+) -> Result<(), String> {
+    use terminal_psi::StructuralPathSegment as Segment;
+    let mut remaining = required.iter().collect::<Vec<_>>();
+    for projection in supplied {
+        let domain = source
+            .structural_domain(projection.domain)
+            .ok_or("missing projected result domain")?;
+        let mut matches = remaining.iter().enumerate().filter(|(_, candidate)| {
+            let Some(other) = target.structural_domain(candidate.domain) else {
+                return false;
+            };
+            projection.path.len() == candidate.path.len()
+                && projection
+                    .path
+                    .iter()
+                    .zip(&candidate.path)
+                    .all(|(left, right)| match (left, right) {
+                        (Segment::Field(left), Segment::Field(right)) => {
+                            NominalDeclarationIdentity::new(*left).same_identity_as(
+                                &source.identities,
+                                &NominalDeclarationIdentity::new(*right),
+                                &target.identities,
+                            )
+                        }
+                        (Segment::Referent, Segment::Referent) => true,
+                        _ => false,
+                    })
+                && admit_memberships(
+                    source,
+                    domain.carrier,
+                    &[domain.id],
+                    target,
+                    other.carrier,
+                    &[other.id],
+                )
+                .is_ok()
+        });
+        let (Some((position, _)), None) = (matches.next(), matches.next()) else {
+            return Err(format!(
+                "component projected result memberships differ: {supplied:?} vs {required:?}"
+            ));
+        };
+        remaining.swap_remove(position);
+    }
+    if !remaining.is_empty() {
+        return Err("component result lacks required projected memberships".into());
+    }
+    Ok(())
 }
 
 fn carrier_identity(
@@ -705,6 +761,30 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn projected_memberships_require_the_same_field_and_issuer_policy() {
+        use terminal_psi::{StructuralPathQualification, StructuralPathSegment};
+        let source = module(1, 1, false, true);
+        let target = module(7, 9, true, true);
+        let projection = |module: &TerminalModule| StructuralPathQualification {
+            path: vec![
+                StructuralPathSegment::Field(module.types.structural_types[0].identity),
+                StructuralPathSegment::Referent,
+            ],
+            domain: module.types.structural_domains[0].id,
+        };
+        let supplied = [projection(&source)];
+        let required = [projection(&target)];
+        admit_projections(&source, &supplied, &target, &required).unwrap();
+        let changed = module(7, 9, true, false);
+        assert!(admit_projections(&source, &supplied, &changed, &required).is_err());
+        let mut other = required.clone();
+        other[0].path[0] =
+            StructuralPathSegment::Field(target.types.structural_domains[0].identity);
+        assert!(admit_projections(&source, &supplied, &target, &other).is_err());
+        assert!(admit_projections(&source, &[], &target, &required).is_err());
     }
 
     // Provider membership compatibility compares the actual declarations,

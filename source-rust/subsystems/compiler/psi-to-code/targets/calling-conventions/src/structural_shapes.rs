@@ -208,11 +208,24 @@ fn collect_scalar_leaves<S: ScalarLeafSink>(
                 }
             }
         }
+        StructuralTypeShape::Sum { .. } => {
+            let tag = declaration
+                .shape
+                .sole_case_tag(|id| layouts.declaration(id).ok())
+                .ok_or(InvalidStructuralShape)?;
+            let tag_shape = scalar_shape(tag).map_err(|_| InvalidStructuralShape)?;
+            let actual = layouts
+                .shape(structural_type)
+                .map_err(|_| InvalidStructuralShape)?;
+            if tag_shape.byte_size != actual.byte_size || tag_shape.alignment != actual.alignment {
+                return Err(InvalidStructuralShape);
+            }
+            leaves.push_leaf(base_offset, tag_shape.byte_size, false);
+        }
         StructuralTypeShape::Opaque
         | StructuralTypeShape::BorrowingOpaque { .. }
         | StructuralTypeShape::ByteSequence(_)
         | StructuralTypeShape::FixedArray { .. }
-        | StructuralTypeShape::Sum { .. }
         | StructuralTypeShape::Mixed { .. }
         | StructuralTypeShape::TargetSum { .. }
         | StructuralTypeShape::AtomicCell(_)

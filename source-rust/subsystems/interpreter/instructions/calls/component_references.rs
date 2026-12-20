@@ -1,6 +1,7 @@
 // Re-establishes references returned by a component guest against the caller's lent arguments before the guest loan scope closes.
 
 use crate::boundary::errors::{TerminalInterpretError, malformed};
+use crate::boundary::structural_inputs::case_membership::StructuralCaseContents;
 use crate::boundary::values::{StructuralRuntimePlace, TerminalStructuralValue};
 use crate::engine::custody::project_structural_value;
 use crate::engine::execution::TerminalExecution;
@@ -12,6 +13,7 @@ use terminal_psi::{StructuralArgument, StructuralOperationResult, StructuralType
 pub(super) struct ComponentReferenceReturn {
     values: RuntimeRows<PlaceId, TerminalStructuralValue>, // Staged caller result carrier, uncommitted until validation passes.
     fields: RuntimeRows<StructuralRuntimePlace, ReferenceReferent>, // Staged referent rows for each reference field inside the carrier.
+    cases: RuntimeRows<StructuralRuntimePlace, StructuralCaseContents>,
     cursor: Option<u64>, // Staged identity allocator cursor committed only after both tables append.
 }
 
@@ -30,24 +32,22 @@ impl TerminalExecution<'_> {
         if signature.reference_sources.is_empty() {
             return Ok(None);
         }
-        // We can only rebuild a pure reference carrier (or a record whose non-reference
-        // leaves are empty) from caller arguments; mixed storage transfer is not supported here.
         let child_types = child.structural_types();
-        if !result.claims.is_empty()
-            || !result.projected_qualifications.is_empty()
-            || !(matches!(
-                child_types.declaration(&signature.structural_type)?.shape,
-                StructuralTypeShape::Reference { .. }
-            ) || terminal_semantics::zeroed_structural_leaves_modulo_references(
+        let unsupported = TerminalInterpretError::UnsupportedSemanticVariant(
+            "component borrowed result also requires structural storage transfer",
+        );
+        let leaves = if matches!(
+            child_types.declaration(&signature.structural_type)?.shape,
+            StructuralTypeShape::Reference { .. }
+        ) {
+            Vec::new()
+        } else {
+            terminal_semantics::zeroed_structural_leaves_modulo_references(
                 child_types.values(),
                 signature.structural_type,
             )
-            .is_some_and(|leaves| leaves.is_empty()))
-        {
-            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                "component borrowed result also requires structural storage transfer",
-            ));
-        }
+            .ok_or(malformed())?
+        };
         let child_inputs = &child
             .entry_reference_backings
             .as_ref()
@@ -55,13 +55,79 @@ impl TerminalExecution<'_> {
             .parameters;
         let self_types = self.structural_types();
         let mut cursor = self.local_structural_identities.cursor();
-        let carrier = TerminalStructuralValue::minted(
+        let mut carrier = TerminalStructuralValue::minted(
             self.local_structural_identities
                 .allocate_staged(&mut cursor)?,
             result.structural_type,
             result.qualifications.clone(),
         );
+        carrier
+            .projected_qualifications
+            .clone_from(&result.projected_qualifications);
+        // Only a single-case tag can accompany the borrowed descriptors.
+        // Verify the active child case before staging any caller storage.
+        let mut cases = RuntimeRows::new(self.account.as_ref());
+        for leaf in leaves {
+            let terminal_semantics::ZeroedStructuralLeaf::SumSelection {
+                path,
+                structural_type,
+                case,
+                ..
+            } = leaf
+            else {
+                return Err(unsupported);
+            };
+            if child_types
+                .declaration(&structural_type)?
+                .shape
+                .sole_case_tag(|id| child_types.get(&id))
+                .is_none()
+            {
+                return Err(unsupported);
+            }
+            let source = project_structural_value(&child_types, returned, &path)?;
+            let active = child.require_case(&StructuralRuntimePlace::from(&source))?;
+            let (mapped, destination) = self.component_result_path(
+                child,
+                signature.structural_type,
+                result.structural_type,
+                &path,
+            )?;
+            let Some([original]) = child_types.declaration(&structural_type)?.shape.sum_cases()
+            else {
+                return Err(unsupported);
+            };
+            let Some([target]) = self_types.declaration(&destination)?.shape.sum_cases() else {
+                return Err(unsupported);
+            };
+            if self_types
+                .declaration(&destination)?
+                .shape
+                .sole_case_tag(|id| self_types.get(&id))
+                .is_none()
+                || active.structural_type != structural_type
+                || active.case != case
+                || case != original.id
+                || !terminal_psi::NominalDeclarationIdentity::new(original.identity)
+                    .same_identity_as(
+                        &child.program.catalogs.identities,
+                        &terminal_psi::NominalDeclarationIdentity::new(target.identity),
+                        &self.program.catalogs.identities,
+                    )
+            {
+                return Err(malformed());
+            }
+            let field = project_structural_value(&self_types, &carrier, &mapped)?;
+            cases.insert_vacant(
+                StructuralRuntimePlace::from(&field),
+                StructuralCaseContents {
+                    structural_type: destination,
+                    case: target.id,
+                },
+            )?;
+        }
         let mut fields = RuntimeRows::new(self.account.as_ref());
+        let mut projected_count = 0;
         for origin in &signature.reference_sources {
             let descriptor = project_structural_value(&child_types, returned, &origin.path)?;
             let actual = child
@@ -85,6 +151,15 @@ impl TerminalExecution<'_> {
                 &origin.path,
             )?;
             let (_, access) = self.reference_contract(reference_type)?;
+            let (whole, projected) = terminal_psi::StructuralPathQualification::select(
+                &[],
+                &result.projected_qualifications,
+                &field,
+            );
+            if !whole.is_empty() {
+                return Err(unsupported);
+            }
+            projected_count += projected.len();
             let mut captured = None;
             for source in &origin.sources {
                 let Some(parameter) = source.parameter() else {
@@ -123,7 +198,7 @@ impl TerminalExecution<'_> {
                 captured = Some(self.capture_reference(
                     &operand,
                     reference_type,
-                    &[],
+                    &projected,
                     None,
                     &mut cursor,
                 )?);
@@ -139,11 +214,15 @@ impl TerminalExecution<'_> {
                 reference.referent,
             )?;
         }
+        if projected_count != result.projected_qualifications.len() {
+            return Err(unsupported);
+        }
         let mut values = RuntimeRows::new(self.account.as_ref());
         values.insert_vacant(result.place, carrier)?;
         Ok(Some(ComponentReferenceReturn {
             values,
             fields,
+            cases,
             cursor,
         }))
     }
@@ -153,9 +232,11 @@ impl TerminalExecution<'_> {
         result: &StructuralOperationResult,
         mut returned: ComponentReferenceReturn,
     ) -> Result<(), TerminalInterpretError> {
-        // Reserve both the descriptor fields and their result home before publishing either.
+        // Reserve all descriptors, tags and result homes before publishing any of them.
+        self.structural_cases.validate_append(&returned.cases)?;
         self.reference_referents.validate_append(&returned.fields)?;
         self.structural_values.validate_append(&returned.values)?;
+        self.structural_cases.append(&mut returned.cases)?;
         self.reference_referents.append(&mut returned.fields)?;
         self.structural_values.append(&mut returned.values)?;
         self.local_structural_identities

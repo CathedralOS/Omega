@@ -13,8 +13,7 @@
 //
 // Scope boundary: this module only inspects by-value boundary storage, opaque
 // carrier selections, target-layout field overrides, and private callback
-// demands; sum/mixed/target-sum types are not yet classifiable as by-value
-// boundary arguments and are rejected here.
+// demands. Only a single-case sum with no payload storage has a tag-only ABI.
 
 use semantic_vocabulary::{CallingSignatureId, ScalarApplicationId, StructuralTypeId};
 use terminal_psi::{StructuralAccess, StructuralTypeShape, TerminalModule};
@@ -251,6 +250,14 @@ pub(crate) fn foreign_storage_extent_dependencies(
                                     slot,
                                     next_field: 0,
                                 });
+                            }
+                            StructuralTypeShape::Sum { .. }
+                                if declaration
+                                    .shape
+                                    .sole_case_tag(|id| module.structural_type(id))
+                                    .is_some() =>
+                            {
+                                visits.finish(slot)
                             }
                             StructuralTypeShape::Sum { .. }
                             | StructuralTypeShape::Mixed { .. }

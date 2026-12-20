@@ -1,17 +1,10 @@
-// We verify that when an independent provider clamps one entry input against
-// another, progress checking settles the caller's wait using the order between
-// its own resident and pivot.
-
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use super::{components, project};
-
-use psi_provider_selections::{ProgressScope, invocation_progress_failure};
+use super::{project, reject_unranked_wait};
 use std::{fs, path::Path};
-use terminal_semantics::synchronization::ProgressFailure::{Deadlock, Unproved};
 
 #[test]
-fn a_wait_uses_the_order_of_its_own_resident_and_pivot() {
+fn comparing_a_resident_with_a_pivot_does_not_rank_a_retry() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures/synchronization/run/independent_compared_inputs");
     let read = |file: &str| fs::read_to_string(fixture.join(file)).unwrap();
@@ -24,64 +17,29 @@ fn a_wait_uses_the_order_of_its_own_resident_and_pivot() {
             ("application/build.omg", &read("application/build.omg")),
         ],
     );
-    let supplier = components::inspect(&scratch.path().join("supplier"), "adjust");
     let application = scratch.path().join("application");
-    for (requirement, wait_predicate, actual, example, clamped, untouched) in [
-        (
-            "",
-            "sampled < pivot",
-            "pivot",
-            "1, 4, 9",
-            None,
-            Some(Unproved),
-        ),
-        (
-            "",
-            "pivot > sampled",
-            "pivot",
-            "1, 4, 9",
-            None,
-            Some(Unproved),
-        ),
-        (
-            "",
-            "sampled >= pivot",
-            "pivot",
-            "1, 4, 9",
-            Some(Deadlock),
-            Some(Unproved),
-        ),
-        (
-            "",
-            "sampled < pivot",
-            "other",
-            "1, 4, 9",
-            Some(Unproved),
-            Some(Unproved),
-        ),
+    for (requirement, wait_predicate, actual, example) in [
+        ("", "sampled < pivot", "pivot", "1, 4, 9"),
+        ("", "pivot > sampled", "pivot", "1, 4, 9"),
+        ("", "sampled >= pivot", "pivot", "1, 4, 9"),
+        ("", "sampled < pivot", "other", "1, 4, 9"),
         (
             " requires input != pivot",
             "sampled == pivot",
             "pivot",
             "1, 4, 9",
-            Some(Unproved),
-            None,
         ),
         (
             " requires input == pivot",
             "sampled == pivot",
             "pivot",
             "4, 4, 9",
-            Some(Deadlock),
-            Some(Deadlock),
         ),
         (
             " requires input >= pivot",
             "sampled < pivot",
             "pivot",
             "8, 4, 9",
-            None,
-            None,
         ),
     ] {
         let source = app
@@ -89,39 +47,6 @@ fn a_wait_uses_the_order_of_its_own_resident_and_pivot() {
             .replace("wait(@signal, pivot)", &format!("wait(@signal, {actual})"))
             .replace("{\n    mutable", &format!("{requirement} {{\n    mutable"))
             .replace("work(1, 4, 9);", &format!("work({example});"));
-        project::write(&application, &[("main.omg", &source)]);
-        let receiver = components::inspect(&application, "work");
-        let Some(terminal_psi::TargetMachineCallable::Machine(entry)) =
-            receiver.semantic_module().entry
-        else {
-            panic!("expected work")
-        };
-        let candidates = &supplier.semantic_module().interfaces.provider_candidates;
-        assert_eq!(candidates.len(), 2);
-        for candidate in candidates {
-            let name = supplier
-                .semantic_module()
-                .identities
-                .text(candidate.provider_identity)
-                .unwrap();
-            let expected = if components::is_provider(name, "KeepInput") {
-                untouched
-            } else {
-                clamped
-            };
-            let installed = components::admit(&receiver, &supplier, candidate);
-            let actual = invocation_progress_failure(
-                receiver.view(),
-                entry,
-                ProgressScope::Executable,
-                [&installed],
-                |_| None,
-            );
-            assert_eq!(
-                actual.map(|error| error.cause),
-                expected,
-                "{name} {requirement} {wait_predicate}"
-            );
-        }
+        reject_unranked_wait(&application, &source);
     }
 }
