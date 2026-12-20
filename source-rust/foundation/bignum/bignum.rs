@@ -85,16 +85,25 @@ impl Record for BigInt {
                     for _ in 0..length {
                         magnitude.push(u64::read(input)?);
                     }
+                    if magnitude.as_slice().last() == Some(&0) {
+                        return Err(input.error("integer magnitude is not canonical"));
+                    }
                     Ok(magnitude)
                 } else {
-                    Ok(Magnitude::from_vec(u64::read_vec(length, input)?))
+                    let words = u64::read_vec(length, input)?;
+                    if words.last() == Some(&0) {
+                        return Err(input.error("integer magnitude is not canonical"));
+                    }
+                    Ok(Magnitude::from_canonical_vec(words))
                 }
             })?;
+            if negative && magnitude.is_empty() {
+                return Err(input.error("integer magnitude is not canonical"));
+            }
             Ok(Self {
                 negative,
                 magnitude,
-            }
-            .normalized())
+            })
         })
     }
 }
@@ -1523,24 +1532,56 @@ impl ExactFloat {
 
     /// Parses a decimal string for rounding to a bounded IEEE binary format without
     /// constructing huge `10^exponent` integers when the base-10 order of magnitude
-    /// already guarantees overflow to `±Infinity` (`sci_exp >= overflow_sci_exp`) or
-    /// underflow to `±0.0` (`sci_exp <= underflow_sci_exp`).
+    /// already guarantees strict overflow (`sci_exp >= overflow_sci_exp`) or strict
+    /// underflow (`sci_exp <= underflow_sci_exp`).
+    ///
+    /// For bounded positive `overflow_sci_exp` and negative `underflow_sci_exp`, this
+    /// returns compact finite power-of-two sentinels (`±2^(4 * overflow_sci_exp)` and
+    /// `±2^(-4 * |underflow_sci_exp|)`) so subsequent rounding preserves IEEE-754
+    /// directed rounding semantics (`TowardZero`, `TowardPositive`, `TowardNegative`)
+    /// as well as `NearestTiesToEven`.
     pub fn from_decimal_str_for_ieee_rounding(
         text: &str,
         overflow_sci_exp: i128,
         underflow_sci_exp: i128,
     ) -> Option<Self> {
+        const MAX_SENTINEL_SCI_EXP: i128 = 10_000;
+
         if let Some(special) = Self::special_spelling(text) {
             return Some(special);
         }
         let parts = DecimalParts::parse(text)?;
         match parts.scientific_exponent() {
             None => Some(Self::Finite(BigRational::signed_zero(parts.negative))),
-            Some(sci_exp) if sci_exp >= overflow_sci_exp => Some(Self::Infinity {
-                negative: parts.negative,
-            }),
+            Some(sci_exp) if sci_exp >= overflow_sci_exp => {
+                if (1..=MAX_SENTINEL_SCI_EXP).contains(&overflow_sci_exp) {
+                    let shift = (overflow_sci_exp as usize) * 4;
+                    let mut numerator = BigInt::from_u64(1).shl_bits(shift);
+                    numerator.negative = parts.negative;
+                    Some(Self::Finite(BigRational {
+                        numerator,
+                        denominator: BigInt::from_u64(1),
+                        negative_zero: false,
+                    }))
+                } else {
+                    Some(Self::Infinity {
+                        negative: parts.negative,
+                    })
+                }
+            }
             Some(sci_exp) if sci_exp <= underflow_sci_exp => {
-                Some(Self::Finite(BigRational::signed_zero(parts.negative)))
+                if (-MAX_SENTINEL_SCI_EXP..=-1).contains(&underflow_sci_exp) {
+                    let shift = (underflow_sci_exp.unsigned_abs() as usize) * 4;
+                    let mut numerator = BigInt::from_u64(1);
+                    numerator.negative = parts.negative;
+                    Some(Self::Finite(BigRational {
+                        numerator,
+                        denominator: BigInt::from_u64(1).shl_bits(shift),
+                        negative_zero: false,
+                    }))
+                } else {
+                    Some(Self::Finite(BigRational::signed_zero(parts.negative)))
+                }
             }
             Some(_) => BigRational::from_decimal_str(text).map(Self::Finite),
         }

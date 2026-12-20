@@ -1302,3 +1302,217 @@ fn rational_ieee_conversion_short_circuits_extreme_magnitudes_and_preserves_exac
         f64::MAX.to_bits()
     );
 }
+
+#[test]
+fn decimal_ieee_rounding_short_circuit_preserves_all_directed_rounding_modes() {
+    use super::IeeeRounding;
+
+    let huge_pos_f64 = ExactFloat::from_decimal_str_for_ieee_rounding("1e1000000", 310, -326)
+        .expect("huge positive decimal");
+    let huge_neg_f64 = ExactFloat::from_decimal_str_for_ieee_rounding("-1e1000000", 310, -326)
+        .expect("huge negative decimal");
+    let tiny_pos_f64 = ExactFloat::from_decimal_str_for_ieee_rounding("1e-1000000", 310, -326)
+        .expect("tiny positive decimal");
+    let tiny_neg_f64 = ExactFloat::from_decimal_str_for_ieee_rounding("-1e-1000000", 310, -326)
+        .expect("tiny negative decimal");
+    let zero_pos_f64 = ExactFloat::from_decimal_str_for_ieee_rounding("0e-1000000", 310, -326)
+        .expect("zero positive decimal");
+    let zero_neg_f64 = ExactFloat::from_decimal_str_for_ieee_rounding("-0.0e1000000", 310, -326)
+        .expect("zero negative decimal");
+
+    for (rounding, pos_big, neg_big, pos_tiny, neg_tiny) in [
+        (
+            IeeeRounding::NearestTiesToEven,
+            f64::INFINITY.to_bits(),
+            f64::NEG_INFINITY.to_bits(),
+            0.0f64.to_bits(),
+            (-0.0f64).to_bits(),
+        ),
+        (
+            IeeeRounding::TowardZero,
+            f64::MAX.to_bits(),
+            (-f64::MAX).to_bits(),
+            0.0f64.to_bits(),
+            (-0.0f64).to_bits(),
+        ),
+        (
+            IeeeRounding::TowardPositive,
+            f64::INFINITY.to_bits(),
+            (-f64::MAX).to_bits(),
+            1u64,
+            (-0.0f64).to_bits(),
+        ),
+        (
+            IeeeRounding::TowardNegative,
+            f64::MAX.to_bits(),
+            f64::NEG_INFINITY.to_bits(),
+            0.0f64.to_bits(),
+            (1u64 << 63) | 1u64,
+        ),
+    ] {
+        assert_eq!(
+            huge_pos_f64.to_f64_with_rounding(rounding).to_bits(),
+            pos_big
+        );
+        assert_eq!(
+            huge_neg_f64.to_f64_with_rounding(rounding).to_bits(),
+            neg_big
+        );
+        assert_eq!(
+            tiny_pos_f64.to_f64_with_rounding(rounding).to_bits(),
+            pos_tiny
+        );
+        assert_eq!(
+            tiny_neg_f64.to_f64_with_rounding(rounding).to_bits(),
+            neg_tiny
+        );
+        assert_eq!(
+            zero_pos_f64.to_f64_with_rounding(rounding).to_bits(),
+            0.0f64.to_bits()
+        );
+        assert_eq!(
+            zero_neg_f64.to_f64_with_rounding(rounding).to_bits(),
+            (-0.0f64).to_bits()
+        );
+    }
+
+    let huge_pos_f32 = ExactFloat::from_decimal_str_for_ieee_rounding("1e1000000", 40, -48)
+        .expect("huge positive f32 decimal");
+    let huge_neg_f32 = ExactFloat::from_decimal_str_for_ieee_rounding("-1e1000000", 40, -48)
+        .expect("huge negative f32 decimal");
+    let tiny_pos_f32 = ExactFloat::from_decimal_str_for_ieee_rounding("1e-1000000", 40, -48)
+        .expect("tiny positive f32 decimal");
+    let tiny_neg_f32 = ExactFloat::from_decimal_str_for_ieee_rounding("-1e-1000000", 40, -48)
+        .expect("tiny negative f32 decimal");
+
+    for (rounding, pos_big, neg_big, pos_tiny, neg_tiny) in [
+        (
+            IeeeRounding::NearestTiesToEven,
+            f32::INFINITY.to_bits(),
+            f32::NEG_INFINITY.to_bits(),
+            0.0f32.to_bits(),
+            (-0.0f32).to_bits(),
+        ),
+        (
+            IeeeRounding::TowardZero,
+            f32::MAX.to_bits(),
+            (-f32::MAX).to_bits(),
+            0.0f32.to_bits(),
+            (-0.0f32).to_bits(),
+        ),
+        (
+            IeeeRounding::TowardPositive,
+            f32::INFINITY.to_bits(),
+            (-f32::MAX).to_bits(),
+            1u32,
+            (-0.0f32).to_bits(),
+        ),
+        (
+            IeeeRounding::TowardNegative,
+            f32::MAX.to_bits(),
+            f32::NEG_INFINITY.to_bits(),
+            0.0f32.to_bits(),
+            (1u32 << 31) | 1u32,
+        ),
+    ] {
+        assert_eq!(
+            huge_pos_f32.to_f32_with_rounding(rounding).to_bits(),
+            pos_big
+        );
+        assert_eq!(
+            huge_neg_f32.to_f32_with_rounding(rounding).to_bits(),
+            neg_big
+        );
+        assert_eq!(
+            tiny_pos_f32.to_f32_with_rounding(rounding).to_bits(),
+            pos_tiny
+        );
+        assert_eq!(
+            tiny_neg_f32.to_f32_with_rounding(rounding).to_bits(),
+            neg_tiny
+        );
+    }
+
+    // Explicit infinity spellings remain infinite even under finite-saturating rounding modes.
+    let explicit_pos_inf =
+        ExactFloat::from_decimal_str_for_ieee_rounding("+inf", 310, -326).expect("positive inf");
+    let explicit_neg_inf = ExactFloat::from_decimal_str_for_ieee_rounding("-infinity", 310, -326)
+        .expect("negative inf");
+    assert_eq!(
+        explicit_pos_inf
+            .to_f64_with_rounding(IeeeRounding::TowardZero)
+            .to_bits(),
+        f64::INFINITY.to_bits()
+    );
+    assert_eq!(
+        explicit_neg_inf
+            .to_f64_with_rounding(IeeeRounding::TowardPositive)
+            .to_bits(),
+        f64::NEG_INFINITY.to_bits()
+    );
+}
+
+#[test]
+fn bigint_record_decode_rejects_non_canonical_encodings() {
+    use record_storage::{Record, RecordError, RecordLimits, RecordReader, RecordWriter};
+
+    struct RawBigInt {
+        negative: bool,
+        words: Vec<u64>,
+    }
+
+    impl Record for RawBigInt {
+        fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
+            output.record(|output| {
+                self.negative.write(output)?;
+                output.record(|output| {
+                    output.sequence(self.words.len())?;
+                    u64::write_slice(&self.words, output)
+                })
+            })
+        }
+
+        fn read<Context>(_: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
+            unreachable!("RawBigInt is only used for encoding test payloads")
+        }
+    }
+
+    let limits = RecordLimits::default();
+    let mut heap_with_trailing_zero = vec![1u64; 17];
+    heap_with_trailing_zero.push(0);
+
+    for (negative, words) in [
+        (true, vec![]),
+        (false, vec![0]),
+        (true, vec![0]),
+        (false, vec![7, 0]),
+        (true, vec![7, 0]),
+        (false, heap_with_trailing_zero),
+    ] {
+        let encoded = record_storage::encode(&RawBigInt { negative, words }, limits)
+            .expect("encode non-canonical test payload");
+        let error = record_storage::decode::<BigInt>(&encoded, limits)
+            .expect_err("non-canonical BigInt record must be rejected");
+        assert!(
+            error.reason.contains("not canonical"),
+            "unexpected error reason: {}",
+            error.reason
+        );
+    }
+
+    // Canonical zero, inline, and heap-spilled BigInt records still decode cleanly.
+    let heap_canonical = vec![1u64; 18];
+    for (negative, words) in [
+        (false, vec![]),
+        (false, vec![7]),
+        (true, vec![7, 9]),
+        (false, heap_canonical.clone()),
+        (true, heap_canonical),
+    ] {
+        let expected = BigInt::from_canonical_words(negative, words.clone()).unwrap();
+        let encoded =
+            record_storage::encode(&RawBigInt { negative, words }, limits).expect("encode");
+        let decoded: BigInt = record_storage::decode(&encoded, limits).expect("decode");
+        assert_eq!(decoded, expected);
+    }
+}
