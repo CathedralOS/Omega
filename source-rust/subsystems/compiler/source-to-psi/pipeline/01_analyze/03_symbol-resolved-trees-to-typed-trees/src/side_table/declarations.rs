@@ -2720,10 +2720,6 @@ impl<'input> SideTableTyper<'input> {
             .typed
             .type_pool
             .intern_machine(&parameter_types, return_type);
-        if !signature.type_parameters.is_empty() {
-            self.signature_generic_owners
-                .insert(machine_ty.raw(), sig_owner);
-        }
         (machine_ty, sig_owner)
     }
 }

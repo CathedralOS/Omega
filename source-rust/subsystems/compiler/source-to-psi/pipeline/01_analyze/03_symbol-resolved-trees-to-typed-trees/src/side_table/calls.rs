@@ -2765,20 +2765,18 @@ impl<'input> SideTableTyper<'input> {
                 });
             trait_method_generic_owner = Some(method.method_owner);
         }
-        let direct_generic_owner =
-            trait_method_generic_owner.or_else(|| target_symbol.map(SymbolId::raw));
-        let generic_owner = direct_generic_owner
-            .filter(|&owner| {
-                self.generic_params
-                    .iter()
-                    .any(|param| param.owner_symbol == owner)
-            })
-            .or_else(|| {
-                self.signature_generic_owners
-                    .get(signature_type.raw())
-                    .copied()
-            })
-            .or(direct_generic_owner);
+        let callback = target_symbol.and_then(|target| {
+            self.active_generic_params
+                .iter()
+                .rev()
+                .find(|parameter| parameter.is_const && parameter.param_symbol == Some(target))
+                .map(|parameter| (parameter.owner_symbol, parameter.param_index))
+        });
+        let callback_owner =
+            callback.and_then(|slot| self.callback_generic_owners.get(slot).copied());
+        let generic_owner = trait_method_generic_owner
+            .or(callback_owner)
+            .or_else(|| target_symbol.map(SymbolId::raw));
         let explicit_args =
             self.lower_explicit_call_type_arguments(handle, call, generic_owner, span);
         let static_args: &[StaticMachineArgument] = if !call.machine_arguments.is_empty() {
@@ -2793,22 +2791,15 @@ impl<'input> SideTableTyper<'input> {
         } else {
             &[]
         };
-        if let Some(target_sym) = target_symbol
-            && self
-                .active_generic_params
-                .iter()
-                .any(|gp| gp.is_const && gp.param_symbol == Some(target_sym))
+        if callback.is_some()
             && self.typed.type_pool.kind(signature_type) == Some(TypeKind::Machine)
         {
-            let expected_static_count = self
-                .signature_generic_owners
-                .get(signature_type.raw())
-                .map_or(0, |&sig_owner| {
-                    self.generic_params
-                        .iter()
-                        .filter(|entry| entry.owner_symbol == sig_owner)
-                        .count()
-                });
+            let expected_static_count = callback_owner.map_or(0, |owner| {
+                self.generic_params
+                    .iter()
+                    .filter(|entry| entry.owner_symbol == owner)
+                    .count()
+            });
             let received_static_count = static_args.len();
             if received_static_count != expected_static_count {
                 self.record_diagnostic(
@@ -2857,8 +2848,8 @@ impl<'input> SideTableTyper<'input> {
                         continue;
                     }
                     let expected_param_count = self
-                        .signature_generic_owners
-                        .get(expected_machine_ty.raw())
+                        .callback_generic_owners
+                        .get((owner, param_index))
                         .map_or(0, |&sig_owner| {
                             self.generic_params
                                 .iter()

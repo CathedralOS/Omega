@@ -1884,7 +1884,12 @@ impl<'input> SideTableTyper<'input> {
             }
             TypeReferenceNode::Callable { signature } => {
                 let state_signature = self.ast.items.state_signature(*signature);
-                Some(self.lower_state_signature_type(state_signature, fallback_span))
+                // Anchor anonymous generic signatures at their declaration even
+                // when the first use of an alias supplies the fallback span.
+                let span = self
+                    .callable_binder_span(state_signature)
+                    .unwrap_or(fallback_span);
+                Some(self.lower_state_signature_type(state_signature, span))
             }
             TypeReferenceNode::ConstExpression(expression) => {
                 if self.is_array_const_expression(*expression) {

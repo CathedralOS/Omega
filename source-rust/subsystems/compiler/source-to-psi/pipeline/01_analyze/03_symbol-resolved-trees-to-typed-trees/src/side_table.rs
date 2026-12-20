@@ -372,7 +372,7 @@ fn new_typer<'input>(
         top_level_machine_by_name: FlatStrFnvMap::new(),
         top_level_machine_by_symbol: FlatFnvMap::new(),
         operator_machines: Vec::new(),
-        signature_generic_owners: FlatFnvMap::new(),
+        callback_generic_owners: FlatFnvMap::new(),
         in_contract: false,
         in_cast_run: false,
     }
@@ -877,7 +877,8 @@ struct SideTableTyper<'input> {
     top_level_machine_by_name: FlatStrFnvMap<'input, usize>,
     top_level_machine_by_symbol: FlatFnvMap<u32, usize>,
     operator_machines: Vec<OperatorMachine>,
-    signature_generic_owners: FlatFnvMap<u32, u32>,
+    // (declaring owner, parameter index) -> generic signature of the callback.
+    callback_generic_owners: FlatFnvMap<(u32, u32), u32>,
     in_contract: bool, // True while typing requires/ensures/invariant clauses where contract-only forms are allowed.
     in_cast_run: bool, // True while typing inner entries of a simultaneous domain-cast run.
 }

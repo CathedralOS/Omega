@@ -659,6 +659,38 @@ impl<'input> SideTableTyper<'input> {
             .get(ordinal as usize)
     }
 
+    pub(super) fn callable_binder_span(&self, signature: &StateSignature) -> Option<SourceSpan> {
+        self.ast
+            .items
+            .type_parameters(signature.type_parameters)
+            .first()
+            .map(|parameter| parameter.name.source_span())
+    }
+
+    fn callback_generic_owner(&self, mut reference: TypeReferenceHandle) -> Option<u32> {
+        // A machine TypeId describes its runtime shape. Two declarations with
+        // that shape can bind different static parameters, even none at all.
+        for _ in 0..=self.type_aliases.len() {
+            if !reference.is_valid() {
+                return None;
+            }
+            if let TypeReferenceNode::Callable { signature } =
+                self.ast.type_references.type_reference(reference)
+            {
+                let signature = self.ast.items.state_signature(*signature);
+                return self
+                    .callable_binder_span(signature)
+                    .map(Self::signature_generic_owner);
+            }
+            if let Some(method) = self.resolved_trait_method(reference) {
+                return Some(method.method_generic_owner);
+            }
+            let symbol = self.resolved.type_symbol(self.dense_index, reference)?;
+            reference = self.find_alias(symbol.raw())?;
+        }
+        None
+    }
+
     pub(super) fn push_generic_parameters(
         &mut self,
         owner_symbol: u32,
@@ -718,6 +750,12 @@ impl<'input> SideTableTyper<'input> {
             } else {
                 Some(TypeId::U64)
             };
+            if const_type.is_some_and(|ty| self.typed.type_pool.kind(ty) == Some(TypeKind::Machine))
+                && let Some(signature_owner) = self.callback_generic_owner(type_reference)
+            {
+                self.callback_generic_owners
+                    .insert((owner_symbol, param_index), signature_owner);
+            }
             if let Some(existing) = self.generic_params.iter_mut().find(|existing| {
                 existing.owner_symbol == owner_symbol && existing.param_index == param_index
             }) {
