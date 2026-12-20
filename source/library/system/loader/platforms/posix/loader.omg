@@ -1,0 +1,99 @@
+use {omega}/language/core/authority/native_execution_authority.omg as images;
+use {omega}/language/core/memory/unsafe.omg as trust;
+use filesystem/filesystem_host.omg as paths;
+use loader/loader.omg;
+use text/terminated.omg;
+boundary trait Imports {
+    machine open(
+        path: @[u8; 4096],
+        flags: i32
+    ) -> u64
+        requires flags == 2 || flags == 6
+        blocks?
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution;
+
+    machine symbol(
+        handle: u64,
+        name: @[u8; 512]
+    ) -> u64
+        blocks?
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution;
+
+    machine close(
+        handle: u64
+    ) -> i32
+        blocks?
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution;
+}
+
+LinuxLoader satisfies |loader|::NativeLoader {
+    machine load(
+        path: @[u8] in |paths|::Path
+    ) -> u64
+        blocks?
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+        blocks? open_absolute(path, 2)
+    }
+
+    machine lookup(
+        handle: u64,
+        name: @[u8; 512]
+    ) -> u64
+        blocks?
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+        blocks? Imports::symbol(handle, name)
+    }
+
+    machine release(
+        handle: u64
+    ) -> bool
+        blocks?
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+        let status: i32 = blocks? Imports::close(handle);
+        status == 0
+    }
+}
+
+DarwinLoader satisfies |loader|::NativeLoader {
+    machine load(
+        path: @[u8] in |paths|::Path
+    ) -> u64
+        blocks?
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+        blocks? open_absolute(path, 6)
+    }
+
+    machine lookup(
+        handle: u64,
+        name: @[u8; 512]
+    ) -> u64
+        blocks?
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+        blocks? Imports::symbol(handle, name)
+    }
+
+    machine release(
+        handle: u64
+    ) -> bool
+        blocks?
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+        let status: i32 = blocks? Imports::close(handle);
+        status == 0
+    }
+}
+
+// Resolve relocations immediately and keep symbols local. RTLD_NOW is 2;
+// RTLD_LOCAL is zero on Linux and 4 on Darwin.
+machine open_absolute(
+    path: @[u8] in |paths|::Path,
+    flags: i32
+) -> u64
+    requires flags == 2 || flags == 6
+    blocks?
+    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+    mutable native_path: [u8; 4096];
+    transition path.length > 0 && path[0] == 47 && |terminated|::copy_terminated(path as - |paths|::Path, @mutable native_path[..]) {
+        true -> blocks? Imports::open(@native_path, flags),
+        false -> 0
+    }
+}

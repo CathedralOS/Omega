@@ -1,0 +1,161 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use loader/loader.omg;
+use loader/platforms/posix/loader.omg as posix;
+use loader/platforms/windows/loader.omg as win;
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    Build::select_provider::<|loader|::NativeLoader, |posix|::LinuxLoader>(builder, linux_x86_64);
+    Build::bind_native::<|posix|::Imports::open>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "dlopen", version: "GLIBC_2.34" }
+        }
+    );
+    Build::bind_native::<|posix|::Imports::symbol>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "dlsym", version: "GLIBC_2.34" }
+        }
+    );
+    Build::bind_native::<|posix|::Imports::close>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "dlclose",
+                version: "GLIBC_2.34"
+            }
+        }
+    );
+    Build::select_provider::<|loader|::NativeLoader, |posix|::LinuxLoader>(builder, linux_arm64);
+    Build::bind_native::<|posix|::Imports::open>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "dlopen", version: "GLIBC_2.34" }
+        }
+    );
+    Build::bind_native::<|posix|::Imports::symbol>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "dlsym", version: "GLIBC_2.34" }
+        }
+    );
+    Build::bind_native::<|posix|::Imports::close>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "dlclose",
+                version: "GLIBC_2.34"
+            }
+        }
+    );
+    Build::select_provider::<|loader|::NativeLoader, |posix|::DarwinLoader>(builder, macos_x86_64);
+    Build::bind_native::<|posix|::Imports::open>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_dlopen"
+            }
+        }
+    );
+    Build::bind_native::<|posix|::Imports::symbol>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_dlsym" }
+        }
+    );
+    Build::bind_native::<|posix|::Imports::close>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_dlclose"
+            }
+        }
+    );
+    Build::select_provider::<|loader|::NativeLoader, |posix|::DarwinLoader>(builder, macos_arm64);
+    Build::bind_native::<|posix|::Imports::open>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_dlopen"
+            }
+        }
+    );
+    Build::bind_native::<|posix|::Imports::symbol>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_dlsym" }
+        }
+    );
+    Build::bind_native::<|posix|::Imports::close>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_dlclose"
+            }
+        }
+    );
+    Build::select_provider::<|loader|::NativeLoader, |win|::WindowsLoader>(builder, windows_x86_64);
+    Build::bind_native::<|win|::Imports::open>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "LoadLibraryExW" }
+        }
+    );
+    Build::bind_native::<|win|::Imports::symbol>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetProcAddress" }
+        }
+    );
+    Build::bind_native::<|win|::Imports::close>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "FreeLibrary" }
+        }
+    );
+    Build::select_provider::<|loader|::NativeLoader, |win|::WindowsLoader>(builder, windows_arm64);
+    Build::bind_native::<|win|::Imports::open>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "LoadLibraryExW" }
+        }
+    );
+    Build::bind_native::<|win|::Imports::symbol>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetProcAddress" }
+        }
+    );
+    Build::bind_native::<|win|::Imports::close>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "FreeLibrary" }
+        }
+    );
+}
