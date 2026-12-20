@@ -95,12 +95,48 @@ pub mod fs {
     /// (matching POSIX `SYMLOOP_MAX`).
     pub(super) const MAX_SYMLINK_HOPS: usize = 40;
 
+    /// Returns `true` when `path` syntactically demands a directory target via
+    /// a trailing path separator (`a/`) or a trailing `/.` component (`a/.`).
+    pub(super) fn path_requires_directory(path: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let bytes = path.as_os_str().as_bytes();
+            bytes.last() == Some(&b'/') || bytes.ends_with(b"/.")
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            let units: Vec<u16> = path.as_os_str().encode_wide().collect();
+            let is_separator = |unit: u16| unit == b'/' as u16 || unit == b'\\' as u16;
+            match units.as_slice() {
+                [.., last] if is_separator(*last) => true,
+                [.., previous, last] if is_separator(*previous) && *last == b'.' as u16 => true,
+                _ => false,
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let text = path.to_string_lossy();
+            text.ends_with('/') || text.ends_with("/.")
+        }
+    }
+
     /// Validate a symbolic link target and prepend its relative components to
-    /// `queue`, refusing absolute paths and Windows prefixes.
+    /// `queue`, refusing empty targets, absolute paths, and Windows prefixes.
+    /// Preserves a trailing directory separator or `/.` as a trailing `"."`
+    /// marker so symlink targets pointing to non-directories with a trailing
+    /// slash fail with `NotADirectory`.
     pub(super) fn push_confined_symlink_target(
         target: &Path,
         queue: &mut std::collections::VecDeque<OsString>,
     ) -> io::Result<()> {
+        if target.as_os_str().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "empty symbolic link target",
+            ));
+        }
         let mut target_parts = Vec::new();
         for comp in target.components() {
             match comp {
@@ -114,6 +150,9 @@ pub mod fs {
                     ));
                 }
             }
+        }
+        if path_requires_directory(target) {
+            target_parts.push(OsString::from("."));
         }
         for segment in target_parts.into_iter().rev() {
             queue.push_front(segment);
@@ -129,6 +168,7 @@ pub mod fs {
         Relative {
             parents: Vec<&'a std::ffi::OsStr>,
             leaf: &'a std::ffi::OsStr,
+            trailing_directory: bool,
         },
     }
 
@@ -165,7 +205,11 @@ pub mod fs {
                     Ok(ValidatedPath::Dot)
                 }
             }
-            Some(leaf) => Ok(ValidatedPath::Relative { parents, leaf }),
+            Some(leaf) => Ok(ValidatedPath::Relative {
+                parents,
+                leaf,
+                trailing_directory: path_requires_directory(path),
+            }),
         }
     }
 
@@ -827,6 +871,9 @@ pub mod fs {
                     }
                 }
             }
+            if path_requires_directory(path) {
+                queue.push_back(OsString::from("."));
+            }
 
             let mut candidate = PathBuf::new();
             let mut resolved_depth = 0usize;
@@ -1300,6 +1347,203 @@ pub mod fs {
             dir.remove_dir_all("target").unwrap();
             assert!(dir.symlink_metadata("target").is_err());
             assert_eq!(std::fs::read(&outside_keep).unwrap(), b"preserved");
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn trailing_directory_separators_reject_non_directories_and_allow_directories() {
+            let test_directory =
+                TemporaryDirectory::create("capability-trailing-directory", false).unwrap();
+            let dir =
+                Dir::open_ambient_dir(test_directory.path(), super::super::ambient_authority())
+                    .unwrap();
+            dir.create_dir_all("subdir/nested/").unwrap();
+            {
+                let mut create = OpenOptions::new();
+                create.write(true).create_new(true);
+                let mut file = dir.open_with("subdir/regular.txt", &create).unwrap();
+                file.write_all(b"payload").unwrap();
+            }
+            dir.symlink_file("subdir/regular.txt", "file_link").unwrap();
+            dir.symlink_file("subdir/regular.txt/", "file_slash_link")
+                .unwrap();
+            dir.symlink_file("subdir/regular.txt/.", "file_dot_link")
+                .unwrap();
+            dir.symlink_file("subdir", "dir_link").unwrap();
+            dir.symlink_file("subdir/", "dir_slash_link").unwrap();
+
+            // Positive twins: genuine directories and symlinks to directories accept trailing `/` and `/.`.
+            for directory_path in ["subdir/", "subdir/.", "subdir/nested/"] {
+                assert!(dir.open_dir(directory_path).is_ok());
+                assert!(dir.open_dir_nofollow(directory_path).is_ok());
+                assert!(dir.metadata(directory_path).unwrap().is_dir());
+                assert!(dir.symlink_metadata(directory_path).unwrap().is_dir());
+            }
+            assert_eq!(
+                dir.canonicalize("subdir/").unwrap(),
+                PathBuf::from("subdir")
+            );
+            assert_eq!(
+                dir.canonicalize("subdir/.").unwrap(),
+                PathBuf::from("subdir")
+            );
+            assert_eq!(
+                dir.canonicalize("dir_link/").unwrap(),
+                PathBuf::from("subdir")
+            );
+            assert_eq!(
+                dir.canonicalize("dir_slash_link").unwrap(),
+                PathBuf::from("subdir")
+            );
+            assert!(dir.open_dir("dir_link/").is_ok());
+            assert!(dir.open_dir("dir_slash_link").is_ok());
+            assert!(dir.metadata("dir_link/").unwrap().is_dir());
+            assert!(dir.metadata("dir_slash_link").unwrap().is_dir());
+
+            // Negative twins: trailing `/` or `/.` on regular files and file symlinks must fail with NotADirectory.
+            for non_directory_path in [
+                "subdir/regular.txt/",
+                "subdir/regular.txt/.",
+                "file_link/",
+                "file_link/.",
+                "file_slash_link",
+                "file_dot_link",
+            ] {
+                assert_eq!(
+                    dir.open(non_directory_path).unwrap_err().kind(),
+                    io::ErrorKind::NotADirectory,
+                    "open must reject {non_directory_path}"
+                );
+                assert_eq!(
+                    dir.metadata(non_directory_path).unwrap_err().kind(),
+                    io::ErrorKind::NotADirectory,
+                    "metadata must reject {non_directory_path}"
+                );
+                assert_eq!(
+                    dir.canonicalize(non_directory_path).unwrap_err().kind(),
+                    io::ErrorKind::NotADirectory,
+                    "canonicalize must reject {non_directory_path}"
+                );
+                assert_eq!(
+                    dir.open_dir(non_directory_path).unwrap_err().kind(),
+                    io::ErrorKind::NotADirectory,
+                    "open_dir must reject {non_directory_path}"
+                );
+                assert_eq!(
+                    dir.set_permissions(non_directory_path, Permissions::from_mode(0o600))
+                        .unwrap_err()
+                        .kind(),
+                    io::ErrorKind::NotADirectory,
+                    "set_permissions must reject {non_directory_path}"
+                );
+            }
+
+            // No-follow operations must reject trailing `/` and `/.` on regular files and never mutate or create files.
+            let mut nofollow_read = OpenOptions::new();
+            nofollow_read.read(true).follow(FollowSymlinks::No);
+            let mut create_write = OpenOptions::new();
+            create_write.write(true).create(true);
+            let mut nofollow_create = OpenOptions::new();
+            nofollow_create
+                .write(true)
+                .create(true)
+                .follow(FollowSymlinks::No);
+
+            for regular_trailing in ["subdir/regular.txt/", "subdir/regular.txt/."] {
+                assert_eq!(
+                    dir.open_with(regular_trailing, &nofollow_read)
+                        .unwrap_err()
+                        .kind(),
+                    io::ErrorKind::NotADirectory
+                );
+                assert_eq!(
+                    dir.symlink_metadata(regular_trailing).unwrap_err().kind(),
+                    io::ErrorKind::NotADirectory
+                );
+                assert_eq!(
+                    dir.remove_file(regular_trailing).unwrap_err().kind(),
+                    io::ErrorKind::NotADirectory
+                );
+                assert_eq!(
+                    dir.remove_dir_all(regular_trailing).unwrap_err().kind(),
+                    io::ErrorKind::NotADirectory
+                );
+                assert_eq!(
+                    dir.rename(regular_trailing, &dir, "subdir/renamed.txt")
+                        .unwrap_err()
+                        .kind(),
+                    io::ErrorKind::NotADirectory
+                );
+                assert_eq!(
+                    dir.hard_link(regular_trailing, &dir, "subdir/linked.txt")
+                        .unwrap_err()
+                        .kind(),
+                    io::ErrorKind::NotADirectory
+                );
+            }
+            assert_eq!(
+                dir.rename("subdir/regular.txt", &dir, "subdir/renamed.txt/")
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::NotADirectory
+            );
+            assert_eq!(
+                dir.hard_link("subdir/regular.txt", &dir, "subdir/linked.txt/")
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::NotADirectory
+            );
+            assert_eq!(
+                dir.read_link_contents("file_link/").unwrap_err().kind(),
+                io::ErrorKind::NotADirectory
+            );
+            assert_eq!(
+                dir.symlink_file("subdir/regular.txt", "new_link/")
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::NotADirectory
+            );
+            assert_eq!(
+                dir.open_with("subdir/must_not_create/", &create_write)
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::NotFound
+            );
+            assert_eq!(
+                dir.open_with("subdir/must_not_create_nofollow/", &nofollow_create)
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::NotFound
+            );
+            assert_eq!(
+                dir.remove_file("subdir/").unwrap_err().kind(),
+                io::ErrorKind::IsADirectory
+            );
+
+            // Original regular file remains untouched and uncreated targets stay absent.
+            let mut content = String::new();
+            dir.open("subdir/regular.txt")
+                .unwrap()
+                .read_to_string(&mut content)
+                .unwrap();
+            assert_eq!(content, "payload");
+            assert!(dir.symlink_metadata("subdir/must_not_create").is_err());
+            assert!(
+                dir.symlink_metadata("subdir/must_not_create_nofollow")
+                    .is_err()
+            );
+            assert!(dir.symlink_metadata("new_link").is_err());
+
+            // Directory rename and removal with trailing `/` still succeed.
+            dir.rename("subdir/nested/", &dir, "subdir/nested_moved/")
+                .unwrap();
+            assert!(
+                dir.symlink_metadata("subdir/nested_moved")
+                    .unwrap()
+                    .is_dir()
+            );
+            dir.remove_dir_all("subdir/nested_moved/").unwrap();
+            assert!(dir.symlink_metadata("subdir/nested_moved").is_err());
         }
     }
 }
