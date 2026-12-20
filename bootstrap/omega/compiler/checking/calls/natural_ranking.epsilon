@@ -5057,7 +5057,7 @@ machine OmegaScalarCompiler::base_rank_change(
         transition b_change {
             OmegaRankChange::Equal -> weighted_triple_delta_c(caller_b, caller_c, weight, b_actual, c_actual, c_change)
             OmegaRankChange::Strict -> weighted_triple_delta_c(caller_b, caller_c, weight, b_actual, c_actual, c_change)
-            _ -> weighted_triple_delta_b(caller_b, weight, b_weight, b_actual, c_change)
+            _ -> weighted_triple_delta_b(caller_b, caller_c, weight, b_weight, b_actual, c_actual, c_change)
         }
     }
     machine weighted_triple_delta_c(caller_b: i32, caller_c: i32, weight: i32,
@@ -5074,10 +5074,21 @@ machine OmegaScalarCompiler::base_rank_change(
             _ -> OmegaRankChange::Unknown
         }
     }
-    machine weighted_triple_delta_b(caller_b: i32, weight: i32, b_weight: i32, b_actual: i32, c_change: OmegaRankChange) {
+    machine weighted_triple_delta_b(caller_b: i32, caller_c: i32, weight: i32, b_weight: i32,
+        b_actual: i32, c_actual: i32, c_change: OmegaRankChange) {
         transition c_change {
             OmegaRankChange::Equal -> weighted_triple_delta_b_cap(caller_b, (weight - 1) / b_weight, b_actual)
             OmegaRankChange::Strict -> weighted_triple_delta_b_cap(caller_b, (weight - 1) / b_weight, b_actual)
+            _ -> weighted_triple_delta_bc(caller_b, caller_c, weight, b_weight, b_actual, c_actual)
+        }
+    }
+    machine weighted_triple_delta_bc(caller_b: i32, caller_c: i32, weight: i32, b_weight: i32,
+        b_actual: i32, c_actual: i32) {
+        transition (self.rank_scale_highs[caller] == 0) && (b_weight >= 1) && (b_weight < weight) &&
+            ((weight - 1) - b_weight >= 1) &&
+            (self.rank_increase_at_most(source, caller, before, b_actual, caller_b, 1, guard, truth) == 1) &&
+            (self.rank_increase_at_most(source, caller, before, c_actual, caller_c, (weight - 1) - b_weight, guard, truth) == 1) {
+            true -> OmegaRankChange::Strict
             _ -> OmegaRankChange::Unknown
         }
     }

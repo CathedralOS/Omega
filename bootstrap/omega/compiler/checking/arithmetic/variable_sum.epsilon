@@ -331,9 +331,10 @@ machine OmegaScalarCompiler::prove_variable_sum_direct(@mutable self, state: i32
         }
     }
     machine prior() {
-        transition self.variable_sum_fact(state, OmegaSumQuery::Bound(self.sum_operand(state, a), self.sum_operand(state, b),
-            self.sum_operand(state, limit), relation)) {
-            1 -> 1
+        transition (self.variable_sum_fact(state, OmegaSumQuery::Bound(self.sum_operand(state, a), self.sum_operand(state, b),
+            self.sum_operand(state, limit), relation)) == 1) ||
+            (self.variable_sum_monotone(state, before, a, b, limit, relation, guard, truth) == 1) {
+            true -> 1
             _ -> branch()
         }
     }
@@ -1357,4 +1358,141 @@ machine OmegaScalarCompiler::field_variable_sum_upper_ceiling(
     machine check_right_b_res(lp: i32, rp: i32, cursor: i32, row: OmegaEntryBound, need_strict: i32, ok: i32) {
         transition ok { 1 -> 1 _ -> scan(lp, rp, cursor + 1) }
     }
+}
+
+// Monotone entry-fact proof for a + b <= limit (or < for Strict):
+// from x + y <= ceiling (or Equation(Difference(hi, lo)) meaning lo + span == hi),
+// ceiling <= limit, and a <= x, b <= y (or swapped), preserving strictness.
+// Never proves Equal.
+machine OmegaScalarCompiler::variable_sum_monotone(
+    @mutable self, state: i32, before: i32,
+    a: i32, b: i32, limit: i32,
+    relation: OmegaSumRelation, guard: i32, truth: i32
+) -> i32 {
+    let aslot: i32 = self.sum_operand(state, a);
+    let bslot: i32 = self.sum_operand(state, b);
+    let lslot: i32 = self.sum_operand(state, limit);
+    transition relation {
+        OmegaSumRelation::Equal -> 0
+        _ -> start(aslot, bslot, lslot)
+    }
+    machine start(a_cell: i32, b_cell: i32, lim_cell: i32) {
+        transition (a_cell >= 0) && (b_cell >= 0) && (lim_cell >= 0) &&
+            (self.preserve_entry_place(state, before, lim_cell, 0) == 1) {
+            true -> scan(a_cell, b_cell, lim_cell, 0)
+            _ -> 0
+        }
+    }
+    machine scan(a_cell: i32, b_cell: i32, lim_cell: i32, idx: i32) {
+        transition idx < self.bound_count[state] {
+            true -> inspect(a_cell, b_cell, lim_cell, idx, self.entry_bounds[self.bound_first[state] + idx])
+            _ -> 0
+        }
+    }
+    machine inspect(a_cell: i32, b_cell: i32, lim_cell: i32, idx: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::VariableSum{ceiling, order} ->
+                check_cand(a_cell, b_cell, lim_cell, idx, row.root, row.right, ceiling, order)
+            OmegaEntryBoundKind::Equation{term} ->
+                check_eq(a_cell, b_cell, lim_cell, idx, row.root, self.equation_terms[term])
+            _ -> scan(a_cell, b_cell, lim_cell, idx + 1)
+        }
+    }
+    machine check_eq(a_cell: i32, b_cell: i32, lim_cell: i32, idx: i32, span_slot: i32, node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Difference{hi_term, lo_term} ->
+                check_eq_hi(a_cell, b_cell, lim_cell, idx, span_slot, self.equation_terms[hi_term], self.equation_terms[lo_term])
+            _ -> scan(a_cell, b_cell, lim_cell, idx + 1)
+        }
+    }
+    machine check_eq_hi(a_cell: i32, b_cell: i32, lim_cell: i32, idx: i32, span_slot: i32,
+        hi_node: OmegaEquationTerm, lo_node: OmegaEquationTerm) {
+        transition hi_node {
+            OmegaEquationTerm::Parameter{slot} -> check_eq_lo(a_cell, b_cell, lim_cell, idx, span_slot, slot, lo_node)
+            _ -> scan(a_cell, b_cell, lim_cell, idx + 1)
+        }
+    }
+    machine check_eq_lo(a_cell: i32, b_cell: i32, lim_cell: i32, idx: i32, span_slot: i32,
+        hi_slot: i32, lo_node: OmegaEquationTerm) {
+        transition lo_node {
+            OmegaEquationTerm::Parameter{slot} ->
+                check_cand(a_cell, b_cell, lim_cell, idx, slot, span_slot, hi_slot, OmegaSumRelation::Equal)
+            _ -> scan(a_cell, b_cell, lim_cell, idx + 1)
+        }
+    }
+    machine check_cand(a_cell: i32, b_cell: i32, lim_cell: i32, idx: i32,
+        x_slot: i32, y_slot: i32, ceiling: i32, order: OmegaSumRelation) {
+        transition (x_slot >= 0) && (y_slot >= 0) && (ceiling >= 0) &&
+            (self.preserve_entry_place(state, before, x_slot, 0) == 1) &&
+            (self.preserve_entry_place(state, before, y_slot, 0) == 1) &&
+            (self.preserve_entry_place(state, before, ceiling, 0) == 1) {
+            true -> check_ceil(a_cell, b_cell, lim_cell, idx, x_slot, y_slot, ceiling, order)
+            _ -> scan(a_cell, b_cell, lim_cell, idx + 1)
+        }
+    }
+    machine check_ceil(a_cell: i32, b_cell: i32, lim_cell: i32, idx: i32,
+        x_slot: i32, y_slot: i32, ceiling: i32, order: OmegaSumRelation) {
+        transition relation {
+            OmegaSumRelation::Strict -> check_ceil_strict(a_cell, b_cell, lim_cell, idx, x_slot, y_slot, ceiling, order)
+            _ -> check_ceil_ok(a_cell, b_cell, lim_cell, idx, x_slot, y_slot, ceiling, 0)
+        }
+    }
+    machine check_ceil_strict(a_cell: i32, b_cell: i32, lim_cell: i32, idx: i32,
+        x_slot: i32, y_slot: i32, ceiling: i32, order: OmegaSumRelation) {
+        let fact_strict: i32 = omega_sum_entails(order, OmegaSumRelation::Strict);
+        transition fact_strict {
+            1 -> check_ceil_ok(a_cell, b_cell, lim_cell, idx, x_slot, y_slot, ceiling, 0)
+            _ -> check_ceil_ok(a_cell, b_cell, lim_cell, idx, x_slot, y_slot, ceiling, 1)
+        }
+    }
+    machine check_ceil_ok(a_cell: i32, b_cell: i32, lim_cell: i32, idx: i32,
+        x_slot: i32, y_slot: i32, ceiling: i32, need_strict: i32) {
+        transition (ceiling == lim_cell) ||
+            (self.entry_order_path(state, ceiling, 0, lim_cell, 0, -1, 0) == 1) {
+            true -> check_strict_ceil(a_cell, b_cell, lim_cell, idx, x_slot, y_slot, ceiling, need_strict)
+            _ -> scan(a_cell, b_cell, lim_cell, idx + 1)
+        }
+    }
+    machine check_strict_ceil(a_cell: i32, b_cell: i32, lim_cell: i32, idx: i32,
+        x_slot: i32, y_slot: i32, ceiling: i32, need_strict: i32) {
+        transition (need_strict == 1) && (ceiling != lim_cell) &&
+            (self.entry_order_path(state, ceiling, 0, lim_cell, 0, -1, 1) == 1) {
+            true -> check_pair_mode(a_cell, b_cell, lim_cell, idx, x_slot, y_slot, 0)
+            _ -> check_pair_mode(a_cell, b_cell, lim_cell, idx, x_slot, y_slot, need_strict)
+        }
+    }
+    machine check_pair_mode(a_cell: i32, b_cell: i32, lim_cell: i32, idx: i32,
+        x_slot: i32, y_slot: i32, need_strict: i32) {
+        transition (self.pair_below_slots(state, before, a_cell, b_cell, x_slot, y_slot, guard, truth, need_strict) == 1) ||
+            (self.pair_below_slots(state, before, a_cell, b_cell, y_slot, x_slot, guard, truth, need_strict) == 1) {
+            true -> 1
+            _ -> scan(a_cell, b_cell, lim_cell, idx + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::pair_below_slots(
+    @mutable self, state: i32, before: i32,
+    a_cell: i32, b_cell: i32, x_slot: i32, y_slot: i32,
+    guard: i32, truth: i32, need_strict: i32
+) -> i32 {
+    transition need_strict {
+        0 -> (self.cell_below_slot(state, before, a_cell, x_slot, guard, truth, 0) == 1) &&
+            (self.cell_below_slot(state, before, b_cell, y_slot, guard, truth, 0) == 1)
+        _ -> ((self.cell_below_slot(state, before, a_cell, x_slot, guard, truth, 1) == 1) &&
+              (self.cell_below_slot(state, before, b_cell, y_slot, guard, truth, 0) == 1)) ||
+             ((self.cell_below_slot(state, before, a_cell, x_slot, guard, truth, 0) == 1) &&
+              (self.cell_below_slot(state, before, b_cell, y_slot, guard, truth, 1) == 1))
+    }
+}
+
+machine OmegaScalarCompiler::cell_below_slot(
+    @mutable self, state: i32, before: i32,
+    cell: i32, slot: i32, guard: i32, truth: i32, strict: i32
+) -> i32 {
+    return ((strict == 0) && (cell == slot)) ||
+        ((self.preserve_entry_place(state, before, cell, 0) == 1) &&
+         (self.entry_order_path(state, cell, 0, slot, 0, -1, strict) == 1)) ||
+        ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::OrderedCells(cell, 0, slot, 0, strict), guard, truth) == 1)) ||
+        (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::OrderedCells(cell, 0, slot, 0, strict)) == 1);
 }
