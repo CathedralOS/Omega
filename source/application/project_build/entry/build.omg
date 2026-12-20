@@ -13,6 +13,7 @@ use build_entry_test.omg as test;
 use host/query_requests_test.omg as query;
 use host/local_query_pages_test.omg as pages;
 use host/group_requests_test.omg as groups;
+use activation/group_catalog_test.omg as catalog;
 use host/installed_requests_test.omg as installed;
 use host/native_requests_test.omg as native;
 use activation/returned_native_test.omg as returned_native;
@@ -170,6 +171,7 @@ machine build(
     _ = builder.tests.group::<|services|::ServiceRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|queries|::QueryResultTests::run>();
     _ = builder.tests.group::<|receiver|::ReceiverInputTests::run, |receiver|::with_buffers>();
+    _ = builder.tests.group::<|catalog|::GroupCatalogTests::run>();
     _ = builder.tests.group::<|groups|::GroupRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|product|::ReturnedProductTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|paths|::PathRequestTests::run>();

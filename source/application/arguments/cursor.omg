@@ -7,6 +7,7 @@ use {cli_options}/subcommands.omg as tokens;
 use arguments/invocation.omg as request;
 use arguments/build_inputs.omg as capture;
 use {cli_options}/build_section.omg as section;
+use {cli_options}/test_selection.omg as filters;
 
 public data Arguments {
     index: u64;
@@ -87,6 +88,27 @@ public machine take_option_value(
         },
         |argv|::ArgumentRead::End -> |argv|::ArgumentRead::End,
         _ -> |argv|::ArgumentRead::Error
+    }
+}
+
+// Retain the spelling before the next option overwrites the shared buffer.
+public machine take_test_selector(
+    args: @mutable Arguments,
+    scratch: @mutable [u8],
+    kind: |filters|::Kind,
+    request: @mutable |filters|::Request
+) -> |filters|::Result
+    reaches |process|::ProcessArguments
+{
+    transition next_value(args, scratch) {
+        |argv|::ArgumentRead::End -> |filters|::Result::InvalidName,
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= scratch.length {
+                true -> |filters|::push(request, kind, @scratch[..length]),
+                false -> |filters|::Result::Capacity
+            }
+        },
+        _ -> |filters|::Result::Capacity
     }
 }
 

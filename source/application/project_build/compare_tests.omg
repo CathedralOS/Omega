@@ -398,6 +398,7 @@ machine comparison_verdict_failure(
 // verify that termination, stdout, stderr, and outputs agree.
 public machine compare_page_groups(
     session: @|installed|::Session,
+    selected: @[bool],
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -446,11 +447,12 @@ public machine compare_page_groups(
         |test_entries|::DiscoveryOutcome::Ready { admitted_count } -> {
             let start: u64 = file.source.start;
             let len: u64 = file.source.len;
-            transition admitted_count > rows.length || start > product_pool.length || len > product_pool.length - start {
+            transition admitted_count > rows.length || admitted_count > selected.length || start > product_pool.length || len > product_pool.length - start {
                 true -> CompareGroupResult::DiscoveryFailed,
                 false ->
                     blocks? allocate_and_compare_groups(
                         session,
+                        selected,
                         @rows[..admitted_count],
                         @product_pool[start..start + len],
                         product,
@@ -482,6 +484,7 @@ data StreamBuffers {
 
 machine allocate_and_compare_groups(
     session: @|installed|::Session,
+    selected: @[bool],
     rows: @[|policy|::AdmittedTestGroupRow],
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
@@ -515,6 +518,7 @@ machine allocate_and_compare_groups(
                     let slots: @mutable [StreamBuffers] = |run|::Run::as_mut_slice::<StreamBuffers in StreamBuffers::Storage, StreamBuffers>(@mutable storage);
                     let comparison: CompareGroupResult = blocks? compare_groups_loop(
                         session,
+                        selected,
                         rows,
                         source,
                         product,
@@ -547,6 +551,7 @@ machine allocate_and_compare_groups(
 
 machine compare_groups_loop(
     session: @|installed|::Session,
+    selected: @[bool],
     rows: @[|policy|::AdmittedTestGroupRow],
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
@@ -585,10 +590,11 @@ machine compare_groups_loop(
                 skipped_groups: skipped_groups,
                 last_failure: last_failure
             },
-        group_index >= session.groups.rows.length -> CompareGroupResult::UnsupportedGroup { group: group_index },
-        session.groups.rows[group_index].disabled ->
+        group_index >= session.groups.rows.length || group_index >= selected.length -> CompareGroupResult::UnsupportedGroup { group: group_index },
+        !selected[group_index] || session.groups.rows[group_index].disabled ->
             blocks? compare_groups_loop(
                 session,
+                selected,
                 rows,
                 source,
                 product,
@@ -643,6 +649,7 @@ machine compare_groups_loop(
             };
             blocks? compare_groups_loop(
                 session,
+                selected,
                 rows,
                 source,
                 product,

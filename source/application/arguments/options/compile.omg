@@ -271,9 +271,7 @@ public data BuildOptions {
     validator_mask: u8;
     every_validator: bool;
     profile_arg_index: u64;
-    group_count: u64;
-    tag_count: u64;
-    exclude_tag_count: u64;
+    has_test_selectors: bool;
     has_psi_work_budget: bool;
     psi_work_budget: u64;
     build_dir_mapping_count: u64;
@@ -371,7 +369,6 @@ public machine finish_build_arguments(
     let has_disabled_opts: bool = options.disabled_opt_count > 0;
     let has_assumptions: bool = options.bootstrap_assumptions_arg_index != 0 || options.interrupt_delivery_assumptions_arg_index != 0;
     let has_validators: bool = options.validator_mask != 0u8 || options.every_validator;
-    let has_test_selectors: bool = options.group_count > 0 || options.tag_count > 0 || options.exclude_tag_count > 0;
     let has_grants: bool = options.grants.allow_network || options.grants.allow_program_launch || options.grants.has_peer || options.grants.has_max_datagram
         || options.grants.program_count > 0;
     let has_saved_disallowed: bool = options.offline || options.check_only || options.floor_only || options.verify || options.psi.path_index != 0
@@ -418,7 +415,7 @@ public machine finish_build_arguments(
                     false -> BuildRefusal::Tests
                 }
             },
-        !(options.tests || options.compare_tests) && has_test_selectors -> BuildDecision::Refused { reason: BuildRefusal::TestSelectorsRequireTests },
+        !(options.tests || options.compare_tests) && options.has_test_selectors -> BuildDecision::Refused { reason: BuildRefusal::TestSelectorsRequireTests },
         !(options.tests || options.compare_tests) && options.has_psi_work_budget -> BuildDecision::Refused { reason: BuildRefusal::WorkBudgetRequiresTests },
         mode in CompileFlagValidation::MaxPsiOutputRequiresEmitPsi -> BuildDecision::Refused { reason: BuildRefusal::QuotaNeedsPsi },
         mode in CompileFlagValidation::EmitPsiWithBuildDir -> BuildDecision::Refused { reason: BuildRefusal::PsiWithDirectory },
@@ -462,9 +459,6 @@ public machine finish_build_arguments(
                     validator_mask: options.validator_mask,
                     every_validator: options.every_validator,
                     profile_arg_index: options.profile_arg_index,
-                    group_count: options.group_count,
-                    tag_count: options.tag_count,
-                    exclude_tag_count: options.exclude_tag_count,
                     has_psi_work_budget: options.has_psi_work_budget,
                     psi_work_budget: options.psi_work_budget,
                     build_dir_mapping_count: options.build_dir_mapping_count,
@@ -504,9 +498,6 @@ public data ProjectBuildRequest [copy] {
     validator_mask: u8;
     every_validator: bool;
     profile_arg_index: u64;
-    group_count: u64;
-    tag_count: u64;
-    exclude_tag_count: u64;
     has_psi_work_budget: bool;
     psi_work_budget: u64;
     build_dir_mapping_count: u64;

@@ -374,9 +374,7 @@ public machine test_wired_build_flags_and_refusal_twins()
         every_validator: true,
         profile_arg_index: 4,
         tests: true,
-        group_count: 1,
-        tag_count: 2,
-        exclude_tag_count: 1,
+        has_test_selectors: true,
         has_psi_work_budget: true,
         psi_work_budget: 5000u64,
         build_dir_mapping_count: 1,
@@ -399,7 +397,7 @@ public machine test_wired_build_flags_and_refusal_twins()
             assert_true(request.timings && request.timings_tsv && request.stats && request.no_opt);
             assert_true(request.dump_psi && request.dump_checked && request.dump_psi_opt && request.dump_published);
             assert_true(request.validator_mask == 5u8 && request.every_validator && request.profile_arg_index == 4);
-            assert_true(request.group_count == 1 && request.tag_count == 2 && request.exclude_tag_count == 1);
+            assert_true(request.tests && !request.compare_tests);
             assert_true(request.has_psi_work_budget && request.psi_work_budget == 5000u64);
             assert_true(request.build_dir_mapping_count == 1 && request.grants.allow_network && request.grants.program_count == 1);
             assert_true(request.bootstrap_assumptions_arg_index == 8 && request.interrupt_delivery_assumptions_arg_index == 10);
@@ -416,12 +414,12 @@ public machine test_wired_build_flags_and_refusal_twins()
     options.disabled_opt_count = 0;
 
     // Negative twin: test selectors and work budget require --tests or --compare-tests.
-    mutable no_tests: |pb|::BuildOptions = |pb|::BuildOptions { root_arg_index: 2, group_count: 1, .. };
+    mutable no_tests: |pb|::BuildOptions = |pb|::BuildOptions { root_arg_index: 2, has_test_selectors: true, .. };
     match |pb|::finish_build_arguments(@no_tests) {
         |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::TestSelectorsRequireTests),
         _ -> assert_true(false)
     };
-    no_tests.group_count = 0;
+    no_tests.has_test_selectors = false;
     no_tests.has_psi_work_budget = true;
     no_tests.psi_work_budget = 100u64;
     match |pb|::finish_build_arguments(@no_tests) {

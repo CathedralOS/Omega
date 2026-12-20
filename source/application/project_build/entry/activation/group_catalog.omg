@@ -1,0 +1,187 @@
+// Project one returned Build activation into the selector's immutable text
+// pool. Slot i is always execution ordinal i, even for disabled groups.
+use activation/returned_groups.omg as returned;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {compiler_foundation}/test-selection/selection.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {wire}/record_views.omg as views;
+
+public data Catalog {
+    // CLI bytes (196607), retained names (65535), then tags (65536).
+    text: [u8; 327678];
+    groups: [|selection|::Group; 512];
+    tags: [|selection|::Text; 1024];
+    used: u64;
+    count: u64;
+    tag_count: u64;
+}
+
+public machine prepare(
+    registrations: @|returned|::Executed,
+    operands: @[u8],
+    output: @mutable Catalog
+) -> bool {
+    output.used = 0;
+    output.count = 0;
+    output.tag_count = 0;
+    let count: u64 = registrations.count;
+    let tags: u64 = registrations.tags.count;
+    let names: u64 = registrations.names.byte_len as u64;
+    let bytes: u64 = registrations.tags.used;
+    transition {
+        operands.length > 196607 || count > registrations.rows.length || count > output.groups.length -> false,
+        names > registrations.names.bytes.length || (registrations.names.count as u64) > |symbols|::MAX_NAMES -> false,
+        tags > registrations.tags.rows.length || tags > output.tags.length || bytes > registrations.tags.bytes.length -> false,
+        _ -> {
+            let base: u64 = operands.length + names;
+            mutable sizes: [u64; 512];
+            let rows: @[|tickets|::GroupTag] = @registrations.tags.rows[..tags];
+            transition {
+                !count_tags(rows, @mutable sizes[..count], 0) -> false,
+                !index_groups(registrations, @sizes[..count], operands.length, @mutable output.groups[..count], 0, 0) -> false,
+                !index_tags(rows, base, bytes, @mutable output.groups[..count], @mutable output.tags[..tags], 0) -> false,
+                !copy_text(operands, @mutable output.text[..operands.length]) -> false,
+                !copy_text(@registrations.names.bytes[..names], @mutable output.text[operands.length..base]) -> false,
+                !copy_text(@registrations.tags.bytes[..bytes], @mutable output.text[base..]) -> false,
+                _ -> {
+                    output.used = base + bytes;
+                    output.count = count;
+                    output.tag_count = tags;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine copy_text(
+    input: @[u8],
+    output: @mutable [u8]
+) -> bool {
+    |views|::view_copy_slice(input, |views|::FieldSpan { offset: 0, length: input.length }, output).ok
+}
+
+// Tags can be added after intervening registrations. Count by execution
+// ordinal, reserve each group's range, then fill it in original tag order.
+machine count_tags(
+    rows: @[|tickets|::GroupTag],
+    sizes: @mutable [u64],
+    i: u64
+) -> bool
+    requires i <= rows.length
+    terminates by rows.length - i
+{
+    transition {
+        i == rows.length -> true,
+        rows[i].registration >= sizes.length -> false,
+        _ -> {
+            let group: u64 = rows[i].registration;
+            sizes[group] = sizes[group] +| 1;
+            count_tags(rows, sizes, i + 1)
+        }
+    }
+}
+
+machine index_groups(
+    registrations: @|returned|::Executed,
+    sizes: @[u64],
+    base: u64,
+    groups: @mutable [|selection|::Group],
+    i: u64,
+    first: u64
+) -> bool
+    requires i <= groups.length
+    terminates by groups.length - i
+{
+    transition {
+        i == groups.length -> first == registrations.tags.count,
+        i >= sizes.length || i >= registrations.rows.length || base > 196607 -> false,
+        first > registrations.tags.count || sizes[i] > registrations.tags.count - first -> false,
+        _ -> {
+            let row: |returned|::Registration = registrations.rows[i];
+            let name: |selection|::Text = requirement(@registrations.names, row.request.subject.name);
+            transition row.request.subject.applied || name.start >= name.end || name.end > |symbols|::MAX_NAME_BYTES {
+                true -> false,
+                false -> {
+                    groups[i] = |selection|::Group {
+                        name: |selection|::Text { start: base + name.start, end: base + name.end },
+                        first_tag: first,
+                        tag_end: first
+                    };
+                    index_groups(registrations, sizes, base, groups, i + 1, first + sizes[i])
+                }
+            }
+        }
+    }
+}
+
+// Build retains the import path, but the CLI names the final Trait::method.
+machine requirement(
+    names: @|symbols|::NamePool,
+    id: u32
+) -> |selection|::Text {
+    let slot: u64 = (id as u64) -| 1;
+    transition {
+        id == 0 || id > names.count || slot >= names.starts.length || slot >= names.lengths.length -> |selection|::Text { .. },
+        _ -> {
+            let start: u64 = names.starts[slot] as u64;
+            let end: u64 = start + (names.lengths[slot] as u64);
+            transition start >= end || end >(names.byte_len as u64) || end > names.bytes.length {
+                true -> |selection|::Text { .. },
+                false -> components(@names.bytes[..], end, start, start, start)
+            }
+        }
+    }
+
+    machine components(
+        path: @[u8],
+        end: u64,
+        previous: u64,
+        current: u64,
+        i: u64
+    ) -> |selection|::Text
+        requires i <= end && end <= path.length
+        terminates by end - i
+    {
+        transition {
+            i == end && previous < current && current < i -> |selection|::Text { start: previous, end: i },
+            i == end -> |selection|::Text { .. },
+            path[i] != 58 -> components(path, end, previous, current, i + 1),
+            i == current || i + 1 >= end || i + 1 >= path.length -> |selection|::Text { .. },
+            path[i + 1] != 58 -> |selection|::Text { .. },
+            _ -> components(path, end, current, i + 2, i + 2)
+        }
+    }
+}
+
+machine index_tags(
+    rows: @[|tickets|::GroupTag],
+    base: u64,
+    bytes: u64,
+    groups: @mutable [|selection|::Group],
+    tags: @mutable [|selection|::Text],
+    i: u64
+) -> bool
+    requires i <= rows.length
+    terminates by rows.length - i
+{
+    transition {
+        i == rows.length -> true,
+        base > 262142 || bytes > 65536 -> false,
+        _ -> {
+            let tag: |tickets|::GroupTag = rows[i];
+            let group: u64 = tag.registration;
+            transition {
+                group >= groups.length || tag.start > bytes || tag.length == 0 || tag.length > bytes - tag.start -> false,
+                groups[group].tag_end >= tags.length -> false,
+                _ -> {
+                    let slot: u64 = groups[group].tag_end;
+                    let start: u64 = base + tag.start;
+                    tags[slot] = |selection|::Text { start: start, end: start + tag.length };
+                    groups[group].tag_end = slot + 1;
+                    index_tags(rows, base, bytes, groups, tags, i + 1)
+                }
+            }
+        }
+    }
+}

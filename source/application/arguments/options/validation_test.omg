@@ -1,6 +1,8 @@
 use validation.omg as cap;
 use build_profile.omg;
 use build_section.omg as section;
+use test_selection.omg as filters;
+use {compiler_foundation}/test-selection/selection.omg;
 use compile.omg as comp;
 use options.omg as entry;
 use {wire}/record_views.omg as views;
@@ -366,4 +368,49 @@ public machine test_unified_options_entrypoints()
     assert_true(!|entry|::trusted_artifact_digest_valid("not-a-digest"));
     assert_true(|entry|::validate_run_flag_combinations(false, false, false, false, false, false, false, false, true) in |cap|::RunFlagValidation::Valid);
     assert_true(|entry|::validate_run_flag_combinations(false, false, false, true, false, false, false, false, true) in |cap|::RunFlagValidation::TestsRequireSource);
+}
+
+public machine test_selectors_retain_exact_spelling_once_per_flag()
+    satisfies CliArgumentPoliciesTests::run
+    crashes? Trap
+{
+    mutable request: |filters|::Request;
+    assert_true(|filters|::push(@mutable request, |filters|::Kind::Group, "T::run") in |filters|::Result::Accepted);
+    assert_true(|filters|::push(@mutable request, |filters|::Kind::Tag, "fast") in |filters|::Result::Accepted);
+    assert_true(|filters|::push(@mutable request, |filters|::Kind::ExcludeTag, "fast") in |filters|::Result::Accepted);
+    assert_true(|filters|::push(@mutable request, |filters|::Kind::Group, "T::run") in |filters|::Result::Accepted);
+    assert_true(|filters|::push(@mutable request, |filters|::Kind::Tag, "fast") in |filters|::Result::Accepted);
+    assert_true(|filters|::push(@mutable request, |filters|::Kind::Tag, "Fast") in |filters|::Result::Accepted);
+    assert_true(request.count == 4 && request.used == 18);
+    assert_true(request.selectors[0] in |selection|::Selector::GroupName);
+    assert_true(request.selectors[1] in |selection|::Selector::Tag);
+    assert_true(request.selectors[2] in |selection|::Selector::ExcludeTag);
+    assert_true(|views|::view_bytes_equal(@request.text[..], |views|::FieldSpan { offset: 0, length: 18 }, "T::runfastfastFast"));
+    let groups: [|selection|::Group; 1] = [|selection|::Group { name: |selection|::Text { start: 0, end: 6 }, first_tag: 0, tag_end: 2 }];
+    let tags: [|selection|::Text; 2] = [
+        |selection|::Text { start: 6, end: 10 },
+        |selection|::Text { start: 14, end: 18 }
+    ];
+    assert_true(|selection|::select_group(@request.text[..18], @groups[..], @tags[..], @request.selectors[..2], 0) in |selection|::Selection::Selected);
+    assert_true(|selection|::select_group(@request.text[..18], @groups[..], @tags[..], @request.selectors[..4], 0) in |selection|::Selection::Skipped);
+}
+
+public machine test_refused_test_selector_preserves_the_request()
+    satisfies CliArgumentPoliciesTests::run
+    crashes? Trap
+{
+    mutable request: |filters|::Request;
+    let invalid: [u8; 1] = [255u8];
+    let nul: [u8; 1] = [0u8];
+    assert_true(|filters|::push(@mutable request, |filters|::Kind::Tag, "-fast") in |filters|::Result::Accepted);
+    assert_true(|filters|::push(@mutable request, |filters|::Kind::Tag, "") in |filters|::Result::InvalidName);
+    assert_true(|filters|::push(@mutable request, |filters|::Kind::Group, "--tests") in |filters|::Result::InvalidName);
+    assert_true(|filters|::push(@mutable request, |filters|::Kind::ExcludeTag, @invalid[..]) in |filters|::Result::InvalidName);
+    assert_true(|filters|::push(@mutable request, |filters|::Kind::Tag, @nul[..]) in |filters|::Result::InvalidName);
+    assert_true(request.count == 1 && request.used == 5);
+    request.used = request.text.length;
+    assert_true(|filters|::push(@mutable request, |filters|::Kind::Tag, "-fast") in |filters|::Result::Accepted);
+    assert_true(|filters|::push(@mutable request, |filters|::Kind::Tag, "new") in |filters|::Result::Capacity);
+    assert_true(request.count == 1 && request.used == request.text.length);
+    assert_true(|views|::view_bytes_equal(@request.text[..], |views|::FieldSpan { offset: 0, length: 5 }, "-fast"));
 }

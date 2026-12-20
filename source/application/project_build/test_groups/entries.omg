@@ -333,6 +333,7 @@ public machine admit_and_discover(
 // execute each test in the Psi interpreter in registration order.
 public machine execute_page_groups(
     session: @|installed|::Session,
+    selected: @[bool],
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -378,11 +379,12 @@ public machine execute_page_groups(
         DiscoveryOutcome::Ready { admitted_count } -> {
             let start: u64 = file.source.start;
             let len: u64 = file.source.len;
-            transition admitted_count > rows.length || start > product_pool.length || len > product_pool.length - start {
+            transition admitted_count > rows.length || admitted_count > selected.length || start > product_pool.length || len > product_pool.length - start {
                 true -> GroupRunResult::DiscoveryFailed,
                 false ->
                     run_groups_loop(
                         session,
+                        selected,
                         @rows[..admitted_count],
                         @product_pool[start..start + len],
                         product,
@@ -412,6 +414,7 @@ public machine execute_page_groups(
 
 machine run_groups_loop(
     session: @|installed|::Session,
+    selected: @[bool],
     rows: @[|policy|::AdmittedTestGroupRow],
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
@@ -449,10 +452,11 @@ machine run_groups_loop(
                 last_failed_group: last_failed_group,
                 last_failed_symbol: last_failed_symbol
             },
-        group_index >= session.groups.rows.length -> GroupRunResult::UnsupportedGroup { group: group_index },
-        session.groups.rows[group_index].disabled ->
+        group_index >= session.groups.rows.length || group_index >= selected.length -> GroupRunResult::UnsupportedGroup { group: group_index },
+        !selected[group_index] || session.groups.rows[group_index].disabled ->
             run_groups_loop(
                 session,
+                selected,
                 rows,
                 source,
                 product,
@@ -516,6 +520,7 @@ machine run_groups_loop(
             };
             run_groups_loop(
                 session,
+                selected,
                 rows,
                 source,
                 product,

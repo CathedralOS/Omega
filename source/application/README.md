@@ -36,6 +36,22 @@ have [one test plan](arguments/options/build.omg). Exit policy belongs to
 [commands](commands/policy/policy.omg). [Inspection](inspection/build.omg)
 and [execution](execution/build.omg) each test their policies separately.
 
+## Follow a test selector
+
+For `run --tests`, `build --tests` and `build --compare-tests`, the
+[argument cursor](arguments/cursor.omg) saves each distinct group or tag
+in the [request](arguments/options/test_selection.omg) before reusing the
+argument buffer. The request travels with the command's source inventory.
+
+After the Build returns for a target, [plan](project_build/test_selection.omg)
+joins that request with the [registered names and tags](project_build/entry/activation/group_catalog.omg).
+[Selection](../subsystems/compiler/foundation/test-selection/selection.omg)
+validates every operand before writing one decision per registration.
+The [interpreter](project_build/test_groups/entries.omg) and
+[comparison runner](project_build/compare_tests.omg) skip unselected rows
+without renumbering the remaining registrations. The hosted runner currently
+supports direct requirements on one Product page.
+
 ## Follow a rewrite request
 
 The [parser](arguments/commands/rewrite.omg) treats the last positional as the

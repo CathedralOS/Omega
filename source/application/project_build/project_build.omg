@@ -1,3 +1,4 @@
+use project_build/test_selection.omg as filters;
 use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
 use {build_entry}/product/service_declarations.omg;
 use {build_entry}/host/dependency_ceilings.omg as ceilings;
@@ -4405,6 +4406,74 @@ machine prepare_registered_test_product(
     }
 }
 
+// Both engines must validate selectors against the returned Build before
+// either prepares a Product. Only Ready exposes the registration mask.
+data TestStart [copy] {
+    case Ready;
+    case Complete(result: TestGroupOutcome);
+}
+
+machine prepare_test_run(
+    selected: @mutable [bool],
+    command: SourceCommand,
+    display_path: @[u8],
+    outcome: BuildInputResult,
+    inputs: @|build_sources|::Workspace,
+    build_workspace: @|frontend|::Stage06Workspace,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    inventory: @|capture|::Inventory,
+    prefix: @[u8],
+    frozen: bool,
+    pages: @mutable |build_sources|::Workspace,
+    page_slabs: @mutable |page_slabs|::PageSlabs,
+    product: @mutable |bound|::Workspace
+) -> TestStart
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition outcome {
+        BuildInputResult::Activation { result,.. } -> {
+            transition result {
+                |initial|::Invocation::Completed { tests_disabled,.. } -> {
+                    let group_count: u64 = execution.dependencies.groups.count;
+                    let selection: |filters|::Outcome = |filters|::plan(
+                        @inventory.test_selection,
+                        @execution.dependencies.groups,
+                        @mutable execution.test_catalog,
+                        selected
+                    );
+                    transition {
+                        selection in |filters|::Outcome::Failed -> TestStart::Complete { result: TestGroupOutcome::Failed },
+                        group_count == 0 -> TestStart::Complete { result: TestGroupOutcome::Empty },
+                        tests_disabled || selection in |filters|::Outcome::Empty ->
+                            TestStart::Complete {
+                                result: TestGroupOutcome::Passed {
+                                    admitted_groups: group_count,
+                                    executed_tests: 0,
+                                    skipped_groups: group_count
+                                }
+                            },
+                        !blocks? prepare_registered_test_product(command, display_path, inputs, build_workspace, execution, inventory, prefix, frozen, pages, page_slabs, product) ->
+                            TestStart::Complete { result: TestGroupOutcome::Failed },
+                        _ -> TestStart::Ready
+                    }
+                },
+                _ -> {
+                    report_build_input_error(command, display_path, outcome, inputs, @execution.product_text[..]);
+                    TestStart::Complete { result: TestGroupOutcome::Failed }
+                }
+            }
+        },
+        _ -> {
+            report_build_input_error(command, display_path, outcome, inputs, @execution.product_text[..]);
+            TestStart::Complete { result: TestGroupOutcome::Failed }
+        }
+    }
+}
+
 // Execute registered Build test groups on the Psi interpreter. A group with
 // an adapter or private filesystem input fails closed.
 public machine run_registered_test_groups(
@@ -4431,95 +4500,80 @@ public machine run_registered_test_groups(
     crashes? Trap
     crashes? Abort
 {
-    transition outcome {
-        BuildInputResult::Activation { result,.. } -> {
-            transition result {
-                |initial|::Invocation::Completed { tests_disabled,.. } -> {
-                    let group_count: u64 = execution.dependencies.groups.count;
-                    transition {
-                        group_count == 0 -> TestGroupOutcome::Empty,
-                        tests_disabled -> TestGroupOutcome::Passed {
-                                admitted_groups: group_count,
-                                executed_tests: 0,
-                                skipped_groups: group_count
-                            },
-                        !blocks? prepare_registered_test_product(command, display_path, inputs, build_workspace, execution, inventory, prefix, frozen, pages, page_slabs, product) ->
-                            TestGroupOutcome::Failed,
-                        _ -> {
-                            let result_run: |test_entries|::GroupRunResult = execute_page_groups_from_slabs(
-                                @inputs.pool[..],
-                                @inputs.files[0],
-                                @build_workspace.parsed.roots,
-                                @build_workspace.resolved,
-                                @build_workspace.typed,
-                                @pages.pool[..],
-                                @pages.files[0],
-                                @product.checked,
-                                @pages.entry_binding,
-                                |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@page_slabs.typed_pages),
-                                target,
-                                publication,
-                                artifact,
-                                work_budget,
-                                execution
-                            );
-                            transition result_run {
-                                |test_entries|::GroupRunResult::AdmissionRefused { .. } -> {
-                                    source_error(command, "", display_path, "", ": ", "registered test group admission refused");
-                                    TestGroupOutcome::Failed
-                                },
-                                |test_entries|::GroupRunResult::DiscoveryFailed -> {
-                                    source_error(command, "", display_path, "", ": ", "could not discover registered test entries");
-                                    TestGroupOutcome::Failed
-                                },
-                                |test_entries|::GroupRunResult::UnsupportedGroup { .. } -> {
-                                    source_error(
-                                        command,
-                                        "",
-                                        display_path,
-                                        "",
-                                        ": ",
-                                        "registered test group requires unsupported fixture or private filesystem input"
-                                    );
-                                    TestGroupOutcome::Failed
-                                },
-                                |test_entries|::GroupRunResult::Completed { admitted_groups, executed_tests, failed_tests, skipped_groups, last_failure,.. } -> {
-                                    transition failed_tests > 0 {
-                                        true -> {
-                                            let reason: @[u8] = match last_failure {
-                                                |engine|::RunEvent::Crashed { .. } -> "registered test crashed on Psi interpreter",
-                                                |engine|::RunEvent::WorkExhausted { .. } -> "registered test exhausted Psi work budget",
-                                                _ -> "registered test failed on Psi interpreter"
-                                            };
-                                            source_error(command, "", display_path, "", ": ", reason);
-                                            TestGroupOutcome::Failed
-                                        },
-                                        false ->
-                                            TestGroupOutcome::Passed {
-                                                admitted_groups: admitted_groups,
-                                                executed_tests: executed_tests,
-                                                skipped_groups: skipped_groups
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                _ -> {
-                    report_build_input_error(command, display_path, outcome, inputs, @execution.product_text[..]);
+    mutable selected: [bool; 512];
+    transition blocks? prepare_test_run(
+            @mutable selected[..],
+            command,
+            display_path,
+            outcome,
+            inputs,
+            build_workspace,
+            execution,
+            inventory,
+            prefix,
+            frozen,
+            pages,
+            page_slabs,
+            product
+        ) {
+        TestStart::Complete { result } -> result,
+        TestStart::Ready -> {
+            let result_run: |test_entries|::GroupRunResult = execute_page_groups_from_slabs(
+                @selected[..],
+                @inputs.pool[..],
+                @inputs.files[0],
+                @build_workspace.parsed.roots,
+                @build_workspace.resolved,
+                @build_workspace.typed,
+                @pages.pool[..],
+                @pages.files[0],
+                @product.checked,
+                @pages.entry_binding,
+                |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@page_slabs.typed_pages),
+                target,
+                publication,
+                artifact,
+                work_budget,
+                execution
+            );
+            transition result_run {
+                |test_entries|::GroupRunResult::AdmissionRefused { .. } -> {
+                    source_error(command, "", display_path, "", ": ", "registered test group admission refused");
                     TestGroupOutcome::Failed
+                },
+                |test_entries|::GroupRunResult::DiscoveryFailed -> {
+                    source_error(command, "", display_path, "", ": ", "could not discover registered test entries");
+                    TestGroupOutcome::Failed
+                },
+                |test_entries|::GroupRunResult::UnsupportedGroup { .. } -> {
+                    source_error(command, "", display_path, "", ": ", "registered test group requires unsupported fixture or private filesystem input");
+                    TestGroupOutcome::Failed
+                },
+                |test_entries|::GroupRunResult::Completed { admitted_groups, executed_tests, failed_tests, skipped_groups, last_failure,.. } -> {
+                    transition failed_tests > 0 {
+                        true -> {
+                            let reason: @[u8] = match last_failure {
+                                |engine|::RunEvent::Crashed { .. } -> "registered test crashed on Psi interpreter",
+                                |engine|::RunEvent::WorkExhausted { .. } -> "registered test exhausted Psi work budget",
+                                _ -> "registered test failed on Psi interpreter"
+                            };
+                            source_error(command, "", display_path, "", ": ", reason);
+                            TestGroupOutcome::Failed
+                        },
+                        false -> TestGroupOutcome::Passed {
+                                admitted_groups: admitted_groups,
+                                executed_tests: executed_tests,
+                                skipped_groups: skipped_groups
+                            }
+                    }
                 }
             }
-        },
-        _ -> {
-            report_build_input_error(command, display_path, outcome, inputs, @execution.product_text[..]);
-            TestGroupOutcome::Failed
         }
     }
 }
 
 machine execute_page_groups_from_slabs(
+    selected: @[bool],
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -4544,6 +4598,7 @@ machine execute_page_groups_from_slabs(
         false ->
             |test_entries|::execute_page_groups(
                 @execution.dependencies,
+                selected,
                 build_pool,
                 build,
                 roots,
@@ -4593,90 +4648,75 @@ machine compare_registered_test_groups(
     crashes? Trap
     crashes? Abort
 {
-    transition outcome {
-        BuildInputResult::Activation { result,.. } -> {
-            transition result {
-                |initial|::Invocation::Completed { tests_disabled,.. } -> {
-                    let group_count: u64 = execution.dependencies.groups.count;
-                    transition {
-                        group_count == 0 -> TestGroupOutcome::Empty,
-                        tests_disabled -> TestGroupOutcome::Passed {
-                                admitted_groups: group_count,
-                                executed_tests: 0,
-                                skipped_groups: group_count
-                            },
-                        !blocks? prepare_registered_test_product(command, display_path, inputs, build_workspace, execution, inventory, prefix, frozen, pages, page_slabs, product) ->
-                            TestGroupOutcome::Failed,
-                        _ -> {
-                            let compared: |test_compare|::CompareGroupResult = blocks? compare_page_groups_from_slabs(
-                                @inputs.pool[..],
-                                @inputs.files[0],
-                                @build_workspace.parsed.roots,
-                                @build_workspace.resolved,
-                                @build_workspace.typed,
-                                @pages.pool[..],
-                                @pages.files[0],
-                                @product.checked,
-                                @pages.entry_binding,
-                                |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@page_slabs.typed_pages),
-                                directory,
-                                target,
-                                emission,
-                                work_budget,
-                                execution
-                            );
-                            transition compared {
-                                |test_compare|::CompareGroupResult::AdmissionRefused { .. } -> {
-                                    source_error(command, "", display_path, "", ": ", "registered test group admission refused");
-                                    TestGroupOutcome::Failed
-                                },
-                                |test_compare|::CompareGroupResult::DiscoveryFailed -> {
-                                    source_error(command, "", display_path, "", ": ", "could not discover registered test entries");
-                                    TestGroupOutcome::Failed
-                                },
-                                |test_compare|::CompareGroupResult::UnsupportedGroup { .. } -> {
-                                    source_error(
-                                        command,
-                                        "",
-                                        display_path,
-                                        "",
-                                        ": ",
-                                        "registered test group requires unsupported fixture or private filesystem input"
-                                    );
-                                    TestGroupOutcome::Failed
-                                },
-                                |test_compare|::CompareGroupResult::Completed { admitted_groups, executed_tests, failed_tests, skipped_groups, last_failure } -> {
-                                    transition failed_tests > 0 {
-                                        true -> {
-                                            source_error(command, "", display_path, "", ": ", |test_compare|::failure_message(last_failure));
-                                            TestGroupOutcome::Failed
-                                        },
-                                        false ->
-                                            TestGroupOutcome::Passed {
-                                                admitted_groups: admitted_groups,
-                                                executed_tests: executed_tests,
-                                                skipped_groups: skipped_groups
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                _ -> {
-                    report_build_input_error(command, display_path, outcome, inputs, @execution.product_text[..]);
+    mutable selected: [bool; 512];
+    transition blocks? prepare_test_run(
+            @mutable selected[..],
+            command,
+            display_path,
+            outcome,
+            inputs,
+            build_workspace,
+            execution,
+            inventory,
+            prefix,
+            frozen,
+            pages,
+            page_slabs,
+            product
+        ) {
+        TestStart::Complete { result } -> result,
+        TestStart::Ready -> {
+            let compared: |test_compare|::CompareGroupResult = blocks? compare_page_groups_from_slabs(
+                @selected[..],
+                @inputs.pool[..],
+                @inputs.files[0],
+                @build_workspace.parsed.roots,
+                @build_workspace.resolved,
+                @build_workspace.typed,
+                @pages.pool[..],
+                @pages.files[0],
+                @product.checked,
+                @pages.entry_binding,
+                |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@page_slabs.typed_pages),
+                directory,
+                target,
+                emission,
+                work_budget,
+                execution
+            );
+            transition compared {
+                |test_compare|::CompareGroupResult::AdmissionRefused { .. } -> {
+                    source_error(command, "", display_path, "", ": ", "registered test group admission refused");
                     TestGroupOutcome::Failed
+                },
+                |test_compare|::CompareGroupResult::DiscoveryFailed -> {
+                    source_error(command, "", display_path, "", ": ", "could not discover registered test entries");
+                    TestGroupOutcome::Failed
+                },
+                |test_compare|::CompareGroupResult::UnsupportedGroup { .. } -> {
+                    source_error(command, "", display_path, "", ": ", "registered test group requires unsupported fixture or private filesystem input");
+                    TestGroupOutcome::Failed
+                },
+                |test_compare|::CompareGroupResult::Completed { admitted_groups, executed_tests, failed_tests, skipped_groups, last_failure } -> {
+                    transition failed_tests > 0 {
+                        true -> {
+                            source_error(command, "", display_path, "", ": ", |test_compare|::failure_message(last_failure));
+                            TestGroupOutcome::Failed
+                        },
+                        false -> TestGroupOutcome::Passed {
+                                admitted_groups: admitted_groups,
+                                executed_tests: executed_tests,
+                                skipped_groups: skipped_groups
+                            }
+                    }
                 }
             }
-        },
-        _ -> {
-            report_build_input_error(command, display_path, outcome, inputs, @execution.product_text[..]);
-            TestGroupOutcome::Failed
         }
     }
 }
 
 machine compare_page_groups_from_slabs(
+    selected: @[bool],
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -4704,6 +4744,7 @@ machine compare_page_groups_from_slabs(
         false ->
             blocks? |test_compare|::compare_page_groups(
                 @execution.dependencies,
+                selected,
                 build_pool,
                 build,
                 roots,
@@ -5012,6 +5053,10 @@ public machine plan_target(
                     }
                 }
             }
+        },
+        (request.tests || request.compare_tests) && inventory.test_selection.count != 0 -> {
+            |filters|::report_unregistered(@inventory.test_selection);
+            false
         },
         slot.exists && slot.owner != directory.target -> failure("omega: target entry mismatch"),
         !slot.exists && (!plan_request.check_only || project.roots.free_main_machine_count != 0) -> failure("omega: missing program entry"),

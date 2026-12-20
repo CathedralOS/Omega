@@ -1,3 +1,4 @@
+use {build_entry}/activation/group_catalog.omg;
 // Reuse the interpreter workspace only after consuming the returned plan.
 use {build_entry}/activation/receiver_inputs.omg as receiver;
 use {build_entry}/host/installed_requests.omg as installed;
@@ -26,6 +27,7 @@ public data InterpreterWorkspace {
     dec_scratch: [u8; 1048576];
     vm: |storage|::InterpreterState;
     product_text: [u8; 4096];
+    test_catalog: |group_catalog|::Catalog;
 }
 
 public machine start(

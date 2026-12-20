@@ -1,6 +1,7 @@
 use arguments/cursor.omg;
 use arguments/build_inputs.omg as capture;
 use {cli_options}/build_section.omg as section;
+use {cli_options}/test_selection.omg as filters;
 use {cli_options}/build_profile.omg;
 use arguments/invocation.omg as request;
 use {system}/arguments/arguments.omg as argv;
@@ -28,7 +29,6 @@ machine finalize_run(
     inputs: @|capture|::Inventory
 ) -> |request|::Invocation {
     let issue: |capture|::Issue = |capture|::finish(inputs);
-    let has_test_selectors: bool = state.options.group_count > 0u64 || state.options.tag_count > 0u64 || state.options.exclude_tag_count > 0u64;
     let grant_verdict: |policies|::GrantValidation = |policies|::validate_program_network_grants(
         state.options.run_program_count > 0u64,
         state.options.run_allow_program_launch,
@@ -40,7 +40,7 @@ machine finalize_run(
         state.help -> |request|::Invocation::RunHelp,
         !state.has_root -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingRootPath },
         !(issue in |capture|::Issue::None) -> |request|::Invocation::InputUsage { issue: issue, run: true },
-        !state.tests && has_test_selectors -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::TestSelectorsRequireTests },
+        !state.tests && inputs.test_selection.count != 0 -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::TestSelectorsRequireTests },
         state.root_is_psi_ext && state.options.profile_arg_index != 0u64 ->
             |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::ProfileRequiresSource },
         !(grant_verdict in |policies|::GrantValidation::Valid) -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidGrantCombination },
@@ -224,37 +224,15 @@ machine parse_run_loop(
                             }
                         },
                         |tokens|::bytes_equal(token, "--group") || |tokens|::bytes_equal(token, "--tag") || |tokens|::bytes_equal(token, "--exclude-tag") -> {
-                            let is_group: bool = |tokens|::bytes_equal(token, "--group");
-                            let is_tag: bool = |tokens|::bytes_equal(token, "--tag");
-                            match |cursor|::next_value(args, scratch) {
-                                |argv|::ArgumentRead::Ok { length as val_len } -> {
-                                    transition val_len <= scratch.length {
-                                        false -> |request|::Invocation::ReadError,
-                                        true ->
-                                            match |policies|::take_value_admissible(@scratch[0u64..val_len]) {
-                                                false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
-                                                true -> {
-                                                    match is_group {
-                                                        true -> {
-                                                            state.options.group_count = state.options.group_count +| 1u64;
-                                                        },
-                                                        false ->
-                                                            match is_tag {
-                                                                true -> {
-                                                                    state.options.tag_count = state.options.tag_count +| 1u64;
-                                                                },
-                                                                false -> {
-                                                                    state.options.exclude_tag_count = state.options.exclude_tag_count +| 1u64;
-                                                                }
-                                                            }
-                                                    };
-                                                    parse_run_loop(args, output, scratch, inputs, state)
-                                                }
-                                            }
-                                    }
-                                },
-                                |argv|::ArgumentRead::End -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
-                                _ -> |request|::Invocation::ReadError
+                            let kind: |filters|::Kind = match {
+                                |tokens|::bytes_equal(token, "--group") -> |filters|::Kind::Group,
+                                |tokens|::bytes_equal(token, "--tag") -> |filters|::Kind::Tag,
+                                _ -> |filters|::Kind::ExcludeTag
+                            };
+                            transition |cursor|::take_test_selector(args, scratch, kind, @mutable inputs.test_selection) {
+                                |filters|::Result::Accepted -> parse_run_loop(args, output, scratch, inputs, state),
+                                |filters|::Result::InvalidName -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
+                                |filters|::Result::Capacity -> |request|::Invocation::ReadError
                             }
                         },
                         |tokens|::bytes_equal(token, "--inputs") -> {
