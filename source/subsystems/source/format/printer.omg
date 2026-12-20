@@ -303,7 +303,7 @@ machine start_machine_declaration(
 ) -> u64 {
     |printer_emit|::start_line(output_bytes, out_buffer, indent);
     let machine_keyword_plus_one: u64 = |printer_emit|::inc_idx(machine_keyword_index);
-    let previous_token_a_plus_one: u64 = |printer_emit|::emit_range_tokens(
+    let after_machine_keyword: u64 = |printer_emit|::emit_range_tokens(
         source_bytes,
         tokens,
         token_count,
@@ -319,7 +319,7 @@ machine start_machine_declaration(
         out_buffer
     );
     let name_end: u64 = |scan_mod|::scan_machine_name_and_generics(source_bytes, tokens, generic_close, machine_keyword_plus_one, end);
-    let previous_token_b_plus_one: u64 = |printer_emit|::emit_range_tokens(
+    let after_name: u64 = |printer_emit|::emit_range_tokens(
         source_bytes,
         tokens,
         token_count,
@@ -328,7 +328,7 @@ machine start_machine_declaration(
         rules,
         machine_keyword_plus_one,
         name_end,
-        previous_token_a_plus_one,
+        after_machine_keyword,
         end,
         indent,
         output_bytes,
@@ -345,12 +345,9 @@ machine start_machine_declaration(
     };
     let has_immediate_return: bool = after_params < end && |scan_mod|::tok_kind(tokens, after_params) == |stream|::FK_ARROW;
 
-    let last_hdr0: u64 = match right_paren_plus_one > 0 {
+    match right_paren_plus_one > 0 {
         true -> {
-            match previous_token_b_plus_one > 0 && (|printer_emit|::has_trailing(tokens, previous_token_b_plus_one - 1) || |printer_emit|::has_leading(
-                    tokens,
-                    name_end
-                )) {
+            match after_name > 0 && (|printer_emit|::has_trailing(tokens, after_name - 1) || |printer_emit|::has_leading(tokens, name_end)) {
                 true ->
                     |printer_emit|::emit_gap(
                         source_bytes,
@@ -359,7 +356,7 @@ machine start_machine_declaration(
                         comments,
                         generic_close,
                         rules,
-                        previous_token_b_plus_one,
+                        after_name,
                         name_end,
                         indent,
                         false,
@@ -385,9 +382,8 @@ machine start_machine_declaration(
                 output_bytes,
                 out_buffer
             );
-            right_paren_plus_one
         },
-        _ -> previous_token_b_plus_one
+        _ -> {}
     };
 
     let block_open_plus_one: u64 = |scan_mod|::find_decl_body_or_semi(tokens, delim_match, after_params, end);
@@ -401,7 +397,7 @@ machine start_machine_declaration(
         true -> |scan_mod|::scan_until_clause_start(source_bytes, tokens, generic_close, after_params + 1, header_end),
         _ -> after_params
     };
-    let last_hdr1: u64 = match has_return_arrow {
+    match has_return_arrow {
         true -> {
             |printer_emit|::emit_gap(
                 source_bytes,
@@ -410,7 +406,7 @@ machine start_machine_declaration(
                 comments,
                 generic_close,
                 rules,
-                last_hdr0,
+                after_params,
                 after_params,
                 indent,
                 false,
@@ -448,12 +444,11 @@ machine start_machine_declaration(
                         output_bytes,
                         out_buffer
                     );
-                    clauses_start
                 },
-                _ -> after_params + 1
-            }
+                _ -> {}
+            };
         },
-        _ -> last_hdr0
+        _ -> {}
     };
 
     let saved_top: u64 = $scratch_top;
@@ -466,38 +461,21 @@ machine start_machine_declaration(
         scratch,
         scratch_top
     );
-    match !clause_span.ok {
-        true -> {
-            out_buffer.overflow = true;
-        },
-        _ -> {}
-    };
-    let has_clauses: bool = clause_span.len > 0;
-    let last_hdr2: u64 = match has_clauses {
-        true -> {
-            match last_hdr1 > 0 {
-                true -> |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, last_hdr1 - 1, output_bytes, out_buffer),
-                _ -> {}
-            };
-            |printer_emit|::emit_clauses_loop(
-                source_bytes,
-                tokens,
-                token_count,
-                comments,
-                generic_close,
-                rules,
-                scratch,
-                clause_span.base,
-                clause_span.len,
-                0,
-                |printer_emit|::add_indent(indent, rules.clause_indent),
-                output_bytes,
-                out_buffer
-            );
-            0
-        },
-        _ -> last_hdr1
-    };
+    |printer_emit|::emit_header_clauses(
+        source_bytes,
+        tokens,
+        token_count,
+        comments,
+        generic_close,
+        rules,
+        scratch,
+        clause_span,
+        start,
+        clauses_start,
+        indent,
+        output_bytes,
+        out_buffer
+    );
     $scratch_top = saved_top;
 
     let asm_span: [u8; 3] = "asm";
@@ -509,27 +487,7 @@ machine start_machine_declaration(
     match {
         block_open_plus_one > 0 && block_open_kind == |stream|::FK_SEMI -> {
             let token_index: u64 = block_open_plus_one - 1;
-            let open_brace_index: bool = match last_hdr2 > 0 && |printer_emit|::has_trailing(tokens, last_hdr2 - 1) {
-                true -> {
-                    |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, last_hdr2 - 1, output_bytes, out_buffer);
-                    true
-                },
-                _ -> false
-            };
-            let close_brace_index: bool = match |printer_emit|::has_leading(tokens, token_index) {
-                true -> {
-                    |printer_emit|::emit_leading_comments_and_blank(source_bytes, tokens, comments, rules, token_index, indent, false, output_bytes, out_buffer);
-                    true
-                },
-                _ -> open_brace_index
-            };
-            match close_brace_index {
-                true -> |printer_emit|::start_line(output_bytes, out_buffer, indent),
-                _ -> {}
-            };
-            |printer_emit|::emit_token_text(source_bytes, tokens, comments, token_index, output_bytes, out_buffer);
-            |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, token_index, output_bytes, out_buffer);
-            |printer_emit|::push_newline(output_bytes, out_buffer);
+            |printer_emit|::emit_header_delimiter(source_bytes, tokens, comments, rules, token_index, indent, false, output_bytes, out_buffer);
             token_index + 1
         },
         block_open_plus_one > 0 && block_open_kind == |stream|::FK_LBRACE -> {
@@ -543,36 +501,8 @@ machine start_machine_declaration(
                         _ -> 0
                     }
             };
-            let open_brace_index: bool = match last_hdr2 > 0 && |printer_emit|::has_trailing(tokens, last_hdr2 - 1) {
-                true -> {
-                    |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, last_hdr2 - 1, output_bytes, out_buffer);
-                    true
-                },
-                _ -> false
-            };
-            let close_brace_index: bool = match |printer_emit|::has_leading(tokens, lbrace) {
-                true -> {
-                    |printer_emit|::emit_leading_comments_and_blank(source_bytes, tokens, comments, rules, lbrace, indent, false, output_bytes, out_buffer);
-                    true
-                },
-                _ -> open_brace_index
-            };
-            match {
-                close_brace_index -> {
-                    |printer_emit|::start_line(output_bytes, out_buffer, indent);
-                    |printer_emit|::emit_token_text(source_bytes, tokens, comments, lbrace, output_bytes, out_buffer);
-                },
-                rules.machine_braces == |rules_mod|::BRACE_HYBRID_BY_CLAUSES && has_clauses -> {
-                    |printer_emit|::start_line(output_bytes, out_buffer, indent);
-                    |printer_emit|::emit_token_text(source_bytes, tokens, comments, lbrace, output_bytes, out_buffer);
-                },
-                _ -> {
-                    |printer_emit|::push_byte(output_bytes, out_buffer, 32);
-                    |printer_emit|::emit_token_text(source_bytes, tokens, comments, lbrace, output_bytes, out_buffer);
-                }
-            };
-            |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, lbrace, output_bytes, out_buffer);
-            |printer_emit|::push_newline(output_bytes, out_buffer);
+            let break_before_brace: bool = rules.machine_braces == |rules_mod|::BRACE_HYBRID_BY_CLAUSES && clause_span.len > 0;
+            |printer_emit|::emit_header_delimiter(source_bytes, tokens, comments, rules, lbrace, indent, break_before_brace, output_bytes, out_buffer);
             let body_kind: u8 = match is_asm_machine {
                 true -> BLOCK_ASM_BODY,
                 _ -> BLOCK_MACHINE_BODY
@@ -619,10 +549,6 @@ machine start_machine_declaration(
             rbrace + 1
         },
         _ -> {
-            match last_hdr2 > 0 {
-                true -> |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, last_hdr2 - 1, output_bytes, out_buffer),
-                _ -> {}
-            };
             |printer_emit|::push_newline(output_bytes, out_buffer);
             header_end
         }
@@ -662,7 +588,7 @@ machine start_declaration_block_item(
                         _ -> 0
                     }
             };
-            let cl_start: u64 = |scan_mod|::find_decl_clause_start(source_bytes, tokens, generic_close, start, lbrace);
+            let clause_start: u64 = |scan_mod|::find_decl_clause_start(source_bytes, tokens, generic_close, start, lbrace);
             |printer_emit|::format_inline_tokens(
                 source_bytes,
                 tokens,
@@ -671,29 +597,15 @@ machine start_declaration_block_item(
                 generic_close,
                 rules,
                 start,
-                cl_start,
+                clause_start,
                 indent,
                 output_bytes,
                 out_buffer
             );
 
             let saved_top: u64 = $scratch_top;
-            let clauses: |scan_mod|::SplitSpan = |scan_mod|::split_decl_clauses(source_bytes, tokens, generic_close, cl_start, lbrace, scratch, scratch_top);
-            match !clauses.ok {
-                true -> {
-                    out_buffer.overflow = true;
-                },
-                _ -> {}
-            };
-            let has_clauses: bool = clauses.len > 0;
-            let header_had_trailing: bool = match cl_start > start && |printer_emit|::has_trailing(tokens, cl_start - 1) {
-                true -> {
-                    |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, cl_start - 1, output_bytes, out_buffer);
-                    true
-                },
-                _ -> false
-            };
-            |printer_emit|::emit_clauses_loop(
+            let clauses: |scan_mod|::SplitSpan = |scan_mod|::split_decl_clauses(source_bytes, tokens, generic_close, clause_start, lbrace, scratch, scratch_top);
+            |printer_emit|::emit_header_clauses(
                 source_bytes,
                 tokens,
                 token_count,
@@ -701,16 +613,18 @@ machine start_declaration_block_item(
                 generic_close,
                 rules,
                 scratch,
-                clauses.base,
-                clauses.len,
-                0,
-                |printer_emit|::add_indent(indent, rules.clause_indent),
+                clauses,
+                start,
+                clause_start,
+                indent,
                 output_bytes,
                 out_buffer
             );
             $scratch_top = saved_top;
 
-            let is_empty: bool = lbrace + 1 == rbrace && !header_had_trailing && !|printer_emit|::has_trailing(tokens, lbrace) && !|printer_emit|::has_leading(
+            let has_clauses: bool = clauses.len > 0;
+            let follows_comment: bool = lbrace > start && |printer_emit|::has_trailing(tokens, lbrace - 1);
+            let is_empty: bool = lbrace + 1 == rbrace && !follows_comment && !|printer_emit|::has_trailing(tokens, lbrace) && !|printer_emit|::has_leading(
                 tokens,
                 rbrace
             ) && !|printer_emit|::has_leading(tokens, lbrace) && !|printer_emit|::has_inline(tokens, lbrace) && !|printer_emit|::has_inline(tokens, rbrace);
@@ -724,40 +638,8 @@ machine start_declaration_block_item(
                     rbrace + 1
                 },
                 _ -> {
-                    let open_brace_index: bool = header_had_trailing && !has_clauses;
-                    let close_brace_index: bool = match |printer_emit|::has_leading(tokens, lbrace) {
-                        true -> {
-                            |printer_emit|::emit_leading_comments_and_blank(
-                                source_bytes,
-                                tokens,
-                                comments,
-                                rules,
-                                lbrace,
-                                indent,
-                                false,
-                                output_bytes,
-                                out_buffer
-                            );
-                            true
-                        },
-                        _ -> open_brace_index
-                    };
-                    match {
-                        close_brace_index -> {
-                            |printer_emit|::start_line(output_bytes, out_buffer, indent);
-                            |printer_emit|::emit_token_text(source_bytes, tokens, comments, lbrace, output_bytes, out_buffer);
-                        },
-                        rules.decl_braces == |rules_mod|::BRACE_HYBRID_BY_CLAUSES && has_clauses -> {
-                            |printer_emit|::start_line(output_bytes, out_buffer, indent);
-                            |printer_emit|::emit_token_text(source_bytes, tokens, comments, lbrace, output_bytes, out_buffer);
-                        },
-                        _ -> {
-                            |printer_emit|::push_byte(output_bytes, out_buffer, 32);
-                            |printer_emit|::emit_token_text(source_bytes, tokens, comments, lbrace, output_bytes, out_buffer);
-                        }
-                    };
-                    |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, lbrace, output_bytes, out_buffer);
-                    |printer_emit|::push_newline(output_bytes, out_buffer);
+                    let break_before_brace: bool = rules.decl_braces == |rules_mod|::BRACE_HYBRID_BY_CLAUSES && has_clauses;
+                    |printer_emit|::emit_header_delimiter(source_bytes, tokens, comments, rules, lbrace, indent, break_before_brace, output_bytes, out_buffer);
                     let body_ind: u64 = |printer_emit|::add_indent(indent, rules.indent_width);
                     push_frame(
                         frames,
@@ -2116,36 +1998,11 @@ public machine print(
         let indent: u64 = frame.indent;
         let inner_ind: u64 = |printer_emit|::add_indent(indent, rules.indent_width);
 
-        let before_lb: u64 = match lbrace > 0 {
-            true -> lbrace - 1,
-            _ -> 0
+        match lbrace > 0 {
+            true -> |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, lbrace - 1, output_bytes, out_buffer),
+            false -> {}
         };
-        let open_brace_index: bool = match lbrace > 0 && |printer_emit|::has_trailing(tokens, before_lb) {
-            true -> {
-                |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, before_lb, output_bytes, out_buffer);
-                true
-            },
-            _ -> false
-        };
-        let close_brace_index: bool = match |printer_emit|::has_leading(tokens, lbrace) {
-            true -> {
-                |printer_emit|::emit_leading_comments_and_blank(source_bytes, tokens, comments, rules, lbrace, indent, false, output_bytes, out_buffer);
-                true
-            },
-            _ -> open_brace_index
-        };
-        match close_brace_index {
-            true -> {
-                |printer_emit|::start_line(output_bytes, out_buffer, indent);
-                |printer_emit|::emit_token_text(source_bytes, tokens, comments, lbrace, output_bytes, out_buffer);
-            },
-            _ -> {
-                |printer_emit|::push_byte(output_bytes, out_buffer, 32);
-                |printer_emit|::emit_token_text(source_bytes, tokens, comments, lbrace, output_bytes, out_buffer);
-            }
-        };
-        |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, lbrace, output_bytes, out_buffer);
-        |printer_emit|::push_newline(output_bytes, out_buffer);
+        |printer_emit|::emit_header_delimiter(source_bytes, tokens, comments, rules, lbrace, indent, false, output_bytes, out_buffer);
 
         push_frame(
             frames,

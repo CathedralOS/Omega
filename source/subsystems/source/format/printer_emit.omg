@@ -1179,7 +1179,51 @@ public machine format_clause(
     }
 }
 
-public machine emit_clauses_loop(
+// The prefix and every clause emit their own trailing comment exactly once.
+public machine emit_header_clauses(
+    source_bytes: @[u8],
+    tokens: @[|stream|::CodeToken],
+    token_count: u64,
+    comments: @[|stream|::Comment],
+    generic_close: @[u32],
+    rules: |rules_mod|::FormatRules,
+    scratch: @[|scan_mod|::ListItem],
+    clauses: |scan_mod|::SplitSpan,
+    prefix_start: u64,
+    prefix_end: u64,
+    indent: u64,
+    output_bytes: @mutable [u8],
+    out_buffer: @mutable OutBuf
+) {
+    transition clauses.ok {
+        false -> {
+            out_buffer.overflow = true;
+        },
+        true -> {
+            match prefix_end > prefix_start {
+                true -> emit_trailing_comment(source_bytes, tokens, comments, prefix_end - 1, output_bytes, out_buffer),
+                false -> {}
+            };
+            emit_clauses_loop(
+                source_bytes,
+                tokens,
+                token_count,
+                comments,
+                generic_close,
+                rules,
+                scratch,
+                clauses.base,
+                clauses.len,
+                0,
+                add_indent(indent, rules.clause_indent),
+                output_bytes,
+                out_buffer
+            )
+        }
+    }
+}
+
+machine emit_clauses_loop(
     source_bytes: @[u8],
     tokens: @[|stream|::CodeToken],
     token_count: u64,
@@ -1188,24 +1232,24 @@ public machine emit_clauses_loop(
     rules: |rules_mod|::FormatRules,
     scratch: @[|scan_mod|::ListItem],
     base: u64,
-    item_count: u64,
-    comment_index: u64,
-    cl_ind: u64,
+    clause_count: u64,
+    clause_index: u64,
+    clause_indent: u64,
     output_bytes: @mutable [u8],
     out_buffer: @mutable OutBuf
 )
-    requires comment_index <= item_count
-    terminates by item_count - comment_index {
-    transition comment_index < item_count && base <= scratch.length && comment_index < scratch.length - base && !out_buffer.overflow {
+    requires clause_index <= clause_count
+    terminates by clause_count - clause_index {
+    transition clause_index < clause_count && base <= scratch.length && clause_index < scratch.length - base && !out_buffer.overflow {
         true -> {
-            let current_item: |scan_mod|::ListItem = scratch[base + comment_index];
-            let cs: u64 = current_item.start as u64;
-            let ce: u64 = current_item.end as u64;
-            emit_leading_comments_and_blank(source_bytes, tokens, comments, rules, cs, cl_ind, false, output_bytes, out_buffer);
-            start_line(output_bytes, out_buffer, cl_ind);
-            format_clause(source_bytes, tokens, token_count, comments, generic_close, rules, cs, ce, cl_ind, output_bytes, out_buffer);
-            match ce > cs {
-                true -> emit_trailing_comment(source_bytes, tokens, comments, ce - 1, output_bytes, out_buffer),
+            let current_item: |scan_mod|::ListItem = scratch[base + clause_index];
+            let clause_start: u64 = current_item.start as u64;
+            let clause_end: u64 = current_item.end as u64;
+            emit_leading_comments_and_blank(source_bytes, tokens, comments, rules, clause_start, clause_indent, false, output_bytes, out_buffer);
+            start_line(output_bytes, out_buffer, clause_indent);
+            format_clause(source_bytes, tokens, token_count, comments, generic_close, rules, clause_start, clause_end, clause_indent, output_bytes, out_buffer);
+            match clause_end > clause_start {
+                true -> emit_trailing_comment(source_bytes, tokens, comments, clause_end - 1, output_bytes, out_buffer),
                 _ -> {}
             };
             emit_clauses_loop(
@@ -1217,15 +1261,44 @@ public machine emit_clauses_loop(
                 rules,
                 scratch,
                 base,
-                item_count,
-                comment_index + 1,
-                cl_ind,
+                clause_count,
+                clause_index + 1,
+                clause_indent,
                 output_bytes,
                 out_buffer
             )
         },
         _ -> {}
     }
+}
+
+// The token before a brace or semicolon is the end of the whole header,
+// including its final clause. A trailing line comment forces a new line.
+public machine emit_header_delimiter(
+    source_bytes: @[u8],
+    tokens: @[|stream|::CodeToken],
+    comments: @[|stream|::Comment],
+    rules: |rules_mod|::FormatRules,
+    delimiter: u64,
+    indent: u64,
+    break_before_brace: bool,
+    output_bytes: @mutable [u8],
+    out_buffer: @mutable OutBuf
+) {
+    let leading_comments: bool = has_leading(tokens, delimiter);
+    match leading_comments {
+        true -> emit_leading_comments_and_blank(source_bytes, tokens, comments, rules, delimiter, indent, false, output_bytes, out_buffer),
+        false -> {}
+    };
+    let follows_comment: bool = delimiter > 0 && has_trailing(tokens, delimiter - 1);
+    match {
+        leading_comments || follows_comment || break_before_brace -> start_line(output_bytes, out_buffer, indent),
+        |scan_mod|::tok_kind(tokens, delimiter) == |stream|::FK_LBRACE -> push_byte(output_bytes, out_buffer, 32),
+        _ -> {}
+    };
+    emit_token_text(source_bytes, tokens, comments, delimiter, output_bytes, out_buffer);
+    emit_trailing_comment(source_bytes, tokens, comments, delimiter, output_bytes, out_buffer);
+    push_newline(output_bytes, out_buffer);
 }
 
 public machine format_machine_params(
