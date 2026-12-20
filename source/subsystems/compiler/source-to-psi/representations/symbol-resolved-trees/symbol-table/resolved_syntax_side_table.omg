@@ -1655,7 +1655,7 @@ public machine lexical_candidate(
                                 // and sibling machines, but never enclosing runtime bindings.
                                 let kind: u8 = resolved.symbol_kind[scope_index];
                                 let inherit_runtime: bool = allow_runtime && kind != KIND_MACHINE && kind != KIND_STATE;
-                                let next_crossed_data: bool = crossed_data_boundary || kind == KIND_DATA;
+                                let next_crossed_data: bool = crossed_data_boundary || kind == KIND_DATA || kind == KIND_MACHINE || kind == KIND_STATE;
                                 // Named prelude modules and Build imports see the
                                 // shared declarations indexed after the entry file.
                                 // Product imports still inherit only builtins.

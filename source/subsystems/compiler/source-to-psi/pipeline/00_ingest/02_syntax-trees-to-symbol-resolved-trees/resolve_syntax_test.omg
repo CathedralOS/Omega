@@ -2,6 +2,7 @@ use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use declaration_lookup.omg as declarations;
+use {stage02_declared_types}/declared_types.omg as decl_types;
 use resolve_syntax.omg as resolver;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
@@ -2109,4 +2110,105 @@ public machine test_quotient_builtins_lift_and_define_twins()
 
     let bogus_sym: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(2), |resolver|::ROOT_SYMBOL, @mutable resolved);
     require_ok(bogus_sym == |resolver|::SYMBOL_NONE && resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
+}
+
+// #23942 & #23958: End-to-end Stage 02 live resolver verification for
+// non-inheritable `data` value parameters across nested machines and
+// `SomeOpening` witness-slot alignment on transparent alias applications.
+public machine test_non_inheritable_data_value_param_and_some_opening_slots_end_to_end()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap {
+    // 0..3: "Box"  4..5: "N"  6..10: "read"
+    let source: @[u8] = "Box N read";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable signatures: |machines|::MachinePage;
+    mutable parameters: |machines|::ParameterPage;
+
+    tables.generics.types[0] = |decl|::TypeParameter {
+        name: make_ident(4u64, 5u64),
+        kind: |decl|::TypeParameterKind::Value { type_reference: |rel|::PageHandle { .. } },
+        ..
+    };
+    tables.generics.type_count = 1u32;
+
+    let box_def: |decl|::DataDefinition = |decl|::DataDefinition {
+        name: make_ident(0u64, 3u64),
+        is_public: true,
+        generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
+        ..
+    };
+
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(4u64, 5u64), .. };
+    tables.expressions.count = 1u64;
+
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+    let box_sym: u32 = |resolver|::index_data_definition(source, @tables, box_def, 0u32, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved) && box_sym != |resolver|::SYMBOL_NONE);
+
+    // Positive twin (#23942): value param `N` resolves directly inside `Box`'s own scope.
+    let direct_n: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(0u64), box_sym, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved) && direct_n != |resolver|::SYMBOL_NONE);
+    require_ok(|rside|::is_non_inheritable_data_value_param(@resolved, direct_n));
+
+    // Negative twin (#23942): nested machine under `Box` crosses data boundary and must NOT inherit `N`.
+    let read_name: u32 = |rside|::intern_name(@mutable resolved.names, "read");
+    let nested_machine_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, box_sym, read_name, false, 0u32, 6u64, 10u64);
+    require_ok(nested_machine_sym != |resolver|::SYMBOL_NONE);
+    let leaked_n: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(0u64), nested_machine_sym, @mutable resolved);
+    require_ok(leaked_n == |resolver|::SYMBOL_NONE && resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
+
+    // Positive twin (#23958): `SomeOpening` aligned with `PackageWitness` slot succeeds.
+    mutable alias_ok_resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable alias_ok_resolved);
+    let valid_roles: [|decl_types|::GenericParamRole; 2] = [
+        |decl_types|::GenericParamRole::PackageWitness,
+        |decl_types|::GenericParamRole::TypeParam
+    ];
+    let valid_args: [|decl_types|::TypeArgKind; 2] = [
+        |decl_types|::TypeArgKind::SomeOpening,
+        |decl_types|::TypeArgKind::OrdinaryType
+    ];
+    let empty_active: [u64; 0] = [];
+    let ok_outcome: |decl_types|::AliasCheckOutcome = |resolver|::resolve_alias_package_opening_slots(
+        0u64,
+        0u64,
+        @valid_roles[..],
+        @valid_args[..],
+        1u64,
+        @empty_active[..],
+        0u64,
+        3u64,
+        @mutable alias_ok_resolved
+    );
+    require_ok(|resolver|::is_ok(@alias_ok_resolved));
+    match ok_outcome {
+        |decl_types|::AliasCheckOutcome::Valid -> {},
+        _ -> require_ok(false)
+    };
+
+    // Negative twin (#23958): `SomeOpening` occupying a non-`PackageWitness` slot fails closed in side-table.
+    mutable alias_bad_resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable alias_bad_resolved);
+    let misaligned_roles: [|decl_types|::GenericParamRole; 2] = [
+        |decl_types|::GenericParamRole::TypeParam,
+        |decl_types|::GenericParamRole::PackageWitness
+    ];
+    let bad_outcome: |decl_types|::AliasCheckOutcome = |resolver|::resolve_alias_package_opening_slots(
+        0u64,
+        0u64,
+        @misaligned_roles[..],
+        @valid_args[..],
+        1u64,
+        @empty_active[..],
+        0u64,
+        3u64,
+        @mutable alias_bad_resolved
+    );
+    require_ok(!|resolver|::is_ok(@alias_bad_resolved) && alias_bad_resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
+    match bad_outcome {
+        |decl_types|::AliasCheckOutcome::InvalidSomeOpeningSlot -> {},
+        _ -> require_ok(false)
+    };
 }
