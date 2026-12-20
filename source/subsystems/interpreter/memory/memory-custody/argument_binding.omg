@@ -223,18 +223,25 @@ public machine bind_scalar_arguments(
                         expected_type: 0u32,
                         actual_type: 0u32
                     },
-                false -> bind_loop(parameters, arguments, out_bound_ids, 0u64)
+                false -> {
+                    let check: ScalarBindResult = validate_loop(parameters, arguments, 0u64);
+                    match check.status != BIND_OK {
+                        true -> check,
+                        false -> {
+                            write_loop(parameters, out_bound_ids, 0u64);
+                            check
+                        }
+                    }
+                }
             }
     }
 
-    machine bind_loop(
+    machine validate_loop(
         param_table: @[ScalarParameterDecl],
         arg_table: @[ScalarArgumentInput],
-        bound_ids: @mutable [u64],
         argument_index: u64
     ) -> ScalarBindResult
         requires param_table.length == arg_table.length
-        requires param_table.length <= bound_ids.length
         requires argument_index <= param_table.length
         terminates by param_table.length - argument_index {
         transition argument_index < param_table.length {
@@ -264,10 +271,7 @@ public machine bind_scalar_arguments(
                                     expected_type: parameter.scalar_type,
                                     actual_type: argument.scalar_type
                                 },
-                            false -> {
-                                bound_ids[argument_index] = parameter.value_id;
-                                bind_loop(param_table, arg_table, bound_ids, argument_index + 1u64)
-                            }
+                            false -> validate_loop(param_table, arg_table, argument_index + 1u64)
                         }
                 }
             },
@@ -281,6 +285,23 @@ public machine bind_scalar_arguments(
                     expected_type: 0u32,
                     actual_type: 0u32
                 }
+        }
+    }
+
+    machine write_loop(
+        param_table: @[ScalarParameterDecl],
+        bound_ids: @mutable [u64],
+        argument_index: u64
+    )
+        requires param_table.length <= bound_ids.length
+        requires argument_index <= param_table.length
+        terminates by param_table.length - argument_index {
+        transition argument_index < param_table.length {
+            true -> {
+                bound_ids[argument_index] = param_table[argument_index].value_id;
+                write_loop(param_table, bound_ids, argument_index + 1u64)
+            },
+            false -> {}
         }
     }
 }
@@ -303,7 +324,7 @@ public machine bind_boundary_scalar_arguments(
         terminates by expected_types.length - argument_index {
         transition argument_index < expected_types.length {
             true ->
-                match expected_types[argument_index] != arg_table[argument_index].scalar_type {
+                match expected_types[argument_index] != arg_table[argument_index].scalar_type || (arg_table[argument_index].is_integer && !arg_table[argument_index].integer_admitted) {
                     true -> BIND_ERR_MALFORMED,
                     false -> check_loop(expected_types, arg_table, argument_index + 1u64)
                 },
@@ -408,30 +429,21 @@ public machine retains_source_lender_pair(
     }
 }
 
-machine place_already_bound(
-    bound_places: @[u64],
-    bound_count: u64,
-    target_place_id: u64
+machine param_place_seen_earlier(
+    params: @[StructuralParameterSpec],
+    limit: u64,
+    wanted_place: u64,
+    slot_index: u64
 ) -> bool
-    requires bound_count <= bound_places.length {
-    scan_loop(bound_places, bound_count, target_place_id, 0u64)
-
-    machine scan_loop(
-        places: @[u64],
-        limit: u64,
-        wanted_place: u64,
-        slot_index: u64
-    ) -> bool
-        requires limit <= places.length && slot_index <= limit
-        terminates by limit - slot_index {
-        transition slot_index < limit {
-            true ->
-                match places[slot_index] == wanted_place {
-                    true -> true,
-                    false -> scan_loop(places, limit, wanted_place, slot_index + 1u64)
-                },
-            false -> false
-        }
+    requires limit <= params.length && slot_index <= limit
+    terminates by limit - slot_index {
+    transition slot_index < limit {
+        true ->
+            match params[slot_index].place_id == wanted_place {
+                true -> true,
+                false -> param_place_seen_earlier(params, limit, wanted_place, slot_index + 1u64)
+            },
+        false -> false
     }
 }
 
@@ -469,7 +481,16 @@ public machine bind_structural_arguments(
                         expected_type: 0u64,
                         actual_type: 0u64
                     },
-                false -> bind_structural_loop(parameters, arguments, sources, provenance, use_retained_sources, out_bound_places, 0u64)
+                false -> {
+                    let check: StructuralBindResult = validate_structural_loop(parameters, arguments, sources, provenance, use_retained_sources, 0u64);
+                    match check.status != BIND_OK {
+                        true -> check,
+                        false -> {
+                            write_structural_places_loop(parameters, out_bound_places, 0u64);
+                            check
+                        }
+                    }
+                }
             }
         }
     }
@@ -513,25 +534,29 @@ public machine bind_structural_arguments(
         }
     }
 
-    machine bind_structural_loop(
+    machine validate_structural_loop(
         param_table: @[StructuralParameterSpec],
         arg_table: @[StructuralArgumentValue],
         source_table: @[StructuralArgumentSource],
         prov_table: @[StructuralArgumentProvenance],
         check_retained: bool,
-        bound_places: @mutable [u64],
         argument_index: u64
     ) -> StructuralBindResult
         requires param_table.length == arg_table.length
-        requires param_table.length <= bound_places.length
+        requires !check_retained || (source_table.length == param_table.length && prov_table.length == param_table.length)
         requires argument_index <= param_table.length
         terminates by param_table.length - argument_index {
         transition argument_index < param_table.length {
             true -> {
                 let parameter: @StructuralParameterSpec = @param_table[argument_index];
                 let argument: @StructuralArgumentValue = @arg_table[argument_index];
+                let source_malformed: bool = match check_retained {
+                    true ->
+                        source_table[argument_index].path.len > 2u64 || source_table[argument_index].access > |af|::ACCESS_MUTABLE_BORROW || prov_table[argument_index].reference_path.len > 2u64,
+                    false -> false
+                };
                 let param_malformed: bool = parameter.qual_count > 2u64 || parameter.proj_qual_count > 2u64 || parameter.access > |af|::ACCESS_MUTABLE_BORROW
-                    || parameter.multiplicity > |af|::MULT_LINEAR;
+                    || parameter.multiplicity > |af|::MULT_LINEAR || argument.path.len > 2u64 || source_malformed;
                 match param_malformed {
                     true ->
                         StructuralBindResult {
@@ -625,7 +650,7 @@ public machine bind_structural_arguments(
                                                             actual_type: argument.structural_type
                                                         },
                                                     false ->
-                                                        match place_already_bound(@bound_places[..], argument_index, parameter.place_id) {
+                                                        match param_place_seen_earlier(param_table, argument_index, parameter.place_id, 0u64) {
                                                             true ->
                                                                 StructuralBindResult {
                                                                     status: BIND_ERR_DUPLICATE_PLACE,
@@ -637,18 +662,15 @@ public machine bind_structural_arguments(
                                                                     expected_type: parameter.structural_type,
                                                                     actual_type: argument.structural_type
                                                                 },
-                                                            false -> {
-                                                                bound_places[argument_index] = parameter.place_id;
-                                                                bind_structural_loop(
+                                                            false ->
+                                                                validate_structural_loop(
                                                                     param_table,
                                                                     arg_table,
                                                                     source_table,
                                                                     prov_table,
                                                                     check_retained,
-                                                                    bound_places,
                                                                     argument_index + 1u64
                                                                 )
-                                                            }
                                                         }
                                                 }
                                         }
@@ -669,6 +691,23 @@ public machine bind_structural_arguments(
                     expected_type: 0u64,
                     actual_type: 0u64
                 }
+        }
+    }
+
+    machine write_structural_places_loop(
+        param_table: @[StructuralParameterSpec],
+        bound_places: @mutable [u64],
+        argument_index: u64
+    )
+        requires param_table.length <= bound_places.length
+        requires argument_index <= param_table.length
+        terminates by param_table.length - argument_index {
+        transition argument_index < param_table.length {
+            true -> {
+                bound_places[argument_index] = param_table[argument_index].place_id;
+                write_structural_places_loop(param_table, bound_places, argument_index + 1u64)
+            },
+            false -> {}
         }
     }
 }
