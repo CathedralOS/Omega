@@ -432,7 +432,7 @@ pub(crate) fn retain_private_cache_directory(
     verify_capability_cache_node_owner_and_mode(kind, path, &opened)?;
     #[cfg(unix)]
     {
-        if opened.mode() & 0o777 != 0o700 {
+        if opened.mode() & 0o7777 != 0o700 {
             parent
                 .set_permissions(
                     name,
@@ -453,7 +453,7 @@ pub(crate) fn retain_private_cache_directory(
     verify_capability_cache_node_owner_and_mode(kind, path, &opened)?;
     #[cfg(unix)]
     {
-        if opened.mode() & 0o777 != 0o700 {
+        if opened.mode() & 0o7777 != 0o700 {
             return Err(cache_custody_invalid(
                 kind,
                 path,
