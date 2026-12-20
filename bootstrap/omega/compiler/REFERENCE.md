@@ -260,12 +260,12 @@ The manifest, not directory enumeration or path order, selects and orders D's
 members. `mbx xtask source-closure` validates every
 declared length, digest, source byte, path, strictly increasing stable
 identity, and exact source inventory before concatenating bytes without separators.
-The packed compiler is 3,719,923 bytes with SHA-256
-`cf953599d50ae0f349f347e3d9ab04b31c844582072035565fc20692e5a6e0b5`.
-The manifest is 14,049 bytes with SHA-256
-`14fc302062ef61cad6ad66f66a836dd46db6014540557ada998c6955cf90ccde`.
-`tools/bootstrap/omega/compiler_env.sh` checks both identities on each
-materialization. The source-closure verifier checks the resulting packed bytes.
+The second line of `omega_compiler.epsilon.sources` is
+`# packed <byte-count> <sha256>`. Update it with the member rows whenever
+D changes. Use the canonical decimal length and lowercase SHA-256 of the
+concatenated members, excluding gate entries. The packer checks this pin
+before publication. The shell and interpreted gates independently compare
+the packed bytes with the same pin.
 A digest binds source custody; it does not prove compiler correctness.
 Earlier parser measurements remain historical observations of their original
 source subjects, not measurements of the current closure.

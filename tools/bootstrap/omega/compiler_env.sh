@@ -9,19 +9,6 @@
 
 . "$OMEGA_REPO_ROOT/tools/bootstrap/alpha/seed_env.sh"
 
-# Bound Epsilon-to-Omega edge subject. D is not a tape:
-# omega_compiler.epsilon.sources is the ordered source authority whose
-# EpsilonSourceClosureV1 rows bind every member length, digest, and path, and
-# repacking it reproduces the packed compiler bytes pinned in
-# bootstrap/omega/compiler/REFERENCE.md. A digest here is an identity check that the
-# bytes being materialized are the bound ones; it is not a proof that D
-# implements Omega. Changing a member or the manifest invalidates the
-# dependent evidence and must update every record.
-OMEGA_COMPILER_MANIFEST_SIZE=14225
-OMEGA_COMPILER_MANIFEST_SHA256=8e7bb47f177227233bb6168a760e68a63a8fb6b3dea9aaeab0c22e5a6fc6dbda
-OMEGA_COMPILER_PACKED_SIZE=6186769
-OMEGA_COMPILER_PACKED_SHA256=fee99008bdef7e09bdc95db74f03e80d85f062742f0fcbeabc72f359c00d4db5
-
 # Bound gate-local entries packed on top of the bound member bytes. Each
 # omega-* gate appends its own customer entry after the packed D closure —
 # the customer bytes are compiler plus entry — so the entries bind here the
@@ -77,21 +64,17 @@ OMEGA_EXECUTABLE_CONTROLS_J_ENTRY_SHA256=aab5a0d89d66eb2cebabffc5d9b6d29dfabbe5a
 OMEGA_OCREQ_ENTRY_SIZE=184
 OMEGA_OCREQ_ENTRY_SHA256=94630b5a9c95a026561ccf6e990039238e00edda5ef6946cf66f799ee8e8a2b9
 
-# require_omega_compiler_identity : the canonical manifest is the bound file
-# and repacking it reproduces exactly the bound D closure. Every
-# materialization runs it; tests may call it directly. bootstrap_sha256 and
-# require_bound_identity live in alpha/seed_env.sh. Repacking needs the built
-# xtask binary; without it the closure identity cannot be established and the
-# check refuses rather than skipping.
-require_omega_compiler_identity() {
-  require_bound_identity "omega_compiler.epsilon.sources" \
-    "$OMEGA_PATH_OMEGA_COMPILER_SOURCES" \
-    "$OMEGA_COMPILER_MANIFEST_SIZE" "$OMEGA_COMPILER_MANIFEST_SHA256" \
-    "bootstrap/omega/compiler/REFERENCE.md" || return $?
+# Read the packed pin from the manifest. xtask enforces its exact syntax
+# and checks every member before the independent shell digest comparison.
+require_omega_compiler_identity() (
+  {
+    IFS= read -r header && read -r marker kind size digest
+  } < "$OMEGA_PATH_OMEGA_COMPILER_SOURCES" || return 1
+  [ "$header" = EpsilonSourceClosureV1 ] && [ "$marker" = "#" ] && [ "$kind" = packed ] || return 1
   require_packed_closure_identity "$OMEGA_PATH_OMEGA_COMPILER_SOURCES" compiler.epsilon \
-    "$OMEGA_COMPILER_PACKED_SIZE" "$OMEGA_COMPILER_PACKED_SHA256" \
-    "bootstrap/omega/compiler/REFERENCE.md" "canonical Omega D closure" "Omega D source closure"
-}
+    "$size" "$digest" \
+    "$OMEGA_PATH_OMEGA_COMPILER_SOURCES" "canonical Omega D closure" "Omega D source closure"
+)
 
 # materialize_omega_compiler DEST : write the canonical packed compiler D
 # Epsilon source to DEST after the bound identity check. source-closure
