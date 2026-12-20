@@ -1132,6 +1132,23 @@ public machine test_only_a_full_path_or_unique_leaf_selects_a_published_helper()
     require_true(selected_helper(|helpers|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "work"), 1, 20));
 }
 
+machine expect_identity(
+    identity: @[u8],
+    expected_path: @[u8]
+)
+    crashes? Trap {
+    require_true(identity.length > 512);
+    transition expected_path.length <= identity.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            require_true(bytes_equal_test(@identity[..expected_path.length], expected_path));
+            require_true(bytes_equal_test(@identity[expected_path.length..], "[m10]"));
+        }
+    }
+}
+
 public machine test_report_cycles_partial_helpers_and_rendering()
     satisfies SourceComplexityTests::run
     crashes? Trap {
@@ -1328,7 +1345,7 @@ public machine test_report_cycles_partial_helpers_and_rendering()
         && main_report.steps_used > 0u64 && main_report.step_limit == 1000u64);
 
     mutable text_buf: [u8; 2048];
-    let rendered: |report|::RenderOutcome = |report|::render_complexity_report(
+    let rendered: |report|::RenderedReport = |report|::render_complexity_report(
         @main_report,
         report_names,
         @report_starts[..],
@@ -1339,6 +1356,33 @@ public machine test_report_cycles_partial_helpers_and_rendering()
     require_true(rendered.ok && rendered.written_length > 0u64);
     let expected_prefix: @[u8] = "Advisory Psi logical work \xC2\xB7 schedule 1 \xC2\xB7 units per invocation under checked entry requirements\nEntry app::main[m10]\nWork ceiling \xE2\x89\xA4 5 units (at maxima: 5)\nBudget 10 units \xC2\xB7 covered by ceiling\n";
     require_true(rendered.written_length >= expected_prefix.length && bytes_equal_test(@text_buf[0u64..expected_prefix.length], expected_prefix));
+
+    require_true(bytes_equal_test(|report|::selection_text(rendered, @text_buf[..]), "app::main[m10]"));
+    require_true(|report|::selection_text(rendered, @text_buf[..1]).length == 0);
+
+    // The former 512-byte selection buffer lost long but valid paths.
+    let long_path: @[u8] = "module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::module::retained";
+    let starts: [u64; 1] = [0];
+    let lengths: [u64; 1] = [long_path.length];
+    let long_report: |report|::RenderedReport = |report|::render_complexity_report(
+        @main_report,
+        long_path,
+        @starts[..],
+        @lengths[..],
+        @partial_helpers[..],
+        @mutable text_buf[..]
+    );
+    let identity: @[u8] = |report|::selection_text(long_report, @text_buf[..]);
+    expect_identity(identity, long_path);
+    let too_short: |report|::RenderedReport = |report|::render_complexity_report(
+        @main_report,
+        long_path,
+        @starts[..],
+        @lengths[..],
+        @partial_helpers[..],
+        @mutable text_buf[..512]
+    );
+    require_true(!too_short.ok && |report|::selection_text(too_short, @text_buf[..]).length == 0);
 
     // Review comparison: same report -> unchanged; cheaper helper (3 vs 5) -> decreased;
     // more expensive (5 vs 3) -> increased.
@@ -1398,7 +1442,7 @@ public machine test_report_cycles_partial_helpers_and_rendering()
         @mutable summary_table[..],
         @mutable partial_helpers[..]
     );
-    let no_entry_rendered: |report|::RenderOutcome = |report|::render_complexity_report(
+    let no_entry_rendered: |report|::RenderedReport = |report|::render_complexity_report(
         @no_entry_report,
         report_names,
         @report_starts[..],
@@ -1407,6 +1451,7 @@ public machine test_report_cycles_partial_helpers_and_rendering()
         @mutable text_buf[..]
     );
     let expected_no_entry: @[u8] = "Advisory Psi logical work \xC2\xB7 schedule 1 \xC2\xB7 units per invocation under checked entry requirements\nUnknown: no executable entry. Select --machine.\n";
+    require_true(bytes_equal_test(|report|::selection_text(no_entry_rendered, @text_buf[..]), "none"));
     require_true(no_entry_rendered.ok && bytes_equal_test(@text_buf[0u64..no_entry_rendered.written_length], expected_no_entry));
     require_true(|report|::review_complexity_reports(@no_entry_report, @main_report) == |wa|::REVIEW_INCOMPLETE);
 
@@ -1439,7 +1484,7 @@ public machine test_report_cycles_partial_helpers_and_rendering()
         && !failed_report.partial_helpers_truncated && partial_helpers[0u64].machine_id == 10u64 && partial_helpers[0u64].outcome_kind == |report|::PARTIAL_OUTCOME_NUMERIC
         && partial_helpers[0u64].bound.maximum == 5u64 && partial_helpers[1u64].machine_id == 20u64 && partial_helpers[1u64].outcome_kind == |report|::PARTIAL_OUTCOME_NUMERIC
         && partial_helpers[1u64].bound.maximum == 3u64);
-    let failed_rendered: |report|::RenderOutcome = |report|::render_complexity_report(
+    let failed_rendered: |report|::RenderedReport = |report|::render_complexity_report(
         @failed_report,
         report_names,
         @report_starts[..],
@@ -1456,7 +1501,7 @@ public machine test_report_cycles_partial_helpers_and_rendering()
     // Budget above ceiling (ceiling 5 > budget 2) renders "ceiling above budget, overrun not established".
     mutable over_budget_report: |report|::ComplexityReport = main_report;
     over_budget_report.budget = 2u64;
-    let over_rendered: |report|::RenderOutcome = |report|::render_complexity_report(
+    let over_rendered: |report|::RenderedReport = |report|::render_complexity_report(
         @over_budget_report,
         report_names,
         @report_starts[..],
@@ -1485,7 +1530,7 @@ public machine test_report_cycles_partial_helpers_and_rendering()
         failure_status: |wa|::STATUS_LIMIT,
         bound: |wa|::bound_units(0u64)
     };
-    let mixed_partials_rendered: |report|::RenderOutcome = |report|::render_complexity_report(
+    let mixed_partials_rendered: |report|::RenderedReport = |report|::render_complexity_report(
         @failed_report,
         report_names,
         @report_starts[..],
