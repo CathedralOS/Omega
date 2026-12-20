@@ -18,16 +18,19 @@ use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {wire}/record_views.omg as views;
+use {compiler_build_inputs_source_consumption}/checked_sources.omg as checked;
+use {build_inputs_declarations_and_library}/build_declarations.omg as purpose;
 
 public data Record [copy] {
     slot: u64;
     marker: |handles|::MintedMarker;
+    program_fingerprint: [u8; 32];
     directory: u64;
     key: [u8; 32];
     content: [u8; 32];
     entry: |entries|::PackageBuildEntryRow;
     consumption: [u8; 32];
-    units: u64;
+    custody: |checked|::CheckedSourceCustody;
     queries: u64;
     product_files: u64;
     profile: u8;
@@ -89,10 +92,15 @@ machine counts(
     (queries == 0) == (product_files == 0) && queries <= |publish|::CANONICAL_MAX_OPS && product_files <= |sources|::SRC_MAX_FILES && units == |prelude|::LOCAL_BASE + 1 +| product_files
 }
 
-public machine valid_counts(
+public machine valid_custody(
     record: Record
 ) -> bool {
-    counts(record.queries, record.product_files, record.units)
+    let custody: |checked|::CheckedSourceCustody = record.custody;
+    let handle: u64 = record.marker.opaque_identity;
+    |checked|::custody_require_owner(custody, record.program_fingerprint) == |checked|::CUSTODY_OK && custody.has_package_subject && custody.has_package_purpose
+        && custody.package_purpose == |purpose|::PURPOSE_BUILD && custody.package_root == handle && custody.closure_digest == handle && custody.consumption_commitment_digest == handle
+        && custody.build.has_build_execution_profile && custody.build.build_execution_profile == record.profile as u64 && custody.toolchain_source_count == |prelude|::PRELUDE_UNIT_COUNT
+        && counts(record.queries, record.product_files, custody.build.source_file_count)
 }
 
 machine closure(
@@ -161,7 +169,7 @@ public machine retain(
                             Result::Invalid,
                         plan.binding_count != 0 || plan.service_count != 0 || plan.test_group_count != 0 || plan.dependency_count != 0 -> Result::Pending,
                         !|returned|::uses_default_proof_limit(plan) -> Result::Pending,
-                        _ -> bind(slot, marker, member, entry, seed, profile, queries, product_files)
+                        _ -> bind(slot, marker, session.program.program_fingerprint, member, entry, seed, profile, queries, product_files)
                     }
                 }
             }
@@ -169,9 +177,28 @@ public machine retain(
     }
 }
 
+// Seal before the child session can be reused. The marker addresses the
+// singleton package, closure and source commitment within this record.
+// Only the checked publication fingerprint identifies the program.
+machine seal(
+    program_fingerprint: [u8; 32],
+    handle: u64,
+    profile: u8,
+    units: u64
+) -> |checked|::CheckedSourceCustody {
+    let build: |checked|::BuildSourceCustody = |checked|::BuildSourceCustody {
+        source_file_count: units,
+        has_build_execution_profile: true,
+        build_execution_profile: profile as u64,
+        ..
+    };
+    |checked|::seal_source_custody(build, program_fingerprint, true, |purpose|::PURPOSE_BUILD, handle, handle, handle, |prelude|::PRELUDE_UNIT_COUNT)
+}
+
 machine bind(
     slot: u64,
     marker: |handles|::MintedMarker,
+    program_fingerprint: [u8; 32],
     member: |children|::Member,
     entry: |entered|::Evidence,
     seed: |consumed|::Seed,
@@ -191,12 +218,13 @@ machine bind(
                                         record: Record {
                                             slot: slot,
                                             marker: marker,
+                                            program_fingerprint: program_fingerprint,
                                             directory: directory,
                                             key: package_key,
                                             content: content,
                                             entry: row,
                                             consumption: digest,
-                                            units: count,
+                                            custody: seal(program_fingerprint, marker.opaque_identity, profile, count),
                                             queries: queries,
                                             product_files: product_files,
                                             profile: profile
@@ -233,7 +261,7 @@ public machine current(
     seed: |consumed|::Seed
 ) -> bool {
     transition {
-        record.slot != slot || slot >= batch.markers.length || record.profile != profile || !valid_counts(record) -> false,
+        record.slot != slot || slot >= batch.markers.length || record.profile != profile || !valid_custody(record) -> false,
         batch.markers[slot].status != |handles|::HANDLE_OK || batch.markers[slot].opaque_identity != record.marker.opaque_identity || batch.markers[slot].structural_type != record.marker.structural_type ->
             false,
         _ -> {
@@ -249,7 +277,8 @@ public machine current(
                 _ -> false
             };
             let captured: bool = match seed {
-                |consumed|::Seed::Captured { key, digest, count } -> record.units == count && same(record.key, key) && same(record.consumption, digest),
+                |consumed|::Seed::Captured { key, digest, count } ->
+                    record.custody.build.source_file_count == count && same(record.key, key) && same(record.consumption, digest),
                 _ -> false
             };
             source && selected && captured

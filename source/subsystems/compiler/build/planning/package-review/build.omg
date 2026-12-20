@@ -8,5 +8,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../providers" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-review" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../inputs/source/source-consumption" }));
     _ = builder.tests.group::<|prtest|::PackageReviewTests::run, |prtest|::with_package_review_bufs>();
 }

@@ -105,10 +105,6 @@ machine build(
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/source-text" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/build_execution/product-queries" })
-    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/interpreter" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/activation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/host/requests" }));

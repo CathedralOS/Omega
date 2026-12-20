@@ -2,6 +2,7 @@
 // Validates 1:1 parity with `authority_review/{authority,hosted_services,native_execution,unsafe_authority/admission}.rs`
 // and `package_review.rs::reviewed_build_requests`.
 
+use {compiler_build_inputs_source_consumption}/checked_sources.omg as checked;
 use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
 use {compiler_foundation}/language-core/source_semantics.omg as ss;
 use {compiler_build_providers}/validation/acceptance.omg as acc;
@@ -2549,11 +2550,17 @@ public machine test_source_free_package_review_helpers(
     satisfies PackageReviewTests::run
     crashes? Trap
 {
-    // 1. SourceFreePolicySource::checked positive & negative twins.
-    require_true(|pp|::admit_source_free_policy_source(true, false, true) == |pp|::POLICY_SOURCE_OK);
-    require_true(|pp|::admit_source_free_policy_source(false, false, true) == |pp|::POLICY_SOURCE_ERR_OWNER_MISMATCH);
-    require_true(|pp|::admit_source_free_policy_source(true, true, true) == |pp|::POLICY_SOURCE_ERR_INCOMPLETE_PACKAGE);
-    require_true(|pp|::admit_source_free_policy_source(true, false, false) == |pp|::POLICY_SOURCE_ERR_INCOMPLETE_PACKAGE);
+    mutable owner: [u8; 32];
+    owner[31] = 17;
+    let build: |checked|::BuildSourceCustody = |checked|::BuildSourceCustody { .. };
+    let package: |checked|::CheckedSourceCustody = |checked|::seal_source_custody(build, owner, true, 0, 42, 88, 99, 0);
+    let standalone: |checked|::CheckedSourceCustody = |checked|::seal_source_custody(build, owner, false, 0, 0, 0, 0, 0);
+    require_true(|pp|::admit_source_free_policy_source(package, owner, false) == |pp|::POLICY_SOURCE_OK);
+    require_true(|pp|::admit_source_free_policy_source(package, owner, true) == |pp|::POLICY_SOURCE_ERR_INCOMPLETE_PACKAGE);
+    require_true(|pp|::admit_source_free_policy_source(standalone, owner, false) == |pp|::POLICY_SOURCE_ERR_INCOMPLETE_PACKAGE);
+    owner[31] = 18;
+    require_true(|pp|::admit_source_free_policy_source(package, owner, false) == |pp|::POLICY_SOURCE_ERR_OWNER_MISMATCH);
+    require_true(|pp|::admit_source_free_policy_source(standalone, owner, true) == |pp|::POLICY_SOURCE_ERR_OWNER_MISMATCH);
 
     // 2. owns_in_scope_from_file positive & negative twins.
     require_true(|pp|::owns_in_scope_from_file(true, false, 1u8, 1u8, true, 777u64, 777u64));

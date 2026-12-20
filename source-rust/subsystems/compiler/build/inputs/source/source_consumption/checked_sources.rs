@@ -19,13 +19,8 @@ pub struct BuildSourceCustody {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum CheckedSourceOwner {
-    SourceFree([u8; 32]),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedSourceCustody {
-    owner: CheckedSourceOwner, // Binds this sealed custody record to one exact source-free owner token.
+    owner_token: [u8; 32], // Fingerprint of the checked program that owns these sources.
     build: BuildSourceCustody,
     package_purpose: Option<crate::build_declarations::DependencyPurpose>,
     package_subject: Option<PackageCompilationSubject>, // `Some` for package-aware compilations; `None` for standalone runs.
@@ -38,7 +33,7 @@ pub struct CheckedSourceCustody {
 
 impl BuildSourceCustody {
     /// Export the activation's own generated sources bound to the compilation's
-    /// source consumption commitment without touching legacy `TypedTrees`.
+    /// source consumption commitment.
     pub fn package_build_handoff_from_source_files<'a>(
         &self,
         source_files: impl IntoIterator<Item = &'a source_admission::SourceFile>,
@@ -63,8 +58,7 @@ impl BuildSourceCustody {
     }
 
     /// Seal source-consumption custody directly from admitted source files,
-    /// exact toolchain source identities, and an owner digest without retaining
-    /// legacy `FrozenTypedTrees`.
+    /// exact toolchain source identities, and the checked program fingerprint.
     pub fn seal_source_free<'a>(
         self,
         source_files: impl IntoIterator<Item = &'a source_admission::SourceFile>,
@@ -82,7 +76,7 @@ impl BuildSourceCustody {
             })
             .transpose()?;
         Ok(CheckedSourceCustody {
-            owner: CheckedSourceOwner::SourceFree(owner_token),
+            owner_token,
             build: self,
             package_purpose: package_inputs.map(PackageCompilationInputs::compilation_purpose),
             package_subject,
@@ -106,16 +100,9 @@ impl CheckedSourceCustody {
             .find(|binding| binding.role() == role)
     }
 
-    pub fn is_source_free(&self) -> bool {
-        matches!(self.owner, CheckedSourceOwner::SourceFree(_))
-    }
-
-    /// Verify that a source-free custody record matches `owner_token`, failing
-    /// closed on legacy-sealed custody or mismatched tokens.
+    /// Require the fingerprint of the program that sealed this custody record.
     pub fn require_source_free_owner(&self, owner_token: [u8; 32]) -> Result<(), Diagnostic> {
-        let matches =
-            matches!(self.owner, CheckedSourceOwner::SourceFree(token) if token == owner_token);
-        if !matches {
+        if self.owner_token != owner_token {
             return Err(Diagnostic::error(
                 "source consumption custody belongs to another source-free owner",
             )
@@ -207,16 +194,17 @@ mod tests {
     }
 
     #[test]
-    fn source_free_seal_binds_owner_and_fails_closed_across_modes() {
+    fn source_custody_binds_the_full_program_fingerprint() {
         let token = [42u8; 32];
-        let other_token = [99u8; 32];
+
         let seal = build()
             .seal_source_free(std::iter::empty(), Vec::new(), token, None)
             .unwrap();
-        assert!(seal.is_source_free());
         assert!(seal.require_source_free_owner(token).is_ok());
-        assert!(seal.require_source_free_owner(other_token).is_err());
-
-        // Cross-mode check against a legacy FrozenTypedTrees fails closed.
+        for byte_index in 0..token.len() {
+            let mut other_token = token;
+            other_token[byte_index] ^= 1;
+            assert!(seal.require_source_free_owner(other_token).is_err());
+        }
     }
 }

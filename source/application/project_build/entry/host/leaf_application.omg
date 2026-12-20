@@ -11,9 +11,8 @@ use {build_evaluation_activation}/source_join.omg as join;
 use {build_host_requests}/activation_handles.omg as handles;
 use {build_inputs}/dependency_graph.omg as graph;
 use {build_inputs}/build_handoffs.omg as bundles;
-use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
-use {build_inputs_product_queries}/checked_sources.omg as checked;
+use {compiler_build_inputs_source_consumption}/checked_sources.omg as checked;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {pm_dependency_declarations_edit}/identity.omg;
 use {wire}/hashes/fnv1a.omg as fnv;
@@ -82,16 +81,14 @@ machine sealed(
     profile: u8
 ) -> bool {
     let marker: u64 = incoming.record.marker.opaque_identity;
-    let custody: |checked|::CheckedSourceCustody = incoming.custody;
+    let custody: |checked|::CheckedSourceCustody = incoming.record.custody;
     let saved: |checked|::HandoffBuildResult = incoming.handoff;
     let expected: |checked|::HandoffBuildResult = |checked|::custody_build_handoff(custody, true, profile as u64);
     marker != 0 && incoming.record.marker.status == |handles|::HANDLE_OK && incoming.record.marker.structural_type != 0 && incoming.record.profile == profile
-        && |leaf|::valid_counts(incoming.record) && custody.build.source_file_count == incoming.record.units && custody.toolchain_source_count == |prelude|::PRELUDE_UNIT_COUNT
-        && |checked|::custody_require_owner(custody, marker) == |checked|::CUSTODY_OK && expected.status == |checked|::CUSTODY_OK && saved.status == expected.status
-        && expected.purpose == |graph|::PURPOSE_BUILD && saved.purpose == expected.purpose && expected.root_package == marker && saved.root_package == expected.root_package
-        && expected.closure_digest == marker && saved.closure_digest == expected.closure_digest && expected.consumption_commitment_digest == marker
-        && saved.consumption_commitment_digest == expected.consumption_commitment_digest && saved.target_profile == expected.target_profile && expected.has_build_execution_profile
-        && saved.has_build_execution_profile && saved.build_execution_profile == expected.build_execution_profile
+        && |leaf|::valid_custody(incoming.record) && expected.status == |checked|::CUSTODY_OK && saved.status == expected.status && expected.purpose == |graph|::PURPOSE_BUILD
+        && saved.purpose == expected.purpose && expected.root_package == marker && saved.root_package == expected.root_package && expected.closure_digest == marker
+        && saved.closure_digest == expected.closure_digest && expected.consumption_commitment_digest == marker && saved.consumption_commitment_digest == expected.consumption_commitment_digest
+        && saved.target_profile == expected.target_profile && expected.has_build_execution_profile && saved.has_build_execution_profile && saved.build_execution_profile == expected.build_execution_profile
 }
 
 // Product reachability excludes Build edges. The two Product closures
