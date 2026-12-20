@@ -1830,13 +1830,13 @@ impl<'a> Permissions<'_, 'a> {
                 .get(position.1 as usize);
             // A selected body can account for its own writes, but it cannot
             // bound the effects of another service on a mutable operand.
-            if let Some(op) = operation
-                && call.owner == terminal_psi::InvocationOwner::Operation(op.id)
+            if let Some(operation) = operation
+                && call.owner == terminal_psi::InvocationOwner::Operation(operation.id)
                 && let OperationKind::BoundaryCall {
                     boundary,
                     structural_arguments,
                     ..
-                } = &op.kind
+                } = &operation.kind
                 && structural_arguments.iter().any(|argument| {
                     argument.access == terminal_psi::StructuralAccess::MutableBorrow
                 })
@@ -1849,7 +1849,34 @@ impl<'a> Permissions<'_, 'a> {
                             .any(|service| !self.module.is_core_operand_bounded_service(service))
                     })
             {
-                return Ok(None);
+                // A direct calling signature without callbacks can still lend
+                // entirely unrestricted storage. Prove this from every actual
+                // operand, independently of what the foreign code may write.
+                // Neither a routed body nor an authorized provider's access to
+                // a protected domain proves that for another service.
+                if boundary_accesses::routed_bodies(&self.routed_providers, *boundary).is_some()
+                    || !self
+                        .module
+                        .boundary_calling_abi(*boundary)
+                        .is_ok_and(|signature| {
+                            signature.storage.as_ref().is_ok_and(|storage| {
+                                storage.telescope.binders.is_empty()
+                                    && storage.telescope.direct_callbacks.is_empty()
+                            })
+                        })
+                    || !self.ungoverned_boundary_call(
+                        machine,
+                        *position,
+                        operation,
+                        call,
+                        scalar_type,
+                        false,
+                    )?
+                {
+                    return Ok(None);
+                }
+                sites.push((*position, call.owner));
+                continue;
             }
             if let Some(op) = operation
                 && call.owner == terminal_psi::InvocationOwner::Operation(op.id)
@@ -1892,7 +1919,7 @@ impl<'a> Permissions<'_, 'a> {
                 continue;
             }
             if let Some(op) = operation
-                && self.ungoverned_boundary_call(machine, *position, op, call, scalar_type)?
+                && self.ungoverned_boundary_call(machine, *position, op, call, scalar_type, true)?
             {
                 sites.push((*position, call.owner));
                 continue;
@@ -1954,6 +1981,7 @@ impl<'a> Permissions<'_, 'a> {
         operation: &Operation,
         call: &crate::descriptor_results::DescriptorInvocation,
         scalar_type: impl Fn(ValueId) -> Option<semantic_vocabulary::ScalarType>,
+        allow_boundary_authority: bool,
     ) -> Judged<bool> {
         let OperationKind::BoundaryCall {
             boundary,
@@ -1972,6 +2000,7 @@ impl<'a> Permissions<'_, 'a> {
         };
         if header.declaration.is_none()
             || header.attachment.is_some()
+            || (!allow_boundary_authority && header.service_reach_is_installation_bound)
             || arguments.len() != header.scalar_parameters.len()
             || !arguments
                 .iter()
@@ -2018,6 +2047,7 @@ impl<'a> Permissions<'_, 'a> {
                             0,
                         )
                         .is_ok_and(|leaves| leaves.is_empty())
+                            || !allow_boundary_authority
                             || !self.boundary_authorizes_issuance(header, id)
                     });
                 if result_governed_unauthorized
@@ -2042,7 +2072,9 @@ impl<'a> Permissions<'_, 'a> {
                     .map(|row| row.domain),
             ) {
                 if has_operation_rules(self.module, id) {
-                    if !self.boundary_authorizes_access(header, id, formal.access) {
+                    if !allow_boundary_authority
+                        || !self.boundary_authorizes_access(header, id, formal.access)
+                    {
                         return Ok(false);
                     }
                     if !allowed_domains.contains(&id) {

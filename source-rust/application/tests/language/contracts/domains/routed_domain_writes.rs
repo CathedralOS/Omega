@@ -843,7 +843,7 @@ fn native_mutable_byte_view_checks_the_callers_backing() {
     let source = r#"use {omega}/language/core/memory/access.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
-use {omega}/language/core/memory/unsafe.omg as trust;
+use {omega}/language/core/memory/unsafe.omg;
 use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
 
 public data Page {
@@ -875,36 +875,36 @@ public boundary trait Native {
         out: @mutable [u8],
         length: u32
     ) -> i32
-        reaches Native;
+        reaches REACH;
 }
 machine fill(
     out: @mutable [u8]
 )
-    reaches Native
+    reaches REACH
 {
     _ = Native::read(0, out, 1);
 }
 machine relay(
     pages: @mutable Pages
 )
-    reaches Native
+    reaches REACH
 {
     fill(@mutable pages.ARRAY[1..3]);
 }
 public machine main()
-    reaches Native + |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution
+    reaches Native + |native_exec|::NativeImageLoad + |unsafe|::ForeignCodeExecution
 {
     mutable pages: Pages = Pages { fixed: seal_page(), scratch: [0, 0, 0, 0] };
     relay(@mutable pages);
 }"#;
     let build = r#"use main.omg as app;
 use {omega}/language/core/process/external_binding.omg as native;
-use {omega}/language/core/memory/unsafe.omg as trust;
+use {omega}/language/core/memory/unsafe.omg;
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Application { name: "native_views" };
-    Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
+    Build::enable_unsafe::<|unsafe|::ForeignCodeExecution>(builder);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind_native::<|app|::Native::read>(
         builder,
@@ -914,11 +914,16 @@ machine build(
         }
     );
 }"#;
-    for (label, field, allowed) in [
-        ("native-writable-slice", "scratch", true),
-        ("native-sealed-slice", "fixed.bytes", false),
+    // Naming the foreign call's execution authority must not hide the
+    // actual borrow, or let an import write through a protected sibling.
+    let execution = "|unsafe|::ForeignCodeExecution";
+    for (label, effect, field, allowed) in [
+        ("native-writable-slice", "Native", "scratch", true),
+        ("native-sealed-slice", "Native", "fixed.bytes", false),
+        ("foreign-writable-slice", execution, "scratch", true),
+        ("foreign-sealed-slice", execution, "fixed.bytes", false),
     ] {
-        let main = source.replace("ARRAY", field);
+        let main = source.replace("ARRAY", field).replace("REACH", effect);
         let (ok, report) = project::check(
             label,
             &[("main.omg", &main), ("build.omg", build)],
