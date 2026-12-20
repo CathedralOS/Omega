@@ -532,6 +532,49 @@ machine write_full_machine_contract(
 // Test 1: Empty callable catalog & non-empty machine_envelopes / boundary_envelopes / declaration_envelopes
 // =========================================================================
 
+public machine test_scalar_parameter_positions_follow_the_contract()
+    satisfies CallableAndContractCatalogTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 1400];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    check_write(|wire|::write_u8(@mutable writer, @mutable bytes[..], 0));
+    mutable contract: |catalog|::MachineContractSummary;
+    contract.parameters_start = writer.offset;
+    contract.scalar_parameter_count = 65;
+    check_write(|wire|::write_u32(@mutable writer, @mutable bytes[..], 65));
+    write_parameters(@mutable writer, @mutable bytes[..], 0);
+    contract.parameter_order_start = writer.offset;
+    require_true(|catalog|::scalar_parameter_position(@bytes[..], @contract, 101) == 1);
+    require_true(|catalog|::scalar_parameter_position(@bytes[..], @contract, 164) == 64);
+    require_true(|catalog|::scalar_parameter_position(@bytes[..], @contract, 165) == 65);
+    require_true(|catalog|::scalar_parameter_position(@bytes[..], @contract, 166) == 0);
+    require_true(|catalog|::scalar_parameter_position(@bytes[..], @contract, 0) == 0);
+    contract.parameter_order_start = writer.offset -| 1;
+    require_true(|catalog|::scalar_parameter_position(@bytes[..], @contract, 165) == 0);
+
+    machine write_parameters(
+        writer: @mutable |wire|::WireWriter,
+        bytes: @mutable [u8],
+        index: u64
+    )
+        requires index <= 65
+        terminates by 65 - index
+        crashes? Trap {
+        transition index == 65 {
+            true -> {},
+            false -> {
+                check_write(|wire|::write_id(writer, bytes, 101 + index));
+                match index == 0 {
+                    true -> check_write(|wire|::write_u8(writer, bytes, |places|::SCALAR_BOOLEAN)),
+                    false -> write_u64_scalar_type(writer, bytes)
+                };
+                check_write(|wire|::write_u64(writer, bytes, 0));
+                write_parameters(writer, bytes, index + 1)
+            }
+        }
+    }
+}
+
 public machine test_invocation_authorities_are_ordered()
     satisfies CallableAndContractCatalogTests::run
     crashes? Trap {

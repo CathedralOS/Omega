@@ -2115,7 +2115,7 @@ public machine test_allocation_eligibility_library_lifetime_visits_and_claims()
     // 6. Helper claim emission via AllocationIndex (`helper (operation 42)`, `LIFETIME_CALL`, `max_visits = 13`).
     let s_caller: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "caller");
     let s_helper: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "helper");
-    mutable claims: [|allocation|::ActivationClaim; 1] = [|allocation|::ActivationClaim { machine_id: 50u64, operation_id: 42u64, bound: 1024u64, has_requested: false, requested: 0u64, has_parameter_ordinal: true, parameter_ordinal: 1, callee_name: s_helper }];
+    mutable claims: [|allocation|::ActivationClaim; 1] = [|allocation|::ActivationClaim { machine_id: 50u64, operation_id: 42u64, bound: 1024u64, has_requested: false, requested: 0u64, parameter_position: 2, callee_name: s_helper }];
     |allocation|::sort_activation_claims(@mutable claims[..], 0u64, 1u64);
     mutable argument_bytes: [u8; 21];
     argument_bytes[1] = 2;
@@ -2472,8 +2472,7 @@ machine fill_rev_claims_loop(
                 bound: 1024u64,
                 has_requested: false,
                 requested: 0u64,
-                has_parameter_ordinal: false,
-                parameter_ordinal: 0u64,
+                parameter_position: 0,
                 callee_name: |model|::empty_text_slice()
             };
             fill_rev_claims_loop(claims, count, idx + 1u64)
@@ -3342,7 +3341,7 @@ public machine test_analysis_constraints_layout_allocation_and_model_hardening()
 
     // 4. `collect_allocation_findings` skips malformed LIFETIME_CALL callee claim when text_pool cannot fit formatted via string.
     let alloc_sites: [|allocation|::AllocationSiteOp; 1] = [|allocation|::AllocationSiteOp { block_id: 2u64, block_index: 0u64, operation_id: 5u64, site_kind: |allocation|::ALLOC_SITE_MODULE_CALL, claim_bound: 0u64, committed_value_id: 0u64, established_case_id: 0u64, has_structural_result: false, callee_machine_id: 77u64, declared_path: |model|::empty_text_slice(), scalar_arguments: |call_arguments|::ScalarArguments { .. }, structural_args_count: 0u64, lifetime_op: |lifetime|::LifetimeOp { operation_id: 0u64, kind: |lifetime|::LIFE_OP_OTHER, has_result_place: false, result_place_id: 0u64, source_place_id: 0u64, source_path_empty: false, source_is_owned: false, destination_place_id: 0u64 }, has_location: false, location: |model|::empty_location() }];
-    let claims: [|allocation|::ActivationClaim; 1] = [|allocation|::ActivationClaim { machine_id: 77u64, operation_id: 9u64, bound: 256u64, has_requested: true, requested: 128u64, has_parameter_ordinal: false, parameter_ordinal: 0u64, callee_name: s_helper }];
+    let claims: [|allocation|::ActivationClaim; 1] = [|allocation|::ActivationClaim { machine_id: 77u64, operation_id: 9u64, bound: 256u64, has_requested: true, requested: 128u64, parameter_position: 0, callee_name: s_helper }];
     mutable empty_arguments: [u8; 1];
     let empty_u64: [u64; 1] = [0u64];
     let empty_lits: [|visits|::ScalarLiteral; 1] = [|visits|::ScalarLiteral { value_id: 0u64, unsigned_value: 0u64 }];
