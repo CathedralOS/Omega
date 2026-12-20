@@ -630,3 +630,116 @@ fn unlinked_open_directory_refuses_new_entries_and_prevents_capacity_leaks() {
     );
     assert_eq!(fs.stored, 0);
 }
+
+#[test]
+fn open_create_directory_and_unknown_at_flags_are_refused() {
+    let mut fs = PrivateLinuxFilesystem::new();
+    // `O_CREAT | O_DIRECTORY` on a nonexistent path must fail with ENOTDIR without creating a file.
+    assert_eq!(
+        open(
+            &mut fs,
+            "/not_a_dir",
+            super::O_CREAT | super::O_WRONLY | 0o200000
+        ),
+        -super::ENOTDIR
+    );
+    assert_eq!(open(&mut fs, "/not_a_dir", 0), -super::ENOENT);
+
+    let fd = open(&mut fs, "/file", super::O_CREAT | super::O_WRONLY) as i32;
+    assert!(fd >= 3);
+    assert_eq!(fs.close(fd), 0);
+
+    let file = path("/file");
+    let link = path("/link");
+    let mut stat = [0u8; 144];
+
+    assert_eq!(
+        fs.call(
+            Op::Unlinkat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&file),
+                K::Value(0x1000),
+            ],
+        ),
+        -super::EINVAL
+    );
+    assert_eq!(
+        fs.call(
+            Op::Linkat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&file),
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&link),
+                K::Value(super::AT_SYMLINK_NOFOLLOW),
+            ],
+        ),
+        -super::EINVAL
+    );
+    assert_eq!(
+        fs.call(
+            Op::Newfstatat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&file),
+                K::Output(&mut stat),
+                K::Value(0x8000),
+            ],
+        ),
+        -super::EINVAL
+    );
+    assert_eq!(
+        fs.call(
+            Op::Fchownat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&file),
+                K::Value(0),
+                K::Value(0),
+                K::Value(super::AT_EMPTY_PATH),
+            ],
+        ),
+        -super::EINVAL
+    );
+
+    // Valid flags still succeed and the original file was not unlinked.
+    assert_eq!(
+        fs.call(
+            Op::Linkat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&file),
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&link),
+                K::Value(super::AT_SYMLINK_FOLLOW),
+            ],
+        ),
+        0
+    );
+    assert_eq!(
+        fs.call(
+            Op::Newfstatat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&link),
+                K::Output(&mut stat),
+                K::Value(super::AT_SYMLINK_NOFOLLOW),
+            ],
+        ),
+        0
+    );
+    assert_eq!(
+        fs.call(
+            Op::Fchownat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&link),
+                K::Value(-1),
+                K::Value(-1),
+                K::Value(super::AT_SYMLINK_NOFOLLOW),
+            ],
+        ),
+        0
+    );
+}

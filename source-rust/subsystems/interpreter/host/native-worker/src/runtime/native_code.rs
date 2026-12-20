@@ -145,15 +145,27 @@ impl Drop for Library {
     }
 }
 
+#[cfg(any(windows, test))]
+fn encode_wide_nul_terminated(units: impl IntoIterator<Item = u16>) -> io::Result<Vec<u16>> {
+    let mut encoded = Vec::new();
+    for unit in units {
+        if unit == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "native image path contains NUL",
+            ));
+        }
+        encoded.push(unit);
+    }
+    encoded.push(0);
+    Ok(encoded)
+}
+
 #[cfg(windows)]
 impl Library {
     fn open(path: &Path) -> io::Result<Self> {
         use std::os::windows::ffi::OsStrExt;
-        let path = path
-            .as_os_str()
-            .encode_wide()
-            .chain([0])
-            .collect::<Vec<_>>();
+        let path = encode_wide_nul_terminated(path.as_os_str().encode_wide())?;
         let raw = unsafe {
             windows_sys::Win32::System::LibraryLoader::LoadLibraryExW(
                 path.as_ptr(),
@@ -203,5 +215,15 @@ mod tests {
 
         let zero_extent = NativeValue::zeroed(0, 1).unwrap();
         assert!(zero_extent.bytes().is_empty());
+    }
+
+    #[test]
+    fn wide_image_path_encoding_rejects_interior_nul() {
+        assert_eq!(
+            encode_wide_nul_terminated("adapter.dll".encode_utf16()).unwrap(),
+            "adapter.dll\0".encode_utf16().collect::<Vec<_>>()
+        );
+        let err = encode_wide_nul_terminated("safe.dll\0ignored".encode_utf16()).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
     }
 }

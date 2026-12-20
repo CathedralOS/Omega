@@ -132,6 +132,9 @@ impl PrivateLinuxFilesystem {
                 if lookup.trailing_slash {
                     return Err(EISDIR);
                 }
+                if flags & directory_flag != 0 {
+                    return Err(ENOTDIR);
+                }
                 self.creatable(&lookup)?;
                 let permissions = (mode as u32) & 0o7777 & !UMASK;
                 let node = self.insert_node(Contents::File(Vec::new()), permissions);
@@ -297,6 +300,9 @@ impl PrivateLinuxFilesystem {
     }
 
     pub(super) fn unlinkat(&mut self, at: i32, path: &[u8], flags: i64) -> Result<(), i64> {
+        if flags & !AT_REMOVEDIR != 0 {
+            return Err(EINVAL);
+        }
         let lookup = self.lookup(at, path, FinalSymlink::NoFollow)?;
         let Some(node) = lookup.node else {
             return Err(ENOENT);
@@ -432,6 +438,9 @@ impl PrivateLinuxFilesystem {
         to: &[u8],
         flags: i64,
     ) -> Result<(), i64> {
+        if flags & !AT_SYMLINK_FOLLOW != 0 {
+            return Err(EINVAL);
+        }
         let node = self.existing(from_at, from, flags & AT_SYMLINK_FOLLOW != 0)?;
         if self.is_directory(node) {
             return Err(EPERM);
