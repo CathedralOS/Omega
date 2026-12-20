@@ -2719,7 +2719,6 @@ fn attach_provider_contracts(
             .methods
             .iter()
             .filter(|method| method.requirement_owner == selection.schema_name)
-            .chain(selection.methods.iter())
             .find_map(|method| {
                 let bid = method.boundary_id?;
                 let owning_service = elaboration
