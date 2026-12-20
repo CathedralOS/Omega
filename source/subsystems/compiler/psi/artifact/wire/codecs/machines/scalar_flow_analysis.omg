@@ -5,11 +5,11 @@ use codecs/machines/scalar_crash_guards.omg as crash_guards;
 data BlockGraph {
     root: u64;
     used: u64;
-    offsets: [u64; 513];
-    targets: [u64; 1024];
-    order: [u64; 512];
-    stack: [u64; 512];
-    reached: [bool; 512];
+    offsets: [u64; |scalar|::MAX_BLOCKS + 1];
+    targets: [u64; |scalar|::MAX_BLOCKS * 2];
+    order: [u64; |scalar|::MAX_BLOCKS];
+    stack: [u64; |scalar|::MAX_BLOCKS];
+    reached: [bool; |scalar|::MAX_BLOCKS];
 }
 
 // Publication and inspection share the scalar flow check. A guaranteed
@@ -40,8 +40,8 @@ machine analyze(
         !rows(table, body, walk, 0) || walk.used > walk.targets.length -> |scalar|::ControlFlow { valid: false, cyclic: false },
         _ -> {
             walk.root = root - body.first_block;
-            mutable marks: [u8; 512];
-            mutable cursors: [u64; 512];
+            mutable marks: [u8; |scalar|::MAX_BLOCKS];
+            mutable cursors: [u64; |scalar|::MAX_BLOCKS];
             let order: |graph|::PostorderCycleResult = |graph|::csr_postorder_and_cycle_check(
                 @walk.offsets[..],
                 @walk.targets[..],
@@ -66,11 +66,11 @@ machine analyze(
         walk: @mutable BlockGraph,
         index: u64
     ) -> bool
-        requires index <= 512
-        terminates by 512 - index {
+        requires index <= |scalar|::MAX_BLOCKS
+        terminates by |scalar|::MAX_BLOCKS - index {
         transition {
             index == body.block_count -> true,
-            index >= 512 || body.first_block >= 512 - index -> false,
+            index >= |scalar|::MAX_BLOCKS || body.first_block >= |scalar|::MAX_BLOCKS - index -> false,
             _ -> {
                 let row: |scalar|::ScalarBlock = table.rows[body.first_block + index];
                 let ok: bool = match row.exit {
@@ -153,7 +153,7 @@ public machine prepare_flow(
         base: u64,
         remaining: u64
     ) -> bool
-        requires parents.length <= 512, remaining <= parents.length, base <= 512 - parents.length
+        requires parents.length <= |scalar|::MAX_BLOCKS, remaining <= parents.length, base <= |scalar|::MAX_BLOCKS - parents.length
         terminates by remaining {
         transition remaining == 0 {
             true -> true,

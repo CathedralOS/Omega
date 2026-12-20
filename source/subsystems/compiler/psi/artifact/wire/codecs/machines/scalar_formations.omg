@@ -13,8 +13,8 @@ public data RuntimeSites {
 public data TailSites {
     count: u64;
     owner_edge: u64;
-    edges: [u64; 512];
-    callees: [u64; 512];
+    edges: [u64; |scalar|::MAX_BLOCKS];
+    callees: [u64; |scalar|::MAX_BLOCKS];
 }
 
 // Rust sorts formations by (kind, identity). The edge suffix interleaves

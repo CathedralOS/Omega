@@ -227,8 +227,8 @@ machine call_graph_reaches_machine(
             true,
         start_idx == forbidden_idx -> true,
         _ -> {
-            mutable visited: [bool; 128];
-            mutable queue: [u64; 128];
+            mutable visited: [bool; |canon|::CANONICAL_MAX_MACHINES];
+            mutable queue: [u64; |canon|::CANONICAL_MAX_MACHINES];
             visited[start_idx] = true;
             queue[0] = start_idx;
             bfs(input, forbidden_idx, @mutable visited, @mutable queue, 0u64, 1u64)
@@ -239,19 +239,19 @@ machine call_graph_reaches_machine(
         input: @|canon|::CanonicalPublishInput,
         caller: |canon|::PublishedMachineSpec,
         forbidden_idx: u64,
-        visited: @mutable [bool; 128],
-        queue: @mutable [u64; 128],
+        visited: @mutable [bool; |canon|::CANONICAL_MAX_MACHINES],
+        queue: @mutable [u64; |canon|::CANONICAL_MAX_MACHINES],
         tail: u64,
         cand: u64
     ) -> u64
-        requires tail <= 128u64, cand <= |canon|::CANONICAL_MAX_MACHINES
+        requires tail <= |canon|::CANONICAL_MAX_MACHINES, cand <= |canon|::CANONICAL_MAX_MACHINES
         terminates by |canon|::CANONICAL_MAX_MACHINES - cand {
         transition {
             cand >= input.machine_count || cand >= |canon|::CANONICAL_MAX_MACHINES -> tail,
             !machine_directly_calls(input, caller, input.machines[cand].id, 0u64) ->
                 enqueue_callees_of(input, caller, forbidden_idx, visited, queue, tail, cand + 1u64),
-            cand == forbidden_idx -> 129u64,
-            visited[cand] || tail >= 128u64 -> enqueue_callees_of(input, caller, forbidden_idx, visited, queue, tail, cand + 1u64),
+            cand == forbidden_idx -> |canon|::CANONICAL_MAX_MACHINES + 1u64,
+            visited[cand] || tail >= |canon|::CANONICAL_MAX_MACHINES -> enqueue_callees_of(input, caller, forbidden_idx, visited, queue, tail, cand + 1u64),
             _ -> {
                 visited[cand] = true;
                 queue[tail] = cand;
@@ -263,13 +263,13 @@ machine call_graph_reaches_machine(
     machine bfs(
         input: @|canon|::CanonicalPublishInput,
         forbidden_idx: u64,
-        visited: @mutable [bool; 128],
-        queue: @mutable [u64; 128],
+        visited: @mutable [bool; |canon|::CANONICAL_MAX_MACHINES],
+        queue: @mutable [u64; |canon|::CANONICAL_MAX_MACHINES],
         head: u64,
         tail: u64
     ) -> bool
-        requires head <= tail, tail <= 128u64
-        terminates by 128u64 - head {
+        requires head <= tail, tail <= |canon|::CANONICAL_MAX_MACHINES
+        terminates by |canon|::CANONICAL_MAX_MACHINES - head {
         transition head == tail {
             true -> false,
             false -> {
@@ -279,7 +279,7 @@ machine call_graph_reaches_machine(
                     false -> {
                         let next_tail: u64 = enqueue_callees_of(input, input.machines[cur], forbidden_idx, visited, queue, tail, 0u64);
                         transition {
-                            next_tail > 128u64 -> true,
+                            next_tail > |canon|::CANONICAL_MAX_MACHINES -> true,
                             next_tail < tail -> true,
                             _ -> bfs(input, forbidden_idx, visited, queue, head + 1u64, next_tail)
                         }
