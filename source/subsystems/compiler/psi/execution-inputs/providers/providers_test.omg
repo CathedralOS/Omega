@@ -278,17 +278,11 @@ public machine test_component_provider_admission_and_invocation_scope(
     require_true(ok_code == |comp|::COMP_OK);
     require_true(|comp|::component_invocation_scope(@bufs.component) == |comp|::SCOPE_EXECUTABLE);
 
-    // Waiting and Effects-with-progress both escalate to OpenInterface.
-    bufs.component.progress_kind = |comp|::PROGRESS_WAITING;
+    // Token summary with an internal wait or callback escalates to OpenInterface.
+    bufs.component.progress_is_open_interface = true;
     require_true(|comp|::component_invocation_scope(@bufs.component) == |comp|::SCOPE_OPEN_INTERFACE);
 
-    bufs.component.progress_kind = |comp|::PROGRESS_EFFECTS;
-    bufs.component.effects_require_progress = false;
-    bufs.component.has_lock_order = true;
-    bufs.component.lock_order_has_progress = true;
-    require_true(|comp|::component_invocation_scope(@bufs.component) == |comp|::SCOPE_OPEN_INTERFACE);
-
-    bufs.component.lock_order_has_progress = false;
+    bufs.component.progress_is_open_interface = false;
     require_true(|comp|::component_invocation_scope(@bufs.component) == |comp|::SCOPE_EXECUTABLE);
 
     // Input and result membership lookup.
