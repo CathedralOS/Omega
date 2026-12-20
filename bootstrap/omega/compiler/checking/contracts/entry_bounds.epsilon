@@ -10949,14 +10949,27 @@ machine OmegaScalarCompiler::prove_call_slice_term(
     machine check_rel() {
         transition relation {
             OmegaSumRelation::AtMost -> inspect_term(self.equation_terms[term])
+            OmegaSumRelation::Strict -> inspect_strict_term(self.equation_terms[term])
             OmegaSumRelation::Equal -> self.prove_slice_len_eq_minus_const(source, state_index, before,
                 term, slice, first_argument, count, target, guard, truth)
+        }
+    }
+    machine inspect_strict_term(node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Addition{left, right} -> check_param_const_slack(left, right)
             _ -> 0
         }
     }
     machine inspect_term(node: OmegaEquationTerm) {
         transition node {
             OmegaEquationTerm::Addition{left, right} -> check_add_pair(left, right)
+            _ -> 0
+        }
+    }
+    machine check_param_const_slack(lt: i32, rt: i32) {
+        transition self.prove_call_slice_slack_order(source, state_index, before,
+            lt, rt, slice, relation, width, first_argument, count, target, guard, truth) {
+            1 -> 1
             _ -> 0
         }
     }
@@ -10988,6 +11001,7 @@ machine OmegaScalarCompiler::prove_call_slice_term(
     machine check_param_right(larg: i32, lt: i32, rt: i32) {
         transition self.equation_terms[rt] {
             OmegaEquationTerm::Parameter{rslot} -> check_match_sum(larg, self.equation_argument(rslot, first_argument, count, target))
+            OmegaEquationTerm::Constant{value} -> check_param_const_slack(lt, rt)
             _ -> check_diff_cancel(lt, rt, 1)
         }
     }
@@ -11001,7 +11015,19 @@ machine OmegaScalarCompiler::prove_call_slice_term(
     machine try_split_a(a_arg: i32, b_arg: i32, rslot: i32) {
         transition self.prove_expr_le_slice_minus(source, state_index, before, a_arg, b_arg, rslot, guard, truth, 4) {
             1 -> 1
-            _ -> self.prove_expr_le_slice_minus(source, state_index, before, b_arg, a_arg, rslot, guard, truth, 4)
+            _ -> try_split_b(a_arg, b_arg, rslot)
+        }
+    }
+    machine try_split_b(a_arg: i32, b_arg: i32, rslot: i32) {
+        transition self.prove_expr_le_slice_minus(source, state_index, before, b_arg, a_arg, rslot, guard, truth, 4) {
+            1 -> 1
+            _ -> try_sub_cancel_a(a_arg, b_arg)
+        }
+    }
+    machine try_sub_cancel_a(a_arg: i32, b_arg: i32) {
+        transition self.prove_sub_add_cancel_le_slice(source, state_index, before, a_arg, b_arg, slice, guard, truth) {
+            1 -> 1
+            _ -> self.prove_sub_add_cancel_le_slice(source, state_index, before, b_arg, a_arg, slice, guard, truth)
         }
     }
     machine check_diff_cancel(dt: i32, ot: i32, retry: i32) {
@@ -12113,6 +12139,281 @@ machine OmegaScalarCompiler::prove_subrange_pair_length_order(
             true -> 1
             _ -> 0
         }
+    }
+}
+
+// Prove `a_arg + b_arg <= slice.length` when `immutable_value_source(a_arg)` is
+// `(x - y) + k` (or `x - y` with `k == 0`), `y` matches `b_arg`, and
+// `x <= known_slice_length(slice) - k` (e.g. `q_len = (u_len - v_len) + 1`,
+// `u_len <= 32`, `u_words.length >= 33` -> `q_len + v_len <= u_words.length`).
+machine OmegaScalarCompiler::prove_sub_add_cancel_le_slice(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    a_arg: i32, b_arg: i32, slice: i32, guard: i32, truth: i32
+) -> i32 {
+    let cap: i32 = self.known_slice_length(source, slice);
+    transition (a_arg >= 0) && (b_arg >= 0) {
+        true -> resolve_cap(cap)
+        _ -> 0
+    }
+    machine resolve_cap(known: i32) {
+        transition known >= 0 {
+            true -> self.sub_add_cancel_with_cap(source, state_index, before, a_arg, b_arg, known, guard, truth)
+            _ -> check_entry_cap(self.slice_descriptor_slot(slice))
+        }
+    }
+    machine check_entry_cap(rslot: i32) {
+        transition (rslot >= 0) && (self.preserve_entry_place(state_index, before, rslot, 8) == 1) {
+            true -> scan_floor(rslot, 0)
+            _ -> 0
+        }
+    }
+    machine scan_floor(rslot: i32, idx: i32) {
+        transition idx < self.bound_count[state_index] {
+            true -> inspect_floor(rslot, idx, self.entry_bounds[self.bound_first[state_index] + idx])
+            _ -> 0
+        }
+    }
+    machine inspect_floor(rslot: i32, idx: i32, b: OmegaEntryBound) {
+        transition b.kind {
+            OmegaEntryBoundKind::Interval -> match_floor(rslot, idx, b)
+            _ -> scan_floor(rslot, idx + 1)
+        }
+    }
+    machine match_floor(rslot: i32, idx: i32, b: OmegaEntryBound) {
+        transition (b.root == rslot) && (b.offset == 8) && (b.field < 0) && (b.minimum >= 0) {
+            true -> try_floor(rslot, idx, b.minimum)
+            _ -> scan_floor(rslot, idx + 1)
+        }
+    }
+    machine try_floor(rslot: i32, idx: i32, floor_cap: i32) {
+        transition self.sub_add_cancel_with_cap(source, state_index, before, a_arg, b_arg, floor_cap, guard, truth) {
+            1 -> 1
+            _ -> scan_floor(rslot, idx + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::sub_add_cancel_with_cap(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    a_arg: i32, b_arg: i32, initial_cap: i32, guard: i32, truth: i32
+) -> i32 {
+    transition true { true -> check_src(initial_cap, self.immutable_value_source(a_arg)) }
+    machine check_src(cap: i32, src: i32) {
+        transition (src >= 0) && (src < 65536) {
+            true -> check_kind(cap, src)
+            _ -> 0
+        }
+    }
+    machine check_kind(cap: i32, src: i32) {
+        transition self.value_kinds[src] {
+            OmegaCheckedValueKind::ExactAddition ->
+                check_add(cap, self.parser.binary_expressions[self.value_payloads[src]])
+            OmegaCheckedValueKind::ExactSubtraction ->
+                check_sub(cap, 0, self.parser.binary_expressions[self.value_payloads[src]])
+            OmegaCheckedValueKind::ExactWordArithmetic ->
+                check_word(cap, self.parser.binary_expressions[self.parser.expressions[src].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic ->
+                check_word(cap, self.parser.binary_expressions[self.parser.expressions[src].payload0])
+            _ -> 0
+        }
+    }
+    machine check_word(cap: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> check_add(cap, row)
+            OmegaBinaryOperatorKind::Subtract -> check_sub(cap, 0, row)
+            _ -> 0
+        }
+    }
+    machine check_add(cap: i32, row: OmegaBinaryExpressionSyntax) {
+        let rk: i32 = self.interval_literal(row.right);
+        transition (rk >= 0) && (rk <= cap) {
+            true -> check_add_base(cap, rk, self.immutable_value_source(row.left))
+            _ -> check_add_rev(cap, row)
+        }
+    }
+    machine check_add_rev(cap: i32, row: OmegaBinaryExpressionSyntax) {
+        let lk: i32 = self.interval_literal(row.left);
+        transition (lk >= 0) && (lk <= cap) {
+            true -> check_add_base(cap, lk, self.immutable_value_source(row.right))
+            _ -> 0
+        }
+    }
+    machine check_add_base(cap: i32, k: i32, base: i32) {
+        transition (base >= 0) && (base < 65536) {
+            true -> check_add_base_kind(cap, k, base)
+            _ -> 0
+        }
+    }
+    machine check_add_base_kind(cap: i32, k: i32, base: i32) {
+        transition self.value_kinds[base] {
+            OmegaCheckedValueKind::ExactSubtraction ->
+                check_sub(cap, k, self.parser.binary_expressions[self.value_payloads[base]])
+            OmegaCheckedValueKind::ExactWordArithmetic ->
+                check_sub_word(cap, k, self.parser.binary_expressions[self.parser.expressions[base].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic ->
+                check_sub_word(cap, k, self.parser.binary_expressions[self.parser.expressions[base].payload0])
+            _ -> 0
+        }
+    }
+    machine check_sub_word(cap: i32, k: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> check_sub(cap, k, row)
+            _ -> 0
+        }
+    }
+    machine check_sub(cap: i32, k: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (k <= cap) && (omega_unsigned_width(self.cell_types[98304 + row.left]) > 0) &&
+            (self.stable_predicate(state_index, row.right) == 1) &&
+            (self.same_scalar_expr(row.right, b_arg) == 1) &&
+            (self.prove_bound(source, state_index, before, row.left, 0, cap - k, guard, truth) == 1) {
+            true -> 1
+            _ -> 0
+        }
+    }
+}
+
+// Prove `p_arg + k_req + r_strict <= slice.length` from an entry bound
+// `o_base + k_fact + f_strict <= slice.length` on `rslot` when
+// `p_arg < o_base` (if `k_req + r_strict == k_fact + f_strict + 1`) or
+// `p_arg <= o_base` (if `k_req + r_strict <= k_fact + f_strict`).
+machine OmegaScalarCompiler::prove_call_slice_slack_order(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    lt: i32, rt: i32, slice: i32, relation: OmegaSumRelation, width: i32,
+    first_argument: i32, count: i32, target: i32, guard: i32, truth: i32
+) -> i32 {
+    let rslot: i32 = self.slice_descriptor_slot(slice);
+    let r_strict: i32 = self.sum_rel_is_strict(relation);
+    transition (rslot >= 0) && (self.preserve_entry_place(state_index, before, rslot, 8) == 1) {
+        true -> decode_req(rslot, r_strict, self.equation_terms[lt], self.equation_terms[rt])
+        _ -> 0
+    }
+    machine decode_req(rslot: i32, r_strict: i32, lnode: OmegaEquationTerm, rnode: OmegaEquationTerm) {
+        transition lnode {
+            OmegaEquationTerm::Parameter{pslot} -> decode_req_k(rslot, r_strict, pslot, rnode)
+            OmegaEquationTerm::Constant{k} -> decode_req_rev(rslot, r_strict, k, rnode)
+            _ -> 0
+        }
+    }
+    machine decode_req_k(rslot: i32, r_strict: i32, pslot: i32, rnode: OmegaEquationTerm) {
+        transition rnode {
+            OmegaEquationTerm::Constant{k} -> check_req(rslot, r_strict, pslot, k)
+            _ -> 0
+        }
+    }
+    machine decode_req_rev(rslot: i32, r_strict: i32, k: i32, rnode: OmegaEquationTerm) {
+        transition rnode {
+            OmegaEquationTerm::Parameter{pslot} -> check_req(rslot, r_strict, pslot, k)
+            _ -> 0
+        }
+    }
+    machine check_req(rslot: i32, r_strict: i32, pslot: i32, k_req: i32) {
+        let p_arg: i32 = self.equation_argument(pslot, first_argument, count, target);
+        transition (p_arg >= 0) && (k_req >= 0) && (k_req <= 65535) {
+            true -> scan_bounds(rslot, p_arg, k_req + r_strict, 0)
+            _ -> 0
+        }
+    }
+    machine scan_bounds(rslot: i32, p_arg: i32, req_total: i32, idx: i32) {
+        transition idx < self.bound_count[state_index] {
+            true -> inspect_bound(rslot, p_arg, req_total, idx,
+                self.entry_bounds[self.bound_first[state_index] + idx])
+            _ -> 0
+        }
+    }
+    machine inspect_bound(rslot: i32, p_arg: i32, req_total: i32, idx: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::SliceExtent{other, order, fact_width} ->
+                match_bound(rslot, p_arg, req_total, idx, bound, other, order, fact_width)
+            _ -> scan_bounds(rslot, p_arg, req_total, idx + 1)
+        }
+    }
+    machine match_bound(rslot: i32, p_arg: i32, req_total: i32, idx: i32,
+        bound: OmegaEntryBound, other: i32, order: OmegaSumRelation, fact_width: i32) {
+        transition (fact_width <= width) && (bound.root == rslot) && (bound.offset == 8) &&
+            (self.equation_term_preserved(state_index, before, other, 0) == 1) {
+            true -> decode_fact(rslot, p_arg, req_total, idx, other, order)
+            _ -> scan_bounds(rslot, p_arg, req_total, idx + 1)
+        }
+    }
+    machine decode_fact(rslot: i32, p_arg: i32, req_total: i32, idx: i32,
+        other: i32, order: OmegaSumRelation) {
+        transition self.equation_terms[other] {
+            OmegaEquationTerm::Addition{fl, fr} ->
+                decode_fact_add(rslot, p_arg, req_total, idx, self.sum_rel_is_strict(order),
+                    self.equation_terms[fl], self.equation_terms[fr])
+            _ -> scan_bounds(rslot, p_arg, req_total, idx + 1)
+        }
+    }
+    machine decode_fact_add(rslot: i32, p_arg: i32, req_total: i32, idx: i32,
+        f_strict: i32, flnode: OmegaEquationTerm, frnode: OmegaEquationTerm) {
+        transition flnode {
+            OmegaEquationTerm::Parameter{oslot} ->
+                decode_fact_k(rslot, p_arg, req_total, idx, f_strict, oslot, frnode)
+            OmegaEquationTerm::Constant{kf} ->
+                decode_fact_rev(rslot, p_arg, req_total, idx, f_strict, kf, frnode)
+            _ -> scan_bounds(rslot, p_arg, req_total, idx + 1)
+        }
+    }
+    machine decode_fact_k(rslot: i32, p_arg: i32, req_total: i32, idx: i32,
+        f_strict: i32, oslot: i32, frnode: OmegaEquationTerm) {
+        transition frnode {
+            OmegaEquationTerm::Constant{kf} ->
+                check_order(rslot, p_arg, req_total, idx, oslot, kf + f_strict)
+            _ -> scan_bounds(rslot, p_arg, req_total, idx + 1)
+        }
+    }
+    machine decode_fact_rev(rslot: i32, p_arg: i32, req_total: i32, idx: i32,
+        f_strict: i32, kf: i32, frnode: OmegaEquationTerm) {
+        transition frnode {
+            OmegaEquationTerm::Parameter{oslot} ->
+                check_order(rslot, p_arg, req_total, idx, oslot, kf + f_strict)
+            _ -> scan_bounds(rslot, p_arg, req_total, idx + 1)
+        }
+    }
+    machine check_order(rslot: i32, p_arg: i32, req_total: i32, idx: i32,
+        oslot: i32, fact_total: i32) {
+        transition (fact_total >= 0) && (fact_total <= 65536) && (req_total <= fact_total + 1) {
+            true -> prove_slot_order(rslot, p_arg, req_total, idx, oslot, req_total > fact_total)
+            _ -> scan_bounds(rslot, p_arg, req_total, idx + 1)
+        }
+    }
+    machine prove_slot_order(rslot: i32, p_arg: i32, req_total: i32, idx: i32,
+        oslot: i32, need_strict: i32) {
+        let p_cell: i32 = self.ordered_scalar_cell(source, state_index, before, p_arg, 1, 1);
+        transition (p_cell >= 0) &&
+            (self.parameter_order(source, state_index, before, p_cell, 0, oslot, 0, guard, truth, need_strict) == 1) {
+            true -> 1
+            _ -> prove_slot_place(rslot, p_arg, req_total, idx, oslot, need_strict)
+        }
+    }
+    machine prove_slot_place(rslot: i32, p_arg: i32, req_total: i32, idx: i32,
+        oslot: i32, need_strict: i32) {
+        transition self.value_kinds[p_arg] {
+            OmegaCheckedValueKind::Place -> prove_slot_place_imm(rslot, p_arg, req_total, idx, oslot, need_strict)
+            _ -> scan_bounds(rslot, p_arg, req_total, idx + 1)
+        }
+    }
+    machine prove_slot_place_imm(rslot: i32, p_arg: i32, req_total: i32, idx: i32,
+        oslot: i32, need_strict: i32) {
+        let pgoal: OmegaGuardGoal = OmegaGuardGoal::PlaceOrder(
+            self.place_roots[p_arg], self.place_offsets[p_arg], self.place_fields[p_arg],
+            oslot, 0, -1, need_strict);
+        transition (self.place_indirect[p_arg] == 0) &&
+            (self.index_plans[p_arg].schema == 0) &&
+            (self.immutable_integer_place(state_index, p_arg) == 1) &&
+            (((guard >= 0) && (self.guard_implies(pgoal, guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before, pgoal) == 1)) {
+            true -> 1
+            _ -> scan_bounds(rslot, p_arg, req_total, idx + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::sum_rel_is_strict(@mutable self, rel: OmegaSumRelation) -> i32 {
+    transition rel {
+        OmegaSumRelation::Strict -> 1
+        OmegaSumRelation::AtMost -> 0
+        OmegaSumRelation::Equal -> 0
     }
 }
 
