@@ -550,7 +550,6 @@ data SourceRunScratch {
     child: |project|::ChildWorkspace;
     build_inputs: |build_sources|::Workspace;
     roots: |planner|::EntryDeclarations;
-    frontend_workspace: |frontend|::Stage06Workspace;
     publication_workspace: |frontend|::ApplicationPublicationWorkspace;
     execution: RunScratch;
 }
@@ -583,13 +582,98 @@ machine compile_and_run(
     terminates?
     crashes? Trap
     crashes? Abort {
+    transition |page_slabs|::allocate_stage06() {
+        |page_slabs|::Stage06Allocation::Failed -> {
+            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+            source_failure("virtual memory allocation failed")
+        },
+        |page_slabs|::Stage06Allocation::Ready { storage as owned_stage06 } -> {
+            mutable stage06: |run|::Run<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> in |run|::Run::Live<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> = move owned_stage06;
+            let outcome: i32 = blocks? compile_and_run_with_storage(
+                inventory,
+                root,
+                prefix,
+                display_path,
+                logical_path,
+                source,
+                target,
+                budget,
+                options,
+                tests,
+                scratch,
+                |run|::Run::as_mut_slice::<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace>(@mutable stage06)
+            );
+            |page_slabs|::release_stage06(move stage06);
+            outcome
+        }
+    }
+}
+
+machine compile_and_run_with_storage(
+    inventory: @|capture|::Inventory,
+    root: @[u8],
+    prefix: @[u8],
+    display_path: @[u8],
+    logical_path: @[u8],
+    source: @[u8],
+    target: u8,
+    budget: u64,
+    options: |invocation|::RunOptions,
+    tests: bool,
+    scratch: @mutable SourceRunScratch,
+    workspaces: @mutable [|frontend|::Stage06Workspace]
+) -> i32
+    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition workspaces.length > 0 {
+        false -> source_failure("virtual memory allocation failed"),
+        true ->
+            blocks? compile_and_run_checked(
+                inventory,
+                root,
+                prefix,
+                display_path,
+                logical_path,
+                source,
+                target,
+                budget,
+                options,
+                tests,
+                scratch,
+                @mutable workspaces[0]
+            )
+    }
+}
+
+machine compile_and_run_checked(
+    inventory: @|capture|::Inventory,
+    root: @[u8],
+    prefix: @[u8],
+    display_path: @[u8],
+    logical_path: @[u8],
+    source: @[u8],
+    target: u8,
+    budget: u64,
+    options: |invocation|::RunOptions,
+    tests: bool,
+    scratch: @mutable SourceRunScratch,
+    root_workspace: @mutable |frontend|::Stage06Workspace
+) -> i32
+    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
     |bound|::begin(@mutable scratch.bound);
     transition !|project|::parse_initial_source(
             |project|::SourceCommand::Run,
             display_path,
             source,
             inventory,
-            @mutable scratch.frontend_workspace.parsed,
+            @mutable root_workspace.parsed,
             @mutable scratch.roots
         ) {
         true -> |run_policy|::compile_failure_exit_status(true, false),
@@ -613,6 +697,7 @@ machine compile_and_run(
                         |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
                             mutable slabs: |page_slabs|::ProjectSlabs = move owned_slabs;
                             let code: i32 = blocks? run_build_with_slabs(
+                                root_workspace,
                                 display_path,
                                 logical_path,
                                 prefix,
@@ -653,7 +738,7 @@ machine compile_and_run(
                                 inventory,
                                 @mutable scratch.build_inputs,
                                 @mutable slabs,
-                                @mutable scratch.frontend_workspace
+                                root_workspace
                             ));
                             |page_slabs|::release(move slabs);
                             transition {
@@ -662,7 +747,7 @@ machine compile_and_run(
                                 // empty test plan checks the product and never runs main.
                                 tests -> {
                                     transition {
-                                        slot.exists && !|executable|::check_default_application(@scratch.frontend_workspace, slot) ->
+                                        slot.exists && !|executable|::check_default_application(root_workspace, slot) ->
                                             source_failure("unsupported program entry contract"),
                                         _ -> blocks? present(|engine|::RunEvent::CompleteUnit, target, options.outputs_arg_index)
                                     }
@@ -674,7 +759,7 @@ machine compile_and_run(
                                             |frontend|::publish_checked_application(
                                                 "main",
                                                 target,
-                                                @scratch.frontend_workspace,
+                                                root_workspace,
                                                 @mutable scratch.publication_workspace,
                                                 @mutable scratch.execution.artifact_bytes[..]
                                             )
@@ -866,6 +951,7 @@ machine run_source_in_slots(
 }
 
 machine run_build_with_slabs(
+    root_workspace: @mutable |frontend|::Stage06Workspace,
     display_path: @[u8],
     logical_path: @[u8],
     prefix: @[u8],
@@ -890,7 +976,7 @@ machine run_build_with_slabs(
             |project|::SourceCommand::Run,
             display_path,
             source,
-            @scratch.frontend_workspace.parsed,
+            @root_workspace.parsed,
             logical_path,
             prefix,
             inventory,
@@ -906,7 +992,7 @@ machine run_build_with_slabs(
                 inventory,
                 @mutable scratch.build_inputs,
                 @mutable slabs.root,
-                @mutable scratch.frontend_workspace,
+                root_workspace,
                 @mutable scratch.publication_workspace,
                 @mutable scratch.execution.artifact_bytes[..],
                 @mutable scratch.execution.runtime,
@@ -925,7 +1011,7 @@ machine run_build_with_slabs(
                         display_path,
                         outcome,
                         @scratch.build_inputs,
-                        @scratch.frontend_workspace,
+                        root_workspace,
                         @mutable scratch.execution.runtime,
                         @mutable scratch.publication_workspace,
                         @mutable scratch.execution.artifact_bytes[..],
@@ -956,7 +1042,7 @@ machine run_build_with_slabs(
                         outcome,
                         @scratch.build_inputs,
                         @slabs.root,
-                        @scratch.frontend_workspace.parsed,
+                        @root_workspace.parsed,
                         @mutable scratch.execution.runtime,
                         @scratch.publication_workspace,
                         inventory,

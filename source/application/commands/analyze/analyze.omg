@@ -6090,7 +6090,6 @@ data SourceAnalyzeWorkspace {
     child: |project|::ChildWorkspace;
     build_inputs: |build_sources|::Workspace;
     roots: |planner|::EntryDeclarations;
-    frontend_workspace: |frontend|::Stage06Workspace;
     publication_workspace: |frontend|::ApplicationPublicationWorkspace;
     runtime: |activation|::InterpreterWorkspace;
     analysis: AnalyzeWorkspace;
@@ -6226,10 +6225,91 @@ machine compile_and_analyze_source(
     terminates?
     crashes? Trap
     crashes? Abort {
+    transition |page_slabs|::allocate_stage06() {
+        |page_slabs|::Stage06Allocation::Failed -> {
+            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+            1i32
+        },
+        |page_slabs|::Stage06Allocation::Ready { storage as owned_stage06 } -> {
+            mutable stage06: |run|::Run<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> in |run|::Run::Live<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> = move owned_stage06;
+            let outcome: i32 = blocks? compile_and_analyze_source_with_storage(
+                trace,
+                inventory,
+                root,
+                prefix,
+                display_path,
+                logical_path,
+                source,
+                target_profile,
+                req,
+                ws,
+                |run|::Run::as_mut_slice::<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace>(@mutable stage06)
+            );
+            |page_slabs|::release_stage06(move stage06);
+            outcome
+        }
+    }
+}
+
+machine compile_and_analyze_source_with_storage(
+    trace: @mutable |timings|::Trace,
+    inventory: @|capture|::Inventory,
+    root: @[u8],
+    prefix: @[u8],
+    display_path: @[u8],
+    logical_path: @[u8],
+    source: @[u8],
+    target_profile: u8,
+    req: |args|::AnalyzeRequest,
+    ws: @mutable SourceAnalyzeWorkspace,
+    workspaces: @mutable [|frontend|::Stage06Workspace]
+) -> i32
+    reaches |time_host|::TimeHost + |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition workspaces.length > 0 {
+        false -> 1i32,
+        true ->
+            blocks? compile_and_analyze_source_checked(
+                trace,
+                inventory,
+                root,
+                prefix,
+                display_path,
+                logical_path,
+                source,
+                target_profile,
+                req,
+                ws,
+                @mutable workspaces[0]
+            )
+    }
+}
+
+machine compile_and_analyze_source_checked(
+    trace: @mutable |timings|::Trace,
+    inventory: @|capture|::Inventory,
+    root: @[u8],
+    prefix: @[u8],
+    display_path: @[u8],
+    logical_path: @[u8],
+    source: @[u8],
+    target_profile: u8,
+    req: |args|::AnalyzeRequest,
+    ws: @mutable SourceAnalyzeWorkspace,
+    root_workspace: @mutable |frontend|::Stage06Workspace
+) -> i32
+    reaches |time_host|::TimeHost + |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
     let command: |project|::SourceCommand = |project|::SourceCommand::Build { verbose: req.verbose };
     let source_lines: u64 = count_source_lines(source);
     |bound|::begin(@mutable ws.bound);
-    transition !|project|::parse_source(command, display_path, source, @mutable ws.frontend_workspace.parsed, @mutable ws.roots) {
+    transition !|project|::parse_source(command, display_path, source, @mutable root_workspace.parsed, @mutable ws.roots) {
         true -> 1i32,
         false -> {
             mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
@@ -6250,6 +6330,7 @@ machine compile_and_analyze_source(
                         |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
                             mutable slabs: |page_slabs|::ProjectSlabs = move owned_slabs;
                             let status: i32 = blocks? analyze_build_with_slabs(
+                                root_workspace,
                                 trace,
                                 command,
                                 display_path,
@@ -6284,18 +6365,18 @@ machine compile_and_analyze_source(
                                 inventory,
                                 @mutable ws.build_inputs,
                                 @mutable slabs,
-                                @mutable ws.frontend_workspace
+                                root_workspace
                             );
                             |page_slabs|::release(move slabs);
                             transition |project|::accepted(check) {
                                 false -> {
-                                    report_source_check_refusal(check, display_path, @ws.frontend_workspace, req.verbose);
+                                    report_source_check_refusal(check, display_path, root_workspace, req.verbose);
                                     1i32
                                 },
                                 true ->
                                     blocks? publish_and_analyze_checked(
                                         trace,
-                                        @ws.frontend_workspace,
+                                        root_workspace,
                                         target_profile,
                                         source_lines,
                                         req,
@@ -6312,6 +6393,7 @@ machine compile_and_analyze_source(
 }
 
 machine analyze_build_with_slabs(
+    root_workspace: @mutable |frontend|::Stage06Workspace,
     trace: @mutable |timings|::Trace,
     command: |project|::SourceCommand,
     display_path: @[u8],
@@ -6337,7 +6419,7 @@ machine analyze_build_with_slabs(
             command,
             display_path,
             source,
-            @ws.frontend_workspace.parsed,
+            @root_workspace.parsed,
             logical_path,
             prefix,
             inventory,
@@ -6353,7 +6435,7 @@ machine analyze_build_with_slabs(
                 inventory,
                 @mutable ws.build_inputs,
                 @mutable slabs.root,
-                @mutable ws.frontend_workspace,
+                root_workspace,
                 @mutable ws.publication_workspace,
                 @mutable ws.analysis.artifact_bytes[..],
                 @mutable ws.runtime,
@@ -6373,7 +6455,7 @@ machine analyze_build_with_slabs(
                 outcome,
                 @ws.build_inputs,
                 @slabs.root,
-                @ws.frontend_workspace.parsed,
+                @root_workspace.parsed,
                 @mutable ws.runtime,
                 @ws.publication_workspace,
                 inventory,

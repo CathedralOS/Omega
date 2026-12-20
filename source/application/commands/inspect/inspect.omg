@@ -524,7 +524,6 @@ data SourceInspectScratch {
     child: |project|::ChildWorkspace;
     build_inputs: |build_sources|::Workspace;
     roots: |planner|::EntryDeclarations;
-    frontend_workspace: |frontend|::Stage06Workspace;
     publication_workspace: |frontend|::ApplicationPublicationWorkspace;
     runtime: |activation|::InterpreterWorkspace;
     artifact_bytes: [u8; SOURCE_ARTIFACT_BUF_BYTES];
@@ -620,6 +619,7 @@ machine write_inspected_output_argument(
 }
 
 machine inspect_build_with_slabs(
+    root_workspace: @mutable |frontend|::Stage06Workspace,
     command: |project|::SourceCommand,
     display_path: @[u8],
     logical_path: @[u8],
@@ -645,7 +645,7 @@ machine inspect_build_with_slabs(
             command,
             display_path,
             source,
-            @scratch.frontend_workspace.parsed,
+            @root_workspace.parsed,
             logical_path,
             prefix,
             inventory,
@@ -661,7 +661,7 @@ machine inspect_build_with_slabs(
                 inventory,
                 @mutable scratch.build_inputs,
                 @mutable slabs.root,
-                @mutable scratch.frontend_workspace,
+                root_workspace,
                 @mutable scratch.publication_workspace,
                 @mutable scratch.artifact_bytes[..],
                 @mutable scratch.runtime,
@@ -681,7 +681,7 @@ machine inspect_build_with_slabs(
                 outcome,
                 @scratch.build_inputs,
                 @slabs.root,
-                @scratch.frontend_workspace.parsed,
+                @root_workspace.parsed,
                 @mutable scratch.runtime,
                 @scratch.publication_workspace,
                 inventory,
@@ -795,9 +795,94 @@ machine compile_and_inspect_source(
     terminates?
     crashes? Trap
     crashes? Abort {
+    transition |page_slabs|::allocate_stage06() {
+        |page_slabs|::Stage06Allocation::Failed -> {
+            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+            false
+        },
+        |page_slabs|::Stage06Allocation::Ready { storage as owned_stage06 } -> {
+            mutable stage06: |run|::Run<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> in |run|::Run::Live<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> = move owned_stage06;
+            let outcome: bool = blocks? compile_and_inspect_source_with_storage(
+                inventory,
+                root,
+                prefix,
+                display_path,
+                logical_path,
+                source,
+                executable,
+                target,
+                machine_name,
+                request,
+                scratch,
+                |run|::Run::as_mut_slice::<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace>(@mutable stage06)
+            );
+            |page_slabs|::release_stage06(move stage06);
+            outcome
+        }
+    }
+}
+
+machine compile_and_inspect_source_with_storage(
+    inventory: @|capture|::Inventory,
+    root: @[u8],
+    prefix: @[u8],
+    display_path: @[u8],
+    logical_path: @[u8],
+    source: @[u8],
+    executable: bool,
+    target: u8,
+    machine_name: @[u8],
+    request: |invocation|::InspectSourceRequest,
+    scratch: @mutable SourceInspectScratch,
+    workspaces: @mutable [|frontend|::Stage06Workspace]
+) -> bool
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition workspaces.length > 0 {
+        false -> false,
+        true ->
+            blocks? compile_and_inspect_source_checked(
+                inventory,
+                root,
+                prefix,
+                display_path,
+                logical_path,
+                source,
+                executable,
+                target,
+                machine_name,
+                request,
+                scratch,
+                @mutable workspaces[0]
+            )
+    }
+}
+
+machine compile_and_inspect_source_checked(
+    inventory: @|capture|::Inventory,
+    root: @[u8],
+    prefix: @[u8],
+    display_path: @[u8],
+    logical_path: @[u8],
+    source: @[u8],
+    executable: bool,
+    target: u8,
+    machine_name: @[u8],
+    request: |invocation|::InspectSourceRequest,
+    scratch: @mutable SourceInspectScratch,
+    root_workspace: @mutable |frontend|::Stage06Workspace
+) -> bool
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
     let command: |project|::SourceCommand = |project|::SourceCommand::Build { verbose: request.verbose };
     |bound|::begin(@mutable scratch.bound);
-    transition !|project|::parse_source(command, display_path, source, @mutable scratch.frontend_workspace.parsed, @mutable scratch.roots) {
+    transition !|project|::parse_source(command, display_path, source, @mutable root_workspace.parsed, @mutable scratch.roots) {
         true -> false,
         false -> {
             mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
@@ -821,6 +906,7 @@ machine compile_and_inspect_source(
                         |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
                             mutable slabs: |page_slabs|::ProjectSlabs = move owned_slabs;
                             let ok: bool = blocks? inspect_build_with_slabs(
+                                root_workspace,
                                 command,
                                 display_path,
                                 logical_path,
@@ -855,12 +941,12 @@ machine compile_and_inspect_source(
                                 inventory,
                                 @mutable scratch.build_inputs,
                                 @mutable slabs,
-                                @mutable scratch.frontend_workspace
+                                root_workspace
                             );
                             |page_slabs|::release(move slabs);
                             transition {
                                 !|project|::accepted(check) -> {
-                                    report_check_refusal(check, display_path, @scratch.frontend_workspace, request.verbose);
+                                    report_check_refusal(check, display_path, root_workspace, request.verbose);
                                     false
                                 },
                                 (|hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_X64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_ARM64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_WINDOWS_X64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_WINDOWS_ARM64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_MACOS_X64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_MACOS_ARM64) && !blocks? |source_owner|::direct(executable, @scratch.build_inputs, @mutable scratch.children, @mutable scratch.owner, @mutable custody.package_key) -> {
@@ -872,7 +958,7 @@ machine compile_and_inspect_source(
                                 },
                                 _ ->
                                     blocks? publish_and_inspect_checked(
-                                        @scratch.frontend_workspace,
+                                        root_workspace,
                                         @custody,
                                         machine_name,
                                         request,

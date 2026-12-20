@@ -83,7 +83,6 @@ data ComplexityWorkspace {
     child: |project|::ChildWorkspace;
     build_inputs: |build_sources|::Workspace;
     roots: |planner|::EntryDeclarations;
-    frontend_workspace: |frontend|::Stage06Workspace;
     publication_workspace: |frontend|::ApplicationPublicationWorkspace;
     runtime: |activation|::InterpreterWorkspace;
     artifact_bytes: [u8; 8388608];
@@ -577,6 +576,7 @@ machine publish_for_analysis(
 }
 
 machine analyze_checked_workspace(
+    root_workspace: @mutable |frontend|::Stage06Workspace,
     use_bound: bool,
     target: u8,
     request: |args|::ComplexityRequest,
@@ -587,7 +587,7 @@ machine analyze_checked_workspace(
     reaches |process|::ProcessArguments + |process|::StandardError {
     let checked_ref: @|frontend|::Stage06Workspace = match use_bound {
         true -> @ws.bound.checked,
-        false -> @ws.frontend_workspace
+        false -> root_workspace
     };
     let publication: AnalysisPublication = publish_for_analysis(checked_ref, target, request, @mutable ws.publication_workspace, @mutable ws.artifact_bytes[..]);
     transition publication {
@@ -740,6 +740,7 @@ machine analyze_extraction(
 }
 
 machine build_and_analyze_with_slabs(
+    root_workspace: @mutable |frontend|::Stage06Workspace,
     command: |project|::SourceCommand,
     display_path: @[u8],
     logical_path: @[u8],
@@ -765,6 +766,7 @@ machine build_and_analyze_with_slabs(
         |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
             mutable slabs: |page_slabs|::ProjectSlabs = move owned_slabs;
             let result: SingleAnalysisOutcome = blocks? build_and_analyze_inner(
+                root_workspace,
                 command,
                 display_path,
                 logical_path,
@@ -788,6 +790,7 @@ machine build_and_analyze_with_slabs(
 }
 
 machine build_and_analyze_inner(
+    root_workspace: @mutable |frontend|::Stage06Workspace,
     command: |project|::SourceCommand,
     display_path: @[u8],
     logical_path: @[u8],
@@ -813,7 +816,7 @@ machine build_and_analyze_inner(
             command,
             display_path,
             source,
-            @ws.frontend_workspace.parsed,
+            @root_workspace.parsed,
             logical_path,
             prefix,
             inventory,
@@ -829,7 +832,7 @@ machine build_and_analyze_inner(
                 inventory,
                 @mutable ws.build_inputs,
                 @mutable slabs.root,
-                @mutable ws.frontend_workspace,
+                root_workspace,
                 @mutable ws.publication_workspace,
                 @mutable ws.artifact_bytes[..],
                 @mutable ws.runtime,
@@ -849,7 +852,7 @@ machine build_and_analyze_inner(
                 build_res,
                 @ws.build_inputs,
                 @slabs.root,
-                @ws.frontend_workspace.parsed,
+                @root_workspace.parsed,
                 @mutable ws.runtime,
                 @ws.publication_workspace,
                 inventory,
@@ -864,13 +867,14 @@ machine build_and_analyze_inner(
             );
             transition ready {
                 false -> fail_analysis(),
-                true -> analyze_checked_workspace(true, target, request, effective_limit, write_baseline, ws)
+                true -> analyze_checked_workspace(root_workspace, true, target, request, effective_limit, write_baseline, ws)
             }
         }
     }
 }
 
 machine check_product_and_analyze_with_slabs(
+    root_workspace: @mutable |frontend|::Stage06Workspace,
     display_path: @[u8],
     logical_path: @[u8],
     prefix: @[u8],
@@ -899,15 +903,15 @@ machine check_product_and_analyze_with_slabs(
                 inventory,
                 @mutable ws.build_inputs,
                 @mutable slabs,
-                @mutable ws.frontend_workspace
+                root_workspace
             );
             |page_slabs|::release(move slabs);
             transition !|project|::accepted(check) {
                 true -> {
-                    report_check_refusal(check, display_path, @ws.frontend_workspace, request.verbose);
+                    report_check_refusal(check, display_path, root_workspace, request.verbose);
                     fail_analysis()
                 },
-                false -> analyze_checked_workspace(false, target, request, effective_limit, write_baseline, ws)
+                false -> analyze_checked_workspace(root_workspace, false, target, request, effective_limit, write_baseline, ws)
             }
         }
     }
@@ -921,6 +925,65 @@ machine compile_and_analyze_path(
     effective_limit: u64,
     write_baseline: bool,
     ws: @mutable ComplexityWorkspace
+) -> SingleAnalysisOutcome
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition |page_slabs|::allocate_stage06() {
+        |page_slabs|::Stage06Allocation::Failed -> {
+            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+            fail_analysis()
+        },
+        |page_slabs|::Stage06Allocation::Ready { storage as owned_stage06 } -> {
+            mutable stage06: |run|::Run<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> in |run|::Run::Live<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> = move owned_stage06;
+            let outcome: SingleAnalysisOutcome = blocks? compile_and_analyze_path_with_storage(
+                inventory,
+                root_path,
+                target,
+                request,
+                effective_limit,
+                write_baseline,
+                ws,
+                |run|::Run::as_mut_slice::<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace>(@mutable stage06)
+            );
+            |page_slabs|::release_stage06(move stage06);
+            outcome
+        }
+    }
+}
+
+machine compile_and_analyze_path_with_storage(
+    inventory: @|capture|::Inventory,
+    root_path: @[u8],
+    target: u8,
+    request: |args|::ComplexityRequest,
+    effective_limit: u64,
+    write_baseline: bool,
+    ws: @mutable ComplexityWorkspace,
+    workspaces: @mutable [|frontend|::Stage06Workspace]
+) -> SingleAnalysisOutcome
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition workspaces.length > 0 {
+        false -> fail_analysis(),
+        true -> blocks? compile_and_analyze_path_checked(inventory, root_path, target, request, effective_limit, write_baseline, ws, @mutable workspaces[0])
+    }
+}
+
+machine compile_and_analyze_path_checked(
+    inventory: @|capture|::Inventory,
+    root_path: @[u8],
+    target: u8,
+    request: |args|::ComplexityRequest,
+    effective_limit: u64,
+    write_baseline: bool,
+    ws: @mutable ComplexityWorkspace,
+    root_workspace: @mutable |frontend|::Stage06Workspace
 ) -> SingleAnalysisOutcome
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
@@ -955,13 +1018,7 @@ machine compile_and_analyze_path(
                                             let prefix: @[u8] = @resolved_path[..name_start];
                                             let root: @[u8] = @resolved_path[..root_end];
                                             let source: @[u8] = @storage[..length];
-                                            match !|project|::parse_source(
-                                                    command,
-                                                    display_path,
-                                                    source,
-                                                    @mutable ws.frontend_workspace.parsed,
-                                                    @mutable ws.roots
-                                                ) {
+                                            match !|project|::parse_source(command, display_path, source, @mutable root_workspace.parsed, @mutable ws.roots) {
                                                 true -> fail_analysis(),
                                                 false -> {
                                                     mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
@@ -979,6 +1036,7 @@ machine compile_and_analyze_path(
                                                         },
                                                         plan.stage_selection.has_build_root ->
                                                             blocks? build_and_analyze_with_slabs(
+                                                                root_workspace,
                                                                 command,
                                                                 display_path,
                                                                 logical_path,
@@ -996,6 +1054,7 @@ machine compile_and_analyze_path(
                                                             ),
                                                         _ ->
                                                             blocks? check_product_and_analyze_with_slabs(
+                                                                root_workspace,
                                                                 display_path,
                                                                 logical_path,
                                                                 prefix,
