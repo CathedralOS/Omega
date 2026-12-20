@@ -370,6 +370,10 @@ pub trait BuildObserver {
         work()
     }
 
+    /// Close the interval since the last timed operation, including observer
+    /// callbacks that cannot borrow the observer inside record_timeline.
+    fn finish_interval(&mut self, _label: &'static str) {}
+
     fn on_subject_start(&mut self, _root: &Path) {}
 
     fn on_disabled_default_optimizations(&mut self, _disabled: &OptimizationSelections) {}
@@ -794,6 +798,7 @@ fn compile_subject(
     for (profile, target) in prepared {
         let name = profile.target_name();
         observer.on_target_start(profile, batch);
+        observer.finish_interval("target_setup");
 
         let result = target.and_then(|target| {
             let planned = target.planned;
@@ -806,6 +811,7 @@ fn compile_subject(
                 declaration_usage,
             )
             .map_err(|error| {
+                observer.finish_interval("finish_failed_target");
                 observer.record_timeline("attribute_product_errors", || {
                     attribute_error(planned, error)
                 })
@@ -817,6 +823,7 @@ fn compile_subject(
         });
 
         // Report a failed dependency Build recheck ahead of any Product error.
+        observer.finish_interval("finish_target");
         let result =
             settle_rechecks(plans.as_ref(), profile, options.timings, observer).and(result);
         match result {
@@ -1040,6 +1047,7 @@ fn compile_target(
                 .flatten();
             let native_rules = report_requested
                 .then(|| deployment.stage().optimizations().project_post_terminal());
+            observer.finish_interval("configure_native");
             let compiled = observer.record_timeline("compile_native", || {
                 deployment.with_program(assumptions, |program| {
                     compiler::compile_with_timings(
@@ -1191,6 +1199,7 @@ fn compile_target(
                     writeln!(process_evidence, "linux-exit-return {address:#x}").unwrap();
                 }
             }
+            observer.finish_interval("report_native");
             let published = observer
                 .record_timeline("publish_native", || {
                     product.publish(&request.root_path, directory)

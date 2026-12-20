@@ -152,12 +152,30 @@ pub(super) fn resolve_product(
             });
         }
     }
-    stats.record_syntax(&resolved.ast);
-    stats.record_resolved_side_table(&resolved.side_table);
+    timings.record_scope(
+        StageMeta::new(
+            "Product/count symbols",
+            "ResolvedSyntax",
+            "ResolvedStageCounts",
+        ),
+        |_| {
+            stats.record_syntax(&resolved.ast);
+            stats.record_resolved_side_table(&resolved.side_table);
+        },
+    );
     if !resolved.is_ok() {
-        return Err(crate::driver::side_table_pipeline::resolution_diagnostics(
-            &resolved,
-            Some(&source.parsed.files),
+        return Err(timings.record_scope(
+            StageMeta::new(
+                "Product/resolution diagnostics",
+                "ResolutionRefusals",
+                "Diagnostics",
+            ),
+            |_| {
+                crate::driver::side_table_pipeline::resolution_diagnostics(
+                    &resolved,
+                    Some(&source.parsed.files),
+                )
+            },
         ));
     }
 

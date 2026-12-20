@@ -502,7 +502,8 @@ impl SideTablePipelineRequest {
             &source.parsed,
             &source.product,
             entry_machine_name,
-            timings,
+            &mut CompileTimings::default(),
+            Some(timings),
         )
     }
 
@@ -1047,6 +1048,9 @@ pub(crate) fn side_table_request_from_stage_source(
     product: &crate::compile_product::ProductSourceInputs<'_>,
     entry_machine_name: Option<&str>,
     timings: &mut CompileTimings,
+    // Dependency handoff records deferred parsing in its own scope, without
+    // contributing any of the Product assembly rows.
+    deferred_timings: Option<&mut CompileTimings>,
 ) -> Result<SideTablePipelineRequest, Vec<Diagnostic>> {
     use artifacts::compile_timings::{BoundaryCounts, StageMeta};
     let mut syntax_copy = timings.record_scope(
@@ -1063,7 +1067,13 @@ pub(crate) fn side_table_request_from_stage_source(
     )?;
     timings.record_scope(
         StageMeta::new("Product/materialize", "SourceItems", "SyntaxTrees"),
-        |timings| syntax_copy.materialize_deferred(&parsed.files, &mut source_items, timings),
+        |timings| {
+            syntax_copy.materialize_deferred(
+                &parsed.files,
+                &mut source_items,
+                deferred_timings.unwrap_or(timings),
+            )
+        },
     )?;
     let syntax = timings.record_scope(
         StageMeta::new("Product/own syntax", "SharedSyntaxTrees", "SyntaxTrees"),

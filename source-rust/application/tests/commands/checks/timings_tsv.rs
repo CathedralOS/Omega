@@ -480,6 +480,15 @@ fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
         "lowered_instructions",
         "Work counters:",
         "total elapsed",
+        "timeline / publish_product",
+        "Product/assemble:",
+        "Product/declaration scope:",
+        "Product/member scope:",
+        "Product (source) / Psi 04: typed-source-preparation:",
+        "Product/settle constants:",
+        "Product/settle layouts:",
+        "Product/lower declarations:",
+        "Product/collect unsafe services:",
         "timeline / compile_native",
     ] {
         assert!(
@@ -491,6 +500,41 @@ fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
         !human_stderr.contains("# omega-timings-tsv/1"),
         "human --timings should not emit TSV header:\n{human_stderr}"
     );
+}
+
+#[test]
+fn product_refusal_timings_preserve_the_diagnostic_and_cover_publication() {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/analyze/source/invalid/type_mismatch/main.omg");
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_omega"))
+            .arg("build")
+            .args(extra)
+            .arg(&fixture)
+            .stdin(Stdio::null())
+            .output()
+            .expect("run type mismatch build")
+    };
+    let plain = run(&[]);
+    let measured = run(&["--timings"]);
+    assert!(!plain.status.success());
+    assert_eq!(measured.status, plain.status);
+    assert_eq!(measured.stdout, plain.stdout);
+    let trace = String::from_utf8(measured.stderr).unwrap();
+    let diagnostic = String::from_utf8(plain.stderr).unwrap();
+    assert!(
+        !diagnostic.is_empty() && trace.contains(&diagnostic),
+        "{trace}"
+    );
+    for stage in [
+        "Product/type diagnostics:",
+        "Product/release rejected syntax:",
+        "timeline / publish_product",
+        "timeline / attribute_product_errors",
+    ] {
+        assert!(trace.contains(stage), "{trace}");
+    }
+    assert!(!trace.contains("timeline / compile_native"), "{trace}");
 }
 
 #[test]

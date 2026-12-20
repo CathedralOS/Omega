@@ -20,6 +20,47 @@ use super::{
     select_program_entry_contract_from_side_tables, stages,
 };
 
+use artifacts::compile_timings::{BoundaryCounts, StageMeta};
+use std::time::Instant;
+
+// The work between numbered stages spans fallible statements whose results
+// borrow each other. Close the active interval even on an early return.
+struct ProductStep<'a> {
+    timings: &'a mut crate::CompileTimings,
+    stage: StageMeta,
+    start: Option<Instant>,
+}
+
+impl<'a> ProductStep<'a> {
+    fn begin(timings: &'a mut crate::CompileTimings, stage: StageMeta) -> Self {
+        let start = timings.is_enabled().then(Instant::now);
+        Self {
+            timings,
+            stage,
+            start,
+        }
+    }
+
+    fn next(&mut self, stage: StageMeta) {
+        if let Some(start) = self.start {
+            let now = Instant::now();
+            self.timings
+                .add_completed(self.stage, (now - start).as_micros());
+            self.start = Some(now);
+            self.stage = stage;
+        }
+    }
+}
+
+impl Drop for ProductStep<'_> {
+    fn drop(&mut self) {
+        if let Some(start) = self.start {
+            self.timings
+                .add_completed(self.stage, start.elapsed().as_micros());
+        }
+    }
+}
+
 pub(super) fn compile_product_for_extent_target(
     source: &crate::StageSource<'_>,
     explicit_entry_machine: Option<&str>,
@@ -30,9 +71,6 @@ pub(super) fn compile_product_for_extent_target(
     extent_target_override: Option<&str>,
     imported_interfaces: &[symbol_resolved_trees::side_table::ImportedInterfaceSummary],
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
-    use artifacts::compile_timings::{BoundaryCounts, StageMeta};
-    use std::time::Instant;
-
     let started = Instant::now();
     let request = timings.record_scope(
         StageMeta::new(
@@ -46,6 +84,7 @@ pub(super) fn compile_product_for_extent_target(
                 &source.product,
                 explicit_entry_machine,
                 timings,
+                None,
             )
         },
     )?;
@@ -89,7 +128,14 @@ pub(super) fn compile_product_for_extent_target(
             )
         },
     );
-    stats.record_typed_side_table(&typed.typed);
+    timings.record_scope(
+        StageMeta::new(
+            "Product/count typed nodes",
+            "TypedTrees",
+            "TypedStageCounts",
+        ),
+        |_| stats.record_typed_side_table(&typed.typed),
+    );
     if !typed.is_ok() {
         let diagnostics = timings.record_scope_counted(
             StageMeta::new("Product/type diagnostics", "TypeRefusals", "Diagnostics"),
@@ -146,6 +192,14 @@ pub(super) fn compile_product_for_extent_target(
         },
     )?;
 
+    let inputs = ProductStep::begin(
+        timings,
+        StageMeta::new(
+            "Product/prepare bindings",
+            "TypedTrees",
+            "PreparationOptions",
+        ),
+    );
     // Stage 04 can close a provider-dependent constant only if every
     // realized target selects the same implementation. Keep target-varying
     // choices in the existing per-target supply work below.
@@ -203,6 +257,7 @@ pub(super) fn compile_product_for_extent_target(
         .iter()
         .filter_map(|test| test.adapter_request())
         .collect::<Vec<_>>();
+    drop(inputs);
     let mut prepared_side_table = timings.record_scope_counted(
         stages::PREPARE,
         |_| {
@@ -227,6 +282,14 @@ pub(super) fn compile_product_for_extent_target(
                 "prepared_bodies",
             )
         },
+    );
+    let mut preparation = ProductStep::begin(
+        timings,
+        StageMeta::new(
+            "Product/settle constants",
+            "PreparedTypedTrees",
+            "SettledConstants",
+        ),
     );
     // Pure initializer calls are deferred by scalar folding. Execute them as
     // checked Psi before product reachability can treat them as runtime calls.
@@ -312,6 +375,7 @@ pub(super) fn compile_product_for_extent_target(
             }
         }
         if cohort_targets.len() > 1 {
+            drop(preparation);
             let mut declaration_usage = declaration_usage;
             let mut review_declarations = review_declarations;
             let mut final_compiled = None;
@@ -341,6 +405,11 @@ pub(super) fn compile_product_for_extent_target(
         }
     }
     settle_result?;
+    preparation.next(StageMeta::new(
+        "Product/declaration usage",
+        "PreparedTypedTrees",
+        "DeclarationUsage",
+    ));
     let mut layout_targets: Vec<layout_plans::LayoutTargetFacts> = prepared_product
         .roster
         .layout_scopes
@@ -364,6 +433,11 @@ pub(super) fn compile_product_for_extent_target(
         );
     }
 
+    preparation.next(StageMeta::new(
+        "Product/select roots",
+        "PreparedTypedTrees",
+        "EntryContracts",
+    ));
     let find_spec_by_machine_name = |name: &str| {
         prepared_side_table
             .specs
@@ -706,6 +780,11 @@ pub(super) fn compile_product_for_extent_target(
     fallback_targets.sort_unstable();
     fallback_targets.dedup();
 
+    preparation.next(StageMeta::new(
+        "Product/select providers",
+        "EntryContracts",
+        "ProviderSelections",
+    ));
     let mut provider_conformance_symbols: Vec<(u32, bool)> = Vec::new();
     let mut calling_policy_specs: Vec<SideTableCallingPolicySpec> = Vec::new();
     let mut prepared_provider_selections: Vec<PreparedProviderSelection> = Vec::new();
@@ -1240,6 +1319,11 @@ pub(super) fn compile_product_for_extent_target(
         &typed.resolved,
         &typed.typed,
     )?;
+    preparation.next(StageMeta::new(
+        "Product/settle layouts",
+        "ProviderSelections",
+        "LayoutPlans",
+    ));
     // Settle only LayoutStorage<Value, Policy> types demanded by each target scope's
     // reachable roots and target-specific provider choices (or all of them during full
     // package review).
@@ -1393,6 +1477,11 @@ pub(super) fn compile_product_for_extent_target(
     }
     stats.record_prepared_side_table(&prepared_side_table);
 
+    preparation.next(StageMeta::new(
+        "Product/close native bindings",
+        "NativeSupplies",
+        "NativeSpecializations",
+    ));
     let mut closed_native_specializations = Vec::new();
     for supply in &prepared_product.native_supplies {
         if supply.selection.resolved.applied_operands.is_empty() {
@@ -1443,6 +1532,7 @@ pub(super) fn compile_product_for_extent_target(
         ..target
     };
     let prepared_bodies = stats.prepared.machine_count;
+    drop(preparation);
     let (
         mut elaboration,
         mathematics,
@@ -1484,6 +1574,14 @@ pub(super) fn compile_product_for_extent_target(
             ),
         },
     )?;
+    let mut lowering = ProductStep::begin(
+        timings,
+        StageMeta::new(
+            "Product/attach services",
+            "LoweredProgram",
+            "ServiceBindings",
+        ),
+    );
     stats.record_lowered_elaboration(&elaboration);
 
     // A source symbol and a lowered machine have independent number spaces.
@@ -1955,6 +2053,11 @@ pub(super) fn compile_product_for_extent_target(
         .iter()
         .map(publish_side_table_behavior_exclusion)
         .collect();
+    lowering.next(StageMeta::new(
+        "Product/lower declarations",
+        "PreparedTypedTrees",
+        "DeclarationForms",
+    ));
     let declaration_user_sources: Vec<source_text::SourceId> = source
         .parsed
         .files
@@ -1976,6 +2079,11 @@ pub(super) fn compile_product_for_extent_target(
             &declaration_user_sources,
         )
         .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)?;
+    lowering.next(StageMeta::new(
+        "Product/resolve service reach",
+        "ServiceBindings",
+        "ExecutionReachPolicy",
+    ));
     // Join the retained declaration to this publication's service ID. A valid
     // description with no calls contributes no authority to this deployment.
     // A toolchain core marker trait (such as `ProgramLaunch`) may be imported
@@ -2090,6 +2198,11 @@ pub(super) fn compile_product_for_extent_target(
     };
 
     // Ordinary compilation releases all frontend tables after lowering.
+    lowering.next(StageMeta::new(
+        "Product/prepare judgment",
+        "DeclarationForms",
+        "SideTableLoweredCompilation",
+    ));
     drop(prepared_side_table);
     let bound_entry_arrivals: Vec<(
         String,
@@ -2159,6 +2272,7 @@ pub(super) fn compile_product_for_extent_target(
             entry_arrivals,
             root_purpose,
         );
+    drop(lowering);
     let judgment = timings.record_scope(stages::JUDGE_SOURCE, |timings| {
         timings.record_result_counted(
             stages::CHECK,
@@ -2183,6 +2297,14 @@ pub(super) fn compile_product_for_extent_target(
             },
         )
     });
+    let validation = ProductStep::begin(
+        timings,
+        StageMeta::new(
+            "Product/validate bindings",
+            "CheckedPublication",
+            "CheckedBindings",
+        ),
+    );
     let (checked, accepted_advisories) = judgment.map_err(|mut diagnostics| {
         // The shared judgment includes providers selected only by inactive rows.
         // Report their selection context without assigning a shared error to one target.
@@ -2224,6 +2346,7 @@ pub(super) fn compile_product_for_extent_target(
         &exports,
         &exported_data,
     )?;
+    drop(validation);
     let advisories = timings.record_result(stages::ADVISORIES, || {
         Ok::<_, Vec<Diagnostic>>(accepted_advisories.get().to_vec())
     })?;
@@ -2275,6 +2398,10 @@ pub(super) fn compile_product_for_extent_target(
         Ok::<_, Vec<Diagnostic>>(Arc::new(sealed))
     })?;
 
+    let publication = ProductStep::begin(
+        timings,
+        StageMeta::new("Product/summarize calls", "PublishedPsi", "TerminalSummary"),
+    );
     let dependency_calls = build_side_table_dependency_calls(
         checked.program().elaboration(),
         &collected_calls,
@@ -2287,6 +2414,7 @@ pub(super) fn compile_product_for_extent_target(
     .with_source_map(Arc::clone(&source.parsed.files))
     .with_dependency_calls(dependency_calls);
 
+    drop(publication);
     let native_supplies = timings.record_result(stages::CHECK_SELECTIONS, || {
         complete_native_supplies(
             &prepared_product.native_supplies,
@@ -2298,7 +2426,14 @@ pub(super) fn compile_product_for_extent_target(
         )
     })?;
 
-    let unsafe_services = summary.unsafe_services()?;
+    let unsafe_services = timings.record_result(
+        StageMeta::new(
+            "Product/collect unsafe services",
+            "TerminalSummary",
+            "UnsafeServices",
+        ),
+        || summary.unsafe_services(),
+    )?;
     stats.record_baseline(started.elapsed());
     Ok(SideTableCompiledProduct {
         test_entries,

@@ -169,6 +169,15 @@ impl BuildObserver for CliBuildObserver<'_> {
         self.timeline.record(label, work)
     }
 
+    fn finish_interval(&mut self, label: &'static str) {
+        if self.timeline.enabled
+            && let Some(&(_, _, start)) = self.timeline.spans.last()
+        {
+            let end = self.timeline.started.elapsed().as_micros();
+            self.timeline.spans.push((label, start, end));
+        }
+    }
+
     fn on_subject_start(&mut self, root: &Path) {
         if self.arguments.check_only {
             writeln!(self.report, "validation subject: {}", root.display()).unwrap();
@@ -603,9 +612,18 @@ fn opt_u64_or_dash(value: Option<u64>) -> impl std::fmt::Display {
 
 pub(crate) fn print_phases(scope: &str, timings: &CompileTimings) {
     for phase in timings.phases() {
+        // Keep the established TSV stage identity while showing where the
+        // named preparation stage fits in the human Product trace.
+        let stage = if scope == "Product (source)"
+            && phase.phase.starts_with("typed-source-preparation:")
+        {
+            "Psi 04: "
+        } else {
+            ""
+        };
         if has_boundary_summary(phase) {
             eprintln!(
-                "{:>10.3} ms  {scope} / {}  [n={}]  ({})",
+                "{:>10.3} ms  {scope} / {stage}{}  [n={}]  ({})",
                 phase.microseconds as f64 / 1_000.0,
                 phase.phase,
                 phase.measurements,
@@ -613,7 +631,7 @@ pub(crate) fn print_phases(scope: &str, timings: &CompileTimings) {
             );
         } else {
             eprintln!(
-                "{:>10.3} ms  {scope} / {}  [n={}]",
+                "{:>10.3} ms  {scope} / {stage}{}  [n={}]",
                 phase.microseconds as f64 / 1_000.0,
                 phase.phase,
                 phase.measurements

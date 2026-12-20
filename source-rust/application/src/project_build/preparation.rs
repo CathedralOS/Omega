@@ -82,11 +82,13 @@ impl<'a> SharedNativePublication<'a> {
             } else {
                 CompileTimings::default()
             };
+            observer.finish_interval("configure_product");
             let publication = observer.record_timeline("publish_product", || {
                 stage.publish(&mut advisories, usage, &mut timings)
             });
             if timings_enabled {
                 observer.on_phase_timings("Product (source)", &timings);
+                observer.finish_interval("report_product");
             }
             match publication {
                 Ok(publication) => {
@@ -94,6 +96,7 @@ impl<'a> SharedNativePublication<'a> {
                         planned.attribute_diagnostics(&mut advisories)
                     });
                     observer.on_target_advisories(&advisories);
+                    observer.finish_interval("report_product_advisories");
                     let deployments = observer.record_timeline("prepare_native_program", || {
                         let built = publication.into_deployments(deployments);
                         std::mem::take(deployments)
