@@ -1,4 +1,5 @@
 use results.omg as outcomes;
+use stream_difference.omg as observations;
 use native_admission.omg;
 use {build_evaluation_host_results}/group_streams.omg as streams;
 use comparison_diagnostic.omg as diagnostic;
@@ -347,7 +348,12 @@ machine check_selection(
             };
             match failures == 0 {
                 true -> check(last_failure in |diagnostic|::Failure::None),
-                false -> check(totals.last_failed_group == 0 && last_failure in |diagnostic|::Failure::Expectations)
+                false ->
+                    match last_failure {
+                        |diagnostic|::Failure::Expectations { psi,.. } ->
+                            check(totals.last_failed_group == 0 && psi.termination in |observations|::End::Trapped && psi.stdout in |observations|::Difference::At),
+                        _ -> check(false)
+                    }
             };
         },
         _ -> {
@@ -423,6 +429,14 @@ machine check_entries(
     check(!publish(session, pool, build, product, 1, left, @mutable workspace, @mutable bytes[..]).ok);
     product.binding.type_syms[0] = owner;
 
+    // A matching name cannot replace the checked satisfaction edge.
+    check(second <= product.workspace.lowered.machine_requirement.length);
+    let required: u32 = product.workspace.lowered.machine_requirement[second - 1];
+    check(required != 0);
+    product.workspace.lowered.machine_requirement[second - 1] = 0;
+    check(!publish(session, pool, build, product, 0, right, @mutable workspace, @mutable bytes[..]).ok);
+    product.workspace.lowered.machine_requirement[second - 1] = required;
+
     // A missing input page rejects preparation before lowering. The old
     // test must no longer publish, even with its original binding.
     check(product.workspace.verdict.admitted);
@@ -436,10 +450,22 @@ public machine test_registrations_use_checked_product_requirements_in_execution_
     satisfies RegistrationTests::run
     terminates?
     crashes? Trap {
-    let pool: @[u8] = "/p/build.omg/p/suite.omguse suite.omg; machine build(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::alpha>(); _ = b.tests.group::<|suite|::Tests::beta>(); }public trait Tests { machine alpha(); machine beta(); } machine left() satisfies Tests::alpha {} machine right() satisfies Tests::beta {} machine test_helper() {}";
+    let pool: @[u8] = "/p/build.omg/p/suite.omguse suite.omg; machine build(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::alpha>(); _ = b.tests.group::<|suite|::Tests::beta>(); }public trait Tests { machine alpha(); machine beta() crashes? Trap; } machine left() satisfies Tests::alpha {} machine right() satisfies Tests::beta crashes? Trap { crash Trap; } machine test_helper() {}";
     mutable build: Entry;
-    mutable product: Entry;
     prepare(pool, true, @mutable build);
+    exercise_product(pool, @build)
+}
+
+// Keep the two compiler workspaces in separate frames. The combined
+// frame exceeds the addressable range of the native test runner.
+machine exercise_product(
+    pool: @[u8],
+    build: @Entry
+)
+    requires pool.length > 165
+    terminates?
+    crashes? Trap {
+    mutable product: Entry;
     prepare(pool, false, @mutable product);
     let name: u32 = |symbols|::lookup_name_id(@build.workspace.resolved.names, "build");
     let issuer: u32 = |symbols|::find_child_by_name_and_kind(@build.workspace.resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::KIND_MACHINE);
@@ -454,7 +480,7 @@ public machine test_registrations_use_checked_product_requirements_in_execution_
     install(@mutable session, owner);
     execute(@mutable session, 1, 0);
     execute(@mutable session, 0, 1);
-    // Beta expects bytes from a silent test. Alpha has no expectation.
+    // Beta expects bytes from a test that traps without writing. Alpha has no expectation.
     check(|streams|::set(@mutable session.host.roots.streams, 0, |streams|::STDOUT, "42"));
     check(|tickets|::finish(@mutable session.host.roots, owner, true) in |tickets|::Completion::Returned);
     mutable companion: |publication|::Companions;
@@ -483,21 +509,21 @@ public machine test_registrations_use_checked_product_requirements_in_execution_
     );
     check(first != 0 && second != 0 && first != second);
     mutable rows: [|policy|::AdmittedTestGroupRow; 2];
-    let accepted: |policy|::DeclarationAdmission = run(@session, pool, @build, @product, @mutable rows[..]);
+    let accepted: |policy|::DeclarationAdmission = run(@session, pool, build, @product, @mutable rows[..]);
     check(accepted.status == |policy|::DECL_OK && accepted.count == 2);
     check(rows[0].event_ordinal == 0 && rows[0].requirement_symbol_id == (second as u64));
     check(rows[1].event_ordinal == 1 && rows[1].requirement_symbol_id == (first as u64));
     check(rows[0].selecting_machine_id == (issuer as u64) && rows[1].selecting_machine_id == (issuer as u64));
-    check_entries(@session, pool, @build, @mutable product);
+    check_entries(@session, pool, build, @mutable product);
     let filename: u32 = product.workspace.resolved.module_filename[0];
     product.workspace.resolved.module_filename[0] = 0;
-    check(run(@session, pool, @build, @product, @mutable rows[..]).status == |policy|::DECL_OPERAND_INVALID);
+    check(run(@session, pool, build, @product, @mutable rows[..]).status == |policy|::DECL_OPERAND_INVALID);
     product.workspace.resolved.module_filename[0] = filename;
     product.page[0].generation = 0;
-    check(run(@session, pool, @build, @product, @mutable rows[..]).status == |policy|::DECL_OPERAND_INVALID);
+    check(run(@session, pool, build, @product, @mutable rows[..]).status == |policy|::DECL_OPERAND_INVALID);
     product.page[0].generation = product.binding.generation;
     session.groups.rows[1].request.subject.name = session.groups.rows[0].request.subject.name;
-    check(run(@session, pool, @build, @product, @mutable rows[..]).status == |policy|::DECL_OCCURRENCE_MISSING);
+    check(run(@session, pool, build, @product, @mutable rows[..]).status == |policy|::DECL_OCCURRENCE_MISSING);
     owner.invocation = 2;
     session.last_activation = 2;
     session.host.registrations.owner.activation_id = 2;
@@ -506,7 +532,7 @@ public machine test_registrations_use_checked_product_requirements_in_execution_
     execute(@mutable session, 1, 1);
     check(|tickets|::finish(@mutable session.host.roots, owner, true) in |tickets|::Completion::Returned);
     check(|returned|::retain(@companion, @session.host.roots, 2, 9, 1, @mutable session.groups));
-    let duplicate: |policy|::DeclarationAdmission = run(@session, pool, @build, @product, @mutable rows[..]);
+    let duplicate: |policy|::DeclarationAdmission = run(@session, pool, build, @product, @mutable rows[..]);
     check(duplicate.status == |policy|::DECL_DUPLICATE_TEST_GROUP && duplicate.count == 0);
     owner.invocation = 3;
     session.last_activation = 3;
@@ -515,5 +541,5 @@ public machine test_registrations_use_checked_product_requirements_in_execution_
     execute(@mutable session, 0, 0);
     check(|tickets|::finish(@mutable session.host.roots, owner, true) in |tickets|::Completion::Returned);
     check(|returned|::retain(@companion, @session.host.roots, 3, 9, 1, @mutable session.groups));
-    check(run(@session, pool, @build, @product, @mutable rows[..]).status == |policy|::DECL_FORMATION_MISSING);
+    check(run(@session, pool, build, @product, @mutable rows[..]).status == |policy|::DECL_FORMATION_MISSING);
 }
