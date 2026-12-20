@@ -105,7 +105,7 @@ pub use legality::{
     AllocatorAvailabilityRequirement, OptimizedAllocationLegalityCustodyError,
     PreparedAllocationLegality, StagedOptimizedAllocationLegality,
     StagedOptimizedAllocationLegalityCustodyReceipt, admit_optimized_allocation_legality,
-    stage_optimized_allocation_legality,
+    stage_optimized_allocation_legality, stage_optimized_allocation_legality_for_recovery,
 };
 pub use live_ranges::{
     LiveRangeError, LiveRangeValidationReceipt, OptimizedLiveRangeCustodyError,
