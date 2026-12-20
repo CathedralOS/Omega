@@ -27,21 +27,6 @@ use {system}/console/stderr.omg as err;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-machine complexity_usage_message(
-    reason: |args|::ComplexityUsageReason
-) -> @[u8] {
-    match reason {
-        |args|::ComplexityUsageReason::DuplicateFlag -> "duplicate option",
-        |args|::ComplexityUsageReason::MissingValue -> "missing option value",
-        |args|::ComplexityUsageReason::InvalidNumber -> "option expects a nonnegative integer",
-        |args|::ComplexityUsageReason::UnexpectedPositional -> "unexpected extra argument",
-        |args|::ComplexityUsageReason::BinariesMustPair -> "--baseline-binary and --candidate-binary must be supplied together",
-        |args|::ComplexityUsageReason::BinariesRequireMeasurements -> "--baseline-binary and --candidate-binary require --measurements",
-        |args|::ComplexityUsageReason::MeasurementsRequireCompare -> "--measurements requires --compare",
-        |args|::ComplexityUsageReason::MissingRoot -> "missing <root.omg>"
-    }
-}
-
 machine analyze_usage_message(
     reason: |args|::AnalyzeUsageReason
 ) -> @[u8] {
@@ -319,9 +304,8 @@ machine execute(
         |args|::Invocation::ComplexityHelp -> {
             |usage|::complexity(false);
         },
-        |args|::Invocation::ComplexityUsage { reason } -> {
-            |err|::ErrorConsole::write_line(complexity_usage_message(reason));
-            |usage|::complexity(true);
+        |args|::Invocation::ComplexityUsage { reason, length } -> {
+            |usage|::complexity_error(reason, @work.argument[..], length);
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::ComplexitySource { request } -> {

@@ -1,281 +1,158 @@
+// Read one option or root at a time into the request consumed by commands/complexity.
+// The caller retains the flag spelling for errors. Values reuse a single scratch buffer.
 use arguments/cursor.omg;
 use arguments/invocation.omg as request;
 use {system}/arguments/arguments.omg as argv;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {cli_options}/validation.omg as policies;
 use {cli_options}/subcommands.omg as tokens;
+use {omega_source}/source.omg as src;
 
-data ComplexityParseState {
-    seen_flags: u32;
-    has_root: bool;
-    root_arg_index: u64;
-    has_compare: bool;
-    compare_arg_index: u64;
-    has_target: bool;
-    target_arg_index: u64;
-    has_budget: bool;
-    budget: u64;
-    has_analysis_limit: bool;
-    analysis_limit: u64;
-    has_machine: bool;
-    machine_arg_index: u64;
-    has_helper: bool;
-    helper_arg_index: u64;
-    has_measurements: bool;
-    measurements_arg_index: u64;
-    has_baseline_binary: bool;
-    baseline_binary_arg_index: u64;
-    has_candidate_binary: bool;
-    candidate_binary_arg_index: u64;
+data ValueKind [copy] {
+    case Path;
+    case Text;
+    case Number;
 }
 
-machine complexity_flag_bit(
-    token: @[u8]
-) -> u32 {
-    transition {
-        |tokens|::bytes_equal(token, "--measurements") -> 1u32,
-        |tokens|::bytes_equal(token, "--baseline-binary") -> 2u32,
-        |tokens|::bytes_equal(token, "--candidate-binary") -> 4u32,
-        |tokens|::bytes_equal(token, "--helper") -> 8u32,
-        |tokens|::bytes_equal(token, "--compare") -> 16u32,
-        |tokens|::bytes_equal(token, "--machine") -> 32u32,
-        |tokens|::bytes_equal(token, "--target") -> 64u32,
-        |tokens|::bytes_equal(token, "--budget") -> 128u32,
-        |tokens|::bytes_equal(token, "--analysis-limit") -> 256u32,
-        _ -> 0u32
+data Step [copy] {
+    case Next;
+    case Refused(reason: |request|::ComplexityUsageReason);
+    case ReadError;
+    case Help;
+    case UnknownOption;
+}
+
+machine take_value(
+    args: @mutable |cursor|::Arguments,
+    scratch: @mutable [u8],
+    kind: ValueKind,
+    present: @mutable bool,
+    slot: @mutable u64
+) -> Step
+    reaches |process|::ProcessArguments {
+    transition $present {
+        true -> Step::Refused { reason: |request|::ComplexityUsageReason::DuplicateFlag },
+        false -> {
+            let index: u64 = args.index;
+            transition |cursor|::next_value(args, scratch) {
+                |argv|::ArgumentRead::End -> Step::Refused { reason: |request|::ComplexityUsageReason::MissingValue },
+                |argv|::ArgumentRead::Ok { length } -> {
+                    transition {
+                        length > scratch.length -> Step::ReadError,
+                        !|policies|::take_value_admissible(@scratch[..length]) -> Step::Refused { reason: |request|::ComplexityUsageReason::InvalidValue },
+                        !(kind in ValueKind::Path) && |src|::validate_source_encoding(@scratch[..length]) in |src|::SourceEncoding::Invalid ->
+                            Step::Refused { reason: |request|::ComplexityUsageReason::InvalidEncoding },
+                        kind in ValueKind::Number -> {
+                            let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@scratch[..length]);
+                            transition parsed.found {
+                                false -> Step::Refused { reason: |request|::ComplexityUsageReason::InvalidNumber },
+                                true -> {
+                                    $slot = parsed.value;
+                                    $present = true;
+                                    Step::Next
+                                }
+                            }
+                        },
+                        _ -> {
+                            $slot = index;
+                            $present = true;
+                            Step::Next
+                        }
+                    }
+                },
+                _ -> Step::ReadError
+            }
+        }
     }
 }
 
-machine finalize_complexity(
-    state: @ComplexityParseState,
+machine take_argument(
+    args: @mutable |cursor|::Arguments,
+    token: @[u8],
+    scratch: @mutable [u8],
+    result: @mutable |request|::ComplexityRequest
+) -> Step
+    requires args.index > 0
+    reaches |process|::ProcessArguments {
+    transition {
+        |tokens|::bytes_equal(token, "--help") -> Step::Help,
+        |tokens|::bytes_equal(token, "--measurements") ->
+            take_value(args, scratch, ValueKind::Path, @mutable result.has_measurements, @mutable result.measurements_arg_index),
+        |tokens|::bytes_equal(token, "--baseline-binary") ->
+            take_value(args, scratch, ValueKind::Path, @mutable result.has_baseline_binary, @mutable result.baseline_binary_arg_index),
+        |tokens|::bytes_equal(token, "--candidate-binary") ->
+            take_value(args, scratch, ValueKind::Path, @mutable result.has_candidate_binary, @mutable result.candidate_binary_arg_index),
+        |tokens|::bytes_equal(token, "--compare") -> take_value(args, scratch, ValueKind::Path, @mutable result.has_compare, @mutable result.compare_arg_index),
+        |tokens|::bytes_equal(token, "--machine") -> take_value(args, scratch, ValueKind::Text, @mutable result.has_machine, @mutable result.machine_arg_index),
+        |tokens|::bytes_equal(token, "--helper") -> take_value(args, scratch, ValueKind::Text, @mutable result.has_helper, @mutable result.helper_arg_index),
+        |tokens|::bytes_equal(token, "--target") -> take_value(args, scratch, ValueKind::Text, @mutable result.has_target, @mutable result.target_arg_index),
+        |tokens|::bytes_equal(token, "--budget") -> take_value(args, scratch, ValueKind::Number, @mutable result.has_budget, @mutable result.budget),
+        |tokens|::bytes_equal(token, "--analysis-limit") ->
+            take_value(args, scratch, ValueKind::Number, @mutable result.has_analysis_limit, @mutable result.analysis_limit),
+        token.length > 0 && token[0] == 45 -> Step::UnknownOption,
+        result.root_arg_index != 0 -> Step::Refused {
+                reason: |request|::ComplexityUsageReason::UnexpectedPositional
+            },
+        _ -> {
+            // next_argument may have consumed global flags before this token.
+            result.root_arg_index = args.index - 1;
+            Step::Next
+        }
+    }
+}
+
+machine finish(
+    result: @mutable |request|::ComplexityRequest,
     verbose: bool
 ) -> |request|::Invocation {
+    result.verbose = verbose;
     transition {
-        state.has_baseline_binary != state.has_candidate_binary ->
-            |request|::Invocation::ComplexityUsage { reason: |request|::ComplexityUsageReason::BinariesMustPair },
-        state.has_baseline_binary && !state.has_measurements ->
+        result.has_baseline_binary != result.has_candidate_binary ->
             |request|::Invocation::ComplexityUsage {
-                reason: |request|::ComplexityUsageReason::BinariesRequireMeasurements
+                reason: |request|::ComplexityUsageReason::BinariesMustPair,
+                length: 0
             },
-        state.has_measurements && !state.has_compare ->
+        result.has_baseline_binary && !result.has_measurements ->
             |request|::Invocation::ComplexityUsage {
-                reason: |request|::ComplexityUsageReason::MeasurementsRequireCompare
+                reason: |request|::ComplexityUsageReason::BinariesRequireMeasurements,
+                length: 0
             },
-        !state.has_root -> |request|::Invocation::ComplexityUsage { reason: |request|::ComplexityUsageReason::MissingRoot },
-        _ ->
-            |request|::Invocation::ComplexitySource {
-                request: |request|::ComplexityRequest {
-                    root_arg_index: state.root_arg_index,
-                    has_compare: state.has_compare,
-                    compare_arg_index: state.compare_arg_index,
-                    has_target: state.has_target,
-                    target_arg_index: state.target_arg_index,
-                    has_budget: state.has_budget,
-                    budget: state.budget,
-                    has_analysis_limit: state.has_analysis_limit,
-                    analysis_limit: state.analysis_limit,
-                    has_machine: state.has_machine,
-                    machine_arg_index: state.machine_arg_index,
-                    has_helper: state.has_helper,
-                    helper_arg_index: state.helper_arg_index,
-                    has_measurements: state.has_measurements,
-                    measurements_arg_index: state.measurements_arg_index,
-                    has_baseline_binary: state.has_baseline_binary,
-                    baseline_binary_arg_index: state.baseline_binary_arg_index,
-                    has_candidate_binary: state.has_candidate_binary,
-                    candidate_binary_arg_index: state.candidate_binary_arg_index,
-                    verbose: verbose
-                }
-            }
+        result.has_measurements && !result.has_compare ->
+            |request|::Invocation::ComplexityUsage {
+                reason: |request|::ComplexityUsageReason::MeasurementsRequireCompare,
+                length: 0
+            },
+        result.root_arg_index == 0 -> |request|::Invocation::ComplexityUsage {
+                reason: |request|::ComplexityUsageReason::MissingRoot,
+                length: 0
+            },
+        _ -> |request|::Invocation::ComplexitySource { request: $result }
     }
 }
 
-machine parse_complexity_loop(
+machine parse_arguments(
     args: @mutable |cursor|::Arguments,
     output: @mutable [u8],
-    state: @mutable ComplexityParseState
+    scratch: @mutable [u8],
+    result: @mutable |request|::ComplexityRequest
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
     terminates? {
-    let current_index: u64 = args.index;
-    let next: |argv|::ArgumentRead = |cursor|::next_argument(args, output, false);
-    transition next {
-        |argv|::ArgumentRead::End -> finalize_complexity(state, args.verbose),
+    transition |cursor|::next_argument(args, output, false) {
+        |argv|::ArgumentRead::End -> finish(result, args.verbose),
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= output.length {
+            transition length <= output.length && args.index > 0 {
                 false -> |request|::Invocation::ReadError,
                 true -> {
-                    let token: @[u8] = @output[0u64..length];
-                    transition {
-                        |tokens|::bytes_equal(token, "--help") -> |request|::Invocation::ComplexityHelp,
-                        _ -> {
-                            let bit: u32 = complexity_flag_bit(token);
-                            transition bit != 0u32 && (state.seen_flags & bit) != 0u32 {
-                                true -> |request|::Invocation::ComplexityUsage { reason: |request|::ComplexityUsageReason::DuplicateFlag },
-                                false -> {
-                                    state.seen_flags = state.seen_flags | bit;
-                                    transition {
-                                        bit == 1u32 -> {
-                                            let value_index: u64 = args.index;
-                                            match |cursor|::next_value(args, output) {
-                                                |argv|::ArgumentRead::Ok { length as _ } -> {
-                                                    state.has_measurements = true;
-                                                    state.measurements_arg_index = value_index;
-                                                    parse_complexity_loop(args, output, state)
-                                                },
-                                                |argv|::ArgumentRead::End ->
-                                                    |request|::Invocation::ComplexityUsage { reason: |request|::ComplexityUsageReason::MissingValue },
-                                                _ -> |request|::Invocation::ReadError
-                                            }
-                                        },
-                                        bit == 2u32 -> {
-                                            let value_index: u64 = args.index;
-                                            match |cursor|::next_value(args, output) {
-                                                |argv|::ArgumentRead::Ok { length as _ } -> {
-                                                    state.has_baseline_binary = true;
-                                                    state.baseline_binary_arg_index = value_index;
-                                                    parse_complexity_loop(args, output, state)
-                                                },
-                                                |argv|::ArgumentRead::End ->
-                                                    |request|::Invocation::ComplexityUsage { reason: |request|::ComplexityUsageReason::MissingValue },
-                                                _ -> |request|::Invocation::ReadError
-                                            }
-                                        },
-                                        bit == 4u32 -> {
-                                            let value_index: u64 = args.index;
-                                            match |cursor|::next_value(args, output) {
-                                                |argv|::ArgumentRead::Ok { length as _ } -> {
-                                                    state.has_candidate_binary = true;
-                                                    state.candidate_binary_arg_index = value_index;
-                                                    parse_complexity_loop(args, output, state)
-                                                },
-                                                |argv|::ArgumentRead::End ->
-                                                    |request|::Invocation::ComplexityUsage { reason: |request|::ComplexityUsageReason::MissingValue },
-                                                _ -> |request|::Invocation::ReadError
-                                            }
-                                        },
-                                        bit == 8u32 -> {
-                                            let value_index: u64 = args.index;
-                                            match |cursor|::next_value(args, output) {
-                                                |argv|::ArgumentRead::Ok { length as _ } -> {
-                                                    state.has_helper = true;
-                                                    state.helper_arg_index = value_index;
-                                                    parse_complexity_loop(args, output, state)
-                                                },
-                                                |argv|::ArgumentRead::End ->
-                                                    |request|::Invocation::ComplexityUsage { reason: |request|::ComplexityUsageReason::MissingValue },
-                                                _ -> |request|::Invocation::ReadError
-                                            }
-                                        },
-                                        bit == 16u32 -> {
-                                            let value_index: u64 = args.index;
-                                            match |cursor|::next_value(args, output) {
-                                                |argv|::ArgumentRead::Ok { length as _ } -> {
-                                                    state.has_compare = true;
-                                                    state.compare_arg_index = value_index;
-                                                    parse_complexity_loop(args, output, state)
-                                                },
-                                                |argv|::ArgumentRead::End ->
-                                                    |request|::Invocation::ComplexityUsage { reason: |request|::ComplexityUsageReason::MissingValue },
-                                                _ -> |request|::Invocation::ReadError
-                                            }
-                                        },
-                                        bit == 32u32 -> {
-                                            let value_index: u64 = args.index;
-                                            match |cursor|::next_value(args, output) {
-                                                |argv|::ArgumentRead::Ok { length as _ } -> {
-                                                    state.has_machine = true;
-                                                    state.machine_arg_index = value_index;
-                                                    parse_complexity_loop(args, output, state)
-                                                },
-                                                |argv|::ArgumentRead::End ->
-                                                    |request|::Invocation::ComplexityUsage { reason: |request|::ComplexityUsageReason::MissingValue },
-                                                _ -> |request|::Invocation::ReadError
-                                            }
-                                        },
-                                        bit == 64u32 -> {
-                                            let value_index: u64 = args.index;
-                                            match |cursor|::next_value(args, output) {
-                                                |argv|::ArgumentRead::Ok { length as _ } -> {
-                                                    state.has_target = true;
-                                                    state.target_arg_index = value_index;
-                                                    parse_complexity_loop(args, output, state)
-                                                },
-                                                |argv|::ArgumentRead::End ->
-                                                    |request|::Invocation::ComplexityUsage { reason: |request|::ComplexityUsageReason::MissingValue },
-                                                _ -> |request|::Invocation::ReadError
-                                            }
-                                        },
-                                        bit == 128u32 -> {
-                                            match |cursor|::next_value(args, output) {
-                                                |argv|::ArgumentRead::Ok { length as value_len } -> {
-                                                    transition value_len <= output.length {
-                                                        false -> |request|::Invocation::ReadError,
-                                                        true -> {
-                                                            let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@output[0u64..value_len]);
-                                                            match parsed.found {
-                                                                false ->
-                                                                    |request|::Invocation::ComplexityUsage {
-                                                                        reason: |request|::ComplexityUsageReason::InvalidNumber
-                                                                    },
-                                                                true -> {
-                                                                    state.has_budget = true;
-                                                                    state.budget = parsed.value;
-                                                                    parse_complexity_loop(args, output, state)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                |argv|::ArgumentRead::End ->
-                                                    |request|::Invocation::ComplexityUsage { reason: |request|::ComplexityUsageReason::MissingValue },
-                                                _ -> |request|::Invocation::ReadError
-                                            }
-                                        },
-                                        bit == 256u32 -> {
-                                            match |cursor|::next_value(args, output) {
-                                                |argv|::ArgumentRead::Ok { length as value_len } -> {
-                                                    transition value_len <= output.length {
-                                                        false -> |request|::Invocation::ReadError,
-                                                        true -> {
-                                                            let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@output[0u64..value_len]);
-                                                            match parsed.found {
-                                                                false ->
-                                                                    |request|::Invocation::ComplexityUsage {
-                                                                        reason: |request|::ComplexityUsageReason::InvalidNumber
-                                                                    },
-                                                                true -> {
-                                                                    state.has_analysis_limit = true;
-                                                                    state.analysis_limit = parsed.value;
-                                                                    parse_complexity_loop(args, output, state)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                |argv|::ArgumentRead::End ->
-                                                    |request|::Invocation::ComplexityUsage { reason: |request|::ComplexityUsageReason::MissingValue },
-                                                _ -> |request|::Invocation::ReadError
-                                            }
-                                        },
-                                        length > 0u64 && token[0u64] == 45u8 ->
-                                            |request|::Invocation::UnknownOption {
-                                                command: |request|::OptionCommand::Complexity,
-                                                length: length
-                                            },
-                                        state.has_root ->
-                                            |request|::Invocation::ComplexityUsage {
-                                                reason: |request|::ComplexityUsageReason::UnexpectedPositional
-                                            },
-                                        _ -> {
-                                            state.has_root = true;
-                                            state.root_arg_index = current_index;
-                                            parse_complexity_loop(args, output, state)
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    transition take_argument(args, @output[..length], scratch, result) {
+                        Step::Next -> parse_arguments(args, output, scratch, result),
+                        Step::Refused { reason } -> |request|::Invocation::ComplexityUsage { reason: reason, length: length },
+                        Step::Help -> |request|::Invocation::ComplexityHelp,
+                        Step::UnknownOption -> |request|::Invocation::UnknownOption {
+                                command: |request|::OptionCommand::Complexity,
+                                length: length
+                            },
+                        Step::ReadError -> |request|::Invocation::ReadError
                     }
                 }
             }
@@ -290,28 +167,7 @@ public machine parse_complexity(
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
     terminates? {
-    mutable state: ComplexityParseState = ComplexityParseState {
-        seen_flags: 0u32,
-        has_root: false,
-        root_arg_index: 0u64,
-        has_compare: false,
-        compare_arg_index: 0u64,
-        has_target: false,
-        target_arg_index: 0u64,
-        has_budget: false,
-        budget: 0u64,
-        has_analysis_limit: false,
-        analysis_limit: 0u64,
-        has_machine: false,
-        machine_arg_index: 0u64,
-        has_helper: false,
-        helper_arg_index: 0u64,
-        has_measurements: false,
-        measurements_arg_index: 0u64,
-        has_baseline_binary: false,
-        baseline_binary_arg_index: 0u64,
-        has_candidate_binary: false,
-        candidate_binary_arg_index: 0u64
-    };
-    parse_complexity_loop(args, output, @mutable state)
+    mutable result: |request|::ComplexityRequest;
+    mutable scratch: [u8; 4096];
+    parse_arguments(args, output, @mutable scratch[..], @mutable result)
 }

@@ -652,6 +652,41 @@ mod tests {
     }
 
     #[test]
+    fn source_complexity_skips_global_flags_only_between_arguments() {
+        let (Invocation::Complexity(request), output) = parse(
+            [
+                "source",
+                "complexity",
+                "--budget",
+                "0",
+                "--verbose",
+                "--verbose",
+                "root.omg",
+            ]
+            .into_iter()
+            .map(OsString::from),
+        )
+        .unwrap() else {
+            panic!("expected a complexity request");
+        };
+        assert!(output.verbose);
+        assert_eq!(request.root_path, std::path::Path::new("root.omg"));
+        assert_eq!(request.budget, Some(0));
+
+        for option in ["--compare", "--helper", "--budget"] {
+            for value in ["", "--verbose", "-h"] {
+                let error = parse_slice(&["source", "complexity", option, value, "root.omg"])
+                    .err()
+                    .expect("invalid option value");
+                assert_eq!(
+                    error.lines().next(),
+                    Some(format!("{option} requires a nonempty value, not an option").as_str())
+                );
+            }
+        }
+    }
+
+    #[test]
     fn source_complexity_parses_flags_and_enforces_measurement_and_binary_pairs() {
         let Invocation::Complexity(parsed) = parse_slice(&[
             "source",

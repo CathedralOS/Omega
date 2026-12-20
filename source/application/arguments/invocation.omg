@@ -141,6 +141,8 @@ public data AnalyzeRequest [copy] {
 }
 
 public data ComplexityUsageReason [copy] {
+    case InvalidValue;
+    case InvalidEncoding;
     case DuplicateFlag;
     case MissingValue;
     case InvalidNumber;
@@ -234,7 +236,7 @@ public data Invocation [copy] {
     case AnalyzeArtifact(request: AnalyzeRequest);
     case AnalyzeSource(request: AnalyzeRequest);
     case ComplexityHelp;
-    case ComplexityUsage(reason: ComplexityUsageReason);
+    case ComplexityUsage(reason: ComplexityUsageReason, length: u64);
     case ComplexitySource(request: ComplexityRequest);
     case RewriteHelp;
     case RewriteUsage;
