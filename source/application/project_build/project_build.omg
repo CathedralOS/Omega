@@ -5012,11 +5012,12 @@ machine test_group_failure(
     groups: @|registrations|::Executed,
     ordinal: u64,
     target: u8,
+    test_name: @[u8],
     reason: @[u8]
 ) -> TestGroupOutcome
     reaches |process|::StandardError {
     mutable context: [u8; 2048];
-    let length: u64 = |test_notes|::failure_context(groups, ordinal, |targets|::profile_target_name(target), @mutable context[..]);
+    let length: u64 = |test_notes|::failure_context(groups, ordinal, test_name, |targets|::profile_target_name(target), @mutable context[..]);
     match length <= context.length {
         true -> source_error(command, "", path, @context[..length], ": ", reason),
         false -> source_error(command, "", path, "", ": ", reason)
@@ -5095,8 +5096,8 @@ public machine run_registered_test_groups(
                     TestGroupOutcome::Failed
                 },
                 |test_entries|::GroupRunResult::Incomplete { group, reason } ->
-                    test_group_failure(command, display_path, @execution.dependencies.groups, group, target, |preflight|::message(reason)),
-                |test_entries|::GroupRunResult::Completed { admitted_groups, totals, last_failure,.. } -> {
+                    test_group_failure(command, display_path, @execution.dependencies.groups, group, target, "", |preflight|::message(reason)),
+                |test_entries|::GroupRunResult::Completed { admitted_groups, totals, last_failure } -> {
                     transition totals.failed > 0 {
                         true -> {
                             let reason: @[u8] = match last_failure {
@@ -5104,7 +5105,15 @@ public machine run_registered_test_groups(
                                 |engine|::RunEvent::WorkExhausted { .. } -> "registered test exhausted Psi work budget",
                                 _ -> "registered test failed on Psi interpreter"
                             };
-                            test_group_failure(command, display_path, @execution.dependencies.groups, totals.last_failed_group, target, reason)
+                            test_group_failure(
+                                command,
+                                display_path,
+                                @execution.dependencies.groups,
+                                totals.last_failed_group,
+                                target,
+                                |diagnostics|::symbol_name(@product.checked, totals.last_failed_symbol),
+                                reason
+                            )
                         },
                         false -> TestGroupOutcome::Completed { admitted_groups: admitted_groups, totals: totals }
                     }
@@ -5234,13 +5243,21 @@ machine compare_registered_test_groups(
                     TestGroupOutcome::Failed
                 },
                 |test_compare|::CompareGroupResult::Incomplete { group, reason } ->
-                    test_group_failure(command, display_path, @execution.dependencies.groups, group, target, |preflight|::message(reason)),
+                    test_group_failure(command, display_path, @execution.dependencies.groups, group, target, "", |preflight|::message(reason)),
                 |test_compare|::CompareGroupResult::Completed { admitted_groups, totals, last_failure } -> {
                     transition totals.failed > 0 {
                         true -> {
                             mutable reason: [u8; 256];
                             let length: u64 = |comparison_diagnostic|::write(last_failure, @mutable reason[..]);
-                            test_group_failure(command, display_path, @execution.dependencies.groups, totals.last_failed_group, target, @reason[..length])
+                            test_group_failure(
+                                command,
+                                display_path,
+                                @execution.dependencies.groups,
+                                totals.last_failed_group,
+                                target,
+                                |diagnostics|::symbol_name(@product.checked, totals.last_failed_symbol),
+                                @reason[..length]
+                            )
                         },
                         false -> TestGroupOutcome::Completed { admitted_groups: admitted_groups, totals: totals }
                     }

@@ -12,13 +12,23 @@ use project_build/source_diagnostics.omg as diagnostics;
 public machine failure_context(
     groups: @|returned|::Executed,
     ordinal: u64,
+    test_name: @[u8],
     target: @[u8],
     output: @mutable [u8]
 ) -> u64 {
     let name: |selection|::Text = group_name(groups, ordinal);
-    transition name.start < name.end && name.end <= groups.names.bytes.length {
-        false -> 0,
-        true -> |diagnostics|::join_message(output, ": test group `", @groups.names.bytes[name.start..name.end], "` (target `", target, "`)")
+    transition {
+        name.start >= name.end || name.end > groups.names.bytes.length -> 0,
+        _ -> {
+            let group: @[u8] = @groups.names.bytes[name.start..name.end];
+            mutable prefix: [u8; 2048];
+            let size: u64 = |diagnostics|::join_message(@mutable prefix[..], ": test `", test_name, "` in group `", group, "`");
+            transition {
+                test_name.length == 0 || size == 0 || size > prefix.length ->
+                    |diagnostics|::join_message(output, ": test group `", group, "` (target `", target, "`)"),
+                _ -> |diagnostics|::join_message(output, @prefix[..size], " (target `", target, "`)", "")
+            }
+        }
     }
 }
 
