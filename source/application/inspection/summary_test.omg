@@ -547,4 +547,282 @@ public machine test_format_terminal_summary_full_module_and_fail_closed()
         5u64
     );
     assert_true(!oob_res.ok);
+    assert_true(oob_res.written == 0u64);
+}
+
+machine fill_byte_loop(
+    buf: @mutable [u8],
+    value: u8,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx {
+    match idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = value;
+            fill_byte_loop(buf, value, idx + 1u64)
+        }
+    }
+}
+
+machine all_byte_loop(
+    buf: @[u8],
+    expected: u8,
+    idx: u64
+) -> bool
+    requires idx <= buf.length
+    terminates by buf.length - idx {
+    match idx < buf.length {
+        false -> true,
+        true ->
+            match buf[idx] == expected {
+                false -> false,
+                true -> all_byte_loop(buf, expected, idx + 1u64)
+            }
+    }
+}
+
+public machine test_summary_atomicity_and_corrupt_identity_spans()
+    satisfies TerminalSummaryTests::run
+    crashes? Trap {
+    let pool: [u8; 3] = "U64";
+    let span_u64: |sum|::TextSpan = |sum|::TextSpan { offset: 0u64, length: 3u64 };
+    let bad_span: |sum|::TextSpan = |sum|::TextSpan { offset: 2u64, length: 4u64 };
+    let empty_span: |sum|::TextSpan = |sum|::TextSpan { offset: 0u64, length: 0u64 };
+
+    // 1. format_type_shape: 1-byte-short and OOB detail_span preserve sentinels and cursor.
+    let prim_shape: |sum|::StructuralTypeShapeRow = |sum|::StructuralTypeShapeRow {
+        kind: |diag|::TypeShapeSummaryKind::PrimitiveScalar,
+        referent_type_id: 0u64,
+        access: |sum|::ReferenceAccessKind::Shared,
+        detail_span: span_u64,
+        count_a: 0u64,
+        count_b: 0u64
+    };
+    // "primitive_scalar(U64)" is 21 bytes; with pos = 3, exact capacity is 24.
+    mutable shape_short: [u8; 23];
+    fill_byte_loop(@mutable shape_short[..], 165u8, 0u64);
+    let shape_short_res: |sum|::SummaryWriteResult = |sum|::format_type_shape(@mutable shape_short[..], 3u64, @pool[..], prim_shape);
+    assert_true(!shape_short_res.ok);
+    assert_true(shape_short_res.written == 3u64);
+    assert_true(all_byte_loop(@shape_short[..], 165u8, 0u64));
+
+    mutable shape_exact: [u8; 24];
+    fill_byte_loop(@mutable shape_exact[..], 165u8, 0u64);
+    let shape_exact_res: |sum|::SummaryWriteResult = |sum|::format_type_shape(@mutable shape_exact[..], 3u64, @pool[..], prim_shape);
+    assert_true(shape_exact_res.ok);
+    assert_true(shape_exact_res.written == 24u64);
+    assert_true(all_byte_loop(@shape_exact[0u64..3u64], 165u8, 0u64));
+    assert_bytes_eq(@shape_exact[3u64..24u64], "primitive_scalar(U64)");
+
+    let bad_prim_shape: |sum|::StructuralTypeShapeRow = |sum|::StructuralTypeShapeRow {
+        kind: |diag|::TypeShapeSummaryKind::PrimitiveScalar,
+        referent_type_id: 0u64,
+        access: |sum|::ReferenceAccessKind::Shared,
+        detail_span: bad_span,
+        count_a: 0u64,
+        count_b: 0u64
+    };
+    mutable shape_oob: [u8; 64];
+    fill_byte_loop(@mutable shape_oob[..], 165u8, 0u64);
+    let shape_oob_res: |sum|::SummaryWriteResult = |sum|::format_type_shape(@mutable shape_oob[..], 4u64, @pool[..], bad_prim_shape);
+    assert_true(!shape_oob_res.ok);
+    assert_true(shape_oob_res.written == 4u64);
+    assert_true(all_byte_loop(@shape_oob[..], 165u8, 0u64));
+
+    // 2. format_service_ceiling & format_proof_formals: 1-byte-short and corrupt identity TextSpan fail atomically.
+    let id_bytes: [u8; 7] = "sys::Io";
+    let good_id_spans: [|sum|::TextSpan; 1] = [|sum|::TextSpan { offset: 0u64, length: 7u64 }];
+    let corrupt_id_spans: [|sum|::TextSpan; 1] = [|sum|::TextSpan { offset: 4u64, length: 10u64 }];
+    let services: [|sum|::ServiceRow; 1] = [|sum|::ServiceRow { id: 5u64, identity: 0u64, parents_start: 0u64, parents_len: 0u64 }];
+    let service_ids: [u64; 1] = [5u64];
+
+    // "[service:5:sys::Io]" is 19 bytes; pos = 2 => exact capacity 21.
+    mutable svc_short: [u8; 20];
+    fill_byte_loop(@mutable svc_short[..], 90u8, 0u64);
+    let svc_short_res: |sum|::SummaryWriteResult = |sum|::format_service_ceiling(
+        @mutable svc_short[..],
+        2u64,
+        @id_bytes[..],
+        @good_id_spans[..],
+        @services[..],
+        @service_ids[..],
+        0u64,
+        1u64
+    );
+    assert_true(!svc_short_res.ok);
+    assert_true(svc_short_res.written == 2u64);
+    assert_true(all_byte_loop(@svc_short[..], 90u8, 0u64));
+
+    mutable svc_corrupt: [u8; 64];
+    fill_byte_loop(@mutable svc_corrupt[..], 90u8, 0u64);
+    let svc_corrupt_res: |sum|::SummaryWriteResult = |sum|::format_service_ceiling(
+        @mutable svc_corrupt[..],
+        2u64,
+        @id_bytes[..],
+        @corrupt_id_spans[..],
+        @services[..],
+        @service_ids[..],
+        0u64,
+        1u64
+    );
+    assert_true(!svc_corrupt_res.ok);
+    assert_true(svc_corrupt_res.written == 2u64);
+    assert_true(all_byte_loop(@svc_corrupt[..], 90u8, 0u64));
+
+    let formals: [|sum|::ProofFormalRow; 1] = [|sum|::ProofFormalRow { source: |diag|::ProofFormalSourceKind::ValueParameter, position: 0u64, type_identity: 0u64 }];
+    // "[source:parameter:0:sys::Io]" is 28 bytes.
+    mutable pf_short: [u8; 27];
+    fill_byte_loop(@mutable pf_short[..], 60u8, 0u64);
+    let pf_short_res: |sum|::SummaryWriteResult = |sum|::format_proof_formals(
+        @mutable pf_short[..],
+        0u64,
+        @id_bytes[..],
+        @good_id_spans[..],
+        @formals[..],
+        0u64,
+        1u64
+    );
+    assert_true(!pf_short_res.ok);
+    assert_true(pf_short_res.written == 0u64);
+    assert_true(all_byte_loop(@pf_short[..], 60u8, 0u64));
+
+    mutable pf_corrupt: [u8; 64];
+    fill_byte_loop(@mutable pf_corrupt[..], 60u8, 0u64);
+    let pf_corrupt_res: |sum|::SummaryWriteResult = |sum|::format_proof_formals(
+        @mutable pf_corrupt[..],
+        1u64,
+        @id_bytes[..],
+        @corrupt_id_spans[..],
+        @formals[..],
+        0u64,
+        1u64
+    );
+    assert_true(!pf_corrupt_res.ok);
+    assert_true(pf_corrupt_res.written == 1u64);
+    assert_true(all_byte_loop(@pf_corrupt[..], 60u8, 0u64));
+
+    // 3. format_terminal_summary: 1-byte-short and late corrupt identity span leave output untouched with written == 0.
+    let empty_candidates: [|sum|::ProviderCandidateRow; 0] = [];
+    let empty_access: [|sum|::TextSpan; 0] = [];
+    let empty_types: [|sum|::StructuralTypeRow; 0] = [];
+    let empty_domains: [|sum|::StructuralDomainRow; 0] = [];
+    let empty_parents: [u64; 0] = [];
+    let empty_boundaries: [|sum|::BoundaryMachineRow; 0] = [];
+    let empty_breqs: [|sum|::BoundaryRequirementRow; 0] = [];
+    let empty_machines: [|sum|::MachineRow; 0] = [];
+    let empty_cycles: [u64; 0] = [];
+    let empty_sparams: [|sum|::StructuralParameterRow; 0] = [];
+    let empty_quals: [u64; 0] = [];
+    let empty_claims: [|sum|::EntryClaimRow; 0] = [];
+    let empty_blocks: [|sum|::BlockRow; 0] = [];
+    let empty_bparams: [|sum|::TextSpan; 0] = [];
+    let empty_ops: [|sum|::OperationRow; 0] = [];
+    let empty_arg_places: [u64; 0] = [];
+    let empty_transfers: [|sum|::ClaimTransferRow; 0] = [];
+
+    // Full output:
+    // "psi selected_machine=m entry=none\nservice id=service:5 identity=sys::Io parents=[]\n" (34 + 49 = 83 bytes)
+    mutable full_exact: [u8; 83];
+    fill_byte_loop(@mutable full_exact[..], 204u8, 0u64);
+    let exact_res: |sum|::SummaryWriteResult = |sum|::format_terminal_summary(
+        @mutable full_exact[..],
+        "m",
+        "none",
+        @id_bytes[..],
+        @good_id_spans[..],
+        @pool[..],
+        @empty_candidates[..],
+        @empty_access[..],
+        @empty_types[..],
+        @empty_domains[..],
+        @services[..],
+        @empty_parents[..],
+        @empty_boundaries[..],
+        @empty_breqs[..],
+        @empty_machines[..],
+        @service_ids[..],
+        @empty_cycles[..],
+        @formals[..],
+        @empty_sparams[..],
+        @empty_quals[..],
+        @empty_claims[..],
+        @empty_blocks[..],
+        @empty_bparams[..],
+        @empty_ops[..],
+        @empty_arg_places[..],
+        @empty_transfers[..]
+    );
+    assert_true(exact_res.ok);
+    assert_true(exact_res.written == 83u64);
+
+    mutable full_short: [u8; 82];
+    fill_byte_loop(@mutable full_short[..], 204u8, 0u64);
+    let short_res: |sum|::SummaryWriteResult = |sum|::format_terminal_summary(
+        @mutable full_short[..],
+        "m",
+        "none",
+        @id_bytes[..],
+        @good_id_spans[..],
+        @pool[..],
+        @empty_candidates[..],
+        @empty_access[..],
+        @empty_types[..],
+        @empty_domains[..],
+        @services[..],
+        @empty_parents[..],
+        @empty_boundaries[..],
+        @empty_breqs[..],
+        @empty_machines[..],
+        @service_ids[..],
+        @empty_cycles[..],
+        @formals[..],
+        @empty_sparams[..],
+        @empty_quals[..],
+        @empty_claims[..],
+        @empty_blocks[..],
+        @empty_bparams[..],
+        @empty_ops[..],
+        @empty_arg_places[..],
+        @empty_transfers[..]
+    );
+    assert_true(!short_res.ok);
+    assert_true(short_res.written == 0u64);
+    assert_true(all_byte_loop(@full_short[..], 204u8, 0u64));
+
+    mutable full_corrupt: [u8; 128];
+    fill_byte_loop(@mutable full_corrupt[..], 204u8, 0u64);
+    let corrupt_res: |sum|::SummaryWriteResult = |sum|::format_terminal_summary(
+        @mutable full_corrupt[..],
+        "m",
+        "none",
+        @id_bytes[..],
+        @corrupt_id_spans[..],
+        @pool[..],
+        @empty_candidates[..],
+        @empty_access[..],
+        @empty_types[..],
+        @empty_domains[..],
+        @services[..],
+        @empty_parents[..],
+        @empty_boundaries[..],
+        @empty_breqs[..],
+        @empty_machines[..],
+        @service_ids[..],
+        @empty_cycles[..],
+        @formals[..],
+        @empty_sparams[..],
+        @empty_quals[..],
+        @empty_claims[..],
+        @empty_blocks[..],
+        @empty_bparams[..],
+        @empty_ops[..],
+        @empty_arg_places[..],
+        @empty_transfers[..]
+    );
+    assert_true(!corrupt_res.ok);
+    assert_true(corrupt_res.written == 0u64);
+    assert_true(all_byte_loop(@full_corrupt[..], 204u8, 0u64));
+    assert_true(empty_span.length == 0u64);
 }
