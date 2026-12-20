@@ -14,6 +14,7 @@ use {psi_wire_service_schema_wire}/methods/service_method.omg as method;
 use tests/fixtures/entry/program.omg;
 use publication/provider_selections.omg as providers;
 use publication/canonical_publish.omg as canon;
+use publication/publication_lists.omg as lists;
 use publication/closed_module.omg as cm;
 use envelope.omg as env;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
@@ -200,14 +201,14 @@ machine verify(
     check(index < module.identity_count && index < ids.length);
     let name: |prefix|::IdentitySlot = ids[index];
     check(name.start < name.end && name.end <= bytes.length);
-    check(|canon|::bytes_equal(@bytes[name.start..name.end], "Actual", 0));
+    check(|lists|::bytes_equal(@bytes[name.start..name.end], "Actual", 0));
     check(first.schema_declaration == second.schema_declaration && first.schema_application == second.schema_application);
     check(first.provider_identity == second.provider_identity && first.provider_identity != first.provider_declaration);
     let declaration: u64 = first.provider_declaration as u64;
     check(declaration < module.identity_count && declaration < ids.length);
     let full: |prefix|::IdentitySlot = ids[declaration];
     check(full.start < full.end && full.end <= bytes.length);
-    check(|canon|::bytes_equal(@bytes[full.start..full.end], "side_table::provider::Actual", 0));
+    check(|lists|::bytes_equal(@bytes[full.start..full.end], "side_table::provider::Actual", 0));
     check(first.has_provider_application != fused && !second.has_provider_application);
     check(first.composition_mode == |wire|::TAG_COMPOSITION_FUSED);
     check(first.has_provider_package && first.provider_custody_tag == 1);
@@ -236,7 +237,7 @@ machine target_matches(
 ) -> bool {
     transition {
         start > bytes.length || size > bytes.length - start -> false,
-        _ -> |canon|::bytes_equal(@bytes[start..start + size], expected, 0)
+        _ -> |lists|::bytes_equal(@bytes[start..start + size], expected, 0)
     }
 }
 

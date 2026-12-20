@@ -1383,7 +1383,7 @@ public machine test_inspection_preserves_the_first_envelope_refusal(
     crashes? Trap {
     let empty: @[u8] = "";
     let encoded: |env|::EnvelopeEncodeResult = |env|::envelope_encode(empty, empty, false, empty, false, empty, @mutable bufs.artifact[..]);
-    require_ok(encoded.status == |env|::ENV_OK && encoded.written == 27u64);
+    require_ok(encoded.status == |env|::ENV_OK && encoded.written == 35u64);
     require_ok(refusal(bufs, 7) in |records|::EnvelopeError::UnexpectedEnd);
     bufs.artifact[0] = 0u8;
     require_ok(refusal(bufs, 8) in |records|::EnvelopeError::InvalidMagic);
@@ -1394,7 +1394,7 @@ public machine test_inspection_preserves_the_first_envelope_refusal(
         |records|::EnvelopeError::UnsupportedFormatMarker { marker } -> require_ok(marker == 65535u16),
         _ -> require_ok(false)
     };
-    bufs.artifact[8] = 3u8;
+    bufs.artifact[8] = 4u8;
     bufs.artifact[9] = 0u8;
     bufs.artifact[26] = 251u8;
     match refusal(bufs, 27) {
@@ -1402,7 +1402,7 @@ public machine test_inspection_preserves_the_first_envelope_refusal(
         _ -> require_ok(false)
     };
     bufs.artifact[26] = 0u8;
-    match refusal(bufs, 284) {
+    match refusal(bufs, encoded.written + 257) {
         |records|::EnvelopeError::TrailingBytes { count } -> require_ok(count == 257u64),
         _ -> require_ok(false)
     };

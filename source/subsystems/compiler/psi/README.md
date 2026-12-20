@@ -11,6 +11,8 @@ hands a program to the [interpreter](../../interpreter/README.md) or
 | An entry point | [Execution roots](execution/roots.omg), [reachability](execution/static_reach_and_activation.omg) and [execution inputs](execution-inputs) |
 | A value or reference | [Types](types), [layouts](layouts) and [access](access) |
 | A question about legality | [Semantic checks](semantics/README.md) and the [verifiers](semantics/verifiers) |
+| Publishing an artifact | [Public inputs and entry points](artifact/codec/publication/canonical_publish.omg), [identity tables](artifact/codec/publication/input_identities.omg), [machine validation](artifact/codec/publication/machine_checks.omg) and [section order](artifact/codec/publication/semantic_sections.omg) |
+| Encoding a machine | [Bodies](artifact/codec/publication/machine_bodies.omg), [block traversal](artifact/codec/publication/block_encoding.omg) and [operations](artifact/codec/publication/operation_encoding.omg) |
 | An artifact rejection | [Verification](verify/verify.omg) and [refusal reasons](verify/refusals.omg) |
 
 [Compiler](../README.md) · [Rust Psi](../../../../source-rust/subsystems/compiler/psi/README.md)

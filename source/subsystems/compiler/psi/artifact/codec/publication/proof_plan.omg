@@ -1,0 +1,341 @@
+use {wire}/codec_bytes.omg;
+use publication/block_encoding.omg;
+use publication/canonical_publish.omg as canon;
+use publication/machine_graph.omg;
+use publication/publication_lists.omg;
+
+machine write_plans(
+    out: @mutable [u8],
+    offset: u64,
+    count: u64,
+    row_index: u64
+) -> |codec_bytes|::WriteResult
+    requires row_index <= count, count <= |canon|::CANONICAL_MAX_MACHINES
+    terminates by count - row_index {
+    transition row_index == count {
+        true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+        _ -> {
+            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, (row_index + 1u64) as u32);
+            let w1: |codec_bytes|::WriteResult = match w0.ok {
+                true -> |publication_lists|::write_zero_u32s(out, w0.next_pos, 3u64),
+                _ -> w0
+            };
+            let w2: |codec_bytes|::WriteResult = match w1.ok {
+                true -> |codec_bytes|::write_byte(out, w1.next_pos, 1u8),
+                _ -> w1
+            };
+            transition w2.ok {
+                true -> write_plans(out, w2.next_pos, count, row_index + 1u64),
+                _ -> w2
+            }
+        }
+    }
+}
+
+// The proof plan lists each declaration once, even if the machine
+// has several obligations. An unused crash allowance contributes none.
+machine owner_count(
+    owner_flags: @[u64],
+    i: u64,
+    count: u64
+) -> u64
+    requires count <= i && i <= owner_flags.length
+    terminates by owner_flags.length - i {
+    transition {
+        i == owner_flags.length -> count,
+        owner_flags[i] == 0 -> owner_count(owner_flags, i + 1, count),
+        _ -> owner_count(owner_flags, i + 1, count + 1)
+    }
+}
+
+machine write_ordinals(
+    out: @mutable [u8],
+    offset: u64,
+    owner_flags: @[u64],
+    owners_only: bool,
+    row_index: u64
+) -> |codec_bytes|::WriteResult
+    requires row_index <= owner_flags.length && owner_flags.length <= |canon|::CANONICAL_MAX_MACHINES
+    terminates by owner_flags.length - row_index {
+    transition {
+        row_index == owner_flags.length -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+        owners_only && owner_flags[row_index] == 0 -> write_ordinals(out, offset, owner_flags, owners_only, row_index + 1),
+        _ -> {
+            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, (row_index + 1u64) as u32);
+            transition w0.ok {
+                true -> write_ordinals(out, w0.next_pos, owner_flags, owners_only, row_index + 1),
+                _ -> w0
+            }
+        }
+    }
+}
+
+machine write_summaries(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    offset: u64,
+    machine_index: u64
+) -> |codec_bytes|::WriteResult
+    requires machine_index <= input.machine_count, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
+    terminates by input.machine_count - machine_index {
+    transition machine_index == input.machine_count {
+        true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+        _ -> {
+            let spec: |canon|::PublishedMachineSpec = input.machines[machine_index];
+            scratch.calls.summary_count = 0;
+            scratch.calls.direct_count = 0;
+            let out: @mutable [u8] = @mutable scratch.semantic_bytes[..];
+            let owner: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, offset, (machine_index + 1) as u32);
+            transition !owner.ok || owner.next_pos > out.length || out.length - owner.next_pos < 4 {
+                true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                false -> {
+                    // Fill the count from the emitted calls, in the same pass
+                    // that counts direct sites for the other two sections.
+                    let rows: |codec_bytes|::WriteResult = |block_encoding|::write_blocks(
+                        input,
+                        @mutable scratch.calls,
+                        out,
+                        owner.next_pos +| 4,
+                        spec,
+                        |canon|::BLOCK_SECTION_SUMMARY,
+                        0
+                    );
+                    let count: u64 = scratch.calls.summary_count;
+                    let tail: |codec_bytes|::WriteResult = match rows.ok && count <= |canon|::CANONICAL_MAX_OPS && |codec_bytes|::write_u32(
+                            out,
+                            owner.next_pos,
+                            count as u32
+                        ).ok {
+                        true -> |codec_bytes|::write_u32(out, rows.next_pos, 0),
+                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+                    };
+                    scratch.direct_call_count[machine_index] = scratch.calls.direct_count;
+                    transition tail.ok {
+                        true -> write_summaries(input, scratch, tail.next_pos, machine_index + 1),
+                        false -> tail
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_behaviors(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    offset: u64,
+    machine_index: u64
+) -> |codec_bytes|::WriteResult
+    requires machine_index <= input.machine_count, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
+    terminates by input.machine_count - machine_index {
+    transition machine_index == input.machine_count {
+        true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+        _ -> {
+            let spec: |canon|::PublishedMachineSpec = input.machines[machine_index];
+            scratch.calls.caller = spec.id;
+            let calls: u64 = scratch.direct_call_count[machine_index];
+            let crashes: u64 = scratch.crash_count[machine_index];
+            let ext_exits: u64 = scratch.ext_exit_count[machine_index];
+            transition calls > |canon|::CANONICAL_MAX_OPS || crashes > |canon|::CANONICAL_MAX_OPS || ext_exits > |canon|::CANONICAL_MAX_OPS || input.block_ext_count > |canon|::CANONICAL_MAX_BLOCK_EXTS
+                    || input.case_succ_count > |canon|::CANONICAL_MAX_CASE_SUCCS || input.cleanup_action_count > |canon|::CANONICAL_MAX_CLEANUP_ACTIONS {
+                true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                _ -> {
+                    let cleanups: u64 = |machine_graph|::count_nominal_cleanups_in_machine(input, spec, 0u64, 0u64);
+                    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(@mutable scratch.semantic_bytes[..], offset, spec.id);
+                    let w1: |codec_bytes|::WriteResult = match w0.ok {
+                        true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w0.next_pos, (calls + crashes + ext_exits + cleanups) as u32),
+                        _ -> w0
+                    };
+                    let w2: |codec_bytes|::WriteResult = match w1.ok {
+                        true ->
+                            |block_encoding|::write_blocks(
+                                input,
+                                @mutable scratch.calls,
+                                @mutable scratch.semantic_bytes[..],
+                                w1.next_pos,
+                                spec,
+                                |canon|::BLOCK_SECTION_BEHAVIOR,
+                                0
+                            ),
+                        _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+                    };
+                    transition w2.ok {
+                        true -> write_behaviors(input, scratch, w2.next_pos, machine_index + 1u64),
+                        _ -> w2
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_envelope(
+    out: @mutable [u8],
+    offset: u64,
+    owner: u64,
+    reach: @[u64],
+    synchronous: @[u64],
+    suspends: bool,
+    blocks: bool,
+    guaranteed: bool
+) -> |codec_bytes|::WriteResult {
+    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, 1u8);
+    let w1: |codec_bytes|::WriteResult = match w0.ok {
+        true -> |codec_bytes|::write_u64(out, w0.next_pos, owner),
+        _ -> w0
+    };
+    let w2: |codec_bytes|::WriteResult = match w1.ok {
+        true -> |publication_lists|::write_u64_list(out, w1.next_pos, reach),
+        _ -> w1
+    };
+    let entries: |codec_bytes|::WriteResult = match w2.ok {
+        true -> |publication_lists|::write_id_list(out, w2.next_pos, synchronous, true),
+        false -> w2
+    };
+    // Suspension, blocking and termination with an empty premise list.
+    mutable tail: [u8; 7];
+    tail[0] = match suspends {
+        true -> 1u8,
+        false -> 0u8
+    };
+    tail[1] = match blocks {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let length: u64 = match guaranteed {
+        true -> {
+            tail[2] = 1u8;
+            7u64
+        },
+        _ -> 3u64
+    };
+    match entries.ok {
+        true -> |codec_bytes|::write_bytes(out, entries.next_pos, @tail[0..length]),
+        _ -> entries
+    }
+}
+
+// Optional boundary envelopes use boundary ID minus one, including
+// holes for declarations that have no checked source.
+machine write_boundary_envelopes(
+    input: @|canon|::CanonicalPublishInput,
+    checked: @[u64],
+    out: @mutable [u8],
+    offset: u64
+) -> |codec_bytes|::WriteResult {
+    transition checked.length == 0 {
+        true -> |codec_bytes|::write_u32(out, offset, 0),
+        false -> {
+            let slot: u64 = checked[checked.length - 1];
+            transition slot < input.boundary_machine_count && slot < input.boundary_machines.length {
+                false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                true -> {
+                    let size: u64 = input.boundary_machines[slot].id;
+                    let head: |codec_bytes|::WriteResult = match size <= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES {
+                        true -> |codec_bytes|::write_u32(out, offset, size as u32),
+                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+                    };
+                    transition head.ok {
+                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                        true -> walk(input, checked, out, head.next_pos, 0, 1, size)
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk(
+        input: @|canon|::CanonicalPublishInput,
+        checked: @[u64],
+        out: @mutable [u8],
+        offset: u64,
+        index: u64,
+        id: u64,
+        remaining: u64
+    ) -> |codec_bytes|::WriteResult
+        terminates by remaining {
+        let failure: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { ok: false, next_pos: offset };
+        transition {
+            remaining == 0 -> |codec_bytes|::WriteResult { ok: index == checked.length, next_pos: offset },
+            index >= checked.length -> failure,
+            _ -> {
+                let slot: u64 = checked[index];
+                transition {
+                    slot >= input.boundary_machine_count || slot >= input.boundary_machines.length -> failure,
+                    _ -> {
+                        let row: |canon|::PublishedBoundaryMachineSpec = input.boundary_machines[slot];
+                        let first: u64 = row.first_service_ceiling;
+                        let n: u64 = row.service_ceiling_count;
+                        let start: u64 = row.first_sync_entry;
+                        let count: u64 = row.sync_entry_count;
+                        let used: u64 = input.boundary_service_id_count;
+                        let result: |codec_bytes|::WriteResult = match {
+                            row.id < id || !row.source.present -> failure,
+                            row.id != id -> |codec_bytes|::write_byte(out, offset, 0),
+                            used > input.boundary_service_ids.length || first > used || n > used - first || start > used || count > used - start -> failure,
+                            _ ->
+                                write_envelope(
+                                    out,
+                                    offset,
+                                    id,
+                                    @input.boundary_service_ids[first..first + n],
+                                    @input.boundary_service_ids[start..start + count],
+                                    row.source.may_suspend,
+                                    row.source.may_block,
+                                    row.unconditional_termination
+                                )
+                        };
+                        let next: u64 = match row.id == id {
+                            true -> index + 1,
+                            false -> index
+                        };
+                        transition result.ok {
+                            false -> result,
+                            true -> walk(input, checked, out, result.next_pos, next, id +| 1, remaining - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_envelopes(
+    input: @|canon|::CanonicalPublishInput,
+    out: @mutable [u8],
+    offset: u64,
+    row_index: u64
+) -> |codec_bytes|::WriteResult
+    requires row_index <= input.machine_count, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
+    terminates by input.machine_count - row_index {
+    transition row_index == input.machine_count {
+        true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+        _ -> {
+            let spec: |canon|::PublishedMachineSpec = input.machines[row_index];
+            let fsr: u64 = spec.first_service_reach;
+            let src: u64 = spec.service_reach_count;
+            let first: u64 = spec.first_synchronous_entry;
+            let count: u64 = spec.synchronous_entry_count;
+            transition first <= input.machine_service_id_count && count <= input.machine_service_id_count - first && input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
+                    && fsr <= input.machine_service_id_count && src <= input.machine_service_id_count - fsr {
+                false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                _ -> {
+                    let w3: |codec_bytes|::WriteResult = write_envelope(
+                        out,
+                        offset,
+                        row_index + 1,
+                        @input.machine_service_ids[fsr..fsr + src],
+                        @input.machine_service_ids[first..first + count],
+                        spec.may_suspend,
+                        spec.may_block,
+                        spec.promises.termination || spec.derived_termination
+                    );
+                    transition w3.ok {
+                        true -> write_envelopes(input, out, w3.next_pos, row_index + 1u64),
+                        _ -> w3
+                    }
+                }
+            }
+        }
+    }
+}

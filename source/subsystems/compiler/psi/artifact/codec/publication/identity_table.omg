@@ -1,0 +1,489 @@
+use publication/program_interfaces.omg as interfaces;
+use publication/side_table_contract.omg as side_table;
+use {psi_application_identity}/encoding.omg as identity;
+use {psi_callable_encoding}/contracts.omg as contract;
+use {psi_declaration_encoding}/tags.omg as decl_tags;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use publication/canonical_publish.omg as canon;
+use publication/machine_graph.omg;
+use publication/publication_lists.omg;
+
+// The chain is only a lookup index. Slot order is still the first
+// occurrence order in the input, and only equal bytes share a slot.
+machine identity_bucket(
+    text: @[u8],
+    offset: u64,
+    value: u64
+) -> u64
+    requires offset <= text.length
+    terminates by text.length - offset {
+    transition offset == text.length {
+        true -> value,
+        false -> identity_bucket(text, offset + 1, (value *| 37u64 +| (text[offset] as u64)) % |canon|::CANONICAL_MAX_IDENTITIES)
+    }
+}
+
+machine intern_identity(
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    text: @[u8]
+) -> u32 {
+    let bucket: u64 = identity_bucket(text, 0, 0);
+    transition text.length == 0 || bucket >= scratch.identity_heads.length {
+        true -> 0,
+        false -> {
+            let head: u64 = scratch.identity_heads[bucket] as u64;
+            find_or_append(scratch, text, bucket, head)
+        }
+    }
+
+    machine find_or_append(
+        scratch: @mutable |canon|::CanonicalPublishScratch,
+        text: @[u8],
+        bucket: u64,
+        id: u64
+    ) -> u32
+        terminates by id {
+        transition {
+            id == 0 -> append_new(scratch, text, bucket),
+            id > scratch.identity_count || id > |canon|::CANONICAL_MAX_IDENTITIES -> 0,
+            _ -> {
+                let slot: |prefix|::IdentitySlot = scratch.identity_slots[id - 1];
+                let previous: u64 = scratch.identity_links[id - 1].previous as u64;
+                transition {
+                    slot.start >= slot.end || slot.end > |canon|::CANONICAL_MAX_ID_TEXT || previous >= id -> 0,
+                    |publication_lists|::bytes_equal(@scratch.identity_text[slot.start..slot.end], text, 0) -> id as u32,
+                    _ -> find_or_append(scratch, text, bucket, previous)
+                }
+            }
+        }
+    }
+
+    machine append_new(
+        scratch: @mutable |canon|::CanonicalPublishScratch,
+        text: @[u8],
+        bucket: u64
+    ) -> u32 {
+        let count: u64 = scratch.identity_count;
+        let text_len: u64 = scratch.identity_text_len;
+        transition bucket < scratch.identity_heads.length && count < |canon|::CANONICAL_MAX_IDENTITIES && text_len <= |canon|::CANONICAL_MAX_ID_TEXT
+                && text.length <= |canon|::CANONICAL_MAX_ID_TEXT - text_len {
+            true -> {
+                |publication_lists|::copy_bytes(@mutable scratch.identity_text[..], text_len, text, 0u64);
+                scratch.identity_slots[count] = |prefix|::IdentitySlot { start: text_len, end: text_len + text.length };
+                scratch.identity_links[count] = |canon|::IdentityLink {
+                    previous: scratch.identity_heads[bucket],
+                    declared_type: false
+                };
+                scratch.identity_heads[bucket] = (count + 1) as u32;
+                scratch.identity_count = count + 1u64;
+                scratch.identity_text_len = text_len + text.length;
+                (count + 1u64) as u32
+            },
+            _ -> 0u32
+        }
+    }
+}
+
+machine intern_scalar_type(
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    scalar_type: |scalar|::ScalarType
+) -> u32 {
+    transition scalar_type.tag == 255u8 {
+        true -> intern_identity(scratch, "unit"),
+        _ -> {
+            mutable text: [u8; 48];
+            mutable writer: |identity|::Writer = |identity|::start();
+            |identity|::append(@mutable text[..], @mutable writer, "named(name(compiler-type\\(atom\\(");
+            |canon|::scalar_spelling(@mutable text[..], @mutable writer, scalar_type);
+            |identity|::append(@mutable text[..], @mutable writer, "\\)\\)))");
+            transition writer.ok && writer.length <= 48 {
+                true -> intern_identity(scratch, @text[0..writer.length]),
+                _ -> 0
+            }
+        }
+    }
+}
+
+// The public signature describes the source-level parameter, while the
+// runtime scalar identity above describes its lowered compiler type.
+machine parameter_coordinates(
+    input: @|canon|::CanonicalPublishInput,
+    first: u64,
+    count: u64,
+    offset: u64,
+    output: @mutable [u8],
+    writer: @mutable |identity|::Writer
+)
+    requires offset <= count, first <= |canon|::CANONICAL_MAX_PARAMS, count <= |canon|::CANONICAL_MAX_PARAMS - first
+    terminates by count - offset {
+    transition offset < count && writer.ok {
+        true -> {
+            let parameter: |canon|::PublishedParameter = input.params[first + offset];
+            match offset != 0 {
+                true -> |identity|::append(output, writer, ","),
+                _ -> {}
+            };
+            |identity|::append(output, writer, "parameter(mutable(");
+            match parameter.is_mutable {
+                true -> |identity|::append(output, writer, "yes"),
+                _ -> |identity|::append(output, writer, "no")
+            };
+            |identity|::append(output, writer, "),const(no),named(name(");
+            |canon|::scalar_spelling(output, writer, parameter.value.scalar_type);
+            |identity|::append(output, writer, ")))");
+            parameter_coordinates(input, first, count, offset + 1, output, writer)
+        },
+        _ -> {}
+    }
+}
+
+machine storage_parameter_coordinate(
+    input: @|canon|::CanonicalPublishInput,
+    storage: u64,
+    access: u8,
+    is_mutable: bool,
+    output: @mutable [u8],
+    writer: @mutable |identity|::Writer
+)
+    requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= |canon|::CANONICAL_MAX_NAMES {
+    let tslot: u64 = |machine_graph|::find_structural_type_slot_top(input, storage, 0u64);
+    transition tslot < input.structural_type_count {
+        false -> {
+            writer.ok = false;
+        },
+        true -> {
+            let ts: |canon|::PublishedStructuralTypeSpec = input.structural_types[tslot];
+            let ns: u64 = ts.name_start;
+            let nl: u64 = ts.name_len;
+            transition nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns {
+                false -> {
+                    writer.ok = false;
+                },
+                true -> {
+                    |identity|::append(output, writer, "parameter(mutable(");
+                    match is_mutable {
+                        true -> |identity|::append(output, writer, "yes"),
+                        _ -> |identity|::append(output, writer, "no")
+                    };
+                    |identity|::append(output, writer, "),const(no),");
+                    match {
+                        access == |decl_tags|::ACCESS_SHARED_BORROW -> |identity|::append(output, writer, "ref("),
+                        access == |decl_tags|::ACCESS_MUTABLE_BORROW -> |identity|::append(output, writer, "ref-mut("),
+                        access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW -> |identity|::append(output, writer, "ref-write("),
+                        _ -> {}
+                    };
+                    // Primitive and array storage already carry a type coordinate.
+                    let named: bool = !ts.has_type_coordinate && ts.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR && ts.shape_tag != |stype|::TAG_FIXED_ARRAY;
+                    match named {
+                        true -> |identity|::append(output, writer, "named(name("),
+                        false -> {}
+                    };
+                    |identity|::append(output, writer, @input.name_pool[ns..ns + nl]);
+                    match named {
+                        true -> |identity|::append(output, writer, "))"),
+                        false -> {}
+                    };
+                    match access == |decl_tags|::ACCESS_OWNED {
+                        true -> |identity|::append(output, writer, ")"),
+                        false -> |identity|::append(output, writer, "))")
+                    };
+                }
+            }
+        }
+    }
+}
+
+machine mixed_parameter_coordinates(
+    input: @|canon|::CanonicalPublishInput,
+    spec: |canon|::PublishedMachineSpec,
+    order_first: u64,
+    order_count: u64,
+    order_off: u64,
+    scalar_off: u64,
+    struct_off: u64,
+    output: @mutable [u8],
+    writer: @mutable |identity|::Writer
+)
+    requires order_off <= order_count, order_first <= input.machine_param_order_count, order_count <= input.machine_param_order_count - order_first
+    requires input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER
+    requires spec.first_param <= |canon|::CANONICAL_MAX_PARAMS, spec.param_count <= |canon|::CANONICAL_MAX_PARAMS - spec.first_param
+    requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
+    requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= |canon|::CANONICAL_MAX_NAMES
+    terminates by order_count - order_off {
+    transition order_off < order_count && writer.ok {
+        false -> {
+            transition order_off == order_count && scalar_off == spec.param_count && struct_off == (spec.structural_param_count as u64) {
+                true -> {},
+                false -> {
+                    writer.ok = false;
+                }
+            }
+        },
+        true -> {
+            let kind: u8 = input.machine_param_order[order_first + order_off];
+            match order_off != 0u64 {
+                true -> |identity|::append(output, writer, ","),
+                _ -> {}
+            };
+            transition {
+                kind == |contract|::PARAM_KIND_SCALAR && scalar_off < spec.param_count -> {
+                    let parameter: |canon|::PublishedParameter = input.params[spec.first_param + scalar_off];
+                    |identity|::append(output, writer, "parameter(mutable(");
+                    match parameter.is_mutable {
+                        true -> |identity|::append(output, writer, "yes"),
+                        _ -> |identity|::append(output, writer, "no")
+                    };
+                    |identity|::append(output, writer, "),const(no),named(name(");
+                    |canon|::scalar_spelling(output, writer, parameter.value.scalar_type);
+                    |identity|::append(output, writer, ")))");
+                    mixed_parameter_coordinates(input, spec, order_first, order_count, order_off + 1u64, scalar_off + 1u64, struct_off, output, writer)
+                },
+                kind == |contract|::PARAM_KIND_STRUCTURAL -> {
+                    let sp_first: u64 = spec.first_structural_param as u64;
+                    let sp_cnt: u64 = spec.structural_param_count as u64;
+                    transition struct_off < sp_cnt && sp_first <= input.structural_param_count && sp_cnt <= input.structural_param_count - sp_first
+                            && sp_first <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS && struct_off < |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS - sp_first {
+                        false -> {
+                            writer.ok = false;
+                        },
+                        true -> {
+                            let sp: |canon|::PublishedStructuralParam = input.structural_params[sp_first + struct_off];
+                            storage_parameter_coordinate(input, sp.structural_type, sp.access, sp.is_mutable, output, writer);
+                            mixed_parameter_coordinates(input, spec, order_first, order_count, order_off + 1u64, scalar_off, struct_off + 1u64, output, writer)
+                        }
+                    }
+                },
+                _ -> {
+                    writer.ok = false;
+                }
+            }
+        }
+    }
+}
+
+// The semantic table assigns IDs in first-use order. Rust visits the
+// nominal declaration and entry, then the parameter types, callable and
+// result. Moving a type past the callable changes the program fingerprint.
+machine intern_formals(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    index: u64
+) -> bool
+    requires index < |canon|::CANONICAL_MAX_MACHINES {
+    let first: u64 = input.machines[index].first_param;
+    let count: u64 = input.machines[index].param_count;
+    transition {
+        first > |canon|::CANONICAL_MAX_PARAMS || count > |canon|::CANONICAL_MAX_PARAMS - first -> false,
+        _ -> intern_params(input, scratch, first, count, 0)
+    }
+
+    machine intern_params(
+        input: @|canon|::CanonicalPublishInput,
+        scratch: @mutable |canon|::CanonicalPublishScratch,
+        first_param: u64,
+        count: u64,
+        param_offset: u64
+    ) -> bool
+        requires param_offset <= count, first_param <= |canon|::CANONICAL_MAX_PARAMS, count <= |canon|::CANONICAL_MAX_PARAMS - first_param
+        terminates by count - param_offset {
+        transition param_offset == count {
+            true -> true,
+            _ -> {
+                let param_index: u64 = first_param + param_offset;
+                let type_idx: u32 = intern_scalar_type(scratch, input.params[param_index].value.scalar_type);
+                scratch.param_type_idx[param_index] = type_idx;
+                transition type_idx != 0u32 {
+                    true -> intern_params(input, scratch, first_param, count, param_offset + 1u64),
+                    _ -> false
+                }
+            }
+        }
+    }
+}
+
+machine intern_declaration(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    index: u64,
+    path: @[u8],
+    first: u64,
+    count: u64
+) -> bool
+    requires index < |canon|::CANONICAL_MAX_MACHINES, first <= |canon|::CANONICAL_MAX_PARAMS, count <= |canon|::CANONICAL_MAX_PARAMS - first
+    requires input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER
+    requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
+    requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= |canon|::CANONICAL_MAX_NAMES {
+    let spec: |canon|::PublishedMachineSpec = input.machines[index];
+    mutable machine_text: [u8; 8192];
+    mutable nominal: |identity|::Writer = |identity|::start();
+    |identity|::nominal(@mutable machine_text[..], @mutable nominal, @input.machines[index].package_key, path);
+    mutable coordinates: [u8; 8192];
+    mutable parameters: |identity|::Writer = |identity|::start();
+    match spec.structural_param_count == 0u32 && spec.param_order_count == 0u32 {
+        true -> parameter_coordinates(input, first, count, 0, @mutable coordinates[..], @mutable parameters),
+        false -> {
+            let ofirst: u64 = spec.first_param_order as u64;
+            let ocnt: u64 = spec.param_order_count as u64;
+            match ofirst <= input.machine_param_order_count && ocnt <= input.machine_param_order_count - ofirst && spec.first_param <= |canon|::CANONICAL_MAX_PARAMS
+                    && spec.param_count <= |canon|::CANONICAL_MAX_PARAMS - spec.first_param {
+                true -> mixed_parameter_coordinates(input, spec, ofirst, ocnt, 0u64, 0u64, 0u64, @mutable coordinates[..], @mutable parameters),
+                false -> {
+                    parameters.ok = false;
+                }
+            }
+        }
+    };
+    transition nominal.ok && nominal.length <= 8192 && parameters.ok && parameters.length <= 8192 {
+        true -> {
+            mutable callable: [u8; 8192];
+            mutable signature: |identity|::Writer = |identity|::start();
+            |identity|::named_callable(@mutable callable[..], @mutable signature, @machine_text[0..nominal.length], @coordinates[0..parameters.length], "");
+            transition signature.ok && signature.length <= 8192 {
+                true ->
+                    intern_names(
+                        input,
+                        scratch,
+                        index,
+                        @input.machines[index].package_key,
+                        path,
+                        @machine_text[0..nominal.length],
+                        @callable[0..signature.length]
+                    ),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+
+    machine intern_names(
+        input: @|canon|::CanonicalPublishInput,
+        scratch: @mutable |canon|::CanonicalPublishScratch,
+        index: u64,
+        owner: @[u8; 32],
+        path: @[u8],
+        nominal: @[u8],
+        callable: @[u8]
+    ) -> bool
+        requires index < |canon|::CANONICAL_MAX_MACHINES {
+        mutable text: [u8; 8192];
+        mutable entry_path: [u8; 8192];
+        mutable declaration: |identity|::Writer = |identity|::start();
+        |identity|::append(@mutable text[..], @mutable declaration, "package:");
+        |identity|::hex(@mutable text[..], @mutable declaration, @owner[..]);
+        |identity|::append(@mutable text[..], @mutable declaration, "::");
+        |identity|::callable_declaration_path(@mutable text[..], @mutable declaration, path, callable);
+        mutable entry: |identity|::Writer = |identity|::start();
+        |identity|::append(@mutable entry_path[..], @mutable entry, path);
+        |identity|::append(@mutable entry_path[..], @mutable entry, "::entry");
+        transition declaration.ok && declaration.length <= 8192 && entry.ok && entry.length <= 8192 {
+            true -> {
+                let declared: u32 = intern_identity(scratch, @text[0..declaration.length]);
+                let machine_name: u32 = intern_identity(scratch, nominal);
+                mutable state_name: |identity|::Writer = |identity|::start();
+                |identity|::nominal(@mutable text[..], @mutable state_name, owner, @entry_path[0..entry.length]);
+                let entry_name: u32 = match state_name.ok && state_name.length <= 8192 {
+                    true -> intern_identity(scratch, @text[0..state_name.length]),
+                    _ -> 0
+                };
+                let signature: u32 = match intern_formals(input, scratch, index) {
+                    true -> intern_identity(scratch, callable),
+                    false -> 0
+                };
+                scratch.semantic_decl_idx[index] = declared;
+                scratch.machine_id_idx[index] = machine_name;
+                scratch.state_id_idx[index] = entry_name;
+                scratch.callable_id_idx[index] = signature;
+                declared != 0 && machine_name != 0 && entry_name != 0 && signature != 0
+            },
+            _ -> false
+        }
+    }
+}
+
+data Declaration [copy] {
+    case Scalar;
+    case Helper(installed: bool);
+    case Policy(entry: u64);
+}
+
+machine declaration(
+    input: @|canon|::CanonicalPublishInput,
+    spec: |canon|::PublishedMachineSpec
+) -> Declaration {
+    let count: u64 = input.interfaces.entry_count;
+    let entry: u64 = |interfaces|::policy_entry(@input.interfaces, spec.id, count);
+    transition {
+        entry < count -> Declaration::Policy { entry: entry },
+        |interfaces|::policy_member(@input.interfaces, spec.id, count) -> Declaration::Helper { installed: true },
+        spec.nested -> Declaration::Helper { installed: false },
+        _ -> Declaration::Scalar
+    }
+}
+
+// A nested body and an installed helper both use PlannedDeclaration.
+// The former keeps its package key and the latter its file revision.
+machine intern_helper(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    index: u64,
+    path: @[u8],
+    installed: bool
+) -> bool
+    requires index < |canon|::CANONICAL_MAX_MACHINES {
+    let leaf: u64 = |side_table|::leaf_start(path, path.length);
+    mutable bytes: [u8; 8192];
+    mutable entry: [u8; 8192];
+    mutable state: |identity|::Writer = |identity|::start();
+    |identity|::append(@mutable entry[..], @mutable state, path);
+    |identity|::append(@mutable entry[..], @mutable state, "::entry");
+    transition {
+        !state.ok || state.length > entry.length || leaf >= path.length -> false,
+        _ -> {
+            let revision: @[u8; 32] = @input.machines[index].package_key;
+            mutable name: |identity|::Writer = |identity|::start();
+            match installed {
+                true -> |identity|::toolchain_nominal(@mutable bytes[..], @mutable name, revision, path),
+                false -> |identity|::nominal(@mutable bytes[..], @mutable name, revision, path)
+            };
+            let machine_name: u32 = save(scratch, @bytes[..], name);
+            name = |identity|::start();
+            match installed {
+                true -> |identity|::toolchain_nominal(@mutable bytes[..], @mutable name, revision, @entry[..state.length]),
+                false -> |identity|::nominal(@mutable bytes[..], @mutable name, revision, @entry[..state.length])
+            };
+            let entry_name: u32 = save(scratch, @bytes[..], name);
+            name = |identity|::start();
+            |identity|::append(@mutable bytes[..], @mutable name, "machine ");
+            let prefix: u64 = name.length;
+            |identity|::append(@mutable bytes[..], @mutable name, "side_table::");
+            |identity|::append(@mutable bytes[..], @mutable name, @path[leaf..]);
+            |identity|::append(@mutable bytes[..], @mutable name, "#");
+            |identity|::decimal(@mutable bytes[..], @mutable name, input.machines[index].id);
+            transition {
+                !name.ok || prefix >= name.length || name.length > bytes.length || machine_name == 0 || entry_name == 0 -> false,
+                _ -> {
+                    let declaration: u32 = intern_identity(scratch, @bytes[prefix..name.length]);
+                    let signature: u32 = intern_identity(scratch, @bytes[..name.length]);
+                    scratch.machine_id_idx[index] = machine_name;
+                    scratch.state_id_idx[index] = entry_name;
+                    scratch.semantic_decl_idx[index] = declaration;
+                    scratch.callable_id_idx[index] = signature;
+                    declaration != 0 && signature != 0 && intern_formals(input, scratch, index)
+                }
+            }
+        }
+    }
+
+    machine save(
+        scratch: @mutable |canon|::CanonicalPublishScratch,
+        bytes: @[u8],
+        writer: |identity|::Writer
+    ) -> u32 {
+        match writer.ok && writer.length <= bytes.length {
+            true -> intern_identity(scratch, @bytes[..writer.length]),
+            false -> 0
+        }
+    }
+}

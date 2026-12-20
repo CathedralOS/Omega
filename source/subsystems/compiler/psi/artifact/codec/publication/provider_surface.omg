@@ -14,6 +14,7 @@ use {psi_wire_service_schema_wire}/methods/receiver.omg;
 use {psi_wire_service_schema_wire}/methods/service_method.omg as method;
 use {psi_wire_service_schema_wire}/methods/method_body.omg as body;
 use publication/canonical_publish.omg as canon;
+use publication/publication_lists.omg as lists;
 
 public data Method [copy] {
     boundary: u64;
@@ -156,48 +157,63 @@ machine retain_sources(
 ) -> bool
     requires index <= methods.length
     terminates by methods.length - index {
-    transition index == methods.length {
-        true -> true,
-        false -> {
-            let row: Method = methods[index];
-            let slot: u64 = row.boundary -| 1;
-            transition {
-                row.boundary == 0 -> retain_sources(input, text, parameters, methods, index + 1),
-                slot >= input.boundary_machine_count || slot >= input.boundary_machines.length -> false,
-                _ -> {
-                    let boundary: |canon|::PublishedBoundaryMachineSpec = input.boundary_machines[slot];
-                    let first: u64 = row.first;
-                    let count: u64 = row.count;
-                    transition {
-                        boundary.id != row.boundary || boundary.source.present || boundary.param_order_count != count -> false,
-                        first > parameters.length || count > parameters.length - first -> false,
-                        !retain_parameters(input, boundary.first_param_order, text, @parameters[first..first + count], 0) -> false,
-                        _ -> {
-                            let requirement: |wire|::ByteSpan = save(input, view(text, row.requirement));
-                            let name: @[u8] = match row.result.len == 0 {
-                                true -> "unit",
-                                false -> view(text, row.result)
-                            };
-                            let result: |wire|::ByteSpan = save(input, name);
-                            transition {
-                                slot >= input.boundary_machines.length || requirement.len == 0 || result.len == 0 -> false,
-                                _ -> {
-                                    input.boundary_machines[slot].source = |canon|::PublishedBoundarySource {
-                                        present: true,
-                                        package_key: boundary.source.package_key,
-                                        path: boundary.source.path,
-                                        requirement: requirement,
-                                        result: result,
-                                        may_suspend: row.may_suspend,
-                                        may_block: row.may_block
-                                    };
-                                    input.boundary_machines[slot].unconditional_termination = row.terminates_guarantee;
-                                    retain_sources(input, text, parameters, methods, index + 1)
-                                }
-                            }
-                        }
-                    }
+    transition {
+        index == methods.length -> true,
+        !retain_source(input, text, parameters, methods[index]) -> false,
+        _ -> retain_sources(input, text, parameters, methods, index + 1)
+    }
+
+    machine retain_source(
+        input: @mutable |canon|::CanonicalPublishInput,
+        text: @[u8],
+        parameters: @[|commitment|::TextSpan],
+        row: Method
+    ) -> bool {
+        let slot: u64 = row.boundary -| 1;
+        transition {
+            row.boundary == 0 -> true,
+            slot >= input.boundary_machine_count || slot >= input.boundary_machines.length -> false,
+            _ -> {
+                let boundary: |canon|::PublishedBoundaryMachineSpec = input.boundary_machines[slot];
+                let first: u64 = row.first;
+                let count: u64 = row.count;
+                transition {
+                    boundary.id != row.boundary || boundary.source.present || boundary.param_order_count != count -> false,
+                    first > parameters.length || count > parameters.length - first -> false,
+                    !retain_parameters(input, boundary.first_param_order, text, @parameters[first..first + count], 0) -> false,
+                    _ -> store_source(input, text, row, slot, boundary.source)
                 }
+            }
+        }
+    }
+
+    machine store_source(
+        input: @mutable |canon|::CanonicalPublishInput,
+        text: @[u8],
+        row: Method,
+        slot: u64,
+        source: |canon|::PublishedBoundarySource
+    ) -> bool {
+        let requirement: |wire|::ByteSpan = save(input, view(text, row.requirement));
+        let name: @[u8] = match row.result.len == 0 {
+            true -> "unit",
+            false -> view(text, row.result)
+        };
+        let result: |wire|::ByteSpan = save(input, name);
+        transition {
+            slot >= input.boundary_machines.length || requirement.len == 0 || result.len == 0 -> false,
+            _ -> {
+                input.boundary_machines[slot].source = |canon|::PublishedBoundarySource {
+                    present: true,
+                    package_key: source.package_key,
+                    path: source.path,
+                    requirement: requirement,
+                    result: result,
+                    may_suspend: row.may_suspend,
+                    may_block: row.may_block
+                };
+                input.boundary_machines[slot].unconditional_termination = row.terminates_guarantee;
+                true
             }
         }
     }
@@ -274,7 +290,7 @@ machine insert(
     transition {
         index >= order.length || id == 0 -> false,
         index != 0 && order[index - 1] == id -> false,
-        index != 0 && |canon|::bytes_less_than(identity(table, id), identity(table, order[index - 1]), 0) -> {
+        index != 0 && |lists|::bytes_less_than(identity(table, id), identity(table, order[index - 1]), 0) -> {
             order[index] = order[index - 1];
             insert(table, order, index - 1, id)
         },
@@ -389,7 +405,7 @@ machine write_method(
     let split: |service|::OwnerNameSplit = |service|::split_nominated_entry_requirement(requirement);
     transition {
         !split.ok || split.owner_end > requirement.length || split.name_start >= requirement.length -> 0,
-        !|canon|::bytes_equal(@requirement[..split.owner_end], identity(table, root.trait_name), 0) -> 0,
+        !|lists|::bytes_equal(@requirement[..split.owner_end], identity(table, root.trait_name), 0) -> 0,
         start > parameters.length || count > parameters.length - start || count > 4294967295 -> 0,
         start > parameter_ids.length || count > parameter_ids.length - start -> 0,
         _ -> {

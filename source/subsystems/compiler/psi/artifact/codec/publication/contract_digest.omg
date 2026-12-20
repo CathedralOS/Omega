@@ -1,0 +1,439 @@
+use {psi_types_portable_propositions}/unsigned_bounds.omg as bounds;
+use publication/side_table_contract.omg as side_table;
+use {wire}/hashes/digest_encoder.omg as digest;
+use {psi_callable_encoding}/machine_declarations.omg as machine_decl;
+use {psi_callable_encoding}/contracts.omg as contract;
+use {psi_effect_contracts}/commitment.omg as frames;
+use {psi_declaration_encoding}/tags.omg as decl_tags;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as sop_enc;
+use publication/canonical_publish.omg as canon;
+use publication/identity_table.omg;
+use publication/machine_graph.omg;
+use publication/publication_lists.omg;
+
+// Rust's inferred_published_write_frames retains the conservative
+// ceiling for trapping integers and opaque boundary calls. The wire
+// boundary header has no checked provider declaration from which to
+// infer a read-only effect (descriptor_results/invocation/boundary.rs).
+// Establishing literal bytes writes a literal place. The descriptor
+// analysis cannot describe this as an inline parameter path either.
+// Commit and serialize the same None versus explicitly empty frame.
+machine publish_empty_frame(
+    input: @|canon|::CanonicalPublishInput,
+    spec: |canon|::PublishedMachineSpec
+) -> bool {
+    let start: u64 = spec.first_structural_param as u64;
+    let count: u64 = spec.structural_param_count as u64;
+    transition {
+        input.struct_op_count == 0 -> true,
+        spec.first_block > |scalar|::MAX_BLOCKS || spec.block_count > |scalar|::MAX_BLOCKS - spec.first_block -> false,
+        start > input.structural_params.length || count > input.structural_params.length - start -> false,
+        start + count > input.structural_param_count -> false,
+        _ -> frame_blocks(input, @input.structural_params[start..start + count], spec.first_block, spec.block_count, 0)
+    }
+
+    machine frame_blocks(
+        input: @|canon|::CanonicalPublishInput,
+        parameters: @[|canon|::PublishedStructuralParam],
+        first: u64,
+        count: u64,
+        offset: u64
+    ) -> bool
+        requires first <= |scalar|::MAX_BLOCKS && count <= |scalar|::MAX_BLOCKS - first
+        requires offset <= count
+        terminates by count - offset {
+        transition offset == count {
+            true -> true,
+            false -> {
+                let row: |scalar|::ScalarBlock = input.blocks.rows[first + offset];
+                transition {
+                    !operations(input, parameters, row.first_op, row.op_count, 0) -> false,
+                    _ -> frame_blocks(input, parameters, first, count, offset + 1)
+                }
+            }
+        }
+    }
+
+    // The empty list only covers local effects. A projected store can
+    // reach the caller through a writable parameter. A forwarded borrow
+    // also needs the conservative frame until its callee's paths are known.
+    machine opaque_write_frame(
+        op: |canon|::PublishedStructOp,
+        parameters: @[|canon|::PublishedStructuralParam]
+    ) -> bool {
+        let tag: u8 = op.op_tag;
+        match {
+            tag == |sop_enc|::OP_TRAPPING_INTEGER || tag == |sop_enc|::OP_BOUNDARY_CALL || tag == |sop_enc|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL -> true,
+            // The descriptor analysis cannot derive a precise frame for
+            // IEEE operations. Omit the claim in both the digest and wire.
+            tag == |sop_enc|::OP_IEEE_FLOAT_CONSTANT || tag == |sop_enc|::OP_IEEE_FLOAT_COMPARE || tag == |sop_enc|::OP_FLOAT_RESULT_POLICY -> true,
+            tag == |sop_enc|::OP_ELEMENT_VIEW_WRITE -> true,
+            |machine_graph|::is_struct_direct_call_tag(tag) && op.count_a != 0 -> writable(parameters, 0, 0),
+            tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING || tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED ->
+                writable(parameters, op.id_a, 0),
+            _ -> false
+        }
+    }
+
+    machine writable(
+        parameters: @[|canon|::PublishedStructuralParam],
+        destination: u64,
+        index: u64
+    ) -> bool
+        requires index <= parameters.length
+        terminates by parameters.length - index {
+        transition index < parameters.length {
+            false -> false,
+            true -> {
+                let param: |canon|::PublishedStructuralParam = parameters[index];
+                transition (destination == 0 || param.place_id == destination) && (param.access == |decl_tags|::ACCESS_MUTABLE_BORROW || param.access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW) {
+                    true -> true,
+                    false -> writable(parameters, destination, index + 1)
+                }
+            }
+        }
+    }
+
+    machine operations(
+        input: @|canon|::CanonicalPublishInput,
+        parameters: @[|canon|::PublishedStructuralParam],
+        first: u64,
+        count: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= count
+        terminates by count - offset {
+        transition {
+            first > |canon|::CANONICAL_MAX_OPS || count > |canon|::CANONICAL_MAX_OPS - first -> false,
+            offset == count -> true,
+            _ -> {
+                let op: |scalar|::ScalarOperation = input.ops[first + offset];
+                transition {
+                    op.kind == |canon|::OP_STRUCTURAL_DISPATCH && (op.constant >= input.struct_op_count || op.constant >= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS || opaque_write_frame(input.struct_ops[op.constant], parameters)) ->
+                        false,
+                    _ -> operations(input, parameters, first, count, offset + 1)
+                }
+            }
+        }
+    }
+}
+
+// Both declaration forms commit the checked write frame after their
+// signature. The installed entry itself has a named policy contract.
+machine compute_contract_digest(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @|canon|::CanonicalPublishScratch,
+    index: u64,
+    path: @[u8]
+) -> [u8; 32]
+    requires index < |canon|::CANONICAL_MAX_MACHINES {
+    let spec: |canon|::PublishedMachineSpec = input.machines[index];
+    let base: [u8; 32] = match |identity_table|::declaration(input, spec) {
+        |identity_table|::Declaration::Helper { .. } -> {
+            let start: u64 = |side_table|::leaf_start(path, path.length);
+            |side_table|::commitment(
+                spec.id,
+                @path[start..],
+                "entry",
+                spec.param_count +| (spec.structural_param_count as u64),
+                spec.may_suspend,
+                spec.may_block
+            )
+        },
+        _ -> scalar_contract_digest(input, scratch, index)
+    };
+    transition |machine_decl|::is_zero_digest(@base) {
+        true -> base,
+        false -> {
+            mutable enc: |digest|::DomainDigestEncoder;
+            let entries: [|frames|::PortableWriteEntry; 0] = [];
+            let steps: [|frames|::PortableFieldStep; 0] = [];
+            let committed: |frames|::CommitmentResult = |frames|::commit_published_write_frame(
+                @mutable enc,
+                base,
+                publish_empty_frame(input, spec),
+                @entries[..],
+                0,
+                @steps[..],
+                ""
+            );
+            committed.digest
+        }
+    }
+}
+
+// Match declaration_contract_commitment in the Rust declaration producer.
+// The scalar profile has relevant runtime formals, optional unconditional
+// Trap/Abort crash routes, service rows and an optional result bound.
+// Commit the same interned identities used in the declaration.
+machine scalar_contract_digest(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @|canon|::CanonicalPublishScratch,
+    index: u64
+) -> [u8; 32]
+    requires index < |canon|::CANONICAL_MAX_MACHINES {
+    let spec: |canon|::PublishedMachineSpec = input.machines[index];
+    let promises: |canon|::ScalarPromises = spec.promises;
+    mutable enc: |digest|::DomainDigestEncoder;
+    |digest|::dde_init(@mutable enc, "omega.lowered-machine-public-contract.v2\0");
+    let callable_ok: bool = commit_identity(scratch, scratch.callable_id_idx[index], @mutable enc);
+    let formals_ok: bool = match spec.structural_param_count == 0u32 && spec.param_order_count == 0u32 {
+        true ->
+            spec.first_param <= |canon|::CANONICAL_MAX_PARAMS && spec.param_count <= |canon|::CANONICAL_MAX_PARAMS - spec.first_param && commit_formals(
+                input,
+                scratch,
+                spec.first_param,
+                spec.param_count,
+                @mutable enc
+            ),
+        false -> {
+            let ofirst: u64 = spec.first_param_order as u64;
+            let ocnt: u64 = spec.param_order_count as u64;
+            let spfirst: u64 = spec.first_structural_param as u64;
+            let spcnt: u64 = spec.structural_param_count as u64;
+            input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER && input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
+                && input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES && spec.first_param <= |canon|::CANONICAL_MAX_PARAMS
+                && spec.param_count <= |canon|::CANONICAL_MAX_PARAMS - spec.first_param && ofirst <= input.machine_param_order_count && ocnt <= input.machine_param_order_count - ofirst
+                && spfirst <= input.structural_param_count && spcnt <= input.structural_param_count - spfirst && commit_mixed_formals(
+                input,
+                scratch,
+                spec,
+                ofirst,
+                ocnt,
+                0u64,
+                0u64,
+                0u64,
+                @mutable enc
+            )
+        }
+    };
+    let typed: bool = callable_ok && formals_ok && commit_identity(scratch, scratch.result_type_idx[index], @mutable enc);
+    |digest|::dde_len(@mutable enc, 0); // requires
+    let normal: |bounds|::UnsignedBound = input.guarantees[index];
+    transition typed && (normal.value_id == 0 || (normal.value_id == spec.result.id && normal.width == spec.result.scalar_type.width && !spec.result.scalar_type.signed
+            && |bounds|::hash_proposition_for_commitment(@mutable enc, normal))) {
+        true -> {
+            let has_trap: bool = (promises.crash_mask & |scalar|::CRASH_MASK_TRAP) != 0u8;
+            let has_abort: bool = (promises.crash_mask & |scalar|::CRASH_MASK_ABORT) != 0u8;
+            let crash_bucket_count: u64 = (
+                match has_trap {
+                    true -> 1u64,
+                    _ -> 0u64
+                }
+            ) + (
+                match has_abort {
+                    true -> 1u64,
+                    _ -> 0u64
+                }
+            );
+            |digest|::dde_len(@mutable enc, crash_bucket_count); // crash routes
+            match has_trap {
+                true -> {
+                    |digest|::dde_u64(@mutable enc, 0u64); // CrashCause::Trap
+                    |digest|::dde_len(@mutable enc, 1u64); // [CrashRouteGuard::Truth]
+                    |digest|::dde_u64(@mutable enc, 0u64);
+                },
+                _ -> {}
+            };
+            match has_abort {
+                true -> {
+                    |digest|::dde_u64(@mutable enc, 1u64); // CrashCause::Abort
+                    |digest|::dde_len(@mutable enc, 1u64); // [CrashRouteGuard::Truth]
+                    |digest|::dde_u64(@mutable enc, 0u64);
+                },
+                _ -> {}
+            };
+            |digest|::dde_u64(
+                @mutable enc,
+                match promises.termination {
+                    true -> 1,
+                    _ -> 0
+                }
+            );
+            |digest|::dde_bool(@mutable enc, promises.authored_reaches);
+            |digest|::dde_bool(@mutable enc, promises.authored_invokes);
+            |digest|::dde_bool(@mutable enc, true); // declared_crash_routes is always present
+            let reach_ok: bool = commit_service_row(input, scratch, spec.first_service_reach, spec.service_reach_count, false, @mutable enc);
+            match reach_ok && commit_service_row(input, scratch, spec.first_synchronous_entry, spec.synchronous_entry_count, true, @mutable enc) {
+                false -> {
+                    mutable invalid: [u8; 32];
+                    |canon|::clear_digest(@mutable invalid, 0);
+                    invalid
+                },
+                true -> {
+                    |digest|::dde_len(@mutable enc, 2); // published operational bounds
+                    |digest|::dde_bool(@mutable enc, spec.may_suspend);
+                    |digest|::dde_bool(@mutable enc, spec.may_block);
+                    |digest|::dde_finish(@enc)
+                }
+            }
+        },
+        _ -> {
+            // The declaration encoder rejects the reserved zero commitment.
+            mutable invalid: [u8; 32];
+            |canon|::clear_digest(@mutable invalid, 0);
+            invalid
+        }
+    }
+
+    // declaration_contract_commitment hashes only nonempty rows, by sorted
+    // portable identity. The entries tuple starts with a Rust str discriminator.
+    machine commit_service_row(
+        input: @|canon|::CanonicalPublishInput,
+        scratch: @|canon|::CanonicalPublishScratch,
+        first: u64,
+        count: u64,
+        synchronous: bool,
+        enc: @mutable |digest|::DomainDigestEncoder
+    ) -> bool {
+        mutable ids: [u32; 32];
+        transition {
+            count == 0 -> true,
+            count > |canon|::CANONICAL_MAX_SERVICES || !|publication_lists|::collect_sorted_machine_service_idents(input, scratch, first, count, @mutable ids[..]) ->
+                false,
+            _ -> {
+                match synchronous {
+                    true -> {
+                        |digest|::dde_raw(enc, "synchronous entries");
+                        |digest|::dde_byte(enc, 255);
+                    },
+                    false -> {}
+                };
+                |digest|::dde_len(enc, count);
+                commit_service_idents(scratch, @ids[..], count, 0, enc)
+            }
+        }
+    }
+
+    machine commit_service_idents(
+        scratch: @|canon|::CanonicalPublishScratch,
+        ids: @[u32],
+        count: u64,
+        idx: u64,
+        enc: @mutable |digest|::DomainDigestEncoder
+    ) -> bool
+        requires idx <= count, count <= ids.length
+        terminates by count - idx {
+        transition {
+            idx == count -> true,
+            commit_identity(scratch, ids[idx], enc) -> commit_service_idents(scratch, ids, count, idx + 1u64, enc),
+            _ -> false
+        }
+    }
+
+    machine commit_formals(
+        input: @|canon|::CanonicalPublishInput,
+        scratch: @|canon|::CanonicalPublishScratch,
+        at: u64,
+        remaining: u64,
+        enc: @mutable |digest|::DomainDigestEncoder
+    ) -> bool
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            at >= |canon|::CANONICAL_MAX_PARAMS -> false,
+            _ -> {
+                |digest|::dde_bool(enc, input.params[at].is_mutable);
+                |digest|::dde_bool(enc, false); // not a const binder
+                |digest|::dde_u64(enc, 0); // BindingRelevance::Relevant
+                transition commit_identity(scratch, scratch.param_type_idx[at], enc) {
+                    true -> commit_formals(input, scratch, at + 1, remaining - 1, enc),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine commit_mixed_formals(
+        input: @|canon|::CanonicalPublishInput,
+        scratch: @|canon|::CanonicalPublishScratch,
+        spec: |canon|::PublishedMachineSpec,
+        order_first: u64,
+        order_count: u64,
+        order_off: u64,
+        scalar_off: u64,
+        struct_off: u64,
+        enc: @mutable |digest|::DomainDigestEncoder
+    ) -> bool
+        requires order_off <= order_count, order_first <= input.machine_param_order_count, order_count <= input.machine_param_order_count - order_first
+        requires input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER
+        requires spec.first_param <= |canon|::CANONICAL_MAX_PARAMS, spec.param_count <= |canon|::CANONICAL_MAX_PARAMS - spec.first_param
+        requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
+        requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
+        terminates by order_count - order_off {
+        transition order_off == order_count {
+            true -> scalar_off == spec.param_count && struct_off == (spec.structural_param_count as u64),
+            _ -> {
+                let kind: u8 = input.machine_param_order[order_first + order_off];
+                transition {
+                    kind == |contract|::PARAM_KIND_SCALAR && scalar_off < spec.param_count -> {
+                        let at: u64 = spec.first_param + scalar_off;
+                        |digest|::dde_bool(enc, input.params[at].is_mutable);
+                        |digest|::dde_bool(enc, false);
+                        |digest|::dde_u64(enc, 0);
+                        transition commit_identity(scratch, scratch.param_type_idx[at], enc) {
+                            true -> commit_mixed_formals(input, scratch, spec, order_first, order_count, order_off + 1u64, scalar_off + 1u64, struct_off, enc),
+                            false -> false
+                        }
+                    },
+                    kind == |contract|::PARAM_KIND_STRUCTURAL -> {
+                        let sp_first: u64 = spec.first_structural_param as u64;
+                        let sp_cnt: u64 = spec.structural_param_count as u64;
+                        transition struct_off < sp_cnt && sp_first <= input.structural_param_count && sp_cnt <= input.structural_param_count - sp_first
+                                && sp_first <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS && struct_off < |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS - sp_first {
+                            false -> false,
+                            true -> {
+                                let sp: |canon|::PublishedStructuralParam = input.structural_params[sp_first + struct_off];
+                                let tslot: u64 = |machine_graph|::find_structural_type_slot_top(input, sp.structural_type, 0u64);
+                                transition tslot < input.structural_type_count && tslot < |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+                                    false -> false,
+                                    true -> {
+                                        |digest|::dde_bool(enc, sp.is_mutable);
+                                        |digest|::dde_bool(enc, false);
+                                        |digest|::dde_u64(enc, 0);
+                                        transition commit_identity(scratch, scratch.structural_type_id_idx[tslot], enc) {
+                                            true ->
+                                                commit_mixed_formals(
+                                                    input,
+                                                    scratch,
+                                                    spec,
+                                                    order_first,
+                                                    order_count,
+                                                    order_off + 1u64,
+                                                    scalar_off,
+                                                    struct_off + 1u64,
+                                                    enc
+                                                ),
+                                            false -> false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+}
+
+machine commit_identity(
+    scratch: @|canon|::CanonicalPublishScratch,
+    id: u32,
+    enc: @mutable |digest|::DomainDigestEncoder
+) -> bool {
+    let slot: |prefix|::IdentitySlot = |publication_lists|::identity_slot(scratch, id);
+    transition slot.start < slot.end && slot.end <= |canon|::CANONICAL_MAX_ID_TEXT {
+        true -> {
+            // Rust Hash for str terminates UTF-8 with 0xff.
+            |digest|::dde_raw(enc, @scratch.identity_text[slot.start..slot.end]);
+            |digest|::dde_byte(enc, 255);
+            true
+        },
+        _ -> false
+    }
+}

@@ -1,0 +1,716 @@
+use {psi_types_portable_propositions}/unsigned_bounds.omg as bounds;
+use {wire}/codec_bytes.omg;
+use integer_evidence.omg as evidence;
+use {psi_callable_encoding}/machine_declarations.omg as machine_decl;
+use {psi_callable_encoding}/result_and_proof_evidence.omg as origins;
+use {psi_callable_encoding}/contracts.omg as contract;
+use {psi_declaration_encoding}/tags.omg as decl_tags;
+use {psi_wire_block_wire}/block_wire.omg as bwire;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as sop_enc;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use {psi_wire_terminator_wire}/terminator_wire.omg as twire;
+use publication/canonical_publish.omg as canon;
+use publication/contract_digest.omg;
+use publication/machine_graph.omg;
+use publication/publication_lists.omg;
+use publication/structural_arguments.omg;
+
+machine write_machine_signature(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    offset: u64,
+    machine_index: u64,
+    spec: |canon|::PublishedMachineSpec
+) -> |codec_bytes|::WriteResult
+    requires machine_index < |canon|::CANONICAL_MAX_MACHINES {
+    let ds: u64 = scratch.decl_start[machine_index];
+    let de: u64 = scratch.decl_end[machine_index];
+    transition !(ds < de && de <= offset && offset <= |canon|::CANONICAL_MAX_SEMANTIC_BYTES) || spec.param_count > |canon|::CANONICAL_MAX_PARAMS {
+        true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+        _ -> {
+            let decl_len: u64 = de - ds;
+            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(@mutable scratch.semantic_bytes[..], offset, spec.id);
+            let w1: |codec_bytes|::WriteResult = match w0.ok {
+                true -> |codec_bytes|::write_byte(@mutable scratch.semantic_bytes[..], w0.next_pos, 1u8),
+                _ -> w0
+            };
+            let w2: |codec_bytes|::WriteResult = match w1.ok && w1.next_pos <= |canon|::CANONICAL_MAX_SEMANTIC_BYTES && decl_len <= |canon|::CANONICAL_MAX_SEMANTIC_BYTES - w1.next_pos
+                    && ds <= |canon|::CANONICAL_MAX_SEMANTIC_BYTES && decl_len <= |canon|::CANONICAL_MAX_SEMANTIC_BYTES - ds {
+                true -> {
+                    copy_self_bytes(@mutable scratch.semantic_bytes[..], w1.next_pos, ds, decl_len, 0u64);
+                    |codec_bytes|::WriteResult { ok: true, next_pos: w1.next_pos + decl_len }
+                },
+                _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+            };
+            let w3: |codec_bytes|::WriteResult = match w2.ok {
+                true -> |codec_bytes|::write_byte(@mutable scratch.semantic_bytes[..], w2.next_pos, 0u8),
+                _ -> w2
+            };
+            let w4: |codec_bytes|::WriteResult = match w3.ok {
+                true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w3.next_pos, spec.param_count as u32),
+                _ -> w3
+            };
+            let w5: |codec_bytes|::WriteResult = match w4.ok && spec.first_param <= |canon|::CANONICAL_MAX_PARAMS && spec.param_count <= |canon|::CANONICAL_MAX_PARAMS - spec.first_param {
+                true -> write_sig_params(input, @mutable scratch.semantic_bytes[..], w4.next_pos, spec.first_param, spec.param_count, 0u64),
+                _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+            };
+            let w67: |codec_bytes|::WriteResult = match w5.ok {
+                false -> w5,
+                true ->
+                    match spec.structural_param_count == 0u32 && spec.param_order_count == 0u32 {
+                        true -> {
+                            let w6: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(
+                                @mutable scratch.semantic_bytes[..],
+                                w5.next_pos,
+                                spec.param_count as u32
+                            );
+                            match w6.ok {
+                                true -> write_param_order(@mutable scratch.semantic_bytes[..], w6.next_pos, spec.param_count),
+                                _ -> w6
+                            }
+                        },
+                        false -> {
+                            let pof: u64 = spec.first_param_order as u64;
+                            let poc: u64 = spec.param_order_count as u64;
+                            match input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER && pof <= input.machine_param_order_count
+                                    && poc <= input.machine_param_order_count - pof && pof <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER && poc <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER - pof {
+                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                                true -> {
+                                    let w6: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w5.next_pos, poc as u32);
+                                    match w6.ok {
+                                        true ->
+                                            |codec_bytes|::write_bytes(
+                                                @mutable scratch.semantic_bytes[..],
+                                                w6.next_pos,
+                                                @input.machine_param_order[pof..pof + poc]
+                                            ),
+                                        _ -> w6
+                                    }
+                                }
+                            }
+                        }
+                    }
+            };
+            let w8: |codec_bytes|::WriteResult = match w67.ok {
+                true ->
+                    |structural_arguments|::write_structural_param_list(
+                        input,
+                        @mutable scratch.semantic_bytes[..],
+                        w67.next_pos,
+                        spec.first_structural_param as u64,
+                        spec.structural_param_count as u64
+                    ),
+                _ -> w67
+            };
+            let w9: |codec_bytes|::WriteResult = match w8.ok {
+                true -> write_sig_result(input, @mutable scratch.semantic_bytes[..], w8.next_pos, spec),
+                _ -> w8
+            };
+            match w9.ok {
+                true -> write_contract_tail(input, @mutable scratch.semantic_bytes[..], w9.next_pos, spec, input.guarantees[machine_index]),
+                _ -> w9
+            }
+        }
+    }
+}
+
+machine copy_self_bytes(
+    buf: @mutable [u8],
+    dest_offset: u64,
+    src_offset: u64,
+    count: u64,
+    byte_index: u64
+)
+    requires byte_index <= count, src_offset <= buf.length, count <= buf.length - src_offset, dest_offset <= buf.length, count <= buf.length - dest_offset
+    terminates by count - byte_index {
+    transition byte_index < count {
+        true -> {
+            buf[dest_offset + byte_index] = buf[src_offset + byte_index];
+            copy_self_bytes(buf, dest_offset, src_offset, count, byte_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine write_sig_params(
+    input: @|canon|::CanonicalPublishInput,
+    out: @mutable [u8],
+    offset: u64,
+    first_param: u64,
+    count: u64,
+    param_offset: u64
+) -> |codec_bytes|::WriteResult
+    requires param_offset <= count, first_param <= |canon|::CANONICAL_MAX_PARAMS, count <= |canon|::CANONICAL_MAX_PARAMS - first_param
+    terminates by count - param_offset {
+    transition param_offset == count {
+        true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+        _ -> {
+            let w0: |codec_bytes|::WriteResult = |canon|::write_publication_value(out, offset, input.params[first_param + param_offset].value);
+            transition w0.ok {
+                true -> write_sig_params(input, out, w0.next_pos, first_param, count, param_offset + 1u64),
+                _ -> w0
+            }
+        }
+    }
+}
+
+machine write_param_order(
+    out: @mutable [u8],
+    offset: u64,
+    remaining: u64
+) -> |codec_bytes|::WriteResult
+    terminates by remaining {
+    transition remaining == 0u64 {
+        true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+        _ -> {
+            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, |contract|::PARAM_KIND_SCALAR);
+            transition w0.ok {
+                true -> write_param_order(out, w0.next_pos, remaining - 1u64),
+                _ -> w0
+            }
+        }
+    }
+}
+
+// Scan every structural return block extension and collect the unique
+// originating parameter places established via OP_ESTABLISH_REFERENCE.
+// A signature alone cannot establish where a returned reference points.
+machine reference_producer(
+    input: @|canon|::CanonicalPublishInput,
+    spec: |canon|::PublishedMachineSpec,
+    source_place: u64,
+    op_slot: u64,
+    remaining: u64
+) -> |canon|::PublishedStructOp
+    terminates by remaining {
+    transition {
+        remaining == 0 || op_slot >= input.op_count || op_slot >= input.ops.length -> |canon|::PublishedStructOp { .. },
+        input.ops[op_slot].kind != |canon|::OP_STRUCTURAL_DISPATCH -> reference_producer(input, spec, source_place, op_slot + 1, remaining - 1),
+        _ -> {
+            let slot: u64 = input.ops[op_slot].constant;
+            transition {
+                slot >= input.struct_op_count || slot >= input.struct_ops.length -> |canon|::PublishedStructOp { .. },
+                _ -> {
+                    let producer: |canon|::PublishedStructOp = input.struct_ops[slot];
+                    let index: u64 = producer.result_idx as u64;
+                    let matches: bool = producer.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && index < input.struct_op_result_count && index < input.struct_op_results.length
+                        && input.struct_op_results[index].structural_type == spec.result_structural_type && input.struct_op_results[index].place_id == source_place;
+                    transition matches {
+                        true -> producer,
+                        false -> reference_producer(input, spec, source_place, op_slot + 1, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine matches_borrowed_param(
+    input: @|canon|::CanonicalPublishInput,
+    ty: |canon|::PublishedStructuralTypeSpec,
+    arg: |canon|::PublishedStructArg,
+    param_slot: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining {
+    transition {
+        remaining == 0 || param_slot >= input.structural_param_count || param_slot >= input.structural_params.length -> false,
+        _ -> {
+            let source: |canon|::PublishedStructuralParam = input.structural_params[param_slot];
+            transition source.place_id == arg.place_id {
+                true ->
+                    ty.target_type == source.structural_type && ty.target_access == source.access && arg.access == source.access && arg.seg_count == 0
+                        && (source.access == |decl_tags|::ACCESS_MUTABLE_BORROW || source.access == |decl_tags|::ACCESS_SHARED_BORROW || source.access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW),
+                false -> matches_borrowed_param(input, ty, arg, param_slot + 1, remaining - 1)
+            }
+        }
+    }
+}
+
+machine origin_present(
+    origins: @|canon|::ReferenceOriginList,
+    place_id: u64,
+    index: u64
+) -> bool
+    requires index <= origins.place_ids.length
+    terminates by origins.place_ids.length - index {
+    transition {
+        index >= origins.count || index >= origins.place_ids.length -> false,
+        origins.place_ids[index] == place_id -> true,
+        _ -> origin_present(origins, place_id, index + 1)
+    }
+}
+
+machine add_reference_arg(
+    input: @|canon|::CanonicalPublishInput,
+    spec: |canon|::PublishedMachineSpec,
+    ty: |canon|::PublishedStructuralTypeSpec,
+    slot: u64,
+    origins: @mutable |canon|::ReferenceOriginList
+) -> bool {
+    let count: u64 = origins.count;
+    transition {
+        slot >= input.struct_arg_count || slot >= input.struct_args.length -> false,
+        _ -> {
+            let arg: |canon|::PublishedStructArg = input.struct_args[slot];
+            transition {
+                !matches_borrowed_param(input, ty, arg, spec.first_structural_param as u64, spec.structural_param_count as u64) -> false,
+                origin_present(origins, arg.place_id, 0) -> true,
+                count >= origins.place_ids.length -> false,
+                _ -> {
+                    origins.place_ids[count] = arg.place_id;
+                    origins.count = count + 1;
+                    true
+                }
+            }
+        }
+    }
+}
+
+// The callee's parameter IDs are local to its own signature. Substitute
+// only the actual arguments corresponding to proved return alternatives.
+machine map_reference_args(
+    input: @|canon|::CanonicalPublishInput,
+    spec: |canon|::PublishedMachineSpec,
+    ty: |canon|::PublishedStructuralTypeSpec,
+    call: |canon|::PublishedStructOp,
+    callee: |canon|::PublishedMachineSpec,
+    sources: @|canon|::ReferenceOriginList,
+    origins: @mutable |canon|::ReferenceOriginList,
+    index: u64,
+    matched: u64
+) -> bool
+    requires index <= |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS
+    terminates by |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS - index {
+    let param: u64 = (callee.first_structural_param as u64) +| index;
+    let actual: u64 = (call.first_a as u64) +| index;
+    transition {
+        (call.count_a as u64) > |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS || index > call.count_a as u64 -> false,
+        index == call.count_a as u64 -> matched != 0 && matched == sources.count,
+        index >= |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS || param >= input.structural_param_count || param >= input.structural_params.length -> false,
+        !origin_present(sources, input.structural_params[param].place_id, 0) ->
+            map_reference_args(input, spec, ty, call, callee, sources, origins, index + 1, matched),
+        !add_reference_arg(input, spec, ty, actual, origins) -> false,
+        _ -> map_reference_args(input, spec, ty, call, callee, sources, origins, index + 1, matched +| 1)
+    }
+}
+
+// Follow direct calls depth first. Each machine has a cursor into its
+// return edges. A pending call resumes once its callee has a complete
+// origin list. Re-entering an active machine cannot establish a source.
+machine collect_reference_origins(
+    input: @|canon|::CanonicalPublishInput,
+    ty: |canon|::PublishedStructuralTypeSpec,
+    id: u64,
+    cache: @mutable [|canon|::ReferenceOriginList],
+    fuel: u64
+) -> bool
+    terminates by fuel {
+    transition {
+        fuel == 0 || id == 0 || id > input.machine_count || id > input.machines.length || id > cache.length -> false,
+        _ -> {
+            let step: OriginStep = visit_reference_machine(input, ty, id, cache);
+            transition {
+                !step.valid -> false,
+                step.next_machine == 0 -> true,
+                _ -> collect_reference_origins(input, ty, step.next_machine, cache, fuel - 1)
+            }
+        }
+    }
+}
+
+// A valid step with no parent completes the traversal.
+data OriginStep [copy] {
+    valid: bool;
+    next_machine: u64;
+}
+
+machine visit_reference_machine(
+    input: @|canon|::CanonicalPublishInput,
+    ty: |canon|::PublishedStructuralTypeSpec,
+    id: u64,
+    cache: @mutable [|canon|::ReferenceOriginList]
+) -> OriginStep
+    requires id > 0, id <= input.machines.length, id <= cache.length {
+    let spec: |canon|::PublishedMachineSpec = input.machines[id - 1];
+    mutable origins: |canon|::ReferenceOriginList = cache[id - 1];
+    let ext_slot: u64 = (spec.first_block_ext as u64) +| origins.cursor;
+    origins.active = true;
+    transition {
+        spec.id != id || spec.result_structural_type != ty.id -> OriginStep { .. },
+        origins.cursor == spec.block_ext_count as u64 -> {
+            origins.active = false;
+            cache[id - 1] = origins;
+            OriginStep { valid: origins.count != 0, next_machine: origins.parent }
+        },
+        ext_slot >= input.block_ext_count || ext_slot >= input.block_exts.length -> OriginStep { .. },
+        input.block_exts[ext_slot].term_kind != |twire|::TAG_RETURN_STRUCTURAL -> {
+            origins.cursor = origins.cursor +| 1;
+            cache[id - 1] = origins;
+            OriginStep { valid: true, next_machine: id }
+        },
+        _ -> {
+            let block: u64 = input.block_exts[ext_slot].block_slot as u64;
+            let source: u64 = input.block_exts[ext_slot].term_source_place;
+            transition {
+                block < spec.first_block || block >= spec.first_block +| spec.block_count || block >= input.blocks.count || block >= input.blocks.rows.length ->
+                    OriginStep { .. },
+                _ -> {
+                    let row: |scalar|::ScalarBlock = input.blocks.rows[block];
+                    let producer: |canon|::PublishedStructOp = reference_producer(input, spec, source, row.first_op, row.op_count);
+                    follow_reference_producer(input, spec, ty, producer, origins, cache)
+                }
+            }
+        }
+    }
+}
+
+machine follow_reference_producer(
+    input: @|canon|::CanonicalPublishInput,
+    spec: |canon|::PublishedMachineSpec,
+    ty: |canon|::PublishedStructuralTypeSpec,
+    producer: |canon|::PublishedStructOp,
+    current: |canon|::ReferenceOriginList,
+    cache: @mutable [|canon|::ReferenceOriginList]
+) -> OriginStep
+    requires spec.id > 0, spec.id <= cache.length {
+    mutable origins: |canon|::ReferenceOriginList = current;
+    let target: u64 = producer.id_a;
+    let direct: bool = producer.op_tag == |sop_enc|::OP_CALL_STRUCTURAL || producer.op_tag == |sop_enc|::OP_CALL_STRUCTURAL_WITH_SCALARS;
+    transition {
+        direct && (target == spec.id || target == 0 || target > input.machine_count || target > input.machines.length || target > cache.length) ->
+            OriginStep { .. },
+        direct && target > 0 && target <= cache.length && cache[target -1].active -> OriginStep { .. },
+        direct && target > 0 && target <= cache.length && cache[target -1].count == 0 -> {
+            cache[spec.id - 1] = origins;
+            cache[target -1].parent = spec.id;
+            OriginStep { valid: true, next_machine: target }
+        },
+        _ -> {
+            let valid: bool = match {
+                producer.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE && producer.count_a == 1 ->
+                    add_reference_arg(input, spec, ty, producer.first_a as u64, @mutable origins),
+                direct && target > 0 && target <= input.machines.length && target <= cache.length -> {
+                    let callee: |canon|::PublishedMachineSpec = input.machines[target -1];
+                    producer.count_a == callee.structural_param_count && map_reference_args(
+                        input,
+                        spec,
+                        ty,
+                        producer,
+                        callee,
+                        @cache[target -1],
+                        @mutable origins,
+                        0,
+                        0
+                    )
+                },
+                _ -> false
+            };
+            origins.cursor = origins.cursor +| 1;
+            cache[spec.id - 1] = origins;
+            OriginStep { valid: valid, next_machine: spec.id }
+        }
+    }
+}
+
+machine write_origin_headers(
+    out: @mutable [u8],
+    offset: u64,
+    origins: @|canon|::ReferenceOriginList,
+    access: u8,
+    index: u64
+) -> |codec_bytes|::WriteResult
+    requires index <= origins.place_ids.length
+    terminates by origins.place_ids.length - index {
+    let invalid: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { next_pos: offset, .. };
+    transition {
+        index >= origins.count -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+        index >= origins.place_ids.length -> invalid,
+        _ -> {
+            let origin: |origins|::ReferenceOriginHeader = |origins|::ReferenceOriginHeader {
+                kind: |origins|::REF_ORIGIN_PARAMETER,
+                id: origins.place_ids[index],
+                access: access,
+                extent: |origins|::REF_EXTENT_PROJECTED
+            };
+            let header: |machine_decl|::EncodeResult = |origins|::encode_reference_origin_header(out, offset, origin);
+            transition header.status == |machine_decl|::CALLABLE_OK {
+                false -> invalid,
+                true -> {
+                    let w_seg: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, header.next_offset, 0);
+                    transition w_seg.ok {
+                        true -> write_origin_headers(out, w_seg.next_pos, origins, access, index + 1),
+                        false -> w_seg
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_reference_source(
+    input: @|canon|::CanonicalPublishInput,
+    out: @mutable [u8],
+    offset: u64,
+    spec: |canon|::PublishedMachineSpec
+) -> |codec_bytes|::WriteResult {
+    let slot: u64 = match input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+        true -> |machine_graph|::find_structural_type_slot_top(input, spec.result_structural_type, 0),
+        false -> input.structural_types.length
+    };
+    let invalid: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { next_pos: offset, .. };
+    transition {
+        slot >= input.structural_type_count || slot >= input.structural_types.length -> invalid,
+        input.structural_types[slot].shape_tag != |stype|::TAG_REFERENCE -> |publication_lists|::write_zero_u32s(out, offset, 3),
+        spec.structural_param_count == 0 || spec.block_ext_count == 0 -> invalid,
+        _ -> {
+            let ty: |canon|::PublishedStructuralTypeSpec = input.structural_types[slot];
+            mutable cache: [|canon|::ReferenceOriginList; |canon|::CANONICAL_MAX_MACHINES];
+            let valid: bool = collect_reference_origins(
+                input,
+                ty,
+                spec.id,
+                @mutable cache[..],
+                |canon|::CANONICAL_MAX_BLOCK_EXTS + 2 * |canon|::CANONICAL_MAX_MACHINES
+            );
+            let origins: |canon|::ReferenceOriginList = match spec.id > 0 && spec.id <= cache.length {
+                true -> cache[spec.id - 1],
+                false -> |canon|::ReferenceOriginList { .. }
+            };
+            transition !valid || origins.count == 0 || origins.count > 16 {
+                true -> invalid,
+                false -> {
+                    // No qualifications, one root result, `origins.count` parameter alternatives.
+                    let counts: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
+                    let prefix: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, offset, @counts[..]);
+                    transition prefix.ok {
+                        false -> invalid,
+                        true -> {
+                            let w_count: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, prefix.next_pos, origins.count as u32);
+                            transition w_count.ok {
+                                true -> write_origin_headers(out, w_count.next_pos, @origins, ty.target_access, 0),
+                                false -> w_count
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_sig_result(
+    input: @|canon|::CanonicalPublishInput,
+    out: @mutable [u8],
+    offset: u64,
+    spec: |canon|::PublishedMachineSpec
+) -> |codec_bytes|::WriteResult {
+    transition {
+        spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL -> {
+            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, |contract|::MACHINE_RESULT_STRUCTURAL);
+            let w1: |codec_bytes|::WriteResult = match w0.ok {
+                true -> |codec_bytes|::write_u64(out, w0.next_pos, spec.result_place_id),
+                _ -> w0
+            };
+            let w2: |codec_bytes|::WriteResult = match w1.ok {
+                true -> |codec_bytes|::write_u64(out, w1.next_pos, spec.result_structural_type),
+                _ -> w1
+            };
+            let w3: |codec_bytes|::WriteResult = match w2.ok {
+                true -> |codec_bytes|::write_byte(out, w2.next_pos, spec.result_multiplicity),
+                _ -> w2
+            };
+            match w3.ok {
+                true -> write_reference_source(input, out, w3.next_pos, spec),
+                _ -> w3
+            }
+        },
+        spec.result.id == 0 -> |codec_bytes|::write_byte(out, offset, |contract|::MACHINE_RESULT_UNIT),
+        _ -> {
+            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, |contract|::MACHINE_RESULT_SCALAR);
+            match w0.ok {
+                true -> |canon|::write_publication_value(out, w0.next_pos, spec.result),
+                _ -> w0
+            }
+        }
+    }
+}
+
+machine write_contract_tail(
+    input: @|canon|::CanonicalPublishInput,
+    out: @mutable [u8],
+    offset: u64,
+    spec: |canon|::PublishedMachineSpec,
+    normal: |bounds|::UnsignedBound
+) -> |codec_bytes|::WriteResult {
+    let promises: |canon|::ScalarPromises = spec.promises;
+    let fsr: u64 = spec.first_service_reach;
+    let src: u64 = spec.service_reach_count;
+    let first: u64 = spec.first_synchronous_entry;
+    let count: u64 = spec.synchronous_entry_count;
+    match first <= input.machine_service_id_count && count <= input.machine_service_id_count - first && input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
+            && fsr <= input.machine_service_id_count && src <= input.machine_service_id_count - fsr {
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+        true -> {
+            let svcs: @[u64] = @input.machine_service_ids[fsr..fsr + src];
+            // MachineContract wire order. An omitted service ceiling is open,
+            // while a written ceiling encodes present(1) + counted sorted service IDs.
+            let header: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8]; // no result lifetimes or entry claims
+            let start: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, offset, @header[..]);
+            let synchronous: @[u64] = @input.machine_service_ids[first..first + count];
+            let reach: |codec_bytes|::WriteResult = optional_id_list(out, start, promises.authored_reaches, svcs);
+            let entries: |codec_bytes|::WriteResult = optional_id_list(out, reach, promises.authored_invokes, synchronous);
+            let crashes_present: |codec_bytes|::WriteResult = match entries.ok {
+                true -> |codec_bytes|::write_byte(out, entries.next_pos, 1u8),
+                _ -> entries
+            };
+            let crashes: |codec_bytes|::WriteResult = |scalar|::write_crash_routes(out, crashes_present, promises.crash_mask);
+            // Fields 13..20: declared_suspension, declared_blocking, must_{suspend,block,crash},
+            // published_may_{suspend,block}, closed_reach_application (absent).
+            let may_suspend_byte: u8 = match spec.may_suspend {
+                true -> 1u8,
+                false -> 0u8
+            };
+            let may_block_byte: u8 = match spec.may_block {
+                true -> 1u8,
+                false -> 0u8
+            };
+            let declared_must_crash_byte: u8 = match spec.declared_must_crash {
+                true -> 1u8,
+                false -> 0u8
+            };
+            let effects: [u8; 10] = [
+                1u8,
+                may_suspend_byte,
+                1u8,
+                may_block_byte,
+                0u8,
+                0u8,
+                declared_must_crash_byte,
+                may_suspend_byte,
+                may_block_byte,
+                0u8
+            ];
+            let fx: |codec_bytes|::WriteResult = match crashes.ok {
+                true -> |codec_bytes|::write_bytes(out, crashes.next_pos, @effects[..]),
+                _ -> crashes
+            };
+            // Published reach and synchronous entries include inferred rows.
+            let pub_reach: |codec_bytes|::WriteResult = match fx.ok {
+                true -> |publication_lists|::write_u64_list(out, fx.next_pos, svcs),
+                _ -> fx
+            };
+            let published: |codec_bytes|::WriteResult = match pub_reach.ok {
+                true -> |publication_lists|::write_u64_list(out, pub_reach.next_pos, synchronous),
+                _ -> pub_reach
+            };
+            let empty: [u64; 0] = [];
+            let writes: |codec_bytes|::WriteResult = optional_id_list(out, published, |contract_digest|::publish_empty_frame(input, spec), @empty[..]);
+            let term: u8 = match promises.termination {
+                true -> |contract|::TERMINATION_TERMINATES,
+                _ -> |contract|::TERMINATION_NO_GUARANTEE
+            };
+            let end: |codec_bytes|::WriteResult = match writes.ok {
+                true -> |codec_bytes|::write_byte(out, writes.next_pos, term),
+                _ -> writes
+            };
+            // Content claims (empty), published crash_routes, and 9 trailing empty lists.
+            let content_claims: |codec_bytes|::WriteResult = match end.ok {
+                true -> |publication_lists|::write_zero_u32s(out, end.next_pos, 1),
+                _ -> end
+            };
+            let pub_crashes: |codec_bytes|::WriteResult = |scalar|::write_crash_routes(out, content_claims, promises.crash_mask);
+            match pub_crashes.ok {
+                false -> pub_crashes,
+                true -> {
+                    let rf: u64 = spec.first_contract_require as u64;
+                    let rc: u64 = spec.contract_require_count as u64;
+                    let ef: u64 = spec.first_contract_ensure as u64;
+                    let ec: u64 = spec.contract_ensure_count as u64;
+                    match normal.value_id == 0u64 && rc == 0u64 && ec == 0u64 {
+                        true -> |publication_lists|::write_zero_u32s(out, pub_crashes.next_pos, 9),
+                        false -> {
+                            // Fields 27..31: erased_scalar_formals, erased_proof_formals,
+                            // membership_requires, membership_ensures, termination_premises (all empty).
+                            let pre_req: |codec_bytes|::WriteResult = |publication_lists|::write_zero_u32s(out, pub_crashes.next_pos, 5);
+                            // Field 32: requires: List<Proposition> (canonically byte-sorted).
+                            let r_end: u64 = rf +| rc;
+                            let after_req: |codec_bytes|::WriteResult = match pre_req.ok {
+                                false -> pre_req,
+                                true ->
+                                    match rc == 0u64 {
+                                        true -> |codec_bytes|::write_u32(out, pre_req.next_pos, 0u32),
+                                        false ->
+                                            match r_end >= rf && r_end <= |canon|::CANONICAL_MAX_CONTRACT_REQUIRES && r_end <= input.contract_require_count {
+                                                true -> |evidence|::write_contract_requires_list(out, pre_req.next_pos, @input.contract_requires[rf..r_end]),
+                                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: pre_req.next_pos }
+                                            }
+                                    }
+                            };
+                            // Field 33: source_checked_requires: List<Proposition> (empty).
+                            let after_src_req: |codec_bytes|::WriteResult = match after_req.ok {
+                                true -> |codec_bytes|::write_u32(out, after_req.next_pos, 0u32),
+                                false -> after_req
+                            };
+                            // Field 34: ensures: List<Clause> + Field 35: outcome_specific_ensures (empty).
+                            let e_end: u64 = ef +| ec;
+                            match after_src_req.ok {
+                                false -> after_src_req,
+                                true ->
+                                    match {
+                                        normal.value_id != 0u64 ->
+                                            |evidence|::write_guarantee(
+                                                out,
+                                                after_src_req.next_pos,
+                                                spec.result,
+                                                normal.literal,
+                                                !normal.literal_first,
+                                                normal.strict,
+                                                normal.equal
+                                            ),
+                                        ec > 0u64 ->
+                                            match e_end >= ef && e_end <= |canon|::CANONICAL_MAX_CONTRACT_ENSURES && e_end <= input.contract_ensure_count {
+                                                true -> {
+                                                    let after_ens: |codec_bytes|::WriteResult = |evidence|::write_contract_ensures_list(
+                                                        out,
+                                                        after_src_req.next_pos,
+                                                        @input.contract_ensures[ef..e_end]
+                                                    );
+                                                    match after_ens.ok {
+                                                        true -> |codec_bytes|::write_u32(out, after_ens.next_pos, 0u32),
+                                                        false -> after_ens
+                                                    }
+                                                },
+                                                false -> |codec_bytes|::WriteResult { ok: false, next_pos: after_src_req.next_pos }
+                                            },
+                                        _ -> |publication_lists|::write_zero_u32s(out, after_src_req.next_pos, 2)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine optional_id_list(
+    out: @mutable [u8],
+    start: |codec_bytes|::WriteResult,
+    declared: bool,
+    ids: @[u64]
+) -> |codec_bytes|::WriteResult {
+    transition {
+        !start.ok -> start,
+        !declared -> |codec_bytes|::write_byte(out, start.next_pos, 0),
+        _ -> {
+            let present: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, start.next_pos, 1);
+            match present.ok {
+                true -> |publication_lists|::write_u64_list(out, present.next_pos, ids),
+                false -> present
+            }
+        }
+    }
+}
