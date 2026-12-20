@@ -14,6 +14,7 @@ use codecs/layout/record_inputs.omg as inputs;
 use codecs/layout/native_record_places.omg as homes;
 use codecs/structural/structural_operation_encode.omg as structural;
 use codecs/machines/scalar_machine_body_test.omg as fixtures;
+use codecs/machines/scalar_call_linking.omg as call_linking;
 
 public trait ScalarCallsTests {
     machine run()
@@ -928,4 +929,50 @@ public machine test_safety_id_between_calls_has_its_own_site()
     |fixtures|::require_true(|body|::reserved_obligation(@body, @ops[..], 7));
     |fixtures|::require_true(!|body|::reserved_obligation(@body, @ops[..], 8));
     |fixtures|::require_true(|body|::reserved_obligation(@body, @ops[..2], 4));
+}
+
+public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_releases()
+    satisfies ScalarCallsTests::run
+    crashes? Trap {
+    mutable table: |inputs|::Table;
+    mutable span: |inputs|::Span;
+    |fixtures|::require_true(|inputs|::append(@mutable table, @mutable span, |inputs|::Input { place: 1, count: 263,.. }));
+    |fixtures|::require_true(!|inputs|::append(@mutable table, @mutable span, |inputs|::Input { place: 2, count: 58,.. }));
+
+    mutable ops: [|body|::ScalarOperation; 2];
+    ops[0].kind = |body|::UNIT_CALL;
+    ops[1].kind = |structural|::OP_RELEASE_REFERENCE;
+    let unit_block: |body|::ScalarBlock = |body|::ScalarBlock {
+        id: 1,
+        first_param: 0,
+        param_count: 0,
+        first_op: 0,
+        op_count: 2,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 1 }
+    };
+    |fixtures|::require_true(|call_linking|::forwards_result(unit_block, @ops[..], ops[0], 0));
+    ops[1].kind = |body|::INTEGER_CONSTANT;
+    |fixtures|::require_true(!|call_linking|::forwards_result(unit_block, @ops[..], ops[0], 0));
+
+    ops[0].kind = |body|::SCALAR_CALL;
+    ops[0].record_result = |inputs|::RecordResult { place: 4, storage: 9, .. };
+    ops[1].kind = |structural|::OP_RELEASE_REFERENCE;
+    let struct_block: |body|::ScalarBlock = |body|::ScalarBlock {
+        id: 2,
+        first_param: 0,
+        param_count: 0,
+        first_op: 0,
+        op_count: 2,
+        exit: |body|::ScalarExit::ReturnStructural { edge: 2, source: 4 }
+    };
+    |fixtures|::require_true(|call_linking|::forwards_result(struct_block, @ops[..], ops[0], 0));
+    let wrong_source: |body|::ScalarBlock = |body|::ScalarBlock {
+        id: 3,
+        first_param: 0,
+        param_count: 0,
+        first_op: 0,
+        op_count: 2,
+        exit: |body|::ScalarExit::ReturnStructural { edge: 3, source: 5 }
+    };
+    |fixtures|::require_true(!|call_linking|::forwards_result(wrong_source, @ops[..], ops[0], 0));
 }
