@@ -47,9 +47,18 @@ struct Forwarding {
 #[derive(Default)]
 pub(in super::super) struct CallbackDependencies {
     arguments: Box<[WaitingAxes]>,
+    forwarding: Box<[Forwarding]>,
 }
 
 impl CallbackDependencies {
+    pub(in super::super) fn forwarded_slot(&self, caller: usize, callee: usize) -> bool {
+        let first = self.forwarding.partition_point(|edge| edge.callee < callee);
+        self.forwarding[first..]
+            .iter()
+            .take_while(|edge| edge.callee == callee)
+            .any(|edge| edge.caller == caller)
+    }
+
     pub(in super::super) fn for_specialization(
         &self,
         prepared: &PreparedSideTable,
@@ -173,6 +182,7 @@ impl CallbackDependencies {
         propagate(&mut arguments, &mut forwarded);
         Self {
             arguments: arguments.into_boxed_slice(),
+            forwarding: forwarded.into_boxed_slice(),
         }
     }
 }
