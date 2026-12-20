@@ -6,6 +6,7 @@ use codecs/machines/scalar_policies.omg as policies;
 use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
 use codecs/machines/integer_predicates.omg as predicates;
 use codecs/machines/record_requirements.omg as record_rules;
+use codecs/machines/record_results.omg as returned;
 use codecs/machines/edge_predicates.omg as guarantees;
 use codecs/machines/structural_cases.omg as cases;
 use {psi_wire_machine_wire}/machine_wire.omg as formation;
@@ -4468,6 +4469,22 @@ public machine test_rust_record_result_clauses()
     let exact: |ranges|::ScalarInterval = |record_rules|::field_range(@clauses[..], result, true, |homes|::direct_field(3), word);
     require_true(exact.valid && exact.lo == 40 && exact.hi == 40);
     require_true(|record_rules|::field_range(@clauses[..], result, true, |homes|::direct_field(2), word).hi > 90);
+    // Return two fields in order. Only the second is constrained by these clauses.
+    mutable pair: [|predicates|::Field; 2];
+    pair[0] = |predicates|::Field {
+        key: |homes|::direct_field(2),
+        value: |body|::literal_range(9, word),
+        ..
+    };
+    pair[1] = fields[0];
+    mutable output: [|ranges|::ScalarInterval; 2];
+    require_true(|returned|::publish("", @clauses[..], 1, @pair[..], @mutable output[..], 0));
+    require_true(output[0].valid && output[0].lo == 0 && output[0].hi > 90);
+    require_true(output[1].valid && output[1].lo == 40 && output[1].hi == 40);
+    require_true(!|returned|::publish("", @clauses[..], 1, @pair[..], @mutable output[..1], 0));
+    pair[1].key = |homes|::FieldKey { .. };
+    require_true(!|returned|::publish("", @clauses[..], 1, @pair[..], @mutable output[..], 0));
+
     fields[0].value = |body|::literal_range(41, word);
     require_true(|record_rules|::proves_return(@clauses[..], 1, @fields[..]) == 0);
     fields[0].value = |body|::literal_range(40, word);
