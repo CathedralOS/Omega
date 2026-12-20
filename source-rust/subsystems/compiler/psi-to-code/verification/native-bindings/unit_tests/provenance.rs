@@ -1588,10 +1588,9 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
         )
     };
     check_laid(&laid).unwrap();
-    // A lowered Only([]) may be retained directly, with no unevaluated
-    // access policy. This still needs the matching physical entry.
-    laid.types.structural_domains[0].access_policy = None;
-    check_laid(&laid).unwrap();
+    let mut missing_policy = laid.clone();
+    missing_policy.types.structural_domains[0].access_policy = None;
+    assert!(check_laid(&missing_policy).is_err());
     let mut unsealed = laid.clone();
     unsealed.types.structural_domains[0].establishment_routes = None;
     assert!(check_laid(&unsealed).is_err());
