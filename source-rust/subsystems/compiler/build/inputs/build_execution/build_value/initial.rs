@@ -3,9 +3,24 @@
 use super::BuildValueAdmission;
 use build_model::values::BuildTimeValue;
 
+// Product, package root, seal, x86 deployment, subsystem and optimizations
+// are always present. Optional facets follow the admitted prelude.
+fn initial_build_field_count(admission: &BuildValueAdmission) -> usize {
+    const BASE_FIELDS: usize = 6;
+    BASE_FIELDS
+        + usize::from(admission.identifier)
+        + usize::from(admission.cpu_features)
+        + usize::from(admission.log)
+        + usize::from(admission.declarations)
+        + usize::from(admission.elf_interpreter)
+        + usize::from(admission.tests)
+        + usize::from(admission.proof)
+}
+
 pub(super) fn initial_value(admission: &BuildValueAdmission) -> BuildTimeValue {
     // Source cannot construct the issued seal in the Build borrowed from the host.
-    let mut build_fields = vec![
+    let mut build_fields = Vec::with_capacity(initial_build_field_count(admission));
+    build_fields.extend([
         (
             "product".to_owned(),
             BuildTimeValue::Case {
@@ -41,7 +56,7 @@ pub(super) fn initial_value(admission: &BuildValueAdmission) -> BuildTimeValue {
                 payload: Vec::new(),
             },
         ),
-    ];
+    ]);
     if admission.identifier {
         build_fields.push(("identifier".to_owned(), BuildTimeValue::Text(Vec::new())));
     }

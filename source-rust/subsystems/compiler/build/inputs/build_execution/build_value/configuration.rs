@@ -19,85 +19,20 @@ pub fn extract_build_settings(
     let BuildTimeValue::Struct { fields, .. } = build else {
         return Err(format!("expected a Build struct, got {build:?}"));
     };
-    let field = |name: &str| -> Result<&BuildTimeValue, String> {
+    let field = |name: &str| -> Option<&BuildTimeValue> {
         fields
             .iter()
             .find(|(field, _)| field == name)
             .map(|(_, value)| value)
-            .ok_or_else(|| format!("the Build carries no `{name}` field"))
     };
-
-    // `x86_deployment_claim` is kept as one Build-wide claim that each realized
-    // x86 profile admits independently via `X86DeploymentClaim::admit_for`, so a
-    // single Build can bind AArch64 and x86 targets together without conflict.
-    let x86_deployment_claim = {
-        let BuildTimeValue::Case { variant, payload } = field("x86_deployment_features")? else {
-            return Err(
-                "Build.x86_deployment_features is not an X86DeploymentFeatures case".to_owned(),
-            );
-        };
-        if !payload.is_empty() {
-            return Err(format!(
-                "Build.x86_deployment_features case `{variant}` unexpectedly carries a payload"
-            ));
-        }
-        match variant.as_str() {
-            "Baseline" => X86DeploymentClaim::Baseline,
-            "AvxFma3" => X86DeploymentClaim::AvxFma3,
-            "Avx512Vnni" => X86DeploymentClaim::Avx512Vnni,
-            "Avx512F" => X86DeploymentClaim::Avx512F,
-            "AvxVnni" => X86DeploymentClaim::AvxVnni,
-            "AvxFma3AvxVnni" => X86DeploymentClaim::AvxFma3AvxVnni,
-            "AesNi" => X86DeploymentClaim::AesNi,
-            "ShaNi" => X86DeploymentClaim::ShaNi,
-            "AesNiShaNi" => X86DeploymentClaim::AesNiShaNi,
-            "CompareExchange16Bytes" => X86DeploymentClaim::CompareExchange16Bytes,
-            other => {
-                return Err(format!(
-                    "Build.x86_deployment_features has unknown X86DeploymentFeatures case `{other}`"
-                ));
-            }
-        }
-    };
-
-    let (application_intent, subsystem) = match field("subsystem")? {
-        BuildTimeValue::Case { variant, payload } => match variant.as_str() {
-            "Console" => (Some(HostedApplicationIntent::Console), 3u16),
-            "Gui" => (Some(HostedApplicationIntent::Gui), 2),
-            "EfiApplication" => (None, 10),
-            "Unspecified" => match payload.iter().find(|(name, _)| name == "value") {
-                Some((_, BuildTimeValue::Int(value))) => (
-                    None,
-                    u16::try_from(*value).map_err(|_| {
-                        format!("Unspecified subsystem value {value} exceeds a u16")
-                    })?,
-                ),
-                other => {
-                    return Err(format!(
-                        "Unspecified subsystem must not carry an integer value, got {other:?}"
-                    ));
-                }
-            },
-            other => return Err(format!("unknown Subsystem case `{other}`")),
-        },
-        other @ BuildTimeValue::Unit
-        | other @ BuildTimeValue::LayoutTarget(_)
-        | other @ BuildTimeValue::Int(_)
-        | other @ BuildTimeValue::Bool(_)
-        | other @ BuildTimeValue::Float(_)
-        | other @ BuildTimeValue::UndeterminedNaN(_)
-        | other @ BuildTimeValue::Text(_)
-        | other @ BuildTimeValue::Struct { .. }
-        | other @ BuildTimeValue::Array(_)
-        | other @ BuildTimeValue::StaticCallable { .. } => {
-            return Err(format!(
-                "Build.subsystem must be a Subsystem variant, got {other:?}"
-            ));
-        }
-    };
+    let required_field =
+        |name: &str| field(name).ok_or_else(|| format!("the Build carries no `{name}` field"));
+    let x86_deployment_claim =
+        decode_x86_deployment_claim(required_field("x86_deployment_features")?)?;
+    let (application_intent, subsystem) = decode_subsystem(required_field("subsystem")?)?;
 
     let application_identifier = match field("identifier") {
-        Ok(BuildTimeValue::Text(bytes)) => {
+        Some(BuildTimeValue::Text(bytes)) => {
             if bytes.is_empty() {
                 None
             } else {
@@ -106,24 +41,24 @@ pub fn extract_build_settings(
                 })?)
             }
         }
-        Ok(other) => return Err(format!("Build.identifier must be bytes, got {other:?}")),
-        Err(_) => None,
+        Some(other) => return Err(format!("Build.identifier must be bytes, got {other:?}")),
+        None => None,
     };
 
     let elf_interpreters = match field("elf_interpreter") {
-        Ok(BuildTimeValue::Struct { fields, .. }) => elf_interpreter_selections(fields)?,
-        Ok(other) => {
+        Some(BuildTimeValue::Struct { fields, .. }) => elf_interpreter_selections(fields)?,
+        Some(other) => {
             return Err(format!(
                 "Build.elf_interpreter must be an ElfInterpreterSelection struct, got {other:?}"
             ));
         }
-        Err(_) => ElfInterpreterSelections::default(),
+        None => ElfInterpreterSelections::default(),
     };
 
     // Testing defaults to enabled; builds predating the `tests` facet omit the
     // field and keep that default.
     let tests_disabled = match field("tests") {
-        Ok(BuildTimeValue::Struct { fields, .. }) => match fields
+        Some(BuildTimeValue::Struct { fields, .. }) => match fields
             .iter()
             .find(|(field, _)| field == "disabled")
             .map(|(_, value)| value)
@@ -136,16 +71,16 @@ pub fn extract_build_settings(
             }
             None => false,
         },
-        Ok(other) => {
+        Some(other) => {
             return Err(format!(
                 "Build.tests must be a BuildTests struct, got {other:?}"
             ));
         }
-        Err(_) => false,
+        None => false,
     };
 
     let proof_index_expansion_terms = match field("proof") {
-        Ok(BuildTimeValue::Struct { fields, .. }) => match fields
+        Some(BuildTimeValue::Struct { fields, .. }) => match fields
             .iter()
             .find(|(field, _)| field == "index_expansion_terms")
             .map(|(_, value)| value)
@@ -165,15 +100,16 @@ pub fn extract_build_settings(
             }
             None => crate::normalized_build_settings::DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
         },
-        Ok(other) => {
+        Some(other) => {
             return Err(format!(
                 "Build.proof must be a ProofWorkPolicy struct, got {other:?}"
             ));
         }
-        Err(_) => crate::normalized_build_settings::DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
+        None => crate::normalized_build_settings::DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
     };
 
-    let (optimizations, optimization_report) = optimization::extract(field("optimizations")?)?;
+    let (optimizations, optimization_report) =
+        optimization::extract(required_field("optimizations")?)?;
 
     Ok((
         EvaluatedBuildSettings {
@@ -183,8 +119,8 @@ pub fn extract_build_settings(
             optimizations,
             x86_deployment_claim,
             cpu_features: match field("cpu_features") {
-                Ok(value) => super::cpu_features::extract(value, x86_deployment_claim)?,
-                Err(_) => Vec::new(),
+                Some(value) => super::cpu_features::extract(value, x86_deployment_claim)?,
+                None => Vec::new(),
             },
             elf_interpreters,
             tests_disabled,
@@ -192,6 +128,66 @@ pub fn extract_build_settings(
         },
         optimization_report,
     ))
+}
+
+// One Build-wide claim. Each realized profile admits it independently.
+fn decode_x86_deployment_claim(value: &BuildTimeValue) -> Result<X86DeploymentClaim, String> {
+    let BuildTimeValue::Case { variant, payload } = value else {
+        return Err(
+            "Build.x86_deployment_features is not an X86DeploymentFeatures case".to_owned(),
+        );
+    };
+    if !payload.is_empty() {
+        return Err(format!(
+            "Build.x86_deployment_features case `{variant}` unexpectedly carries a payload"
+        ));
+    }
+    Ok(match variant.as_str() {
+        "Baseline" => X86DeploymentClaim::Baseline,
+        "AvxFma3" => X86DeploymentClaim::AvxFma3,
+        "Avx512Vnni" => X86DeploymentClaim::Avx512Vnni,
+        "Avx512F" => X86DeploymentClaim::Avx512F,
+        "AvxVnni" => X86DeploymentClaim::AvxVnni,
+        "AvxFma3AvxVnni" => X86DeploymentClaim::AvxFma3AvxVnni,
+        "AesNi" => X86DeploymentClaim::AesNi,
+        "ShaNi" => X86DeploymentClaim::ShaNi,
+        "AesNiShaNi" => X86DeploymentClaim::AesNiShaNi,
+        "CompareExchange16Bytes" => X86DeploymentClaim::CompareExchange16Bytes,
+        other => {
+            return Err(format!(
+                "Build.x86_deployment_features has unknown X86DeploymentFeatures case `{other}`"
+            ));
+        }
+    })
+}
+
+// Only named hosted cases choose presentation intent. A raw PE word never does.
+fn decode_subsystem(
+    value: &BuildTimeValue,
+) -> Result<(Option<HostedApplicationIntent>, u16), String> {
+    let BuildTimeValue::Case { variant, payload } = value else {
+        return Err(format!(
+            "Build.subsystem must be a Subsystem variant, got {value:?}"
+        ));
+    };
+    match (variant.as_str(), payload.as_slice()) {
+        ("Console", []) => Ok((Some(HostedApplicationIntent::Console), 3)),
+        ("Gui", []) => Ok((Some(HostedApplicationIntent::Gui), 2)),
+        ("EfiApplication", []) => Ok((None, 10)),
+        ("Console" | "Gui" | "EfiApplication", _) => {
+            Err(format!("Subsystem::{variant} does not take a payload"))
+        }
+        ("Unspecified", [(name, BuildTimeValue::Int(word))]) if name == "value" => {
+            let word = u16::try_from(*word).map_err(|_| {
+                format!("Unspecified subsystem value {word} is outside the u16 range")
+            })?;
+            Ok((None, word))
+        }
+        ("Unspecified", _) => {
+            Err("Subsystem::Unspecified requires exactly one integer field `value`".to_owned())
+        }
+        (other, _) => Err(format!("unknown Subsystem case `{other}`")),
+    }
 }
 
 fn elf_interpreter_selections(
