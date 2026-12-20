@@ -179,7 +179,8 @@ public machine view_descriptor_loads_mark_exit_jump_blocks_bfs(
 
 public machine view_descriptor_loads_callee_saved_fp_registers(
     arch: u8,
-    object_format: u8
+    object_format: u8,
+    all_calls_microsoft_x64: bool
 ) -> u64 {
-    |vdl|::callee_saved_fp_registers(arch, object_format)
+    |vdl|::callee_saved_fp_registers(arch, object_format, all_calls_microsoft_x64)
 }

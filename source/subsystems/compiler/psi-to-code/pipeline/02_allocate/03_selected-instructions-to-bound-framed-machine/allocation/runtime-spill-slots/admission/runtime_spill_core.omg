@@ -2,7 +2,7 @@
 // `source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/recovery/runtime_spill_and_split/runtime_spill/runtime_spill.rs`
 //
 // Core runtime-spill classification and helper rules:
-// 1. `is_scalar_float_scratch_def` (20-variant scalar-float scratch eligibility)
+// 1. `is_scalar_float_scratch_def` (scalar-float scratch eligibility)
 // 2. `class_fits_word` (64-bit register class truncation guard)
 // 3. `SpillWidth` (`is_packed`, `slot_shape`)
 // 4. `resident_whole_value`, `stored_transport_size`, `next_chunk`
@@ -29,6 +29,11 @@ public const INST_LOAD32: u8 = 16u8;
 public const INST_CALL_SCALAR: u8 = 17u8;
 public const INST_NORMALIZED_FOREIGN_CALL: u8 = 18u8;
 public const INST_PACKED_COPY128_REG: u8 = 19u8;
+public const INST_PACKED_LOAD64_ZERO_EXTEND: u8 = 20u8;
+public const INST_PACKED_LOAD32_ZERO_EXTEND: u8 = 21u8;
+public const INST_PACKED_LOAD64_ZERO_EXTEND_INDEXED: u8 = 22u8;
+public const INST_PACKED_LOAD32_ZERO_EXTEND_INDEXED: u8 = 23u8;
+public const INST_PACKED_LOAD32_SCALED_INDEXED: u8 = 24u8;
 
 public const SPILL_WIDTH_WORD: u8 = 0u8;
 public const SPILL_WIDTH_PACKED128: u8 = 1u8;
@@ -97,7 +102,7 @@ public machine is_scalar_float_scratch_def(
 ) -> bool {
     match inst_kind >= INST_SCALAR_FLOAT_BINARY_REG && inst_kind <= INST_NORMALIZED_FOREIGN_CALL {
         true -> true,
-        false -> inst_kind == INST_PACKED_COPY128_REG && has_op0 && op0_is_ieee_float
+        false -> (inst_kind >= INST_PACKED_LOAD64_ZERO_EXTEND && inst_kind <= INST_PACKED_LOAD32_SCALED_INDEXED) || inst_kind == INST_PACKED_COPY128_REG && has_op0 && op0_is_ieee_float
     }
 }
 

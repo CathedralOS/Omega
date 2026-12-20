@@ -73,9 +73,10 @@ public data PureExprKey [copy] {
 // Mirrors `callee_saved_fp_registers`.
 public machine callee_saved_fp_registers(
     arch: u8,
-    object_format: u8
+    object_format: u8,
+    all_calls_microsoft_x64: bool
 ) -> u64 {
-    match arch == ARCH_X86_64 && object_format == FMT_COFF {
+    match arch == ARCH_X86_64 && object_format == FMT_COFF && all_calls_microsoft_x64 {
         true -> 10u64,
         false ->
             match arch == ARCH_AARCH64 {

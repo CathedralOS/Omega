@@ -494,6 +494,12 @@ public machine test_runtime_spill_core_classification_shapes_and_ids()
     // 1. `is_scalar_float_scratch_def`
     require_ok(|rsc|::is_scalar_float_scratch_def(|rsc|::INST_SCALAR_FLOAT_BINARY_REG, false, false));
     require_ok(|rsc|::is_scalar_float_scratch_def(|rsc|::INST_NORMALIZED_FOREIGN_CALL, false, false));
+    require_ok(|rsc|::is_scalar_float_scratch_def(|rsc|::INST_PACKED_LOAD64_ZERO_EXTEND, false, false));
+    require_ok(|rsc|::is_scalar_float_scratch_def(|rsc|::INST_PACKED_LOAD32_ZERO_EXTEND, false, false));
+    require_ok(|rsc|::is_scalar_float_scratch_def(|rsc|::INST_PACKED_LOAD64_ZERO_EXTEND_INDEXED, false, false));
+    require_ok(|rsc|::is_scalar_float_scratch_def(|rsc|::INST_PACKED_LOAD32_ZERO_EXTEND_INDEXED, false, false));
+    require_ok(|rsc|::is_scalar_float_scratch_def(|rsc|::INST_PACKED_LOAD32_SCALED_INDEXED, false, false));
+    require_ok(!|rsc|::is_scalar_float_scratch_def(25u8, true, true));
     require_ok(|rsc|::is_scalar_float_scratch_def(|rsc|::INST_PACKED_COPY128_REG, true, true));
     require_ok(!|rsc|::is_scalar_float_scratch_def(|rsc|::INST_PACKED_COPY128_REG, true, false));
     require_ok(!|rsc|::is_scalar_float_scratch_def(|rsc|::INST_PACKED_COPY128_REG, false, true));
