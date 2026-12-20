@@ -1307,3 +1307,156 @@ public machine test_flat_coord_spans_csr_sort_and_contains()
     |sa_ep|::sa_flat_coord_spans_push(@mutable st_span_ovf, @mutable ok_segs[..], @mutable zero_spans[..], @p_low[..]);
     require_true(!st_span_ovf.ok && st_span_ovf.segment_count == 0u64);
 }
+
+public machine test_hardened_ledger_overlap_geometry_intervals_plan_and_vm()
+    satisfies StorageAllocationTests::run
+    crashes? Trap {
+    // 1. Allocation ledger: refuse overlap between heap allocations, Wasm pages, and host addresses.
+    mutable allocs: [|al|::AllocationEntry; 8];
+    mutable hosts: [u64; 8];
+    let s0: |al|::LedgerState = |al|::ledger_new();
+    let wg: |al|::WasmGrowResult = |al|::wasm_grow_pages(s0, @mutable allocs[..], @hosts[..], 1u64, true, 1u64);
+    require_true(wg.err == |al|::LEDGER_OK && wg.old_pages == 1i64 && wg.state.wasm_next_page == 2u64);
+    // Host address inside active Wasm page [65536, 131072) must be refused.
+    let host_in_wasm: |al|::HostAdmitResult = |al|::admit_host_address(wg.state, @mutable hosts[..], 70000u64);
+    require_true(host_in_wasm.err == |al|::LEDGER_ERR_IN_EMULATED_SPAN && host_in_wasm.state.host_count == 0u64);
+    // Heap allocation extending into active Wasm page [65536, 131072) must be refused.
+    let heap_hits_wasm: |al|::AllocateResult = |al|::allocate(wg.state, @mutable allocs[..], @hosts[..], 65536u64, 1u64, 2u64);
+    require_true(heap_hits_wasm.err == |al|::LEDGER_ERR_IN_EMULATED_SPAN && heap_hits_wasm.state.alloc_count == 1u64);
+    // Conversely, if heap grows past 65536 first, Wasm page growth at [65536, 131072) must be refused.
+    mutable allocs2: [|al|::AllocationEntry; 8];
+    let big_heap: |al|::AllocateResult = |al|::allocate(s0, @mutable allocs2[..], @hosts[..], 65536u64, 1u64, 2u64);
+    require_true(big_heap.err == |al|::LEDGER_OK && big_heap.state.next_address > 65536u64);
+    let wasm_hits_heap: |al|::WasmGrowResult = |al|::wasm_grow_pages(big_heap.state, @mutable allocs2[..], @hosts[..], 1u64, true, 1u64);
+    require_true(wasm_hits_heap.err == |al|::LEDGER_ERR_IN_EMULATED_SPAN && wasm_hits_heap.state.alloc_count == 1u64);
+
+    // 2. Borrowed geometry: reject duplicate path_position and restore `path` on error unwind.
+    mutable dup_path: [|bg|::PathSegment; 2] = [
+        |bg|::PathSegment { kind: |bg|::SEG_FIXED_INDEX, value: 0u64 },
+        |bg|::PathSegment { kind: |bg|::SEG_FIXED_INDEX, value: 0u64 }
+    ];
+    let dup_dims: [|bg|::StorageRepetition; 2] = [
+        |bg|::StorageRepetition { path_position: 0u64, length: 2u64, byte_stride: 8u32 },
+        |bg|::StorageRepetition { path_position: 0u64, length: 2u64, byte_stride: 4u32 }
+    ];
+    mutable g_cells: [|bg|::ExpandedCell; 8];
+    mutable g_paths: [|bg|::PathSegment; 16];
+    let dup_res: |bg|::ExpandResult = |bg|::expand_coordinates(@mutable dup_path[..], 0u64, @dup_dims[..], @mutable g_cells[..], @mutable g_paths[..]);
+    require_true(dup_res.err == |bg|::GEOM_ERR_INVALID_OPERANDS && dup_res.cell_count == 0u64);
+
+    mutable unwind_path: [|bg|::PathSegment; 2] = [
+        |bg|::PathSegment { kind: |bg|::SEG_FIXED_INDEX, value: 0u64 },
+        |bg|::PathSegment { kind: |bg|::SEG_FIXED_INDEX, value: 0u64 }
+    ];
+    let unwind_dims: [|bg|::StorageRepetition; 2] = [
+        |bg|::StorageRepetition { path_position: 0u64, length: 2u64, byte_stride: 8u32 },
+        |bg|::StorageRepetition { path_position: 1u64, length: 3u64, byte_stride: 4u32 }
+    ];
+    mutable tiny_cells: [|bg|::ExpandedCell; 2];
+    let unwind_res: |bg|::ExpandResult = |bg|::expand_coordinates(
+        @mutable unwind_path[..],
+        0u64,
+        @unwind_dims[..],
+        @mutable tiny_cells[..],
+        @mutable g_paths[..]
+    );
+    require_true(unwind_res.err == |bg|::GEOM_ERR_CAPACITY && unwind_path[0u64].value == 0u64 && unwind_path[1u64].value == 0u64);
+
+    // 3. Intervals: reject inverted/unsorted intervals in coalesce and reject inverted query ranges.
+    mutable unsorted_ivs: [|bsv|::ByteRangeInterval; 2] = [
+        |bsv|::ByteRangeInterval { start_offset: 10u64, end_offset: 20u64 },
+        |bsv|::ByteRangeInterval { start_offset: 5u64, end_offset: 8u64 }
+    ];
+    require_true(|bsv|::coalesce_sorted_intervals(@mutable unsorted_ivs[..], 2u64) == 0u64);
+    require_true(unsorted_ivs[0u64].start_offset == 10u64 && unsorted_ivs[1u64].start_offset == 5u64);
+    mutable inverted_ivs: [|bsv|::ByteRangeInterval; 1] = [|bsv|::ByteRangeInterval { start_offset: 12u64, end_offset: 4u64 }];
+    require_true(|bsv|::coalesce_sorted_intervals(@mutable inverted_ivs[..], 1u64) == 0u64);
+    let ok_ivs: [|bsv|::ByteRangeInterval; 1] = [|bsv|::ByteRangeInterval { start_offset: 0u64, end_offset: 16u64 }];
+    require_true(!|bsv|::range_is_covered_coalesced(@ok_ivs[..], 1u64, 8u64, 4u64));
+    require_true(!|bsv|::range_is_covered_coalesced_with_prefix(@ok_ivs[..], 1u64, 16u64, 8u64, 4u64));
+    require_true(!|bsv|::range_is_covered_linear(@ok_ivs[..], 1u64, 8u64, 4u64));
+
+    // 4. PointerOutputPlan: enforce layout_byte_size >= scalar_ref_byte_size and keep out_overlap_ids atomic on error.
+    let bad_size_plan: |bsv|::PointerOutputPlanInput = |bsv|::PointerOutputPlanInput {
+        pointer_bytes: 8u64,
+        layout_alignment: 8u64,
+        layout_byte_size: 8u64,
+        tip_found: true,
+        tip_is_reference: true,
+        referent_found: true,
+        referent_is_primitive_scalar: true,
+        referent_scalar_codec_valid: true,
+        scalar_ref_address_byte_size: 8u64,
+        scalar_ref_address_byte_offset: 0u64,
+        scalar_ref_codec_byte_offset: 8u64,
+        scalar_ref_codec_byte_size: 8u64,
+        scalar_ref_byte_size: 16u64,
+        scalar_ref_alignment: 8u64
+    };
+    let overlap_cells: [|bsv|::SortedCellMeta; 1] = [|bsv|::SortedCellMeta { path_start: 0u64, path_len: 1u64, byte_offset: 0u64, byte_size: 4u64, is_8bit_non_address_matching_scalar: false }];
+    let missing_regions: [|bsv|::ExpandedOpaqueRegion; 0] = [];
+    mutable preserved_overlaps: [u64; 4] = [777u64, 778u64, 779u64, 780u64];
+    require_true(|bsv|::prepare_pointer_output_plan(bad_size_plan, @overlap_cells[..], 1u64, @missing_regions[..], 0u64, @mutable preserved_overlaps[..]).status == |bsv|::PLAN_ERR_INVALID_OPERANDS);
+    let ok_size_plan: |bsv|::PointerOutputPlanInput = |bsv|::PointerOutputPlanInput {
+        pointer_bytes: 8u64,
+        layout_alignment: 8u64,
+        layout_byte_size: 16u64,
+        tip_found: true,
+        tip_is_reference: true,
+        referent_found: true,
+        referent_is_primitive_scalar: true,
+        referent_scalar_codec_valid: true,
+        scalar_ref_address_byte_size: 8u64,
+        scalar_ref_address_byte_offset: 0u64,
+        scalar_ref_codec_byte_offset: 8u64,
+        scalar_ref_codec_byte_size: 8u64,
+        scalar_ref_byte_size: 16u64,
+        scalar_ref_alignment: 8u64
+    };
+    let missing_plan: |bsv|::PointerOutputPlanResult = |bsv|::prepare_pointer_output_plan(
+        ok_size_plan,
+        @overlap_cells[..],
+        1u64,
+        @missing_regions[..],
+        0u64,
+        @mutable preserved_overlaps[..]
+    );
+    require_true(missing_plan.status == |bsv|::PLAN_ERR_MISSING_POINTER_REGION && missing_plan.overlap_count == 0u64 && preserved_overlaps[0u64] == 777u64);
+
+    // 5. Stage discriminator rejects 0-byte tag; Linux mmap > i64::MAX fails atomically without leaking an allocation.
+    let tag_bytes: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let tag_cases: [|bsv|::DiscriminatorCaseEntry; 1] = [|bsv|::DiscriminatorCaseEntry { native_tag: 0u64, case_id: 1u64 }];
+    require_true(|bsv|::validate_and_decode_stage_cell(@tag_bytes[..], 4u64, @ok_ivs[..], 1u64, 0u64, 0u64, true, @tag_cases[..], 1u64).status == |bsv|::STAGE_ERR_INVALID_OPERANDS);
+
+    let high_state: |al|::LedgerState = |al|::LedgerState {
+        alloc_count: 0u64,
+        host_count: 0u64,
+        next_address: 9223372036854775808u64,
+        wasm_next_page: 0u64
+    };
+    mutable high_allocs: [|al|::AllocationEntry; 2];
+    let mmap_ovf: |bsv|::VirtualMemoryEffectOutcome = |bsv|::handle_virtual_memory_effect(
+        |bsv|::VM_OP_LINUX_MMAP,
+        true,
+        0u64,
+        0u64,
+        0u64,
+        6u64,
+        0u64,
+        64u64,
+        3i64,
+        34i64,
+        -1i64,
+        0i64,
+        high_state,
+        @mutable high_allocs[..],
+        @hosts[..],
+        1u64
+    );
+    require_true(mmap_ovf.status == |bsv|::VM_EFF_ERR_INVALID_OPERANDS && mmap_ovf.next_state.alloc_count == 0u64 && mmap_ovf.next_state.next_address == 9223372036854775808u64);
+
+    // 6. flat_coord_spans_is_sorted rejects out-of-bounds spans (including single-span slices).
+    let oob_segs: [|bsv|::PathSegment; 1] = [|bsv|::PathSegment { kind: 0u8, value: 1u64 }];
+    let oob_spans: [|bsv|::PathSliceRef; 1] = [|bsv|::PathSliceRef { start: 0u64, len: 2u64 }];
+    require_true(!|bsv|::flat_coord_spans_is_sorted(@oob_spans[..], 1u64, @oob_segs[..]));
+}

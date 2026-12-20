@@ -263,7 +263,9 @@ machine insert_host_address(
     pos: u64,
     address: u64
 ) -> HostAdmitResult {
-    transition address >= 16u64 && address < state.next_address {
+    let in_heap_span: bool = address >= 16u64 && address < state.next_address;
+    let in_wasm_span: bool = state.wasm_next_page > 1u64 && address >= WASM_PAGE_BYTES && (state.wasm_next_page > WASM64_MAX_PAGES || address < state.wasm_next_page * WASM_PAGE_BYTES);
+    transition in_heap_span || in_wasm_span {
         true -> HostAdmitResult { err: LEDGER_ERR_IN_EMULATED_SPAN, state: state },
         false -> {
             transition state.host_count < hosts.length && state.host_count < 1048576u64 && pos <= state.host_count {
@@ -423,8 +425,48 @@ machine shift_alloc_right(
     }
 }
 
+// Mirrors `AllocationValues::emulated_range_overlaps`: checks whether `[start, end)`
+// intersects any existing allocation in sorted `allocs[0..alloc_count]`.
+public machine emulated_range_overlaps(
+    allocs: @[AllocationEntry],
+    alloc_count: u64,
+    start: u64,
+    end: u64
+) -> bool {
+    match start < end && alloc_count > 0u64 && alloc_count <= allocs.length {
+        false -> false,
+        true -> {
+            let insertion_index: u64 = alloc_lower_bound(allocs, alloc_count, start, 0u64, alloc_count);
+            let overlaps_prev: bool = match insertion_index > 0u64 && insertion_index <= alloc_count {
+                false -> false,
+                true -> {
+                    let prev: AllocationEntry = allocs[insertion_index - 1u64];
+                    let prev_span: u64 = match prev.length == 0u64 {
+                        true -> 1u64,
+                        false -> prev.length
+                    };
+                    let prev_end: u64 = match prev.address > 18446744073709551615u64 - prev_span {
+                        true -> 18446744073709551615u64,
+                        false -> prev.address + prev_span
+                    };
+                    prev_end > start
+                }
+            };
+            match overlaps_prev {
+                true -> true,
+                false ->
+                    match insertion_index < alloc_count {
+                        false -> false,
+                        true -> allocs[insertion_index].address < end
+                    }
+            }
+        }
+    }
+}
+
 // Mirrors `AllocationValues::allocate`: places non-recycling 16-byte aligned
-// allocations monotonically, refusing overlap with any recorded host address.
+// allocations monotonically, refusing overlap with any recorded host address or
+// existing emulated allocation.
 public machine allocate(
     state: LedgerState,
     allocs: @mutable [AllocationEntry],
@@ -453,28 +495,37 @@ public machine allocate(
                     transition host_range_overlaps(hosts, state.host_count, address, next_addr) {
                         true -> AllocateResult { err: LEDGER_ERR_HOST_OVERLAP, address: 0u64, state: state },
                         false -> {
-                            transition state.alloc_count < allocs.length && state.alloc_count < 1048576u64 {
-                                false -> AllocateResult { err: LEDGER_ERR_CAPACITY, address: 0u64, state: state },
-                                true -> {
-                                    let pos: u64 = find_alloc_insert_pos(@allocs[..], state.alloc_count, address);
-                                    transition pos <= state.alloc_count {
+                            transition emulated_range_overlaps(@allocs[..], state.alloc_count, address, next_addr) {
+                                true -> AllocateResult {
+                                        err: LEDGER_ERR_IN_EMULATED_SPAN,
+                                        address: 0u64,
+                                        state: state
+                                    },
+                                false -> {
+                                    transition state.alloc_count < allocs.length && state.alloc_count < 1048576u64 {
                                         false -> AllocateResult { err: LEDGER_ERR_CAPACITY, address: 0u64, state: state },
                                         true -> {
-                                            shift_alloc_right(allocs, pos, state.alloc_count);
-                                            allocs[pos] = AllocationEntry {
-                                                address: address,
-                                                length: length,
-                                                issuer: issuer,
-                                                retired: false
-                                            };
-                                            AllocateResult {
-                                                err: LEDGER_OK,
-                                                address: address,
-                                                state: LedgerState {
-                                                    alloc_count: state.alloc_count + 1u64,
-                                                    host_count: state.host_count,
-                                                    next_address: next_addr,
-                                                    wasm_next_page: state.wasm_next_page
+                                            let pos: u64 = find_alloc_insert_pos(@allocs[..], state.alloc_count, address);
+                                            transition pos <= state.alloc_count {
+                                                false -> AllocateResult { err: LEDGER_ERR_CAPACITY, address: 0u64, state: state },
+                                                true -> {
+                                                    shift_alloc_right(allocs, pos, state.alloc_count);
+                                                    allocs[pos] = AllocationEntry {
+                                                        address: address,
+                                                        length: length,
+                                                        issuer: issuer,
+                                                        retired: false
+                                                    };
+                                                    AllocateResult {
+                                                        err: LEDGER_OK,
+                                                        address: address,
+                                                        state: LedgerState {
+                                                            alloc_count: state.alloc_count + 1u64,
+                                                            host_count: state.host_count,
+                                                            next_address: next_addr,
+                                                            wasm_next_page: state.wasm_next_page
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -490,7 +541,8 @@ public machine allocate(
 }
 
 // Mirrors `AllocationValues::wasm_grow_pages`: reserves 64 KiB pages starting
-// at page 1, respecting 32-bit (4096) / 64-bit (65536) caps and host overlap.
+// at page 1, respecting 32-bit (4096) / 64-bit (65536) caps, host overlap, and
+// existing emulated allocation overlap.
 public machine wasm_grow_pages(
     state: LedgerState,
     allocs: @mutable [AllocationEntry],
@@ -534,28 +586,37 @@ public machine wasm_grow_pages(
                             transition host_range_overlaps(hosts, state.host_count, address, end) {
                                 true -> WasmGrowResult { err: LEDGER_ERR_HOST_OVERLAP, old_pages: -1i64, state: state },
                                 false -> {
-                                    transition state.alloc_count < allocs.length && state.alloc_count < 1048576u64 {
-                                        false -> WasmGrowResult { err: LEDGER_ERR_CAPACITY, old_pages: -1i64, state: state },
-                                        true -> {
-                                            let pos: u64 = find_alloc_insert_pos(@allocs[..], state.alloc_count, address);
-                                            transition pos <= state.alloc_count {
+                                    transition emulated_range_overlaps(@allocs[..], state.alloc_count, address, end) {
+                                        true -> WasmGrowResult {
+                                                err: LEDGER_ERR_IN_EMULATED_SPAN,
+                                                old_pages: -1i64,
+                                                state: state
+                                            },
+                                        false -> {
+                                            transition state.alloc_count < allocs.length && state.alloc_count < 1048576u64 {
                                                 false -> WasmGrowResult { err: LEDGER_ERR_CAPACITY, old_pages: -1i64, state: state },
                                                 true -> {
-                                                    shift_alloc_right(allocs, pos, state.alloc_count);
-                                                    allocs[pos] = AllocationEntry {
-                                                        address: address,
-                                                        length: length,
-                                                        issuer: issuer,
-                                                        retired: false
-                                                    };
-                                                    WasmGrowResult {
-                                                        err: LEDGER_OK,
-                                                        old_pages: old_pages as i64,
-                                                        state: LedgerState {
-                                                            alloc_count: state.alloc_count + 1u64,
-                                                            host_count: state.host_count,
-                                                            next_address: state.next_address,
-                                                            wasm_next_page: new_pages
+                                                    let pos: u64 = find_alloc_insert_pos(@allocs[..], state.alloc_count, address);
+                                                    transition pos <= state.alloc_count {
+                                                        false -> WasmGrowResult { err: LEDGER_ERR_CAPACITY, old_pages: -1i64, state: state },
+                                                        true -> {
+                                                            shift_alloc_right(allocs, pos, state.alloc_count);
+                                                            allocs[pos] = AllocationEntry {
+                                                                address: address,
+                                                                length: length,
+                                                                issuer: issuer,
+                                                                retired: false
+                                                            };
+                                                            WasmGrowResult {
+                                                                err: LEDGER_OK,
+                                                                old_pages: old_pages as i64,
+                                                                state: LedgerState {
+                                                                    alloc_count: state.alloc_count + 1u64,
+                                                                    host_count: state.host_count,
+                                                                    next_address: state.next_address,
+                                                                    wasm_next_page: new_pages
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
