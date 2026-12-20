@@ -1,11 +1,12 @@
 // Flat dense `NamePool`, open-addressed `(parent, name_id)` symbol index, per-body transient scope workspace, and qualified-path lookup for Stage 02.
 
-use crate::source_symbols::{builtin_function_symbols, is_builtin_type_spelling};
+use crate::source_symbols::builtin_function_symbols;
 use source_text::{SourceId, SourceSpan};
 use symbol_resolved_trees::side_table::{
     CallRouteKind, FileAliasEntry, MachineOverloadEntry, ResolveRefusal, ResolveRefusalKind,
     ResolvedSideTable, SymbolId, TypeLookup,
 };
+use symbols::BuiltinTypeAtom;
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::ItemHandle;
 use syntax_trees::{SyntaxTableCounts, SyntaxTrees};
@@ -1749,8 +1750,9 @@ impl SideTableSymbolIndex {
             }
         }
 
-        // Dynamic arbitrary-width integer builtin types (`u1`..`u128`, `i1`..`i128`).
-        if (namespace_mask & NS_TYPE) != 0 && is_builtin_type_spelling(name) {
+        // Invalid decimal widths are reserved at declarations but cannot
+        // acquire a symbol here and reach typing as ordinary data.
+        if (namespace_mask & NS_TYPE) != 0 && BuiltinTypeAtom::is_resolvable_type_spelling(name) {
             let interned = self.names.intern(name);
             if let Some(existing) =
                 self.find_direct_child_in_namespace(SymbolId::ROOT, interned, NS_TYPE)
