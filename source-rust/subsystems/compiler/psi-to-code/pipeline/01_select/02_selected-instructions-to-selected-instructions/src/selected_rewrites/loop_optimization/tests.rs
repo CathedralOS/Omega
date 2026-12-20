@@ -139,6 +139,17 @@ fn edge(block: u32) -> SelectedSuccessor {
 
 /// Build a canonical counted 128-bit vector add loop (`dst[i..i+4] = a[i..i+4] + b[i..i+4]`,
 /// `scale` bytes per index, `step` index increment per iteration).
+pub(super) fn build_128b_loop_function_for_tests(
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    constant_bound: Option<u64>,
+    scale: u8,
+    step: u64,
+    op_kind: SelectedInstructionKind,
+    op_key: register_model::RegisterConstraintKey,
+) -> SelectedFunction {
+    build_128b_loop_function(environment, constant_bound, scale, step, op_kind, op_key)
+}
+
 fn build_128b_loop_function(
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     constant_bound: Option<u64>,
@@ -428,10 +439,11 @@ fn portable_128b_contiguous_loop_widens_to_ymm_with_avx2_and_preserves_invariant
 
     assert_eq!(report.widened_loops, 1);
     assert_eq!(report.decisions.len(), 1);
+    let diagnostic = report.decisions[0].format_diagnostic();
     assert!(
-        report.decisions[0]
-            .format_diagnostic()
-            .contains("selected         256 x 1")
+        diagnostic.contains("selected         256 x 2")
+            || diagnostic.contains("selected         256 x 1"),
+        "expected widened 256-bit selection, got:\n{diagnostic}"
     );
 
     // Verify YMM load, add, and store were emitted alongside the original 128-bit cleanup tail.

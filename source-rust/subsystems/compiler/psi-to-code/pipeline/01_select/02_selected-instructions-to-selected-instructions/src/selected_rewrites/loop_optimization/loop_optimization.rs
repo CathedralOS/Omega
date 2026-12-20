@@ -32,6 +32,8 @@ use target::{
 
 pub(crate) mod cleanup;
 pub(crate) mod counted_loop;
+pub(crate) mod interleave;
+pub(crate) mod simplify;
 pub(crate) mod versioning;
 pub(crate) mod widening;
 
@@ -203,13 +205,21 @@ pub(crate) fn optimize_function_loops_with_versioning(
         );
         let emitted = match emit_action {
             EmitAction::None => false,
-            EmitAction::DirectWide(plan) => cleanup::emit_widened_contiguous32_loop(
-                function,
-                &candidate,
-                &plan,
-                environment,
-                &keys,
-            ),
+            EmitAction::DirectWide { shape, plan } => {
+                if let Some(emitted_body_block) = emit_selected_loop_candidate(
+                    function,
+                    &candidate,
+                    shape,
+                    &plan,
+                    environment,
+                    &keys,
+                ) {
+                    simplify::simplify_loop_body_block(function, emitted_body_block);
+                    true
+                } else {
+                    false
+                }
+            }
             EmitAction::RuntimeVersioned {
                 plan,
                 feature: probe_feature,
@@ -240,7 +250,10 @@ pub(crate) fn optimize_function_loops_with_versioning(
 
 enum EmitAction {
     None,
-    DirectWide(WideningPlan),
+    DirectWide {
+        shape: LoopShape,
+        plan: WideningPlan,
+    },
     RuntimeVersioned {
         plan: WideningPlan,
         feature: CpuFeature,
@@ -261,7 +274,7 @@ fn evaluate_loop_candidate_with_versioning(
     allow_runtime_versioning: bool,
 ) -> (LoopOptimizationDecision, EmitAction) {
     if !allow_runtime_versioning || feature.allows_avx2() {
-        let (decision, plan) = evaluate_loop_candidate(
+        let (decision, selected) = evaluate_loop_candidate(
             function,
             candidate,
             structural,
@@ -270,8 +283,8 @@ fn evaluate_loop_candidate_with_versioning(
             profile,
             feature,
         );
-        let action = match plan {
-            Some(plan) => EmitAction::DirectWide(plan),
+        let action = match selected {
+            Some((shape, plan)) => EmitAction::DirectWide { shape, plan },
             None => EmitAction::None,
         };
         return (decision, action);
@@ -279,7 +292,7 @@ fn evaluate_loop_candidate_with_versioning(
 
     // Unguarded loop with `allow_runtime_versioning == true`:
     // 1. Evaluate feasibility & profitability as if AVX2 were available on the versioned path.
-    let (decision, maybe_plan) = evaluate_loop_candidate(
+    let (decision, maybe_selected) = evaluate_loop_candidate(
         function,
         candidate,
         structural,
@@ -288,7 +301,7 @@ fn evaluate_loop_candidate_with_versioning(
         profile,
         LoopFeatureAvailability::GuaranteedAvx2,
     );
-    let Some(plan) = maybe_plan else {
+    let Some((shape, plan)) = maybe_selected else {
         return (decision, EmitAction::None);
     };
 
@@ -367,7 +380,9 @@ fn evaluate_loop_candidate_with_versioning(
         VersioningCostBreakdown::X86_AVX2_DEFAULT,
     ) {
         VersioningDispatchPlan::StaticGuaranteed
-        | VersioningDispatchPlan::ReusedDominatingGuard => (decision, EmitAction::DirectWide(plan)),
+        | VersioningDispatchPlan::ReusedDominatingGuard => {
+            (decision, EmitAction::DirectWide { shape, plan })
+        }
         VersioningDispatchPlan::RuntimeVersioned {
             feature: probe_feature,
             minimum_groups,
@@ -412,15 +427,11 @@ pub(crate) fn optimize_function_loops(
             profile,
             feature,
         );
-        if let Some(plan) = maybe_plan
-            && cleanup::emit_widened_contiguous32_loop(
-                function,
-                &candidate,
-                &plan,
-                environment,
-                &keys,
-            )
+        if let Some((shape, plan)) = maybe_plan
+            && let Some(emitted_body_block) =
+                emit_selected_loop_candidate(function, &candidate, shape, &plan, environment, &keys)
         {
+            simplify::simplify_loop_body_block(function, emitted_body_block);
             report.widened_loops += 1;
         }
         report.decisions.push(decision);
@@ -434,6 +445,38 @@ pub(crate) fn optimize_function_loops(
     report
 }
 
+fn emit_selected_loop_candidate(
+    function: &mut SelectedFunction,
+    candidate: &CountedVectorLoop,
+    shape: LoopShape,
+    plan: &WideningPlan,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &selected_instructions::SelectedConstraintKeys,
+) -> Option<SelectedBlockId> {
+    if shape.interleave > 1
+        && let Some(body_block) = interleave::emit_interleaved_loop(
+            function,
+            candidate,
+            shape,
+            (shape.iterations_per_vector == 2).then_some(plan),
+            environment,
+            keys,
+        )
+    {
+        return Some(body_block);
+    }
+    if shape.iterations_per_vector == 2 {
+        return cleanup::emit_widened_contiguous32_loop(
+            function,
+            candidate,
+            plan,
+            environment,
+            keys,
+        );
+    }
+    None
+}
+
 fn evaluate_loop_candidate(
     function: &SelectedFunction,
     candidate: &CountedVectorLoop,
@@ -442,7 +485,7 @@ fn evaluate_loop_candidate(
     keys: &selected_instructions::SelectedConstraintKeys,
     profile: &'static SimdProfile,
     feature: LoopFeatureAvailability,
-) -> (LoopOptimizationDecision, Option<WideningPlan>) {
+) -> (LoopOptimizationDecision, Option<(LoopShape, WideningPlan)>) {
     let iterations = match candidate.bound {
         LoopBound::Runtime(_) => LoopIterationKind::Runtime,
         LoopBound::Constant(limit) => LoopIterationKind::Fixed(limit / candidate.step),
@@ -613,10 +656,13 @@ fn evaluate_loop_candidate(
         body_peak_vectors: plan.peak_vectors,
         ..LoopRegisterConstraints::default()
     };
-    let candidates = [
+    let mut candidates = vec![
         LoopShape::vector_group(1, 1, 1, false),
         LoopShape::vector_group(2, 1, 1, false),
     ];
+    if candidate.topology == LoopAccessTopology::Contiguous32 && max_iterations >= 4 {
+        candidates.push(LoopShape::vector_group(2, 2, 1, false));
+    }
     let selected_joint = select_best_paired_shape(
         &workload,
         &legality_target,
@@ -624,13 +670,16 @@ fn evaluate_loop_candidate(
         &constraints,
         &candidates,
     );
-    let evaluations = [
-        demand.evaluate(candidates[0]),
-        demand.evaluate(candidates[1]),
-    ];
+    let evaluations: Vec<_> = candidates
+        .iter()
+        .copied()
+        .map(|shape| demand.evaluate(shape))
+        .collect();
     let selected_tier1 = selected_joint.map(|winner| winner.tier1);
-    let selected_wide = selected_joint.is_some_and(|winner| {
-        winner.shape.iterations_per_vector == 2 && winner.tier2.is_feasible()
+    let winning_shape = selected_joint.and_then(|winner| {
+        ((winner.shape.iterations_per_vector == 2 || winner.shape.interleave > 1)
+            && winner.tier2.is_feasible())
+        .then_some(winner.shape)
     });
     let widened_topology = match candidate.topology {
         LoopAccessTopology::Contiguous32 => LoopMemoryTopology::Contiguous256,
@@ -646,8 +695,8 @@ fn evaluate_loop_candidate(
         selected_tier1,
         "no profitable widening candidate",
     );
-    if selected_wide {
-        (decision, Some(plan))
+    if let Some(shape) = winning_shape {
+        (decision, Some((shape, plan)))
     } else {
         (decision, None)
     }

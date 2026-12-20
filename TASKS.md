@@ -21,7 +21,5 @@ Use the [sample loop](AGENTS.md#the-sample-loop) for a repair. Find Rust owners 
 
 ## Target-adaptive loop optimization
 
-- **LOOP-OPT-PR5.** Implement the joint width/interleave selector, candidate-local simplifier, and Tier 1-3 register-allocation fidelity.
-  Acceptance: Predicted vs actual register pressure, spills, and cycles are verified on Zen 4 and Apple M4 with zero unexpected steady-state spill regressions.
 - **LOOP-OPT-PR7.** Extend `SelectedLoopOptimization` to general scalar counted loops and certified reductions, then retire `post_alloc_opt/aarch64_unroll.rs`.
   Acceptance: Parity across M4 and Zen 4 kernels with the legacy post-alloc byte-level unroller removed.

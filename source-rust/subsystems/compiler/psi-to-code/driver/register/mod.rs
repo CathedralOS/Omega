@@ -28,6 +28,7 @@
 mod alpha;
 pub(crate) mod compile_body;
 mod riscv64;
+pub(crate) mod tier3_trial;
 
 use super::observations::{NativePipelineObservation, NativePipelineStage};
 use super::{AdmittedRealization, Cohort, Produced, image};

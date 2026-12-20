@@ -42,16 +42,17 @@ fn u64_scalar_type() -> ScalarType {
 }
 
 /// Emit the widened 256-bit steady-state loop ahead of the original 128-bit
-/// loop (which serves as the exact odd-count cleanup tail). Returns `true`
-/// when the function was rewritten.
+/// loop (which serves as the exact odd-count cleanup tail). Returns the newly
+/// emitted wide body block ID when the function was rewritten.
 pub(crate) fn emit_widened_contiguous32_loop(
     function: &mut SelectedFunction,
     candidate: &CountedVectorLoop,
     plan: &WideningPlan,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
-) -> bool {
-    emit_widened_loop_returning_guard(function, candidate, plan, environment, keys).is_some()
+) -> Option<SelectedBlockId> {
+    emit_widened_loop_returning_blocks(function, candidate, plan, environment, keys)
+        .map(|(_, body_block)| body_block)
 }
 
 /// Emit the widened 256-bit steady-state loop and return the new `wide_guard`
@@ -64,6 +65,18 @@ pub(crate) fn emit_widened_loop_returning_guard(
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
 ) -> Option<SelectedBlockId> {
+    emit_widened_loop_returning_blocks(function, candidate, plan, environment, keys)
+        .map(|(guard_block, _)| guard_block)
+}
+
+/// Emit the widened 256-bit steady-state loop and return `(wide_guard, wide_body)`.
+fn emit_widened_loop_returning_blocks(
+    function: &mut SelectedFunction,
+    candidate: &CountedVectorLoop,
+    plan: &WideningPlan,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+) -> Option<(SelectedBlockId, SelectedBlockId)> {
     let wide_step = candidate.step.checked_mul(2)?;
     let preheader_index = block_index(function, candidate.preheader_block)?;
     let header_index = block_index(function, candidate.header_block)?;
@@ -525,7 +538,7 @@ pub(crate) fn emit_widened_loop_returning_guard(
     successor.block = wide_guard_id;
     function.blocks.extend(new_blocks);
     function.memory_accesses.extend(wide_memory_accesses);
-    Some(wide_guard_id)
+    Some((wide_guard_id, wide_body_id))
 }
 
 fn next_inst_id(function: &SelectedFunction) -> u32 {
