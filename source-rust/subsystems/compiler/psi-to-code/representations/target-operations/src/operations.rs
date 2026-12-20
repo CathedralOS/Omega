@@ -153,6 +153,7 @@ pub enum TargetUnitOperation {
         psi_operation: OperationId,
         result_home: TargetStructuralHomeRequirement,
         source: StructuralArgument,
+        source_pointer_offsets: Vec<u32>,
         source_base_offset: u32,
         source_count_offset: u32,
         result_byte_size: u32,

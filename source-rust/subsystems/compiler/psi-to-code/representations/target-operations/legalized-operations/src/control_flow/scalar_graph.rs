@@ -945,6 +945,7 @@ pub enum LegalizedScalarInstructionKind {
     EstablishRunSlice {
         result: terminal_psi::StructuralOperationResult,
         source: terminal_psi::StructuralArgument,
+        source_pointer_offsets: Vec<u32>,
         source_base_offset: u32,
         source_count_offset: u32,
         result_byte_size: u32,

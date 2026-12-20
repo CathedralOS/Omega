@@ -577,6 +577,7 @@ pub(crate) fn project(
         Operation::EstablishRunSlice {
             result_home,
             source,
+            source_pointer_offsets,
             source_base_offset,
             source_count_offset,
             result_byte_size,
@@ -585,6 +586,7 @@ pub(crate) fn project(
         } => Kind::EstablishRunSlice {
             result: result(result_home)?,
             source: source.clone(),
+            source_pointer_offsets: source_pointer_offsets.clone(),
             source_base_offset: *source_base_offset,
             source_count_offset: *source_count_offset,
             result_byte_size: *result_byte_size,

@@ -771,11 +771,27 @@ impl Selector<'_> {
         &mut self,
         destination: PlaceId,
         source: PlaceId,
+        source_pointer_offsets: &[u32],
         source_base_offset: u32,
         source_count_offset: u32,
     ) -> Result<(), String> {
-        self.load_place_u64(source, source_base_offset, TEMP1)?;
-        self.load_place_u64(source, source_count_offset, TEMP2)?;
+        self.local_address(source)?;
+        for &offset in source_pointer_offsets {
+            if offset != 0 {
+                self.code.extend([
+                    Instruction::Imm(RIGHT_SCRATCH, u64::from(offset)),
+                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                ]);
+            }
+            self.code.push(Instruction::Load(SCRATCH, SCRATCH));
+        }
+        for (target, offset) in [(TEMP1, source_base_offset), (TEMP2, source_count_offset)] {
+            self.code.extend([
+                Instruction::Imm(target, u64::from(offset)),
+                Instruction::Add(target, SCRATCH),
+                Instruction::Load(target, target),
+            ]);
+        }
         self.store_place_u64(destination, 0, TEMP1)?;
         self.store_place_u64(destination, WORD_BYTES as u32, TEMP2)?;
         Ok(())
