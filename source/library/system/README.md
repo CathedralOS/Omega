@@ -40,6 +40,20 @@ imports for CPU-specific files, such as the [Linux x86-64 entry](entry/platforms
 
 [Source libraries](../README.md)
 
+### Terminal input and size
+
+[TerminalInfo](console/terminal.omg) tests stdin and stdout separately.
+`output_size` reports visible columns and rows, not scrollback. Zero means
+unknown. Use the ordinary console for bytes. Changing mode also needs
+`TerminalControl`: call `enter_raw` and consume the successful restore
+token with `restore` on every exit, checking its result. Keep the same
+standard input attached throughout. Serialize mode changes and unwind
+nested changes in reverse order. A crash cannot guarantee restoration.
+
+Unix uses raw termios (including disabling output postprocessing). Windows
+turns off processed input, line editing and echo; it does not change the
+code page or enable virtual terminal escape processing.
+
 ### Primary display and clipboard
 
 On Windows and macOS, [Desktop](window/desktop.omg) reports the native

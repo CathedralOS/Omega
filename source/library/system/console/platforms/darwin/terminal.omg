@@ -1,0 +1,88 @@
+use console/terminal.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+
+boundary trait Io {
+    machine input_mode(
+        descriptor: i32,
+        state: @mutable |terminal|::State
+    ) -> i32
+        requires descriptor == 0
+        reaches |process|::StandardInput;
+
+    machine output_mode(
+        descriptor: i32,
+        state: @mutable |terminal|::State
+    ) -> i32
+        requires descriptor == 1
+        reaches |process|::StandardOutput;
+
+    machine dimensions(
+        descriptor: i32,
+        command: u64,
+        size: @mutable [u16; 4]
+    ) -> i32
+        requires descriptor == 1 && command == 1074295912
+        reaches |process|::StandardOutput;
+
+    machine set_input(
+        descriptor: i32,
+        command: i32,
+        state: @|terminal|::State
+    ) -> i32
+        requires descriptor == 0 && command == 0
+        reaches |terminal|::TerminalControl + |process|::StandardInput;
+
+    machine raw(
+        state: @mutable |terminal|::State
+    )
+        reaches none;
+}
+
+ConsoleTerminal satisfies |terminal|::TerminalInfo {
+    machine input_is_terminal(
+    ) -> bool
+        reaches |process|::StandardInput {
+        mutable state: |terminal|::State;
+        Io::input_mode(0, @mutable state) == 0
+    }
+
+    machine output_is_terminal(
+    ) -> bool
+        reaches |process|::StandardOutput {
+        mutable state: |terminal|::State;
+        Io::output_mode(1, @mutable state) == 0
+    }
+
+    machine output_size(
+    ) -> |terminal|::Size
+        reaches |process|::StandardOutput {
+        mutable size: [u16; 4];
+        transition Io::dimensions(1, 1074295912, @mutable size) == 0 {
+            true -> |terminal|::Size { columns: size[1] as u32, rows: size[0] as u32 },
+            false -> |terminal|::Size { columns: 0, rows: 0 }
+        }
+    }
+}
+
+ConsoleMode satisfies |terminal|::NativeMode {
+    machine capture(
+        state: @mutable |terminal|::State
+    ) -> bool
+        reaches |terminal|::TerminalControl + |process|::StandardInput {
+        Io::input_mode(0, state) == 0
+    }
+
+    machine make_raw(
+        state: @mutable |terminal|::State
+    )
+        reaches none {
+        Io::raw(state);
+    }
+
+    machine apply(
+        state: @|terminal|::State
+    ) -> bool
+        reaches |terminal|::TerminalControl + |process|::StandardInput {
+        Io::set_input(0, 0, state) == 0
+    }
+}
