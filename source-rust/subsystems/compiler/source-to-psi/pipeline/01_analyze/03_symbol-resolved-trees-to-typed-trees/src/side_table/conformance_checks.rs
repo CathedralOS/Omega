@@ -4,14 +4,10 @@ use super::*;
 
 impl<'input> SideTableTyper<'input> {
     pub(super) fn domain_definition(&self, symbol: SymbolId) -> Option<&DomainDefinition> {
-        self.ast.roots.items.iter().find_map(|&item| {
-            if let Item::Domain(domain) = self.ast.items.item(item)
-                && self.resolved.item_symbol(self.dense_index, item) == Some(symbol)
-            {
-                return Some(domain);
-            }
-            None
-        })
+        let Item::Domain(domain) = self.root_declaration(symbol)? else {
+            return None;
+        };
+        Some(domain)
     }
 
     pub(super) fn is_pure_nominal_domain(&self, domain_sym: SymbolId) -> bool {

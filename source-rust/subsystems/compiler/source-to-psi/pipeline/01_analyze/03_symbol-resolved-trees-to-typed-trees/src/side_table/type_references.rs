@@ -879,21 +879,15 @@ impl<'input> SideTableTyper<'input> {
             return true;
         }
         // Forward references can precede registration of the data binders.
-        self.ast.roots.items.iter().any(|&item| {
-            let Item::Data(data) = self.ast.items.item(item) else {
-                return false;
-            };
-            self.resolved
-                .item_symbol(self.dense_index, item)
-                .map(SymbolId::raw)
-                == Some(owner)
-                && self
-                    .ast
+        SymbolId::new(owner)
+            .and_then(|symbol| self.data_definition_by_symbol(symbol))
+            .is_some_and(|data| {
+                self.ast
                     .items
                     .type_parameters(data.type_parameters)
                     .get(position)
                     .is_some_and(|parameter| matches!(parameter.kind, TypeParameterKind::SomeType))
-        })
+            })
     }
 
     fn lower_type_reference_for_application_inner(
@@ -1195,24 +1189,10 @@ impl<'input> SideTableTyper<'input> {
                                         .flatten()
                                 })
                                 .or_else(|| {
-                                    let return_type =
-                                        self.ast.roots.items.iter().find_map(|&item| {
-                                            if self.resolved.item_symbol(self.dense_index, item)
-                                                != Some(symbol)
-                                            {
-                                                return None;
-                                            }
-                                            let Item::Machine(machine) = self.ast.items.item(item)
-                                            else {
-                                                return None;
-                                            };
-                                            let &entry = self
-                                                .ast
-                                                .items
-                                                .state_handles(machine.states)
-                                                .first()?;
-                                            Some(self.ast.items.state(entry).return_type)
-                                        })?;
+                                    let machine = self.find_machine_for_symbol(symbol)?;
+                                    let &entry =
+                                        self.ast.items.state_handles(machine.states).first()?;
+                                    let return_type = self.ast.items.state(entry).return_type;
                                     self.lower_type_reference(return_type, ident.source_span())
                                 })
                             && !self.is_unsigned_integer_type(ret_ty)
@@ -2837,63 +2817,49 @@ impl<'input> SideTableTyper<'input> {
         if depth >= 6 {
             return;
         }
-        let Some((tparam_syms, field_refs)) =
-            self.ast.roots.items.iter().find_map(|&item_handle| {
-                if self
-                    .resolved
-                    .item_symbol(self.dense_index, item_handle)
-                    .map(SymbolId::raw)
-                    != Some(owner_symbol_id)
-                {
-                    return None;
-                }
-                let Item::Data(data) = self.ast.items.item(item_handle) else {
-                    return None;
-                };
-                if data.type_parameters.is_empty() {
-                    return None;
-                }
-                let syms: Vec<Option<SymbolId>> = self
-                    .ast
-                    .items
-                    .type_parameters(data.type_parameters)
-                    .iter()
-                    .map(|param| self.resolved.parameter_symbol(param.name.source_span()))
-                    .collect();
-                let mut refs = Vec::new();
-                for member in self.ast.items.data_members(data.members) {
-                    match member {
-                        syntax_trees::item::DataMember::Field(field) => {
-                            refs.push(field.type_reference);
-                        }
-                        syntax_trees::item::DataMember::Variant(variant) => {
-                            for field in self.ast.items.data_payload_fields(variant.payload) {
-                                refs.push(field.type_reference);
-                            }
-                        }
-                        syntax_trees::item::DataMember::Retired(_) => {}
-                    }
-                }
-                Some((syms, refs))
-            })
+        let Some(data) = SymbolId::new(owner_symbol_id)
+            .and_then(|symbol| self.data_definition_by_symbol(symbol))
         else {
             return;
         };
-        let bindings: Vec<(SymbolId, TypeReferenceHandle)> = tparam_syms
-            .into_iter()
-            .zip(arg_handles.iter().copied())
-            .filter_map(|(sym, arg)| sym.map(|s| (s, arg)))
+        if data.type_parameters.is_empty() {
+            return;
+        }
+        let bindings: Vec<_> = self
+            .ast
+            .items
+            .type_parameters(data.type_parameters)
+            .iter()
+            .zip(arg_handles)
+            .filter_map(|(parameter, &argument)| {
+                let symbol = self
+                    .resolved
+                    .parameter_symbol(parameter.name.source_span())?;
+                Some((symbol, argument))
+            })
             .collect();
         if bindings.is_empty() {
             return;
         }
-        for field_ref in field_refs {
+        let items = &self.ast.items;
+        let mut validate = |reference| {
             self.validate_nested_run_placements_in_ref(
-                field_ref,
+                reference,
                 &bindings,
                 fallback_span,
                 depth + 1,
             );
+        };
+        for member in items.data_members(data.members) {
+            match member {
+                DataMember::Field(field) => validate(field.type_reference),
+                DataMember::Variant(variant) => {
+                    for field in items.data_payload_fields(variant.payload) {
+                        validate(field.type_reference);
+                    }
+                }
+                DataMember::Retired(_) => {}
+            }
         }
     }
 
@@ -2903,42 +2869,31 @@ impl<'input> SideTableTyper<'input> {
         lowered_arguments: &[u32],
         fallback_span: SourceSpan,
     ) {
-        let Some(param_specs) = self.ast.roots.items.iter().find_map(|&item_handle| {
-            if self
-                .resolved
-                .item_symbol(self.dense_index, item_handle)
-                .map(SymbolId::raw)
-                != Some(owner_symbol_id)
-            {
-                return None;
-            }
-            let Item::Data(data) = self.ast.items.item(item_handle) else {
-                return None;
-            };
-            let specs: Vec<(usize, TypeReferenceHandle)> = self
-                .ast
-                .items
-                .type_parameters(data.type_parameters)
-                .iter()
-                .enumerate()
-                .filter_map(|(idx, param)| match param.kind {
-                    TypeParameterKind::Const { type_reference } if type_reference.is_valid() => {
-                        Some((idx, type_reference))
-                    }
-                    TypeParameterKind::Const { .. }
-                    | TypeParameterKind::Type
-                    | TypeParameterKind::Implementation
-                    | TypeParameterKind::Value { .. }
-                    | TypeParameterKind::Proof { .. }
-                    | TypeParameterKind::Machine { .. }
-                    | TypeParameterKind::Proposition { .. }
-                    | TypeParameterKind::SomeType => None,
-                })
-                .collect();
-            Some(specs)
-        }) else {
+        let Some(data) = SymbolId::new(owner_symbol_id)
+            .and_then(|symbol| self.data_definition_by_symbol(symbol))
+        else {
             return;
         };
+        let param_specs: Vec<(usize, TypeReferenceHandle)> = self
+            .ast
+            .items
+            .type_parameters(data.type_parameters)
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, param)| match param.kind {
+                TypeParameterKind::Const { type_reference } if type_reference.is_valid() => {
+                    Some((idx, type_reference))
+                }
+                TypeParameterKind::Const { .. }
+                | TypeParameterKind::Type
+                | TypeParameterKind::Implementation
+                | TypeParameterKind::Value { .. }
+                | TypeParameterKind::Proof { .. }
+                | TypeParameterKind::Machine { .. }
+                | TypeParameterKind::Proposition { .. }
+                | TypeParameterKind::SomeType => None,
+            })
+            .collect();
         if param_specs.is_empty() {
             return;
         }

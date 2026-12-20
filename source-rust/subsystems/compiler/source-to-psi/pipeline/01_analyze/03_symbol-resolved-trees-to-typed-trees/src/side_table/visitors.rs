@@ -12,23 +12,10 @@ impl SideTableTyper<'_> {
         else {
             return;
         };
-        let resolved = self.resolved;
-        let dense = self.dense_index;
-        let machine_for = |symbol| {
-            syntax.root_item_handles().iter().find_map(|&item| {
-                if resolved.item_symbol(dense, item) != Some(symbol) {
-                    return None;
-                }
-                let Item::Machine(machine) = syntax.root_item(item) else {
-                    return None;
-                };
-                Some(machine)
-            })
-        };
         let Some(primitive) = self
             .resolved
             .expression_symbol(self.dense_index, call.callee)
-            .and_then(machine_for)
+            .and_then(|symbol| self.find_machine_for_symbol(symbol))
             .map(|machine| machine.name.as_str(syntax))
         else {
             return;
@@ -63,7 +50,7 @@ impl SideTableTyper<'_> {
             let selected = self
                 .resolved
                 .static_argument_symbol(self.dense_index, argument)
-                .and_then(|symbol| Some((machine_for(symbol)?, symbol.raw())));
+                .and_then(|symbol| Some((self.find_machine_for_symbol(symbol)?, symbol.raw())));
             let Some((machine, symbol)) = selected else {
                 self.record_refusal(
                     TypeRefusalKind::NotCallable,
