@@ -944,3 +944,55 @@ fn single_pass_ratchet_scan_matches_per_ratchet_counts() {
     expected_interior.sort();
     assert_eq!(interior, expected_interior);
 }
+
+#[test]
+fn fail_open_pattern_ratchet_counts_rust_and_omega_violations() {
+    use super::ratchets::{count_fail_open_patterns_omega, count_fail_open_patterns_rust};
+
+    let rust_sample = r#"
+        fn check(x: Option<u32>, tag: u8) -> Result<bool, ()> {
+            let a = x.unwrap_or(true);
+            let b = match x {
+                Some(_) => false,
+                None => true,
+            };
+            let c = match tag {
+                0 => Ok(false),
+                _ => Ok(true),
+            };
+            // Commented out: None => true, _ => true, .unwrap_or(true)
+            let s = "string literal: None => true _ => Ok(())";
+            let safe = match tag {
+                0 => true,
+                _ => false,
+            };
+            let _ = (a, b, s, safe);
+            c
+        }
+        #[cfg(test)]
+        mod tests {
+            fn helper(x: Option<u32>) -> bool {
+                x.unwrap_or(true)
+            }
+        }
+    "#;
+    assert_eq!(count_fail_open_patterns_rust(rust_sample), 3);
+
+    let omega_sample = r#"
+        machine check(tag: u8) -> bool {
+            // comment: _ -> true
+            let s = "_ -> true";
+            match tag {
+                0u8 -> false,
+                _ -> true
+            }
+        }
+        machine safe(tag: u8) -> bool {
+            match tag {
+                0u8 -> true,
+                _ -> false
+            }
+        }
+    "#;
+    assert_eq!(count_fail_open_patterns_omega(omega_sample), 1);
+}

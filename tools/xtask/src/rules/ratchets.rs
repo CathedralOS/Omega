@@ -19,6 +19,12 @@ const DENSE_MAP_BASELINE: &str = "tools/ratchets/dense_id_maps.txt";
 const CACHE_STATE_BASELINE: &str = "tools/ratchets/cache_state.txt";
 const PLACE_TRANSPORT_BASELINE: &str = "tools/ratchets/place_transport.txt";
 const WORKSPACE_CRATE_COUNT_BASELINE: &str = "tools/ratchets/workspace_crate_count.txt";
+const FAIL_OPEN_BASELINE: &str = "tools/ratchets/fail_open_patterns.txt";
+const FAIL_OPEN_RUST_ROOTS: &[&str] = &[
+    "source-rust/subsystems/compiler",
+    "source-rust/subsystems/interpreter",
+];
+const FAIL_OPEN_OMEGA_ROOT: &str = "source/subsystems/compiler";
 // Source checking and the portable representations that carry facts into Psi.
 const PLACE_TRANSPORT_ROOTS: &[&str] = &[
     "source-rust/subsystems/compiler/source-to-psi",
@@ -967,6 +973,140 @@ fn count_clause_term_readers_clean(clean: &str) -> usize {
     count
 }
 
+fn is_ident_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || ch == '_'
+}
+
+fn starts_with_keyword(text: &str, keyword: &str) -> bool {
+    let Some(rest) = text.strip_prefix(keyword) else {
+        return false;
+    };
+    !rest.chars().next().is_some_and(is_ident_char)
+}
+
+fn rhs_is_fail_open_rust(after_arrow: &str) -> bool {
+    let trimmed = after_arrow.trim_start();
+    let trimmed = if starts_with_keyword(trimmed, "return") {
+        trimmed["return".len()..].trim_start()
+    } else {
+        trimmed
+    };
+    starts_with_keyword(trimmed, "true") || trimmed.starts_with("Ok(")
+}
+
+fn prev_token_is_fail_open_arm(before_arrow: &str) -> bool {
+    let trimmed = before_arrow.trim_end();
+    if let Some(prefix) = trimmed.strip_suffix("None") {
+        return !prefix.chars().next_back().is_some_and(is_ident_char);
+    }
+    if let Some(prefix) = trimmed.strip_suffix('_') {
+        return !prefix.chars().next_back().is_some_and(is_ident_char);
+    }
+    false
+}
+
+pub(super) fn count_fail_open_patterns_rust(text: &str) -> usize {
+    count_fail_open_patterns_rust_clean(&product_text(text))
+}
+
+fn count_fail_open_patterns_rust_clean(clean: &str) -> usize {
+    let masked = super::diff_hygiene::mask_rust_comments_and_literals(clean);
+    let clean = masked.as_str();
+    let mut count = 0;
+    let bytes = clean.as_bytes();
+    let mut offset = 0;
+    while let Some(rel_pos) = clean[offset..].find("=>") {
+        let arrow_pos = offset + rel_pos;
+        if prev_token_is_fail_open_arm(&clean[..arrow_pos])
+            && rhs_is_fail_open_rust(&clean[arrow_pos + 2..])
+        {
+            count += 1;
+        }
+        offset = arrow_pos + 2;
+    }
+
+    offset = 0;
+    while let Some(rel_pos) = clean[offset..].find("unwrap_or") {
+        let pos = offset + rel_pos;
+        let preceded_by_dot = clean[..pos].trim_end().ends_with('.');
+        let after_name = pos + "unwrap_or".len();
+        if preceded_by_dot && !bytes.get(after_name).copied().is_some_and(is_ident_byte) {
+            let rest = clean[after_name..].trim_start();
+            if let Some(inside) = rest.strip_prefix('(') {
+                let inside = inside.trim_start();
+                if starts_with_keyword(inside, "true")
+                    && inside["true".len()..].trim_start().starts_with(')')
+                {
+                    count += 1;
+                }
+            }
+        }
+        offset = after_name;
+    }
+    count
+}
+
+fn strip_omega_comments_and_strings(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        let bytes = line.as_bytes();
+        let mut index = 0;
+        let mut in_string = false;
+        while index < bytes.len() {
+            if in_string {
+                if bytes[index] == b'\\' && index + 1 < bytes.len() {
+                    out.push_str("  ");
+                    index += 2;
+                    continue;
+                }
+                if bytes[index] == b'"' {
+                    in_string = false;
+                }
+                out.push(' ');
+                index += 1;
+            } else if bytes[index] == b'/' && bytes.get(index + 1) == Some(&b'/') {
+                break;
+            } else if bytes[index] == b'"' {
+                in_string = true;
+                out.push(' ');
+                index += 1;
+            } else {
+                out.push(bytes[index] as char);
+                index += 1;
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+pub(super) fn count_fail_open_patterns_omega(text: &str) -> usize {
+    let clean = strip_omega_comments_and_strings(text);
+    let mut count = 0;
+    let mut offset = 0;
+    while let Some(rel_pos) = clean[offset..].find("->") {
+        let arrow_pos = offset + rel_pos;
+        let before = clean[..arrow_pos].trim_end();
+        let is_wildcard = before
+            .strip_suffix('_')
+            .is_some_and(|prefix| !prefix.chars().next_back().is_some_and(is_ident_char));
+        if is_wildcard && starts_with_keyword(clean[arrow_pos + 2..].trim_start(), "true") {
+            count += 1;
+        }
+        offset = arrow_pos + 2;
+    }
+    count
+}
+
+fn product_omega_files(root: &Path, directory: &str) -> Result<Vec<PathBuf>, String> {
+    let mut files = Vec::new();
+    collect_files_with_ext(&root.join(directory), root, "omg", &mut files)?;
+    Ok(files
+        .into_iter()
+        .filter(|path| is_product_path(root, path))
+        .collect())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum RatchetMode {
     Exact, // Fails on both growth and un-lowered shrinkage so baselines stay tight.
@@ -1068,6 +1208,19 @@ pub(super) const RATCHET_SPECS: &[RatchetSpec] = &[
         advice: "Do not add new Cargo crates under source-rust/; place new modules inside an existing crate or consolidate existing crates.",
         mode: RatchetMode::Ceiling { default_limit: 0 },
     },
+    RatchetSpec {
+        baseline: FAIL_OPEN_BASELINE,
+        flag: "update-fail-open-patterns",
+        noun: "fail-open wildcard/default patterns",
+        header: &[
+            "Potential fail-open patterns (`None => true`/`Ok(`, `.unwrap_or(true)`,",
+            "`_ => true`/`Ok(` in Rust compiler/interpreter; `_ -> true` in Omega compiler)",
+            "per non-test file. Counts may only fall: match every valid variant exhaustively",
+            "and fail closed when unsure (AGENTS.md Law of completion).",
+        ],
+        advice: "Fail closed when unsure (AGENTS.md): replace `None => true`, `.unwrap_or(true)`, `_ => true`/`Ok(`, or `_ -> true` with exhaustive matching or explicit refusal.",
+        mode: RatchetMode::Exact,
+    },
 ];
 
 fn collect_rust_and_manifests(
@@ -1112,12 +1265,12 @@ fn path_under_dir(rel: &str, dir: &str) -> bool {
     rel == dir || (rel.starts_with(dir) && rel.as_bytes().get(dir.len()) == Some(&b'/'))
 }
 
-/// Compute all 7 ratchets and `checking_interior_state_violations` in a single
-/// parallel pass, reading each `.rs` and contract `.md` file once.
+/// Compute all 8 ratchets and `checking_interior_state_violations` in a single
+/// parallel pass, reading each `.rs`, `.omg`, and contract `.md` file once.
 pub(super) fn compute_all_ratchet_counts(
     root: &Path,
     semantic_ids: &BTreeSet<String>,
-) -> Result<([BTreeMap<String, usize>; 7], Vec<String>), String> {
+) -> Result<([BTreeMap<String, usize>; 8], Vec<String>), String> {
     let mut all_rs = Vec::new();
     let mut crate_count = 0usize;
     collect_rust_and_manifests(&root.join(RUST_ROOT), root, &mut all_rs, &mut crate_count)?;
@@ -1142,6 +1295,7 @@ pub(super) fn compute_all_ratchet_counts(
     }
 
     let contracts = contract_files(root)?;
+    let omega_compiler_files = product_omega_files(root, FAIL_OPEN_OMEGA_ROOT)?;
 
     let workers = std::thread::available_parallelism()
         .map(|n| n.get())
@@ -1149,103 +1303,135 @@ pub(super) fn compute_all_ratchet_counts(
         .clamp(1, 8);
     let chunk_size = all_rs.len().div_ceil(workers).max(1);
 
-    let (rust_scan_results, contract_counts_result) = std::thread::scope(|s| {
-        let contract_handle = s.spawn(|| -> Result<BTreeMap<String, usize>, String> {
-            let mut status_counts = BTreeMap::new();
-            for path in &contracts {
-                let text = fs::read_to_string(path)
-                    .map_err(|error| format!("{}: {error}", path.display()))?;
-                let status_phrase_count = count_status_phrases(&text);
-                if status_phrase_count > 0
-                    && let Ok(rel) = path.strip_prefix(root)
-                {
-                    status_counts.insert(
-                        rel.to_string_lossy().replace('\\', "/"),
-                        status_phrase_count,
-                    );
-                }
-            }
-            Ok(status_counts)
-        });
-
-        let mut rust_scan_handles = Vec::new();
-        for chunk in all_rs.chunks(chunk_size) {
-            rust_scan_handles.push(s.spawn(move || {
-                let mut worker_counts: [BTreeMap<String, usize>; 7] = Default::default();
-                let mut worker_interior_violations = Vec::new();
-                for path in chunk {
+    let (rust_scan_results, contract_counts_result, omega_fail_open_result) = std::thread::scope(
+        |s| {
+            let contract_handle = s.spawn(|| -> Result<BTreeMap<String, usize>, String> {
+                let mut status_counts = BTreeMap::new();
+                for path in &contracts {
                     let text = fs::read_to_string(path)
                         .map_err(|error| format!("{}: {error}", path.display()))?;
-                    let rel = path
-                        .strip_prefix(root)
-                        .unwrap_or(path)
-                        .to_string_lossy()
-                        .replace('\\', "/");
-
-                    let reads = count_source_reads(&text);
-                    if reads > 0 {
-                        worker_counts[0].insert(rel.clone(), reads);
-                    }
-
-                    if CHECKING_STATE_ROOTS.iter().any(|d| path_under_dir(&rel, d))
-                        && path
-                            .file_name()
-                            .is_none_or(|n| n != "immutable_checking_input.rs")
+                    let status_phrase_count = count_status_phrases(&text);
+                    if status_phrase_count > 0
+                        && let Ok(rel) = path.strip_prefix(root)
                     {
-                        for token in CHECKING_STATE_FORBIDDEN {
-                            if text.contains(token) {
-                                worker_interior_violations.push(format!(
-                                    "{rel}: contains `{token}`. Checking holds no hidden mutable state (immutable_checking_input.rs): pass the state explicitly"
-                                ));
-                            }
-                        }
-                    }
-
-                    if is_product_rel_path(&rel) {
-                        let clean = product_text(&text);
-                        let dense = count_dense_id_maps_clean(&clean, semantic_ids);
-                        if dense > 0 {
-                            worker_counts[2].insert(rel.clone(), dense);
-                        }
-                        let cache = count_cache_state_clean(&clean);
-                        if cache > 0 {
-                            worker_counts[3].insert(rel.clone(), cache);
-                        }
-                        if PLACE_TRANSPORT_ROOTS.iter().any(|d| path_under_dir(&rel, d)) {
-                            let pt = count_place_transport_clean(&clean);
-                            if pt > 0 {
-                                worker_counts[4].insert(rel.clone(), pt);
-                            }
-                        }
-                        if path_under_dir(&rel, CLAUSE_READER_ROOT) {
-                            let clause_reader_count = count_clause_term_readers_clean(&clean);
-                            *worker_counts[5]
-                                .entry(CLAUSE_READER_ROOT.to_owned())
-                                .or_default() += clause_reader_count;
-                        }
+                        status_counts.insert(
+                            rel.to_string_lossy().replace('\\', "/"),
+                            status_phrase_count,
+                        );
                     }
                 }
-                Ok::<_, String>((worker_counts, worker_interior_violations))
-            }));
-        }
+                Ok(status_counts)
+            });
 
-        let mut rust_scan_results = Vec::with_capacity(rust_scan_handles.len());
-        for scan_handle in rust_scan_handles {
-            rust_scan_results.push(scan_handle.join().expect("ratchet worker thread panicked"));
-        }
-        let contract_counts_result = contract_handle
-            .join()
-            .expect("contract ratchet thread panicked");
-        (rust_scan_results, contract_counts_result)
-    });
+            let omega_handle = s.spawn(|| -> Result<BTreeMap<String, usize>, String> {
+                let mut omega_counts = BTreeMap::new();
+                for path in &omega_compiler_files {
+                    let text = fs::read_to_string(path)
+                        .map_err(|error| format!("{}: {error}", path.display()))?;
+                    let fail_open_count = count_fail_open_patterns_omega(&text);
+                    if fail_open_count > 0
+                        && let Ok(rel) = path.strip_prefix(root)
+                    {
+                        omega_counts
+                            .insert(rel.to_string_lossy().replace('\\', "/"), fail_open_count);
+                    }
+                }
+                Ok(omega_counts)
+            });
 
-    let mut all_counts: [BTreeMap<String, usize>; 7] = Default::default();
+            let mut rust_scan_handles = Vec::new();
+            for chunk in all_rs.chunks(chunk_size) {
+                rust_scan_handles.push(s.spawn(move || {
+                    let mut worker_counts: [BTreeMap<String, usize>; 8] = Default::default();
+                    let mut worker_interior_violations = Vec::new();
+                    for path in chunk {
+                        let text = fs::read_to_string(path)
+                            .map_err(|error| format!("{}: {error}", path.display()))?;
+                        let rel = path
+                            .strip_prefix(root)
+                            .unwrap_or(path)
+                            .to_string_lossy()
+                            .replace('\\', "/");
+
+                        let reads = count_source_reads(&text);
+                        if reads > 0 {
+                            worker_counts[0].insert(rel.clone(), reads);
+                        }
+
+                        if CHECKING_STATE_ROOTS.iter().any(|d| path_under_dir(&rel, d))
+                            && path
+                                .file_name()
+                                .is_none_or(|n| n != "immutable_checking_input.rs")
+                        {
+                            for token in CHECKING_STATE_FORBIDDEN {
+                                if text.contains(token) {
+                                    worker_interior_violations.push(format!(
+                                        "{rel}: contains `{token}`. Checking holds no hidden mutable state (immutable_checking_input.rs): pass the state explicitly"
+                                    ));
+                                }
+                            }
+                        }
+
+                        if is_product_rel_path(&rel) {
+                            let clean = product_text(&text);
+                            let dense = count_dense_id_maps_clean(&clean, semantic_ids);
+                            if dense > 0 {
+                                worker_counts[2].insert(rel.clone(), dense);
+                            }
+                            let cache = count_cache_state_clean(&clean);
+                            if cache > 0 {
+                                worker_counts[3].insert(rel.clone(), cache);
+                            }
+                            if PLACE_TRANSPORT_ROOTS.iter().any(|d| path_under_dir(&rel, d)) {
+                                let pt = count_place_transport_clean(&clean);
+                                if pt > 0 {
+                                    worker_counts[4].insert(rel.clone(), pt);
+                                }
+                            }
+                            if path_under_dir(&rel, CLAUSE_READER_ROOT) {
+                                let clause_reader_count = count_clause_term_readers_clean(&clean);
+                                *worker_counts[5]
+                                    .entry(CLAUSE_READER_ROOT.to_owned())
+                                    .or_default() += clause_reader_count;
+                            }
+                            if FAIL_OPEN_RUST_ROOTS.iter().any(|d| path_under_dir(&rel, d)) {
+                                let fail_open = count_fail_open_patterns_rust_clean(&clean);
+                                if fail_open > 0 {
+                                    worker_counts[7].insert(rel.clone(), fail_open);
+                                }
+                            }
+                        }
+                    }
+                    Ok::<_, String>((worker_counts, worker_interior_violations))
+                }));
+            }
+
+            let mut rust_scan_results = Vec::with_capacity(rust_scan_handles.len());
+            for scan_handle in rust_scan_handles {
+                rust_scan_results.push(scan_handle.join().expect("ratchet worker thread panicked"));
+            }
+            let contract_counts_result = contract_handle
+                .join()
+                .expect("contract ratchet thread panicked");
+            let omega_fail_open_result = omega_handle
+                .join()
+                .expect("omega fail-open ratchet thread panicked");
+            (
+                rust_scan_results,
+                contract_counts_result,
+                omega_fail_open_result,
+            )
+        },
+    );
+
+    let mut all_counts: [BTreeMap<String, usize>; 8] = Default::default();
     all_counts[1] = contract_counts_result?;
     all_counts[6].insert(RUST_ROOT.to_owned(), crate_count);
+    all_counts[7] = omega_fail_open_result?;
 
     for scan_result in rust_scan_results {
         let (worker_counts, worker_interior_violations) = scan_result?;
-        for ratchet_index in [0, 2, 3, 4] {
+        for ratchet_index in [0, 2, 3, 4, 7] {
             all_counts[ratchet_index].extend(worker_counts[ratchet_index].clone());
         }
         if let Some(&clause_reader_count) = worker_counts[5].get(CLAUSE_READER_ROOT) {
@@ -1270,6 +1456,30 @@ pub(super) fn compute_ratchet_counts(
     if index == 6 {
         let mut counts = BTreeMap::new();
         counts.insert(RUST_ROOT.to_owned(), count_workspace_crates(root)?);
+        return Ok(counts);
+    }
+    if index == 7 {
+        let mut counts = BTreeMap::new();
+        for path in product_rust_files(root, FAIL_OPEN_RUST_ROOTS)? {
+            let text = fs::read_to_string(&path)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            let match_count = count_fail_open_patterns_rust(&text);
+            if match_count > 0
+                && let Ok(rel) = path.strip_prefix(root)
+            {
+                counts.insert(rel.to_string_lossy().replace('\\', "/"), match_count);
+            }
+        }
+        for path in product_omega_files(root, FAIL_OPEN_OMEGA_ROOT)? {
+            let text = fs::read_to_string(&path)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            let match_count = count_fail_open_patterns_omega(&text);
+            if match_count > 0
+                && let Ok(rel) = path.strip_prefix(root)
+            {
+                counts.insert(rel.to_string_lossy().replace('\\', "/"), match_count);
+            }
+        }
         return Ok(counts);
     }
     let files = match index {
