@@ -557,7 +557,7 @@ machine parse_run_loop(
                                 }
                             }
                         },
-                        length > 0u64 && token[0u64] == 45u8 -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::UnknownFlag },
+                        length > 0u64 && token[0u64] == 45u8 -> |cursor|::unknown_option(|request|::OptionCommand::Run, token, output),
                         _ -> {
                             match state.has_root {
                                 true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::UnexpectedPositional },

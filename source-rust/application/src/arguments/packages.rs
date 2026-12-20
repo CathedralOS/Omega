@@ -111,7 +111,7 @@ pub(super) fn parse_arguments(
             }
             "--target" => target_names.push(take_text(arguments, &argument)?),
             _ if argument.starts_with('-') => {
-                return Err(format!("unrecognized option `{argument}`"));
+                return Err(super::unrecognized_option(&argument));
             }
             _ => {
                 if argument.is_empty() {

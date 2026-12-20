@@ -240,7 +240,7 @@ machine parse_psi_inspect_loop(
                                 }
                             }
                         },
-                        length > 0u64 && token[0u64] == 45u8 -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::UnknownFlag },
+                        length > 0u64 && token[0u64] == 45u8 -> |cursor|::unknown_option(|request|::OptionCommand::Inspect, token, output),
                         _ -> {
                             match state.has_root_path {
                                 true -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::UnexpectedPositional },

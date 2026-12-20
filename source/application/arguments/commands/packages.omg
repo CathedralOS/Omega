@@ -45,6 +45,15 @@ data PackagesCommandParseState {
     grants: GrantParseState;
 }
 
+machine package_option_command(
+    kind: |tokens|::PackageCommandKind
+) -> |request|::OptionCommand {
+    match kind {
+        |tokens|::PackageCommandKind::Install -> |request|::OptionCommand::PackagesInstall,
+        |tokens|::PackageCommandKind::Update -> |request|::OptionCommand::PackagesUpdate
+    }
+}
+
 machine package_usage_for_kind(
     kind: |tokens|::PackageCommandKind,
     reason: |request|::PackagesUsageReason
@@ -52,25 +61,6 @@ machine package_usage_for_kind(
     match kind {
         |tokens|::PackageCommandKind::Install -> |request|::Invocation::PackagesInstallUsage { reason: reason },
         |tokens|::PackageCommandKind::Update -> |request|::Invocation::PackagesUpdateUsage { reason: reason }
-    }
-}
-
-machine map_package_argument_status(
-    status: |tokens|::PackageArgumentStatus
-) -> |request|::PackagesUsageReason {
-    match status {
-        |tokens|::PackageArgumentStatus::OptionNotValidForKind -> |request|::PackagesUsageReason::OptionNotValidForKind,
-        |tokens|::PackageArgumentStatus::PackageOnlyInstall -> |request|::PackagesUsageReason::PackageOnlyInstall,
-        |tokens|::PackageArgumentStatus::AsOnlyInstall -> |request|::PackagesUsageReason::AsOnlyInstall,
-        |tokens|::PackageArgumentStatus::EmptyPositional -> |request|::PackagesUsageReason::EmptyPositional,
-        |tokens|::PackageArgumentStatus::InstallMultipleSources -> |request|::PackagesUsageReason::InstallMultipleSources,
-        |tokens|::PackageArgumentStatus::DuplicatePositional -> |request|::PackagesUsageReason::DuplicatePositional,
-        |tokens|::PackageArgumentStatus::DiscardReviewWithGrants -> |request|::PackagesUsageReason::DiscardReviewWithGrants,
-        |tokens|::PackageArgumentStatus::ResumeAndDiscardReview -> |request|::PackagesUsageReason::ResumeAndDiscardReview,
-        |tokens|::PackageArgumentStatus::DiscardReviewAndAcceptAll -> |request|::PackagesUsageReason::DiscardReviewAndAcceptAll,
-        |tokens|::PackageArgumentStatus::ResumeOrDiscardWithSelection -> |request|::PackagesUsageReason::ResumeOrDiscardWithSelection,
-        |tokens|::PackageArgumentStatus::InstallMissingSource -> |request|::PackagesUsageReason::InstallMissingSource,
-        |tokens|::PackageArgumentStatus::Valid -> |request|::PackagesUsageReason::UnknownFlag
     }
 }
 
@@ -405,7 +395,7 @@ machine parse_packages_audit_loop(
                                 GrantTakeOutcome::ReadError -> |request|::Invocation::ReadError,
                                 GrantTakeOutcome::NotGrant -> {
                                     transition length > 0u64 && token[0u64] == 45u8 {
-                                        true -> |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::UnknownFlag },
+                                        true -> |cursor|::unknown_option(|request|::OptionCommand::PackagesAudit, token, output),
                                         false ->
                                             match state.has_locator {
                                                 true ->
@@ -525,7 +515,8 @@ machine finalize_packages_command(
                                 has_project: state.has_project,
                                 project_length: state.project_length
                             },
-                        _ -> package_usage_for_kind(state.kind, map_package_argument_status(combo))
+                        |tokens|::PackageArgumentStatus::Rejected { issue } ->
+                            package_usage_for_kind(state.kind, |request|::PackagesUsageReason::Selection { issue: issue })
                     }
                 }
             }
@@ -650,7 +641,8 @@ machine parse_packages_command_loop(
                                                 _ -> |request|::Invocation::ReadError
                                             }
                                     },
-                                _ -> package_usage_for_kind(state.kind, map_package_argument_status(opt_status))
+                                |tokens|::PackageArgumentStatus::Rejected { issue } ->
+                                    package_usage_for_kind(state.kind, |request|::PackagesUsageReason::Selection { issue: issue })
                             }
                         },
                         |tokens|::bytes_equal(token, "--package") -> {
@@ -678,7 +670,8 @@ machine parse_packages_command_loop(
                                                 _ -> |request|::Invocation::ReadError
                                             }
                                     },
-                                _ -> package_usage_for_kind(state.kind, map_package_argument_status(opt_status))
+                                |tokens|::PackageArgumentStatus::Rejected { issue } ->
+                                    package_usage_for_kind(state.kind, |request|::PackagesUsageReason::Selection { issue: issue })
                             }
                         },
                         |tokens|::bytes_equal(token, "--as") -> {
@@ -701,7 +694,8 @@ machine parse_packages_command_loop(
                                                 _ -> |request|::Invocation::ReadError
                                             }
                                     },
-                                _ -> package_usage_for_kind(state.kind, map_package_argument_status(opt_status))
+                                |tokens|::PackageArgumentStatus::Rejected { issue } ->
+                                    package_usage_for_kind(state.kind, |request|::PackagesUsageReason::Selection { issue: issue })
                             }
                         },
                         |tokens|::bytes_equal(token, "--target") ->
@@ -725,7 +719,7 @@ machine parse_packages_command_loop(
                                 GrantTakeOutcome::ReadError -> |request|::Invocation::ReadError,
                                 GrantTakeOutcome::NotGrant -> {
                                     transition length > 0u64 && token[0u64] == 45u8 {
-                                        true -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::UnknownFlag),
+                                        true -> |cursor|::unknown_option(package_option_command(state.kind), token, output),
                                         false -> {
                                             let pos_status: |tokens|::PackageArgumentStatus = |tokens|::validate_package_positional(
                                                 state.kind,
@@ -739,7 +733,8 @@ machine parse_packages_command_loop(
                                                         true -> parse_packages_command_loop(args, output, scratch, state, names, storage),
                                                         false -> |request|::Invocation::ReadError
                                                     },
-                                                _ -> package_usage_for_kind(state.kind, map_package_argument_status(pos_status))
+                                                |tokens|::PackageArgumentStatus::Rejected { issue } ->
+                                                    package_usage_for_kind(state.kind, |request|::PackagesUsageReason::Selection { issue: issue })
                                             }
                                         }
                                     }

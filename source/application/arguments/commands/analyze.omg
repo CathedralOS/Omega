@@ -425,7 +425,7 @@ machine parse_analyze_loop(
                                             }
                                         },
                                         length > 0u64 && token[0u64] == 45u8 ->
-                                            |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::UnknownFlag },
+                                            |request|::Invocation::UnknownOption { command: |request|::OptionCommand::Analyze, length: length },
                                         state.has_root -> |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::UnexpectedPositional },
                                         _ -> {
                                             state.has_root = true;

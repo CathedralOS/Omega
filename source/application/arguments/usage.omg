@@ -1,7 +1,41 @@
 // Keep command synopses in sync with source-rust/application/src/arguments/.
+use arguments/invocation.omg as request;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg as err;
 use {omega}/language/core/authority/process_authority.omg as process;
+
+public machine write_option_error(
+    argument: @[u8],
+    length: u64
+)
+    reaches |process|::StandardError {
+    transition length <= argument.length {
+        true -> {
+            |err|::ErrorConsole::write("unrecognized option `");
+            |err|::ErrorConsole::write(@argument[..length]);
+            |err|::ErrorConsole::write_line("`");
+        },
+        false -> |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument")
+    }
+}
+
+public machine unknown_option(
+    command: |request|::OptionCommand,
+    argument: @[u8],
+    length: u64
+)
+    reaches |process|::StandardOutput + |process|::StandardError {
+    write_option_error(argument, length);
+    match command {
+        |request|::OptionCommand::Analyze -> analyze(true),
+        |request|::OptionCommand::Complexity -> complexity(true),
+        |request|::OptionCommand::Run -> run(true),
+        |request|::OptionCommand::Inspect -> psi_inspect(true),
+        |request|::OptionCommand::PackagesInstall -> packages_install(true),
+        |request|::OptionCommand::PackagesUpdate -> packages_update(true),
+        |request|::OptionCommand::PackagesAudit -> packages_audit(true)
+    };
+}
 
 public machine help(
     error: bool
