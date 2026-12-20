@@ -24,7 +24,7 @@ use package_compilation::build_execution::{
     remap_logical_program_path, validate_logical_program_path,
 };
 use semantic_vocabulary::{
-    CanonicalStructuralPathSegment as Path, IntegerSign, IntegerType, IntegerValue,
+    CanonicalStructuralPathSegment as Path, IntegerSign, IntegerType, IntegerValue, ScalarType,
     StructuralCaseId, StructuralFieldId, StructuralTypeId,
 };
 use std::{path::PathBuf, sync::Mutex, time::Duration};
@@ -154,26 +154,49 @@ impl ResultShape {
         let terminal_psi::StructuralTypeShape::Sum { cases } = &decl.shape else {
             return Err("launcher result must be a sum".into());
         };
+        if cases.len() != 5 {
+            return Err("launcher result has an incompatible case declaration".into());
+        }
+        let mut not_run_case = None;
         let mut exited_case = None;
         let mut failed_case = None;
         let mut abnormal_case = None;
         let mut timeout_case = None;
         for candidate in cases {
             match module.identities.text(candidate.identity) {
+                Some("NotRun") if not_run_case.is_none() && candidate.fields.is_empty() => {
+                    not_run_case = Some(candidate.id);
+                }
                 Some("Exited") if exited_case.is_none() => exited_case = Some(candidate),
-                Some("StartFailed") if failed_case.is_none() => failed_case = Some(candidate.id),
-                Some("AbnormalExit") if abnormal_case.is_none() => {
+                Some("StartFailed") if failed_case.is_none() && candidate.fields.is_empty() => {
+                    failed_case = Some(candidate.id);
+                }
+                Some("AbnormalExit") if abnormal_case.is_none() && candidate.fields.is_empty() => {
                     abnormal_case = Some(candidate.id);
                 }
-                Some("TimedOut") if timeout_case.is_none() => timeout_case = Some(candidate.id),
-                _ => {}
+                Some("TimedOut") if timeout_case.is_none() && candidate.fields.is_empty() => {
+                    timeout_case = Some(candidate.id);
+                }
+                _ => {
+                    return Err("launcher result has an incompatible case declaration".into());
+                }
             }
         }
+        let _not_run =
+            not_run_case.ok_or_else(|| String::from("missing launcher result case `NotRun`"))?;
         let exited =
             exited_case.ok_or_else(|| String::from("missing launcher result case `Exited`"))?;
         let [status] = exited.fields.as_slice() else {
             return Err("missing launcher status field".into());
         };
+        if module.identities.text(status.identity) != Some("status")
+            || status.field_type
+                != terminal_psi::StructuralFieldType::Scalar(ScalarType::Integer(
+                    status_integer_type(),
+                ))
+        {
+            return Err("launcher status field must be `status: u32`".into());
+        }
         let failed = failed_case
             .ok_or_else(|| String::from("missing launcher result case `StartFailed`"))?;
         let abnormal = abnormal_case
@@ -363,5 +386,121 @@ mod tests {
         };
         assert_eq!(timed_out.result_case, Some(case_id(13)));
         assert!(timed_out.fields.is_empty());
+    }
+
+    #[test]
+    fn result_shape_rejects_malformed_sum_declarations() {
+        use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+        use terminal_psi::{
+            BindingRelevance, StructuralCaseDeclaration, StructuralFieldDeclaration,
+            StructuralFieldType, StructuralMultiplicity, StructuralTypeDeclaration,
+            StructuralTypeShape, TerminalIdentityTableBuilder, TerminalModule,
+        };
+
+        fn build_run_result(
+            include_not_run: bool,
+            status_name: &str,
+            status_bits: u16,
+            payload_on_failed: bool,
+        ) -> (TerminalModule, StructuralTypeId) {
+            let mut identities = TerminalIdentityTableBuilder::default();
+            let ty = StructuralTypeId::new(1).unwrap();
+            let ty_name = identities.intern("RunResult");
+            let status_id = identities.intern(status_name);
+            let status_ty = StructuralFieldType::Scalar(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, status_bits).unwrap(),
+            ));
+            let mut cases = Vec::new();
+            if include_not_run {
+                cases.push(StructuralCaseDeclaration {
+                    declaration_identity: Default::default(),
+                    id: case_id(1),
+                    identity: identities.intern("NotRun"),
+                    fields: Vec::new(),
+                });
+            }
+            cases.push(StructuralCaseDeclaration {
+                declaration_identity: Default::default(),
+                id: case_id(2),
+                identity: identities.intern("Exited"),
+                fields: vec![StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    id: StructuralFieldId::new(1).unwrap(),
+                    identity: status_id,
+                    relevance: BindingRelevance::Relevant,
+                    field_type: status_ty.clone(),
+                    storage: None,
+                }],
+            });
+            let failed_fields = if payload_on_failed {
+                vec![StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    id: StructuralFieldId::new(2).unwrap(),
+                    identity: status_id,
+                    relevance: BindingRelevance::Relevant,
+                    field_type: status_ty,
+                    storage: None,
+                }]
+            } else {
+                Vec::new()
+            };
+            cases.push(StructuralCaseDeclaration {
+                declaration_identity: Default::default(),
+                id: case_id(3),
+                identity: identities.intern("StartFailed"),
+                fields: failed_fields,
+            });
+            cases.push(StructuralCaseDeclaration {
+                declaration_identity: Default::default(),
+                id: case_id(4),
+                identity: identities.intern("AbnormalExit"),
+                fields: Vec::new(),
+            });
+            cases.push(StructuralCaseDeclaration {
+                declaration_identity: Default::default(),
+                id: case_id(5),
+                identity: identities.intern("TimedOut"),
+                fields: Vec::new(),
+            });
+
+            let mut module = TerminalModule::declarations();
+            module.identities = identities.build();
+            module
+                .types
+                .structural_types
+                .push(StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    quotient_carrier: None,
+                    id: ty,
+                    identity: ty_name,
+                    owns_linear_claim: false,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    no_code_affine_cleanup: false,
+                    descriptor_cleanup: false,
+                    has_erased_lifetimes: false,
+                    nominal_cleanup: None,
+                    shape: StructuralTypeShape::Sum { cases },
+                    scalar_restriction: None,
+                    requires: Vec::new(),
+                });
+            (module, ty)
+        }
+
+        let (valid, valid_ty) = build_run_result(true, "status", 32, false);
+        assert!(ResultShape::new(&valid, valid_ty).is_ok());
+
+        let (missing_not_run, ty) = build_run_result(false, "status", 32, false);
+        assert!(ResultShape::new(&missing_not_run, ty).is_err());
+
+        let (wrong_field_name, ty) = build_run_result(true, "code", 32, false);
+        assert!(ResultShape::new(&wrong_field_name, ty).is_err());
+
+        let (wrong_width, ty) = build_run_result(true, "status", 64, false);
+        assert!(ResultShape::new(&wrong_width, ty).is_err());
+
+        let (payload_on_failed, ty) = build_run_result(true, "status", 32, true);
+        assert!(ResultShape::new(&payload_on_failed, ty).is_err());
     }
 }

@@ -499,8 +499,8 @@ impl FilesystemAdapter {
             }
             Operation::MapDirectory | Operation::ForwardDirectory => {
                 let prefix = structural(0)?;
-                let previous = marker_index(markers, prefix)
-                    .filter(|&slot| matches!(markers[slot].kind, MarkerKind::Directory { .. }));
+                let previous =
+                    resolve_directory_prefix(markers, self.host.facets.as_ref(), prefix)?;
                 let guest =
                     std::str::from_utf8(bytes(2)?).map_err(|_| "guest directory is not UTF-8")?;
                 let Some(TerminalScalarValue::Boolean(writable)) = arguments.first() else {
@@ -809,6 +809,33 @@ fn marker<'marker>(
         .ok_or_else(|| "Build filesystem value was not issued by this activation".into())
 }
 
+fn resolve_directory_prefix(
+    markers: &[Marker],
+    facets: Option<&FilesystemFacets>,
+    prefix: &TerminalStructuralValue,
+) -> Result<Option<usize>, String> {
+    if let Some(slot) = marker_index(markers, prefix) {
+        return match markers[slot].kind {
+            MarkerKind::Directory { .. } => Ok(Some(slot)),
+            MarkerKind::Path(..)
+            | MarkerKind::Obligation(_)
+            | MarkerKind::Receipt
+            | MarkerKind::MemoryTree(_)
+            | MarkerKind::DelegatedView(_) => Err(
+                "directory mapping requires the original BuildDirectories or a list issued by this activation"
+                    .into(),
+            ),
+        };
+    }
+    if facets.is_some_and(|facets| &facets.directories == prefix) {
+        return Ok(None);
+    }
+    Err(
+        "directory mapping requires the original BuildDirectories or a list issued by this activation"
+            .into(),
+    )
+}
+
 fn mint(
     markers: &mut Vec<Marker>,
     account: &EvaluationInvocationAccount,
@@ -928,5 +955,59 @@ mod tests {
         assert_eq!(marker_index(&markers, &wrong_type), None);
         let fabricated = TerminalStructuralValue::minted(id_2 - 1, first_type, Vec::new());
         assert_eq!(marker_index(&markers, &fabricated), None);
+    }
+
+    #[test]
+    fn directory_prefix_requires_original_facet_or_issued_directory_marker() {
+        let sponsor = build_model::accounting::BuildEvaluationSponsor::new(
+            build_model::contracts::BuildEvaluationSponsorLimits::new(
+                100, 100, 8, 8, 100, 100, 100, 100,
+            )
+            .unwrap(),
+        );
+        let account = sponsor
+            .begin_invocation(sponsor.measurement(), 100)
+            .unwrap();
+        let dir_type = StructuralTypeId::new(7).expect("non-zero");
+        let other_type = StructuralTypeId::new(8).expect("non-zero");
+        let original_directories = TerminalStructuralValue::minted(42, dir_type, Vec::new());
+        let facets = FilesystemFacets {
+            directories: original_directories.clone(),
+        };
+        let id_0 = crate::build_execution::host::descending_host_marker_identity(0).unwrap();
+        let id_1 = crate::build_execution::host::descending_host_marker_identity(1).unwrap();
+        let issued_dir = TerminalStructuralValue::minted(id_0, dir_type, Vec::new());
+        let issued_receipt = TerminalStructuralValue::minted(id_1, other_type, Vec::new());
+        let markers = vec![
+            Marker {
+                value: issued_dir.clone(),
+                kind: MarkerKind::Directory {
+                    previous: None,
+                    grants: BuildDirectoryMappings::default(),
+                    _rows: None,
+                },
+                _storage: account.reserve_site(0, 1, 0).unwrap(),
+            },
+            Marker {
+                value: issued_receipt.clone(),
+                kind: MarkerKind::Receipt,
+                _storage: account.reserve_site(0, 1, 0).unwrap(),
+            },
+        ];
+
+        assert_eq!(
+            resolve_directory_prefix(&markers, Some(&facets), &original_directories).unwrap(),
+            None
+        );
+        assert_eq!(
+            resolve_directory_prefix(&markers, Some(&facets), &issued_dir).unwrap(),
+            Some(0)
+        );
+        assert!(resolve_directory_prefix(&markers, Some(&facets), &issued_receipt).is_err());
+        let forged_guest = TerminalStructuralValue::minted(0, dir_type, Vec::new());
+        assert!(resolve_directory_prefix(&markers, Some(&facets), &forged_guest).is_err());
+        let foreign_host = TerminalStructuralValue::minted(1 << 61, dir_type, Vec::new());
+        assert!(resolve_directory_prefix(&markers, Some(&facets), &foreign_host).is_err());
+        assert!(resolve_directory_prefix(&markers, None, &original_directories).is_err());
     }
 }

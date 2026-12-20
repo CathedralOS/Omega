@@ -34,10 +34,10 @@ impl WorkspaceCatalogs {
             .map_err(|_| refuse("workspace catalog lock poisoned"))?;
         let prefix = Self::index(&members, prior);
         // Guest-constructed empty records sit below `FIRST_SNAPSHOT` and start a
-        // fresh list (`prefix == None`); a marker inside our band that did not
-        // match `members` came from another activation and must be rejected.
-        if prefix.is_none() && (FIRST_SNAPSHOT..2 * FIRST_SNAPSHOT).contains(&prior.opaque_identity)
-        {
+        // fresh list (`prefix == None`); any unrecognized marker in the host
+        // marker bands (`>= FIRST_SNAPSHOT`) came from another activation or
+        // host adapter and must be rejected.
+        if prefix.is_none() && prior.opaque_identity >= FIRST_SNAPSHOT {
             return Err(refuse("workspace prefix was not issued by this Build"));
         }
         let ordinal = u64::try_from(members.len())
@@ -136,6 +136,29 @@ fn lookup_sorted_tail_first<T: Ord>(slice: &[T], target: &T) -> Result<usize, us
                     Err(offset) => Err(1 + offset),
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workspace_extend_rejects_unrecognized_markers_across_all_host_bands() {
+        let catalogs = WorkspaceCatalogs::default();
+        let ty = StructuralTypeId::new(11).unwrap();
+        let guest_empty = TerminalStructuralValue::minted(0, ty, Vec::new());
+        let first = catalogs
+            .extend(&guest_empty, b"member_a", ty, None)
+            .unwrap();
+        let second = catalogs.extend(&first, b"member_b", ty, None).unwrap();
+        let paths = catalogs.paths(&second).unwrap();
+        assert_eq!(paths.len(), 2);
+
+        for foreign_identity in [FIRST_SNAPSHOT + 99, 1 << 60, 1 << 61, 1 << 62, u64::MAX - 1] {
+            let foreign = TerminalStructuralValue::minted(foreign_identity, ty, Vec::new());
+            assert!(catalogs.extend(&foreign, b"member_c", ty, None).is_err());
         }
     }
 }

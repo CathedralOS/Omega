@@ -93,14 +93,28 @@ impl FileResult {
         operation: Operation,
         boundary: &terminal_psi::BoundaryMachineDeclaration,
     ) -> Result<Self, String> {
+        Self::admit_with_parameters(module, result, operation, &boundary.structural_parameters)
+    }
+
+    fn admit_with_parameters(
+        module: &TerminalModule,
+        result: StructuralTypeId,
+        operation: Operation,
+        structural_parameters: &[terminal_psi::StructuralParameterDeclaration],
+    ) -> Result<Self, String> {
         let result_cases = sum_cases(module, result)?;
+        if result_cases.len() != 2 {
+            return Err("filesystem result has an incompatible case declaration".into());
+        }
         let mut ok_case = None;
         let mut error_case = None;
         for candidate in result_cases {
             match module.identities.text(candidate.identity) {
                 Some("Ok") if ok_case.is_none() => ok_case = Some(candidate),
                 Some("Error") if error_case.is_none() => error_case = Some(candidate),
-                _ => {}
+                _ => {
+                    return Err("filesystem result has an incompatible case declaration".into());
+                }
             }
         }
         let ok = ok_case.ok_or_else(|| String::from("missing filesystem result case Ok"))?;
@@ -148,8 +162,7 @@ impl FileResult {
             _ => return Err("filesystem result has the wrong success payload".into()),
         };
         let operand = if matches!(operation, Operation::ReadFile | Operation::CloseFile) {
-            let parameter = boundary
-                .structural_parameters
+            let parameter = structural_parameters
                 .iter()
                 .find(|p| p.position == 0 && p.access == terminal_psi::StructuralAccess::Owned)
                 .ok_or("missing checked File operand")?;
@@ -169,8 +182,11 @@ impl FileResult {
         let kind_cases = sum_cases(module, kind_type)?;
         let mut found_cases: [Option<StructuralCaseId>; 10] = [None; 10];
         for candidate in kind_cases {
+            if !candidate.fields.is_empty() {
+                return Err("filesystem ErrorKind cases must not carry fields".into());
+            }
             let Some(name) = module.identities.text(candidate.identity) else {
-                continue;
+                return Err("filesystem ErrorKind has an unnamed case".into());
             };
             let slot_index = match name {
                 "NotFound" => 0,
@@ -185,9 +201,10 @@ impl FileResult {
                 "Other" => 9,
                 _ => continue,
             };
-            if found_cases[slot_index].is_none() {
-                found_cases[slot_index] = Some(candidate.id);
+            if found_cases[slot_index].is_some() {
+                return Err("filesystem ErrorKind has duplicate cases".into());
             }
+            found_cases[slot_index] = Some(candidate.id);
         }
         const CASE_NAMES: [&str; 10] = [
             "NotFound",
@@ -425,6 +442,182 @@ mod tests {
         assert_eq!(
             err_aggregate.fields[0].contents,
             TerminalStorageContents::Case(case_id(14))
+        );
+    }
+
+    #[test]
+    fn file_result_admit_rejects_extra_cases_and_payloaded_error_kinds() {
+        use super::{Operation, word_field};
+        use terminal_psi::{
+            BindingRelevance, StructuralCaseDeclaration, StructuralFieldDeclaration,
+            StructuralFieldType, StructuralMultiplicity, StructuralTypeDeclaration,
+            StructuralTypeShape, TerminalIdentityTableBuilder, TerminalModule,
+        };
+
+        fn build_module(
+            extra_result_case: bool,
+            duplicate_kind_case: bool,
+            payload_on_kind: bool,
+        ) -> (TerminalModule, StructuralTypeId) {
+            let mut identities = TerminalIdentityTableBuilder::default();
+            let result_ty = type_id(1);
+            let kind_ty = type_id(2);
+            let result_name = identities.intern("UnitResult");
+            let kind_name = identities.intern("ErrorKind");
+            let ok_name = identities.intern("Ok");
+            let error_name = identities.intern("Error");
+            let kind_field_name = identities.intern("kind");
+            let extra_name = identities.intern("Extra");
+            let broken_pipe_name = identities.intern("BrokenPipe");
+
+            let mut kind_cases = Vec::new();
+            for (index, name) in [
+                "NotFound",
+                "AlreadyExists",
+                "InvalidInput",
+                "IsADirectory",
+                "PermissionDenied",
+                "WouldBlock",
+                "Unsupported",
+                "WriteZero",
+                "BadDescriptor",
+                "Other",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let mut fields = Vec::new();
+                if payload_on_kind && index == 0 {
+                    fields.push(StructuralFieldDeclaration {
+                        declaration_identity: Default::default(),
+                        inline_carrier: None,
+                        id: field_id(99),
+                        identity: extra_name,
+                        relevance: BindingRelevance::Relevant,
+                        field_type: word_field(),
+                        storage: None,
+                    });
+                }
+                kind_cases.push(StructuralCaseDeclaration {
+                    declaration_identity: Default::default(),
+                    id: case_id((index + 10) as u64),
+                    identity: identities.intern(name),
+                    fields,
+                });
+            }
+            // Extended unit cases such as `{system}/filesystem`'s `BrokenPipe` remain valid.
+            kind_cases.push(StructuralCaseDeclaration {
+                declaration_identity: Default::default(),
+                id: case_id(29),
+                identity: broken_pipe_name,
+                fields: Vec::new(),
+            });
+            if duplicate_kind_case {
+                kind_cases.push(StructuralCaseDeclaration {
+                    declaration_identity: Default::default(),
+                    id: case_id(30),
+                    identity: identities.intern("NotFound"),
+                    fields: Vec::new(),
+                });
+            }
+
+            let mut result_cases = vec![
+                StructuralCaseDeclaration {
+                    declaration_identity: Default::default(),
+                    id: case_id(1),
+                    identity: ok_name,
+                    fields: Vec::new(),
+                },
+                StructuralCaseDeclaration {
+                    declaration_identity: Default::default(),
+                    id: case_id(2),
+                    identity: error_name,
+                    fields: vec![StructuralFieldDeclaration {
+                        declaration_identity: Default::default(),
+                        inline_carrier: None,
+                        id: field_id(1),
+                        identity: kind_field_name,
+                        relevance: BindingRelevance::Relevant,
+                        field_type: StructuralFieldType::Structural(kind_ty),
+                        storage: None,
+                    }],
+                },
+            ];
+            if extra_result_case {
+                result_cases.push(StructuralCaseDeclaration {
+                    declaration_identity: Default::default(),
+                    id: case_id(3),
+                    identity: extra_name,
+                    fields: Vec::new(),
+                });
+            }
+
+            let mut module = TerminalModule::declarations();
+            module.identities = identities.build();
+            module
+                .types
+                .structural_types
+                .push(StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    quotient_carrier: None,
+                    id: result_ty,
+                    identity: result_name,
+                    owns_linear_claim: false,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    no_code_affine_cleanup: false,
+                    descriptor_cleanup: false,
+                    has_erased_lifetimes: false,
+                    nominal_cleanup: None,
+                    shape: StructuralTypeShape::Sum {
+                        cases: result_cases,
+                    },
+                    scalar_restriction: None,
+                    requires: Vec::new(),
+                });
+            module
+                .types
+                .structural_types
+                .push(StructuralTypeDeclaration {
+                    declaration_identity: Default::default(),
+                    quotient_carrier: None,
+                    id: kind_ty,
+                    identity: kind_name,
+                    owns_linear_claim: false,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    no_code_affine_cleanup: false,
+                    descriptor_cleanup: false,
+                    has_erased_lifetimes: false,
+                    nominal_cleanup: None,
+                    shape: StructuralTypeShape::Sum { cases: kind_cases },
+                    scalar_restriction: None,
+                    requires: Vec::new(),
+                });
+            (module, result_ty)
+        }
+
+        let (valid, valid_ty) = build_module(false, false, false);
+        assert!(
+            FileResult::admit_with_parameters(&valid, valid_ty, Operation::WriteAll, &[]).is_ok()
+        );
+        let (extra_res, extra_res_ty) = build_module(true, false, false);
+        assert!(
+            FileResult::admit_with_parameters(&extra_res, extra_res_ty, Operation::WriteAll, &[])
+                .is_err()
+        );
+        let (extra_kind, extra_kind_ty) = build_module(false, true, false);
+        assert!(
+            FileResult::admit_with_parameters(&extra_kind, extra_kind_ty, Operation::WriteAll, &[])
+                .is_err()
+        );
+        let (payload_kind, payload_kind_ty) = build_module(false, false, true);
+        assert!(
+            FileResult::admit_with_parameters(
+                &payload_kind,
+                payload_kind_ty,
+                Operation::WriteAll,
+                &[]
+            )
+            .is_err()
         );
     }
 }
