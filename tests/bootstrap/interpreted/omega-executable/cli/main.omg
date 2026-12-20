@@ -3641,6 +3641,50 @@ machine run_gate(
             }
         }
 
+        // The route writes its failing stage to stdout and launcher errors to
+        // stderr. Keep a bounded, printable tail before scratch cleanup.
+        machine close_route_stream(
+            ok: bool,
+            label: @[u8],
+            buffer: |byte_buffer|::ByteBuffer
+        )
+            reaches |proc_auth|::StandardError + |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            mutable stream: |byte_buffer|::ByteBuffer = move buffer;
+            let start: u64 = stream.length -| 300u64;
+            let raw: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable stream.run);
+            transition !ok && start < stream.length && stream.length <= raw.length {
+                false -> |byte_buffer|::buffer_close(move stream),
+                true -> {
+                    printable(@mutable raw[start..stream.length], 0u64);
+                    |proc_lib|::write_stderr_slice(label);
+                    write_stderr_line(@raw[start..stream.length]);
+                    |byte_buffer|::buffer_close(move stream);
+                }
+            }
+
+            machine printable(
+                bytes: @mutable [u8],
+                index: u64
+            )
+                requires index <= bytes.length
+                terminates by bytes.length - index
+                reaches none {
+                transition index < bytes.length {
+                    false -> {},
+                    true -> {
+                        let value: u8 = bytes[index];
+                        bytes[index] = match value >= 32u8 && value <= 126u8 {
+                            true -> value,
+                            false -> 32u8
+                        };
+                        printable(bytes, index + 1u64)
+                    }
+                }
+            }
+        }
+
         machine invoke_compiled_route_process(
             repo_root: @[u8],
             work_dir: @[u8],
@@ -3691,8 +3735,8 @@ machine run_gate(
                 "no compiler judgment"
             );
             let proc_ok: bool = proc_res.ok && !proc_res.timed_out && proc_res.exited && proc_res.exit_code == 0u32 && proc_res.stderr_buffer.length == 0u64;
-            |byte_buffer|::buffer_close(move proc_res.stdout_buffer);
-            |byte_buffer|::buffer_close(move proc_res.stderr_buffer);
+            close_route_stream(proc_ok, "Compiled route stdout: ", move proc_res.stdout_buffer);
+            close_route_stream(proc_ok, "Compiled route stderr: ", move proc_res.stderr_buffer);
             transition proc_ok {
                 false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() },
                 true -> blocks? verify_compiled_outputs(repo_root, work_dir, result_dir, cust_slice, stdin_slice, timeout_seconds)
