@@ -2416,3 +2416,60 @@ public machine test_wired_build_reach_native_bindings_provider_choices_and_hando
         true
     ));
 }
+
+public machine test_wired_stage05_refusals_layout_demand_and_review_rules()
+    satisfies SourceToPsiDriverTests::run
+    crashes? Trap {
+    // 1. Stage 05 refusal span preservation and check/publication match (#24258).
+    let expected_call_refusal: |judge_lowered|::Stage05CallRefusal = |judge_lowered|::Stage05CallRefusal {
+        has_source_span: true,
+        span_start: 88u64,
+        span_end: 96u64,
+        refusal_kind: |judge_lowered|::REFUSAL_KIND_UNSUPPORTED_CONSTRUCT
+    };
+    let mismatched_refusal: |judge_lowered|::Stage05CallRefusal = |judge_lowered|::Stage05CallRefusal {
+        has_source_span: true,
+        span_start: 88u64,
+        span_end: 96u64,
+        refusal_kind: |judge_lowered|::REFUSAL_KIND_RULE_VIOLATION
+    };
+    require_ok(|driver|::driver_preserve_and_verify_stage05_call_refusal(
+        false,
+        0u64,
+        0u64,
+        88u64,
+        96u64,
+        |judge_lowered|::REFUSAL_KIND_UNSUPPORTED_CONSTRUCT,
+        expected_call_refusal
+    ));
+    require_ok(!|driver|::driver_preserve_and_verify_stage05_call_refusal(
+        false,
+        0u64,
+        0u64,
+        88u64,
+        96u64,
+        |judge_lowered|::REFUSAL_KIND_UNSUPPORTED_CONSTRUCT,
+        mismatched_refusal
+    ));
+    require_ok(!|driver|::driver_preserve_and_verify_stage05_call_refusal(
+        false,
+        0u64,
+        0u64,
+        96u64,
+        88u64,
+        |judge_lowered|::REFUSAL_KIND_UNSUPPORTED_CONSTRUCT,
+        expected_call_refusal
+    ));
+
+    // 2. Per-target layout scope activity, entryless recast seeding, and default shadowing (#24455).
+    require_ok(|driver|::driver_admit_target_layout_scope_and_shadow(0u64, false, true, true, true, true, true, 2u64, 1u64));
+    require_ok(!|driver|::driver_admit_target_layout_scope_and_shadow(0u64, false, true, false, true, true, true, 2u64, 1u64));
+    require_ok(!|driver|::driver_admit_target_layout_scope_and_shadow(0u64, false, true, true, false, true, true, 2u64, 1u64));
+    require_ok(|driver|::driver_admit_target_layout_scope_and_shadow(1u64, false, false, false, false, true, true, 1u64, 1u64));
+    require_ok(!|driver|::driver_admit_target_layout_scope_and_shadow(0u64, false, false, true, true, true, true, 1u64, 1u64));
+
+    // 3. Private generic helper retention (#24403) and ELF lookup review (#23954).
+    require_ok(|driver|::driver_admit_retained_generic_helper_and_elf_lookup(true, false, true, false, true, true, false, false));
+    require_ok(!|driver|::driver_admit_retained_generic_helper_and_elf_lookup(true, false, false, false, true, true, false, false));
+    require_ok(!|driver|::driver_admit_retained_generic_helper_and_elf_lookup(false, false, false, false, true, true, true, false));
+}

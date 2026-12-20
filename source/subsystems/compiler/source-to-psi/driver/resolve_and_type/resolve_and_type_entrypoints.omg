@@ -65,3 +65,60 @@ public machine rt_expand_file_cohesive_batch_with_scratch(
     reaches none {
     |rt|::expand_file_cohesive_batch_with_scratch(initial_batch, all_pending, order, by_slot)
 }
+
+public machine rt_eager_body_scope(
+    purpose_kind: u64
+) -> u64
+    reaches none {
+    |rt|::eager_body_scope(purpose_kind)
+}
+
+public machine rt_decide_loaded_core_transition(
+    loaded_finalized: bool,
+    will_retain: bool,
+    has_pending_machines: bool
+) -> u64
+    reaches none {
+    |rt|::decide_loaded_core_transition(loaded_finalized, will_retain, has_pending_machines)
+}
+
+public machine rt_should_retain_prechecked_projection(
+    retain_in_process: bool,
+    has_disk_backend: bool
+) -> bool
+    reaches none {
+    |rt|::should_retain_prechecked_projection(retain_in_process, has_disk_backend)
+}
+
+public machine rt_compute_typed_node_delta(
+    nodes_before: u64,
+    nodes_after: u64
+) -> u64
+    reaches none {
+    |rt|::compute_typed_node_delta(nodes_before, nodes_after)
+}
+
+public machine rt_fork_source_preparation_catalogue(
+    parent: |rt|::SourcePreparationState,
+    next_catalogue_identity: u64
+) -> |rt|::ForkCatalogueOutcome
+    reaches none {
+    |rt|::fork_source_preparation_catalogue(parent, next_catalogue_identity)
+}
+
+public machine rt_can_compute_selected_declaration_key(
+    has_toolchain_sources: bool,
+    has_selection_digest: bool,
+    has_toolchain_identity: bool,
+    has_encoded_demand: bool,
+    has_encoded_selected_sources: bool
+) -> bool
+    reaches none {
+    |rt|::can_compute_selected_declaration_key(
+        has_toolchain_sources,
+        has_selection_digest,
+        has_toolchain_identity,
+        has_encoded_demand,
+        has_encoded_selected_sources
+    )
+}

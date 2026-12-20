@@ -1227,3 +1227,76 @@ public machine driver_admit_handoff_cache_and_output_publication(
         full_publication_admitted
     )
 }
+
+// Wires Stage 05 refusal span preservation and check/publication agreement
+// (`#24258`) into the top-level `source_to_psi_driver` facade.
+public machine driver_preserve_and_verify_stage05_call_refusal(
+    has_existing_span: bool,
+    existing_start: u64,
+    existing_end: u64,
+    call_target_start: u64,
+    call_target_end: u64,
+    refusal_kind: u8,
+    published_refusal: |judge_lowered|::Stage05CallRefusal
+) -> bool
+    reaches none {
+    let check_refusal: |judge_lowered|::Stage05CallRefusal = |judge_lowered|::preserve_stage05_call_refusal_span(
+        has_existing_span,
+        existing_start,
+        existing_end,
+        call_target_start,
+        call_target_end,
+        refusal_kind
+    );
+    check_refusal.has_source_span && |judge_lowered|::stage05_refusals_match_across_check_and_publish(check_refusal, published_refusal)
+}
+
+// Wires per-target layout scope activity, entryless storage recast demand, and
+// target-filtered default shadowing (`#24455`) into the top-level driver.
+public machine driver_admit_target_layout_scope_and_shadow(
+    root_count: u64,
+    has_entry_spec: bool,
+    checks_subject: bool,
+    is_storage_recast_cast: bool,
+    has_concrete_target: bool,
+    same_slot: bool,
+    existing_has_target: bool,
+    existing_target_id: u64,
+    default_target_id: u64
+) -> bool
+    reaches none {
+    let scope_active: bool = |layout_scopes|::should_keep_layout_scope_active(root_count, has_entry_spec, checks_subject);
+    let recast_ok: bool = has_entry_spec || root_count > 0u64 || |layout_scopes|::should_seed_entryless_recast_endpoints(
+        has_entry_spec,
+        root_count,
+        is_storage_recast_cast
+    );
+    scope_active && recast_ok && |provider_choices|::explicit_shadows_default_for_target(
+        has_concrete_target,
+        same_slot,
+        existing_has_target,
+        existing_target_id,
+        default_target_id
+    )
+}
+
+// Wires private generic helper retention (`#24403`) and global/versioned ELF
+// lookup validation (`#23954`) into the top-level driver.
+public machine driver_admit_retained_generic_helper_and_elf_lookup(
+    is_private_generic_machine: bool,
+    has_runtime_instances: bool,
+    called_by_lowered_machine: bool,
+    referenced_as_initializer_callback: bool,
+    target_is_elf: bool,
+    symbol_name_nonempty: bool,
+    symbol_has_nul: bool,
+    version_has_nul: bool
+) -> bool
+    reaches none {
+    |provider_choices|::should_retain_private_generic_helper_in_review(
+        is_private_generic_machine,
+        has_runtime_instances,
+        called_by_lowered_machine,
+        referenced_as_initializer_callback
+    ) && |provider_choices|::validate_elf_review_lookup(target_is_elf, symbol_name_nonempty, symbol_has_nul, version_has_nul)
+}
