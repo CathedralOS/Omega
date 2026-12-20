@@ -2717,16 +2717,22 @@ machine OmegaScalarCompiler::prove_record_arg_word_ceiling(
     }
     machine local_decl(slot: i32, lrow: OmegaLocalDataStatementSyntax) {
         let fsize: i32 = self.field_extents[bound.field];
-        transition (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) &&
-            ((lrow.is_mutable == 0) ||
-             ((self.local_befores[slot] >= 0) && (self.local_befores[slot] < before) && (fsize > 0) &&
-              (self.call_effects.preserves_range_since(state_index, self.local_befores[slot], before - 1,
-                  65536 + slot, bound.offset, fsize) == 1) &&
-              (self.place_unchanged_between(state_index, self.local_befores[slot], before,
-                  65536 + slot, bound.offset, fsize) == 1))) {
+        let untouched: i32 = (lrow.is_mutable == 0) ||
+            ((self.local_befores[slot] >= 0) && (self.local_befores[slot] < before) && (fsize > 0) &&
+             (self.call_effects.preserves_range_since(state_index, self.local_befores[slot], before - 1,
+                 65536 + slot, bound.offset, fsize) == 1) &&
+             (self.place_unchanged_between(state_index, self.local_befores[slot], before,
+                 65536 + slot, bound.offset, fsize) == 1));
+        transition untouched {
+            1 -> local_decl_init(slot, lrow)
+            _ -> 0
+        }
+    }
+    machine local_decl_init(slot: i32, lrow: OmegaLocalDataStatementSyntax) {
+        transition (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) {
             true -> self.prove_record_arg_word_ceiling(source, state_index, self.local_befores[slot],
                 bound, lrow.initial_value, self.local_guard_conditions[slot] - 1, self.local_guard_truths[slot], depth - 1)
-            _ -> 0
+            _ -> lrow.has_initial_value == 0
         }
     }
     machine lit_scan(srow: OmegaStructLiteralSyntax, offset: i32) {
@@ -2864,16 +2870,22 @@ machine OmegaScalarCompiler::prove_record_arg_interval(
     }
     machine local_decl(slot: i32, lrow: OmegaLocalDataStatementSyntax) {
         let fsize: i32 = self.field_extents[bound.field];
-        transition (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) &&
-            ((lrow.is_mutable == 0) ||
-             ((self.local_befores[slot] >= 0) && (self.local_befores[slot] < before) && (fsize > 0) &&
-              (self.call_effects.preserves_range_since(state_index, self.local_befores[slot], before - 1,
-                  65536 + slot, bound.offset, fsize) == 1) &&
-              (self.place_unchanged_between(state_index, self.local_befores[slot], before,
-                  65536 + slot, bound.offset, fsize) == 1))) {
+        let untouched: i32 = (lrow.is_mutable == 0) ||
+            ((self.local_befores[slot] >= 0) && (self.local_befores[slot] < before) && (fsize > 0) &&
+             (self.call_effects.preserves_range_since(state_index, self.local_befores[slot], before - 1,
+                 65536 + slot, bound.offset, fsize) == 1) &&
+             (self.place_unchanged_between(state_index, self.local_befores[slot], before,
+                 65536 + slot, bound.offset, fsize) == 1));
+        transition untouched {
+            1 -> local_decl_init(slot, lrow)
+            _ -> 0
+        }
+    }
+    machine local_decl_init(slot: i32, lrow: OmegaLocalDataStatementSyntax) {
+        transition (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) {
             true -> self.prove_record_arg_interval(source, state_index, self.local_befores[slot],
                 bound, lrow.initial_value, self.local_guard_conditions[slot] - 1, self.local_guard_truths[slot], depth - 1)
-            _ -> 0
+            _ -> (lrow.has_initial_value == 0) && (bound.minimum <= 0)
         }
     }
     machine lit_scan(srow: OmegaStructLiteralSyntax, offset: i32) {

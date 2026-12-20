@@ -391,7 +391,8 @@ machine OmegaScalarCompiler::prove_equation(@mutable self, source: @[u8], state:
     }
     machine fallbacks() {
         return (self.prove_equation_from_slice_sum_guards(state, before, term, result, first, count, target, guard, truth) == 1) ||
-            (self.prove_stepped_equation(source, state, before, term, result, first, count, target, guard, truth) == 1);
+            (self.prove_stepped_equation(source, state, before, term, result, first, count, target, guard, truth) == 1) ||
+            (self.prove_incremented_equation(source, state, before, term, result, first, count, target, guard, truth) == 1);
     }
     machine fact(slot: i32, index: i32, held: OmegaEntryBound) {
         transition held.kind {
@@ -653,6 +654,210 @@ machine OmegaScalarCompiler::equation_term_step_drop(
             (step_val >= 1) &&
             (self.match_equation_term(state, previous, OmegaEquationValue::Checked(row.left), OmegaEquationBindings::Current) == 1) {
             true -> step_val
+            _ -> -1
+        }
+    }
+}
+
+// Discharge `lhs + delta == term(args)` (or `delta + lhs`) from an entry Equation
+// `lhs == previous(params)` when `lhs + delta` is a checked exact addition (`delta >= 1`),
+// `lhs` is preserved, and `eval(term, Call) == eval(previous, Current) + delta` via
+// monotone checked-addition steps. Because `lhs + delta` is already proved non-overflowing
+// and `lhs == previous`, `previous + delta` fits without overflow as well.
+machine OmegaScalarCompiler::prove_incremented_equation(
+    @mutable self, source: @[u8], state: i32, before: i32, term: i32, result: i32,
+    first: i32, count: i32, target: i32, guard: i32, truth: i32
+) -> i32 {
+    let src: i32 = self.immutable_value_source(result);
+    transition self.value_kinds[src] {
+        OmegaCheckedValueKind::ExactAddition -> check_add(src, self.parser.binary_expressions[self.value_payloads[src]])
+        OmegaCheckedValueKind::ExactWordArithmetic -> check_word(src, self.parser.binary_expressions[self.parser.expressions[src].payload0])
+        OmegaCheckedValueKind::WidthBoundArithmetic -> check_word(src, self.parser.binary_expressions[self.parser.expressions[src].payload0])
+        _ -> 0
+    }
+    machine check_word(src: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> check_add(src, row)
+            _ -> 0
+        }
+    }
+    machine check_add(src: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (src == result) ||
+            ((self.stable_predicate(state, row.left) == 1) && (self.stable_predicate(state, row.right) == 1)) {
+            true -> check_side(row, row.left, row.right, 1)
+            _ -> 0
+        }
+    }
+    machine check_side(row: OmegaBinaryExpressionSyntax, base_expr: i32, step_expr: i32, retry: i32) {
+        let delta: i32 = self.interval_literal(step_expr);
+        let lhs_slot: i32 = self.sum_operand(state, base_expr);
+        transition (delta >= 1) && (lhs_slot >= 0) &&
+            (self.preserve_entry_place(state, before, lhs_slot, 0) == 1) {
+            true -> scan(row, lhs_slot, delta, retry, 0)
+            _ -> retry_side(row, retry)
+        }
+    }
+    machine retry_side(row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition retry {
+            1 -> check_side(row, row.right, row.left, 0)
+            _ -> 0
+        }
+    }
+    machine scan(row: OmegaBinaryExpressionSyntax, lhs_slot: i32, delta: i32, retry: i32, index: i32) {
+        transition index < self.bound_count[state] {
+            true -> fact(row, lhs_slot, delta, retry, index, self.entry_bounds[self.bound_first[state] + index])
+            _ -> retry_side(row, retry)
+        }
+    }
+    machine fact(row: OmegaBinaryExpressionSyntax, lhs_slot: i32, delta: i32, retry: i32, index: i32, held: OmegaEntryBound) {
+        transition held.kind {
+            OmegaEntryBoundKind::Equation{previous} -> try_prev(row, lhs_slot, delta, retry, index, held.root, previous)
+            _ -> scan(row, lhs_slot, delta, retry, index + 1)
+        }
+    }
+    machine try_prev(row: OmegaBinaryExpressionSyntax, lhs_slot: i32, delta: i32, retry: i32, index: i32, root: i32, previous: i32) {
+        transition (root == lhs_slot) &&
+            (self.equation_term_step_gain(source, state, before, term, previous, first, count, target, guard, truth, 8) == delta) {
+            true -> 1
+            _ -> scan(row, lhs_slot, delta, retry, index + 1)
+        }
+    }
+}
+
+// Compute the exact non-negative constant gain `k >= 0` such that
+// `eval(term, Call(first, count, target)) == eval(previous, Current) + k`
+// with every stepped addition proved non-overflowing; returns `-1` if unproved.
+machine OmegaScalarCompiler::equation_term_step_gain(
+    @mutable self, source: @[u8], state: i32, before: i32, term: i32, previous: i32,
+    first: i32, count: i32, target: i32, guard: i32, truth: i32, depth: i32
+) -> i32 {
+    let bindings: OmegaEquationBindings = OmegaEquationBindings::Call(first, count, target);
+    transition (depth > 0) && (term >= 0) && (previous >= 0) {
+        true -> check_same(bindings)
+        _ -> -1
+    }
+    machine check_same(bindings: OmegaEquationBindings) {
+        transition self.match_equation_term(state, term, OmegaEquationValue::Captured(previous), bindings) {
+            1 -> 0
+            _ -> dispatch_term(self.equation_terms[term], self.equation_terms[previous], bindings)
+        }
+    }
+    machine dispatch_term(tnode: OmegaEquationTerm, pnode: OmegaEquationTerm, bindings: OmegaEquationBindings) {
+        transition tnode {
+            OmegaEquationTerm::Addition{tl, tr} -> add_prev(tl, tr, pnode, bindings)
+            OmegaEquationTerm::Parameter{slot} -> param_inc(self.equation_argument(slot, first, count, target))
+            OmegaEquationTerm::Constant{tc} -> const_inc(tc, pnode)
+            _ -> -1
+        }
+    }
+    machine const_inc(tc: i32, pnode: OmegaEquationTerm) {
+        transition pnode {
+            OmegaEquationTerm::Constant{pc} -> const_diff(tc, pc)
+            _ -> -1
+        }
+    }
+    machine const_diff(tc: i32, pc: i32) {
+        transition (pc >= 0) && (tc >= pc) {
+            true -> tc - pc
+            _ -> -1
+        }
+    }
+    machine add_prev(tl: i32, tr: i32, pnode: OmegaEquationTerm, bindings: OmegaEquationBindings) {
+        transition pnode {
+            OmegaEquationTerm::Addition{pl, pr} -> add_aligned(tl, tr, pl, pr)
+            _ -> add_shift_base(tl, tr, bindings)
+        }
+    }
+    machine add_shift_base(tl: i32, tr: i32, bindings: OmegaEquationBindings) {
+        transition self.match_equation_term(state, tl, OmegaEquationValue::Captured(previous), bindings) {
+            1 -> add_shift_const(self.equation_terms[tr])
+            _ -> add_shift_swap(tl, tr, bindings)
+        }
+    }
+    machine add_shift_swap(tl: i32, tr: i32, bindings: OmegaEquationBindings) {
+        transition self.match_equation_term(state, tr, OmegaEquationValue::Captured(previous), bindings) {
+            1 -> add_shift_const(self.equation_terms[tl])
+            _ -> -1
+        }
+    }
+    machine add_shift_const(cnode: OmegaEquationTerm) {
+        transition cnode {
+            OmegaEquationTerm::Constant{cv} -> const_nonneg(cv)
+            _ -> -1
+        }
+    }
+    machine const_nonneg(cv: i32) {
+        transition cv >= 0 {
+            true -> cv
+            _ -> -1
+        }
+    }
+    machine add_aligned(tl: i32, tr: i32, pl: i32, pr: i32) {
+        let gl: i32 = self.equation_term_step_gain(source, state, before, tl, pl, first, count, target, guard, truth, depth - 1);
+        transition gl >= 0 {
+            true -> add_aligned_r(tl, tr, pl, pr, gl,
+                self.equation_term_step_gain(source, state, before, tr, pr, first, count, target, guard, truth, depth - 1))
+            _ -> add_swapped(tl, tr, pl, pr)
+        }
+    }
+    machine add_aligned_r(tl: i32, tr: i32, pl: i32, pr: i32, gl: i32, gr: i32) {
+        transition (gr >= 0) && (gl <= 2147483647 - gr) {
+            true -> gl + gr
+            _ -> add_swapped(tl, tr, pl, pr)
+        }
+    }
+    machine add_swapped(tl: i32, tr: i32, pl: i32, pr: i32) {
+        let gl: i32 = self.equation_term_step_gain(source, state, before, tl, pr, first, count, target, guard, truth, depth - 1);
+        transition gl >= 0 {
+            true -> add_swapped_r(gl,
+                self.equation_term_step_gain(source, state, before, tr, pl, first, count, target, guard, truth, depth - 1))
+            _ -> -1
+        }
+    }
+    machine add_swapped_r(gl: i32, gr: i32) {
+        transition (gr >= 0) && (gl <= 2147483647 - gr) {
+            true -> gl + gr
+            _ -> -1
+        }
+    }
+    machine param_inc(arg: i32) {
+        transition arg >= 0 {
+            true -> param_inc_kind(arg, self.immutable_value_source(arg))
+            _ -> -1
+        }
+    }
+    machine param_inc_kind(arg: i32, src: i32) {
+        transition self.value_kinds[src] {
+            OmegaCheckedValueKind::ExactAddition -> param_inc_add(arg, src, self.parser.binary_expressions[self.value_payloads[src]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> param_inc_word(arg, src, self.parser.binary_expressions[self.parser.expressions[src].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> param_inc_word(arg, src, self.parser.binary_expressions[self.parser.expressions[src].payload0])
+            _ -> -1
+        }
+    }
+    machine param_inc_word(arg: i32, src: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> param_inc_add(arg, src, row)
+            _ -> -1
+        }
+    }
+    machine param_inc_add(arg: i32, src: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (src == arg) ||
+            ((self.stable_predicate(state, row.left) == 1) && (self.stable_predicate(state, row.right) == 1)) {
+            true -> param_inc_side(row, row.left, row.right, 1)
+            _ -> -1
+        }
+    }
+    machine param_inc_side(row: OmegaBinaryExpressionSyntax, base_expr: i32, step_expr: i32, retry: i32) {
+        let step_val: i32 = self.interval_literal(step_expr);
+        transition (step_val >= 1) &&
+            (self.match_equation_term(state, previous, OmegaEquationValue::Checked(base_expr), OmegaEquationBindings::Current) == 1) {
+            true -> step_val
+            _ -> param_inc_retry(row, retry)
+        }
+    }
+    machine param_inc_retry(row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition retry {
+            1 -> param_inc_side(row, row.right, row.left, 0)
             _ -> -1
         }
     }

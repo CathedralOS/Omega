@@ -1891,7 +1891,8 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
     machine not_equal_strict() {
         transition (strict == 1) && (self.derived_order_depth < 4) &&
             (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::ValuesNotEqual(state_index, left, right), guard, truth) == 1)) ||
-             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::ValuesNotEqual(state_index, left, right)) == 1)) {
+             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::ValuesNotEqual(state_index, left, right)) == 1) ||
+             (self.operand_facts_imply_goal(OmegaGuardGoal::ValuesNotEqual(state_index, left, right)) == 1)) {
             true -> not_equal_prove()
             _ -> not_equal_sub1()
         }
@@ -5284,7 +5285,11 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         }
     }
     machine rf_len_param_bound_arg(lroot: i32, origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, arg: i32) {
-        let need_strict: i32 = (strict == 1) && (b.strict == 0);
+        let ne_arg: i32 = (strict == 1) && (b.strict == 0) &&
+            (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::ValuesNotEqual(state_index, index, arg), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::ValuesNotEqual(state_index, index, arg)) == 1) ||
+             (self.operand_facts_imply_goal(OmegaGuardGoal::ValuesNotEqual(state_index, index, arg)) == 1));
+        let need_strict: i32 = (strict == 1) && (b.strict == 0) && (ne_arg == 0);
         transition ((origin == index) || (self.stable_predicate(state_index, arg) == 1)) &&
             (self.prove_index_at_length(source, state_index, before, arg, slot, guard, truth, need_strict) == 1) {
             true -> 1
@@ -5319,7 +5324,11 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         }
     }
     machine rf_len_param_arg(origin: i32, callee: i32, arg: i32) {
-        let need_strict: i32 = (strict == 1) && (self.result_param_strict[callee] == 0);
+        let ne_arg: i32 = (strict == 1) && (self.result_param_strict[callee] == 0) &&
+            (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::ValuesNotEqual(state_index, index, arg), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::ValuesNotEqual(state_index, index, arg)) == 1) ||
+             (self.operand_facts_imply_goal(OmegaGuardGoal::ValuesNotEqual(state_index, index, arg)) == 1));
+        let need_strict: i32 = (strict == 1) && (self.result_param_strict[callee] == 0) && (ne_arg == 0);
         transition ((origin == index) || (self.stable_predicate(state_index, arg) == 1)) &&
             (self.prove_index_at_length(source, state_index, before, arg, slot, guard, truth, need_strict) == 1) {
             true -> 1

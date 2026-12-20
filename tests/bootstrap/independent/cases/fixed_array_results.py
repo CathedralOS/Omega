@@ -606,6 +606,156 @@ equation_add_const_larger_offset_bad = equation_add_const_slice_ok.replace(
     "seen_len == i + 2u64",
 )
 
+zero_local_record_ok = """
+data Header {
+    count: u64;
+    limit: u64;
+    tag: u64;
+}
+machine check_header(input: @Header) -> u8
+    requires input.count <= 16u64 && input.limit <= 32u64
+{
+    match input.count == 0u64 && input.limit == 0u64 && input.tag == 7u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+machine main() -> u8 {
+    mutable empty_in: Header;
+    empty_in.tag = 7u64;
+    check_header(@empty_in)
+}
+"""
+zero_local_record_mutated_field_bad = zero_local_record_ok.replace(
+    "empty_in.tag = 7u64;",
+    "empty_in.count = 99u64;",
+)
+zero_local_record_mutated_call_bad = """
+data Header {
+    count: u64;
+    limit: u64;
+    tag: u64;
+}
+machine clobber(h: @mutable Header) {
+    h.count = 99u64;
+}
+machine check_header(input: @Header) -> u8
+    requires input.count <= 16u64 && input.limit <= 32u64
+{ 42u8 }
+machine main() -> u8 {
+    mutable empty_in: Header;
+    clobber(@mutable empty_in);
+    check_header(@empty_in)
+}
+"""
+zero_local_record_positive_min_bad = """
+data Header {
+    count: u64;
+    limit: u64;
+}
+machine check_pos(input: @Header) -> u8
+    requires input.count >= 1u64
+{ 42u8 }
+machine main() -> u8 {
+    mutable empty_in: Header;
+    check_pos(@empty_in)
+}
+"""
+
+call_upper_ne_slice_ok = """
+data Meta {
+    type_count: u64;
+    other_count: u64;
+}
+machine find_index(count: u64, target: u64) -> u64
+    ensures result <= count
+{
+    transition target < count {
+        true -> target,
+        _ -> count
+    }
+}
+machine query(meta: Meta, flags: @[bool], target: u64) -> u8
+    requires meta.type_count <= flags.length
+{
+    let index: u64 = find_index(meta.type_count, target);
+    transition {
+        index == meta.type_count -> 1u8,
+        flags[index] -> 42u8,
+        _ -> 2u8
+    }
+}
+machine main() -> u8 {
+    let flags: [bool; 3] = [false, true, false];
+    let meta: Meta = Meta { type_count: 3u64, other_count: 2u64 };
+    query(meta, @flags[..], 1u64)
+}
+"""
+call_upper_ne_missing_guard_bad = call_upper_ne_slice_ok.replace(
+    "index == meta.type_count -> 1u8,\n        ",
+    "",
+)
+call_upper_ne_wrong_field_bad = call_upper_ne_slice_ok.replace(
+    "index == meta.type_count -> 1u8,",
+    "index == meta.other_count -> 1u8,",
+)
+call_upper_ne_missing_req_bad = call_upper_ne_slice_ok.replace(
+    "requires meta.type_count <= flags.length",
+    "",
+)
+
+equation_inc_shift_ok = """
+machine walk_rec(fs: @[u64], i: u64, seen: @mutable [u64], seen_len: u64) -> u64
+    requires i <= fs.length && fs.length <= 32u64 && seen_len <= seen.length && seen.length == 33u64 && seen_len == i + 1u64
+    terminates by fs.length - i
+{
+    transition i < fs.length {
+        true -> {
+            seen[seen_len] = fs[i];
+            walk_rec(fs, i + 1u64, seen, seen_len + 1u64)
+        },
+        _ -> seen_len
+    }
+}
+machine main() -> u8 {
+    let fs: [u64; 3] = [10u64, 20u64, 30u64];
+    mutable seen: [u64; 33];
+    let total: u64 = walk_rec(@fs[..], 0u64, @mutable seen[..], 1u64);
+    match total == 4u64 && seen[1] == 10u64 && seen[2] == 20u64 && seen[3] == 30u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+equation_inc_wrong_step_bad = equation_inc_shift_ok.replace(
+    "walk_rec(fs, i + 1u64, seen, seen_len + 1u64)",
+    "walk_rec(fs, i + 1u64, seen, seen_len + 2u64)",
+)
+equation_inc_wrapping_bad = equation_inc_shift_ok.replace(
+    "walk_rec(fs, i + 1u64, seen, seen_len + 1u64)",
+    "walk_rec(fs, i +% 1u64, seen, seen_len + 1u64)",
+)
+equation_inc_mutated_lhs_bad = """
+machine walk_rec(fs: @[u64], i: u64, seen: @mutable [u64], seen_len: u64) -> u64
+    requires i <= fs.length && fs.length <= 32u64 && seen_len <= seen.length && seen.length == 33u64 && seen_len == i + 1u64
+    terminates by fs.length - i
+{
+    transition i < fs.length {
+        true -> {
+            mutable cur: u64 = seen_len;
+            cur = 0u64;
+            walk_rec(fs, i + 1u64, seen, cur + 1u64)
+        },
+        _ -> seen_len
+    }
+}
+machine main() -> u8 {
+    let fs: [u64; 3] = [10u64, 20u64, 30u64];
+    mutable seen: [u64; 33];
+    match walk_rec(@fs[..], 0u64, @mutable seen[..], 1u64) == 4u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+
 if __name__ == "__main__":
     # Cross the source-size threshold and the pooled expression capacity.
     # The caller and the provider then each have their own syntax-row numbers.
@@ -627,6 +777,9 @@ if __name__ == "__main__":
         ("exit-not-equal-disjunction", exit_not_equal_ok, 42),
         ("result-field-diff-slice-ensures", result_field_diff_slice_ok, 42),
         ("equation-add-const-slice-index", equation_add_const_slice_ok, 42),
+        ("zero-local-record-arg", zero_local_record_ok, 42),
+        ("call-upper-ne-slice-index", call_upper_ne_slice_ok, 42),
+        ("equation-increment-shift-rec", equation_inc_shift_ok, 42),
     ], [
         ("wrong-extent", (caller, provider.replace("[u8; 2]", "[u8; 3]").replace("[value, 7]", "[value, 7, 7]")), 1),
         ("wrong-element", (caller, provider.replace("u8", "u32")), 1),
@@ -660,4 +813,13 @@ if __name__ == "__main__":
         ("equation-add-const-short-slice", equation_add_const_short_slice_bad, 2),
         ("equation-add-const-missing-guard", equation_add_const_missing_guard_bad, 2),
         ("equation-add-const-larger-offset", equation_add_const_larger_offset_bad, 2),
+        ("zero-local-record-mutated-field", zero_local_record_mutated_field_bad, 2),
+        ("zero-local-record-mutated-call", zero_local_record_mutated_call_bad, 2),
+        ("zero-local-record-positive-min", zero_local_record_positive_min_bad, 2),
+        ("call-upper-ne-missing-guard", call_upper_ne_missing_guard_bad, 2),
+        ("call-upper-ne-wrong-field", call_upper_ne_wrong_field_bad, 2),
+        ("call-upper-ne-missing-req", call_upper_ne_missing_req_bad, 2),
+        ("equation-inc-wrong-step", equation_inc_wrong_step_bad, 2),
+        ("equation-inc-wrapping", equation_inc_wrapping_bad, 2),
+        ("equation-inc-mutated-lhs", equation_inc_mutated_lhs_bad, 2),
     ])
