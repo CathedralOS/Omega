@@ -27,7 +27,11 @@ class ClosureProbeTests(unittest.TestCase):
 
     def test_backend_packet_includes_implicit_core_and_transitive_sources(self):
         case = next(case for case in probe.LADDER if case[0] == "backend_isa_alpha")
-        _, _, locations = probe.packet(*case)
+        wire, _, locations = probe.packet(*case)
+        arena = wire[-struct.unpack_from("<I", wire, 32)[0]:]
+        start, end, _ = locations[0]
+        self.assertIn(b"use {subject}/tape.omg as subject;", arena[start:end])
+        self.assertIn(b"use {subject}/encoding.omg;", arena[start:end])
         paths = [path for _, _, path in locations]
         self.assertIn("source/library/core/cryptography/blake3.omg", paths)
         self.assertIn("source/foundation/wire/hashes/digest_encoder.omg", paths)

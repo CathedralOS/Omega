@@ -13,7 +13,7 @@ from compiled import execute, run_alpha_tape
 from independent import construct
 
 
-# Hosted package name, imported unit, and a live check for the Alpha entry.
+# Hosted package name, imported unit, live Alpha check, and optional second unit.
 LADDER = (
     ("omega_source_text", "source_text.omg",
      "match |subject|::span_len(|subject|::span_new(1u64, 43u64)) == 42u64"),
@@ -30,15 +30,33 @@ LADDER = (
      "match |subject|::operation_admitted_here(2u8) && !|subject|::operation_admitted_here(4u8)"),
     ("bound_framed_machine", "issuer.omg",
      "match |subject|::issuer_is_valid(|subject|::binder())"),
-    ("backend_isa_alpha", "tape.omg", "match |subject|::RET == 20u8"),
+    ("backend_isa_alpha", "tape.omg",
+     """mutable out: [u8; 31];
+    out[0] = 77u8;
+    let invalid: |encoding|::Outcome = |encoding|::encode_entry_stub(10u64, @mutable out[..]);
+    let short: |encoding|::Outcome = |encoding|::encode_entry_stub(513u64, @mutable out[..30]);
+    let untouched: bool = out[0] == 77u8;
+    out[29] = 77u8;
+    out[30] = 77u8;
+    let ready: bool = match |encoding|::encode_entry_stub(513u64, @mutable out[..]) {
+        |encoding|::Outcome::Ready { length } -> length == 31u64,
+        _ -> false
+    };
+    match |subject|::RET == 20u8 && invalid in |encoding|::Outcome::Unsupported &&
+        short in |encoding|::Outcome::BufferTooSmall && untouched &&
+        ready && out[0] == 1u8 && out[1] == 1u8 && out[10] == 1u8 && out[11] == 2u8 &&
+        out[20] == 19u8 && out[21] == 1u8 && out[22] == 2u8 &&
+        out[29] == 0u8 && out[30] == 0u8""",
+     "encoding.omg"),
     ("alpha_entry", "alpha_entry.omg", "match |subject|::ALPHA_EXIT_COMPLETE == 0i32"),
 )
 ROOTS = {name: (Path(root), role) for name, root, role in construct.CLI_PACKAGES}
 
 
-def packet(subject, filename, check):
+def packet(subject, filename, check, second_unit=None):
+    extra_import = f"use {{subject}}/{second_unit};\n" if second_unit else ""
     driver = f"""use {{subject}}/{filename} as subject;
-public machine main() -> u8 {{
+{extra_import}public machine main() -> u8 {{
     {check} {{ true -> 42u8, _ -> 1u8 }}
 }}
 """
