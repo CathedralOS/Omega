@@ -56,6 +56,7 @@ use std::fmt;
 pub(crate) enum ReviewOnlyRootRoleContract {
     DependencyCompatibility,
     ApplicationActivation,
+    SharedLibraryExports,
 }
 
 impl ReviewOnlyRootRoleContract {
@@ -63,6 +64,7 @@ impl ReviewOnlyRootRoleContract {
         match self {
             Self::DependencyCompatibility => "dependency-compatibility",
             Self::ApplicationActivation => "application-activation",
+            Self::SharedLibraryExports => "shared-library-exports",
         }
     }
 }
@@ -230,6 +232,34 @@ pub(crate) fn compare_package_policy_changes(
     })
 }
 
+fn broken_root_role_contract(
+    old_role: BuildDeclarationKind,
+    new_role: BuildDeclarationKind,
+) -> Option<ReviewOnlyRootRoleContract> {
+    if old_role == new_role {
+        return None;
+    }
+    match (old_role, new_role) {
+        (
+            BuildDeclarationKind::Package,
+            BuildDeclarationKind::Application | BuildDeclarationKind::SharedLibrary,
+        ) => Some(ReviewOnlyRootRoleContract::DependencyCompatibility),
+        (
+            BuildDeclarationKind::Application,
+            BuildDeclarationKind::Package | BuildDeclarationKind::SharedLibrary,
+        ) => Some(ReviewOnlyRootRoleContract::ApplicationActivation),
+        (
+            BuildDeclarationKind::SharedLibrary,
+            BuildDeclarationKind::Package | BuildDeclarationKind::Application,
+        ) => Some(ReviewOnlyRootRoleContract::SharedLibraryExports),
+        (BuildDeclarationKind::Workspace, _)
+        | (_, BuildDeclarationKind::Workspace)
+        | (BuildDeclarationKind::Package, BuildDeclarationKind::Package)
+        | (BuildDeclarationKind::Application, BuildDeclarationKind::Application)
+        | (BuildDeclarationKind::SharedLibrary, BuildDeclarationKind::SharedLibrary) => None,
+    }
+}
+
 fn role_change(
     old: &CanonicalSourceClosureSubject,
     new: &CanonicalSourceClosureSubject,
@@ -238,14 +268,8 @@ fn role_change(
     if old.root().selected().key() != new.root().selected().key() {
         return Ok(None);
     }
-    let broken_contract = match (old.root_role(), new.root_role()) {
-        (BuildDeclarationKind::Package, BuildDeclarationKind::Application) => {
-            ReviewOnlyRootRoleContract::DependencyCompatibility
-        }
-        (BuildDeclarationKind::Application, BuildDeclarationKind::Package) => {
-            ReviewOnlyRootRoleContract::ApplicationActivation
-        }
-        _ => return Ok(None),
+    let Some(broken_contract) = broken_root_role_contract(old.root_role(), new.root_role()) else {
+        return Ok(None);
     };
     budget.key(old.root().selected().key())?;
     Ok(Some(ReviewOnlyRootRoleChange {
@@ -421,7 +445,7 @@ pub(crate) struct PackagePolicyChangeSet {
     fingerprint: PackagePolicyChangeFingerprint, // Domain-separated BLAKE3 over both source subjects, all occurrences, and issuer provenance.
     root_changed: bool,
     source_subject_changed: bool,
-    root_role_change: Option<ReviewOnlyRootRoleChange>, // Only emitted when the root key is unchanged but its package/application role flipped.
+    root_role_change: Option<ReviewOnlyRootRoleChange>, // Only emitted when the root key is unchanged but its package/application/shared-library role changed.
     source_replacements: Vec<PackagePolicySourceReplacement>,
     packages: Vec<PackagePolicyPackageChange>,
 }
@@ -461,5 +485,197 @@ impl PackagePolicyChangeSet {
 
     pub(crate) fn source_replacements(&self) -> &[PackagePolicySourceReplacement] {
         &self.source_replacements
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::declarations::PackageName;
+    use crate::declarations::dependencies::read::DependencyProjections;
+    use crate::resolution::graph::reconcile::{
+        PackageSourceClosureLimits, SourceClosureStep, begin_source_closure,
+    };
+    use crate::resolution::graph::{CanonicalSourceClosureSubjectLimits, PackageRootSourceRequest};
+    use crate::resolution::source::{
+        PackageSourceCustody, PackageSourceMaterialization, PackageSourceNavigation,
+        PackageSourceSelectionEvidence,
+    };
+    use build_consent::source_acquisition::{
+        ExternalLocalLineage, ExternalSourceContext, LocalSourceLimits, SourceContentDigest,
+        SourceLineage,
+    };
+    use target::TargetProfile;
+
+    fn root_subject(name: &str, role: BuildDeclarationKind) -> CanonicalSourceClosureSubject {
+        let context = ExternalSourceContext::derive(b"root-role-change-test");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tests/fixtures/build/pass/separate_build_product_imports_exit");
+        let acquired = crate::resolution::source::AcquiredBuildSource::capture_local(
+            &root,
+            LocalSourceLimits::default(),
+            context.clone(),
+        )
+        .unwrap();
+        let captured = acquired.source_capture();
+        let lineage = SourceLineage::ExternalLocal(
+            ExternalLocalLineage::from_canonical_path(
+                captured.canonical_live_root().to_str().unwrap().to_owned(),
+                context.clone(),
+            )
+            .unwrap(),
+        );
+        let key = PackageKey::new(PackageName::parse(name).unwrap(), lineage);
+        let resolution = ImmutableSourceResolution::external_local(SourceContentDigest::derive(
+            captured.normalized().content_identity.as_bytes(),
+        ));
+        let custody = PackageSourceCustody::from_resolved_parts(
+            key,
+            role,
+            resolution,
+            PackageSourceMaterialization::from_local(captured.normalized()),
+            captured.canonical_live_root().to_path_buf(),
+            PackageSourceNavigation::Root,
+            PackageSourceSelectionEvidence::Root,
+            LocalSourceLimits::default(),
+            DependencyProjections::from_executed_requests(std::iter::empty()).unwrap(),
+        );
+        let SourceClosureStep::Complete(closure) = begin_source_closure::<String>(
+            PackageRootSourceRequest::ExternalLocal {
+                requested_root: captured.canonical_live_root().to_path_buf(),
+                source_context: context,
+            },
+            custody,
+            PackageSourceClosureLimits::default(),
+        )
+        .unwrap() else {
+            panic!("single-root closure must complete immediately");
+        };
+        let target = TargetProfile::LinuxX64;
+        CanonicalSourceClosureSubject::from_resolved(
+            &closure.for_exact_target(target),
+            CanonicalSourceClosureSubjectLimits::default(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn root_role_changes_require_decisions_for_all_shared_library_transitions() {
+        let roles = [
+            BuildDeclarationKind::Package,
+            BuildDeclarationKind::Application,
+            BuildDeclarationKind::SharedLibrary,
+        ];
+        for role in roles {
+            assert_eq!(broken_root_role_contract(role, role), None);
+        }
+        assert_eq!(
+            broken_root_role_contract(
+                BuildDeclarationKind::Package,
+                BuildDeclarationKind::Application,
+            ),
+            Some(ReviewOnlyRootRoleContract::DependencyCompatibility)
+        );
+        assert_eq!(
+            broken_root_role_contract(
+                BuildDeclarationKind::Package,
+                BuildDeclarationKind::SharedLibrary,
+            ),
+            Some(ReviewOnlyRootRoleContract::DependencyCompatibility)
+        );
+        assert_eq!(
+            broken_root_role_contract(
+                BuildDeclarationKind::Application,
+                BuildDeclarationKind::Package,
+            ),
+            Some(ReviewOnlyRootRoleContract::ApplicationActivation)
+        );
+        assert_eq!(
+            broken_root_role_contract(
+                BuildDeclarationKind::Application,
+                BuildDeclarationKind::SharedLibrary,
+            ),
+            Some(ReviewOnlyRootRoleContract::ApplicationActivation)
+        );
+        assert_eq!(
+            broken_root_role_contract(
+                BuildDeclarationKind::SharedLibrary,
+                BuildDeclarationKind::Package,
+            ),
+            Some(ReviewOnlyRootRoleContract::SharedLibraryExports)
+        );
+        assert_eq!(
+            broken_root_role_contract(
+                BuildDeclarationKind::SharedLibrary,
+                BuildDeclarationKind::Application,
+            ),
+            Some(ReviewOnlyRootRoleContract::SharedLibraryExports)
+        );
+        assert_eq!(
+            ReviewOnlyRootRoleContract::SharedLibraryExports.as_str(),
+            "shared-library-exports"
+        );
+        assert_eq!(
+            broken_root_role_contract(
+                BuildDeclarationKind::Workspace,
+                BuildDeclarationKind::SharedLibrary,
+            ),
+            None
+        );
+
+        let package_root = root_subject("demo_root", BuildDeclarationKind::Package);
+        let app_root = root_subject("demo_root", BuildDeclarationKind::Application);
+        let shared_root = root_subject("demo_root", BuildDeclarationKind::SharedLibrary);
+        let other_shared = root_subject("other_root", BuildDeclarationKind::SharedLibrary);
+
+        let mut budget = Budget::new(PackagePolicyChangeLimits::default());
+
+        // Same root key + role transition involving SharedLibrary produces a blocking finding.
+        let pkg_to_shared = role_change(&package_root, &shared_root, &mut budget)
+            .unwrap()
+            .expect("Package -> SharedLibrary must require a root-role decision");
+        assert_eq!(
+            pkg_to_shared.broken_contract(),
+            ReviewOnlyRootRoleContract::DependencyCompatibility
+        );
+        assert_eq!(pkg_to_shared.baseline_role(), BuildDeclarationKind::Package);
+        assert_eq!(
+            pkg_to_shared.candidate_role(),
+            BuildDeclarationKind::SharedLibrary
+        );
+
+        let app_to_shared = role_change(&app_root, &shared_root, &mut budget)
+            .unwrap()
+            .expect("Application -> SharedLibrary must require a root-role decision");
+        assert_eq!(
+            app_to_shared.broken_contract(),
+            ReviewOnlyRootRoleContract::ApplicationActivation
+        );
+
+        let shared_to_pkg = role_change(&shared_root, &package_root, &mut budget)
+            .unwrap()
+            .expect("SharedLibrary -> Package must require a root-role decision");
+        assert_eq!(
+            shared_to_pkg.broken_contract(),
+            ReviewOnlyRootRoleContract::SharedLibraryExports
+        );
+
+        let shared_to_app = role_change(&shared_root, &app_root, &mut budget)
+            .unwrap()
+            .expect("SharedLibrary -> Application must require a root-role decision");
+        assert_eq!(
+            shared_to_app.broken_contract(),
+            ReviewOnlyRootRoleContract::SharedLibraryExports
+        );
+
+        // Unchanged role or changed root key yields no root-role change.
+        assert_eq!(
+            role_change(&shared_root, &shared_root, &mut budget).unwrap(),
+            None
+        );
+        assert_eq!(
+            role_change(&package_root, &other_shared, &mut budget).unwrap(),
+            None
+        );
     }
 }
