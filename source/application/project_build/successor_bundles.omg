@@ -16,7 +16,6 @@ use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as scope;
 use project_build/build_sources.omg as sources;
 use project_build/page_slabs.omg;
-use {omega}/language/core/memory/run.omg;
 
 public machine select(
     plan: @|planner|::ValidatedBuildPlan,
@@ -82,8 +81,7 @@ public machine bind(
                 !|supply|::matches_closed_bundles(plan, host, children, digest, @workspace.bytes[..used], @workspace.audit.records[..count]) ->
                     |pages|::Result::Refused,
                 !checkout_roots(children, @workspace.audit.records[..count], used, @mutable roots[..slots], 0) -> |pages|::Result::Refused,
-                !read_pages(entry, inputs, |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@slabs.additional), @mutable generations[..files], 0) ->
-                    |pages|::Result::Refused,
+                !read_pages(entry, inputs, @slabs.additional[..], @mutable generations[..files], 0) -> |pages|::Result::Refused,
                 _ -> {
                     let installed: |pages|::Result = |pages|::bind(
                         plan,

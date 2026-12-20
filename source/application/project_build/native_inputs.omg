@@ -165,8 +165,8 @@ machine visit(
     count: u64
 ) -> bool
     requires cursor <= count {
-    let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@input_slabs.typed_pages);
-    let additional: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@input_slabs.additional);
+    let typed_pages: @[|typing|::TypedPage] = @input_slabs.typed_pages[..];
+    let additional: @[|batch|::ParsedSource] = @input_slabs.additional[..];
     visit_loop(execution, build, inputs, typed_pages, additional, scratch, queue, cursor, count)
 }
 
@@ -453,16 +453,7 @@ machine check_pages(
                 cursor >= queue.by_formation.length || queue.by_formation[cursor] != index -> false,
                 _ -> {
                     let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
-                    transition select_page(
-                            build,
-                            execution,
-                            inputs,
-                            |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@input_slabs.additional),
-                            row,
-                            id,
-                            page.generation,
-                            @mutable scratch.selected
-                        ) {
+                    transition select_page(build, execution, inputs, @input_slabs.additional[..], row, id, page.generation, @mutable scratch.selected) {
                         |imports|::Selection::Local { ordinal } -> {
                             transition {
                                 ordinal != page.ordinal -> false,

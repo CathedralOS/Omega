@@ -6,7 +6,6 @@ use {build_entry}/product/declarations/imported_member.omg as imported;
 use arguments/build_inputs.omg as capture;
 use project_build/build_sources.omg as build;
 use project_build/page_slabs.omg;
-use {omega}/language/core/memory/run.omg;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
 use project_build/local_build_imports.omg as local;
@@ -386,8 +385,8 @@ machine binding_pages(
     i: u64
 ) -> bool
     requires i <= imports.count {
-    let additional: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@page_slabs.additional);
-    let additional_bindings: @[|resolver|::ResolvedPage] = |run|::Run::as_slice::<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>(@page_slabs.additional_bindings);
+    let additional: @[|batch|::ParsedSource] = @page_slabs.additional[..];
+    let additional_bindings: @[|resolver|::ResolvedPage] = @page_slabs.additional_bindings[..];
     binding_pages_loop(imports, roots, primary, pages, additional, additional_bindings, parameters, output, i)
 }
 
@@ -461,7 +460,7 @@ public machine select_entry(
     let start: u64 = member.source.start;
     let length: u64 = member.source.len;
     let used: u64 = workspace.files.used;
-    let additional: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@page_slabs.additional);
+    let additional: @[|batch|::ParsedSource] = @page_slabs.additional[..];
     transition {
         used > workspace.pool.length || start > used || length == 0 || length > used - start -> Preparation::InvalidSource,
         inputs.source_length > inputs.pool.length || pages.retained == 0 || pages.retained - 1 > additional.length -> Preparation::InvalidSources,

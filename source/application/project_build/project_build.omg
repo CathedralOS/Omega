@@ -550,7 +550,7 @@ public machine check_product<'stage, 'library>(
         false -> check_lowered_product(loaded, source, logical_path, inputs, slabs, workspace),
         true ->
             blocks? retry_check_product(
-                |page_slabs|::next_product_capacity(slabs.additional.count),
+                |page_slabs|::next_product_capacity(slabs.additional.length),
                 origin,
                 source,
                 logical_path,
@@ -583,7 +583,15 @@ machine retry_check_product<'stage, 'library>(
             transition |page_slabs|::allocate(capacity) {
                 |page_slabs|::Allocation::Failed -> SourceCheck::PageAllocationFailed { pages: capacity },
                 |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
-                    mutable scaled: |page_slabs|::PageSlabs = move owned_slabs;
+                    mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
+                    mutable page_loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
+                    |page_slabs|::borrow_pages(@mutable owned_pages, @mutable page_loan);
+                    mutable scaled: |page_slabs|::PageSlabs = match page_loan {
+                        |page_slabs|::Loan::Active { pages as table } -> move table,
+                        |page_slabs|::Loan::Idle -> {
+                            crash Trap;
+                        }
+                    };
                     mutable empty_children: |child_selections|::Retained;
                     let loaded: SourceCheck = blocks? lower_product(
                         origin,
@@ -598,7 +606,7 @@ machine retry_check_product<'stage, 'library>(
                     );
                     transition loaded in SourceCheck::PageCapacity {
                         true -> {
-                            |page_slabs|::release(move scaled);
+                            |page_slabs|::release(move owned_pages);
                             blocks? retry_check_product(
                                 |page_slabs|::next_product_capacity(capacity),
                                 origin,
@@ -612,7 +620,7 @@ machine retry_check_product<'stage, 'library>(
                         },
                         false -> {
                             let outcome: SourceCheck = check_lowered_product(loaded, source, logical_path, inputs, @scaled, workspace);
-                            |page_slabs|::release(move scaled);
+                            |page_slabs|::release(move owned_pages);
                             outcome
                         }
                     }
@@ -849,12 +857,7 @@ machine lower_product<'stage, 'library>(
                                             finished(source, problem, @workspace.lowered)
                                         },
                                         BatchStep::Ready ->
-                                            load_entry_from_slabs(
-                                                @inputs.entry_binding,
-                                                |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@slabs.typed_pages),
-                                                |run|::Run::as_slice::<|preparation|::PreparedPage in |page_slabs|::PreparedSlabMemory, |preparation|::PreparedPage>(@slabs.prepared_pages),
-                                                workspace
-                                            )
+                                            load_entry_from_slabs(@inputs.entry_binding, @slabs.typed_pages[..], @slabs.prepared_pages[..], workspace)
                                     }
                                 },
                                 |typing|::ModuleResult::Refused { source_id, refusal } -> {
@@ -963,7 +966,7 @@ machine warn_pages(
 )
     requires index <= inputs.files.length
     reaches |process|::StandardError {
-    let additional: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@slabs.additional);
+    let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
     warn_pages_loop(inputs, additional, index)
 }
 
@@ -1810,52 +1813,13 @@ machine lower_batch(
 ) -> BatchStep
     terminates?
     crashes? Trap {
-    let additional: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@slabs.additional);
-    lower_batch_with_additional(inputs, additional, @slabs.additional_bindings, @slabs.typed_pages, @mutable slabs.prepared_pages, frontend_workspace)
-}
-
-machine lower_batch_with_additional(
-    inputs: @mutable |build_sources|::Workspace,
-    additional: @[|batch|::ParsedSource],
-    bindings_run: @|run|::Run<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>,
-    typed_run: @|run|::Run<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>,
-    prepared_run: @mutable |run|::Run<|preparation|::PreparedPage in |page_slabs|::PreparedSlabMemory, |preparation|::PreparedPage> in |run|::Run::Live<|preparation|::PreparedPage in |page_slabs|::PreparedSlabMemory, |preparation|::PreparedPage>,
-    frontend_workspace: @mutable |frontend|::Stage06Workspace
-) -> BatchStep
-    terminates?
-    crashes? Trap {
-    let additional_bindings: @[|resolver|::ResolvedPage] = |run|::Run::as_slice::<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>(bindings_run);
-    lower_batch_with_bindings(inputs, additional, additional_bindings, typed_run, prepared_run, frontend_workspace)
-}
-
-machine lower_batch_with_bindings(
-    inputs: @mutable |build_sources|::Workspace,
-    additional: @[|batch|::ParsedSource],
-    additional_bindings: @[|resolver|::ResolvedPage],
-    typed_run: @|run|::Run<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>,
-    prepared_run: @mutable |run|::Run<|preparation|::PreparedPage in |page_slabs|::PreparedSlabMemory, |preparation|::PreparedPage> in |run|::Run::Live<|preparation|::PreparedPage in |page_slabs|::PreparedSlabMemory, |preparation|::PreparedPage>,
-    frontend_workspace: @mutable |frontend|::Stage06Workspace
-) -> BatchStep
-    terminates?
-    crashes? Trap {
-    let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(typed_run);
-    lower_batch_runs(inputs, additional, additional_bindings, typed_pages, prepared_run, frontend_workspace)
-}
-
-machine lower_batch_runs(
-    inputs: @mutable |build_sources|::Workspace,
-    additional: @[|batch|::ParsedSource],
-    additional_bindings: @[|resolver|::ResolvedPage],
-    typed_pages: @[|typing|::TypedPage],
-    prepared_run: @mutable |run|::Run<|preparation|::PreparedPage in |page_slabs|::PreparedSlabMemory, |preparation|::PreparedPage> in |run|::Run::Live<|preparation|::PreparedPage in |page_slabs|::PreparedSlabMemory, |preparation|::PreparedPage>,
-    frontend_workspace: @mutable |frontend|::Stage06Workspace
-) -> BatchStep
-    terminates?
-    crashes? Trap {
+    let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
+    let additional_bindings: @[|resolver|::ResolvedPage] = @slabs.additional_bindings[..];
+    let typed_pages: @[|typing|::TypedPage] = @slabs.typed_pages[..];
     let count: u64 = |build_sources|::additional_count(inputs);
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
-    let prepared_pages: @mutable [|preparation|::PreparedPage] = |run|::Run::as_mut_slice::<|preparation|::PreparedPage in |page_slabs|::PreparedSlabMemory, |preparation|::PreparedPage>(prepared_run);
+    let prepared_pages: @mutable [|preparation|::PreparedPage] = @mutable slabs.prepared_pages[..];
     transition {
         inputs.prepared.file_count == 0 || length > used || used > inputs.pool.length -> BatchStep::Failed { reason: BuildInputResult::InvalidSelection },
         count > additional.length || count > additional_bindings.length -> BatchStep::Failed { reason: BuildInputResult::Capacity },
@@ -3342,7 +3306,7 @@ machine evaluate_and_accept_child(
         false -> accept_child(command, path, target, host, outcome, child, child_workspace, child_slabs),
         true ->
             retry_bundled_child_with_capacity(
-                |page_slabs|::next_product_capacity(child_slabs.additional.count),
+                |page_slabs|::next_product_capacity(child_slabs.additional.length),
                 command,
                 path,
                 target,
@@ -3383,11 +3347,19 @@ machine retry_bundled_child_with_capacity(
                 |page_slabs|::Allocation::Failed ->
                     accept_child(command, path, target, host, BuildInputResult::PageAllocationFailed, child, child_workspace, fallback_slabs),
                 |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
-                    mutable scaled: |page_slabs|::PageSlabs = move owned_slabs;
+                    mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
+                    mutable page_loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
+                    |page_slabs|::borrow_pages(@mutable owned_pages, @mutable page_loan);
+                    mutable scaled: |page_slabs|::PageSlabs = match page_loan {
+                        |page_slabs|::Loan::Active { pages as table } -> move table,
+                        |page_slabs|::Loan::Idle -> {
+                            crash Trap;
+                        }
+                    };
                     let outcome: BuildInputResult = evaluate_selected(selected, slot, target, library, child, child_workspace, @mutable scaled, query_slabs);
                     transition outcome in BuildInputResult::Capacity {
                         true -> {
-                            |page_slabs|::release(move scaled);
+                            |page_slabs|::release(move owned_pages);
                             retry_bundled_child_with_capacity(
                                 |page_slabs|::next_product_capacity(capacity),
                                 command,
@@ -3405,7 +3377,7 @@ machine retry_bundled_child_with_capacity(
                         },
                         false -> {
                             let accepted: bool = accept_child(command, path, target, host, outcome, child, child_workspace, @scaled);
-                            |page_slabs|::release(move scaled);
+                            |page_slabs|::release(move owned_pages);
                             accepted
                         }
                     }
@@ -4484,7 +4456,7 @@ machine bind_services(
     count: u64
 ) -> u64
     requires index <= count {
-    let additional_bindings: @[|resolver|::ResolvedPage] = |run|::Run::as_slice::<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>(@page_slabs.additional_bindings);
+    let additional_bindings: @[|resolver|::ResolvedPage] = @page_slabs.additional_bindings[..];
     bind_services_loop(pages, additional_bindings, resolved, index, count)
 }
 
@@ -4726,7 +4698,7 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
     transition loaded in SourceCheck::PageCapacity {
         true ->
             blocks? retry_bound_member_with_capacity(
-                |page_slabs|::next_product_capacity(page_slabs.additional.count),
+                |page_slabs|::next_product_capacity(page_slabs.additional.length),
                 inputs,
                 roots,
                 inventory,
@@ -4776,7 +4748,15 @@ machine retry_bound_member_with_capacity<'stage, 'library>(
             transition |page_slabs|::allocate(capacity) {
                 |page_slabs|::Allocation::Failed -> |bound|::Preparation::PageAllocationFailed { pages: capacity },
                 |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
-                    mutable scaled: |page_slabs|::PageSlabs = move owned_slabs;
+                    mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
+                    mutable page_loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
+                    |page_slabs|::borrow_pages(@mutable owned_pages, @mutable page_loan);
+                    mutable scaled: |page_slabs|::PageSlabs = match page_loan {
+                        |page_slabs|::Loan::Active { pages as table } -> move table,
+                        |page_slabs|::Loan::Idle -> {
+                            crash Trap;
+                        }
+                    };
                     let loaded: SourceCheck = blocks? lower_bound_member(
                         inventory,
                         prefix,
@@ -4791,7 +4771,7 @@ machine retry_bound_member_with_capacity<'stage, 'library>(
                     );
                     transition loaded in SourceCheck::PageCapacity {
                         true -> {
-                            |page_slabs|::release(move scaled);
+                            |page_slabs|::release(move owned_pages);
                             blocks? retry_bound_member_with_capacity(
                                 |page_slabs|::next_product_capacity(capacity),
                                 inputs,
@@ -4825,7 +4805,7 @@ machine retry_bound_member_with_capacity<'stage, 'library>(
                                 false -> prepared,
                                 true -> |bound|::select_entry(inputs, roots, pages, @scaled, target, product)
                             };
-                            |page_slabs|::release(move scaled);
+                            |page_slabs|::release(move owned_pages);
                             outcome
                         }
                     }
@@ -5345,7 +5325,7 @@ public machine run_registered_test_groups(
                 build_workspace,
                 pages,
                 product,
-                |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@page_slabs.typed_pages),
+                @page_slabs.typed_pages[..],
                 target,
                 publication,
                 artifact,
@@ -5410,7 +5390,7 @@ machine build_registered_test_groups(
                 build_workspace,
                 pages,
                 product,
-                |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@page_slabs.typed_pages),
+                @page_slabs.typed_pages[..],
                 directory,
                 target,
                 emission,

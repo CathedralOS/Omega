@@ -2,7 +2,6 @@
 // Stage 06 uses the resulting requirement-to-machine edges for call progress.
 use project_build/build_sources.omg as sources;
 use project_build/page_slabs.omg;
-use {omega}/language/core/memory/run.omg;
 use {compiler_source_to_psi}/driver/source_batch/provider_members.omg as members;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {build_entry}/activation/returned_providers.omg as providers;
@@ -98,7 +97,7 @@ machine lookup(
     page_slabs: @|page_slabs|::PageSlabs,
     resolved: @|symbols|::ResolvedSyntaxSideTable
 ) -> |declarations|::Resolution {
-    let additional_bindings: @[|resolution|::ResolvedPage] = |run|::Run::as_slice::<|resolution|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolution|::ResolvedPage>(@page_slabs.additional_bindings);
+    let additional_bindings: @[|resolution|::ResolvedPage] = @page_slabs.additional_bindings[..];
     lookup_in_bindings(build, roots, policy, row, pages, additional_bindings, resolved)
 }
 

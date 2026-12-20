@@ -591,16 +591,24 @@ machine prepare_batch_with_slabs(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     batch: @mutable BatchWorkspace,
-    owned_slabs: |page_slabs|::ProjectSlabs
+    owned_slabs: |page_slabs|::ProjectStorage
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort {
-    mutable slabs: |page_slabs|::ProjectSlabs = move owned_slabs;
+    mutable owned_pages: |page_slabs|::ProjectStorage = move owned_slabs;
+    mutable page_loan: |page_slabs|::ProjectLoan = |page_slabs|::ProjectLoan::Idle;
+    |page_slabs|::borrow_project(@mutable owned_pages, @mutable page_loan);
+    mutable slabs: |page_slabs|::ProjectSlabs = match page_loan {
+        |page_slabs|::ProjectLoan::Active { pages as table } -> move table,
+        |page_slabs|::ProjectLoan::Idle -> {
+            crash Trap;
+        }
+    };
     let built: bool = blocks? prepare_batch(entry, directory, targets, request, inputs, batch, @mutable slabs);
-    |page_slabs|::release_project(move slabs);
+    |page_slabs|::release_project(move owned_pages);
     built
 }
 

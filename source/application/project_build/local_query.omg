@@ -100,7 +100,7 @@ machine answer(
     execution: @mutable |activation|::InterpreterWorkspace
 ) -> |receiver|::Invocation
     terminates? {
-    let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@scratch_slabs.typed_pages);
+    let typed_pages: @[|typing|::TypedPage] = @scratch_slabs.typed_pages[..];
     answer_with_typed_pages(
         activation_id,
         serial,
@@ -230,7 +230,7 @@ machine drive_step(
         publication,
         roots,
         build,
-        |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@build_slabs.additional),
+        @build_slabs.additional[..],
         subject,
         scratch,
         scratch_slabs,

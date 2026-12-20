@@ -1,12 +1,11 @@
 use project_build/bound_product.omg as bound;
-use {system}/virtual_memory/virtual_memory.omg as vm;
 use project_build/standalone.omg;
 use {alpha_entry}/alpha_entry.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 
 machine entry_start()
-    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit + |vm|::OsPageMemory
+    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
     blocks?
     crashes? Trap
     crashes? Abort
