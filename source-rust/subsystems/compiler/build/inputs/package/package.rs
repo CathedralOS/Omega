@@ -286,6 +286,9 @@ pub struct PackageCompilationSourceInputs {
     root_role: BuildDeclarationKind, // Declared role (application, library, etc.) of `root`.
     packages: Vec<(PackageKeyIdentity, PackageCompilationSourceRecord)>, // Sorted by `PackageKeyIdentity`; unique keys.
     source_root_index: SourceRootIndex, // Derived lookup accelerator; excluded from equality and serialization.
+    // Reachability is fixed before any target, grant, or handoff is selected.
+    // Like the root index, it is derived again after decoding.
+    dependency_instances: std::sync::OnceLock<Vec<(PackageKeyIdentity, DependencyPurpose)>>,
     dependency_acquisitions: Vec<PackageDependencyAcquisition>, // Direct root acquisitions in purpose-local request order.
 }
 
@@ -316,6 +319,7 @@ impl PackageCompilationSourceInputs {
             root_role,
             packages,
             source_root_index,
+            dependency_instances: Default::default(),
             dependency_acquisitions,
         }
     }

@@ -330,12 +330,7 @@ impl PlannedProduct {
         )?;
         let lookup = timings.is_enabled().then(std::time::Instant::now);
         let cache = source_compiler::core_artifact_backend().and_then(|backend| {
-            handoff_cache::Entry::new(
-                backend,
-                stage.source().declaration_source_key()?,
-                &handoff,
-                build,
-            )
+            handoff_cache::Entry::new(backend, &self.source.parsed, &handoff, build)
         });
         if let Some(entry) = &cache
             && let Some(saved) = entry.load()
