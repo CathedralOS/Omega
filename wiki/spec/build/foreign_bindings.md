@@ -105,6 +105,10 @@ kind.
 | `MachODylibSymbol` | `install_name: [u8; ObjectLength]`, `symbol: [u8; SymbolLength]`. |
 | `WasmImport` | `module: [u8; ObjectLength]`, `name: [u8; SymbolLength]` (zero `VersionLength`). |
 
+For ELF imports, `version: ""` requests ordinary symbol lookup without a
+version requirement. The object and symbol are still required; a named version
+remains a distinct, exact request and never falls back to unversioned lookup.
+
 The case defines each byte array's physical meaning; they are not Omega names,
 requirement keys, or independently replaceable fields. Quoted literals in
 fixed-byte positions copy their exact source bytes (width mismatches reject),

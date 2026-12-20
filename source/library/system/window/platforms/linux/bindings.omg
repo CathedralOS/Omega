@@ -1,0 +1,284 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use window/platforms/linux/x11.omg;
+use window/platforms/linux/surface.omg;
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    Build::bind_native::<|x11|::Xlib::open_display>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XOpenDisplay", version: "" }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::open_display>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XOpenDisplay", version: "" }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::close_display>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XCloseDisplay", version: "" }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::close_display>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XCloseDisplay", version: "" }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::default_root>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libX11.so.6",
+                symbol: "XDefaultRootWindow",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::default_root>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libX11.so.6",
+                symbol: "XDefaultRootWindow",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::create_simple>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libX11.so.6",
+                symbol: "XCreateSimpleWindow",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::create_simple>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libX11.so.6",
+                symbol: "XCreateSimpleWindow",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::select_input>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XSelectInput", version: "" }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::select_input>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XSelectInput", version: "" }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::intern_atom>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XInternAtom", version: "" }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::intern_atom>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XInternAtom", version: "" }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::set_protocol>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libX11.so.6",
+                symbol: "XSetWMProtocols",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::set_protocol>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libX11.so.6",
+                symbol: "XSetWMProtocols",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::map_window>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XMapWindow", version: "" }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::map_window>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XMapWindow", version: "" }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::destroy_window>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XDestroyWindow", version: "" }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::destroy_window>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XDestroyWindow", version: "" }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::flush>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XFlush", version: "" }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::flush>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XFlush", version: "" }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::pending>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XPending", version: "" }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::pending>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XPending", version: "" }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::next_event>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XNextEvent", version: "" }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::next_event>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XNextEvent", version: "" }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::store_name>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XStoreName", version: "" }
+        }
+    );
+    Build::bind_native::<|x11|::Xlib::store_name>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XStoreName", version: "" }
+        }
+    );
+    Build::bind_native::<|surface|::XImageIo::default_screen>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XDefaultScreen", version: "" }
+        }
+    );
+    Build::bind_native::<|surface|::XImageIo::default_screen>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XDefaultScreen", version: "" }
+        }
+    );
+    Build::bind_native::<|surface|::XImageIo::default_depth>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XDefaultDepth", version: "" }
+        }
+    );
+    Build::bind_native::<|surface|::XImageIo::default_depth>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XDefaultDepth", version: "" }
+        }
+    );
+    Build::bind_native::<|surface|::XImageIo::default_gc>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XDefaultGC", version: "" }
+        }
+    );
+    Build::bind_native::<|surface|::XImageIo::default_gc>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XDefaultGC", version: "" }
+        }
+    );
+    Build::bind_native::<|surface|::XImageIo::init_image>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XInitImage", version: "" }
+        }
+    );
+    Build::bind_native::<|surface|::XImageIo::init_image>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XInitImage", version: "" }
+        }
+    );
+    Build::bind_native::<|surface|::XImageIo::put_image>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XPutImage", version: "" }
+        }
+    );
+    Build::bind_native::<|surface|::XImageIo::put_image>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XPutImage", version: "" }
+        }
+    );
+}

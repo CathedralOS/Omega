@@ -1,0 +1,149 @@
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+
+// LP64 XImage (Xlib.h). XInitImage fills the method table in caller storage;
+// XPutImage borrows the pixel data only for the duration of the call.
+data Image {
+    width: i32;
+    height: i32;
+    offset: i32;
+    format: i32;
+    pixels: address;
+    byte_order: i32;
+    bitmap_unit: i32;
+    bit_order: i32;
+    bitmap_pad: i32;
+    depth: i32;
+    pitch: i32;
+    bits_per_pixel: i32;
+    red_mask: u64;
+    green_mask: u64;
+    blue_mask: u64;
+    private_data: u64;
+    methods: [u64; 6];
+}
+
+boundary trait XImageIo {
+    machine default_screen(
+        display: u64
+    ) -> i32
+        reaches |presentation|::SurfacePresentation;
+
+    machine default_depth(
+        display: u64,
+        screen: i32
+    ) -> i32
+        reaches |presentation|::SurfacePresentation;
+
+    machine default_gc(
+        display: u64,
+        screen: i32
+    ) -> u64
+        reaches |presentation|::SurfacePresentation;
+
+    machine init_image(
+        image: @mutable Image
+    ) -> i32
+        reaches |presentation|::SurfacePresentation;
+
+    machine put_image(
+        display: u64,
+        window: u64,
+        graphics: u64,
+        image: @Image,
+        source_left: i32,
+        source_top: i32,
+        left: i32,
+        top: i32,
+        width: u32,
+        height: u32
+    ) -> i32
+        reaches |presentation|::SurfacePresentation;
+}
+
+public data Surface {
+    display: u64;
+    graphics: u64;
+    depth: i32;
+}
+
+public machine default_surface(
+    display: u64
+) -> Surface
+    requires display != 0
+    reaches |presentation|::SurfacePresentation {
+    let screen: i32 = XImageIo::default_screen(display);
+    Surface {
+        display: display,
+        graphics: XImageIo::default_gc(display, screen),
+        depth: XImageIo::default_depth(display, screen)
+    }
+}
+
+public data Rectangle {
+    left: u32;
+    top: u32;
+    width: u32;
+    height: u32;
+}
+
+// The caller keeps the display, default GC and window live. Success means
+// submitted, not presented; X protocol errors are asynchronous.
+// Native 32-bit pixel words for the default depth-24 visual. The source
+// covers the entire width including padding. Submit only the damaged region;
+// Xlib owns request buffering. Flush once after the batch, not per rectangle.
+public machine present(
+    surface: @Surface,
+    window: u64,
+    pixels: @[u32],
+    width: u32,
+    height: u32,
+    damage: @Rectangle
+) -> bool
+    reaches |presentation|::SurfacePresentation {
+    // Keep every coordinate in signed X11 range and every byte offset in a C int.
+    let pixel_count: u64 = (width as u64) * (height as u64);
+    transition surface.display == 0 || window == 0 || surface.graphics == 0 || surface.depth != 24 || width == 0 || height == 0 || width > 32768
+            || height > 32768 || pixels.length == 0 || pixel_count > 536870911 || pixel_count > pixels.length || damage.width == 0 || damage.height == 0
+            || damage.left > 32767 || damage.top > 32767 || (damage.left as u64) + (damage.width as u64) >(width as u64) || (damage.top as u64) + (damage.height as u64) >(height as u64) {
+        true -> false,
+        false -> {
+            mutable image: Image = Image {
+                width: width as i32,
+                height: height as i32,
+                offset: 0,
+                format: 2,
+                pixels: address_of(@pixels[0]),
+                byte_order: 0,
+                bitmap_unit: 32,
+                bit_order: 0,
+                bitmap_pad: 32,
+                depth: 24,
+                pitch: (width as i32) * 4,
+                bits_per_pixel: 32,
+                red_mask: 0xFF0000,
+                green_mask: 0xFF00,
+                blue_mask: 0xFF,
+                private_data: 0,
+                methods: [0, 0, 0, 0, 0, 0]
+            };
+            transition XImageIo::init_image(@mutable image) == 0 {
+                true -> false,
+                false -> {
+                    _ = XImageIo::put_image(
+                        surface.display,
+                        window,
+                        surface.graphics,
+                        @image,
+                        damage.left as i32,
+                        damage.top as i32,
+                        damage.left as i32,
+                        damage.top as i32,
+                        damage.width,
+                        damage.height
+                    );
+                    true
+                }
+            }
+        }
+    }
+}
