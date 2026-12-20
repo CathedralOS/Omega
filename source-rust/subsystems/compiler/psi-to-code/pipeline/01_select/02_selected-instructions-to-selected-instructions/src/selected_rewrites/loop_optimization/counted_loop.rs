@@ -19,7 +19,16 @@ pub(crate) enum LoopBound {
     Constant(u64),
 }
 
-/// Discovered canonical counted 128-bit contiguous vector loop.
+/// Memory topology of a discovered counted 128-bit vector loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LoopAccessTopology {
+    /// Every 128-bit load/store steps by exactly 16 bytes (`scale * step == 16`).
+    Contiguous32,
+    /// At least one 128-bit load/store steps by `scale * step > 16` bytes (2D strided rows).
+    Independent16,
+}
+
+/// Discovered canonical counted 128-bit vector loop (contiguous or 2D strided).
 #[derive(Clone, Debug)]
 pub(crate) struct CountedVectorLoop {
     pub(crate) preheader_block: SelectedBlockId,
@@ -29,6 +38,7 @@ pub(crate) struct CountedVectorLoop {
     pub(crate) step: u64,
     pub(crate) step_instruction_index: usize,
     pub(crate) bound: LoopBound,
+    pub(crate) topology: LoopAccessTopology,
     pub(crate) destination_place: Option<PlaceId>,
     pub(crate) source_places: Vec<PlaceId>,
 }
@@ -131,10 +141,10 @@ pub(crate) fn discover_counted_128_loops(function: &SelectedFunction) -> Vec<Cou
             continue;
         }
 
-        // Verify the body performs at least one contiguous 16-byte load and one
-        // contiguous 16-byte store indexed by `induction_variable`, with no
-        // non-contiguous 128-bit memory accesses and no escaping body defs.
-        let Some((destination_place, source_places)) = verify_contiguous16_body(
+        // Verify the body performs at least one non-overlapping 16-byte load and one
+        // non-overlapping 16-byte store indexed by `induction_variable` (contiguous
+        // `scale * step == 16` or 2D strided `scale * step > 16`), with no escaping body defs.
+        let Some((topology, destination_place, source_places)) = verify_vector16_body(
             function,
             body,
             header.id,
@@ -153,6 +163,7 @@ pub(crate) fn discover_counted_128_loops(function: &SelectedFunction) -> Vec<Cou
             step,
             step_instruction_index,
             bound,
+            topology,
             destination_place,
             source_places,
         });
@@ -269,17 +280,18 @@ fn find_induction_step(
     found
 }
 
-fn verify_contiguous16_body(
+fn verify_vector16_body(
     function: &SelectedFunction,
     body: &SelectedBlock,
     header_id: SelectedBlockId,
     induction_variable: VirtualRegisterId,
     step: u64,
     step_instruction_index: usize,
-) -> Option<(Option<PlaceId>, Vec<PlaceId>)> {
+) -> Option<(LoopAccessTopology, Option<PlaceId>, Vec<PlaceId>)> {
     // Reject if the IV is incremented before any memory instruction uses it.
     let mut load_count = 0usize;
     let mut store_count = 0usize;
+    let mut has_strided_access = false;
     let mut destination_place: Option<PlaceId> = None;
     let mut source_places: Vec<PlaceId> = Vec::new();
     let mut body_defined_registers: Vec<VirtualRegisterId> = Vec::new();
@@ -298,13 +310,19 @@ fn verify_contiguous16_body(
             body_defined_registers.push(defined);
         }
 
-        // Check memory access contiguity (`scale * step == 16` bytes per iteration).
+        // Check memory access stride (`scale * step >= 16` bytes per iteration).
+        // `== 16` is 1D contiguous (`Contiguous32`); `> 16` is 2D strided (`Independent16`);
+        // `< 16` overlaps consecutive iterations and is refused fail-closed.
         if let SelectedInstructionKind::PackedLoad128Indexed { scale, .. } = instruction.kind {
             if position > step_instruction_index {
                 return None;
             }
-            if u64::from(scale).checked_mul(step) != Some(16) {
+            let stride_bytes = u64::from(scale).checked_mul(step)?;
+            if stride_bytes < 16 {
                 return None;
+            }
+            if stride_bytes > 16 {
+                has_strided_access = true;
             }
             let [base, index, _destination] = instruction.operands.as_slice() else {
                 return None;
@@ -323,8 +341,12 @@ fn verify_contiguous16_body(
             if position > step_instruction_index {
                 return None;
             }
-            if u64::from(scale).checked_mul(step) != Some(16) {
+            let stride_bytes = u64::from(scale).checked_mul(step)?;
+            if stride_bytes < 16 {
                 return None;
+            }
+            if stride_bytes > 16 {
+                has_strided_access = true;
             }
             let [base, index, _value] = instruction.operands.as_slice() else {
                 return None;
@@ -336,7 +358,7 @@ fn verify_contiguous16_body(
             if let Some(existing) = destination_place
                 && existing != place
             {
-                // Multiple distinct store destinations are outside PR 3's single-destination scope.
+                // Multiple distinct store destinations are outside single-destination scope.
                 return None;
             }
             destination_place = Some(place);
@@ -390,7 +412,12 @@ fn verify_contiguous16_body(
         }
     }
 
-    Some((destination_place, source_places))
+    let topology = if has_strided_access {
+        LoopAccessTopology::Independent16
+    } else {
+        LoopAccessTopology::Contiguous32
+    };
+    Some((topology, destination_place, source_places))
 }
 
 fn resolve_base_place(

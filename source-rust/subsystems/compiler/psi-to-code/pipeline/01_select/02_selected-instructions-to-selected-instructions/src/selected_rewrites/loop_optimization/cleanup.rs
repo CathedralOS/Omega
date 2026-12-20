@@ -33,6 +33,10 @@ fn packed_vec256_scalar_type() -> ScalarType {
     ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 256).expect("u256 integer type"))
 }
 
+fn packed_vec128_scalar_type() -> ScalarType {
+    ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).expect("u128 integer type"))
+}
+
 fn u64_scalar_type() -> ScalarType {
     ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 integer type"))
 }
@@ -86,14 +90,242 @@ pub(crate) fn emit_widened_contiguous32_loop(
     };
 
     // Build wide body instructions and map each 128-bit body vector def to a
-    // fresh 256-bit virtual register.
+    // fresh 256-bit virtual register. For `Independent16` 2D strided-row ops,
+    // compute `iv_next = iv + step` once and pack/unpack row pairs via
+    // `PackedInsertHigh128Of256Reg` / `PackedExtract{Low,High}128Of256Reg`.
     let original_body_instructions = function.blocks[body_index].instructions.clone();
     let mut vreg_map: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
-    let mut wide_body_instructions = Vec::with_capacity(original_body_instructions.len());
+    let mut wide_body_instructions = Vec::with_capacity(original_body_instructions.len() * 3);
     let mut wide_memory_accesses: Vec<SelectedMemoryAccess> = Vec::new();
+
+    let strided_second_iv = if plan.independent16_loads > 0 || plan.independent16_stores > 0 {
+        let Ok(step_offset) = i32::try_from(candidate.step) else {
+            return false;
+        };
+        let Some(add_row) = environment.constraint(keys.add_i64_immediate) else {
+            return false;
+        };
+        let Some(iv_class) = add_row.operands.get(1).map(|operand| operand.class) else {
+            return false;
+        };
+        let iv_next_inst_id = SelectedInstructionId(next_instruction_id);
+        let iv_next_vreg =
+            push_virtual_register(function, iv_class, u64_scalar_type(), iv_next_inst_id, 1);
+        let Some(iv_next_inst) = build_instruction(
+            &mut next_instruction_id,
+            SelectedInstructionKind::WrappingAddI64Immediate {
+                offset: step_offset,
+            },
+            keys.add_i64_immediate,
+            &[candidate.induction_variable, iv_next_vreg],
+            environment,
+            SelectedInstructionProvenance::default(),
+        ) else {
+            return false;
+        };
+        wide_body_instructions.push(iv_next_inst);
+        Some(iv_next_vreg)
+    } else {
+        None
+    };
 
     for &(position, spec) in &plan.body_specs {
         let original = &original_body_instructions[position];
+        if spec.role == WidenedOpRole::StridedLoad {
+            let Some(second_iv) = strided_second_iv else {
+                return false;
+            };
+            let Some(insert_key) = keys.packed_insert_high_128_of_256_reg else {
+                return false;
+            };
+            let Some(load_row) = environment.constraint(original.constraint) else {
+                return false;
+            };
+            let Some(insert_row) = environment.constraint(insert_key) else {
+                return false;
+            };
+            let [base_op, _idx_op, dst_op] = original.operands.as_slice() else {
+                return false;
+            };
+            let row0_id = SelectedInstructionId(next_instruction_id);
+            let row0_vreg = push_virtual_register(
+                function,
+                load_row.operands[2].class,
+                packed_vec128_scalar_type(),
+                row0_id,
+                2,
+            );
+            let Some(load0) = build_instruction(
+                &mut next_instruction_id,
+                original.kind,
+                original.constraint,
+                &[
+                    base_op.virtual_register,
+                    candidate.induction_variable,
+                    row0_vreg,
+                ],
+                environment,
+                original.provenance.clone(),
+            ) else {
+                return false;
+            };
+            let row1_id = SelectedInstructionId(next_instruction_id);
+            let row1_vreg = push_virtual_register(
+                function,
+                load_row.operands[2].class,
+                packed_vec128_scalar_type(),
+                row1_id,
+                2,
+            );
+            let Some(load1) = build_instruction(
+                &mut next_instruction_id,
+                original.kind,
+                original.constraint,
+                &[base_op.virtual_register, second_iv, row1_vreg],
+                environment,
+                original.provenance.clone(),
+            ) else {
+                return false;
+            };
+            let insert_id = SelectedInstructionId(next_instruction_id);
+            let paired_vreg = push_virtual_register(
+                function,
+                insert_row.operands[2].class,
+                packed_vec256_scalar_type(),
+                insert_id,
+                2,
+            );
+            let Some(insert_inst) = build_instruction(
+                &mut next_instruction_id,
+                SelectedInstructionKind::PackedInsertHigh128Of256Reg,
+                insert_key,
+                &[row0_vreg, row1_vreg, paired_vreg],
+                environment,
+                original.provenance.clone(),
+            ) else {
+                return false;
+            };
+            if let Some(existing_access) = function
+                .memory_accesses
+                .iter()
+                .find(|access| access.instruction == original.id)
+                .cloned()
+            {
+                wide_memory_accesses.push(SelectedMemoryAccess {
+                    instruction: row0_id,
+                    ..existing_access.clone()
+                });
+                wide_memory_accesses.push(SelectedMemoryAccess {
+                    instruction: row1_id,
+                    ..existing_access
+                });
+            }
+            vreg_map.push((dst_op.virtual_register, paired_vreg));
+            wide_body_instructions.push(load0);
+            wide_body_instructions.push(load1);
+            wide_body_instructions.push(insert_inst);
+            continue;
+        }
+        if spec.role == WidenedOpRole::StridedStore {
+            let Some(second_iv) = strided_second_iv else {
+                return false;
+            };
+            let Some(extract_key) = keys.packed_extract_128_of_256_reg else {
+                return false;
+            };
+            let Some(extract_row) = environment.constraint(extract_key) else {
+                return false;
+            };
+            let [base_op, _idx_op, val_op] = original.operands.as_slice() else {
+                return false;
+            };
+            let Some(val_ymm) = lookup_mapped(&vreg_map, val_op.virtual_register) else {
+                return false;
+            };
+            let lo_id = SelectedInstructionId(next_instruction_id);
+            let lo_vreg = push_virtual_register(
+                function,
+                extract_row.operands[1].class,
+                packed_vec128_scalar_type(),
+                lo_id,
+                1,
+            );
+            let Some(extract_lo) = build_instruction(
+                &mut next_instruction_id,
+                SelectedInstructionKind::PackedExtractLow128Of256Reg,
+                extract_key,
+                &[val_ymm, lo_vreg],
+                environment,
+                original.provenance.clone(),
+            ) else {
+                return false;
+            };
+            let hi_id = SelectedInstructionId(next_instruction_id);
+            let hi_vreg = push_virtual_register(
+                function,
+                extract_row.operands[1].class,
+                packed_vec128_scalar_type(),
+                hi_id,
+                1,
+            );
+            let Some(extract_hi) = build_instruction(
+                &mut next_instruction_id,
+                SelectedInstructionKind::PackedExtractHigh128Of256Reg,
+                extract_key,
+                &[val_ymm, hi_vreg],
+                environment,
+                original.provenance.clone(),
+            ) else {
+                return false;
+            };
+            let store0_id = SelectedInstructionId(next_instruction_id);
+            let Some(store0) = build_instruction(
+                &mut next_instruction_id,
+                original.kind,
+                original.constraint,
+                &[
+                    base_op.virtual_register,
+                    candidate.induction_variable,
+                    lo_vreg,
+                ],
+                environment,
+                original.provenance.clone(),
+            ) else {
+                return false;
+            };
+            let store1_id = SelectedInstructionId(next_instruction_id);
+            let Some(store1) = build_instruction(
+                &mut next_instruction_id,
+                original.kind,
+                original.constraint,
+                &[base_op.virtual_register, second_iv, hi_vreg],
+                environment,
+                original.provenance.clone(),
+            ) else {
+                return false;
+            };
+            if let Some(existing_access) = function
+                .memory_accesses
+                .iter()
+                .find(|access| access.instruction == original.id)
+                .cloned()
+            {
+                wide_memory_accesses.push(SelectedMemoryAccess {
+                    instruction: store0_id,
+                    ..existing_access.clone()
+                });
+                wide_memory_accesses.push(SelectedMemoryAccess {
+                    instruction: store1_id,
+                    ..existing_access
+                });
+            }
+            wide_body_instructions.push(extract_lo);
+            wide_body_instructions.push(extract_hi);
+            wide_body_instructions.push(store0);
+            wide_body_instructions.push(store1);
+            continue;
+        }
+
         let Some(constraint_row) = environment.constraint(spec.constraint_key) else {
             return false;
         };

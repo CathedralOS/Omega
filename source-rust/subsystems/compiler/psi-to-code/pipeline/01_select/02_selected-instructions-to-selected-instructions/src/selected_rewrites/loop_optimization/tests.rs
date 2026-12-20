@@ -10,7 +10,7 @@ use selected_instructions::{
 };
 use semantic_vocabulary::{
     BlockId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, PlaceId, ScalarType,
-    StructuralTypeId,
+    StructuralTypeId, ValueId,
 };
 use target::NativeTarget;
 use target_vocabulary::{
@@ -19,7 +19,9 @@ use target_vocabulary::{
 };
 use terminal_psi::{StructuralAccess, StructuralMultiplicity, StructuralParameterDeclaration};
 
-use super::{LoopFeatureAvailability, optimize_function_loops};
+use super::{
+    LoopFeatureAvailability, optimize_function_loops, optimize_function_loops_with_policies,
+};
 
 fn u64_type() -> ScalarType {
     ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"))
@@ -78,6 +80,7 @@ fn disjoint_contract() -> LegalizedStructuralContract {
         ],
         structural_places: Vec::new(),
         entry_claims: Vec::new(),
+        block_entry_claims: Vec::new(),
         published_service_ceiling: Vec::new(),
     }
 }
@@ -627,4 +630,571 @@ fn non_contiguous_stride_and_unsupported_op_fail_closed() {
     );
     assert_eq!(unproved_report.widened_loops, 0);
     assert_eq!(unproved_fn, unproved_original);
+
+    // Overlapping stride (`scale = 4, step = 2` -> 8 bytes/iter < 16 bytes) fails closed.
+    let mut overlap_fn = build_128b_loop_function(
+        &environment,
+        None,
+        4,
+        2,
+        SelectedInstructionKind::PackedAddF32x4Reg,
+        keys.packed_add_f32x4_reg.unwrap(),
+    );
+    let overlap_original = overlap_fn.clone();
+    let overlap_report = optimize_function_loops(
+        &mut overlap_fn,
+        Some(&contract),
+        &environment,
+        LoopFeatureAvailability::GuaranteedAvx2,
+    );
+    assert_eq!(overlap_report.widened_loops, 0);
+    assert_eq!(overlap_fn, overlap_original);
+}
+
+#[test]
+fn strided_2d_compute_heavy_in_lanes_loop_emits_paired_ymm_and_passes_invariants() {
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let keys = environment.selected_keys();
+    let contract = disjoint_contract();
+    let load128_key = keys.packed_load32_indexed.expect("packed_load32_indexed");
+    let store128_key = keys.packed_store32_indexed.expect("packed_store32_indexed");
+    let vec_bin_key = keys.packed_add_f32x4_reg.expect("vec128 binary key");
+    let vec_un_key = keys.packed_copy_128_reg.expect("vec128 unary key");
+    let mulhrs_key = keys
+        .packed_mul_high_round_scale_i16x8_reg
+        .expect("mulhrs i16x8 key");
+
+    let gpr_class = environment.constraint(keys.add_i64).unwrap().operands[0].class;
+    let vec128_class = environment.constraint(load128_key).unwrap().operands[2].class;
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let u128_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+
+    let dst_ptr = VirtualRegisterId(0);
+    let src_a_ptr = VirtualRegisterId(1);
+    let src_b_ptr = VirtualRegisterId(2);
+    let limit_reg = VirtualRegisterId(3);
+    let iv_reg = VirtualRegisterId(4);
+    let v_a = VirtualRegisterId(5);
+    let v_b = VirtualRegisterId(6);
+    let v_w_a = VirtualRegisterId(7);
+    let v_w_b = VirtualRegisterId(8);
+    let v_sum = VirtualRegisterId(9);
+    let v_scaled = VirtualRegisterId(10);
+    let v_clamped_lo = VirtualRegisterId(11);
+    let v_clamped_hi = VirtualRegisterId(12);
+    let v_packed = VirtualRegisterId(13);
+
+    let make_vreg = |id: VirtualRegisterId, scalar_type, class, origin| VirtualRegister {
+        id,
+        scalar_type,
+        class,
+        origin,
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    let virtual_registers = vec![
+        make_vreg(
+            dst_ptr,
+            u64_ty,
+            gpr_class,
+            VirtualRegisterOrigin::StructuralParameter {
+                place: PlaceId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+        ),
+        make_vreg(
+            src_a_ptr,
+            u64_ty,
+            gpr_class,
+            VirtualRegisterOrigin::StructuralParameter {
+                place: PlaceId::new(2).unwrap(),
+                parameter_index: 1,
+            },
+        ),
+        make_vreg(
+            src_b_ptr,
+            u64_ty,
+            gpr_class,
+            VirtualRegisterOrigin::StructuralParameter {
+                place: PlaceId::new(3).unwrap(),
+                parameter_index: 2,
+            },
+        ),
+        make_vreg(
+            limit_reg,
+            u64_ty,
+            gpr_class,
+            VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 3,
+            },
+        ),
+        make_vreg(
+            iv_reg,
+            u64_ty,
+            gpr_class,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(0),
+                operand: 0,
+            },
+        ),
+        make_vreg(
+            v_a,
+            u128_ty,
+            vec128_class,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(4),
+                operand: 2,
+            },
+        ),
+        make_vreg(
+            v_b,
+            u128_ty,
+            vec128_class,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(5),
+                operand: 2,
+            },
+        ),
+        make_vreg(
+            v_w_a,
+            u128_ty,
+            vec128_class,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(6),
+                operand: 1,
+            },
+        ),
+        make_vreg(
+            v_w_b,
+            u128_ty,
+            vec128_class,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(7),
+                operand: 1,
+            },
+        ),
+        make_vreg(
+            v_sum,
+            u128_ty,
+            vec128_class,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(8),
+                operand: 2,
+            },
+        ),
+        make_vreg(
+            v_scaled,
+            u128_ty,
+            vec128_class,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(9),
+                operand: 2,
+            },
+        ),
+        make_vreg(
+            v_clamped_lo,
+            u128_ty,
+            vec128_class,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(10),
+                operand: 2,
+            },
+        ),
+        make_vreg(
+            v_clamped_hi,
+            u128_ty,
+            vec128_class,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(11),
+                operand: 2,
+            },
+        ),
+        make_vreg(
+            v_packed,
+            u128_ty,
+            vec128_class,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(12),
+                operand: 2,
+            },
+        ),
+    ];
+
+    let edge = |target: u32| SelectedSuccessor {
+        block: SelectedBlockId(target),
+        source_target: BlockId::new(u64::from(target) + 1).unwrap(),
+        psi_edge: Some(EdgeId::new(1).unwrap()),
+        role: SelectedSuccessorRole::Semantic,
+        bindings: Vec::new(),
+        structural_bindings: Vec::new(),
+        structural_case: None,
+        work: Vec::new(),
+    };
+
+    // 2D strided row loop: `scale = 1, step = 64` (64-byte row stride > 16B).
+    let preheader = SelectedBlock {
+        id: SelectedBlockId(0),
+        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+        instructions: vec![inst(
+            0,
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(0),
+            },
+            keys.materialize_i64,
+            &[iv_reg],
+            &environment,
+        )],
+        terminator: SelectedTerminator::Jump {
+            instruction: inst(
+                1,
+                SelectedInstructionKind::Jump,
+                keys.jump,
+                &[],
+                &environment,
+            ),
+            successor: edge(1),
+        },
+    };
+    let header = SelectedBlock {
+        id: SelectedBlockId(1),
+        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+        instructions: vec![inst(
+            2,
+            SelectedInstructionKind::CompareI64,
+            keys.compare_i64,
+            &[iv_reg, limit_reg],
+            &environment,
+        )],
+        terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+            instruction: inst(
+                3,
+                SelectedInstructionKind::ConditionalBranchU64LessThan,
+                keys.conditional_branch,
+                &[],
+                &environment,
+            ),
+            when_less: edge(2),
+            when_not_less: edge(3),
+        },
+    };
+    let body = SelectedBlock {
+        id: SelectedBlockId(2),
+        origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+        instructions: vec![
+            inst(
+                4,
+                SelectedInstructionKind::PackedLoad128Indexed {
+                    byte_offset: 0,
+                    scale: 1,
+                },
+                load128_key,
+                &[src_a_ptr, iv_reg, v_a],
+                &environment,
+            ),
+            inst(
+                5,
+                SelectedInstructionKind::PackedLoad128Indexed {
+                    byte_offset: 0,
+                    scale: 1,
+                },
+                load128_key,
+                &[src_b_ptr, iv_reg, v_b],
+                &environment,
+            ),
+            inst(
+                6,
+                SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg,
+                vec_un_key,
+                &[v_a, v_w_a],
+                &environment,
+            ),
+            inst(
+                7,
+                SelectedInstructionKind::PackedWidenHighU8x16ToI16x8Reg,
+                vec_un_key,
+                &[v_b, v_w_b],
+                &environment,
+            ),
+            inst(
+                8,
+                SelectedInstructionKind::PackedAddI16x8Reg,
+                vec_bin_key,
+                &[v_w_a, v_w_b, v_sum],
+                &environment,
+            ),
+            inst(
+                9,
+                SelectedInstructionKind::PackedMulHighRoundScaleI16x8Reg,
+                mulhrs_key,
+                &[v_sum, v_w_a, v_scaled],
+                &environment,
+            ),
+            inst(
+                10,
+                SelectedInstructionKind::PackedMinI16x8Reg,
+                vec_bin_key,
+                &[v_scaled, v_w_b, v_clamped_lo],
+                &environment,
+            ),
+            inst(
+                11,
+                SelectedInstructionKind::PackedMaxI16x8Reg,
+                vec_bin_key,
+                &[v_clamped_lo, v_w_a, v_clamped_hi],
+                &environment,
+            ),
+            inst(
+                12,
+                SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16SaturatingReg,
+                vec_bin_key,
+                &[v_clamped_hi, v_sum, v_packed],
+                &environment,
+            ),
+            inst(
+                13,
+                SelectedInstructionKind::PackedStore128Indexed {
+                    byte_offset: 0,
+                    scale: 1,
+                },
+                store128_key,
+                &[dst_ptr, iv_reg, v_packed],
+                &environment,
+            ),
+            inst(
+                14,
+                SelectedInstructionKind::WrappingAddI64Immediate { offset: 64 },
+                keys.add_i64_immediate,
+                &[iv_reg, iv_reg],
+                &environment,
+            ),
+        ],
+        terminator: SelectedTerminator::Jump {
+            instruction: inst(
+                15,
+                SelectedInstructionKind::Jump,
+                keys.jump,
+                &[],
+                &environment,
+            ),
+            successor: edge(1),
+        },
+    };
+    let exit = SelectedBlock {
+        id: SelectedBlockId(3),
+        origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+        instructions: Vec::new(),
+        terminator: SelectedTerminator::Return {
+            instruction: inst(
+                16,
+                SelectedInstructionKind::ReturnUnit,
+                keys.return_unit,
+                &[],
+                &environment,
+            ),
+            psi_return_edge: EdgeId::new(2).unwrap(),
+        },
+    };
+
+    let mut function = SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: TerminalPsiProvenance::default(),
+            structural: Some(contract.clone()),
+            structural_block_parameters: Vec::new(),
+            local_storage_slots: Vec::new(),
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: Vec::new(),
+            boundary_settlements: Vec::new(),
+            virtual_registers,
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: SelectedBlocks::from(vec![preheader, header, body, exit]),
+    };
+
+    let report = optimize_function_loops(
+        &mut function,
+        Some(&contract),
+        &environment,
+        LoopFeatureAvailability::GuaranteedAvx2,
+    );
+    assert_eq!(report.widened_loops, 1);
+
+    // Verify paired-row pack/unpack and InLanes 256-bit AVX2 ops were emitted.
+    assert!(
+        function
+            .instructions()
+            .any(|row| row.kind == SelectedInstructionKind::PackedInsertHigh128Of256Reg)
+    );
+    assert!(
+        function
+            .instructions()
+            .any(|row| row.kind == SelectedInstructionKind::PackedWidenLowInLanesU8x32Reg)
+    );
+    assert!(
+        function
+            .instructions()
+            .any(|row| row.kind == SelectedInstructionKind::PackedWidenHighInLanesU8x32Reg)
+    );
+    assert!(
+        function
+            .instructions()
+            .any(|row| row.kind == SelectedInstructionKind::PackedMulHighRoundScaleI16x16Reg)
+    );
+    assert!(function.instructions().any(|row| {
+        row.kind == SelectedInstructionKind::PackedNarrowPairInLanesI16x16ToU8x32Reg
+    }));
+    assert!(
+        function
+            .instructions()
+            .any(|row| row.kind == SelectedInstructionKind::PackedExtractLow128Of256Reg)
+    );
+    assert!(
+        function
+            .instructions()
+            .any(|row| row.kind == SelectedInstructionKind::PackedExtractHigh128Of256Reg)
+    );
+
+    let mut scratch = SelectedInvariantScratch::default();
+    verify_selected_function_invariants_with_scratch(&function, &mut scratch)
+        .expect("widened 2D strided-row function must satisfy all selected-function invariants");
+}
+
+#[test]
+fn runtime_cpu_supports_avx2_guard_enables_widening_and_disabled_policy_refuses() {
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let keys = environment.selected_keys();
+    let contract = disjoint_contract();
+    let probe_key = keys.cpu_feature_probe.expect("cpu_feature_probe key");
+    let gpr_class = environment.constraint(keys.add_i64).unwrap().operands[0].class;
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+    let mut base_function = build_128b_loop_function(
+        &environment,
+        None,
+        4,
+        4,
+        SelectedInstructionKind::PackedAddF32x4Reg,
+        keys.packed_add_f32x4_reg.unwrap(),
+    );
+
+    // Prepend a runtime `CpuFeatureProbe(Avx2)` guard block (SelectedBlockId(4)) that
+    // branches to the loop preheader (SelectedBlockId(0)) when AVX2 is present and to
+    // the exit block (SelectedBlockId(3)) otherwise.
+    let probe_reg = VirtualRegisterId(base_function.virtual_registers.len() as u32);
+    let next_id = base_function
+        .instructions_and_terminators()
+        .map(|row| row.id.0)
+        .max()
+        .unwrap_or(0)
+        + 1;
+    Arc::make_mut(&mut base_function.contracts)
+        .virtual_registers
+        .push(VirtualRegister {
+            id: probe_reg,
+            scalar_type: u64_ty,
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(next_id),
+                operand: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+    let edge = |target: u32| SelectedSuccessor {
+        block: SelectedBlockId(target),
+        source_target: BlockId::new(u64::from(target) + 1).unwrap(),
+        psi_edge: Some(EdgeId::new(1).unwrap()),
+        role: SelectedSuccessorRole::Semantic,
+        bindings: Vec::new(),
+        structural_bindings: Vec::new(),
+        structural_case: None,
+        work: Vec::new(),
+    };
+    let guard_block = SelectedBlock {
+        id: SelectedBlockId(4),
+        origin: SelectedBlockOrigin::Source(BlockId::new(5).unwrap()),
+        instructions: vec![
+            inst(
+                next_id,
+                SelectedInstructionKind::RegisterAccess {
+                    operation: selected_instructions::RegisterOperation::CpuFeatureProbe(
+                        target::CpuFeature::X86_64(target::X86TargetFeature::Avx2),
+                    ),
+                },
+                probe_key,
+                &[probe_reg],
+                &environment,
+            ),
+            inst(
+                next_id + 1,
+                SelectedInstructionKind::CompareI64Zero,
+                keys.compare_i64_zero,
+                &[probe_reg],
+                &environment,
+            ),
+        ],
+        terminator: SelectedTerminator::ConditionalBranch {
+            instruction: inst(
+                next_id + 2,
+                SelectedInstructionKind::ConditionalBranchNonZero,
+                keys.conditional_branch,
+                &[],
+                &environment,
+            ),
+            when_nonzero: edge(0),
+            when_zero: edge(3),
+        },
+    };
+    base_function.blocks.push(guard_block);
+    base_function.entry_block = SelectedBlockId(4);
+
+    // 1. Baseline x86-64 policies (Avx2 = Runtime): dominating probe enables widening!
+    let runtime_policies = target::target_cpu_feature_policies(
+        target::TargetProfile::LinuxX64,
+        target::X86FeatureSet::EMPTY,
+        &[],
+    )
+    .unwrap()
+    .unwrap();
+    let mut guarded_fn = base_function.clone();
+    let runtime_report = optimize_function_loops_with_policies(
+        &mut guarded_fn,
+        Some(&contract),
+        &environment,
+        runtime_policies,
+    );
+    assert_eq!(runtime_report.widened_loops, 1);
+    assert!(
+        guarded_fn
+            .instructions()
+            .any(|row| row.kind == SelectedInstructionKind::PackedAddF32x8Reg)
+    );
+    let mut scratch = SelectedInvariantScratch::default();
+    verify_selected_function_invariants_with_scratch(&guarded_fn, &mut scratch)
+        .expect("runtime-guarded widened function must satisfy selected-function invariants");
+
+    // 2. Disabled Avx2 policy: must refuse fail-closed even inside the probed branch!
+    let disabled_policies = target::target_cpu_feature_policies(
+        target::TargetProfile::LinuxX64,
+        target::X86FeatureSet::EMPTY,
+        &[(
+            target::CpuFeature::X86_64(target::X86TargetFeature::Avx2),
+            target::CpuFeaturePolicy::Disabled,
+        )],
+    )
+    .unwrap()
+    .unwrap();
+    let mut disabled_fn = base_function.clone();
+    let disabled_report = optimize_function_loops_with_policies(
+        &mut disabled_fn,
+        Some(&contract),
+        &environment,
+        disabled_policies,
+    );
+    assert_eq!(disabled_report.widened_loops, 0);
+    assert_eq!(disabled_fn, base_function);
 }
