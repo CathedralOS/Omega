@@ -346,6 +346,28 @@ fn infers_constant_carriers_from_dependencies_and_rejects_cycles() {
 }
 
 #[test]
+fn cyclic_constant_uses_keep_the_inference_diagnostic() {
+    let source = "const first = second; const second: u8 = 3; machine read() -> u8 { first }";
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    for invalid in [
+        source.replace("first = second", "first = first"),
+        source.replace("second: u8 = 3", "second = third; const third = second"),
+    ] {
+        let typed = parse_resolve_and_type(&invalid);
+        assert!(typed.resolved.is_ok(), "{invalid}");
+        assert!(
+            typed
+                .refusals()
+                .iter()
+                .any(|refusal| refusal.kind == TypeRefusalKind::MissingAnnotation),
+            "{invalid}: {:?}",
+            typed.typing_diagnostics()
+        );
+    }
+}
+
+#[test]
 fn operation_record_calls_check_the_applied_member_signature() {
     let source = "
         trait Codec<Element> { machine encode(value: Element) -> u32 reaches none; }
