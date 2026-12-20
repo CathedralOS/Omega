@@ -728,6 +728,10 @@ fn dependent_argument_matches(
                     StructuralTypeShape::Record { storage: left, .. },
                     StructuralTypeShape::Record { storage: right, .. },
                 ) => left == right,
+                (
+                    StructuralTypeShape::TargetSum { storage: left, .. },
+                    StructuralTypeShape::TargetSum { storage: right, .. },
+                ) => left == right,
                 (StructuralTypeShape::Sum { .. }, StructuralTypeShape::Sum { .. })
                 | (StructuralTypeShape::Mixed { .. }, StructuralTypeShape::Mixed { .. }) => true,
                 _ => false,
@@ -1064,5 +1068,96 @@ mod visited_type_pair_set_tests {
             let id = StructuralTypeId::new(256 + offset * 5).unwrap();
             assert!(!seen.insert(id));
         }
+    }
+
+    #[test]
+    fn dependent_argument_matches_target_sum_only_with_matching_storage() {
+        use semantic_vocabulary::{
+            ContractId, IntegerSign, IntegerType, MachineId, ScalarType, StructuralCaseId,
+            StructuralFieldId,
+        };
+        use terminal_psi::{
+            BindingRelevance, LayoutApplicationId, MachineContract, RegisterTargetApplicability,
+            StructuralCaseDeclaration, StructuralFieldDeclaration, StructuralFieldType,
+            StructuralMultiplicity, StructuralSumStorage, StructuralTypeDeclaration,
+            StructuralTypeShape, TerminalIdentityIndex, TerminalMachine, TerminalModule,
+        };
+
+        let mut module = TerminalModule::declarations();
+        let make_target_sum = |id: u64, app: u32| StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex(10),
+            id: StructuralTypeId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::TargetSum {
+                storage: StructuralSumStorage::Target(LayoutApplicationId(app)),
+                fields: vec![StructuralFieldDeclaration {
+                    declaration_identity: TerminalIdentityIndex(20),
+                    inline_carrier: None,
+                    id: StructuralFieldId::new(id * 10 + 1).unwrap(),
+                    identity: TerminalIdentityIndex(21),
+                    relevance: BindingRelevance::Relevant,
+                    field_type: StructuralFieldType::Scalar(ScalarType::Integer(
+                        IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+                    )),
+                    storage: None,
+                }],
+                cases: vec![StructuralCaseDeclaration {
+                    declaration_identity: TerminalIdentityIndex(30),
+                    id: StructuralCaseId::new(id * 10 + 2).unwrap(),
+                    identity: TerminalIdentityIndex(31),
+                    fields: Vec::new(),
+                }],
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+        module.types.structural_types.push(make_target_sum(1, 1));
+        module.types.structural_types.push(make_target_sum(2, 1));
+        module.types.structural_types.push(make_target_sum(3, 2));
+
+        let machine = TerminalMachine {
+            id: MachineId::new(1).unwrap(),
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: Vec::new(),
+            call_formations: Vec::new(),
+            block_entry_claims: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: semantic_vocabulary::BlockId::new(1).unwrap(),
+            blocks: Vec::new(),
+            contract: MachineContract::empty(ContractId::new(1).unwrap()),
+        };
+        assert!(super::dependent_argument_matches(
+            &module,
+            &machine,
+            &machine,
+            &[],
+            StructuralTypeId::new(1).unwrap(),
+            StructuralTypeId::new(2).unwrap(),
+            Some(&[]),
+            None,
+            false,
+        ));
+        assert!(!super::dependent_argument_matches(
+            &module,
+            &machine,
+            &machine,
+            &[],
+            StructuralTypeId::new(1).unwrap(),
+            StructuralTypeId::new(3).unwrap(),
+            Some(&[]),
+            None,
+            false,
+        ));
     }
 }

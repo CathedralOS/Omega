@@ -21,6 +21,7 @@ pub fn validate_vacant_structural_local_declaration(
         StructuralTypeShape::Record { .. }
             | StructuralTypeShape::Sum { .. }
             | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
     );
     let projected = &result.projected_qualifications;
     let declares_contents = record
@@ -58,4 +59,64 @@ pub fn validate_vacant_structural_local<'a>(
         return Err("structural local repeats its storage type declaration");
     }
     validate_vacant_structural_local_declaration(declaration, result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_vacant_structural_local_declaration;
+    use semantic_vocabulary::{PlaceId, StructuralDomainId, StructuralTypeId};
+    use terminal_psi::{
+        LayoutApplicationId, StructuralMultiplicity, StructuralOperationResult,
+        StructuralPathQualification, StructuralPathSegment, StructuralSumStorage,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    #[test]
+    fn vacant_structural_local_accepts_target_sum_qualifications_and_rejects_custody() {
+        let ty = StructuralTypeId::new(1).unwrap();
+        let decl = StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: ty,
+            identity: TerminalIdentityIndex(1),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Affine,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::TargetSum {
+                storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                fields: Vec::new(),
+                cases: Vec::new(),
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+        let domain = StructuralDomainId::new(1).unwrap();
+        let mut result = StructuralOperationResult {
+            place: PlaceId::new(1).unwrap(),
+            structural_type: ty,
+            multiplicity: StructuralMultiplicity::Affine,
+            qualifications: vec![domain],
+            projected_qualifications: vec![StructuralPathQualification {
+                path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(2))],
+                domain,
+            }],
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+            claims: Vec::new(),
+        };
+        assert_eq!(
+            validate_vacant_structural_local_declaration(&decl, &result),
+            Ok(())
+        );
+        result
+            .claims
+            .push(terminal_psi::StructuralResultClaimBinding {
+                claim: semantic_vocabulary::ClaimId::new(1).unwrap(),
+                path: Vec::new(),
+            });
+        assert!(validate_vacant_structural_local_declaration(&decl, &result).is_err());
+    }
 }
