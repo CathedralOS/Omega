@@ -316,6 +316,42 @@ struct LoweredExport {
     target: semantic_vocabulary::source_selections::ProductTarget,
     machine: semantic_vocabulary::MachineId,
 }
+// Both a named function export and a callback address in exported data
+// enter Omega without a caller that can receive an unwinding crash.
+fn validate_foreign_crash_routes(
+    module: &terminal_psi::Psi,
+    exports: &[LoweredExport],
+    data: &[checked_program_to_psi::ExportedDataObject],
+) -> Result<(), Vec<Diagnostic>> {
+    let functions = exports
+        .iter()
+        .map(|export| (export.machine, &export.declaration_path));
+    let callbacks = data.iter().flat_map(|object| {
+        object
+            .relocations
+            .iter()
+            .map(|relocation| (relocation.target_machine, &object.declaration_path))
+    });
+    for (machine_id, path) in functions.chain(callbacks) {
+        let machine = module.machine(machine_id).ok_or_else(|| {
+            vec![
+                Diagnostic::error(format!("foreign export `{path}` has no checked machine"))
+                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+            ]
+        })?;
+        if machine
+            .crash_routes
+            .iter()
+            .chain(machine.declared_crash_routes.iter().flatten())
+            .any(|route| route.cause == semantic_vocabulary::CrashCause::Trap)
+        {
+            return Err(vec![Diagnostic::error(format!(
+                "foreign export `{path}` may unwind `Trap` across foreign frames. Declare `crashes none` or use abort-only boundary handling."
+            )).with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)]);
+        }
+    }
+    Ok(())
+}
 
 /// End-to-end zero-`TypedTrees` Product compilation result combining
 /// Product preparation (`prepare_product_from_side_tables`) with Stage 05/06/07
@@ -3170,6 +3206,11 @@ fn compile_product_for_extent_target(
             },
         )
     })?;
+    validate_foreign_crash_routes(
+        &checked.program().elaboration().module,
+        &exports,
+        &exported_data,
+    )?;
     let advisories = timings.record_result(stages::ADVISORIES, || {
         Ok::<_, Vec<Diagnostic>>(accepted_advisories.get().to_vec())
     })?;

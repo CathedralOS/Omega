@@ -2,7 +2,7 @@
 // relocations (`FunctionObjectSections`) for one placed function body
 // (`assemble`). We declare function symbols in `.text` (naming the semantic
 // entry via `entry_symbol_name` and private machines
-// `omega_terminal_machine_<id>`), derive per-function unwind plans from
+// `omega_terminal_machine_<ordinal>`), derive per-function unwind plans from
 // stage-11 protocol steps and stage-13 frame applications (`function_unwinds`),
 // resolve fixed-activation calls, declare private addresses, place byte-literal,
 // code-descriptor, and native-code-layout pools, declare image-residence
@@ -122,14 +122,16 @@ pub(crate) fn assemble(source: &ObjectPublication) -> Result<FunctionObjectSecti
     let text = source.text();
     let mut object = ObjectPlan::with_capacity(text.target, 1, text.functions.len());
     let mut functions = Vec::with_capacity(text.functions.len());
-    for placed in &text.functions {
+    // Machine IDs include roots from other deployments. Only the local
+    // placement order belongs in this object's private symbol names.
+    for (position, placed) in text.functions.iter().enumerate() {
         let offset = host(placed.section_offset)?;
         let length = host(placed.byte_count)?;
         let symbol = object.layout.symbols.insert(SymbolPlan {
             name: if placed.machine == text.semantic_entry {
                 entry_symbol_name(text.target)
             } else {
-                format!("omega_terminal_machine_{}", placed.machine.get())
+                format!("omega_terminal_machine_{}", position + 1)
             },
             section: SymbolSection::Section(SectionKind::Text),
             offset,
