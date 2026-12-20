@@ -787,6 +787,128 @@ machine mk_int256_row_base(
     }
 }
 
+// A binary row needs at most two loads, one operation and a store per half,
+// plus the frame address. Keep the emitted instructions and extents for assertions.
+data BinarySelection [copy] {
+    status: u8;
+    state: |pf8|::PackedEmitState;
+    instructions: [|fsl|::EmittedInst; 9];
+    footprints: [|fsl|::EmittedFootprint; 6];
+}
+
+machine select_binary_row(
+    operation: |pi256|::Int256BinOp,
+    input_bytes: u32,
+    use_256: bool,
+    missing_key: u64
+) -> BinarySelection {
+    mutable keys: [u32; |pi256|::SEM_KEY_COUNT];
+    fill_sem_keys_loop(@mutable keys[..], 0u64);
+    match !use_256 {
+        true -> {
+            keys[|pi256|::SEM_PACKED_LOAD_256] = 0u32;
+            keys[|pi256|::SEM_PACKED_STORE_256] = 0u32;
+        },
+        false -> {}
+    };
+    match missing_key < keys.length {
+        true -> {
+            keys[missing_key] = 0u32;
+        },
+        false -> {}
+    };
+    mutable registers: [|pf8|::PackedVreg; 8];
+    mutable slots: [|fsl|::EmittedLocalSlot; 1];
+    mutable pointers: [|fsl|::EmittedPointer; 1];
+    mutable row: |pi256|::Int256RowSpec = mk_int256_row_base(101u64, |pi256|::Int256Family::IntBinary, 81u64, 32u32, input_bytes);
+    row.bin_op = operation;
+    mutable selected: BinarySelection;
+    selected.state = mk_packed_state(false, use_256);
+    let status: u8 = |pi256|::emit_int256(
+        @mutable selected.state,
+        @mutable registers[..],
+        @mutable selected.instructions[..],
+        @mutable selected.footprints[..],
+        @mutable slots[..],
+        @mutable pointers[..],
+        @keys[..],
+        |pi256|::Int256TargetCaps { .. },
+        row
+    );
+    selected.status = status;
+    selected
+}
+
+public machine test_int256_concatenation_reads_two_halves_in_order()
+    satisfies StructuralScalarsAndBitfieldsTests::run
+    crashes? Trap {
+    check_halves(|pi256|::Int256BinOp::ConcatPairU8x16ToU8x32);
+    check_halves(|pi256|::Int256BinOp::ConcatPairI16x8ToI16x16);
+    check_halves(|pi256|::Int256BinOp::ConcatPairI32x4ToI32x8);
+
+    let join: |pi256|::Int256BinOp = |pi256|::Int256BinOp::ConcatPairI32x4ToI32x8;
+    assert_true(select_binary_row(join, 32, true, |pi256|::SEM_KEY_COUNT).status == |pf8|::PF_ERR_INVALID);
+    assert_true(select_binary_row(join, 16, true, |pi256|::SEM_PACKED_LOAD_128).status == |pf8|::PF_ERR_INVALID);
+    assert_true(select_binary_row(join, 16, true, |pi256|::SEM_PACKED_INSERT_HIGH_128_OF_256_REG).status == |pf8|::PF_ERR_INVALID);
+
+    machine check_halves(
+        operation: |pi256|::Int256BinOp
+    )
+        crashes? Trap {
+        let wide: BinarySelection = select_binary_row(operation, 16, true, |pi256|::SEM_PACKED_BLEND_HALVES_I256_REG);
+        assert_true(wide.status == |pf8|::PF_OK && wide.state.inst_len == 5 && wide.state.fp_len == 3);
+        assert_true(wide.instructions[1].kind == |pf8|::PIK_PACKED_LOAD_128 && wide.instructions[2].kind == |pf8|::PIK_PACKED_LOAD_128);
+        assert_true(wide.instructions[3].kind == |pi256|::I256_IK_INSERT_HIGH_128_OF_256_REG && wide.instructions[4].kind == |pf8|::PIK_PACKED_STORE_256);
+        assert_true(wide.instructions[3].op0 == wide.instructions[1].op1 && wide.instructions[3].op1 == wide.instructions[2].op1);
+        assert_true(wide.footprints[0].place == 1 && wide.footprints[0].byte_count == 16);
+        assert_true(wide.footprints[1].place == 2 && wide.footprints[1].byte_count == 16);
+        assert_true(wide.footprints[2].byte_count == 32);
+
+        let halves: BinarySelection = select_binary_row(operation, 16, false, |pi256|::SEM_PACKED_INSERT_HIGH_128_OF_256_REG);
+        assert_true(halves.status == |pf8|::PF_OK && halves.state.inst_len == 5 && halves.state.fp_len == 4);
+        assert_true(halves.instructions[1].kind == |pf8|::PIK_PACKED_LOAD_128 && halves.instructions[3].kind == |pf8|::PIK_PACKED_LOAD_128);
+        assert_true(halves.instructions[2].kind == |pf8|::PIK_PACKED_STORE_128 && halves.instructions[4].kind == |pf8|::PIK_PACKED_STORE_128);
+        assert_true(halves.footprints[0].place == 1 && halves.footprints[2].place == 2);
+        assert_true(halves.footprints[1].byte_offset == 0 && halves.footprints[3].byte_offset == 16);
+    }
+}
+
+public machine test_int256_saturating_bytes_keep_their_operation_at_both_widths()
+    satisfies StructuralScalarsAndBitfieldsTests::run
+    crashes? Trap {
+    check_operation(|pi256|::Int256BinOp::SaturatingAddU8x32, true, |pi256|::I256_IK_SATURATING_ADD_U8X32_REG, |pi256|::SEM_PACKED_SATURATING_ADD_U8X32_REG);
+    check_operation(|pi256|::Int256BinOp::SaturatingSubU8x32, true, |pi256|::I256_IK_SATURATING_SUB_U8X32_REG, |pi256|::SEM_PACKED_SATURATING_SUB_U8X32_REG);
+    check_operation(|pi256|::Int256BinOp::SaturatingAddU8x32, false, |pi256|::I256_IK_SATURATING_ADD_U8X16_REG, |pi256|::SEM_PACKED_SATURATING_ADD_U8X16_REG);
+    check_operation(|pi256|::Int256BinOp::SaturatingSubU8x32, false, |pi256|::I256_IK_SATURATING_SUB_U8X16_REG, |pi256|::SEM_PACKED_SATURATING_SUB_U8X16_REG);
+
+    machine check_operation(
+        operation: |pi256|::Int256BinOp,
+        use_256: bool,
+        kind: u8,
+        semantic: u64
+    )
+        requires semantic < |pi256|::SEM_KEY_COUNT
+        crashes? Trap {
+        let selected: BinarySelection = select_binary_row(operation, 32, use_256, |pi256|::SEM_KEY_COUNT);
+        assert_true(selected.status == |pf8|::PF_OK && selected.state.ptr_len == 1);
+        let expected_key: u32 = (semantic as u32) + 1u32;
+        assert_true(selected.instructions[3].kind == kind && selected.instructions[3].constraint_key == expected_key);
+        match use_256 {
+            true -> {
+                assert_true(selected.state.inst_len == 5 && selected.state.fp_len == 3);
+                assert_true(selected.footprints[0].byte_count == 32 && selected.footprints[1].byte_count == 32);
+            },
+            false -> {
+                assert_true(selected.state.inst_len == 9 && selected.state.fp_len == 6);
+                assert_true(selected.instructions[7].kind == kind && selected.instructions[7].constraint_key == expected_key);
+                assert_true(selected.footprints[0].byte_count == 16 && selected.footprints[3].byte_offset == 16);
+                assert_true(selected.footprints[5].byte_offset == 16 && selected.footprints[5].byte_count == 16);
+            }
+        };
+        assert_true(select_binary_row(operation, 32, use_256, semantic).status == |pf8|::PF_ERR_INVALID);
+    }
+}
+
 public machine test_packed_int256_avx512_and_avx2_lowering()
     satisfies StructuralScalarsAndBitfieldsTests::run
     crashes? Trap {
@@ -812,7 +934,7 @@ public machine test_packed_int256_avx512_and_avx2_lowering()
         |pi256|::Int256FloatUnOp::ConvertF16x8ToF32x8
     ));
 
-    mutable sem_keys: [u32; 120];
+    mutable sem_keys: [u32; |pi256|::SEM_KEY_COUNT];
     fill_sem_keys_loop(@mutable sem_keys[..], 0u64);
     mutable vregs: [|pf8|::PackedVreg; 96];
     mutable insts: [|fsl|::EmittedInst; 96];
@@ -892,25 +1014,7 @@ public machine test_packed_int256_avx512_and_avx2_lowering()
     ) == |pf8|::PF_OK);
     assert_true(st.inst_len == 6u64 && insts[4u64].kind == |pi256|::I256_IK_USDOT_ADD_U8I8X32_TO_I32X8_REG && insts[4u64].op_count == 6u8);
 
-    // 4. AVX2 ConcatPairI16x8ToI16x16 (vinserti128), BroadcastPairI16x4ToI16x16 (broadcast+blend),
-    //    LowHalfI16x16 (early-return Store128), ConvertF32x8ToF16x8 (early-return Store128), and AlignRightBytesU8x32 imm.
-    st = mk_packed_state(false, true);
-    mutable concat_row: |pi256|::Int256RowSpec = mk_int256_row_base(102u64, |pi256|::Int256Family::IntBinary, 82u64, 32u32, 16u32);
-    concat_row.bin_op = |pi256|::Int256BinOp::ConcatPairI16x8ToI16x16;
-    assert_true(|pi256|::emit_int256(
-        @mutable st,
-        @mutable vregs[..],
-        @mutable insts[..],
-        @mutable fps[..],
-        @mutable slots[..],
-        @mutable ptrs[..],
-        @sem_keys[..],
-        caps_plain,
-        concat_row
-    ) == |pf8|::PF_OK);
-    assert_true(st.inst_len == 5u64 && insts[1u64].kind == |pf8|::PIK_PACKED_LOAD_128 && insts[3u64].kind == |pi256|::I256_IK_INSERT_HIGH_128_OF_256_REG
-        && insts[4u64].kind == |pf8|::PIK_PACKED_STORE_256);
-
+    // 4. Pair broadcast, early-return half extraction and a byte-alignment immediate.
     st = mk_packed_state(false, true);
     mutable bcast_row: |pi256|::Int256RowSpec = mk_int256_row_base(103u64, |pi256|::Int256Family::IntBinary, 83u64, 32u32, 8u32);
     bcast_row.bin_op = |pi256|::Int256BinOp::BroadcastPairI16x4ToI16x16;
@@ -965,7 +1069,7 @@ public machine test_packed_int256_avx512_and_avx2_lowering()
 public machine test_packed_int256_128_fallback_and_negative_twins()
     satisfies StructuralScalarsAndBitfieldsTests::run
     crashes? Trap {
-    mutable sem_keys: [u32; 120];
+    mutable sem_keys: [u32; |pi256|::SEM_KEY_COUNT];
     fill_sem_keys_loop(@mutable sem_keys[..], 0u64);
     // Disable 256-bit load/store to force 128-bit fallback!
     sem_keys[|pi256|::SEM_PACKED_LOAD_256] = 0u32;
