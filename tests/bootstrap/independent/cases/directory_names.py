@@ -323,6 +323,26 @@ def construction_unit_cases(encode):
     yield "forward-mistyped-argument", data, struct.pack(
         "<BII", 0, 1, rows[0][1] + bad_caller.index(b"false"))
 
+    # Checking a service loads the file containing its domain. A scan of
+    # that file's roots must never use the program-wide signature count.
+    constants = [
+        (0, b"".join(f"public const C{i}:u8=42;\n".encode() for i in range(first, first + 128)))
+        for first in range(0, 4096, 128)
+    ]
+    names = [f"values{i}.omg" for i in range(len(constants))] + ["main.omg"]
+    service = (b"use values31.omg; domain<T> T::Pages;\n"
+               b"boundary trait Sender {machine send(byte:u8) reaches none;}\n"
+               b"machine main()->u8{|values31|::C4095}\n")
+    data, _, _, _ = encode([("app", 0)], [], [*constants, (0, service)], len(constants),
+                           b"main", paths=names)
+    yield "roots-fit-one-unit-at-a-time", data, 42
+
+    # An unused subject trait must still be checked in its own file.
+    unsupported = b"trait Calling<const Policy: CallingPolicy> {} trait CallingPolicy {}"
+    data, _, _, rows = encode([("app", 0)], [], [*constants, (0, service), (0, unsupported)],
+                              len(constants), b"main", paths=[*names, "policy.omg"])
+    yield "roots-check-unused-trait", data, struct.pack("<BII", 0, 2, rows[-1][1])
+
     # Spread 4,096 aliases over small files so duplicate checks within any
     # one file stay cheap. Only a file containing all of them fills its roots.
     imports = [f"use {{lib}}/answer.omg as answer{i};\n".encode() for i in range(4096)]

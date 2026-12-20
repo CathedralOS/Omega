@@ -2594,8 +2594,9 @@ For standalone process entry lowering,
 - recognize `StandardInput`, `StandardOutput`, `ProcessExit`, and `Console`
   (`read_byte() -> ByteRead` validating exact `Eof`/`Byte(i32)`/`Error` layout,
   `write_byte(byte: i32)`, and sibling members) in both pooled and per-file
-  modes (including uninhabited `Never` records and `expose_signatures`
-  `root_count` synchronization);
+  modes (including uninhabited `Never` records. Per-file indexing checks root
+  kinds locally and exposes program-wide signatures while keeping each
+  root table and its count local to the loaded file);
 - lower `Console::read_byte()` to Alpha opcode 17 (`read`) constructing
   `ByteRead` in an allocated expression cell and `Console::write_byte(byte)` to
   Alpha opcode 18 (`write`), enforcing `blocks?` acknowledgement, blocking
