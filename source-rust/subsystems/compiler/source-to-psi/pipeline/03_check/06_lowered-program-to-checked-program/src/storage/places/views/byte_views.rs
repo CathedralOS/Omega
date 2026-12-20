@@ -1001,21 +1001,11 @@ impl<'a> Storage<'a> {
                 "a whole-representation view needs a readable borrowed source view",
             ));
         }
-        let (block, after) = self
-            .graph
-            .locate(ProgramPoint::AfterOperation(operation.id))?;
-        let measured = after
-            .checked_sub(2)
-            .and_then(|position| self.block(block).ok()?.operations.get(position))
-            .is_some_and(|measurement| {
-                matches!(&measurement.kind,
-                    OperationKind::ElementViewLength { source: measured }
-                    | OperationKind::ByteSequenceLength { source: measured }
-                        if terminal_semantics::same_descriptor_coordinate(measured, source))
-                    && measurement.result.scalar_ref().is_some_and(|result| {
-                        result.id == *source_length && result.scalar_type == count_type()
-                    })
-            });
+        let measured = self.measured_window(operation, *source_length, |kind| {
+            matches!(kind, OperationKind::ElementViewLength { source: measured }
+                | OperationKind::ByteSequenceLength { source: measured }
+                if terminal_semantics::same_descriptor_coordinate(measured, source))
+        })?;
         if !measured {
             return Err(self.foreign(
                 concerns,
@@ -2218,6 +2208,28 @@ impl<'a> Storage<'a> {
         Ok(())
     }
 
+    /// Authenticate the adjacent u64 measurement separately from the bounds proof.
+    fn measured_window(
+        &self,
+        operation: &Operation,
+        length: ValueId,
+        matches_source: impl FnOnce(&OperationKind) -> bool,
+    ) -> Checked<bool> {
+        let (block, after) = self
+            .graph
+            .locate(ProgramPoint::AfterOperation(operation.id))?;
+        let operations = &self.block(block)?.operations;
+        Ok(after
+            .checked_sub(2)
+            .and_then(|position| operations.get(position))
+            .is_some_and(|measurement| {
+                matches_source(&measurement.kind)
+                    && measurement.result.scalar_ref().is_some_and(|result| {
+                        result.id == length && result.scalar_type == count_type()
+                    })
+            }))
+    }
+
     /// Builds the extent-equality check for `ElementViewFixedArray` using its preceding length.
     pub(in crate::storage::places) fn fixed_array_goal(
         &self,
@@ -2228,145 +2240,11 @@ impl<'a> Storage<'a> {
             unreachable!()
         };
         let concerns = Construct::Operation(operation.id);
-        let (block, after) = self
-            .graph
-            .locate(ProgramPoint::AfterOperation(operation.id))?;
-        let measured = after
-            .checked_sub(2)
-            .and_then(|position| self.block(block).ok()?.operations.get(position))
-            .is_some_and(|measurement| {
-                let same_source = match &measurement.kind {
-                    OperationKind::ByteSequenceLength { source: measured } => measured == source,
-                    OperationKind::ElementViewLength { source: measured } => {
-                        terminal_semantics::same_descriptor_coordinate(measured, source)
-                    }
-                    OperationKind::CpuSupports { .. }
-                    | OperationKind::ActivateTaskRegister { .. }
-                    | OperationKind::PackedIntegerUnary { .. }
-                    | OperationKind::PackedIntegerBinary { .. }
-                    | OperationKind::PackedIntegerTernary { .. }
-                    | OperationKind::PackedFloatUnary { .. }
-                    | OperationKind::PackedFloatBinary { .. }
-                    | OperationKind::PackedFloatTernary { .. }
-                    | OperationKind::ReadTaskRegister { .. }
-                    | OperationKind::ReloadSegmentDescriptors { .. }
-                    | OperationKind::ReadSegmentSelector { .. }
-                    | OperationKind::ReadScalarApplication { .. }
-                    | OperationKind::EstablishNativeCodeLayout { .. }
-                    | OperationKind::MachineAddress { .. }
-                    | OperationKind::BorrowAt { .. }
-                    | OperationKind::UpgradeMutability { .. }
-                    | OperationKind::StorageAddress { .. }
-                    | OperationKind::StorageAlignment { .. }
-                    | OperationKind::FixedArrayLength { .. }
-                    | OperationKind::GlobalDescriptorTable { .. }
-                    | OperationKind::FxState { .. }
-                    | OperationKind::EstablishAccessReference { .. }
-                    | OperationKind::EstablishReference { .. }
-                    | OperationKind::ReleaseReference { .. }
-                    | OperationKind::EstablishScalarArray { .. }
-                    | OperationKind::EstablishActivationClaim { .. }
-                    | OperationKind::ReleaseActivationClaim { .. }
-                    | OperationKind::SplitActivationClaim { .. }
-                    | OperationKind::MergeActivationClaim { .. }
-                    | OperationKind::EstablishStructuralArray { .. }
-                    | OperationKind::EstablishZeroedStructural { .. }
-                    | OperationKind::EstablishStructuralLocal { .. }
-                    | OperationKind::EstablishPrimitiveLocal { .. }
-                    | OperationKind::PrimitiveScalarRead { .. }
-                    | OperationKind::StructuralByteSequenceFieldLength { .. }
-                    | OperationKind::StructuralByteSequenceFieldByteStore { .. }
-                    | OperationKind::WriteOnlyPrimitiveStore { .. }
-                    | OperationKind::ByteSequenceStore { .. }
-                    | OperationKind::StructuralByteSequenceFieldStore { .. }
-                    | OperationKind::StructuralByteViewFieldStore { .. }
-                    | OperationKind::StructuralByteSequenceFieldRead { .. }
-                    | OperationKind::StructuralScalarFieldStore { .. }
-                    | OperationKind::MoveStructuralField { .. }
-                    | OperationKind::StoreStructuralField { .. }
-                    | OperationKind::EstablishScalarCase { .. }
-                    | OperationKind::EstablishStructuralCase { .. }
-                    | OperationKind::StructuralCaseMembership { .. }
-                    | OperationKind::MoveStructuralValue { .. }
-                    | OperationKind::DecomposeStructuralValue { .. }
-                    | OperationKind::TransformContent { .. }
-                    | OperationKind::StructuralLeafCopy { .. }
-                    | OperationKind::StructuralCaseLeafCopy { .. }
-                    | OperationKind::EstablishByteSequenceConcatenation { .. }
-                    | OperationKind::EstablishByteSequenceLiteral { .. }
-                    | OperationKind::ByteSequenceRead { .. }
-                    | OperationKind::ByteSequenceWrite { .. }
-                    | OperationKind::ByteSequenceSubslice { .. }
-                    | OperationKind::ByteSequencePredicate { .. }
-                    | OperationKind::ByteSequenceEqual { .. }
-                    | OperationKind::EstablishElementView { .. }
-                    | OperationKind::EstablishMutableElementView { .. }
-                    | OperationKind::ElementViewRead { .. }
-                    | OperationKind::ElementViewSubslice { .. }
-                    | OperationKind::ElementViewFixedArray { .. }
-                    | OperationKind::ElementViewWrite { .. }
-                    | OperationKind::EstablishTrivialAffineLocal { .. }
-                    | OperationKind::EstablishRecord { .. }
-                    | OperationKind::SelectMachine { .. }
-                    | OperationKind::CallMachine { .. }
-                    | OperationKind::Call { .. }
-                    | OperationKind::CallUnit { .. }
-                    | OperationKind::CallStructuralScalar { .. }
-                    | OperationKind::CallStructural { .. }
-                    | OperationKind::CallStructuralWithScalarArguments { .. }
-                    | OperationKind::BoundaryCall { .. }
-                    | OperationKind::PortWrite { .. }
-                    | OperationKind::RegisterAccess { .. }
-                    | OperationKind::IntegerConstant { .. }
-                    | OperationKind::BooleanConstant { .. }
-                    | OperationKind::IeeeFloatConstant { .. }
-                    | OperationKind::FloatResultPolicy { .. }
-                    | OperationKind::IeeeFloatCompare { .. }
-                    | OperationKind::ScalarRepresentationView { .. }
-                    | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | OperationKind::BooleanStructuralField { .. }
-                    | OperationKind::ScalarStructuralField { .. }
-                    | OperationKind::BooleanNot { .. }
-                    | OperationKind::BooleanEqual { .. }
-                    | OperationKind::IntegerEqual { .. }
-                    | OperationKind::IntegerLessThan { .. }
-                    | OperationKind::IntegerLessOrEqual { .. }
-                    | OperationKind::IntegerBitwiseNot { .. }
-                    | OperationKind::IntegerBitOp { .. }
-                    | OperationKind::IntegerWiden { .. }
-                    | OperationKind::IntegerExactCast { .. }
-                    | OperationKind::IntegerBitwiseAnd { .. }
-                    | OperationKind::IntegerBitwiseOr { .. }
-                    | OperationKind::IntegerBitwiseXor { .. }
-                    | OperationKind::WrappingIntegerShiftLeft { .. }
-                    | OperationKind::WrappingIntegerShiftRight { .. }
-                    | OperationKind::ExactIntegerShiftLeft { .. }
-                    | OperationKind::ExactIntegerShiftRight { .. }
-                    | OperationKind::ExactIntegerAdd { .. }
-                    | OperationKind::ExactIntegerSubtract { .. }
-                    | OperationKind::ExactIntegerMultiply { .. }
-                    | OperationKind::ExactIntegerDivide { .. }
-                    | OperationKind::ExactIntegerRemainder { .. }
-                    | OperationKind::WrappingIntegerDivide { .. }
-                    | OperationKind::WrappingIntegerRemainder { .. }
-                    | OperationKind::SaturatingIntegerDivide { .. }
-                    | OperationKind::SaturatingIntegerRemainder { .. }
-                    | OperationKind::WrappingIntegerAdd { .. }
-                    | OperationKind::SaturatingIntegerAdd { .. }
-                    | OperationKind::WrappingIntegerSubtract { .. }
-                    | OperationKind::SaturatingIntegerSubtract { .. }
-                    | OperationKind::WrappingIntegerMultiply { .. }
-                    | OperationKind::SaturatingIntegerMultiply { .. }
-                    | OperationKind::TrappingInteger { .. }
-                    | OperationKind::AtomicAccess { .. }
-                    | OperationKind::AtomicFence { .. } => false,
-                };
-                same_source
-                    && measurement
-                        .result
-                        .scalar_ref()
-                        .is_some_and(|result| result.id == *length)
-            });
+        let measured = self.measured_window(operation, *length, |kind| {
+            matches!(kind, OperationKind::ByteSequenceLength { source: measured } if measured == source)
+                || matches!(kind, OperationKind::ElementViewLength { source: measured }
+                    if terminal_semantics::same_descriptor_coordinate(measured, source))
+        })?;
         if !measured || types.get(*length).copied() != Some(count_type()) {
             return Err(self.foreign(
                 concerns,
@@ -2526,28 +2404,13 @@ impl<'a> Storage<'a> {
             | OperationKind::AtomicFence { .. } => unreachable!(),
         };
         let concerns = Construct::Operation(operation.id);
-        let (block, after) = self
-            .graph
-            .locate(ProgramPoint::AfterOperation(operation.id))?;
-        let measured = after
-            .checked_sub(2)
-            .and_then(|position| self.block(block).ok()?.operations.get(position))
-            .is_some_and(|measurement| {
-                let same_source = match (&measurement.kind, typed) {
-                    (OperationKind::ByteSequenceLength { source: measured }, false) => {
-                        measured == source
-                    }
-                    (OperationKind::ElementViewLength { source: measured }, true) => {
-                        terminal_semantics::same_descriptor_coordinate(measured, source)
-                    }
-                    _ => false,
-                };
-                same_source
-                    && measurement
-                        .result
-                        .scalar_ref()
-                        .is_some_and(|result| result.id == length)
-            });
+        let measured = self.measured_window(operation, length, |kind| match (kind, typed) {
+            (OperationKind::ByteSequenceLength { source: measured }, false) => measured == source,
+            (OperationKind::ElementViewLength { source: measured }, true) => {
+                terminal_semantics::same_descriptor_coordinate(measured, source)
+            }
+            _ => false,
+        })?;
         if !measured {
             return Err(self.foreign(
                 concerns,

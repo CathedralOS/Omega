@@ -1,5 +1,7 @@
 # 06 - Lowered program to checked program
 
+[View checks](src/storage/places/views/byte_views.rs) authenticate the preceding length operation, descriptor coordinate and u64 result before proving window bounds or fixed-array extent equality.
+
 A packed instruction can fault when any required CPU extension is absent. The checker refuses disabled requirements and proves coverage for runtime requirements against the machine’s Trap routes. A positive query result establishes support for that feature and its catalog prerequisites. Entry requirements supply the same facts, and callers must prove those requirements at the call site.
 
 This crate is the lowered-form checker: it decides whether a program's

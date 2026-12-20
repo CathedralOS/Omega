@@ -3,7 +3,39 @@
 
 use super::*;
 
+fn slice_count_type() -> ScalarType {
+    ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+            .expect("u64 is valid"),
+    )
+}
+
 impl<'a> Lowering<'a> {
+    /// Measure the captured descriptor after endpoint evaluation. The window
+    /// operation must immediately follow this observation of its exact home.
+    fn measure_slice_window(
+        &mut self,
+        record: StructuralTypeId,
+        source: &StructuralArgument,
+        origin: SourceOrigin,
+    ) -> Checked<(ExactPlaceId, ValueId)> {
+        let exact = self.exact_root(source.place)?;
+        self.name_contents(exact, ValueType::record(record))?;
+        self.project(exact, Segment::Extent)?;
+        let read = self
+            .record_type(record)?
+            .shape
+            .descriptor_length_operation()
+            .ok_or_else(|| self.internal("a slice window has no readable descriptor"))?;
+        let measurement = self.operation_identity(origin);
+        let Value::Scalar(length) =
+            self.emit(measurement, Some(slice_count_type()), read(source.clone()))?
+        else {
+            return Err(self.internal("a view length is not scalar"));
+        };
+        Ok((exact, length))
+    }
+
     /// The multiplicity the root `value` was declared with, which a cast
     /// passes on unchanged: a freshly formed reference owns its loan and is
     /// affine although its type permits copies
@@ -639,30 +671,12 @@ impl<'a> Lowering<'a> {
                         ));
                     }
                 };
-                let reads_length = shape
-                    .descriptor_length_operation()
-                    .ok_or_else(|| self.internal("a fixed-array cast has no readable view"))?;
                 let source = StructuralArgument {
                     place: captured,
                     path: Vec::new(),
                     access,
                 };
-                let exact = self.exact_root(captured)?;
-                self.name_contents(exact, ValueType::record(view))?;
-                self.project(exact, Segment::Extent)?;
-                let count = ScalarType::Integer(
-                    semantic_vocabulary::IntegerType::new(
-                        semantic_vocabulary::IntegerSign::Unsigned,
-                        64,
-                    )
-                    .expect("u64 is valid"),
-                );
-                let measurement = self.operation_identity(expression.source);
-                let Value::Scalar(length) =
-                    self.emit(measurement, Some(count), reads_length(source.clone()))?
-                else {
-                    return Err(self.internal("a view length is not scalar"));
-                };
+                let (_, length) = self.measure_slice_window(view, &source, expression.source)?;
                 let operation = self.operation_identity(expression.source);
                 let before = self.here()?;
                 let obligation = self.obligation(
@@ -704,20 +718,13 @@ impl<'a> Lowering<'a> {
                 // Capture the descriptor before evaluating either endpoint.
                 // A later call may replace the original descriptor home.
                 let captured = continuing!(self.record(base));
-                let count = ScalarType::Integer(
-                    semantic_vocabulary::IntegerType::new(
-                        semantic_vocabulary::IntegerSign::Unsigned,
-                        64,
-                    )
-                    .expect("u64 is valid"),
-                );
                 let start = if let Some(start) = start {
                     continuing!(self.scalar(start))
                 } else {
                     let operation = self.operation_identity(expression.source);
                     let Value::Scalar(zero) = self.emit(
                         operation,
-                        Some(count),
+                        Some(slice_count_type()),
                         OperationKind::IntegerConstant {
                             value: semantic_vocabulary::IntegerValue::Unsigned(0),
                         },
@@ -755,20 +762,12 @@ impl<'a> Lowering<'a> {
                         _ => return Err(self.internal("a range lost its descriptor access")),
                     },
                 };
-                let exact = self.exact_root(captured)?;
-                self.name_contents(exact, ValueType::record(record))?;
-                self.project(exact, Segment::Extent)?;
-                let shape = &self.record_type(record)?.shape;
-                let reads_length = shape
-                    .descriptor_length_operation()
-                    .ok_or_else(|| self.internal("a range has no readable descriptor"))?;
-                let reads_elements = matches!(shape, StorageShape::ElementView { .. });
-                let measurement = self.operation_identity(expression.source);
-                let Value::Scalar(length) =
-                    self.emit(measurement, Some(count), reads_length(source.clone()))?
-                else {
-                    return Err(self.internal("a range length is not scalar"));
-                };
+                let reads_elements = matches!(
+                    self.record_type(record)?.shape,
+                    StorageShape::ElementView { .. }
+                );
+                let (exact, length) =
+                    self.measure_slice_window(record, &source, expression.source)?;
                 let operation = self.operation_identity(expression.source);
                 let before = self.here()?;
                 let end = end.unwrap_or(length);

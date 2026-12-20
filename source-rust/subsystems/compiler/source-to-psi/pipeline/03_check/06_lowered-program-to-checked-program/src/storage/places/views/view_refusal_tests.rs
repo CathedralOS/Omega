@@ -132,3 +132,46 @@ machine skip_check(bytes: @mutable [u8]) {
         "expected unproved byte predicate on mutable parameter to reject as unproved, not fallback: {verdict:?}"
     );
 }
+
+#[test]
+fn nested_slice_bounds_use_the_parent_extent_after_a_call() {
+    let valid = r#"
+machine observe(view: @[u8]) {}
+machine require_empty(view: @[u8]) requires view.length == 0 {}
+machine nested(bytes: @[u8; 8]) -> u64 {
+    let parent: @[u8] = @bytes[2..5];
+    observe(parent);
+    let empty: @[u8] = @parent[3..3];
+    require_empty(empty);
+    empty.length
+}
+"#;
+    let verdict = judge_source(valid);
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+    let outside = valid.replace("3..3", "4..4");
+    let verdict = judge_source(&outside);
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { .. }),
+        "{verdict:?}"
+    );
+}
+
+#[test]
+fn runtime_indexed_element_window_rejects_its_exclusive_end() {
+    let valid = r#"
+machine read_cell(cell: @u32) -> u32 { $cell }
+machine selected(values: @[u32; 6], index: u64) -> u32 requires index < 2 {
+    let parent: @[u32] = @values[1..5];
+    let child: @[u32] = @parent[1..3];
+    read_cell(@child[index])
+}
+"#;
+    let verdict = judge_source(valid);
+    assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
+    let outside = valid.replace("index < 2", "index <= 2");
+    let verdict = judge_source(&outside);
+    assert!(
+        matches!(verdict, RouteVerdict::Rejected { .. }),
+        "{verdict:?}"
+    );
+}

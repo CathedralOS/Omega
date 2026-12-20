@@ -1,5 +1,7 @@
 # 05 - Prepared typed trees to lowered program
 
+[Window lowering](src/lower/places/locate.rs) captures the descriptor before evaluating range endpoints. Subslice and fixed-array operations use the same extent projection and immediately preceding length measurement.
+
 All machine states receive executable plans. Only authored state names
 participate in sibling-state lookup, so a call to an outer declaration
 named `entry` keeps the target selected by resolution.
