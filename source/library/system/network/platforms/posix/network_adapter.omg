@@ -746,12 +746,13 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         let fd: i32 = decode_fd(@socket.socket);
         transition fd >= 0 && socket.connected {
             true -> blocks? do_send(fd, bytes),
-            false -> |net|::TransferOutcome::Error {
-                kind: match fd < 0 {
-                    true -> |net|::NetworkErrorKind::Closed,
-                    false -> |net|::NetworkErrorKind::InvalidInput
+            false ->
+                |net|::TransferOutcome::Error {
+                    kind: match fd < 0 {
+                        true -> |net|::NetworkErrorKind::Closed,
+                        false -> |net|::NetworkErrorKind::InvalidInput
+                    }
                 }
-            }
         }
 
         machine do_send(

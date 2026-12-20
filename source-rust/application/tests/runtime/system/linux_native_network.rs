@@ -552,4 +552,23 @@ fn connected_datagrams_reject_invalid_sends_and_preserve_message_boundaries() {
     assert_eq!(received[0], 17);
     assert_eq!(received[16384], 91);
     assert!(received[1..16384].iter().all(|byte| *byte == 0));
+    #[cfg(target_os = "linux")]
+    for target in ["windows_x86_64", "windows_arm64"] {
+        let output = project::omega(
+            directory.path(),
+            &[
+                "build",
+                "--target",
+                target,
+                "--build-dir",
+                target,
+                "build.omg",
+            ],
+        );
+        assert!(
+            output.status.success(),
+            "{target}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }

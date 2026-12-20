@@ -15,18 +15,18 @@ public machine main()
 }
 
 machine connect(
-    socket: |net|::DatagramSocket
+    unconnected: |net|::DatagramSocket
 )
     blocks?
     reaches |authority|::Network + |authority|::NetworkInitiateContact + |authority|::NetworkSend + |process|::ProcessExit
 {
-    let rejected: |net|::TransferOutcome = blocks? |net|::NetworkService::send_datagram(@socket, "unconnected");
+    let rejected: |net|::TransferOutcome = blocks? |net|::NetworkService::send_datagram(@unconnected, "unconnected");
     let invalid: bool = match rejected {
         |net|::TransferOutcome::Error { kind } -> kind in |net|::NetworkErrorKind::InvalidInput,
         |net|::TransferOutcome::Ok { .. } -> false
     };
     let peer: |net|::EndpointAddress = |net|::ipv4_endpoint(127, 0, 0, 1, 43210);
-    let connected: |net|::DatagramSocketOutcome = blocks? |net|::NetworkService::connect_datagram(socket, peer);
+    let connected: |net|::DatagramSocketOutcome = blocks? |net|::NetworkService::connect_datagram(unconnected, peer);
     transition connected {
         |net|::DatagramSocketOutcome::Error { .. } -> |process|::ProcessExit::exit_process(2),
         |net|::DatagramSocketOutcome::Ok { socket } -> blocks? send_message(socket, invalid)
