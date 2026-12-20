@@ -1887,65 +1887,32 @@ machine check_selected(
 ) -> BuildCompilation
     terminates?
     crashes? Trap {
-    transition symbol > 0 && symbol <= (workspace.resolved.symbol_count as u64) {
-        false -> BuildCompilation::Refused { reason: BuildInputResult::MissingBody },
-        true -> {
-            let spec: u32 = |prep|::find_monomorphic_spec(@workspace.prepared.specs, symbol as u32);
-            let id: u32 = |ir|::find_machine_by_spec(@workspace.lowered, spec);
-            transition {
-                id == |ir|::MACHINE_NONE || (id as u64) > workspace.lowered.machines.length ->
-                    BuildCompilation::Refused { reason: BuildInputResult::MissingBody },
-                (workspace.lowered.machines[(id - 1) as u64].sym_id as u64) != symbol -> BuildCompilation::Refused { reason: BuildInputResult::MissingBody },
-                |frontend|::check_workspace_lowered(workspace) -> {
-                    let admission: |receiver|::Admission = |receiver|::admit(
-                        @workspace.parsed.roots,
-                        entry,
-                        @workspace.resolved,
-                        @workspace.typed,
-                        symbol as u32
-                    );
-                    transition admission {
-                        |receiver|::Admission::Admitted { build_symbol } -> {
-                            let host_profile: u8 = |hosted|::HostTarget::profile();
-                            transition build_symbol > 0 && build_symbol <= (workspace.resolved.symbol_count as u64) && |facade|::admit_checked_publication_target(host_profile) {
-                                false -> BuildCompilation::Refused { reason: BuildInputResult::InvalidSelection },
-                                true -> {
-                                    let result: |frontend|::BuildPublication = |frontend|::publish_checked_build(
-                                        id,
-                                        symbol as u32,
-                                        build_symbol as u32,
-                                        host_profile,
-                                        workspace,
-                                        publication,
-                                        artifact
-                                    );
-                                    match result {
-                                        |frontend|::BuildPublication::Refused { status } ->
-                                            BuildCompilation::Refused {
-                                                reason: BuildInputResult::PublicationRefused { status: status }
-                                            },
-                                        |frontend|::BuildPublication::Published { machine_id, written, fingerprint,.. } ->
-                                            BuildCompilation::Published {
-                                                machine_id: machine_id,
-                                                written: written,
-                                                fingerprint: fingerprint
-                                            }
-                                    }
-                                }
-                            }
-                        },
-                        |receiver|::Admission::Refused { status } -> BuildCompilation::Refused { reason: BuildInputResult::ReceiverRefused { status: status } }
-                    }
-                },
-                _ ->
-                    BuildCompilation::Refused {
-                        reason: BuildInputResult::Verification {
-                            location: failure_location(workspace),
-                            refusal: workspace.verdict.refusal
-                        }
-                    }
+    let profile: u8 = |hosted|::HostTarget::profile();
+    let host: u8 = match |facade|::admit_checked_publication_target(profile) {
+        true -> profile,
+        false -> 0
+    };
+    let result: |frontend|::BuildPublication = |frontend|::publish_selected_build(symbol, entry, host, workspace, publication, artifact);
+    match result {
+        |frontend|::BuildPublication::MissingBody -> BuildCompilation::Refused { reason: BuildInputResult::MissingBody },
+        |frontend|::BuildPublication::VerificationFailed ->
+            BuildCompilation::Refused {
+                reason: BuildInputResult::Verification {
+                    location: failure_location(workspace),
+                    refusal: workspace.verdict.refusal
+                }
+            },
+        |frontend|::BuildPublication::ReceiverRefused { status } -> BuildCompilation::Refused { reason: BuildInputResult::ReceiverRefused { status: status } },
+        |frontend|::BuildPublication::InvalidSelection -> BuildCompilation::Refused { reason: BuildInputResult::InvalidSelection },
+        |frontend|::BuildPublication::Refused { status } -> BuildCompilation::Refused {
+                reason: BuildInputResult::PublicationRefused { status: status }
+            },
+        |frontend|::BuildPublication::Published { machine_id, written, fingerprint,.. } ->
+            BuildCompilation::Published {
+                machine_id: machine_id,
+                written: written,
+                fingerprint: fingerprint
             }
-        }
     }
 
     machine failure_location(
@@ -4386,7 +4353,7 @@ machine admit_reach(
     reaches |process|::StandardError {
     let result: |reach|::Result = |reach|::check(
         packages,
-        registered,
+        |reach|::Selection { registered: registered, target: product.slot.owner },
         @product.checked.resolved,
         @product.checked.typed,
         @product.checked.lowered,

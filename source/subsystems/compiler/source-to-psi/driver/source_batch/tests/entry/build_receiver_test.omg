@@ -239,18 +239,16 @@ machine exercise(
                         @mutable work.prepared,
                         @mutable work.lowered
                     ) in |lower|::ModuleResult::Complete);
-                    check(|frontend|::check_lowered(@work.lowered, @work.typed, @mutable work.verdict));
                     let spec: u32 = |prep|::find_monomorphic_spec(@work.prepared.specs, selected);
                     let id: u32 = |ir|::find_machine_by_spec(@work.lowered, spec);
                     let plan: u32 = bindings[0].root_syms[0];
                     mutable publication: |frontend|::ApplicationPublicationWorkspace;
                     mutable buffer: [u8; 16384];
-                    let outcome: |frontend|::BuildPublication = |frontend|::publish_checked_build(
-                        id,
-                        selected,
-                        plan,
+                    let outcome: |frontend|::BuildPublication = |frontend|::publish_selected_build(
+                        selected as u64,
+                        @first,
                         1,
-                        @work,
+                        @mutable work,
                         @mutable publication,
                         @mutable buffer[..]
                     );
@@ -313,7 +311,7 @@ machine exercise(
                                 _ -> check(sites.count == 0)
                             };
                         },
-                        |frontend|::BuildPublication::Refused { .. } -> {
+                        _ -> {
                             crash Trap;
                         }
                     };
@@ -324,7 +322,7 @@ machine exercise(
                             let original: u32 = work.resolved.selection_receiver;
                             check(original != 0);
                             work.resolved.selection_receiver = 0;
-                            match |frontend|::publish_checked_build(id, selected, plan, 1, @work, @mutable publication, @mutable buffer[..]) {
+                            match |frontend|::publish_selected_build(selected as u64, @first, 1, @mutable work, @mutable publication, @mutable buffer[..]) {
                                 |frontend|::BuildPublication::Refused { status } -> check(status == |canonical|::CANONICAL_PUB_INVALID_OPERAND),
                                 _ -> {
                                     crash Trap;
@@ -338,7 +336,14 @@ machine exercise(
                         },
                         _ -> {}
                     };
-                    check(|frontend|::publish_checked_build(id, first.root_syms[1], plan, 1, @work, @mutable publication, @mutable buffer[..]) in |frontend|::BuildPublication::Refused);
+                    match |frontend|::publish_selected_build(first.root_syms[1] as u64, @first, 1, @mutable work, @mutable publication, @mutable buffer[..]) {
+                        |frontend|::BuildPublication::Published { .. } -> {
+                            crash Trap;
+                        },
+                        _ -> {}
+                    };
+                    check(|frontend|::build_request_sites(@publication).entry_id == 0);
+                    check(|frontend|::publish_selected_build(0, @first, 1, @mutable work, @mutable publication, @mutable buffer[..]) in |frontend|::BuildPublication::MissingBody);
                     let cleared: @|requests|::Companions = |frontend|::build_request_sites(@publication);
                     check(cleared.entry_id == 0);
                 },
