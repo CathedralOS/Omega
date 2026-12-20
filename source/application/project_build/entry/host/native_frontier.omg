@@ -57,7 +57,7 @@ public machine validate(
                 operation_id: first.operation_id,
                 boundary_id: first.boundary_id
             };
-            mutable pending: [bool; |publish|::CANONICAL_MAX_OPS];
+            mutable pending: [bool; |publish|::BUILD_MAX_CALL_SITES];
             |roster|::ordinary(companion, @session.calls[..session.call_count], site) == 1 && walk(
                 @companion.calls[..calls],
                 @companion.native_names,

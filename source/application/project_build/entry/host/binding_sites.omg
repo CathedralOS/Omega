@@ -46,7 +46,7 @@ public machine collect(
         index == roots.count -> true,
         // Both operations must fit the interpreter site table and the
         // particular slice offered by the caller before either is inserted.
-        count > |publish|::CANONICAL_MAX_OPS - 2 || count >= calls.length || count + 1 >= calls.length -> false,
+        count > |publish|::BUILD_MAX_CALL_SITES - 2 || count >= calls.length || count + 1 >= calls.length -> false,
         _ -> {
             let row: |roots|::Binding = roots.rows[index];
             transition {

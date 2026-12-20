@@ -89,7 +89,7 @@ machine counts(
     product_files: u64,
     units: u64
 ) -> bool {
-    (queries == 0) == (product_files == 0) && queries <= |publish|::CANONICAL_MAX_OPS && product_files <= |sources|::SRC_MAX_FILES && units == |prelude|::LOCAL_BASE + 1 +| product_files
+    (queries == 0) == (product_files == 0) && queries <= |publish|::BUILD_MAX_CALL_SITES && product_files <= |sources|::SRC_MAX_FILES && units == |prelude|::LOCAL_BASE + 1 +| product_files
 }
 
 public machine valid_custody(

@@ -18,7 +18,7 @@ public machine ordinary(
     let bindings: u64 = publication.roots.count;
     let providers: u64 = publication.providers.count;
     let registrations: u64 = publication.groups.count;
-    mutable paired: [bool; |publish|::CANONICAL_MAX_OPS];
+    mutable paired: [bool; |publish|::BUILD_MAX_CALL_SITES];
     transition {
         count == 0 || count > publication.calls.length || sites.length > paired.length -> 0,
         bindings > publication.roots.rows.length || providers > publication.providers.rows.length -> 0,

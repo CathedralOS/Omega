@@ -34,7 +34,7 @@ public data Session {
     // The interpreter indexes every published operation in order. The
     // dependency adapter only indexes actual registration calls.
     call_count: u64;
-    calls: [|requests|::Site; |publish|::CANONICAL_MAX_OPS];
+    calls: [|requests|::Site; |publish|::BUILD_MAX_CALL_SITES];
 }
 
 // A local check can finish after a description. Registrations and binding
