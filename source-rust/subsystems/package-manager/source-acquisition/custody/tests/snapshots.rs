@@ -178,3 +178,47 @@ fn materialized_snapshot_write_rejects_a_nested_directory_symlink_substitution()
     assert!(!target.join("payload").exists());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn retain_private_cache_directory_strips_sticky_bit_from_01700_directory() {
+    use crate::source_acquisition::custody::publication::retain_private_cache_directory;
+    use std::ffi::OsStr;
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_root("retain-private-dir-sticky-bit");
+    let child = root.join("lane");
+    create_private_dir_all(&child).expect("create private lane directory");
+    std::fs::set_permissions(&child, std::fs::Permissions::from_mode(0o1700))
+        .expect("set sticky bit on private lane directory");
+    assert_eq!(
+        std::fs::metadata(&child)
+            .expect("read sticky lane metadata")
+            .permissions()
+            .mode()
+            & 0o7777,
+        0o1700
+    );
+
+    let parent = open_absolute_directory_nofollow(
+        &root.canonicalize().expect("canonicalize temporary root"),
+    )
+    .expect("open temporary root");
+    let _retained = retain_private_cache_directory(
+        StorageCustodyKind::LocalSnapshot,
+        &parent,
+        OsStr::new("lane"),
+        &child,
+    )
+    .expect("retain must tighten 0o1700 back to exact 0o700");
+
+    assert_eq!(
+        std::fs::metadata(&child)
+            .expect("read tightened lane metadata")
+            .permissions()
+            .mode()
+            & 0o7777,
+        0o700
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

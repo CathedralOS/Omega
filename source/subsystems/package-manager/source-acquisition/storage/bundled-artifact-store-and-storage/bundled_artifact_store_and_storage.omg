@@ -772,7 +772,7 @@ public machine resolve_missing_base_directory_mode(
     existing_mode_bits: u64
 ) -> u64 {
     transition (already_exists) {
-        true -> existing_mode_bits & 511u64,
+        true -> existing_mode_bits & 4095u64,
         false -> PRIVATE_CACHE_DIR_MODE
     }
 }
@@ -780,7 +780,7 @@ public machine resolve_missing_base_directory_mode(
 public machine directory_mode_is_exact_private(
     mode_bits: u64
 ) -> bool {
-    (mode_bits & 511u64) == PRIVATE_CACHE_DIR_MODE
+    (mode_bits & 4095u64) == PRIVATE_CACHE_DIR_MODE
 }
 
 // Mirrors `verify_cache_ancestry`: reject group/other write bits (`0o022` = 18)
