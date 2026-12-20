@@ -219,6 +219,7 @@ machine machine_directly_calls(
 // Soundness guard against circular `ensures` self-justification across mutually recursive machines.
 machine call_graph_reaches_machine(
     input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
     start_idx: u64,
     forbidden_idx: u64
 ) -> bool {
@@ -227,11 +228,11 @@ machine call_graph_reaches_machine(
             true,
         start_idx == forbidden_idx -> true,
         _ -> {
-            mutable visited: [bool; |canon|::CANONICAL_MAX_MACHINES];
-            mutable queue: [u64; |canon|::CANONICAL_MAX_MACHINES];
-            visited[start_idx] = true;
-            queue[0] = start_idx;
-            bfs(input, forbidden_idx, @mutable visited, @mutable queue, 0u64, 1u64)
+            scratch.bfs_visited = zero_value::<[bool; |canon|::CANONICAL_MAX_MACHINES]>();
+            scratch.bfs_queue = zero_value::<[u64; |canon|::CANONICAL_MAX_MACHINES]>();
+            scratch.bfs_visited[start_idx] = true;
+            scratch.bfs_queue[0] = start_idx;
+            bfs(input, forbidden_idx, @mutable scratch.bfs_visited, @mutable scratch.bfs_queue, 0u64, 1u64)
         }
     }
 
@@ -430,6 +431,7 @@ machine apply_callee_ensures_to_result(
 
 machine eval_block_ops_intervals(
     input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
     m_idx: u64,
     spec: |canon|::PublishedMachineSpec,
     first_op: u64,
@@ -481,6 +483,7 @@ machine eval_block_ops_intervals(
                             let callee_idx: u64 = find_machine_index_by_id(input, op.callee, 0u64);
                             match callee_idx < input.machine_count && callee_idx < |canon|::CANONICAL_MAX_MACHINES && !call_graph_reaches_machine(
                                     input,
+                                    scratch,
                                     callee_idx,
                                     m_idx
                                 ) {
@@ -512,7 +515,7 @@ machine eval_block_ops_intervals(
                 },
                 false -> {}
             };
-            eval_block_ops_intervals(input, m_idx, spec, first_op, op_count, env, offset + 1u64)
+            eval_block_ops_intervals(input, scratch, m_idx, spec, first_op, op_count, env, offset + 1u64)
         }
     }
 }
@@ -614,6 +617,7 @@ machine seed_branch(
 
 machine check_all_return_blocks(
     input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
     m_idx: u64,
     spec: |canon|::PublishedMachineSpec,
     entry_env: @[|ranges|::ScalarInterval; 256],
@@ -645,16 +649,16 @@ machine check_all_return_blocks(
                             seed_branch(input, @body, entry_ops, bslot, entry_env, @mutable branch_env, 0);
                             match row.id == spec.entry_block {
                                 true -> {},
-                                false -> eval_block_ops_intervals(input, m_idx, spec, row.first_op, row.op_count, @mutable branch_env, 0u64)
+                                false -> eval_block_ops_intervals(input, scratch, m_idx, spec, row.first_op, row.op_count, @mutable branch_env, 0u64)
                             };
                             match row.exit {
                                 |scalar|::ScalarExit::Return { value,.. } ->
                                     match return_value_proves_prop(input, spec, @branch_env, value, prop) {
-                                        true -> check_all_return_blocks(input, m_idx, spec, entry_env, entry_ops, prop, offset + 1u64, true),
+                                        true -> check_all_return_blocks(input, scratch, m_idx, spec, entry_env, entry_ops, prop, offset + 1u64, true),
                                         false -> false
                                     },
                                 |scalar|::ScalarExit::ReturnUnit { .. } -> false,
-                                _ -> check_all_return_blocks(input, m_idx, spec, entry_env, entry_ops, prop, offset + 1u64, found_return)
+                                _ -> check_all_return_blocks(input, scratch, m_idx, spec, entry_env, entry_ops, prop, offset + 1u64, found_return)
                             }
                         }
                     }
@@ -666,6 +670,7 @@ machine check_all_return_blocks(
 
 machine valid_conditional_guarantee(
     input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
     m_idx: u64,
     spec: |canon|::PublishedMachineSpec,
     prop: |evidence|::ScalarContractProp
@@ -689,11 +694,12 @@ machine valid_conditional_guarantee(
                         false -> false,
                         true -> {
                             let entry_row: |scalar|::ScalarBlock = input.blocks.rows[entry_slot];
-                            eval_block_ops_intervals(input, m_idx, spec, entry_row.first_op, entry_row.op_count, @mutable env, 0u64);
+                            eval_block_ops_intervals(input, scratch, m_idx, spec, entry_row.first_op, entry_row.op_count, @mutable env, 0u64);
                             let start: u64 = entry_row.first_op;
                             let count: u64 = entry_row.op_count;
                             start <= input.ops.length && count <= input.ops.length - start && check_all_return_blocks(
                                 input,
+                                scratch,
                                 m_idx,
                                 spec,
                                 @env,
@@ -739,6 +745,7 @@ machine validate_requires_slice(
 
 machine validate_ensures_slice(
     input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
     m_idx: u64,
     spec: |canon|::PublishedMachineSpec,
     count: u64,
@@ -754,12 +761,9 @@ machine validate_ensures_slice(
                 false -> false,
                 true -> {
                     let prop: |evidence|::ScalarContractProp = input.contract_ensures[slot];
-                    transition prop_is_well_formed_ensure(input, spec, prop) && (valid_conditional_guarantee(input, m_idx, spec, prop) || |structural_checks|::prove_unsigned_return_paths(
-                            input,
-                            spec,
-                            prop
-                        )) {
-                        true -> validate_ensures_slice(input, m_idx, spec, count, offset + 1u64),
+                    transition prop_is_well_formed_ensure(input, spec, prop) && (valid_conditional_guarantee(input, scratch, m_idx, spec, prop)
+                            || |structural_checks|::prove_unsigned_return_paths(input, spec, prop)) {
+                        true -> validate_ensures_slice(input, scratch, m_idx, spec, count, offset + 1u64),
                         false -> false
                     }
                 }
@@ -770,6 +774,7 @@ machine validate_ensures_slice(
 
 machine validate_machine_contract_clauses(
     input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
     m_idx: u64,
     spec: |canon|::PublishedMachineSpec
 ) -> bool {
@@ -782,6 +787,7 @@ machine validate_machine_contract_clauses(
         && ec <= input.contract_ensure_count - ef && ec <= |evidence|::MAX_MACHINE_CONTRACT_PROPS;
     bounds_ok && m_idx < |canon|::CANONICAL_MAX_MACHINES && validate_requires_slice(input, spec, rc, 0u64) && validate_ensures_slice(
         input,
+        scratch,
         m_idx,
         spec,
         ec,

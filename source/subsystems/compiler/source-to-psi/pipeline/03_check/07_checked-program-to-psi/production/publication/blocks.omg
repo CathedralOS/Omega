@@ -95,10 +95,16 @@ machine translate_machine_blocks(
                         false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY)
                     };
                     let output_block_slot: u64 = workspace.input.blocks.count;
+                    match inst_count != 0 && inst_base < program.insts.length && inst_base < workspace.value_places.length && program.insts[inst_base].op == |lowered_ir|::OP_BLOCK_PARAM {
+                        true -> {
+                            workspace.join_moved = zero_value::<[bool; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES]>();
+                        },
+                        false -> {}
+                    };
                     transition {
                         ops_state.error_code != |publisher|::CANONICAL_PUB_OK -> ops_state,
                         output_block_slot >= |scalar_body|::MAX_BLOCKS -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
-                        inst_count != 0 && inst_base < program.insts.length && inst_base < workspace.value_places.length && program.insts[inst_base].op == |lowered_ir|::OP_BLOCK_PARAM && !|joins|::receive(@mutable workspace.input, state.first_block, output_block_slot, workspace.value_places[inst_base], @mutable roots) ->
+                        inst_count != 0 && inst_base < program.insts.length && inst_base < workspace.value_places.length && program.insts[inst_base].op == |lowered_ir|::OP_BLOCK_PARAM && !|joins|::receive(@mutable workspace.input, state.first_block, output_block_slot, workspace.value_places[inst_base], @mutable roots, @mutable workspace.join_moved[..]) ->
                             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                         _ -> {
                             let first_op: u64 = ops_state.segment_op;

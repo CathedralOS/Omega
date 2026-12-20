@@ -116,6 +116,7 @@ public data CanonicalPsiPublishWorkspace {
     last_storage_use: [u32; |lowered_ir|::MAX_LOWERED_LOCALS];
     needs_value: [bool; |lowered_ir|::MAX_LOWERED_INSTS];
     changed_homes: [bool; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES];
+    join_moved: [bool; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES];
     local_places: [|projection|::Place; |lowered_ir|::MAX_LOWERED_LOCALS];
     val_remap: [u64; |lowered_ir|::MAX_LOWERED_INSTS];
     val_types: [|scalar_body|::ScalarType; |lowered_ir|::MAX_LOWERED_INSTS];

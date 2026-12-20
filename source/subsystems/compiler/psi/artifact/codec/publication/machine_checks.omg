@@ -181,7 +181,7 @@ machine validate_all_machines(
                 && spec.first_synchronous_entry <= input.machine_service_id_count && spec.synchronous_entry_count <= input.machine_service_id_count - spec.first_synchronous_entry
                 && spec.synchronous_entry_count <= |canon|::CANONICAL_MAX_SERVICES && spec.service_reach_count <= |canon|::CANONICAL_MAX_SERVICES
                 && spec.first_ranked_component <= input.ranked_component_count && spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component;
-            transition ranges_ok && |contract_checks|::validate_machine_contract_clauses(input, m_idx, spec) {
+            transition ranges_ok && |contract_checks|::validate_machine_contract_clauses(input, scratch, m_idx, spec) {
                 false -> false,
                 _ -> {
                     let struct_ok: bool = |structural_checks|::validate_machine_structural_spec(input, scratch, m_idx, spec);
