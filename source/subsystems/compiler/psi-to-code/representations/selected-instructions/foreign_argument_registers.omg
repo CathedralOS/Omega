@@ -1,0 +1,111 @@
+// Each operand owns the next register_count direct locations in ABI order.
+// Stack-only operands have no registers. A split operand can have several.
+public data ForeignOperand [copy] {
+    is_float_class: bool;
+    is_callback_param: bool;
+    register_count: u64;
+}
+
+public data ForeignArgReg [copy] {
+    operand_position: u64;
+    register_id: u32;
+}
+
+public data RegisterOrder [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public machine collect_foreign_argument_registers(
+    operands: @[ForeignOperand],
+    registers: @[u32],
+    out: @mutable [ForeignArgReg]
+) -> RegisterOrder
+    ensures result.count <= out.length {
+    let plan: RegisterOrder = measure(operands, 0u64, registers.length, out.length, 0u64);
+    transition plan.ok {
+        false -> plan,
+        true -> {
+            let first_float: u64 = emit(operands, registers, false, out, 0u64, 0u64, 0u64);
+            let written: u64 = emit(operands, registers, true, out, 0u64, 0u64, first_float);
+            RegisterOrder { ok: written == plan.count, count: written }
+        }
+    }
+
+    // Validate the whole partition and output capacity before making any writes.
+    machine measure(
+        ops: @[ForeignOperand],
+        i: u64,
+        remaining: u64,
+        capacity: u64,
+        count: u64
+    ) -> RegisterOrder
+        requires i <= ops.length && count <= capacity
+        ensures result.count <= capacity
+        terminates by ops.length - i {
+        transition i < ops.length {
+            false -> {
+                match remaining == 0u64 {
+                    true -> RegisterOrder { ok: true, count: count },
+                    _ -> RegisterOrder { ok: false, count: 0u64 }
+                }
+            },
+            true -> {
+                let n: u64 = ops[i].register_count;
+                transition {
+                    n > remaining -> RegisterOrder { ok: false, count: 0u64 },
+                    ops[i].is_callback_param -> measure(ops, i + 1u64, remaining - n, capacity, count),
+                    n > capacity - count -> RegisterOrder { ok: false, count: 0u64 },
+                    _ -> measure(ops, i + 1u64, remaining - n, capacity, count + n)
+                }
+            }
+        }
+    }
+
+    machine emit(
+        ops: @[ForeignOperand],
+        regs: @[u32],
+        floats: bool,
+        dst: @mutable [ForeignArgReg],
+        i: u64,
+        start: u64,
+        written: u64
+    ) -> u64
+        requires i <= ops.length && start <= regs.length && written <= dst.length
+        ensures result <= dst.length
+        terminates by ops.length - i {
+        transition i < ops.length {
+            false -> written,
+            true -> {
+                let op: ForeignOperand = ops[i];
+                let n: u64 = op.register_count;
+                transition {
+                    n > regs.length - start -> written,
+                    op.is_callback_param || op.is_float_class != floats -> emit(ops, regs, floats, dst, i + 1u64, start + n, written),
+                    n > dst.length - written -> written,
+                    _ -> {
+                        copy_registers(@regs[start..start + n], @mutable dst[written..written + n], i, 0u64);
+                        emit(ops, regs, floats, dst, i + 1u64, start + n, written + n)
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_registers(
+        regs: @[u32],
+        dst: @mutable [ForeignArgReg],
+        operand: u64,
+        j: u64
+    )
+        requires j <= regs.length && regs.length == dst.length
+        terminates by regs.length - j {
+        transition j < regs.length {
+            true -> {
+                dst[j] = ForeignArgReg { operand_position: operand, register_id: regs[j] };
+                copy_registers(regs, dst, operand, j + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}

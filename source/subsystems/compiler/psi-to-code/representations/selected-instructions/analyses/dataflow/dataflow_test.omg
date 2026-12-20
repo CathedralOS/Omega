@@ -798,15 +798,40 @@ public machine test_machine_effects_catalog_calls_operands_and_transparency(
             clobbers_mask: 0xFFu64
         }
     ];
+    // Prepare the actual lookup index used by the successful instruction walk.
+    let canonical: [|me|::MachineDeclRow; 2] = [decls[1u64], decls[0u64]];
+    let roster: [|me|::DeclarationBinding; 2] = [
+        |me|::DeclarationBinding { semantic_kind: 10u32, selected_index: 1u64 },
+        |me|::DeclarationBinding { semantic_kind: 20u32, selected_index: 0u64 }
+    ];
+    let unique: [u32; 2] = [2u32, 1u32];
+    let duplicates: [u32; 3] = [2u32, 1u32, 2u32];
+    mutable keys: [u32; 3];
+    mutable index: [|me|::DeclIndexEntry; 2];
+    let duplicate: |me|::PreparedCatalog = |me|::prepare_catalog(ok_roots, @duplicates[..], @roster[..], @canonical[..], @mutable keys[..], @mutable index[..]);
+    require_true(duplicate.status == |me|::ME_ERR_DUPLICATE_SELECTED_KEY && duplicate.index_count == 0u64);
+    require_true(|me|::prepare_catalog(ok_roots, @unique[..], @roster[..], @decls[0u64..2u64], @mutable keys[..], @mutable index[..]).status == |me|::ME_ERR_NON_CANONICAL_DECLARATIONS);
+    require_true(|me|::prepare_catalog(ok_roots, @unique[..], @roster[..], @decls[1u64..3u64], @mutable keys[..], @mutable index[..]).status == |me|::ME_ERR_DECLARATION_ROSTER);
+    require_true(|me|::prepare_catalog(ok_roots, @unique[..], @roster[..], @canonical[..], @mutable keys[0u64..1u64], @mutable index[..]).status == |me|::ME_ERR_CAPACITY);
+    require_true(|me|::prepare_catalog(ok_roots, @unique[0u64..1u64], @roster[..], @canonical[..], @mutable keys[..], @mutable index[..]).status == |me|::ME_ERR_DECLARATION_ROSTER);
+    mutable wrong: |me|::CatalogRootSpec;
+    wrong = ok_roots;
+    wrong.catalog_constraints_id = 11u64;
+    require_true(|me|::prepare_catalog(wrong, @duplicates[..], @roster[..], @canonical[..], @mutable keys[..], @mutable index[..]).status == |me|::ME_ERR_CATALOG_CONSTRAINT_MISMATCH);
+    wrong = ok_roots;
+    wrong.invoke_no_normal_key = 8u64;
+    require_true(|me|::prepare_catalog(wrong, @unique[..], @roster[..], @canonical[..], @mutable keys[..], @mutable index[..]).status == |me|::ME_ERR_CATALOG_SELECTED_KEYS_MISMATCH);
+    let prepared: |me|::PreparedCatalog = |me|::prepare_catalog(ok_roots, @unique[..], @roster[..], @canonical[..], @mutable keys[..], @mutable index[..]);
+    require_true(prepared.status == |me|::ME_OK && prepared.index_count == 2u64);
     let r_ok: |me|::MachineEffectOutcome = |me|::compute_function_machine_effects(
         @insns[..],
         @vregs[..],
         @ops[..],
         @cspecs[..],
         @reqs[..],
-        @decls[..],
-        @bufs.me_decl_idx[..],
-        dcount,
+        @canonical[..],
+        @index[..],
+        prepared.index_count,
         @mutable bufs.me_calls[..],
         0u64,
         @fcalls[..],

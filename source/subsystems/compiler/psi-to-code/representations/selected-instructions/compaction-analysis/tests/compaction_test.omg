@@ -191,6 +191,80 @@ machine prune_flags_fixture(
     }
 }
 
+public machine test_live_spill_requires_a_present_target(
+    bufs: @mutable CompactionTestBufs
+)
+    satisfies CompactionTests::run
+    crashes? Trap {
+    bufs.block_count = 1u64;
+    bufs.blocks[0u64] = |comp|::SelectedBlock {
+        id: 70u32,
+        inst_start: 0u32,
+        inst_len: 0u32,
+        term_inst_idx: 0u32,
+        succ_start: 0u32,
+        succ_len: 0u32
+    };
+    bufs.inst_count = 1u64;
+    bufs.insts[0u64] = |comp|::SelectedInst {
+        id: 3u32,
+        op_start: 0u32,
+        op_len: 1u32,
+        has_local_slot: false,
+        local_slot: 0u32
+    };
+    bufs.operand_count = 1u64;
+    bufs.operand_vregs[0u64] = 79u32;
+    bufs.succ_count = 0u64;
+    bufs.slot_count = 0u64;
+    bufs.mem_access_count = 0u64;
+    bufs.vreg_count = 4u64;
+    bufs.vregs[0u64] = |comp|::VirtualRegister {
+        id: 79u32,
+        origin_kind: |comp|::ORIGIN_SPILL_ADDRESS,
+        origin_inst_or_block: 3u32,
+        spill_target_vreg: 78u32
+    };
+    bufs.vregs[1u64] = |comp|::VirtualRegister {
+        id: 77u32,
+        origin_kind: |comp|::ORIGIN_BLOCK_PARAMETER,
+        origin_inst_or_block: 70u32,
+        spill_target_vreg: 0u32
+    };
+    bufs.vregs[2u64] = |comp|::VirtualRegister {
+        id: 76u32,
+        origin_kind: |comp|::ORIGIN_SPILL_ADDRESS,
+        origin_inst_or_block: 3u32,
+        spill_target_vreg: 75u32
+    };
+    bufs.vregs[3u64] = |comp|::VirtualRegister {
+        id: 75u32,
+        origin_kind: |comp|::ORIGIN_ACTIVATION_OWNER,
+        origin_inst_or_block: 0u32,
+        spill_target_vreg: 0u32
+    };
+
+    // An old mapping cannot substitute for an absent register.
+    bufs.map_a[78u64] = 42u32;
+    require_true(!prune_fixture(bufs));
+    require_true(bufs.vreg_count == 4u64 && bufs.operand_vregs[0u64] == 79u32);
+    require_true(bufs.vregs[0u64].spill_target_vreg == 78u32 && bufs.map_a[78u64] == |comp|::RENUMBER_ABSENT);
+
+    // Retain the live block parameter and spill target. The unused spill keeps neither itself nor its target.
+    bufs.vregs[4u64] = |comp|::VirtualRegister {
+        id: 78u32,
+        origin_kind: |comp|::ORIGIN_ACTIVATION_OWNER,
+        origin_inst_or_block: 0u32,
+        spill_target_vreg: 0u32
+    };
+    bufs.vreg_count = 5u64;
+    require_true(prune_fixture(bufs));
+    require_true(bufs.vreg_count == 3u64 && bufs.operand_vregs[0u64] == 0u32);
+    require_true(bufs.vregs[0u64].spill_target_vreg == 2u32);
+    require_true(bufs.vregs[1u64].origin_kind == |comp|::ORIGIN_BLOCK_PARAMETER && bufs.vregs[1u64].origin_inst_or_block == 70u32);
+    require_true(bufs.vregs[2u64].id == 2u32 && bufs.vregs[2u64].origin_kind == |comp|::ORIGIN_ACTIVATION_OWNER);
+}
+
 public machine test_prune_dead_metadata_and_renumber_function(
     bufs: @mutable CompactionTestBufs
 )
