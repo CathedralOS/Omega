@@ -1795,14 +1795,5 @@ machine OmegaScalarCompiler::evaluate_request_build(
         self.build.selected_provider_count = self.build.checkpoint.providers;
         return 1;
     }
-    machine collect() {
-        transition self.collect_process_choices() { 1 -> retain() _ -> 0 }
-    }
-    machine retain() {
-        transition pkg == graph.root_package { 1 -> select() _ -> 1 }
-    }
-    machine select() {
-        self.entry_unit = self.parser.sources.unit_at(self.build.entry_definition.start);
-        return self.entry_unit >= 0;
-    }
+    machine collect() { return self.collect_process_choices(); }
 }

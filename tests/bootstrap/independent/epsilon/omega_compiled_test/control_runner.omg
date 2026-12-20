@@ -47,26 +47,32 @@ public machine check_refusal_bytes(
     }
 }
 
-// Require the exact malformed_request frame. An unassigned refusal or a
-// diagnostic from a different phase would mask a missing commitment check.
+// A refusal from a different phase can mask a broken commitment check
+// or an unexecuted target binding. Check the entire assigned OCOUT tuple.
 machine check_control_refusal(
     label: @[u8],
     request_length: u64,
     observation: @[u8]
 ) -> bool
     reaches none {
-    transition |bytes_mod|::bytes_equal(label, "bad-commitment-tail") {
-        false -> check_refusal_bytes(observation, |bytes_mod|::bytes_starts_with(label, "refuse-local-build-")),
-        true -> {
-            // Reject, request coordinate, two reserved zero bytes, code 1.
-            let malformed: [u8; 8] = [1u8, 1u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8];
-            request_length >= 32u64 && observation.length == 45u64 && check_refusal_bytes(observation, true) && |bytes_mod|::bytes_equal(
-                @observation[13..21],
-                @malformed[..]
-            ) && |bytes_mod|::read_u64_le(observation, 21u64) == request_length - 1u64 && |bytes_mod|::read_u64_le(observation, 29u64) == 0u64
-                && |bytes_mod|::read_u64_le(observation, 37u64) == 0u64
-        }
+    transition {
+        |bytes_mod|::bytes_equal(label, "bad-commitment-tail") -> request_length >= 32u64 && check_reject(observation, 1u8, 1u32, request_length - 1u64),
+        |bytes_mod|::bytes_equal(label, "refuse-local-build-no-alpha") || |bytes_mod|::bytes_equal(label, "refuse-local-build-anonymous-no-alpha") || |bytes_mod|::bytes_equal(label, "refuse-local-build-unexecuted") ->
+            check_reject(observation, 0u8, 11u32, 0u64),
+        _ -> check_refusal_bytes(observation, |bytes_mod|::bytes_starts_with(label, "refuse-local-build-"))
     }
+}
+
+machine check_reject(
+    observation: @[u8],
+    space: u8,
+    code: u32,
+    coordinate: u64
+) -> bool
+    reaches none {
+    observation.length == 45u64 && check_refusal_bytes(observation, true) && observation[13] == 1u8 && observation[14] == space && observation[15] == 0u8
+        && observation[16] == 0u8 && |bytes_mod|::read_u32_le(observation, 17u64) == code && |bytes_mod|::read_u64_le(observation, 21u64) == coordinate
+        && |bytes_mod|::read_u64_le(observation, 29u64) == 0u64 && |bytes_mod|::read_u64_le(observation, 37u64) == 0u64
 }
 
 public machine write_artifact_in_dir(
