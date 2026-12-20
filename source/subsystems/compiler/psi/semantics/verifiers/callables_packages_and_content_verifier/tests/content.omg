@@ -3,7 +3,7 @@ use {membership_promises}/membership_promises.omg;
 use {membership_state}/membership_state.omg;
 use {membership_validation}/membership_validation.omg;
 use {psi_semantics_content_intervals_and_quotients}/interval_partition.omg as content_intervals;
-use {psi_semantics_content_intervals_and_quotients}/quotient_opacity_and_reps.omg as quotient_reps;
+use {psi_semantics_content_intervals_and_quotients}/quotient_representations.omg as quotient_reps;
 use {content_quotient_opacity}/content_quotient_opacity.omg as quotient_opacity;
 use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg;
 use {psi_semantics_content_forwarding_and_shape}/content_shape_and_memberships.omg as content_shape;
@@ -677,7 +677,6 @@ public machine check_content_quotients_and_forwarding(
                 opacity_segment_kind: bundle.opacity_segment_kind,
                 opacity_view_target_id: bundle.opacity_view_target_id,
                 opacity_window_tip_id: bundle.opacity_window_tip_id,
-                opacity_fuel: 16u64,
                 opacity_op_spec: bundle.opacity_op_spec,
                 opacity_case_has_tip: bundle.opacity_case_has_tip,
                 opacity_case_tip_is_opaque: bundle.opacity_case_tip_is_opaque,

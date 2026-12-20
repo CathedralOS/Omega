@@ -1,0 +1,31 @@
+// Quotient representation and carrier checks.
+public data QuotientRepCheck [copy] {
+    quotient_id: u64;
+    carrier_id: u64;
+    quotient_declared_carrier: u64;
+    has_formation_decl: bool;
+    has_formation_relation: bool;
+    same_shape: bool;
+    same_scalar_restriction: bool;
+    same_descriptor_cleanup: bool;
+    same_owns_linear_claim: bool;
+    same_no_code_affine_cleanup: bool;
+}
+
+public machine validate_quotient_rep_row(
+    r: QuotientRepCheck
+) -> bool {
+    r.quotient_id != r.carrier_id && r.quotient_declared_carrier == r.carrier_id && r.has_formation_decl && r.has_formation_relation && r.same_shape
+        && r.same_scalar_restriction && r.same_descriptor_cleanup && r.same_owns_linear_claim && r.same_no_code_affine_cleanup
+}
+
+// CarrierKind:
+//   0 = PlainScalarOrBoundedOwnedBytes, 1 = Container,
+//   2 = TypeParameter, 3 = Opaque, 4 = AtomicCell, 5 = ReferenceOrBorrowedView
+public machine validate_quotient_carrier_node(
+    owns_linear_claim: bool,
+    carrier_kind: u64,
+    has_custody_field: bool
+) -> bool {
+    !owns_linear_claim && carrier_kind <= 1u64 && !has_custody_field
+}

@@ -1821,7 +1821,7 @@ public machine test_content_quotients_tables(
     let base: |content_sample|::Fixture = |content_sample|::sample();
 
     // 20 output intervals partitioning [0, 20) (> 16 legacy interval_partition_conserved cap),
-    // and 20 quotient opacity nodes with fuel 32 (> 16 legacy fuel & > 4 bundle cap).
+    // and 20 quotient opacity nodes.
     let iv_inputs: [|content_intervals|::HalfOpenInterval; 1] = [|content_intervals|::HalfOpenInterval { start: 0u64, end: 20u64 }];
     mutable iv_outputs: [|content_intervals|::HalfOpenInterval; 20];
     init_unit_interval_partition(@mutable iv_outputs[..], 20u64, 0u64);
@@ -1843,7 +1843,6 @@ public machine test_content_quotients_tables(
         opacity_segment_kind: |quotient_opacity|::SEG_REPRESENTATION_VIEW,
         opacity_view_target_id: 0u64,
         opacity_window_tip_id: 0u64,
-        opacity_fuel: 32u64,
         opacity_op_spec: base.opacity_op_spec,
         opacity_case_has_tip: base.opacity_case_has_tip,
         opacity_case_tip_is_opaque: base.opacity_case_tip_is_opaque,
@@ -1914,7 +1913,7 @@ public machine test_content_quotients_tables(
     );
     expect_refusal(bad_part, |refusals|::REFUSAL_CONTENT_PARTITION_UNCONSERVED);
 
-    // Negative twin: opaque leaf at depth 19 (beyond legacy 16 fuel & 4 bundle cap) leaks.
+    // Negative twin: opaque leaf at depth 19 (beyond the small bundle) leaks.
     op_nodes[19u64].is_opaque_quotient = true;
     let leak_res: |refusals|::Verification = |membership_and_content_verifier|::verify_content_quotients_and_forwarding(
         @cfg,
