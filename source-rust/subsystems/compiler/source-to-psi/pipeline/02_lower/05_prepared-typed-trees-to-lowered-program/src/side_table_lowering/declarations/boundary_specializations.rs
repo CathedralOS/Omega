@@ -172,7 +172,7 @@ fn boundary_argument_reference(
             ExpressionNode::Unary(unary) => expression = unary.operand,
             ExpressionNode::Member(_) | ExpressionNode::Name { .. } => {
                 let slot = context.dense_index.expression_slot(expression)?;
-                let reference = context.typed.generic_binding_reference(slot)?;
+                let reference = context.typed.binding_reference(slot)?;
                 return context
                     .dense_index
                     .type_references

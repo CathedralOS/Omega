@@ -7915,6 +7915,29 @@ public machine main(
 }
 
 #[test]
+fn destructured_record_field_keeps_its_declared_domain() {
+    let source =
+        include_str!("../../tests/fixtures/domains/pass/destructured_record_field/main.omg");
+    for spelling in ["Marked", "Token in Ready"] {
+        let qualified = source.replace("token: Marked;", &format!("token: {spelling};"));
+        let _artifact = publish_inline_with_bundled_library("destructured_record", &qualified)
+            .unwrap_or_else(|errors| {
+                panic!("repacking a {spelling} field must succeed: {errors:?}")
+            });
+    }
+    let plain = source.replace("token: Marked;", "token: Token;");
+    let errors = publish_inline_with_bundled_library("plain_record", &plain)
+        .expect_err("an unqualified field must not gain a domain during destructuring");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("Token::Ready")
+                && error.message.contains("carries no domain")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn inferred_boundary_arguments_preserve_each_pattern_binding_domain() {
     let source =
         include_str!("../../tests/fixtures/domains/pass/inferred_pattern_arguments/main.omg");

@@ -1204,7 +1204,7 @@ impl<'input> SideTableTyper<'input> {
 
     // A case binding may be a projection of a saved match subject. Preserve
     // the selected declaration before distinct qualifiers share a pooled type.
-    fn record_generic_binding(
+    fn record_binding(
         &mut self,
         expression: ExpressionHandle,
         ty: TypeId,
@@ -1212,11 +1212,14 @@ impl<'input> SideTableTyper<'input> {
     ) {
         let pool = &self.typed.type_pool;
         if declared.is_valid()
-            && pool.kind(pool.peel_references(ty)) == Some(TypeKind::GenericInstance)
+            && (pool.kind(pool.peel_references(ty)) == Some(TypeKind::GenericInstance)
+                || self
+                    .binding_domain(self.unwrap_transparent_alias_ref(declared))
+                    .is_some())
             && let Some(slot) = self.dense_index.expression_slot(expression)
             && let Some(reference) = self.dense_index.type_reference_slot(declared)
         {
-            self.typed.record_generic_binding_reference(slot, reference);
+            self.typed.record_binding_reference(slot, reference);
         }
     }
 
@@ -1412,7 +1415,7 @@ impl<'input> SideTableTyper<'input> {
                 }
                 if let Some(binding) = self.lookup_local(resolved_symbol, name_text) {
                     let local_type = binding.type_id;
-                    self.record_generic_binding(handle, local_type, binding.type_reference);
+                    self.record_binding(handle, local_type, binding.type_reference);
                     Some(local_type)
                 } else if let Some(symbol) = resolved_symbol {
                     if let Some(symbol_type) = self.symbol_type(symbol) {
@@ -2011,7 +2014,7 @@ impl<'input> SideTableTyper<'input> {
                 if let Some(expression_slot) = self.dense_index.expression_slot(handle) {
                     self.typed.record_member_field(expression_slot, field_index);
                 }
-                self.record_generic_binding(handle, field_type, field_reference);
+                self.record_binding(handle, field_type, field_reference);
                 if carrier_row.kind == TypeKind::GenericInstance {
                     self.typed.record_field_application(FieldApplicationEntry {
                         receiver_type: carrier,
