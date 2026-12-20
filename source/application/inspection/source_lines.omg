@@ -1,0 +1,77 @@
+// Match source-rust/subsystems/compiler/source-to-psi/inspection.rs.
+// The checked Product owns the file roster and source spans. Count each
+// file independently so two unterminated final lines stay distinct.
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+
+public data Count [copy] {
+    available: bool;
+    lines: u64;
+}
+
+public machine product(
+    files: @[|custody|::SourceFile],
+    bytes: @[u8]
+) -> Count {
+    visit(files, bytes, 0, 0)
+}
+
+machine visit(
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    index: u64,
+    total: u64
+) -> Count
+    requires index <= files.length
+    terminates by files.length - index {
+    transition {
+        index == files.length -> Count { available: true, lines: total },
+        files[index].dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || |custody|::source_origin_is_toolchain(files[index].origin) ->
+            visit(files, bytes, index + 1, total),
+        _ -> {
+            let span: |custody|::TextSpan = files[index].source;
+            transition {
+                span.start > bytes.length || span.len > bytes.length - span.start -> Count { .. },
+                _ -> {
+                    let lines: u64 = count_source_lines(@bytes[span.start..span.start + span.len]);
+                    transition total > 18446744073709551615u64 - lines {
+                        true -> Count { .. },
+                        false -> visit(files, bytes, index + 1, total + lines)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_source_lines(
+    source: @[u8]
+) -> u64 {
+    transition source.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let newline_count: u64 = count_newlines(source, 0u64, 0u64);
+            match source[source.length - 1u64] == 10u8 {
+                true -> newline_count,
+                false -> newline_count +| 1u64
+            }
+        }
+    }
+
+    machine count_newlines(
+        bytes: @[u8],
+        index: u64,
+        total: u64
+    ) -> u64
+        requires index <= bytes.length
+        terminates by bytes.length - index {
+        transition index == bytes.length {
+            true -> total,
+            false ->
+                match bytes[index] == 10u8 {
+                    true -> count_newlines(bytes, index + 1u64, total +| 1u64),
+                    false -> count_newlines(bytes, index + 1u64, total)
+                }
+        }
+    }
+}

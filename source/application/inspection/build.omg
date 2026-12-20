@@ -1,3 +1,4 @@
+use source_lines_test.omg as line_tests;
 use {omega}/build/dependency.omg;
 use machine_selection_test.omg as selection_tests;
 use control_cycles_test.omg as cycle_tests;
@@ -20,6 +21,12 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/source-to-psi/representations/lowered-program" })
     );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/foundation" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/source-to-psi/representations/source-files/custody" })
+    );
+    _ = builder.tests.group::<|line_tests|::SourceLineTests::run>();
     _ = builder.tests.group::<|cycle_tests|::ControlCycleTests::run>();
     _ = builder.tests.group::<|selection_tests|::MachineSelectionTests::run, |selection_tests|::with_workspace>();
     _ = builder.tests.group::<|diagnostics_tests|::InspectionAndDiagnosticsTests::run>();
