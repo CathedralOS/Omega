@@ -616,3 +616,227 @@ public machine test_ocreq_structured_lineage_and_phase3_ordering(
     let dup_res: |id|::Phase3Outcome = |id|::validate_ocreq_package_identities_phase3(@mutable bufs.hasher, @subj_b[0u64..dup_end], 0u64, dup_end);
     require_true(!dup_res.complete && dup_res.malformed_offset == dup2);
 }
+
+machine fill_sentinel_edit_buf(
+    buf: @mutable [u8],
+    fill: u8,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx {
+    transition idx < buf.length {
+        true -> {
+            buf[idx] = fill;
+            fill_sentinel_edit_buf(buf, fill, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine all_edit_bytes_eq(
+    buf: @[u8],
+    expected: u8,
+    idx: u64
+) -> bool
+    requires idx <= buf.length
+    terminates by buf.length - idx {
+    transition idx < buf.length {
+        true ->
+            match buf[idx] == expected {
+                true -> all_edit_bytes_eq(buf, expected, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+public machine test_rendering_layout_atomicity_and_phase3_error_offsets(
+    bufs: @mutable EditTestBufs
+)
+    satisfies DependencyDeclarationsEditTests::run
+    crashes? Trap {
+    // 1. `local_base`: exact-fit with trailing punctuation, atomic failure on digit-fallback and short buffer.
+    fill_sentinel_edit_buf(@mutable bufs.base[0u64..16u64], 165u8, 0u64);
+    let lb_trail: |rl|::WriteResult = |rl|::local_base("abc---", @mutable bufs.base[0u64..3u64]);
+    require_true(lb_trail.ok && lb_trail.len == 3u64 && slice_eq(@bufs.base[0u64..3u64], "abc"));
+    require_true(all_edit_bytes_eq(@bufs.base[3u64..16u64], 165u8, 0u64));
+
+    fill_sentinel_edit_buf(@mutable bufs.base[0u64..16u64], 165u8, 0u64);
+    let lb_digit_short: |rl|::WriteResult = |rl|::local_base("123abc", @mutable bufs.base[0u64..6u64]);
+    require_true(!lb_digit_short.ok && lb_digit_short.len == 0u64 && all_edit_bytes_eq(@bufs.base[0u64..16u64], 165u8, 0u64));
+
+    let lb_sys_short: |rl|::WriteResult = |rl|::local_base("../library/system", @mutable bufs.base[0u64..5u64]);
+    require_true(!lb_sys_short.ok && lb_sys_short.len == 0u64 && all_edit_bytes_eq(@bufs.base[0u64..16u64], 165u8, 0u64));
+
+    // 2. `canonical_dependency_statement`: invalid src_kind and 1-byte-short buffers leave `out` untouched.
+    let empty: [u8; 0] = "";
+    let imp: [u8; 10] = "dependency";
+    let recv: [u8; 7] = "builder";
+    let loc_sys: [u8; 16] = "../vendor/system";
+    let prev_src: [u8; 28] = "let system_registration = 0;";
+    fill_sentinel_edit_buf(@mutable bufs.stmt[0u64..300u64], 165u8, 0u64);
+    let bad_kind_unaliased: |rl|::WriteResult = |rl|::canonical_dependency_statement(
+        9u8,
+        false,
+        @empty[..],
+        @loc_sys[..],
+        @empty[..],
+        |rl|::SEL_ROOT,
+        @empty[..],
+        @prev_src[..],
+        @imp[..],
+        @recv[..],
+        @mutable bufs.base,
+        @mutable bufs.reg,
+        @mutable bufs.dep,
+        @mutable bufs.stmt[0u64..300u64]
+    );
+    require_true(!bad_kind_unaliased.ok && bad_kind_unaliased.len == 0u64 && all_edit_bytes_eq(@bufs.stmt[0u64..300u64], 165u8, 0u64));
+
+    let short_unaliased: |rl|::WriteResult = |rl|::canonical_dependency_statement(
+        |rl|::SRC_PATH,
+        false,
+        @empty[..],
+        @loc_sys[..],
+        @empty[..],
+        |rl|::SEL_ROOT,
+        @empty[..],
+        @prev_src[..],
+        @imp[..],
+        @recv[..],
+        @mutable bufs.base,
+        @mutable bufs.reg,
+        @mutable bufs.dep,
+        @mutable bufs.stmt[0u64..125u64]
+    );
+    require_true(!short_unaliased.ok && short_unaliased.len == 0u64 && all_edit_bytes_eq(@bufs.stmt[0u64..300u64], 165u8, 0u64));
+
+    let exact_unaliased: |rl|::WriteResult = |rl|::canonical_dependency_statement(
+        |rl|::SRC_PATH,
+        false,
+        @empty[..],
+        @loc_sys[..],
+        @empty[..],
+        |rl|::SEL_ROOT,
+        @empty[..],
+        @prev_src[..],
+        @imp[..],
+        @recv[..],
+        @mutable bufs.base,
+        @mutable bufs.reg,
+        @mutable bufs.dep,
+        @mutable bufs.stmt[0u64..126u64]
+    );
+    require_true(exact_unaliased.ok && exact_unaliased.len == 126u64 && all_edit_bytes_eq(@bufs.stmt[126u64..300u64], 165u8, 0u64));
+
+    fill_sentinel_edit_buf(@mutable bufs.stmt[0u64..300u64], 165u8, 0u64);
+    let short_aliased: |rl|::WriteResult = |rl|::canonical_dependency_statement(
+        |rl|::SRC_PATH,
+        true,
+        "other",
+        "../other",
+        @empty[..],
+        |rl|::SEL_ROOT,
+        @empty[..],
+        @empty[..],
+        @imp[..],
+        @recv[..],
+        @mutable bufs.base,
+        @mutable bufs.reg,
+        @mutable bufs.dep,
+        @mutable bufs.stmt[0u64..271u64]
+    );
+    require_true(!short_aliased.ok && short_aliased.len == 0u64 && all_edit_bytes_eq(@bufs.stmt[0u64..300u64], 165u8, 0u64));
+
+    let exact_aliased: |rl|::WriteResult = |rl|::canonical_dependency_statement(
+        |rl|::SRC_PATH,
+        true,
+        "other",
+        "../other",
+        @empty[..],
+        |rl|::SEL_ROOT,
+        @empty[..],
+        @empty[..],
+        @imp[..],
+        @recv[..],
+        @mutable bufs.base,
+        @mutable bufs.reg,
+        @mutable bufs.dep,
+        @mutable bufs.stmt[0u64..272u64]
+    );
+    require_true(exact_aliased.ok && exact_aliased.len == 272u64 && all_edit_bytes_eq(@bufs.stmt[272u64..300u64], 165u8, 0u64));
+
+    // 3. `layout_insert_statement` (empty & non-empty CRLF) and `dependency_import_include_in`: 1-byte-short atomic sentinel preservation.
+    let src_empty: [u8; 39] = "machine build(b: @mutable BuildPlan) {}";
+    let lay_empty: |rl|::BuildLayout = |rl|::BuildLayout {
+        indent_start: 0u64,
+        indent_len: 0u64,
+        body_open_end: 38u64,
+        body_close_start: 38u64,
+        entry_end_start: 38u64
+    };
+    fill_sentinel_edit_buf(@mutable bufs.out[0u64..128u64], 165u8, 0u64);
+    let r_emp_short: |rl|::WriteResult = |rl|::layout_insert_statement(lay_empty, @src_empty[..], "other();", @mutable bufs.out[0u64..52u64]);
+    require_true(!r_emp_short.ok && r_emp_short.len == 0u64 && all_edit_bytes_eq(@bufs.out[0u64..128u64], 165u8, 0u64));
+    let r_emp_exact: |rl|::WriteResult = |rl|::layout_insert_statement(lay_empty, @src_empty[..], "other();", @mutable bufs.out[0u64..53u64]);
+    require_true(r_emp_exact.ok && r_emp_exact.len == 53u64);
+
+    let src_crlf2: [u8; 28] = "machine build() {\r\n    a;\r\n}";
+    let lay_crlf: |rl|::BuildLayout = |rl|::BuildLayout {
+        indent_start: 0u64,
+        indent_len: 0u64,
+        body_open_end: 17u64,
+        body_close_start: 27u64,
+        entry_end_start: 27u64
+    };
+    fill_sentinel_edit_buf(@mutable bufs.out[0u64..128u64], 165u8, 0u64);
+    let r_crlf_short: |rl|::WriteResult = |rl|::layout_insert_statement(lay_crlf, @src_crlf2[..], "b;\nc;", @mutable bufs.out[0u64..43u64]);
+    require_true(!r_crlf_short.ok && r_crlf_short.len == 0u64 && all_edit_bytes_eq(@bufs.out[0u64..128u64], 165u8, 0u64));
+    let r_crlf_exact: |rl|::WriteResult = |rl|::layout_insert_statement(lay_crlf, @src_crlf2[..], "b;\nc;", @mutable bufs.out[0u64..44u64]);
+    require_true(r_crlf_exact.ok && r_crlf_exact.len == 44u64);
+
+    fill_sentinel_edit_buf(@mutable bufs.out[0u64..128u64], 165u8, 0u64);
+    let r_inc_short: |rl|::WriteResult = |rl|::dependency_import_include_in("dependency_2", true, "machine build {}", @mutable bufs.out[0u64..66u64]);
+    require_true(!r_inc_short.ok && r_inc_short.len == 0u64 && all_edit_bytes_eq(@bufs.out[0u64..128u64], 165u8, 0u64));
+    let r_inc_exact: |rl|::WriteResult = |rl|::dependency_import_include_in("dependency_2", true, "machine build {}", @mutable bufs.out[0u64..67u64]);
+    require_true(r_inc_exact.ok && r_inc_exact.len == 67u64);
+
+    // 4. `validate_ocreq_package_identities_phase3`: out-of-range role, snapshot kind, and snapshot exec report exact byte offsets (not 0).
+    mutable lin_buf: [u8; 512];
+    let g1: u64 = append_u8_test(@mutable lin_buf, 0u64, 0u8);
+    let g2: u64 = append_framed_test(@mutable lin_buf, g1, "example");
+    let lin_len: u64 = append_framed_test(@mutable lin_buf, g2, "pkg");
+
+    let core_rev: [u8; 32] = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+    let def_rev: [u8; 32] = "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD";
+    mutable subj: [u8; 512];
+    let p0: u64 = append_u32_le_test(@mutable subj, 0u64, 1u64);
+    let p1: u64 = append_u32_le_test(@mutable subj, p0, 1u64); // named owner
+    let p2: u64 = append_u32_le_test(@mutable subj, p1, 2u64); // 64-byte rev
+    let p3: u64 = append_raw_loop_test(@mutable subj, p2, @core_rev[..], 0u64);
+    let p4: u64 = append_raw_loop_test(@mutable subj, p3, @def_rev[..], 0u64);
+    let c1: u64 = append_framed_test(@mutable subj, p4, "program");
+    let c2: u64 = append_framed_test(@mutable subj, c1, @lin_buf[0u64..lin_len]);
+    let c3: u64 = append_framed_test(@mutable subj, c2, "r1");
+    let c4: u64 = append_framed_test(@mutable subj, c3, "t1");
+    let c5: u64 = append_framed_test(@mutable subj, c4, "c1");
+    let role_off: u64 = append_u32_le_test(@mutable subj, c5, 0u64); // empty member span
+    let after_bad_role: u64 = append_u32_le_test(@mutable subj, role_off, 9u64); // invalid role
+    let end_bad_role: u64 = append_u32_le_test(@mutable subj, after_bad_role, 0u64);
+    let res_bad_role: |id|::Phase3Outcome = |id|::validate_ocreq_package_identities_phase3(@mutable bufs.hasher, @subj[0u64..end_bad_role], 0u64, end_bad_role);
+    require_true(!res_bad_role.complete && res_bad_role.malformed_offset == role_off && role_off > 0u64);
+
+    // Valid role, 1 snapshot entry with invalid kind = 9 -> reports exact kind_off.
+    let after_ok_role: u64 = append_u32_le_test(@mutable subj, role_off, 2u64);
+    let kind_off: u64 = append_u32_le_test(@mutable subj, after_ok_role, 1u64);
+    let end_bad_kind: u64 = append_u32_le_test(@mutable subj, kind_off, 9u64);
+    let res_bad_kind: |id|::Phase3Outcome = |id|::validate_ocreq_package_identities_phase3(@mutable bufs.hasher, @subj[0u64..end_bad_kind], 0u64, end_bad_kind);
+    require_true(!res_bad_kind.complete && res_bad_kind.malformed_offset == kind_off && kind_off > 0u64);
+
+    // Valid kind = 2 (file), path "a", invalid exec = 2 -> reports exact exec_off.
+    let after_ok_kind: u64 = append_u32_le_test(@mutable subj, kind_off, 2u64);
+    let exec_off: u64 = append_framed_test(@mutable subj, after_ok_kind, "a");
+    let end_bad_exec: u64 = append_u32_le_test(@mutable subj, exec_off, 2u64);
+    let res_bad_exec: |id|::Phase3Outcome = |id|::validate_ocreq_package_identities_phase3(@mutable bufs.hasher, @subj[0u64..end_bad_exec], 0u64, end_bad_exec);
+    require_true(!res_bad_exec.complete && res_bad_exec.malformed_offset == exec_off && exec_off > 0u64);
+}
