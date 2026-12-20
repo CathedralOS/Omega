@@ -629,8 +629,7 @@ machine resolve_product<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let captured: |batch|::BatchResult = blocks? |build_sources|::retain_with_extra(
         source,
         parsed,

@@ -723,8 +723,7 @@ machine uses_requirement(
     member: u32,
     remaining: u32
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let slot: u64 = (member as u64) -| 1;
     transition {
         member == 0 || member > resolved.symbol_count || remaining == 0 || slot >= |symbols|::MAX_SYMBOLS -> false,
