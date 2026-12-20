@@ -430,6 +430,12 @@ The hosted Build at `35660575f7a` reached constant 8,193 at
 (source arena byte 31,566,129). Its imported files contain 10,135
 constant declarations.
 
+Build lookup keeps up to 65,536 [requirement rows](../../../tests/bootstrap/independent/hosted/build_rows/build_requirement_rows.epsilon)
+across imported files and the authored Build. Each file can contribute up
+to 16,384 rows. Deferred machine predicates release their expressions, but
+the state still refers to the original rows in declaration order. Ordinary
+parsing keeps the 16,384-row limit across the whole input.
+
 Build lookup retains up to 524,288 type references across its demanded Product
 files and the authored Build. Each file can contribute at most 16,384. Type
 rows keep their original spans and indices, including references between

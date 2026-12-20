@@ -1,0 +1,69 @@
+boundary trait Console {
+    machine exit_process(return_code: i32) -> never;
+    machine write_byte(value: i32);
+    machine read_byte() -> i32;
+    machine write_line(text: @[u8]);
+}
+
+data Main {
+    console: Console;
+    parser: OmegaParser;
+}
+
+machine Main::main(@mutable self) {
+    let source: @[u8] = "machine f(a:u64) requires a < 9u64 requires a < 5u64 requires a < 3u64 {}";
+    self.parser.sources.single(source.len);
+
+    // Earlier files retain the prefix. A deferred signature crosses the
+    // original limit without losing the order or ownership of its predicates.
+    self.parser.begin_unit_set(1);
+    self.parser.requirement_count = 16383;
+    self.parser.append_unit(source, 0);
+    self.complete();
+    assert self.parser.requirement_count == 16386;
+    assert self.parser.machine_states[0].first_requirement == 16383;
+    assert self.parser.machine_states[0].requirement_count == 3;
+    assert self.parser.requirements[16383].start == 17;
+    assert self.parser.requirements[16384].start == 35;
+    assert self.parser.requirements[16385].start == 53;
+    assert self.parser.requirements[16384].expression == -1;
+
+    // The authored Build retains its expressions after the deferred imports.
+    self.parser.defer_free_bodies = 0;
+    self.parser.requirement_count = 65533;
+    self.parser.append_unit(source, 0);
+    self.complete();
+    assert self.parser.machine_states[1].first_requirement == 65533;
+    assert self.parser.requirements[65535].expression >= 0;
+    assert self.parser.requirements[16384].start == 35;
+    self.parser.append_unit(source, 0);
+    self.full(65536, 35);
+
+    // Reset removes the Build allowance. The second predicate fails when
+    // the next token is the third requires.
+    self.parser.begin_unit_set(0);
+    self.parser.requirement_count = 16383;
+    self.parser.append_unit(source, 0);
+    self.full(16384, 53);
+    self.console.exit_process(42);
+}
+
+machine Main::complete(@mutable self) {
+    transition self.parser.status {
+        OmegaParserStatus::Complete -> {}
+        _ -> self.console.exit_process(10)
+    }
+}
+
+machine Main::full(@mutable self, limit: i32, offset: i32) {
+    transition self.parser.status {
+        OmegaParserStatus::ResourceFailure -> check(limit, offset)
+        _ -> self.console.exit_process(11)
+    }
+    machine check(bound: i32, start: i32) {
+        assert self.parser.requirement_count == bound;
+        assert self.parser.resource_limit == bound;
+        assert self.parser.resource_requested == bound + 1;
+        assert self.parser.diagnostic_start == start;
+    }
+}

@@ -48,6 +48,7 @@ machine OmegaParser::reset_syntax(@mutable self) {
     self.build_type_pool_active = 0;
     self.build_file_count = 0;
     self.unit_first_type_reference = 0;
+    self.unit_first_requirement = 0;
     self.unit_first_path_member = 0;
     self.unit_first_machine_state = 0;
     self.unit_first_data_declaration = 0;
@@ -545,6 +546,7 @@ machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) 
 machine OmegaParser::append_demanded_unit(@mutable self, source: @[u8], unit_start: i32,
     preflight: OmegaUnitPreflight) {
     self.unit_first_type_reference = self.build_type_pool_active * self.type_reference_count;
+    self.unit_first_requirement = self.build_type_pool_active * self.requirement_count;
     self.unit_first_path_member = self.build_type_pool_active * self.member_count;
     self.unit_first_machine_state = self.build_type_pool_active * self.machine_state_count;
     self.unit_first_data_declaration = self.build_type_pool_active * (self.data_count + self.type_alias_count);
@@ -14703,15 +14705,19 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine static_value_ready() { self.static_value_ready = 1; }
 
     machine retain_requirement() {
-        // Every requirement owns at least one expression. The common expression
-        // provision therefore also bounds this ordered clause ledger.
-        transition self.requirement_count < 16384 {
+        // Deferred machine predicates release their expressions, but the
+        // state still owns an ordered span of requirement rows across files.
+        let local: i32 = self.requirement_count - self.unit_first_requirement;
+        transition local < 16384 {
+            true -> reserve_requirement()
+            _ -> resource_failure(OmegaParserResource::Expressions, 16384, local + 1)
+        }
+    }
+
+    machine reserve_requirement() {
+        transition self.requirement_count < 65536 {
             true -> retain_requirement_bounded()
-            _ -> resource_failure(
-                OmegaParserResource::Expressions,
-                16384,
-                self.requirement_count + 1
-            )
+            _ -> resource_failure(OmegaParserResource::Expressions, 65536, self.requirement_count + 1)
         }
     }
 
