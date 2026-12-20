@@ -1,0 +1,26 @@
+use counts.omg;
+
+public trait GroupCountsTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_only_selected_groups_without_entries_are_reported()
+    satisfies GroupCountsTests::run
+    crashes? Trap
+{
+    let initial: |counts|::Totals = |counts|::Totals { .. };
+    let empty: |counts|::Totals = |counts|::completed(initial, 0, 0, 0);
+    let skipped: |counts|::Totals = |counts|::skip(empty);
+    let tested: |counts|::Totals = |counts|::completed(skipped, 2, 3, 1);
+    let final: |counts|::Totals = |counts|::completed(tested, 511, 0, 0);
+    transition {
+        final.executed != 3 || final.failed != 1 || final.skipped != 1 -> {
+            crash Trap;
+        },
+        !final.unmatched[0] || final.unmatched[1] || final.unmatched[2] || !final.unmatched[511] -> {
+            crash Trap;
+        },
+        _ -> {}
+    }
+}

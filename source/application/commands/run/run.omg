@@ -1,3 +1,4 @@
+use project_build/test_notes.omg;
 use project_build/test_selection.omg as filters;
 use arguments/invocation.omg;
 use commands/run/observation.omg;
@@ -955,7 +956,11 @@ machine run_build_with_slabs(
                     transition test_outcome {
                         |project|::TestGroupOutcome::Failed -> |run_policy|::compile_failure_exit_status(true, false),
                         |project|::TestGroupOutcome::Empty -> blocks? present(|engine|::RunEvent::CompleteUnit, target, options.outputs_arg_index),
-                        |project|::TestGroupOutcome::Passed { .. } -> blocks? present(|engine|::RunEvent::CompleteUnit, target, options.outputs_arg_index)
+                        |project|::TestGroupOutcome::Completed { totals,.. } -> {
+                            |test_notes|::write(@scratch.execution.runtime.dependencies.groups, @totals.unmatched[..], "test plan: ");
+                            |test_notes|::write(@scratch.execution.runtime.dependencies.groups, @totals.unmatched[..], "");
+                            blocks? present(|engine|::RunEvent::CompleteUnit, target, options.outputs_arg_index)
+                        }
                     }
                 },
                 false -> {

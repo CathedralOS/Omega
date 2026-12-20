@@ -1,0 +1,32 @@
+// Both runners walk the original registration order. Only a group that
+// reached discovery and had no matching entries earns a zero-test note.
+// Skipped groups (disabled or filtered out) leave their own slot clear.
+public data Totals [copy] {
+    executed: u64;
+    failed: u64;
+    skipped: u64;
+    unmatched: [bool; 512];
+}
+
+public machine skip(
+    previous: Totals
+) -> Totals {
+    mutable next: Totals = previous;
+    next.skipped = previous.skipped +| 1;
+    next
+}
+
+public machine completed(
+    previous: Totals,
+    ordinal: u64,
+    executed: u64,
+    failed: u64
+) -> Totals
+    requires ordinal < previous.unmatched.length
+{
+    mutable next: Totals = previous;
+    next.executed = previous.executed +| executed;
+    next.failed = previous.failed +| failed;
+    next.unmatched[ordinal] = executed == 0;
+    next
+}

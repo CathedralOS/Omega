@@ -1,0 +1,50 @@
+// Print the original qualified name in registration order. Empty, selected
+// groups are recorded by the runners even when other groups did run tests.
+use {build_entry}/activation/group_catalog.omg;
+use {build_entry}/activation/returned_groups.omg as returned;
+use {compiler_foundation}/test-selection/selection.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/console/stderr.omg as err;
+
+public machine write(
+    registrations: @|returned|::Executed,
+    unmatched: @[bool],
+    prefix: @[u8]
+)
+    reaches |process|::StandardError
+{
+    visit(registrations, unmatched, prefix, 0)
+
+    machine visit(
+        groups: @|returned|::Executed,
+        unmatched: @[bool],
+        prefix: @[u8],
+        index: u64
+    )
+        reaches |process|::StandardError
+        requires index <= unmatched.length
+        terminates by unmatched.length - index
+    {
+        transition {
+            index >= unmatched.length || index >= groups.count || index >= groups.rows.length -> {},
+            _ -> {
+                match unmatched[index] {
+                    true -> {
+                        let name: |selection|::Text = |group_catalog|::requirement(@groups.names, groups.rows[index].request.subject.name);
+                        match name.start < name.end && name.end <= groups.names.bytes.length {
+                            true -> {
+                                |err|::ErrorConsole::write(prefix);
+                                |err|::ErrorConsole::write("test group `");
+                                |err|::ErrorConsole::write(@groups.names.bytes[name.start..name.end]);
+                                |err|::ErrorConsole::write_line("` matched 0 tests");
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                visit(groups, unmatched, prefix, index + 1)
+            }
+        }
+    }
+}

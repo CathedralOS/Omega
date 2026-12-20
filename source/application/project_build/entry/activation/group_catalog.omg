@@ -116,7 +116,7 @@ machine index_groups(
 }
 
 // Build retains the import path, but the CLI names the final Trait::method.
-machine requirement(
+public machine requirement(
     names: @|symbols|::NamePool,
     id: u32
 ) -> |selection|::Text {

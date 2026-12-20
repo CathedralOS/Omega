@@ -1,3 +1,4 @@
+use counts.omg;
 // Single-page Product tests. Use the same parse and symbol tables for
 // admission, specialization, checking and executable publication.
 use admission.omg;
@@ -252,15 +253,7 @@ public data GroupRunResult [copy] {
     case AdmissionRefused(status: u8);
     case DiscoveryFailed;
     case UnsupportedGroup(group: u64);
-    case Completed(
-        admitted_groups: u64,
-        executed_tests: u64,
-        failed_tests: u64,
-        skipped_groups: u64,
-        last_failure: |engine|::RunEvent,
-        last_failed_group: u64,
-        last_failed_symbol: u32
-    );
+    case Completed(admitted_groups: u64, totals: |counts|::Totals, last_failure: |engine|::RunEvent, last_failed_group: u64, last_failed_symbol: u32);
 }
 
 public data DiscoveryOutcome [copy] {
@@ -400,9 +393,7 @@ public machine execute_page_groups(
                         tables,
                         vm,
                         0,
-                        0,
-                        0,
-                        0,
+                        |counts|::Totals { .. },
                         |engine|::RunEvent::CompleteUnit,
                         0,
                         0
@@ -430,14 +421,12 @@ machine run_groups_loop(
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm: @mutable |storage|::InterpreterState,
     group_index: u64,
-    executed_tests: u64,
-    failed_tests: u64,
-    skipped_groups: u64,
+    totals: |counts|::Totals,
     last_failure: |engine|::RunEvent,
     last_failed_group: u64,
     last_failed_symbol: u32
 ) -> GroupRunResult
-    requires group_index <= rows.length
+    requires group_index <= rows.length && rows.length <= totals.unmatched.length
     terminates?
     crashes? Trap
 {
@@ -445,9 +434,7 @@ machine run_groups_loop(
         group_index == rows.length ->
             GroupRunResult::Completed {
                 admitted_groups: rows.length,
-                executed_tests: executed_tests,
-                failed_tests: failed_tests,
-                skipped_groups: skipped_groups,
+                totals: totals,
                 last_failure: last_failure,
                 last_failed_group: last_failed_group,
                 last_failed_symbol: last_failed_symbol
@@ -472,9 +459,7 @@ machine run_groups_loop(
                 tables,
                 vm,
                 group_index + 1,
-                executed_tests,
-                failed_tests,
-                skipped_groups +| 1,
+                |counts|::skip(totals),
                 last_failure,
                 last_failed_group,
                 last_failed_symbol
@@ -536,9 +521,7 @@ machine run_groups_loop(
                 tables,
                 vm,
                 group_index + 1,
-                executed_tests +| step.executed,
-                failed_tests +| step.failed,
-                skipped_groups,
+                |counts|::completed(totals, group_index, step.executed, step.failed),
                 next_failure,
                 next_failed_group,
                 next_failed_symbol

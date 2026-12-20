@@ -297,8 +297,9 @@ machine check_selection(
         vm
     );
     match summary {
-        |entries|::GroupRunResult::Completed { admitted_groups, executed_tests, failed_tests, skipped_groups,.. } -> {
-            check(admitted_groups == 2 && executed_tests == expected && failed_tests == 0 && skipped_groups +| expected == 2);
+        |entries|::GroupRunResult::Completed { admitted_groups, totals,.. } -> {
+            check(admitted_groups == 2 && totals.executed == expected && totals.failed == 0 && totals.skipped +| expected == 2 && !totals.unmatched[0]
+                && !totals.unmatched[1]);
         },
         _ -> {
             check(false);
