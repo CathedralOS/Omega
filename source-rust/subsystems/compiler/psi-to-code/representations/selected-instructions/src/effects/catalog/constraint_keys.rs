@@ -791,7 +791,8 @@ impl SelectedConstraintKeys {
                     None => None,
                 };
             }
-            MachineSemanticKind::Bmi1TrailingZerosU64 | MachineSemanticKind::Bmi1TrailingZerosU32 => {
+            MachineSemanticKind::Bmi1TrailingZerosU64
+            | MachineSemanticKind::Bmi1TrailingZerosU32 => {
                 return match self.rows.packed_copy_256_reg {
                     Some(_) => Some(self.rows.extend_integer_word),
                     None => None,
