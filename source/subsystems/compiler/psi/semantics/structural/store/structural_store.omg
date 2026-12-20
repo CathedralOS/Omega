@@ -22,6 +22,7 @@ public const SHAPE_MIXED: u8 = 11u8;
 public const SHAPE_REF_OWNED: u8 = 12u8;
 public const SHAPE_REF_BORROWED: u8 = 13u8;
 public const SHAPE_ELEMENT_VIEW: u8 = 14u8;
+public const SHAPE_TARGET_SUM: u8 = 15u8;
 
 public const FIELD_SCALAR: u8 = 0u8;
 public const FIELD_STRUCTURAL: u8 = 1u8;
@@ -165,7 +166,7 @@ machine classify_leaf_disposable(
                                         },
                                         false -> {
                                             transition type_row.shape == SHAPE_RECORD || type_row.shape == SHAPE_FIXED_ARRAY || type_row.shape == SHAPE_SUM
-                                                    || type_row.shape == SHAPE_MIXED {
+                                                    || type_row.shape == SHAPE_MIXED || type_row.shape == SHAPE_TARGET_SUM {
                                                 true -> 2u8,
                                                 false -> 0u8
                                             }
