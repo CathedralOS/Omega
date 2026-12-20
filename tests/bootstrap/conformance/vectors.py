@@ -949,7 +949,23 @@ def ocreq_multifile_cases():
               b"|env|::Target::prepare();|env|::Target::value()}")
     # The bundled Linux exit helper selects all three Linux targets.
     linux = other.replace(b"alpha_bootstrap", b"linux_arm64") + other.replace(b"alpha_bootstrap", b"linux_riscv64")
+    # The installed system package alone can select more than 256 rows.
+    # Resolve the final Alpha choice after the hosted targets, then reject
+    # a second implementation for that same service and target.
+    hosted = (b"linux_arm64", b"linux_x86_64", b"macos_arm64", b"macos_x86_64",
+              b"windows_arm64", b"windows_x86_64")
+    directory = bytearray(providers)
+    selections = bytearray()
+    for ordinal in range(43):
+        suffix = str(ordinal).encode()
+        directory.extend(providers.replace(b"Target", b"Target" + suffix)
+                         .replace(b"First", b"First" + suffix).replace(b"Second", b"Second" + suffix))
+        pick = choose.replace(b"Target", b"Target" + suffix).replace(b"First", b"First" + suffix)
+        for target in hosted:
+            selections.extend(pick.replace(b"alpha_bootstrap", target))
     for label, selection, run, definitions, expected in (
+        ("provider-directory", bytes(selections) + choose, caller, bytes(directory), 42),
+        ("refuse-local-build-provider-directory-duplicate", bytes(selections) + choose + other, caller, bytes(directory), None),
         ("provider-linux-targets", linux + choose, caller, providers, 42),
         ("refuse-local-build-unknown-linux-target", linux.replace(b"riscv64", b"riscv65") + choose, caller, providers, None),
         ("provider-first", choose, caller, providers, 42),

@@ -709,41 +709,163 @@ public machine append_ocreq_multifile_group_2(
     let caller: @[u8] = "use env.omg;public machine start()->u8 reaches none{|env|::Target::prepare();|env|::Target::value()}";
     let linux: @[u8] = "Build::select_provider::<|env|::Target,|env|::Second>(builder,linux_arm64);Build::select_provider::<|env|::Target,|env|::Second>(builder,linux_riscv64);";
 
-    match emit_provider_case(move list, "provider-linux-targets", linux, choose, caller, providers, true, 42u64) {
+    match directory_cases(move list, providers, caller, choose) {
         |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
-        |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
-            match emit_provider_case(
-                    move step1,
-                    "refuse-local-build-unknown-linux-target",
-                    "Build::select_provider::<|env|::Target,|env|::Second>(builder,linux_arm64);Build::select_provider::<|env|::Target,|env|::Second>(builder,linux_riscv65);",
-                    choose,
-                    caller,
-                    providers,
-                    false,
-                    0u64
-                ) {
+        |case_table|::OcreqCaseListStepOutcome::Ok { list as expanded } ->
+            match emit_provider_case(move expanded, "provider-linux-targets", linux, choose, caller, providers, true, 42u64) {
                 |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
-                |case_table|::OcreqCaseListStepOutcome::Ok { list as step2 } ->
-                    match emit_provider_case(move step2, "provider-first", choose, "", caller, providers, true, 42u64) {
+                |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
+                    match emit_provider_case(
+                            move step1,
+                            "refuse-local-build-unknown-linux-target",
+                            "Build::select_provider::<|env|::Target,|env|::Second>(builder,linux_arm64);Build::select_provider::<|env|::Target,|env|::Second>(builder,linux_riscv65);",
+                            choose,
+                            caller,
+                            providers,
+                            false,
+                            0u64
+                        ) {
                         |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
-                        |case_table|::OcreqCaseListStepOutcome::Ok { list as step3 } ->
-                            match emit_provider_case(move step3, "provider-second", other, "", caller, providers, true, 43u64) {
+                        |case_table|::OcreqCaseListStepOutcome::Ok { list as step2 } ->
+                            match emit_provider_case(move step2, "provider-first", choose, "", caller, providers, true, 42u64) {
                                 |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } ->
                                     |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
-                                |case_table|::OcreqCaseListStepOutcome::Ok { list as step4 } ->
-                                    match emit_provider_case(move step4, "provider-isolated", choose, test_only, caller, with_tests, true, 42u64) {
+                                |case_table|::OcreqCaseListStepOutcome::Ok { list as step3 } ->
+                                    match emit_provider_case(move step3, "provider-second", other, "", caller, providers, true, 43u64) {
                                         |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } ->
                                             |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
-                                        |case_table|::OcreqCaseListStepOutcome::Ok { list as step5 } ->
-                                            match emit_provider_case(move step5, "refuse-provider-test-only", test_only, "", caller, with_tests, false, 0u64) {
+                                        |case_table|::OcreqCaseListStepOutcome::Ok { list as step4 } ->
+                                            match emit_provider_case(move step4, "provider-isolated", choose, test_only, caller, with_tests, true, 42u64) {
                                                 |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } ->
                                                     |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
-                                                |case_table|::OcreqCaseListStepOutcome::Ok { list as step6 } -> emit_rest(move step6)
+                                                |case_table|::OcreqCaseListStepOutcome::Ok { list as step5 } ->
+                                                    match emit_provider_case(
+                                                            move step5,
+                                                            "refuse-provider-test-only",
+                                                            test_only,
+                                                            "",
+                                                            caller,
+                                                            with_tests,
+                                                            false,
+                                                            0u64
+                                                        ) {
+                                                        |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } ->
+                                                            |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
+                                                        |case_table|::OcreqCaseListStepOutcome::Ok { list as step6 } -> emit_rest(move step6)
+                                                    }
                                             }
                                     }
                             }
                     }
             }
+    }
+
+    // Append the 43 hosted service families before the final Alpha choice.
+    machine append_families(
+        buffer: |byte_arena|::ByteBuffer,
+        template: @[u8],
+        ordinal: u64
+    ) -> |byte_arena|::BufferGrowOutcome
+        requires ordinal <= 43u64
+        terminates by 43u64 - ordinal
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition ordinal == 43u64 {
+            true -> |byte_arena|::BufferGrowOutcome::Ok { buffer: move buffer },
+            false -> {
+                mutable digits: [u8; 20];
+                let length: u64 = |byte_arena|::format_u64(ordinal, @mutable digits[..]);
+                match |byte_arena|::buffer_replace_all(template, "#", @digits[0..length], move buffer) {
+                    |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |byte_arena|::BufferGrowOutcome::Ok { buffer as next } -> append_families(move next, template, ordinal + 1u64)
+                }
+            }
+        }
+    }
+
+    machine directory_cases(
+        list: |case_table|::OcreqCaseList,
+        providers: @[u8],
+        caller: @[u8],
+        choose: @[u8]
+    ) -> |case_table|::OcreqCaseListStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let declarations: @[u8] = "public boundary trait Target#{machine value()->u8 reaches none;machine prepare() reaches none;}public First# satisfies Target#{machine prepare() reaches none{}machine value()->u8 reaches none{42}}public Second# satisfies Target#{machine value()->u8 reaches none{43}machine prepare() reaches none{}}";
+        let selections: @[u8] = "Build::select_provider::<|env|::Target#,|env|::First#>(builder,linux_arm64);Build::select_provider::<|env|::Target#,|env|::First#>(builder,linux_x86_64);Build::select_provider::<|env|::Target#,|env|::First#>(builder,macos_arm64);Build::select_provider::<|env|::Target#,|env|::First#>(builder,macos_x86_64);Build::select_provider::<|env|::Target#,|env|::First#>(builder,windows_arm64);Build::select_provider::<|env|::Target#,|env|::First#>(builder,windows_x86_64);";
+        match |byte_arena|::buffer_open(40960u64) {
+            |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
+            |byte_arena|::BufferOpenOutcome::Ok { buffer as initial } ->
+                match |byte_arena|::buffer_push_slice(move initial, providers) {
+                    |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> close_failed(move list, move kept),
+                    |byte_arena|::BufferGrowOutcome::Ok { buffer as prefix } ->
+                        match append_families(move prefix, declarations, 0u64) {
+                            |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> close_failed(move list, move kept),
+                            |byte_arena|::BufferGrowOutcome::Ok { buffer as definitions } -> {
+                                let split: u64 = definitions.length;
+                                match append_families(move definitions, selections, 0u64) {
+                                    |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> close_failed(move list, move kept),
+                                    |byte_arena|::BufferGrowOutcome::Ok { buffer as complete } -> {
+                                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@complete.run);
+                                        transition split <= complete.length && complete.length <= raw.length {
+                                            false -> close_failed(move list, move complete),
+                                            true -> {
+                                                let result: |case_table|::OcreqCaseListStepOutcome = emit_directory_pair(
+                                                    move list,
+                                                    @raw[0..split],
+                                                    @raw[split..complete.length],
+                                                    caller,
+                                                    choose
+                                                );
+                                                |byte_arena|::buffer_close(move complete);
+                                                result
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine close_failed(
+        list: |case_table|::OcreqCaseList,
+        buffer: |byte_arena|::ByteBuffer
+    ) -> |case_table|::OcreqCaseListStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        |byte_arena|::buffer_close(move buffer);
+        |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
+    }
+
+    machine emit_directory_pair(
+        list: |case_table|::OcreqCaseList,
+        definitions: @[u8],
+        selections: @[u8],
+        caller: @[u8],
+        choose: @[u8]
+    ) -> |case_table|::OcreqCaseListStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match emit_provider_case(move list, "provider-directory", selections, choose, caller, definitions, true, 42u64) {
+            |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
+            |case_table|::OcreqCaseListStepOutcome::Ok { list as positive } ->
+                emit_provider_case(
+                    move positive,
+                    "refuse-local-build-provider-directory-duplicate",
+                    selections,
+                    "Build::select_provider::<|env|::Target,|env|::First>(builder,alpha_bootstrap);Build::select_provider::<|env|::Target,|env|::Second>(builder,alpha_bootstrap);",
+                    caller,
+                    definitions,
+                    false,
+                    0u64
+                )
+        }
     }
 
     machine emit_rest(

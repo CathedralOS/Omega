@@ -144,7 +144,9 @@ data ConstructionBuildResult {
     // The resolved Product declaration for each concrete ProgramEntry.
     // Empty spans denote unbound targets, including the three profiles.
     bound_entries: [OmegaRelativeSpan; 17];
-    selected_providers: [GroundProductProvider; 256];
+    // Selections accumulate across request owners. Keep the same ordinal
+    // domain as OmegaConstructionDirectory.provider_bindings during publication.
+    selected_providers: [GroundProductProvider; 1024];
     product_target: i32;
     selected_provider_count: i32;
     console_installed: i32;
@@ -1341,7 +1343,7 @@ machine OmegaScalarCompiler::other_target_selected(@mutable self, service_id: i3
 }
 
 machine OmegaScalarCompiler::record_other_selection(@mutable self, service_id: i32, target: i32, implementation: i32) -> i32 {
-    transition self.build.selected_provider_count < 256 {
+    transition self.build.selected_provider_count < 1024 {
         true -> store(self.build.selected_provider_count)
         _ -> 0
     }
