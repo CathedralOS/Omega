@@ -66,6 +66,7 @@ terminal-psi = { path = "../psi" }
 terminal-semantics = { path = "../psi/semantics" }
 psi-authorization = { path = "../psi/artifact/authorization" }
 published-runtime-input = { path = "verification/runtime-publication" }
+language-core = { path = "../foundation/language-core" }
 semantic-vocabulary = { path = "../foundation/semantic-records" }
 
 [dev-dependencies]
