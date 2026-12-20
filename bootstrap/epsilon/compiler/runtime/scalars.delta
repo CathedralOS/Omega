@@ -44,3 +44,32 @@
 
 (def epsilon_compiled_xor ((left Int) (right Int)) EpsilonCompiledOutcome
   (EpsilonCompiledScalar (epsilon_evaluator_bitwise left right 3)))
+
+; A checked count has five bits. Multiply the powers selected by
+; those bits to get 2^count without a recursive call for each bit.
+(def epsilon_compiled_shift_scale ((count Int)) Int
+  (* (if (lt count 16) 1 65536)
+    (* (if (lt (% count 16) 8) 1 256)
+      (* (if (lt (% count 8) 4) 1 16)
+        (* (if (lt (% count 4) 2) 1 4) (if (% count 2) 2 1))))))
+
+; Even (2^32 - 1) * 2^31 fits signed Delta Int. Reduce before
+; converting the low word back to a signed Epsilon value.
+(def epsilon_compiled_shift_left ((left Int) (count Int)) EpsilonCompiledOutcome
+  (if (if (lt count 0) 1 (lt 31 count))
+    (EpsilonCompiledTrap 4)
+    (EpsilonCompiledScalar
+      (epsilon_evaluator_signed_i32
+        (% (* (epsilon_evaluator_unsigned_i32 left)
+              (epsilon_compiled_shift_scale count)) 4294967296)))))
+
+; Division truncates towards zero. Reflect negative words around
+; -1/2 so the arithmetic right shift rounds down.
+(def epsilon_compiled_shift_right ((left Int) (count Int)) EpsilonCompiledOutcome
+  (if (if (lt count 0) 1 (lt 31 count))
+    (EpsilonCompiledTrap 4)
+    (let scale Int (epsilon_compiled_shift_scale count)
+      (EpsilonCompiledScalar
+        (if (lt left 0)
+          (- -1 (/ (- -1 left) scale))
+          (/ left scale))))))
