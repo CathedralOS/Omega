@@ -13,6 +13,7 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi-to-code/driver/alpha_native_pipeline" })
     );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/package-manager/project/bundled-build-store" }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let system_reach: [BoundaryServiceReference; 3] = [
         Build::service::<|process_authority|::StandardInput>(builder),

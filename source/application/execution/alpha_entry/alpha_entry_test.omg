@@ -3,6 +3,7 @@
 // multi-file same-package, and cross-package demand-driven compilation.
 
 use alpha_entry.omg as entry;
+use {pm_bundled_build_store}/member.omg;
 use {standalone_request}/standalone_request.omg as standalone;
 
 public trait AlphaEntryTests {
@@ -580,7 +581,84 @@ machine check_multi_file_same_package(
     require_ok(mf_out.encoded && mf_out.exit_code == |entry|::ALPHA_EXIT_COMPLETE && mf_out.response_length > 31u64);
     require_ok(response[0u64] == 1u8 && response[20u64] == 19u8 && response[mf_out.response_length - 1u64] == 20u8);
 
-    // 9. Negative twin: multi-file root package without `main.omg` fails closed (Reject, exit 1).
+    check_build_members(workspace, response, request_buffer);
+}
+
+machine check_build_members(
+    workspace: @mutable |entry|::AlphaCompileWorkspace,
+    response: @mutable [u8],
+    request_buffer: @mutable [u8]
+)
+    requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && request_buffer.length >= 2048u64
+    crashes? Trap {
+    // A real local Build belongs to activation. A runnable main beside
+    // it cannot bypass activation.
+    let authored: u64 = build_two_snapshot_ocreq(
+        request_buffer,
+        |standalone|::BUILD_LOCAL,
+        |standalone|::SNAPSHOT_REGULAR_FILE,
+        "build.omg",
+        "machine build(builder: @mutable BuildPlan) {}",
+        "main.omg",
+        "machine main() -> u8 { 42u8 }"
+    );
+    let pending: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@request_buffer[..authored], false, workspace, response);
+    require_ok(pending.encoded && pending.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && pending.response_length == 40u64);
+    require_ok(response[12u64] == 25u8 && response[32u64] == 0u8);
+    let local: |entry|::BuildRange = workspace.builds.owners[0u64];
+    require_ok(local.first == 0u64 && local.end == 2u64);
+    require_ok(
+        match local.entry {
+            |member|::EntryPath::Build { file } -> file.body == workspace.builds.members[0u64].body,
+            _ -> false
+        }
+    );
+    require_ok(workspace.builds.members[0u64].end == workspace.builds.members[0u64].start +| 9u64);
+    require_ok(workspace.catalog_files[0u64].path_len == 8u64);
+    require_ok(workspace.catalog_files[0u64].source_start == workspace.builds.members[1u64].body);
+    require_ok(workspace.builds.members[0u64].limit < workspace.builds.members[1u64].body);
+
+    // The Build may read non-source members before its own entry.
+    let nested: u64 = build_two_snapshot_ocreq(
+        request_buffer,
+        |standalone|::BUILD_LOCAL,
+        |standalone|::SNAPSHOT_DIRECTORY,
+        "assets",
+        "",
+        "build.omg",
+        "machine build(builder: @mutable BuildPlan) {}"
+    );
+    let directory_first: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
+        @request_buffer[..nested],
+        false,
+        workspace,
+        response
+    );
+    require_ok(directory_first.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && response[12u64] == 25u8);
+    require_ok(
+        match workspace.builds.owners[0u64].entry {
+            |member|::EntryPath::Build { file } -> file.body == workspace.builds.members[1u64].body,
+            _ -> false
+        }
+    );
+    require_ok(workspace.builds.members[0u64].directory && !workspace.builds.members[1u64].directory);
+    require_ok(workspace.builds.members[0u64].body == workspace.builds.members[0u64].limit);
+
+    let asset: u64 = build_two_snapshot_ocreq(
+        request_buffer,
+        |standalone|::BUILD_LOCAL,
+        |standalone|::SNAPSHOT_REGULAR_FILE,
+        "README",
+        "data",
+        "build.omg",
+        "machine build(builder: @mutable BuildPlan) {}"
+    );
+    let captured: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@request_buffer[..asset], false, workspace, response);
+    require_ok(captured.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && response[12u64] == 25u8);
+    require_ok(!workspace.builds.members[0u64].directory && workspace.builds.members[0u64].limit == workspace.builds.members[0u64].body +| 4u64);
+
+    // Reuse the same workspace for a default owner. It has no authored members.
+    // Missing main.omg rejects the request before the Product compiler runs.
     let no_main_len: u64 = build_two_snapshot_ocreq(
         request_buffer,
         |standalone|::BUILD_DEFAULT,
@@ -597,23 +675,8 @@ machine check_multi_file_same_package(
         response
     );
     require_ok(no_main_out.encoded && no_main_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
-
-    // A real local Build belongs to activation. A runnable main beside
-    // it cannot bypass activation.
-    let authored: u64 = build_two_snapshot_ocreq(
-        request_buffer,
-        |standalone|::BUILD_LOCAL,
-        |standalone|::SNAPSHOT_REGULAR_FILE,
-        "build.omg",
-        "machine build(builder: @mutable BuildPlan) {}",
-        "main.omg",
-        "machine main() -> u8 { 42u8 }"
-    );
-    let pending: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@request_buffer[..authored], false, workspace, response);
-    require_ok(pending.encoded && pending.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && pending.response_length == 40u64);
-    require_ok(response[12u64] == 25u8 && response[32u64] == 0u8);
-    require_ok(workspace.build_files[0u64].package_index == 0u32 && workspace.build_files[0u64].path_len == 9u64);
-    require_ok(workspace.catalog_files[0u64].path_len == 8u64 && workspace.catalog_files[0u64].source_start > workspace.build_files[0u64].source_start);
+    require_ok(workspace.builds.owners[0u64].first == 0u64 && workspace.builds.owners[0u64].end == 0u64);
+    require_ok(workspace.builds.owners[0u64].entry in |member|::EntryPath::Missing);
 
     let undeclared: u64 = build_two_snapshot_ocreq(
         request_buffer,
@@ -676,6 +739,10 @@ machine check_owner_graph(
     require_ok(valid.encoded && valid.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && response[12u64] == 25u8);
     require_ok(workspace.activation_order[0u64] == 0u32 && workspace.activation_order[1u64] == 2u32);
     require_ok(workspace.activation_order[2u64] == 1u32 && workspace.activation_order[3u64] == 3u32);
+
+    require_ok(workspace.builds.owners[0u64].first == 0u64 && workspace.builds.owners[0u64].end == 1u64);
+    require_ok(workspace.builds.owners[3u64].first == 3u64 && workspace.builds.owners[3u64].end == 4u64);
+    require_ok(workspace.builds.members[0u64].limit < workspace.builds.members[3u64].start);
 
     let cycle: u64 = build_owner_graph(buffer, 2u32, 1u32, 2u32);
     let cyclic: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@buffer[..cycle], false, workspace, response);
