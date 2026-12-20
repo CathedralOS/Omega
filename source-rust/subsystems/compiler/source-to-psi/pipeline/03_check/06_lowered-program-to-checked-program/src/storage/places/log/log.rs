@@ -437,7 +437,9 @@ impl<'a> Storage<'a> {
                     terminal_psi::AtomicAccessEvent::ReadModifyWrite { .. }
                 ) && !matches!(cell.scalar_type(), ScalarType::Integer(_))
                 {
-                    return Err(self.foreign(
+                    return Err(refusal(
+                        RefusalReason::Violation,
+                        self.machine,
                         concerns,
                         "atomic read-modify-write requires an integer resident",
                     ));
