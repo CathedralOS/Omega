@@ -6738,6 +6738,7 @@ machine check_values(
                 _ -> {
                     let at: u64 = start + size;
                     let unique: bool = block_index(table, body, row.id, index) == MAX_BLOCKS;
+                    mutable definitions: BlockDefinitions;
                     let valid_rows: bool = valid_parameters(table, body, params, ops, row.first_param, row.param_count) && valid_ops(
                         locals,
                         table,
@@ -6747,7 +6748,9 @@ machine check_values(
                         arguments,
                         block_slot,
                         row.first_op,
-                        row.op_count
+                        row.op_count,
+                        start,
+                        @mutable definitions
                     );
                     let guards: CrashGuards = table.guards[block_slot];
                     let valid: bool = match row.exit {
@@ -6925,6 +6928,62 @@ public machine reserved_obligation(
     }
 }
 
+// Cache definitions from this block only. A miss still searches preceding
+// blocks and parameters for conflicting IDs. Sparse IDs use the full scan.
+data BlockDefinitions {
+    operations: [bool; 4096];
+    results: [u64; 4096];
+}
+
+machine repeated_operation(
+    definitions: @BlockDefinitions,
+    ops: @[ScalarOperation],
+    start: u64,
+    index: u64,
+    id: u64
+) -> bool {
+    transition {
+        id >= definitions.operations.length -> known_op(ops, index, id),
+        _ -> definitions.operations[id] || known_op(ops, start, id)
+    }
+}
+
+machine repeated_result(
+    definitions: @BlockDefinitions,
+    params: @[ScalarValue],
+    body: @ScalarBodyResult,
+    ops: @[ScalarOperation],
+    start: u64,
+    index: u64,
+    id: u64
+) -> bool {
+    transition {
+        id == 0 || id >= definitions.results.length -> value_type(params, body.parameter_count, ops, index, id).tag != 0,
+        _ -> definitions.results[id] != 0 || value_type(params, body.parameter_count, ops, start, id).tag != 0
+    }
+}
+
+machine operand_type(
+    definitions: @BlockDefinitions,
+    table: @ScalarBlocks,
+    block_slot: u64,
+    params: @[ScalarValue],
+    body: @ScalarBodyResult,
+    ops: @[ScalarOperation],
+    index: u64,
+    id: u64
+) -> ScalarType {
+    let position: u64 = match id < definitions.results.length {
+        true -> definitions.results[id],
+        false -> 0
+    };
+    transition {
+        position == 0 -> visible_type(table, block_slot, params, body, ops, index, id),
+        position > index || position > ops.length || ops[position - 1].result.id != id -> unknown_type(),
+        _ -> ops[position - 1].result.scalar_type
+    }
+}
+
 machine valid_ops(
     locals: @|local_records|::Locals,
     table: @ScalarBlocks,
@@ -6934,7 +6993,9 @@ machine valid_ops(
     arguments: @[u64],
     block_slot: u64,
     index: u64,
-    remaining: u64
+    remaining: u64,
+    start: u64,
+    definitions: @mutable BlockDefinitions
 ) -> bool
     terminates by remaining {
     transition {
@@ -6944,7 +7005,8 @@ machine valid_ops(
             let op: ScalarOperation = ops[index];
             transition {
                 reserved_obligation(body, ops, op.obligation) || reserved_obligation(body, ops, op.runtime_index.obligation) -> false,
-                (!op.invoke_no_normal && known_op(ops, index, op.id)) || value_type(params, body.parameter_count, ops, index, op.result.id).tag != 0 -> false,
+                (!op.invoke_no_normal && repeated_operation(definitions, ops, start, index, op.id)) || repeated_result(definitions, params, body, ops, start, index, op.result.id) ->
+                    false,
                 op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && !same_qualified_type(op.result.scalar_type, local_field_type(@body.layout, op.left, op.constant)) ->
                     false,
                 op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && !same_qualified_type(visible_type(table, block_slot, params, body, ops, index, op.right), local_field_type(@body.layout, op.left, op.constant)) ->
@@ -6956,10 +7018,24 @@ machine valid_ops(
                 op.kind == |structural|::OP_ELEMENT_VIEW_WRITE && !valid_element_view_write(locals, @op, visible_type(table, block_slot, params, body, ops, index, op.right)) ->
                     false,
                 local_constructor(op.kind) && !valid_initializers(locals, table, body, params, ops, arguments, block_slot, index, op, 0) -> false,
-                local_record_operation(op.kind) -> valid_ops(locals, table, body, params, ops, arguments, block_slot, index + 1, remaining - 1),
-                !direct_call(op.kind) && !valid_scalar_operation(@op, visible_type(table, block_slot, params, body, ops, index, op.left), visible_type(table, block_slot, params, body, ops, index, op.right)) ->
+                !local_record_operation(op.kind) && !direct_call(op.kind) && !valid_scalar_operation(@op, operand_type(definitions, table, block_slot, params, body, ops, index, op.left), operand_type(definitions, table, block_slot, params, body, ops, index, op.right)) ->
                     false,
-                _ -> valid_ops(locals, table, body, params, ops, arguments, block_slot, index + 1, remaining - 1)
+                _ -> {
+                    match op.id < definitions.operations.length {
+                        true -> {
+                            definitions.operations[op.id] = true;
+                        },
+                        false -> {}
+                    };
+                    let result_id: u64 = op.result.id;
+                    match result_id != 0 && result_id < definitions.results.length {
+                        true -> {
+                            definitions.results[result_id] = index + 1;
+                        },
+                        false -> {}
+                    };
+                    valid_ops(locals, table, body, params, ops, arguments, block_slot, index + 1, remaining - 1, start, definitions)
+                }
             }
         }
     }
