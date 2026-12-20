@@ -965,15 +965,37 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
         transition self.decode_rank_diff_parts(source, state, l_lhs, l_rhs) {
             1 -> diff_pair_second_term(self.rank_tmp_lo, self.rank_tmp_hi, self.rank_tmp_slice,
                 self.rank_tmp_kind, right_expr, acc_offset, lit_kind)
-            _ -> unsupported()
+            _ -> rec_field_diff_pair_first(l_lhs, l_rhs, right_expr, acc_offset, lit_kind)
         }
     }
     machine diff_pair_second_term(lo1: i32, hi1: i32, s1: i32, k1: i32, right_expr: i32, acc_offset: i32, lit_kind: i32) {
         transition (self.decode_rank_diff_term(source, state, right_expr) == 1) &&
             (self.rank_tmp_kind == k1) && ((lit_kind == 0) || (lit_kind == k1)) {
             true -> remember_diff_pair(lo1, hi1, self.rank_tmp_lo, self.rank_tmp_hi, s1 + 2 * self.rank_tmp_slice, acc_offset)
+            _ -> rec_field_diff_pair_second(lo1, hi1, (-1) - s1, k1, right_expr, acc_offset, lit_kind)
+        }
+    }
+    machine rec_field_diff_pair_first(l_lhs: i32, l_rhs: i32, right_expr: i32, acc_offset: i32, lit_kind: i32) {
+        transition self.decode_rank_field_diff_parts(source, state, l_lhs, l_rhs) {
+            1 -> rec_field_diff_pair_second(self.rank_tmp_lo, self.rank_tmp_hi, self.rank_tmp_slice,
+                self.rank_tmp_kind, right_expr, acc_offset, lit_kind)
             _ -> unsupported()
         }
+    }
+    machine rec_field_diff_pair_second(lo1: i32, hi1: i32, f1: i32, k1: i32, right_expr: i32, acc_offset: i32, lit_kind: i32) {
+        transition (self.decode_rank_field_diff_term(source, state, right_expr) == 1) &&
+            (self.rank_tmp_kind == k1) && ((lit_kind == 0) || (lit_kind == k1)) &&
+            ((f1 >= 0) || (self.rank_tmp_slice >= 0)) {
+            true -> remember_rec_field_diff_pair(lo1, hi1, f1, self.rank_tmp_lo, self.rank_tmp_hi, self.rank_tmp_slice, acc_offset)
+            _ -> unsupported()
+        }
+    }
+    machine remember_rec_field_diff_pair(lo1: i32, hi1: i32, f1: i32, lo2: i32, hi2: i32, f2: i32, acc_offset: i32) {
+        self.rank_limit_offsets[state] = lo2;
+        self.rank_limit_fields[state] = hi2;
+        self.rank_extra_slots[state] = f1;
+        self.rank_extra_scales[state] = f2;
+        transition true { true -> remember(lo1, 31, hi1, 1, acc_offset) }
     }
     machine remember_diff_pair(lo1: i32, hi1: i32, lo2: i32, hi2: i32, smask: i32, acc_offset: i32) {
         self.rank_limit_offsets[state] = lo2;
@@ -1396,6 +1418,14 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
             (self.rank_tmp_kind == kind) {
             true -> difference_unparen_diff_pair(self.rank_tmp_lo, self.rank_tmp_hi, self.rank_tmp_slice,
                 slot, kind, add_row.right, acc_offset)
+            _ -> difference_add_lhs_field(slot, kind, lhs_expr, add_row, scale, acc_offset)
+        }
+    }
+    machine difference_add_lhs_field(slot: i32, kind: i32, lhs_expr: i32, add_row: OmegaBinaryExpressionSyntax, scale: i32, acc_offset: i32) {
+        transition (scale == 1) && (self.decode_rank_field_diff_term(source, state, add_row.left) == 1) &&
+            (self.rank_tmp_kind == kind) {
+            true -> difference_unparen_field_pair(self.rank_tmp_lo, self.rank_tmp_hi, self.rank_tmp_slice,
+                slot, kind, add_row.right, acc_offset)
             _ -> difference_shifted_side(slot, kind, lhs_expr, add_row.left, add_row.right, scale, acc_offset, 1)
         }
     }
@@ -1410,6 +1440,37 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
         let s2_slot: i32 = self.rank_slice_length_slot(source, state, hi2_expr);
         transition (kind == 64) && (s2_slot >= 0) {
             true -> remember_diff_pair(lo1, hi1, lo2, s2_slot, s1 + 2, acc_offset)
+            _ -> difference_unparen_field_rhs(lo1, hi1, (-1) - s1, lo2, kind, hi2_expr, acc_offset,
+                self.resolve_entry_param_field(source, state, hi2_expr))
+        }
+    }
+    machine difference_unparen_field_pair(lo1: i32, hi1: i32, f1: i32, lo2: i32, kind: i32, hi2_expr: i32, acc_offset: i32) {
+        let hi2_p: i32 = self.rank_param_slot(source, state, hi2_expr);
+        transition (hi2_p >= 0) && (hi2_p != lo2) && (self.parameter_type(source, hi2_p) == kind) && (f1 >= 0) {
+            true -> remember_rec_field_diff_pair(lo1, hi1, f1, lo2, hi2_p, -1, acc_offset)
+            _ -> difference_unparen_field_slice(lo1, hi1, f1, lo2, kind, hi2_expr, acc_offset)
+        }
+    }
+    machine difference_unparen_field_slice(lo1: i32, hi1: i32, f1: i32, lo2: i32, kind: i32, hi2_expr: i32, acc_offset: i32) {
+        let s2_slot: i32 = self.rank_slice_length_slot(source, state, hi2_expr);
+        transition (kind == 64) && (s2_slot >= 0) && (f1 >= 0) {
+            true -> remember_rec_field_diff_pair(lo1, hi1, f1, lo2, s2_slot, -2, acc_offset)
+            _ -> difference_unparen_field_rhs(lo1, hi1, f1, lo2, kind, hi2_expr, acc_offset,
+                self.resolve_entry_param_field(source, state, hi2_expr))
+        }
+    }
+    machine difference_unparen_field_rhs(lo1: i32, hi1: i32, f1: i32, lo2: i32, req_kind: i32, hi2_expr: i32, acc_offset: i32,
+        pf: OmegaEntryParamField) {
+        transition pf {
+            OmegaEntryParamField::Match{slot, field, offset, kind} ->
+                difference_unparen_field_commit(lo1, hi1, f1, lo2, req_kind, slot, field, offset, kind, acc_offset)
+            _ -> unsupported()
+        }
+    }
+    machine difference_unparen_field_commit(lo1: i32, hi1: i32, f1: i32, lo2: i32, kind: i32,
+        rslot: i32, rfield: i32, roff: i32, fkind: i32, acc_offset: i32) {
+        transition (fkind == kind) && (rfield >= 0) && (roff == self.field_offsets[rfield]) {
+            true -> remember_rec_field_diff_pair(lo1, hi1, f1, lo2, rslot, rfield, acc_offset)
             _ -> unsupported()
         }
     }
@@ -2185,6 +2246,74 @@ machine OmegaScalarCompiler::decode_rank_diff_parts(
     }
 }
 
+// Decode a difference term `(hi - lo)` where `hi` may be a record field (`rank_tmp_slice = field >= 0`),
+// a scalar parameter (`rank_tmp_slice = -1`), or a slice length (`rank_tmp_slice = -2`).
+machine OmegaScalarCompiler::decode_rank_field_diff_term(
+    @mutable self, source: @[u8], state: i32, expr: i32
+) -> i32 {
+    transition expr >= 0 {
+        true -> kind(self.parser.expressions[expr])
+        _ -> 0
+    }
+    machine kind(ex: OmegaExpressionSyntax) {
+        transition ex.kind {
+            OmegaExpressionKind::Binary -> op(self.parser.binary_expressions[ex.payload0])
+            _ -> 0
+        }
+    }
+    machine op(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> self.decode_rank_field_diff_parts(source, state, row.left, row.right)
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::decode_rank_field_diff_parts(
+    @mutable self, source: @[u8], state: i32, lhs_expr: i32, rhs_expr: i32
+) -> i32 {
+    let lo: i32 = self.rank_param_slot(source, state, rhs_expr);
+    transition lo >= 0 {
+        true -> check_lo(lo, self.parameter_type(source, lo))
+        _ -> 0
+    }
+    machine check_lo(lo: i32, pkind: i32) {
+        let hi_p: i32 = self.rank_param_slot(source, state, lhs_expr);
+        transition (omega_unsigned_width(pkind) > 0) && (hi_p >= 0) && (hi_p != lo) &&
+            (self.parameter_type(source, hi_p) == pkind) {
+            true -> accept(lo, hi_p, -1, pkind)
+            _ -> check_slice(lo, pkind, self.rank_slice_length_slot(source, state, lhs_expr))
+        }
+    }
+    machine check_slice(lo: i32, pkind: i32, s_slot: i32) {
+        transition (pkind == 64) && (s_slot >= 0) {
+            true -> accept(lo, s_slot, -2, 64)
+            _ -> check_field(lo, pkind, self.resolve_entry_param_field(source, state, lhs_expr))
+        }
+    }
+    machine check_field(lo: i32, pkind: i32, pf: OmegaEntryParamField) {
+        transition pf {
+            OmegaEntryParamField::Match{slot, field, offset, kind} ->
+                check_field_ok(lo, pkind, slot, field, offset, kind)
+            _ -> 0
+        }
+    }
+    machine check_field_ok(lo: i32, pkind: i32, rslot: i32, rfield: i32, roff: i32, fkind: i32) {
+        transition (omega_unsigned_width(pkind) > 0) && (fkind == pkind) &&
+            (rfield >= 0) && (roff == self.field_offsets[rfield]) {
+            true -> accept(lo, rslot, rfield, pkind)
+            _ -> 0
+        }
+    }
+    machine accept(lo: i32, hi: i32, ftag: i32, pkind: i32) {
+        self.rank_tmp_lo = lo;
+        self.rank_tmp_hi = hi;
+        self.rank_tmp_slice = ftag;
+        self.rank_tmp_kind = pkind;
+        return 1;
+    }
+}
+
 machine OmegaScalarCompiler::decode_rank_scaled_param(
     @mutable self, source: @[u8], state: i32, expr: i32, req_kind: i32
 ) -> i32 {
@@ -2801,7 +2930,32 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
             29 -> check_shifted_record_field(slot, limit, self.rank_limit_offsets[state],
                 self.rank_limit_fields[state], self.rank_extra_scales[state])
             30 -> check_deref_param(slot, limit)
+            31 -> check_rec_field_diff_pair(slot, limit, self.rank_limit_offsets[state],
+                self.rank_limit_fields[state], self.rank_extra_slots[state], self.rank_extra_scales[state], offset)
             _ -> linear_step(slot, kind, limit, scale, offset)
+        }
+    }
+    machine check_rec_field_diff_pair(lo1: i32, hi1: i32, lo2: i32, hi2: i32, f1: i32, f2: i32, offset: i32) {
+        let pkind: i32 = self.parameter_types[lo1];
+        let width: i32 = omega_unsigned_width(pkind);
+        let off1: i32 = ((f1 >= 0) * self.cond_field_offset(f1)) + ((f1 == -2) * 8);
+        let fld1: i32 = ((f1 >= 0) * f1) - (f1 < 0);
+        let off2: i32 = ((f2 >= 0) * self.cond_field_offset(f2)) + ((f2 == -2) * 8);
+        let fld2: i32 = ((f2 >= 0) * f2) - (f2 < 0);
+        let u1: OmegaWordUpper = omega_word_upper_min(omega_carrier_word_upper(width),
+            self.entry_word_upper(state, hi1, off1, fld1));
+        let u2: OmegaWordUpper = omega_word_upper_min(omega_carrier_word_upper(width),
+            self.entry_word_upper(state, hi2, off2, fld2));
+        let total: OmegaWordUpper = omega_u64_add_upper(
+            omega_u64_add_upper(u1, u2), OmegaWordUpper::AtMost(offset, 0));
+        transition (lo1 >= 0) && (hi1 >= 0) && (lo2 >= 0) && (hi2 >= 0) &&
+            (width > 0) && (self.parameter_types[lo2] == pkind) &&
+            (offset >= 0) && (offset <= 65535) &&
+            (self.entry_order_path(state, lo1, 0, hi1, off1, fld1, 0) == 1) &&
+            (self.entry_order_path(state, lo2, 0, hi2, off2, fld2, 0) == 1) &&
+            (omega_word_upper_fits_width(total, width) == 1) {
+            true -> 1
+            _ -> reject()
         }
     }
     machine check_weighted_slice_diff_plus_diff(idx_slot: i32, s_slot: i32, hi_slot: i32, lo_slot: i32,
@@ -3800,6 +3954,11 @@ machine OmegaScalarCompiler::base_rank_change(
             self.rank_limits[target] - self.state_first_parameter(target))
         30 -> increasing_deref_param(arg_value, entry_slot, self.rank_limits[caller],
             self.rank_limits[target] - self.state_first_parameter(target))
+        31 -> rec_field_diff_pair(entry_slot, self.rank_limits[caller], self.rank_limit_offsets[caller],
+            self.rank_limit_fields[caller], self.rank_extra_slots[caller], self.rank_extra_scales[caller],
+            self.rank_limits[target] - self.state_first_parameter(target),
+            self.rank_limit_offsets[target] - self.state_first_parameter(target),
+            self.rank_limit_fields[target] - self.state_first_parameter(target))
         _ -> OmegaRankChange::Unknown
     }
     machine weighted_slice_diff_plus_diff(caller_idx: i32, caller_s: i32, caller_hi: i32, caller_lo: i32,
@@ -4533,6 +4692,21 @@ machine OmegaScalarCompiler::base_rank_change(
                     actual, self.parser.call_arguments[first + t_hi1_off], lo1, hi1, smask & 1),
                 self.diff_term_component_change(source, caller, target, before, first, count, guard, truth,
                     self.parser.call_arguments[first + t_lo2_off], self.parser.call_arguments[first + t_hi2_off], lo2, hi2, (smask >> 1) & 1))
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine rec_field_diff_pair(lo1: i32, hi1: i32, lo2: i32, hi2: i32, f1: i32, f2: i32,
+        t_hi1_off: i32, t_lo2_off: i32, t_hi2_off: i32) {
+        transition (f1 == self.rank_extra_slots[target]) && (f2 == self.rank_extra_scales[target]) &&
+            (hi1 >= 0) && (lo2 >= 0) && (hi2 >= 0) &&
+            (t_hi1_off >= 0) && (t_hi1_off < count) &&
+            (t_lo2_off >= 0) && (t_lo2_off < count) &&
+            (t_hi2_off >= 0) && (t_hi2_off < count) {
+            true -> diff_pair_combine(
+                self.rec_field_diff_component_change(source, caller, target, before, first, count, guard, truth,
+                    actual, self.parser.call_arguments[first + t_hi1_off], lo1, hi1, f1),
+                self.rec_field_diff_component_change(source, caller, target, before, first, count, guard, truth,
+                    self.parser.call_arguments[first + t_lo2_off], self.parser.call_arguments[first + t_hi2_off], lo2, hi2, f2))
             _ -> OmegaRankChange::Unknown
         }
     }
@@ -6179,6 +6353,102 @@ machine OmegaScalarCompiler::rank_increase_at_most(
 }
 
 
+
+machine OmegaScalarCompiler::rec_field_diff_component_change(
+    @mutable self, source: @[u8], caller: i32, target: i32, before: i32,
+    first: i32, count: i32, guard: i32, truth: i32,
+    next_lo_actual: i32, next_hi_actual: i32, caller_lo: i32, caller_hi: i32, ftag: i32
+) -> OmegaRankChange {
+    transition ftag == -1 {
+        true -> self.diff_pair_component_change(source, caller, target, before, first, count, guard, truth,
+            next_lo_actual, next_hi_actual, caller_lo, caller_hi)
+        _ -> check_slice()
+    }
+    machine check_slice() {
+        transition ftag == -2 {
+            true -> self.diff_slice_component_change(source, caller, before, guard, truth,
+                next_lo_actual, next_hi_actual, caller_lo, caller_hi)
+            _ -> check_field()
+        }
+    }
+    machine check_field() {
+        transition ftag >= 0 {
+            true -> check_preserved(self.field_offsets[ftag])
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine check_preserved(off: i32) {
+        transition (self.preserve_entry_place(caller, before, caller_lo, 0) == 1) &&
+            (self.preserve_entry_place(caller, before, caller_hi, off) == 1) {
+            true -> check_hi(off)
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine check_hi(off: i32) {
+        transition self.value_kinds[next_hi_actual] {
+            OmegaCheckedValueKind::ForwardedReference -> hi_matched(off, self.value_payloads[next_hi_actual] == caller_hi)
+            OmegaCheckedValueKind::Place -> hi_matched(off,
+                (self.place_roots[next_hi_actual] == caller_hi) && (self.place_offsets[next_hi_actual] == 0) &&
+                (self.place_fields[next_hi_actual] < 0) && (self.place_indirect[next_hi_actual] == 0))
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine hi_matched(off: i32, matched: i32) {
+        transition matched {
+            1 -> lo_step(off, self.immutable_value_source(next_lo_actual))
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine lo_step(off: i32, lo_val: i32) {
+        transition self.value_kinds[lo_val] {
+            OmegaCheckedValueKind::Place -> lo_equal(lo_val)
+            OmegaCheckedValueKind::ExactAddition -> lo_add(off, self.parser.binary_expressions[self.value_payloads[lo_val]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> lo_word(off, self.parser.binary_expressions[self.parser.expressions[lo_val].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> lo_word(off, self.parser.binary_expressions[self.parser.expressions[lo_val].payload0])
+            OmegaCheckedValueKind::Call -> lo_progress(off)
+            OmegaCheckedValueKind::MatchExpr -> lo_progress(off)
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine lo_equal(lo_val: i32) {
+        transition self.entry_rank_operand(lo_val, caller_lo) {
+            1 -> OmegaRankChange::Equal
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine lo_word(off: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> lo_add(off, row)
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine lo_add(off: i32, row: OmegaBinaryExpressionSyntax) {
+        let goal: OmegaGuardGoal = OmegaGuardGoal::PlaceOrder(caller_lo, 0, -1, caller_hi, off, ftag, 1);
+        transition (self.rank_sum_at_least_entry(source, caller, before, row, caller_lo, guard, truth, 1, 0) == 1) &&
+            ((self.entry_order_path(caller, caller_lo, 0, caller_hi, off, ftag, 1) == 1) ||
+             ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(caller, before, goal) == 1)) {
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine lo_progress(off: i32) {
+        let goal: OmegaGuardGoal = OmegaGuardGoal::PlaceOrder(caller_lo, 0, -1, caller_hi, off, ftag, 1);
+        transition (self.rank_at_least_entry(source, caller, before, next_lo_actual, caller_lo, guard, truth, 1, 0) == 1) &&
+            ((self.entry_order_path(caller, caller_lo, 0, caller_hi, off, ftag, 1) == 1) ||
+             ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(caller, before, goal) == 1)) {
+            true -> OmegaRankChange::Strict
+            _ -> lo_progress_equal()
+        }
+    }
+    machine lo_progress_equal() {
+        transition self.rank_at_least_entry(source, caller, before, next_lo_actual, caller_lo, guard, truth, 0, 0) {
+            1 -> OmegaRankChange::Equal
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+}
 
 machine OmegaScalarCompiler::diff_term_component_change(
     @mutable self, source: @[u8], caller: i32, target: i32, before: i32,

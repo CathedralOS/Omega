@@ -13484,12 +13484,14 @@ machine OmegaScalarCompiler::prove_place_bound(
         let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * bound.minimum);
         let gfield: i32 = bound.maximum;
         let goff: i32 = (gfield >= 0) * bound.ceiling_high;
-        transition (bound_strict == 3) && (minimum == 1) && (maximum < 0) &&
+        transition ((((bound_strict == 3) && (minimum == 1) && (maximum < 0)) ||
+                ((bound_strict == 4) && (minimum <= 0) && (maximum >= 0) &&
+                 (bound.right < 0) && (bound.right_offset >= 0) && (bound.right_offset <= maximum))) &&
             (omega_unsigned_width(kind) > 0) &&
             (bound.root == root) && (bound.offset == offset) && (bound.field == field) &&
             (self.preserve_entry_place(state_index, before, flag_slot, goff) == 1) &&
             (self.place_cond_guard_discharged(state_index, before, flag_slot, goff, gfield,
-                self.cond_guard_place_type(flag_slot, gfield), is_ne, gval, guard, truth) == 1) {
+                self.cond_guard_place_type(flag_slot, gfield), is_ne, gval, guard, truth) == 1)) {
             true -> 1
             _ -> contract(index + 1)
         }
