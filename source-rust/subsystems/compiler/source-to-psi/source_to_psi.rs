@@ -54,11 +54,6 @@ pub use driver::side_table_pipeline::{
     publish_syntax_via_side_tables,
 };
 pub use driver::stage_sources::ParsedStageSources;
-pub use driver::streaming_pipeline::{
-    BodyRetentionReason, ProgramArena, RetainedMachineBody, ScratchArena, StreamedMachineIndex,
-    StreamedMachineResult, StreamingLoweredCompilation, StreamingPipelineOutput,
-    StreamingPipelineRequest, StreamingPipelineStats, stream_program_via_side_tables,
-};
 pub use driver::{compile_product, compile_time_invocations, registered_tests};
 pub use inspection::{
     InspectionLocation, SourceInspection, inspect_with_origins, inspect_with_origins_and_timings,

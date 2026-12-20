@@ -82,13 +82,12 @@ pub use source_compiler::compile_product::{
 };
 pub use source_compiler::registered_tests::TestSelection;
 pub use source_compiler::{
-    DeclarationUsageAdvisories, ProgramArena, PublishedPsi, RewriteSourceId, RewriteSpan,
-    ScratchArena, Section6InterfaceBundle, SideTableCheckedProgram, SideTableCoreSnapshot,
+    DeclarationUsageAdvisories, PublishedPsi, RewriteSourceId, RewriteSpan,
+    Section6InterfaceBundle, SideTableCheckedProgram, SideTableCoreSnapshot,
     SideTableLoweredCompilation, SideTablePipelineRequest, SourceRewriteAnalysis,
     SourceRewriteFinding, SourceRewriteFindingKind, SourceRewriteQuery, SourceRewriteSnapshot,
     StageSource, StagedSourceOverride, analyze_source_rewrites, check_syntax_via_side_tables,
     inspect, publish_syntax_via_side_tables, recheck_staged_source_rewrites,
-    stream_program_via_side_tables,
 };
 pub use source_compiler::{
     InspectionLocation, SourceInspection, inspect_with_origins, inspect_with_origins_and_timings,

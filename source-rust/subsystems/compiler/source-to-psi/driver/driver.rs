@@ -57,7 +57,6 @@ pub(crate) mod rewrite_analysis;
 pub mod side_table_core_store;
 pub mod side_table_pipeline;
 pub(crate) mod stage_sources;
-pub mod streaming_pipeline;
 
 use crate::{CompileTimings, PublishedPsi, PublishedTargetProgram, StageSource};
 use compile_product::{CompletedProductSource, ProductEntry};
@@ -250,6 +249,40 @@ machine main() -> u64 { helper(41u64) }
             inspected_psi.view().identity(),
         );
         assert!(!inspected_psi.to_bytes().is_empty());
+    }
+
+    #[test]
+    fn publish_one_program_across_forward_calls_and_shared_specializations() {
+        use std::fmt::Write;
+
+        let mut text = String::from("machine main() -> u64 { worker_0(0u64) }\n");
+        for i in 0..32 {
+            writeln!(
+                text,
+                "machine worker_{i}(x: u64) -> u64 {{ worker_{}(identity::<u64>(x +% 1u64)) }}",
+                i + 1
+            )
+            .unwrap();
+        }
+        text.push_str("machine worker_32(x: u64) -> u64 { x }\n");
+        text.push_str("machine identity<T>(item: T) -> T { item }\n");
+        let mut stats = frontend_stats::FrontendStageStats::default();
+        let (psi, completed) = publish_stage(
+            standalone_stage(&text),
+            ProductEntry::BuildBindings,
+            None,
+            None,
+            &mut CompileTimings::default(),
+            Some(&mut stats),
+        )
+        .expect("forward references and one shared specialization in the same unit");
+
+        // Entry, 33 workers and one identity specialization before optimization.
+        assert_eq!(stats.lowered_psi.machine_count, 35);
+        assert_eq!(
+            terminal_codec::terminal_psi_identity(completed.summary.module()).unwrap(),
+            psi.view().identity(),
+        );
     }
 
     #[test]
