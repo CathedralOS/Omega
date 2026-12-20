@@ -1,6 +1,6 @@
 // Shared Linux native child-process provider over direct kernel syscalls
 // (`pipe2`, `clone`, `setpgid`, `chdir`, `openat`, `dup3`, `fcntl`, `execve`,
-// `wait4`, `kill`, `read`, `write`, `close`, `exit_group`).
+// `wait4`, `kill`, `read`, `write`, `ioctl`, `close`, `exit_group`).
 //
 // Process-group containment: both child and parent execute `setpgid(pid, pid)`
 // so the child owns its own process group before `spawn_raw` returns, and
@@ -30,6 +30,8 @@ const MAX_ENVP: u64 = 64; // up to 64 env entries; slot 64 is NULL
 const O_CLOEXEC: i32 = 524288;
 const AT_FDCWD: i32 = -100;
 const F_SETFD: i32 = 2;
+// Linux asm-generic/ioctls.h. FIONREAD returns the unread byte count in an int.
+public const FIONREAD: u32 = 21531;
 const WNOHANG: i32 = 1;
 const SIGCHLD_FLAG: u64 = 17;
 const MAX_SLAB_BASE: u64 = 18446744073709518847; // u64::MAX - SLAB_CAP

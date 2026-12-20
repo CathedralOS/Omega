@@ -227,3 +227,14 @@ public machine has_no_nul(
         }
     }
 }
+
+// Check a single-consumer pipe without waiting for its writer. A zero count
+// means no bytes are ready. It does not by itself establish EOF. Use the
+// child's exit status and a final probe before finishing a capture.
+public boundary trait PipeProbe {
+    machine available(
+        pipe: @PipeReader
+    ) -> PipeTransferOutcome
+        blocks?
+        reaches none;
+}

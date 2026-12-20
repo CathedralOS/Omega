@@ -105,3 +105,12 @@ public machine posix_process_errno_to_kind(
         _ -> |cp|::ProcessErrorKind::Other
     }
 }
+
+// Unread byte count, or a negative value on failure.
+public boundary trait PosixPipeProbe {
+    machine available(
+        fd: i32
+    ) -> i64
+        blocks?
+        reaches none;
+}

@@ -23,6 +23,20 @@ machine configure(
     );
     Build::select_provider::<|console_process_host|::PosixConsoleProcessTarget, |linux_console_process|::LinuxPosixConsoleProcessTarget>(builder, linux_x86_64);
     Build::select_provider::<|console_process_host|::PosixConsoleProcessTarget, |linux_console_process|::LinuxPosixConsoleProcessTarget>(builder, linux_arm64);
+    Build::select_provider::<|console_process|::PipeProbe, |console_process_adapter|::ConsolePipeProbePosixProvider>(builder, linux_x86_64);
+    Build::select_provider::<|console_process_host|::PosixPipeProbe, |linux_x86_64_posix_console_process_impl|::LinuxX86PipeProbe>(builder, linux_x86_64);
+    Build::bind_native::<|linux_x86_64_posix_console_process_impl|::LinuxX86PipeIo::ioctl>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 16 }
+    );
+    Build::select_provider::<|console_process|::PipeProbe, |console_process_adapter|::ConsolePipeProbePosixProvider>(builder, linux_arm64);
+    Build::select_provider::<|console_process_host|::PosixPipeProbe, |linux_arm64_posix_console_process_impl|::LinuxArm64PipeProbe>(builder, linux_arm64);
+    Build::bind_native::<|linux_arm64_posix_console_process_impl|::LinuxArm64PipeIo::ioctl>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 29 }
+    );
     Build::bind_native::<|linux_x86_64_posix_console_process_impl|::PosixConsoleProcessLinuxX86::read>(
         builder,
         linux_x86_64,

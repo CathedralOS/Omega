@@ -28,15 +28,17 @@ use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {system}/time/time_host.omg;
 use {system}/console_process/console_process.omg as cp;
 use {system}/console/stderr.omg as err;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use project_build/build_directory.omg as output;
 use project_build/host_target.omg as hosted;
+use project_build/native_capture.omg;
+use {build_planning}/observations.omg as limits;
 use read_file.omg as input;
 
-const STREAM_CAPTURE_BYTES: u64 = 65536u64;
 const INITIAL_TEST_IMAGE_BYTES: u64 = 65536u64;
 
 public data ComparisonFailure [copy] {
@@ -88,12 +90,6 @@ public machine failure_message(
     }
 }
 
-data DrainResult [copy] {
-    length: u64;
-    overflow: bool;
-    io_error: bool;
-}
-
 data NativeRunResult [copy] {
     case Unavailable;
     case EmissionFailed;
@@ -121,42 +117,28 @@ machine u32_to_i32(
     }
 }
 
-machine drain_pipe(
-    pipe: @|cp|::PipeReader,
-    buffer: @mutable [u8],
-    offset: u64
-) -> DrainResult
-    blocks?
-    terminates?
-    requires offset <= buffer.length
-{
-    transition offset < buffer.length {
-        true -> {
-            let remaining: u64 = buffer.length - offset;
-            transition blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable buffer[offset..], remaining) {
-                |cp|::PipeTransferOutcome::Ok { count } -> {
-                    transition {
-                        count == 0 -> DrainResult { length: offset, overflow: false, io_error: false },
-                        count <= remaining -> blocks? drain_pipe(pipe, buffer, offset + count),
-                        _ -> DrainResult { length: offset, overflow: false, io_error: true }
-                    }
-                },
-                |cp|::PipeTransferOutcome::Error { kind } ->
-                    match kind {
-                        |cp|::ProcessErrorKind::BrokenPipe -> DrainResult { length: offset, overflow: false, io_error: false },
-                        _ -> DrainResult { length: offset, overflow: false, io_error: true }
-                    }
-            }
-        },
-        false -> {
-            mutable probe: [u8; 1];
-            transition blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable probe[..], 1u64) {
-                |cp|::PipeTransferOutcome::Ok { count } -> DrainResult { length: offset, overflow: count > 0, io_error: false },
-                |cp|::PipeTransferOutcome::Error { kind } ->
-                    match kind {
-                        |cp|::ProcessErrorKind::BrokenPipe -> DrainResult { length: offset, overflow: false, io_error: false },
-                        _ -> DrainResult { length: offset, overflow: false, io_error: true }
-                    }
+machine native_observation(
+    captured: |native_capture|::Result
+) -> NativeRunResult {
+    match captured {
+        |native_capture|::Result::Incomplete -> NativeRunResult::Incomplete,
+        |native_capture|::Result::Observed { status, stdout_length, stderr_length } -> {
+            let exit_obs: |assess|::ProcessExitObservation = match status {
+                |cp|::ExitStatus::Exited { code } -> |assess|::ProcessExitObservation {
+                        kind: |assess|::EXIT_OBS_EXITED,
+                        code_or_signal: u32_to_i32(code)
+                    },
+                |cp|::ExitStatus::Signaled { signal } ->
+                    |assess|::ProcessExitObservation {
+                        kind: |assess|::EXIT_OBS_SIGNALED,
+                        code_or_signal: u32_to_i32(signal)
+                    },
+                |cp|::ExitStatus::Unknown -> |assess|::ProcessExitObservation { kind: |assess|::EXIT_OBS_TERMINATED, code_or_signal: 0i32 }
+            };
+            NativeRunResult::Observed {
+                status: exit_obs,
+                stdout_length: stdout_length,
+                stderr_length: stderr_length
             }
         }
     }
@@ -183,7 +165,7 @@ machine emit_and_execute_native(
     native_stdout: @mutable [u8],
     native_stderr: @mutable [u8]
 ) -> NativeRunResult
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -243,7 +225,7 @@ machine stage_and_run_native(
     native_stdout: @mutable [u8],
     native_stderr: @mutable [u8]
 ) -> NativeRunResult
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |launch_auth|::ProgramLaunch
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
 {
@@ -269,46 +251,8 @@ machine stage_and_run_native(
             let outcome: NativeRunResult = match blocks? |cp|::ConsoleProcessService::spawn_empty(executable_path, @directory.storage[..dir_len], stdio) {
                 |cp|::SpawnOutcome::Error { kind as _ } -> NativeRunResult::SpawnFailed,
                 |cp|::SpawnOutcome::Ok { child } -> {
-                    let |cp|::SpawnedChild {
-                        process as child_proc,
-                        stdin as child_stdin,
-                        stdout as child_stdout,
-                        stderr as child_stderr
-                    } = move child;
-                    _ = |cp|::ConsoleProcessService::close_writer(move child_stdin);
-                    let out_drain: DrainResult = blocks? drain_pipe(@child_stdout, native_stdout, 0u64);
-                    let err_drain: DrainResult = blocks? drain_pipe(@child_stderr, native_stderr, 0u64);
-                    _ = |cp|::ConsoleProcessService::close_reader(move child_stdout);
-                    _ = |cp|::ConsoleProcessService::close_reader(move child_stderr);
-                    let waited: |cp|::WaitOutcome = blocks? |cp|::ConsoleProcessService::wait(move child_proc);
-                    match out_drain.overflow || err_drain.overflow || out_drain.io_error || err_drain.io_error {
-                        true -> NativeRunResult::Incomplete,
-                        false ->
-                            match waited {
-                                |cp|::WaitOutcome::Error { kind as _ } -> NativeRunResult::Incomplete,
-                                |cp|::WaitOutcome::Ok { status } -> {
-                                    let exit_obs: |assess|::ProcessExitObservation = match status {
-                                        |cp|::ExitStatus::Exited { code } ->
-                                            |assess|::ProcessExitObservation {
-                                                kind: |assess|::EXIT_OBS_EXITED,
-                                                code_or_signal: u32_to_i32(code)
-                                            },
-                                        |cp|::ExitStatus::Signaled { signal } ->
-                                            |assess|::ProcessExitObservation {
-                                                kind: |assess|::EXIT_OBS_SIGNALED,
-                                                code_or_signal: u32_to_i32(signal)
-                                            },
-                                        |cp|::ExitStatus::Unknown ->
-                                            |assess|::ProcessExitObservation { kind: |assess|::EXIT_OBS_TERMINATED, code_or_signal: 0i32 }
-                                    };
-                                    NativeRunResult::Observed {
-                                        status: exit_obs,
-                                        stdout_length: out_drain.length,
-                                        stderr_length: err_drain.length
-                                    }
-                                }
-                            }
-                    }
+                    let captured: |native_capture|::Result = blocks? |native_capture|::collect(move child, native_stdout, native_stderr);
+                    native_observation(captured)
                 }
             };
             blocks? |output|::remove_test_executable(executable_path);
@@ -419,7 +363,7 @@ public machine compare_page_groups(
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm_state: @mutable |storage|::InterpreterState
 ) -> CompareGroupResult
-    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -476,10 +420,10 @@ public machine compare_page_groups(
 domain StreamBuffers::Storage;
 
 data StreamBuffers {
-    psi_stdout: [u8; STREAM_CAPTURE_BYTES];
-    psi_stderr: [u8; STREAM_CAPTURE_BYTES];
-    native_stdout: [u8; STREAM_CAPTURE_BYTES];
-    native_stderr: [u8; STREAM_CAPTURE_BYTES];
+    psi_stdout: [u8; |limits|::INSTALLED_STDOUT_LIMIT_BYTES];
+    psi_stderr: [u8; |limits|::INSTALLED_STDERR_LIMIT_BYTES];
+    native_stdout: [u8; |limits|::INSTALLED_STDOUT_LIMIT_BYTES];
+    native_stderr: [u8; |limits|::INSTALLED_STDERR_LIMIT_BYTES];
 }
 
 machine allocate_and_compare_groups(
@@ -500,7 +444,7 @@ machine allocate_and_compare_groups(
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm_state: @mutable |storage|::InterpreterState
 ) -> CompareGroupResult
-    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -573,7 +517,7 @@ machine compare_groups_loop(
     skipped_groups: u64,
     last_failure: ComparisonFailure
 ) -> CompareGroupResult
-    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     requires group_index <= rows.length
     terminates?
@@ -697,7 +641,7 @@ machine compare_group_entries(
     failed: u64,
     last_failure: ComparisonFailure
 ) -> CompareStep
-    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap
@@ -809,7 +753,7 @@ machine compare_single_entry(
     native_stdout: @mutable [u8],
     native_stderr: @mutable [u8]
 ) -> ComparisonFailure
-    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
     crashes? Trap

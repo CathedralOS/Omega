@@ -1,5 +1,5 @@
 // Shared Darwin native child-process provider over `/usr/lib/libSystem.B.dylib`
-// (`_pipe`, `___fcntl`, `_fork`, `_setpgid`, `_chdir`, `_open`, `_dup2`,
+// (`_pipe`, `___ioctl`, `___fcntl`, `_fork`, `_setpgid`, `_chdir`, `_open`, `_dup2`,
 // `_execve`, `_waitpid`, `_kill`, `_read`, `_write`, `_close`, `__exit`,
 // `_memmove`).
 //
@@ -14,6 +14,9 @@ use console_process/platforms/posix/console_process_host.omg as raw_cp;
 use filesystem/platforms/posix/filesystem_adapter.omg as fs_adapter;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 use {omega}/language/core/process/program_launch.omg as authority;
+
+// Darwin <sys/filio.h> defines FIONREAD as _IOR('f', 127, int).
+public const FIONREAD: u64 = 0x4004667fu64;
 
 const PATH_BUF_CAP: u64 = 4096;
 const SLAB_CAP: u64 = 32768;

@@ -121,14 +121,22 @@ terminates? {
     blocks?
     reaches none
     terminates? {
+        // A live pipe with no data must return immediately. The small echo
+        // fits in the pipe so we can check its final bytes after the child exits.
+        let initial: |cp|::PipeTransferOutcome = blocks? |cp|::PipeProbe::available(@child.stdout);
+        let idle: bool = match initial { |cp|::PipeTransferOutcome::Ok { count } -> count == 0, _ -> false };
         let wr: |cp|::PipeTransferOutcome = blocks? |cp|::ConsoleProcessService::write_pipe(@child.stdin, "hello-pipe\n");
         let ok_w: bool = match wr { |cp|::PipeTransferOutcome::Ok { count } -> count == 11, _ -> false };
         _ = |cp|::ConsoleProcessService::close_writer(child.stdin);
+        let w: |cp|::WaitOutcome = blocks? |cp|::ConsoleProcessService::wait(child.process);
+        let queued: |cp|::PipeTransferOutcome = blocks? |cp|::PipeProbe::available(@child.stdout);
+        let ready: bool = match queued { |cp|::PipeTransferOutcome::Ok { count } -> count == 11, _ -> false };
         mutable buf: [u8; 64];
         let n: u64 = blocks? read_all_pipe(@child.stdout, @mutable buf[..]);
+        let drained: |cp|::PipeTransferOutcome = blocks? |cp|::PipeProbe::available(@child.stdout);
+        let empty: bool = match drained { |cp|::PipeTransferOutcome::Ok { count } -> count == 0, _ -> false };
         _ = |cp|::ConsoleProcessService::close_reader(child.stdout);
         _ = |cp|::ConsoleProcessService::close_reader(child.stderr);
-        let w: |cp|::WaitOutcome = blocks? |cp|::ConsoleProcessService::wait(child.process);
         let ok_exit: bool = match w {
             |cp|::WaitOutcome::Ok { status } -> match status {
                 |cp|::ExitStatus::Exited { code } -> code == 0,
@@ -140,7 +148,7 @@ terminates? {
             true -> bytes_eq(@buf[0..n], "hello-pipe\n"),
             false -> false
         };
-        ok_w && ok_exit && ok_bytes
+        idle && ok_w && ok_exit && ready && ok_bytes && empty
     }
 }
 

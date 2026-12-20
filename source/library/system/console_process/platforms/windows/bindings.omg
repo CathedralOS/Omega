@@ -10,6 +10,8 @@ machine configure(
 ) {
     Build::select_provider::<|console_process|::ConsoleProcessService, |console_process_adapter|::ConsoleProcessWindowsProvider>(builder, windows_x86_64);
     Build::select_provider::<|console_process|::ConsoleProcessService, |console_process_adapter|::ConsoleProcessWindowsProvider>(builder, windows_arm64);
+    Build::select_provider::<|console_process|::PipeProbe, |console_process_native|::ConsolePipeProbeWindowsProvider>(builder, windows_x86_64);
+    Build::select_provider::<|console_process|::PipeProbe, |console_process_native|::ConsolePipeProbeWindowsProvider>(builder, windows_arm64);
     Build::select_provider::<|console_process_host|::WindowsConsoleProcessHost, |console_process_native|::NativeWindowsConsoleProcess>(builder, windows_x86_64);
     Build::select_provider::<|console_process_host|::WindowsConsoleProcessHost, |console_process_native|::NativeWindowsConsoleProcess>(builder, windows_arm64);
     Build::bind_native::<|console_process_native|::WindowsConsoleProcessIo::get_last_error>(
@@ -192,6 +194,20 @@ machine configure(
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "TerminateProcess" }
+        }
+    );
+    Build::bind_native::<|console_process_native|::WindowsConsoleProcessIo::peek_named_pipe>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "PeekNamedPipe" }
+        }
+    );
+    Build::bind_native::<|console_process_native|::WindowsConsoleProcessIo::peek_named_pipe>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "PeekNamedPipe" }
         }
     );
     Build::bind_native::<|console_process_native|::WindowsConsoleProcessIo::read_file>(
