@@ -596,7 +596,7 @@ fn a_write_only_reference_field_cannot_issue_its_own_domain() {
     // unqualified destination. Then match the field to the cast so that the
     // checker can decide whether the writer may establish Reissued.
     let unauthorized = format!("{program}\ndomain Storage::Reissued access |layout|::IssuedBy<|reflect|::callable(issue)>;\n")
-        .replace("storage as -Issued", "storage as -Issued +Reissued");
+        .replace("storage as - Issued", "storage as - Issued +Reissued");
     project::write(project.path(), &[("main.omg", &unauthorized)]);
     let (accepted, report) = invoke(&["--check"], project.path(), &args);
     assert!(
