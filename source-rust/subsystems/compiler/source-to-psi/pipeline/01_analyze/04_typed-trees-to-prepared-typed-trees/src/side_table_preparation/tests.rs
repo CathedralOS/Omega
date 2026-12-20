@@ -3909,3 +3909,53 @@ fn exact_unsigned_overflow_preserves_the_mathematical_result_and_carrier() {
         );
     }
 }
+
+#[test]
+fn build_spec_const_env_ignores_untagged_type_ids() {
+    let syntax = SyntaxTrees::default();
+    let param_name = argument_identifier("Base");
+    let param = TypeParameter {
+        name: param_name,
+        kind: syntax_trees::item::TypeParameterKind::Const {
+            type_reference: Default::default(),
+        },
+        bounds: Default::default(),
+    };
+    let dense = syntax.dense_index();
+    let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+    let param_symbol = SymbolId::from_zero_based(7);
+    resolved
+        .parameter_symbols
+        .push((param.name.source_span(), param_symbol));
+    let mut typed = TypedSideTable::from_counts(TypedSideTableCounts::default());
+    let generic_param_type = typed.type_pool.intern(TypeKind::GenericParam, 0, 0, 0);
+    let mut prepared = prepared_source::side_table::PreparedSideTable::new();
+    let mut env = Vec::new();
+    let params = [param];
+    super::static_arguments::build_spec_const_env(
+        &mut env,
+        &resolved,
+        &typed,
+        &mut prepared,
+        &[],
+        &params,
+        &[TypeId::U64.raw()],
+    );
+    assert!(
+        env.is_empty(),
+        "untagged TypeId::U64 must not bind as a const integer"
+    );
+    super::static_arguments::build_spec_const_env(
+        &mut env,
+        &resolved,
+        &typed,
+        &mut prepared,
+        &[],
+        &params,
+        &[generic_param_type.raw()],
+    );
+    assert!(
+        env.is_empty(),
+        "untagged GenericParam TypeId must not bind as a const integer"
+    );
+}
