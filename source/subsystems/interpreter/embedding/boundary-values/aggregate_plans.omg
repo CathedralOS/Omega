@@ -276,21 +276,32 @@ machine summarize_record_fields_single_pass_loop(
                                 }
                             }
                         },
-                        false -> {
-                            let summed: AggregateSummaryResult = checked_add_leaf_count(has_count, leaf_count, true, 1u64);
-                            let field_is_scalar: bool = field.field_kind == AGGREGATE_FIELD_SCALAR;
-                            summarize_record_fields_single_pass_loop(
-                                fields,
-                                field_count,
-                                field_index + 1u64,
-                                sorted_nodes,
-                                node_count,
-                                summed.has_count,
-                                summed.leaf_count,
-                                requires_erased,
-                                is_scalar_only && field_is_scalar
-                            )
-                        }
+                        false ->
+                            match field.field_kind > AGGREGATE_FIELD_OTHER {
+                                true ->
+                                    AggregateSummaryResult {
+                                        is_valid: false,
+                                        has_count: false,
+                                        leaf_count: 0u64,
+                                        requires_erased_establishment: false,
+                                        is_scalar_only: false
+                                    },
+                                false -> {
+                                    let summed: AggregateSummaryResult = checked_add_leaf_count(has_count, leaf_count, true, 1u64);
+                                    let field_is_scalar: bool = field.field_kind == AGGREGATE_FIELD_SCALAR;
+                                    summarize_record_fields_single_pass_loop(
+                                        fields,
+                                        field_count,
+                                        field_index + 1u64,
+                                        sorted_nodes,
+                                        node_count,
+                                        summed.has_count,
+                                        summed.leaf_count,
+                                        requires_erased,
+                                        is_scalar_only && field_is_scalar
+                                    )
+                                }
+                            }
                     }
             }
         }
@@ -580,7 +591,7 @@ machine identity_node_probe_find(
                 false -> IDENTITY_NODE_MAX_ENTRIES,
                 true -> {
                     let entry_index: u64 = encoded - 1u64;
-                    match entry_index < IDENTITY_NODE_MAX_ENTRIES && table.entries[entry_index].type_id == type_id {
+                    match entry_index < table.entry_count && entry_index < IDENTITY_NODE_MAX_ENTRIES && table.entries[entry_index].type_id == type_id {
                         true -> entry_index,
                         false -> identity_node_probe_find(table, type_id, (slot_position + 1u64) & (IDENTITY_NODE_SLOT_COUNT - 1u64), probe_step + 1u64)
                     }
@@ -652,28 +663,40 @@ public machine identity_node_table_insert(
     type_id: u64,
     node_index: u64
 ) -> bool {
-    match table.entry_count < IDENTITY_NODE_MAX_ENTRIES {
-        false -> false,
+    let existing_index: u64 = match table.use_slots {
+        false -> identity_node_linear_find(table, type_id, 0u64),
+        true -> identity_node_probe_find(table, type_id, identity_node_hash_slot(type_id), 0u64)
+    };
+    match existing_index < table.entry_count && existing_index < IDENTITY_NODE_MAX_ENTRIES {
         true -> {
-            let entry_index: u64 = table.entry_count;
-            table.entries[entry_index] = IdentityNodeEntry { type_id: type_id, node_index: node_index };
-            table.entry_count = entry_index + 1u64;
-            match table.use_slots {
+            table.entries[existing_index].node_index = node_index;
+            true
+        },
+        false ->
+            match table.entry_count < IDENTITY_NODE_MAX_ENTRIES {
+                false -> false,
                 true -> {
-                    identity_node_place_slot(table, entry_index, identity_node_hash_slot(type_id), 0u64);
-                },
-                false -> {
-                    match table.entry_count > IDENTITY_NODE_INLINE_LIMIT {
-                        false -> {},
+                    let entry_index: u64 = table.entry_count;
+                    table.entries[entry_index] = IdentityNodeEntry { type_id: type_id, node_index: node_index };
+                    table.entry_count = entry_index + 1u64;
+                    match table.use_slots {
                         true -> {
-                            table.use_slots = true;
-                            identity_node_rebuild_slots(table, 0u64);
+                            identity_node_place_slot(table, entry_index, identity_node_hash_slot(type_id), 0u64);
+                        },
+                        false -> {
+                            match table.entry_count > IDENTITY_NODE_INLINE_LIMIT {
+                                false -> {},
+                                true -> {
+                                    table.use_slots = true;
+                                    identity_node_clear_slots(table, 0u64);
+                                    identity_node_rebuild_slots(table, 0u64);
+                                }
+                            };
                         }
                     };
+                    true
                 }
-            };
-            true
-        }
+            }
     }
 }
 
@@ -1690,7 +1713,7 @@ machine build_finished_node(
     requires node_count <= nodes.length {
     match decl.shape_kind == AGGREGATE_SHAPE_PRIMITIVE_SCALAR {
         true ->
-            match decl.has_scalar_restriction && decl.restriction_scalar_type_tag != decl.scalar_type_tag {
+            match decl.has_scalar_restriction && (decl.restriction_scalar_type_tag != decl.scalar_type_tag || decl.restriction_kind > SCALAR_RESTRICTION_EXACT_SIGNED) {
                 true -> invalid_plan_node_result(),
                 false ->
                     AggregatePlanNodeResult {
@@ -1869,7 +1892,7 @@ machine aggregate_plan_is_scalar_loop(
                 false ->
                     match node.node_kind == AGGREGATE_NODE_RECORD {
                         true -> node.is_scalar_only,
-                        false -> node.node_kind == AGGREGATE_NODE_ARRAY
+                        false -> node.node_kind == AGGREGATE_NODE_ARRAY && node.is_scalar_only
                     }
             };
             match ok {
@@ -1936,7 +1959,7 @@ public machine build_aggregate_plan_with_scratch(
         false ->
             match root_decl.shape_kind == AGGREGATE_SHAPE_PRIMITIVE_SCALAR {
                 true ->
-                    match root_decl.has_scalar_restriction && root_decl.restriction_scalar_type_tag != root_decl.scalar_type_tag {
+                    match root_decl.has_scalar_restriction && (root_decl.restriction_scalar_type_tag != root_decl.scalar_type_tag || root_decl.restriction_kind > SCALAR_RESTRICTION_EXACT_SIGNED) {
                         true -> invalid_aggregate_plan_result(),
                         false -> {
                             out_nodes[0u64] = AggregatePlanNode {
@@ -2647,14 +2670,14 @@ machine find_case_by_id_loop(
     }
 }
 
-machine check_and_apply_expected_leaves_loop(
+machine check_expected_leaves_loop(
     expected_leaves: @[ExpectedScalarLeaf],
     expected_segments: @[CanonicalPathSegment],
-    supplied_fields: @mutable [SuppliedScalarField],
+    supplied_fields: @[SuppliedScalarField],
     supplied_segments: @[CanonicalPathSegment],
     count: u64,
     index: u64,
-    mutate_stored_scalar: bool
+    require_stored_match: bool
 ) -> bool
     requires count <= expected_leaves.length
     requires count <= supplied_fields.length
@@ -2670,10 +2693,7 @@ machine check_and_apply_expected_leaves_loop(
                 false -> false,
                 true -> canonical_paths_equal(expected_segments, expected.path_start, supplied_segments, supplied.path_start, expected.path_len, 0u64)
             };
-            let stored_ok: bool = match mutate_stored_scalar {
-                true -> true,
-                false -> supplied.stored_scalar_type_tag == expected.stored_scalar_type_tag
-            };
+            let stored_ok: bool = !require_stored_match || supplied.stored_scalar_type_tag == expected.stored_scalar_type_tag;
             let scalar_ok: bool = supplied.is_scalar_contents && path_ok && stored_ok && supplied.logical_scalar_type_tag == expected.logical_scalar_type_tag
                 && scalar_value_satisfies_restriction(
                 expected.restriction_kind,
@@ -2687,36 +2707,83 @@ machine check_and_apply_expected_leaves_loop(
             ) && scalar_value_fits_storage(expected.stored_scalar_type_tag, supplied.is_signed, supplied.unsigned_value, supplied.signed_value);
             match scalar_ok {
                 false -> false,
-                true -> {
-                    match mutate_stored_scalar {
-                        true -> {
-                            supplied_fields[index].stored_scalar_type_tag = expected.stored_scalar_type_tag;
-                        },
-                        false -> {}
-                    };
-                    check_and_apply_expected_leaves_loop(
+                true ->
+                    check_expected_leaves_loop(
                         expected_leaves,
                         expected_segments,
                         supplied_fields,
                         supplied_segments,
                         count,
                         index + 1u64,
-                        mutate_stored_scalar
+                        require_stored_match
                     )
-                }
             }
         }
     }
 }
 
-machine check_and_apply_case_fields_loop(
-    fields: @[AggregateFieldDecl],
-    field_start: u64,
+machine apply_expected_leaves_storage_loop(
+    expected_leaves: @[ExpectedScalarLeaf],
+    supplied_fields: @mutable [SuppliedScalarField],
+    count: u64,
+    index: u64
+)
+    requires count <= expected_leaves.length
+    requires count <= supplied_fields.length
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
+        false -> {},
+        true -> {
+            supplied_fields[index].stored_scalar_type_tag = expected_leaves[index].stored_scalar_type_tag;
+            apply_expected_leaves_storage_loop(expected_leaves, supplied_fields, count, index + 1u64)
+        }
+    }
+}
+
+machine check_and_apply_expected_leaves_loop(
+    expected_leaves: @[ExpectedScalarLeaf],
+    expected_segments: @[CanonicalPathSegment],
     supplied_fields: @mutable [SuppliedScalarField],
     supplied_segments: @[CanonicalPathSegment],
     count: u64,
     index: u64,
     mutate_stored_scalar: bool
+) -> bool
+    requires count <= expected_leaves.length
+    requires count <= supplied_fields.length
+    requires index <= count {
+    let valid: bool = check_expected_leaves_loop(
+        expected_leaves,
+        expected_segments,
+        @supplied_fields[..],
+        supplied_segments,
+        count,
+        index,
+        !mutate_stored_scalar
+    );
+    match !valid {
+        true -> false,
+        false -> {
+            match mutate_stored_scalar {
+                true -> {
+                    apply_expected_leaves_storage_loop(expected_leaves, supplied_fields, count, index);
+                },
+                false -> {}
+            };
+            true
+        }
+    }
+}
+
+machine check_case_fields_loop(
+    fields: @[AggregateFieldDecl],
+    field_start: u64,
+    supplied_fields: @[SuppliedScalarField],
+    supplied_segments: @[CanonicalPathSegment],
+    count: u64,
+    index: u64,
+    require_stored_match: bool
 ) -> bool
     requires field_start <= fields.length
     requires count <= fields.length - field_start
@@ -2742,10 +2809,7 @@ machine check_and_apply_case_fields_loop(
                             seg.kind == AGGREGATE_PATH_FIELD && seg.value == field.field_id
                         }
                     };
-                    let stored_ok: bool = match mutate_stored_scalar {
-                        true -> true,
-                        false -> supplied.stored_scalar_type_tag == stored_tag
-                    };
+                    let stored_ok: bool = !require_stored_match || supplied.stored_scalar_type_tag == stored_tag;
                     let scalar_ok: bool = path_ok && stored_ok && supplied.logical_scalar_type_tag == field.scalar_type_tag && scalar_value_satisfies_restriction(
                         field.restriction_kind,
                         field.restriction_min_unsigned,
@@ -2758,18 +2822,64 @@ machine check_and_apply_case_fields_loop(
                     ) && scalar_value_fits_storage(stored_tag, supplied.is_signed, supplied.unsigned_value, supplied.signed_value);
                     match scalar_ok {
                         false -> false,
-                        true -> {
-                            match mutate_stored_scalar {
-                                true -> {
-                                    supplied_fields[index].stored_scalar_type_tag = stored_tag;
-                                },
-                                false -> {}
-                            };
-                            check_and_apply_case_fields_loop(fields, field_start, supplied_fields, supplied_segments, count, index + 1u64, mutate_stored_scalar)
-                        }
+                        true -> check_case_fields_loop(fields, field_start, supplied_fields, supplied_segments, count, index + 1u64, require_stored_match)
                     }
                 }
             }
+        }
+    }
+}
+
+machine apply_case_fields_storage_loop(
+    fields: @[AggregateFieldDecl],
+    field_start: u64,
+    supplied_fields: @mutable [SuppliedScalarField],
+    count: u64,
+    index: u64
+)
+    requires field_start <= fields.length
+    requires count <= fields.length - field_start
+    requires count <= supplied_fields.length
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
+        false -> {},
+        true -> {
+            let field: AggregateFieldDecl = fields[field_start + index];
+            let stored_tag: u32 = match field.has_stored_scalar {
+                true -> field.stored_scalar_type_tag,
+                false -> field.scalar_type_tag
+            };
+            supplied_fields[index].stored_scalar_type_tag = stored_tag;
+            apply_case_fields_storage_loop(fields, field_start, supplied_fields, count, index + 1u64)
+        }
+    }
+}
+
+machine check_and_apply_case_fields_loop(
+    fields: @[AggregateFieldDecl],
+    field_start: u64,
+    supplied_fields: @mutable [SuppliedScalarField],
+    supplied_segments: @[CanonicalPathSegment],
+    count: u64,
+    index: u64,
+    mutate_stored_scalar: bool
+) -> bool
+    requires field_start <= fields.length
+    requires count <= fields.length - field_start
+    requires count <= supplied_fields.length
+    requires index <= count {
+    let valid: bool = check_case_fields_loop(fields, field_start, @supplied_fields[..], supplied_segments, count, index, !mutate_stored_scalar);
+    match !valid {
+        true -> false,
+        false -> {
+            match mutate_stored_scalar {
+                true -> {
+                    apply_case_fields_storage_loop(fields, field_start, supplied_fields, count, index);
+                },
+                false -> {}
+            };
+            true
         }
     }
 }
