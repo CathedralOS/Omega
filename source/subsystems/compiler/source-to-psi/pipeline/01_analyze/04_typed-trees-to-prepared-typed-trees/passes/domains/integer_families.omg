@@ -1,8 +1,7 @@
+use {stage04_quotients_and_integer_families}/quotients_and_integer_families.omg as families;
 // Stage 04 preparation pass: settle closed builtin integer-family applications
 // (`i<W>`, `u<W>`) into their builtin carrier types in place while retaining
 // original family/argument provenance.
-// Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/
-// 04_typed-trees-to-prepared-typed-trees/src/passes/integer_families.rs` 1:1.
 
 public const TY_UNIT: u8 = 0u8;
 public const TY_NAMED: u8 = 1u8;
@@ -12,9 +11,9 @@ public const TY_BUILTIN_SCALAR: u8 = 4u8;
 public const TY_CONSTRAINED: u8 = 5u8;
 public const TY_CALLABLE: u8 = 6u8;
 
-public const INT_FAMILY_NONE: u8 = 0u8;
-public const INT_FAMILY_SIGNED: u8 = 1u8;
-public const INT_FAMILY_UNSIGNED: u8 = 2u8;
+public const INT_FAMILY_NONE: u8 = |families|::INTEGER_SIGN_NONE;
+public const INT_FAMILY_SIGNED: u8 = |families|::INTEGER_SIGN_SIGNED;
+public const INT_FAMILY_UNSIGNED: u8 = |families|::INTEGER_SIGN_UNSIGNED;
 
 public const SCALAR_NONE: u8 = 0u8;
 public const SCALAR_I8: u8 = 1u8;
@@ -27,6 +26,9 @@ public const SCALAR_U16: u8 = 7u8;
 public const SCALAR_U32: u8 = 8u8;
 public const SCALAR_U64: u8 = 9u8;
 public const SCALAR_U128: u8 = 10u8;
+// These carriers use TypeRefNode.width_value as part of their identity.
+public const SCALAR_SIGNED_WIDTH: u8 = 11u8;
+public const SCALAR_UNSIGNED_WIDTH: u8 = 12u8;
 
 public const PREP_OK: u8 = 0u8;
 public const PREP_ERR_INVALID_WIDTH: u8 = 1u8;
@@ -76,41 +78,37 @@ public machine retained_family_empty(
     RetainedFamilyArgument { site: 0u32, family_symbol: 0u32, argument_ref: 0u32 }
 }
 
-// Resolves a closed integer family (`signed` / `unsigned`) + constant bit width
-// to its canonical builtin scalar carrier (`8`, `16`, `32`, `64`, `128`).
+// Keep dedicated scalar tags for standard widths and retain every other positive width.
 public machine closed_integer_family_scalar(
     sign: u8,
     width: u64
 ) -> u8 {
-    match sign == INT_FAMILY_SIGNED {
-        true ->
+    match {
+        width == 0 -> SCALAR_NONE,
+        sign == INT_FAMILY_SIGNED ->
             match width {
                 8u64 -> SCALAR_I8,
                 16u64 -> SCALAR_I16,
                 32u64 -> SCALAR_I32,
                 64u64 -> SCALAR_I64,
                 128u64 -> SCALAR_I128,
-                _ -> SCALAR_NONE
+                _ -> SCALAR_SIGNED_WIDTH
             },
-        _ ->
-            match sign == INT_FAMILY_UNSIGNED {
-                true ->
-                    match width {
-                        8u64 -> SCALAR_U8,
-                        16u64 -> SCALAR_U16,
-                        32u64 -> SCALAR_U32,
-                        64u64 -> SCALAR_U64,
-                        128u64 -> SCALAR_U128,
-                        _ -> SCALAR_NONE
-                    },
-                _ -> SCALAR_NONE
-            }
+        sign == INT_FAMILY_UNSIGNED ->
+            match width {
+                8u64 -> SCALAR_U8,
+                16u64 -> SCALAR_U16,
+                32u64 -> SCALAR_U32,
+                64u64 -> SCALAR_U64,
+                128u64 -> SCALAR_U128,
+                _ -> SCALAR_UNSIGNED_WIDTH
+            },
+        _ -> SCALAR_NONE
     }
 }
 
 // Scans `type_refs[start..type_ref_len]` for `TY_GENERIC` applications of a
-// builtin integer family (`symbol_families[base_symbol] != INT_FAMILY_NONE`)
-// with zero lifetime arguments and exactly one type/const argument.
+// builtin integer family with zero lifetime arguments and exactly one type/const argument.
 // When the argument is a closed `TY_CONST_INT`, substitutes the slot in place
 // with `TY_BUILTIN_SCALAR` and records the original `(site, family, argument)`
 // in `retained[retained_len..]`. Open arguments (e.g., `TY_NAMED` generic param)
@@ -145,31 +143,37 @@ public machine prepare_integer_families_from(
             true -> {
                 let node: TypeRefNode = type_refs[site];
                 let base_idx: u64 = node.symbol as u64;
-                let is_family_generic: bool = node.tag == TY_GENERIC && node.lifetime_len == 0u32 && node.arg_len == 1u32 && base_idx < symbol_families.length;
-                match is_family_generic && (node.arg_start as u64) < arg_pool.length {
-                    false -> scan(type_refs, type_ref_len, arg_pool, symbol_families, site + 1u64, retained, ret_len, settled),
+                let invalid_handle: IntegerFamilyPrepResult = IntegerFamilyPrepResult {
+                    status: PREP_ERR_INVALID_HANDLE,
+                    settled_count: settled,
+                    retained_len: ret_len,
+                    failed_site: site as u32
+                };
+                let is_family_generic: bool = node.tag == TY_GENERIC && node.lifetime_len == 0u32 && node.arg_len == 1u32;
+                match {
+                    node.tag > TY_CALLABLE -> invalid_handle,
+                    !is_family_generic -> scan(type_refs, type_ref_len, arg_pool, symbol_families, site + 1u64, retained, ret_len, settled),
+                    base_idx >= symbol_families.length -> invalid_handle,
                     _ -> {
                         let sign: u8 = symbol_families[base_idx];
-                        match sign == INT_FAMILY_NONE {
-                            true -> scan(type_refs, type_ref_len, arg_pool, symbol_families, site + 1u64, retained, ret_len, settled),
+                        match {
+                            sign == INT_FAMILY_NONE -> scan(type_refs, type_ref_len, arg_pool, symbol_families, site + 1u64, retained, ret_len, settled),
+                            !|families|::is_integer_family_sign(sign) || (node.arg_start as u64) >= arg_pool.length -> invalid_handle,
                             _ -> {
                                 let arg_handle: u32 = arg_pool[node.arg_start as u64];
                                 let arg_idx: u64 = arg_handle as u64;
                                 match arg_idx >= type_ref_len || arg_idx >= type_refs.length {
-                                    true ->
-                                        IntegerFamilyPrepResult {
-                                            status: PREP_ERR_INVALID_HANDLE,
-                                            settled_count: settled,
-                                            retained_len: ret_len,
-                                            failed_site: site as u32
-                                        },
+                                    true -> invalid_handle,
                                     _ -> {
                                         let arg_node: TypeRefNode = type_refs[arg_idx];
-                                        match arg_node.tag != TY_CONST_INT {
+                                        match arg_node.tag == TY_NAMED {
                                             // Open width (e.g., generic `u<N>`) stays untouched until specialized.
                                             true -> scan(type_refs, type_ref_len, arg_pool, symbol_families, site + 1u64, retained, ret_len, settled),
                                             _ -> {
-                                                let scalar: u8 = closed_integer_family_scalar(sign, arg_node.width_value);
+                                                let scalar: u8 = match arg_node.tag == TY_CONST_INT {
+                                                    true -> closed_integer_family_scalar(sign, arg_node.width_value),
+                                                    false -> SCALAR_NONE
+                                                };
                                                 match scalar == SCALAR_NONE {
                                                     true ->
                                                         IntegerFamilyPrepResult {

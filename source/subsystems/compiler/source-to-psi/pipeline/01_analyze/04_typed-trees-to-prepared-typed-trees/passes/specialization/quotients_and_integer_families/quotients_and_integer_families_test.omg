@@ -118,6 +118,12 @@ public machine test_collect_integer_family_sites_from_filters_cheap_cases_first(
     assert_true(sites[0u64].sign == |qif|::INTEGER_SIGN_SIGNED);
     assert_true(sites[0u64].width_argument_index == 15u64);
 
+    mutable candidate: |qif|::TypeReferenceRow = rows[5];
+    candidate.integer_family_sign = |qif|::INTEGER_SIGN_UNSIGNED;
+    assert_true(|qif|::is_integer_family_site(candidate));
+    candidate.integer_family_sign = 255u8;
+    assert_true(!|qif|::is_integer_family_site(candidate));
+
     // Out-of-bounds start_index fast-paths to 0.
     assert_true(|qif|::collect_integer_family_sites_from(@rows[0u64..6u64], 6u64, @mutable sites[0u64..4u64]).written_count == 0u64);
 }

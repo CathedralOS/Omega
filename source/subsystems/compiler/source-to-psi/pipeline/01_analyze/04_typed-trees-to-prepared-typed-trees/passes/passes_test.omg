@@ -62,8 +62,8 @@ public machine test_integer_family_settlement_and_refusals()
     // 3: generic i<32> -> settles to SCALAR_I32
     // 4: generic u<64> -> settles to SCALAR_U64
     // 5: generic u<N> -> stays TY_GENERIC (open)
-    // 6: const 24 (invalid width)
-    // 7: generic u<24> -> refused with PREP_ERR_INVALID_WIDTH
+    // 6: const 24
+    // 7: generic u<24> -> retains its exact width
     mutable refs: [|ifam|::TypeRefNode; 8] = [
         |ifam|::TypeRefNode {
             tag: |ifam|::TY_CONST_INT,
@@ -175,17 +175,88 @@ public machine test_integer_family_settlement_and_refusals()
     require_true(retained[0].site == 3u32 && retained[0].family_symbol == 1u32 && retained[0].argument_ref == 0u32);
     require_true(retained[1].site == 4u32 && retained[1].family_symbol == 2u32 && retained[1].argument_ref == 1u32);
 
-    // Scanning from 6..8 catches closed non-builtin width `u<24>`.
-    let res2: |ifam|::IntegerFamilyPrepResult = |ifam|::prepare_integer_families_from(
+    // A malformed entry must not change the settled prefix or consume a retention slot.
+    let missing_symbol: |ifam|::IntegerFamilyPrepResult = |ifam|::prepare_integer_families_from(
         @mutable refs[..],
-        8u64,
+        8,
         @arg_pool[..],
-        @sym_families[..],
-        6u64,
+        @sym_families[0..2],
+        7,
         @mutable retained[..],
         res1.retained_len
     );
-    require_true(res2.status == |ifam|::PREP_ERR_INVALID_WIDTH && res2.failed_site == 7u32);
+    require_true(missing_symbol.status == |ifam|::PREP_ERR_INVALID_HANDLE && missing_symbol.failed_site == 7);
+    let missing_argument: |ifam|::IntegerFamilyPrepResult = |ifam|::prepare_integer_families_from(
+        @mutable refs[..],
+        8,
+        @arg_pool[0..3],
+        @sym_families[..],
+        7,
+        @mutable retained[..],
+        res1.retained_len
+    );
+    require_true(missing_argument.status == |ifam|::PREP_ERR_INVALID_HANDLE && missing_argument.failed_site == 7);
+    let invalid_signs: [u8; 3] = [0u8, 1u8, 255u8];
+    let unknown_sign: |ifam|::IntegerFamilyPrepResult = |ifam|::prepare_integer_families_from(
+        @mutable refs[..],
+        8,
+        @arg_pool[..],
+        @invalid_signs[..],
+        5,
+        @mutable retained[..],
+        res1.retained_len
+    );
+    require_true(unknown_sign.status == |ifam|::PREP_ERR_INVALID_HANDLE && unknown_sign.failed_site == 5);
+    refs[7].tag = 255u8;
+    let unknown_site: |ifam|::IntegerFamilyPrepResult = |ifam|::prepare_integer_families_from(
+        @mutable refs[..],
+        8,
+        @arg_pool[..],
+        @sym_families[..],
+        7,
+        @mutable retained[..],
+        res1.retained_len
+    );
+    require_true(unknown_site.status == |ifam|::PREP_ERR_INVALID_HANDLE && unknown_site.failed_site == 7);
+    refs[7].tag = |ifam|::TY_GENERIC;
+    refs[6].tag = 255u8;
+    let unknown_width: |ifam|::IntegerFamilyPrepResult = |ifam|::prepare_integer_families_from(
+        @mutable refs[..],
+        8,
+        @arg_pool[..],
+        @sym_families[..],
+        7,
+        @mutable retained[..],
+        res1.retained_len
+    );
+    require_true(unknown_width.status == |ifam|::PREP_ERR_INVALID_WIDTH && unknown_width.failed_site == 7);
+    refs[6].tag = |ifam|::TY_CONST_INT;
+    refs[6].width_value = 0;
+    let zero_width: |ifam|::IntegerFamilyPrepResult = |ifam|::prepare_integer_families_from(
+        @mutable refs[..],
+        8,
+        @arg_pool[..],
+        @sym_families[..],
+        7,
+        @mutable retained[..],
+        res1.retained_len
+    );
+    require_true(zero_width.status == |ifam|::PREP_ERR_INVALID_WIDTH && zero_width.failed_site == 7);
+    require_true(zero_width.settled_count == 0 && zero_width.retained_len == 2 && retained[2].site == 0 && refs[7].tag == |ifam|::TY_GENERIC);
+
+    refs[6].width_value = 24;
+    let prepared: |ifam|::IntegerFamilyPrepResult = |ifam|::prepare_integer_families_from(
+        @mutable refs[..],
+        8,
+        @arg_pool[..],
+        @sym_families[..],
+        7,
+        @mutable retained[..],
+        res1.retained_len
+    );
+    require_true(prepared.status == |ifam|::PREP_OK && prepared.settled_count == 1 && prepared.retained_len == 3);
+    require_true(refs[7].tag == |ifam|::TY_BUILTIN_SCALAR && refs[7].scalar_kind == |ifam|::SCALAR_UNSIGNED_WIDTH && refs[7].width_value == 24);
+    require_true(retained[2].site == 7 && retained[2].argument_ref == 6 && retained[2].family_symbol == 2);
 }
 
 public machine test_domain_applications_isolation_and_idempotence()
@@ -2687,9 +2758,11 @@ public machine test_wired_stage04_sibling_pass_modules()
     });
     require_true(irq_changed.status == |irq|::IRQ_ERR_CHANGED_TARGET);
 
-    // 9. integer_families: signed 64-bit settles to i64; unsupported width 24 returns none.
+    // 9. integer_families: check standard and width-indexed carriers.
     require_true(|entrypoints|::pass_closed_integer_family_scalar(|ifam|::INT_FAMILY_SIGNED, 64u64) == |ifam|::SCALAR_I64);
-    require_true(|entrypoints|::pass_closed_integer_family_scalar(|ifam|::INT_FAMILY_SIGNED, 24u64) == |ifam|::SCALAR_NONE);
+    require_true(|entrypoints|::pass_closed_integer_family_scalar(|ifam|::INT_FAMILY_SIGNED, 24u64) == |ifam|::SCALAR_SIGNED_WIDTH);
+    require_true(|entrypoints|::pass_closed_integer_family_scalar(|ifam|::INT_FAMILY_UNSIGNED, 18446744073709551615u64) == |ifam|::SCALAR_UNSIGNED_WIDTH);
+    require_true(|entrypoints|::pass_closed_integer_family_scalar(255u8, 1u64) == |ifam|::SCALAR_NONE);
 
     // 10. quotients_and_propositions: zero-arg returns template_sym directly; unknown template with args fails closed.
     let no_templates: [|qp|::GenericTemplate; 0] = [];
