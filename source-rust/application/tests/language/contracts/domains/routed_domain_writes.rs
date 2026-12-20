@@ -903,6 +903,76 @@ machine build(builder: @mutable BuildPlan) {
 }
 
 #[test]
+fn a_checked_host_provider_can_write_only_the_unprotected_slice_through_a_helper() {
+    let declarations = DECLARATIONS
+        .replace("WRITERS", "[]")
+        .replace("amount: u32", "amount: [Counter; 2]");
+    let source = r#"use {omega}/language/core/authority/presentation_authority.omg as presentation;
+DECLARATIONS
+public data Counter [copy] { value: u32; }
+
+public boundary trait Change {
+    machine update(counters: @mutable [Counter]) -> bool
+        reaches |presentation|::WindowManagement;
+}
+
+public Provider satisfies Change {
+    machine update(counters: @mutable [Counter]) -> bool {
+        transition counters.length > 0 {
+            true -> {
+                counters[0].value = 9;
+                true
+            },
+            false -> false
+        }
+    }
+}
+
+machine forward(counters: @mutable [Counter]) -> bool
+    reaches |presentation|::WindowManagement {
+    Change::update(counters)
+}
+
+public machine main()
+    reaches |presentation|::WindowManagement
+    crashes? Trap {
+    let zero: Counter = Counter { value: 0 };
+    mutable fixed: Ticket in Stamped = stamp(Ticket { amount: [zero, zero] });
+    mutable scratch: Ticket = Ticket { amount: [zero, zero] };
+    let changed: bool = forward(@mutable FIELD.amount[1..2]);
+    transition changed && scratch.amount[0].value == 0 && scratch.amount[1].value == 9 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+    let build = r#"use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "record_slice" };
+    Build::select_provider::<|app|::Change, |app|::Provider>(builder, windows_x86_64);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+}"#;
+    for (label, field, allowed) in [
+        ("open-host-slice", "scratch", true),
+        ("protected-host-slice", "fixed", false),
+    ] {
+        let main = source
+            .replace("DECLARATIONS", &declarations)
+            .replace("FIELD", field);
+        let (ok, report) = project::check(
+            label,
+            &[("main.omg", &main), ("build.omg", build)],
+            &["--check", "--target", "windows_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{label}: {report}");
+        if !allowed {
+            assert!(report.contains("not allowed to write"), "{label}: {report}");
+        }
+    }
+}
+
+#[test]
 fn native_mutable_byte_view_checks_the_callers_backing() {
     // Native calls are checked only. No foreign routine is loaded or executed.
     let source = r#"use {omega}/language/core/memory/access.omg;
