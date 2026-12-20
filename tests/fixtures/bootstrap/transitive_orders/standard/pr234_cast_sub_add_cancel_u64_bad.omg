@@ -1,0 +1,14 @@
+public data Span [copy] { start: u32; count: u32; }
+public data Table [copy] { handle_count: u64; }
+public machine appended_span(used: u32, generation: u32, count: u64) -> Span
+    requires count <= 4294967295u64 - (used as u64) { Span { start: 0u32, count: 0u32 } }
+public machine run_bad(table: @mutable Table, base: u32, generation: u32) -> u32 {
+    transition table.handle_count < (base as u64) {
+        true -> 0u32,
+        _ -> {
+            let sp: Span = appended_span(base, generation, table.handle_count - (base as u64));
+            sp.count
+        }
+    }
+}
+public machine main() -> u8 { 42u8 }

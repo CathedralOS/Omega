@@ -169,34 +169,60 @@ machine OmegaScalarCompiler::prove_term_ceiling_wide(@mutable self, source: @[u8
 }
 
 // Prove `(hi - lo) + lo <= (maximum, cap_high)` at a call site when `hi - lo` is a
-// checked exact unsigned subtraction and `add_arg` evaluates to `lo` (possibly via
-// a checked exact unsigned carrier cast such as `first as u32`), reducing to `hi <= cap`.
+// checked exact unsigned subtraction (possibly wrapped in a widening or same-width
+// exact unsigned cast such as `(table.handle_count - base) as u64`) and `add_arg`
+// evaluates to `lo` (possibly via a checked exact unsigned carrier cast such as
+// `first as u32`), reducing to `hi <= cap`.
 machine OmegaScalarCompiler::prove_cancel_sub_add_ceiling(
     @mutable self, source: @[u8], state: i32, before: i32,
     sub_arg: i32, add_arg: i32, maximum: i32, cap_high: i32, guard: i32, truth: i32
 ) -> i32 {
-    let sub: i32 = self.immutable_value_source(sub_arg);
-    transition (sub >= 0) && (omega_unsigned_width(self.cell_types[98304 + sub]) > 0) {
-        true -> sub_kind(sub)
+    transition (sub_arg >= 0) && (omega_unsigned_width(self.cell_types[98304 + sub_arg]) > 0) {
+        true -> sub_kind(sub_arg, 1, 4)
         _ -> 0
     }
-    machine sub_kind(expr: i32) {
+    machine sub_kind(expr: i32, direct: i32, depth: i32) {
+        transition (expr >= 0) && (depth >= 0) && (omega_unsigned_width(self.cell_types[98304 + expr]) > 0) {
+            true -> sub_node(expr, direct, depth)
+            _ -> 0
+        }
+    }
+    machine sub_node(expr: i32, direct: i32, depth: i32) {
         transition self.value_kinds[expr] {
-            OmegaCheckedValueKind::ExactSubtraction -> check_sub(expr, self.parser.binary_expressions[self.value_payloads[expr]])
-            OmegaCheckedValueKind::ExactWordArithmetic -> check_word_sub(expr, self.parser.binary_expressions[self.parser.expressions[expr].payload0])
-            OmegaCheckedValueKind::WidthBoundArithmetic -> check_word_sub(expr, self.parser.binary_expressions[self.parser.expressions[expr].payload0])
+            OmegaCheckedValueKind::Place -> sub_place(expr, depth, self.immutable_value_source(expr))
+            OmegaCheckedValueKind::RepresentationCast -> sub_cast(expr, direct, depth, self.value_payloads[expr])
+            OmegaCheckedValueKind::ExactSubtraction -> check_sub(expr, direct, self.parser.binary_expressions[self.value_payloads[expr]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_word_sub(expr, direct, self.parser.binary_expressions[self.parser.expressions[expr].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_word_sub(expr, direct, self.parser.binary_expressions[self.parser.expressions[expr].payload0])
             _ -> 0
         }
     }
-    machine check_word_sub(expr: i32, srow: OmegaBinaryExpressionSyntax) {
+    machine sub_place(expr: i32, depth: i32, origin: i32) {
+        transition (origin >= 0) && (origin != expr) {
+            true -> sub_kind(origin, 0, depth - 1)
+            _ -> 0
+        }
+    }
+    machine sub_cast(expr: i32, direct: i32, depth: i32, inner: i32) {
+        let outer_w: i32 = omega_unsigned_width(self.cell_types[98304 + expr]);
+        let inner_w: i32 = omega_unsigned_width(self.cell_types[98304 + inner]);
+        transition (inner >= 0) && (outer_w > 0) && (inner_w > 0) && (outer_w >= inner_w) {
+            true -> sub_kind(inner, direct, depth - 1)
+            _ -> 0
+        }
+    }
+    machine check_word_sub(expr: i32, direct: i32, srow: OmegaBinaryExpressionSyntax) {
         transition srow.operator {
-            OmegaBinaryOperatorKind::Subtract -> check_sub(expr, srow)
+            OmegaBinaryOperatorKind::Subtract -> check_sub(expr, direct, srow)
             _ -> 0
         }
     }
-    machine check_sub(expr: i32, srow: OmegaBinaryExpressionSyntax) {
+    machine check_sub(expr: i32, direct: i32, srow: OmegaBinaryExpressionSyntax) {
         transition (expr == sub_arg) ||
-            ((self.stable_predicate(state, srow.left) == 1) && (self.stable_predicate(state, srow.right) == 1)) {
+            ((self.stable_predicate(state, srow.left) == 1) && (self.stable_predicate(state, srow.right) == 1)) ||
+            ((direct == 1) &&
+             (self.stable_predicate(state, srow.right) == 1) &&
+             (omega_carrier_fits_ceiling(omega_unsigned_width(self.cell_types[98304 + srow.left]), maximum, cap_high) == 1)) {
             true -> match_add(srow, add_arg)
             _ -> 0
         }
