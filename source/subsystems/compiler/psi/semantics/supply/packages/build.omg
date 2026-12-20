@@ -1,17 +1,8 @@
-use {omega}/build/dependency.omg;
 use packages_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "packages" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "construction" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "field-paths" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "opening" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "restoration" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "returned" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "subjects-and-owned" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "substitution" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "witnesses" }));
     _ = builder.tests.group::<|test|::PackagesTests::run>();
 }

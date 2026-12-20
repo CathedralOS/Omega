@@ -276,12 +276,11 @@ public machine callables_packages_and_content_verify_catalog_construction_and_pa
     catalog_witness_ids: @[u64],
     catalog_opened_witnesses: @[u64],
     catalog_subst_pairs: @[|package_catalog|::TypePair],
-    catalog_bound_public_scratch: @mutable [u64],
-    catalog_bound_actual_scratch: @mutable [u64],
+    catalog_bindings: @mutable [|package_catalog|::TypePair],
+
     catalog_op_checks: @[|package_catalog|::OperationCheckRow],
-    catalog_proj_machine_scratch: @mutable [u64],
-    catalog_proj_kind_scratch: @mutable [u8],
-    catalog_proj_id_scratch: @mutable [u64],
+    catalog_projected: @mutable [|package_catalog|::ProjectedOrigin],
+
     construction_witnesses: @[u64],
     construction_witness_resolved: @[bool],
     construction_abstract_types: @[u64],
@@ -307,12 +306,11 @@ public machine callables_packages_and_content_verify_catalog_construction_and_pa
         catalog_witness_ids,
         catalog_opened_witnesses,
         catalog_subst_pairs,
-        catalog_bound_public_scratch,
-        catalog_bound_actual_scratch,
+        catalog_bindings,
+
         catalog_op_checks,
-        catalog_proj_machine_scratch,
-        catalog_proj_kind_scratch,
-        catalog_proj_id_scratch,
+        catalog_projected,
+
         construction_witnesses,
         construction_witness_resolved,
         construction_abstract_types,

@@ -2528,11 +2528,8 @@ public machine test_cluster2_stage1_3_catalog_construction_paths_slices(
     init_catalog_projected_sites(@mutable cat_sites[..], 36u64, 0u64);
     let cat_ops: [|package_catalog|::OperationCheckRow; 1] = [base.catalog_op_checks[0u64]];
 
-    mutable bound_pub: [u64; 20];
-    mutable bound_act: [u64; 20];
-    mutable proj_mach: [u64; 36];
-    mutable proj_kind: [u8; 36];
-    mutable proj_id: [u64; 36];
+    mutable bindings: [|package_catalog|::TypePair; 20];
+    mutable projected: [|package_catalog|::ProjectedOrigin; 36];
     mutable active_pub: [bool; 4];
     mutable fp_work: [|package_field_paths|::WorkFrame; 8];
     mutable fp_pairs: [|package_field_paths|::PathPair; 8];
@@ -2560,12 +2557,9 @@ public machine test_cluster2_stage1_3_catalog_construction_paths_slices(
         @cat_witness_ids[..],
         @cat_opened[..],
         @cat_subst[..],
-        @mutable bound_pub[..],
-        @mutable bound_act[..],
+        @mutable bindings[..],
         @cat_ops[..],
-        @mutable proj_mach[..],
-        @mutable proj_kind[..],
-        @mutable proj_id[..],
+        @mutable projected[..],
         @base.construction_witnesses[0u64..1u64],
         @base.construction_witness_resolved[0u64..1u64],
         @base.construction_abstract_types[0u64..1u64],
@@ -2598,12 +2592,9 @@ public machine test_cluster2_stage1_3_catalog_construction_paths_slices(
         @cat_witness_ids[..],
         @cat_opened[..],
         @cat_subst[..],
-        @mutable bound_pub[0u64..16u64],
-        @mutable bound_act[..],
+        @mutable bindings[0u64..16u64],
         @cat_ops[..],
-        @mutable proj_mach[..],
-        @mutable proj_kind[..],
-        @mutable proj_id[..],
+        @mutable projected[..],
         @base.construction_witnesses[0u64..1u64],
         @base.construction_witness_resolved[0u64..1u64],
         @base.construction_abstract_types[0u64..1u64],
@@ -2632,12 +2623,9 @@ public machine test_cluster2_stage1_3_catalog_construction_paths_slices(
         @cat_witness_ids[..],
         @cat_opened[..],
         @cat_subst[..],
-        @mutable bound_pub[..],
-        @mutable bound_act[..],
+        @mutable bindings[..],
         @cat_ops[..],
-        @mutable proj_mach[0u64..32u64],
-        @mutable proj_kind[..],
-        @mutable proj_id[..],
+        @mutable projected[0u64..32u64],
         @base.construction_witnesses[0u64..1u64],
         @base.construction_witness_resolved[0u64..1u64],
         @base.construction_abstract_types[0u64..1u64],
@@ -2666,12 +2654,9 @@ public machine test_cluster2_stage1_3_catalog_construction_paths_slices(
         @cat_witness_ids[..],
         @cat_opened[..],
         @cat_subst[..],
-        @mutable bound_pub[..],
-        @mutable bound_act[..],
+        @mutable bindings[..],
         @cat_ops[..],
-        @mutable proj_mach[..],
-        @mutable proj_kind[..],
-        @mutable proj_id[..],
+        @mutable projected[..],
         @base.construction_witnesses[0u64..1u64],
         @base.construction_witness_resolved[0u64..1u64],
         @base.construction_abstract_types[0u64..1u64],
@@ -2700,12 +2685,9 @@ public machine test_cluster2_stage1_3_catalog_construction_paths_slices(
         @cat_witness_ids[..],
         @cat_opened[..],
         @cat_subst[..],
-        @mutable bound_pub[..],
-        @mutable bound_act[..],
+        @mutable bindings[..],
         @cat_ops[..],
-        @mutable proj_mach[..],
-        @mutable proj_kind[..],
-        @mutable proj_id[..],
+        @mutable projected[..],
         @base.construction_witnesses[0u64..2u64],
         @base.construction_witness_resolved[0u64..1u64],
         @base.construction_abstract_types[0u64..1u64],
