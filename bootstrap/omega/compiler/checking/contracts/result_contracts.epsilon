@@ -16874,45 +16874,84 @@ machine OmegaScalarCompiler::call_forwards_exit_predicate(
     let callee: i32 = self.value_payloads[call_expr];
     transition (callee >= 0) && (callee < self.program_state_count()) &&
         (self.state_types[callee] == self.state_types[state_index]) {
-        true -> start(callee,
-            self.parser.call_expressions[self.parser.expressions[call_expr].payload0],
-            self.parser.machine_states[self.local_state_row(callee)])
+        true -> owner(callee)
         _ -> 0
     }
-    machine start(callee: i32, crow: OmegaCallExpressionSyntax, body: OmegaMachineStateSyntax) {
-        transition true {
-            true -> scan(callee, crow.first_argument, crow.argument_count,
-                body.first_requirement, body.first_requirement + body.requirement_count)
-        }
-    }
-    machine scan(callee: i32, first_arg: i32, arg_count: i32, idx: i32, end: i32) {
-        transition idx < end {
-            true -> inspect(callee, first_arg, arg_count, idx, end, self.parser.requirements[idx])
+    // State identities are global, but each indexed file owns its requirement,
+    // expression and member rows. Keep the caller loaded for argument proofs.
+    machine owner(callee: i32) {
+        transition self.construction.active {
+            0 -> local(callee, self.parser, callee)
+            1 -> file(callee, self.parser.sources.unit_at(self.state_name_start(callee)))
             _ -> 0
         }
     }
-    machine inspect(callee: i32, first_arg: i32, arg_count: i32, idx: i32, end: i32, row: OmegaRequirementSyntax) {
-        transition row.direction {
-            OmegaPredicateDirection::Exit -> check_one(callee, first_arg, arg_count, idx, end, row.expression)
-            _ -> scan(callee, first_arg, arg_count, idx + 1, end)
+    machine file(callee: i32, unit: i32) {
+        transition (unit >= 0) && (unit < self.parser.sources.unit_count) {
+            true -> directory(callee, unit, self.construction.units[unit])
+            _ -> 0
         }
     }
-    machine check_one(callee: i32, first_arg: i32, arg_count: i32, idx: i32, end: i32, t_expr: i32) {
+    machine directory(callee: i32, unit: i32, entry: OmegaConstructionUnit) {
+        transition unit == self.parser.unit_index {
+            true -> local(callee, self.parser, self.local_state_row(callee))
+            _ -> retained(callee, entry.syntax_slot, callee - entry.state_base)
+        }
+    }
+    machine retained(callee: i32, slot: i32, index: i32) {
+        transition (slot >= 0) && (slot < self.construction.syntax.count) {
+            true -> parsed(callee, slot, index)
+            _ -> 0
+        }
+    }
+    machine parsed(callee: i32, slot: i32, index: i32) {
+        transition self.construction.syntax.entries[slot] {
+            OmegaRetainedFile::Parsed{syntax} -> local(callee, syntax, index)
+            _ -> 0
+        }
+    }
+    machine local(callee: i32, syntax: OmegaParser, index: i32) {
+        transition (index >= 0) && (index < syntax.machine_state_count) {
+            true -> start(callee, syntax,
+                self.parser.call_expressions[self.parser.expressions[call_expr].payload0],
+                syntax.machine_states[index])
+            _ -> 0
+        }
+    }
+    machine start(callee: i32, syntax: OmegaParser, crow: OmegaCallExpressionSyntax, body: OmegaMachineStateSyntax) {
+        transition true {
+            true -> scan(callee, syntax, crow.first_argument, crow.argument_count,
+                body.first_requirement, body.first_requirement + body.requirement_count)
+        }
+    }
+    machine scan(callee: i32, syntax: OmegaParser, first_arg: i32, arg_count: i32, idx: i32, end: i32) {
+        transition idx < end {
+            true -> inspect(callee, syntax, first_arg, arg_count, idx, end, syntax.requirements[idx])
+            _ -> 0
+        }
+    }
+    machine inspect(callee: i32, syntax: OmegaParser, first_arg: i32, arg_count: i32, idx: i32, end: i32, row: OmegaRequirementSyntax) {
+        transition row.direction {
+            OmegaPredicateDirection::Exit -> check_one(callee, syntax, first_arg, arg_count, idx, end, row.expression)
+            _ -> scan(callee, syntax, first_arg, arg_count, idx + 1, end)
+        }
+    }
+    machine check_one(callee: i32, syntax: OmegaParser, first_arg: i32, arg_count: i32, idx: i32, end: i32, t_expr: i32) {
         transition self.exit_predicate_matches_callee(source, state_index, before,
-            first_arg, arg_count, callee, caller_pred, t_expr, 16) {
+            first_arg, arg_count, callee, syntax, caller_pred, t_expr, 16) {
             1 -> 1
-            _ -> scan(callee, first_arg, arg_count, idx + 1, end)
+            _ -> scan(callee, syntax, first_arg, arg_count, idx + 1, end)
         }
     }
 }
 
 machine OmegaScalarCompiler::exit_predicate_matches_callee(
     @mutable self, source: @[u8], state_index: i32, before: i32,
-    first_arg: i32, arg_count: i32, callee: i32,
+    first_arg: i32, arg_count: i32, callee: i32, syntax: OmegaParser,
     c_expr: i32, t_expr: i32, depth: i32
 ) -> i32 {
     transition (c_expr >= 0) && (t_expr >= 0) && (depth > 0) {
-        true -> c_kind(self.parser.expressions[c_expr], self.parser.expressions[t_expr])
+        true -> c_kind(self.parser.expressions[c_expr], syntax.expressions[t_expr])
         _ -> 0
     }
     machine c_kind(cn: OmegaExpressionSyntax, tn: OmegaExpressionSyntax) {
@@ -16929,7 +16968,7 @@ machine OmegaScalarCompiler::exit_predicate_matches_callee(
         transition tn.kind {
             OmegaExpressionKind::Binary -> cmp_bin(
                 self.parser.binary_expressions[cn.payload0],
-                self.parser.binary_expressions[tn.payload0])
+                syntax.binary_expressions[tn.payload0])
             _ -> 0
         }
     }
@@ -16937,15 +16976,15 @@ machine OmegaScalarCompiler::exit_predicate_matches_callee(
         let ct: i32 = omega_binary_op_tag(cb.operator);
         return (ct > 0) && (ct == omega_binary_op_tag(tb.operator)) &&
             (self.exit_predicate_matches_callee(source, state_index, before,
-                first_arg, arg_count, callee, cb.left, tb.left, depth - 1) == 1) &&
+                first_arg, arg_count, callee, syntax, cb.left, tb.left, depth - 1) == 1) &&
             (self.exit_predicate_matches_callee(source, state_index, before,
-                first_arg, arg_count, callee, cb.right, tb.right, depth - 1) == 1);
+                first_arg, arg_count, callee, syntax, cb.right, tb.right, depth - 1) == 1);
     }
     machine match_un(cn: OmegaExpressionSyntax, tn: OmegaExpressionSyntax) {
         transition tn.kind {
             OmegaExpressionKind::Unary -> cmp_un(
                 self.parser.unary_expressions[cn.payload0],
-                self.parser.unary_expressions[tn.payload0])
+                syntax.unary_expressions[tn.payload0])
             _ -> 0
         }
     }
@@ -16953,7 +16992,7 @@ machine OmegaScalarCompiler::exit_predicate_matches_callee(
         let ct: i32 = omega_unary_op_tag(cu.operator);
         return (ct > 0) && (ct == omega_unary_op_tag(tu.operator)) &&
             (self.exit_predicate_matches_callee(source, state_index, before,
-                first_arg, arg_count, callee, cu.operand, tu.operand, depth - 1) == 1);
+                first_arg, arg_count, callee, syntax, cu.operand, tu.operand, depth - 1) == 1);
     }
     machine match_bool(cn: OmegaExpressionSyntax, tn: OmegaExpressionSyntax) {
         transition tn.kind {
@@ -16986,10 +17025,10 @@ machine OmegaScalarCompiler::exit_predicate_matches_callee(
         transition seg < cn.payload1 {
             true -> cmp_tail(cn, tn, seg,
                 self.parser.members[cn.payload0 + seg],
-                self.parser.members[tn.payload0 + seg])
+                syntax.members[tn.payload0 + seg])
             _ -> check_heads(cn, tn,
                 self.parser.members[cn.payload0],
-                self.parser.members[tn.payload0])
+                syntax.members[tn.payload0])
         }
     }
     machine cmp_tail(cn: OmegaExpressionSyntax, tn: OmegaExpressionSyntax, seg: i32,
@@ -17005,7 +17044,7 @@ machine OmegaScalarCompiler::exit_predicate_matches_callee(
             (self.span_equals(source, th.start, th.end, "result") == 1) {
             true -> 1
             _ -> check_params(cn, self.pre_find_param(source, state_index, ch),
-                self.pre_find_param(source, callee, th))
+                self.pre_find_param_in(source, callee, th, syntax))
         }
     }
     machine check_params(cn: OmegaExpressionSyntax, c_slot: i32, t_slot: i32) {
