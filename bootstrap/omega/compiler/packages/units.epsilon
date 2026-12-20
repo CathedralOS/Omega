@@ -1386,6 +1386,9 @@ machine OmegaRequestStructure::package_name_end(@mutable self, request: @[u8], p
 }
 
 machine OmegaScalarCompiler::begin_ocreq_sources(@mutable self, package_count: i32) {
+    self.dependency_reach.active = 0;
+    self.dependency_reach.service_count = 0;
+    self.dependency_reach.formation_count = 0;
     self.parser.sources.trusted_package[1] = -1;
     self.parser.sources.trusted_package[2] = -1;
     self.parser.sources.package_count = package_count;
@@ -1404,8 +1407,7 @@ machine OmegaScalarCompiler::set_ocreq_package(@mutable self, pkg: i32, name_sta
 
 // Walk one already-validated OCREQ package snapshot starting at role_offset.
 // Keep the authored Build separate. Only default applications select the
-// sole .omg file or main.omg here. Local dependencies require registration
-// replay and stay refused until their edges can be checked.
+// sole .omg file or main.omg here. Local Builds replay after graph admission.
 machine OmegaScalarCompiler::load_ocreq_snapshot(
     @mutable self, request: @[u8], pkg: i32, role_offset: i32, is_root: i32
 ) -> i32 {
@@ -1650,6 +1652,43 @@ machine OmegaScalarCompiler::finish_ocreq_sources(
     }
 }
 
+// The shape pass bounded each named key and its member field. A workspace
+// lineage is tag 3, a 32-byte identity, and one framed canonical path.
+// A Path registration can only cross between members of that same workspace.
+machine OmegaScalarCompiler::request_workspace(@mutable self, request: @[u8],
+    package: i32, owner: OmegaRequestOwner) -> i32 {
+    let name: OmegaRelativeSpan = self.parser.sources.packages[package].name;
+    transition (name.end > name.start) && (request[name.end + 4] == 3) {
+        true -> member(name.end + 5, owner.member)
+        _ -> -1
+    }
+    machine member(digest: i32, path: OmegaRelativeSpan) {
+        transition (omega_is_canonical_relative_path(request, path.start, path.end, 0) == 1) &&
+            (self.span_equals(request, digest + 36, owner.key_end, request[path.start..path.end]) == 1) {
+            true -> digest
+            _ -> -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::replay_request_edge(@mutable self, request: @[u8], edge: i32,
+    owner: OmegaRequestOwner, supplier: OmegaRequestOwner) -> i32 {
+    let row: OmegaSourceDependency = self.parser.sources.dependencies[edge];
+    // Ground from_source registrations use the supplied package's default alias.
+    transition self.parser.sources.equal_name(request, row.alias, self.parser.sources.packages[row.target].name) {
+        1 -> workspace(row.target, self.request_workspace(request, row.requester, owner),
+            self.request_workspace(request, row.target, supplier))
+        _ -> 0
+    }
+    machine workspace(target: i32, left: i32, right: i32) {
+        transition (left >= 0) && (right >= 0) && (self.span_equals(request, left, left + 32, request[right..right + 32]) == 1) {
+            true -> self.replay_build_edge(request, request, edge,
+                self.locate_build_supplier(request, owner.member, supplier.member, target, 0))
+            _ -> 0
+        }
+    }
+}
+
 // The request has no entry hint. The preparing Build may select another
 // snapshot file. Remove each selected file from the Product inventory so
 // a cycle cannot select it again. Only the final Build binds the application.
@@ -1682,7 +1721,7 @@ machine OmegaScalarCompiler::evaluate_request_build(
     }
     machine prepared(config: i32, package: i32) {
         self.parser.sources.unit_count = config;
-        // No Build-purpose suppliers are admitted for this single package.
+        // Preparing stages cannot borrow Product registrations.
         transition (self.build.registration_count == 0) && (self.build.service_count == 0) {
             true -> successor(package, self.package_file(request, package, self.build.successor))
             _ -> 0
@@ -1703,8 +1742,8 @@ machine OmegaScalarCompiler::evaluate_request_build(
     machine final_build(config: i32, package: i32) {
         let ok: i32 = self.check_build_scope(request, config, is_application, target, OmegaBuildScope::RequestOwner(package));
         self.parser.sources.unit_count = config;
-        transition (ok == 1) && (self.build.registration_count == 0) &&
-            (self.build.service_count == 0) && (self.build.test_group_count == 0) &&
+        transition (ok == 1) && (self.build.service_count == 0) &&
+            (self.dependency_reach.formation_count == 0) && (self.build.test_group_count == 0) &&
             (self.build.selected_other_count == 0) && (self.build.slot_definition.end == 0) &&
             (self.build.console_installed == 0) {
             true -> product()

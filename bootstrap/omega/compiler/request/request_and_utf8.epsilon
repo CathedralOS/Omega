@@ -512,6 +512,7 @@ machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
 
     machine owner_kind(index: i32) {
         self.owners[index].incoming = 0;
+        self.owners[index].has_build_edges = 0;
         self.owners[index].first_edge = 0;
         self.owners[index].edge_end = 0;
         let owner: i32 = self.take_tag(request, 1, 2);
@@ -659,6 +660,8 @@ machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
 
     machine package_member(index: i32) {
         let start: i32 = self.take_bytes(request);
+        self.owners[index].member.start = start;
+        self.owners[index].member.end = self.cursor;
         transition start >= 0 {
             true -> package_role(index)
             _ -> refuse()
@@ -856,6 +859,7 @@ machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
     machine edge_target(index: i32, requester: i32, scope: i32, start: i32) {
         self.requester = requester;
         self.scope = scope;
+        self.owners[requester].has_build_edges = (scope == 2) || (self.owners[requester].has_build_edges == 1);
         self.previous_path = start;
         self.previous_end = self.cursor;
         let target: i32 = self.take_tag(request, 0, self.package_count - 1);

@@ -812,8 +812,8 @@ def ocreq_multifile_cases():
     """
     digest = b"\x11" * 32
 
-    def ws_lineage(member: bytes) -> bytes:
-        return b"\x03" + digest + struct.pack("<I", len(member)) + member
+    def ws_lineage(member: bytes, workspace=digest) -> bytes:
+        return b"\x03" + workspace + struct.pack("<I", len(member)) + member
 
     # The Build sorts between two same-named entries. Change only the
     # executed Alpha binding while keeping the Linux binding fixed.
@@ -1061,7 +1061,7 @@ def ocreq_multifile_cases():
                        (2, b"run.omg", (0, b'use {' + alias + b'}/mod.omg; public machine start()->u8 { |mod|::answer() }')),
                    ])
         supplier = dict(name=b"pkg", role=1, build=1, member=b"src/lib",
-                        lineage_payload=ws_lineage(b"src/lib").replace(digest, workspace),
+                        lineage_payload=ws_lineage(b"src/lib", workspace),
                         snapshots=[
                             (2, b"build.omg", (0, b'machine build(builder:@mutable BuildPlan){'
                                                   b'builder.product=BuildProduct::Package{name:"pkg"};}')),
@@ -1071,6 +1071,10 @@ def ocreq_multifile_cases():
         root = ordered.index(app)
         request, _ = ocreq_multi_package_request(ordered, [(root, scope, alias, 1 - root)], root)
         yield label, request, expected
+        if expected is not None:
+            supplier["member"] = b"src/other"
+            changed, _ = ocreq_multi_package_request(ordered, [(root, scope, alias, 1 - root)], root)
+            yield "refuse-local-build-member-drift", changed, None
 
     # Refusal: executable .omg in dependency package.
     req_exec, _ = ocreq_multi_package_request(
