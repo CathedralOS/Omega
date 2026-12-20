@@ -103,6 +103,7 @@ data ParsedU64 [copy] {
 }
 
 data PercentResult [copy] {
+    ok: bool;
     negative: bool;
     hundredths: u64;
 }
@@ -284,7 +285,15 @@ machine field_had_tab(
     fc.field_end < line.length && line[fc.field_end] == 9u8
 }
 
-machine any_control_loop(
+machine is_utf8_cont(
+    b: u8
+) -> bool {
+    b >= 128u8 && b <= 191u8
+}
+
+// Returns true if `bytes` contains invalid RFC 3629 UTF-8, an ASCII control
+// byte (< 0x20 or 0x7F), or a Unicode C1 control character (U+0080..=U+009F).
+machine has_invalid_utf8_or_control_loop(
     bytes: @[u8],
     idx: u64
 ) -> bool
@@ -292,11 +301,80 @@ machine any_control_loop(
     terminates by bytes.length - idx {
     match idx < bytes.length {
         false -> false,
-        true ->
-            match is_ascii_control(bytes[idx]) {
-                true -> true,
-                false -> any_control_loop(bytes, idx + 1u64)
+        true -> {
+            let tail: @[u8] = @bytes[idx..bytes.length];
+            let b0: u8 = tail[0u64];
+            match b0 <= 127u8 {
+                true ->
+                    match is_ascii_control(b0) {
+                        true -> true,
+                        false -> has_invalid_utf8_or_control_loop(bytes, idx + 1u64)
+                    },
+                false ->
+                    match b0 >= 194u8 && b0 <= 223u8 {
+                        true ->
+                            match tail.length >= 2u64 {
+                                false -> true,
+                                true -> {
+                                    let b1: u8 = tail[1u64];
+                                    let c1_control: bool = b0 == 194u8 && b1 >= 128u8 && b1 <= 159u8;
+                                    match is_utf8_cont(b1) && !c1_control {
+                                        true -> has_invalid_utf8_or_control_loop(bytes, idx + 2u64),
+                                        false -> true
+                                    }
+                                }
+                            },
+                        false ->
+                            match b0 >= 224u8 && b0 <= 239u8 {
+                                true ->
+                                    match tail.length >= 3u64 {
+                                        false -> true,
+                                        true -> {
+                                            let b1: u8 = tail[1u64];
+                                            let b2: u8 = tail[2u64];
+                                            let b1_ok: bool = match b0 == 224u8 {
+                                                true -> b1 >= 160u8 && b1 <= 191u8,
+                                                false ->
+                                                    match b0 == 237u8 {
+                                                        true -> b1 >= 128u8 && b1 <= 159u8,
+                                                        false -> is_utf8_cont(b1)
+                                                    }
+                                            };
+                                            match b1_ok && is_utf8_cont(b2) {
+                                                true -> has_invalid_utf8_or_control_loop(bytes, idx + 3u64),
+                                                false -> true
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match b0 >= 240u8 && b0 <= 244u8 {
+                                        true ->
+                                            match tail.length >= 4u64 {
+                                                false -> true,
+                                                true -> {
+                                                    let b1: u8 = tail[1u64];
+                                                    let b2: u8 = tail[2u64];
+                                                    let b3: u8 = tail[3u64];
+                                                    let b1_ok: bool = match b0 == 240u8 {
+                                                        true -> b1 >= 144u8 && b1 <= 191u8,
+                                                        false ->
+                                                            match b0 == 244u8 {
+                                                                true -> b1 >= 128u8 && b1 <= 143u8,
+                                                                false -> is_utf8_cont(b1)
+                                                            }
+                                                    };
+                                                    match b1_ok && is_utf8_cont(b2) && is_utf8_cont(b3) {
+                                                        true -> has_invalid_utf8_or_control_loop(bytes, idx + 4u64),
+                                                        false -> true
+                                                    }
+                                                }
+                                            },
+                                        false -> true
+                                    }
+                            }
+                    }
             }
+        }
     }
 }
 
@@ -380,7 +458,10 @@ machine validate_metadata_line(
         true -> {
             let prefix: @[u8] = @line[0u64..tab];
             let value: @[u8] = @line[tab + 1u64..line.length];
-            match bytes_eq(prefix, field_name) && !all_whitespace_loop(value, 0u64) && value.length <= MAX_METADATA_BYTES && !any_control_loop(value, 0u64) {
+            match bytes_eq(prefix, field_name) && !all_whitespace_loop(value, 0u64) && value.length <= MAX_METADATA_BYTES && !has_invalid_utf8_or_control_loop(
+                    value,
+                    0u64
+                ) {
                 true -> MeasurementErrorKind::None,
                 false -> err_kind
             }
@@ -665,11 +746,10 @@ machine ratio_to_percent_hundredths(
         true -> q + 1u128,
         false -> q
     };
-    let clamped: u64 = match rounded <= 18446744073709551615u128 {
-        true -> rounded as u64,
-        false -> 18446744073709551615u64
-    };
-    PercentResult { negative: negative, hundredths: clamped }
+    match rounded <= 18446744073709551615u128 {
+        true -> PercentResult { ok: true, negative: negative, hundredths: rounded as u64 },
+        false -> PercentResult { ok: false, negative: false, hundredths: 0u64 }
+    }
 }
 
 machine copy_bytes_loop(
@@ -692,14 +772,18 @@ machine copy_bytes_loop(
 machine append_bytes_raw(
     out: @mutable [u8],
     pos: u64,
-    src: @[u8]
+    src: @[u8],
+    write_output: bool
 ) -> |sum|::SummaryWriteResult
     requires pos <= out.length
     ensures result.written <= out.length {
     match src.length <= out.length - pos {
         false -> |sum|::SummaryWriteResult { ok: false, written: pos },
         true -> {
-            copy_bytes_loop(@mutable out[pos..pos + src.length], src, 0u64);
+            match write_output {
+                true -> copy_bytes_loop(@mutable out[pos..pos + src.length], src, 0u64),
+                false -> {}
+            };
             |sum|::SummaryWriteResult { ok: true, written: pos + src.length }
         }
     }
@@ -708,62 +792,97 @@ machine append_bytes_raw(
 machine append_byte_raw(
     out: @mutable [u8],
     pos: u64,
-    byte: u8
+    byte: u8,
+    write_output: bool
 ) -> |sum|::SummaryWriteResult
     requires pos <= out.length
     ensures result.written <= out.length {
     match pos < out.length {
         false -> |sum|::SummaryWriteResult { ok: false, written: pos },
         true -> {
-            out[pos] = byte;
+            match write_output {
+                true -> {
+                    out[pos] = byte;
+                },
+                false -> {}
+            };
             |sum|::SummaryWriteResult { ok: true, written: pos + 1u64 }
         }
+    }
+}
+
+machine count_u64_digits_dry_loop(
+    value: u64,
+    digits: u64
+) -> u64
+    requires digits >= 1u64
+    requires digits <= 20u64
+    ensures result >= 1u64
+    ensures result <= 20u64
+    terminates by 20u64 - digits {
+    match value >= 10u64 && digits < 20u64 {
+        false -> digits,
+        true -> count_u64_digits_dry_loop(value / 10u64, digits + 1u64)
     }
 }
 
 machine then_bytes(
     out: @mutable [u8],
     prev: |sum|::SummaryWriteResult,
-    src: @[u8]
+    src: @[u8],
+    write_output: bool
 ) -> |sum|::SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
-        true -> append_bytes_raw(out, prev.written, src)
+        true -> append_bytes_raw(out, prev.written, src, write_output)
     }
 }
 
 machine then_byte(
     out: @mutable [u8],
     prev: |sum|::SummaryWriteResult,
-    byte: u8
+    byte: u8,
+    write_output: bool
 ) -> |sum|::SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
-        true -> append_byte_raw(out, prev.written, byte)
+        true -> append_byte_raw(out, prev.written, byte, write_output)
     }
 }
 
 machine then_u64(
     out: @mutable [u8],
     prev: |sum|::SummaryWriteResult,
-    value: u64
+    value: u64,
+    write_output: bool
 ) -> |sum|::SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
     match prev.ok {
         false -> prev,
-        true -> |sum|::append_u64_dec(out, prev.written, value)
+        true ->
+            match write_output {
+                true -> |sum|::append_u64_dec(out, prev.written, value),
+                false -> {
+                    let digit_count: u64 = count_u64_digits_dry_loop(value, 1u64);
+                    match digit_count <= out.length - prev.written {
+                        false -> |sum|::SummaryWriteResult { ok: false, written: prev.written },
+                        true -> |sum|::SummaryWriteResult { ok: true, written: prev.written + digit_count }
+                    }
+                }
+            }
     }
 }
 
 machine then_signed_percent_2dp(
     out: @mutable [u8],
     prev: |sum|::SummaryWriteResult,
-    pct: PercentResult
+    pct: PercentResult,
+    write_output: bool
 ) -> |sum|::SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -775,12 +894,12 @@ machine then_signed_percent_2dp(
     let frac: u64 = pct.hundredths % 100u64;
     let d_tens: u8 = (48u64 + frac / 10u64) as u8;
     let d_ones: u8 = (48u64 + frac % 10u64) as u8;
-    let r1: |sum|::SummaryWriteResult = then_byte(out, prev, sign_byte);
-    let r2: |sum|::SummaryWriteResult = then_u64(out, r1, whole);
-    let r3: |sum|::SummaryWriteResult = then_byte(out, r2, 46u8);
-    let r4: |sum|::SummaryWriteResult = then_byte(out, r3, d_tens);
-    let r5: |sum|::SummaryWriteResult = then_byte(out, r4, d_ones);
-    then_byte(out, r5, 37u8)
+    let r1: |sum|::SummaryWriteResult = then_byte(out, prev, sign_byte, write_output);
+    let r2: |sum|::SummaryWriteResult = then_u64(out, r1, whole, write_output);
+    let r3: |sum|::SummaryWriteResult = then_byte(out, r2, 46u8, write_output);
+    let r4: |sum|::SummaryWriteResult = then_byte(out, r3, d_tens, write_output);
+    let r5: |sum|::SummaryWriteResult = then_byte(out, r4, d_ones, write_output);
+    then_byte(out, r5, 37u8, write_output)
 }
 
 machine seen_case_duplicate_loop(
@@ -845,7 +964,8 @@ machine format_nonzero_measurement_row(
     written: u64,
     case_slice: @[u8],
     sample_count: u64,
-    values: @[u64]
+    values: @[u64],
+    write_output: bool
 ) -> NonZeroRowOutcome
     requires written <= out.length
     requires values.length >= 10u64
@@ -891,69 +1011,81 @@ machine format_nonzero_measurement_row(
                     let rel_pct: PercentResult = ratio_to_percent_hundredths(rel_num, rel_den);
                     let noise_pct: PercentResult = ratio_to_percent_hundredths(aa2 as u128, aa1 as u128);
 
-                    let below_floor: bool = a_sum < (FLOOR_NS_SCALED as u128) * 2u128 || aa1 < FLOOR_NS_SCALED;
-                    let noisy_ctrl: bool = ratio_at_least_105(aa2 as u128, aa1 as u128) || ratio_at_most_95(aa2 as u128, aa1 as u128);
-                    let is_regression: bool = ratio_at_least_105(b_sum, a_sum) && ratio_at_least_105(b_cyc as u128, a_cyc as u128) && ratio_at_least_105(
-                        rel_num,
-                        rel_den
-                    ) && b1 > a1 && b2 > a2;
-                    let is_improvement: bool = ratio_at_most_95(b_sum, a_sum) && ratio_at_most_95(b_cyc as u128, a_cyc as u128) && ratio_at_most_95(
-                        rel_num,
-                        rel_den
-                    ) && b1 < a1 && b2 < a2;
-
-                    let verdict_code: u64 = match below_floor {
-                        true -> 0u64,
-                        false ->
-                            match noisy_ctrl {
-                                true -> 1u64,
-                                false ->
-                                    match is_regression {
-                                        true -> 2u64,
-                                        false ->
-                                            match is_improvement {
-                                                true -> 3u64,
-                                                false -> 4u64
-                                            }
-                                    }
-                            }
-                    };
-                    let w1: |sum|::SummaryWriteResult = append_bytes_raw(out, written, "  ");
-                    let w2: |sum|::SummaryWriteResult = then_bytes(out, w1, case_slice);
-                    let w3: |sum|::SummaryWriteResult = then_bytes(out, w2, " n=");
-                    let w4: |sum|::SummaryWriteResult = then_u64(out, w3, sample_count);
-                    let w5: |sum|::SummaryWriteResult = then_bytes(out, w4, " wall=");
-                    let w6: |sum|::SummaryWriteResult = then_signed_percent_2dp(out, w5, wall_pct);
-                    let w7: |sum|::SummaryWriteResult = then_bytes(out, w6, " cycles=");
-                    let w8: |sum|::SummaryWriteResult = then_signed_percent_2dp(out, w7, cyc_pct);
-                    let w9: |sum|::SummaryWriteResult = then_bytes(out, w8, " relative=");
-                    let w10: |sum|::SummaryWriteResult = then_signed_percent_2dp(out, w9, rel_pct);
-                    let w11: |sum|::SummaryWriteResult = then_bytes(out, w10, " same_binary=");
-                    let w12: |sum|::SummaryWriteResult = then_signed_percent_2dp(out, w11, noise_pct);
-                    let w13: |sum|::SummaryWriteResult = match verdict_code {
-                        0u64 -> then_bytes(out, w12, " below floor\n"),
-                        1u64 -> then_bytes(out, w12, " noisy control\n"),
-                        2u64 -> then_bytes(out, w12, " regression\n"),
-                        3u64 -> then_bytes(out, w12, " improvement\n"),
-                        _ -> then_bytes(out, w12, " unresolved\n")
-                    };
-                    match w13.ok {
+                    match wall_pct.ok && cyc_pct.ok && rel_pct.ok && noise_pct.ok {
                         false ->
                             NonZeroRowOutcome {
                                 ok: false,
-                                error: MeasurementErrorKind::BufferOverflow,
+                                error: MeasurementErrorKind::InvalidMeasurementRow,
                                 written: written,
                                 is_regression: false,
                                 is_inconclusive: false
                             },
-                        true ->
-                            NonZeroRowOutcome {
-                                ok: true,
-                                error: MeasurementErrorKind::None,
-                                written: w13.written,
-                                is_regression: verdict_code == 2u64,
-                                is_inconclusive: verdict_code == 0u64 || verdict_code == 1u64 || verdict_code == 4u64
+                        true -> {
+                            let below_floor: bool = a_sum < (FLOOR_NS_SCALED as u128) * 2u128 || aa1 < FLOOR_NS_SCALED;
+                            let noisy_ctrl: bool = ratio_at_least_105(aa2 as u128, aa1 as u128) || ratio_at_most_95(aa2 as u128, aa1 as u128);
+                            let is_regression: bool = ratio_at_least_105(b_sum, a_sum) && ratio_at_least_105(b_cyc as u128, a_cyc as u128) && ratio_at_least_105(
+                                rel_num,
+                                rel_den
+                            ) && b1 > a1 && b2 > a2;
+                            let is_improvement: bool = ratio_at_most_95(b_sum, a_sum) && ratio_at_most_95(b_cyc as u128, a_cyc as u128) && ratio_at_most_95(
+                                rel_num,
+                                rel_den
+                            ) && b1 < a1 && b2 < a2;
+
+                            let verdict_code: u64 = match below_floor {
+                                true -> 0u64,
+                                false ->
+                                    match noisy_ctrl {
+                                        true -> 1u64,
+                                        false ->
+                                            match is_regression {
+                                                true -> 2u64,
+                                                false ->
+                                                    match is_improvement {
+                                                        true -> 3u64,
+                                                        false -> 4u64
+                                                    }
+                                            }
+                                    }
+                            };
+                            let w1: |sum|::SummaryWriteResult = append_bytes_raw(out, written, "  ", write_output);
+                            let w2: |sum|::SummaryWriteResult = then_bytes(out, w1, case_slice, write_output);
+                            let w3: |sum|::SummaryWriteResult = then_bytes(out, w2, " n=", write_output);
+                            let w4: |sum|::SummaryWriteResult = then_u64(out, w3, sample_count, write_output);
+                            let w5: |sum|::SummaryWriteResult = then_bytes(out, w4, " wall=", write_output);
+                            let w6: |sum|::SummaryWriteResult = then_signed_percent_2dp(out, w5, wall_pct, write_output);
+                            let w7: |sum|::SummaryWriteResult = then_bytes(out, w6, " cycles=", write_output);
+                            let w8: |sum|::SummaryWriteResult = then_signed_percent_2dp(out, w7, cyc_pct, write_output);
+                            let w9: |sum|::SummaryWriteResult = then_bytes(out, w8, " relative=", write_output);
+                            let w10: |sum|::SummaryWriteResult = then_signed_percent_2dp(out, w9, rel_pct, write_output);
+                            let w11: |sum|::SummaryWriteResult = then_bytes(out, w10, " same_binary=", write_output);
+                            let w12: |sum|::SummaryWriteResult = then_signed_percent_2dp(out, w11, noise_pct, write_output);
+                            let w13: |sum|::SummaryWriteResult = match verdict_code {
+                                0u64 -> then_bytes(out, w12, " below floor\n", write_output),
+                                1u64 -> then_bytes(out, w12, " noisy control\n", write_output),
+                                2u64 -> then_bytes(out, w12, " regression\n", write_output),
+                                3u64 -> then_bytes(out, w12, " improvement\n", write_output),
+                                _ -> then_bytes(out, w12, " unresolved\n", write_output)
+                            };
+                            match w13.ok {
+                                false ->
+                                    NonZeroRowOutcome {
+                                        ok: false,
+                                        error: MeasurementErrorKind::BufferOverflow,
+                                        written: written,
+                                        is_regression: false,
+                                        is_inconclusive: false
+                                    },
+                                true ->
+                                    NonZeroRowOutcome {
+                                        ok: true,
+                                        error: MeasurementErrorKind::None,
+                                        written: w13.written,
+                                        is_regression: verdict_code == 2u64,
+                                        is_inconclusive: verdict_code == 0u64 || verdict_code == 1u64 || verdict_code == 4u64
+                                    }
                             }
+                        }
                     }
                 }
             }
@@ -968,7 +1100,8 @@ machine process_one_measurement_row(
     out: @mutable [u8],
     written: u64,
     seen_cases: @mutable [|sum|::TextSpan],
-    case_count: u64
+    case_count: u64,
+    write_output: bool
 ) -> NonZeroRowOutcome
     requires offset <= line_end
     requires line_end <= text.length
@@ -978,7 +1111,7 @@ machine process_one_measurement_row(
     let line: @[u8] = @text[offset..line_end];
     let f_case: FieldCursor = next_tab_field(line, 0u64, true);
     let case_slice: @[u8] = @line[f_case.field_start..f_case.field_end];
-    match !f_case.has_field || case_slice.length == 0u64 || any_control_loop(case_slice, 0u64) {
+    match !f_case.has_field || case_slice.length == 0u64 || has_invalid_utf8_or_control_loop(case_slice, 0u64) {
         true ->
             NonZeroRowOutcome {
                 ok: false,
@@ -1039,11 +1172,11 @@ machine process_one_measurement_row(
                                             seen_cases[case_count] = |sum|::TextSpan { offset: case_span_off, length: case_slice.length };
                                             match any_zero_10_loop(@values[..], 0u64) {
                                                 true -> {
-                                                    let r1: |sum|::SummaryWriteResult = append_bytes_raw(out, written, "  ");
-                                                    let r2: |sum|::SummaryWriteResult = then_bytes(out, r1, case_slice);
-                                                    let r3: |sum|::SummaryWriteResult = then_bytes(out, r2, " n=");
-                                                    let r4: |sum|::SummaryWriteResult = then_u64(out, r3, parsed_count.value);
-                                                    let r5: |sum|::SummaryWriteResult = then_bytes(out, r4, " unresolved (zero measurement)\n");
+                                                    let r1: |sum|::SummaryWriteResult = append_bytes_raw(out, written, "  ", write_output);
+                                                    let r2: |sum|::SummaryWriteResult = then_bytes(out, r1, case_slice, write_output);
+                                                    let r3: |sum|::SummaryWriteResult = then_bytes(out, r2, " n=", write_output);
+                                                    let r4: |sum|::SummaryWriteResult = then_u64(out, r3, parsed_count.value, write_output);
+                                                    let r5: |sum|::SummaryWriteResult = then_bytes(out, r4, " unresolved (zero measurement)\n", write_output);
                                                     match r5.ok {
                                                         false ->
                                                             NonZeroRowOutcome {
@@ -1063,7 +1196,7 @@ machine process_one_measurement_row(
                                                             }
                                                     }
                                                 },
-                                                false -> format_nonzero_measurement_row(out, written, case_slice, parsed_count.value, @values[..])
+                                                false -> format_nonzero_measurement_row(out, written, case_slice, parsed_count.value, @values[..], write_output)
                                             }
                                         }
                                     }
@@ -1084,7 +1217,8 @@ machine process_measurement_rows_loop(
     seen_cases: @mutable [|sum|::TextSpan],
     case_count: u64,
     review: bool,
-    inconclusive: bool
+    inconclusive: bool,
+    write_output: bool
 ) -> MeasurementCompareResult
     requires offset <= text.length
     requires written <= out.length
@@ -1098,7 +1232,7 @@ machine process_measurement_rows_loop(
                 false -> {
                     let final_write: |sum|::SummaryWriteResult = match inconclusive && !review {
                         false -> |sum|::SummaryWriteResult { ok: true, written: written },
-                        true -> append_bytes_raw(out, written, "  Note: one or more measurement cases were inconclusive\n")
+                        true -> append_bytes_raw(out, written, "  Note: one or more measurement cases were inconclusive\n", write_output)
                     };
                     match final_write.ok {
                         false -> fail_cmp(MeasurementErrorKind::BufferOverflow, 0u64),
@@ -1128,7 +1262,7 @@ machine process_measurement_rows_loop(
             match case_count < seen_cases.length {
                 false -> fail_cmp(MeasurementErrorKind::ScratchOverflow, line_no),
                 true -> {
-                    let outcome: NonZeroRowOutcome = process_one_measurement_row(text, offset, line_end, out, written, seen_cases, case_count);
+                    let outcome: NonZeroRowOutcome = process_one_measurement_row(text, offset, line_end, out, written, seen_cases, case_count, write_output);
                     match outcome.ok {
                         false -> fail_cmp(outcome.error, line_no),
                         true -> {
@@ -1147,7 +1281,8 @@ machine process_measurement_rows_loop(
                                         seen_cases,
                                         case_count + 1u64,
                                         review || outcome.is_regression,
-                                        inconclusive || outcome.is_inconclusive
+                                        inconclusive || outcome.is_inconclusive,
+                                        write_output
                                     ),
                                 false ->
                                     process_measurement_rows_loop(
@@ -1159,7 +1294,8 @@ machine process_measurement_rows_loop(
                                         seen_cases,
                                         case_count + 1u64,
                                         review || outcome.is_regression,
-                                        inconclusive || outcome.is_inconclusive
+                                        inconclusive || outcome.is_inconclusive,
+                                        write_output
                                     )
                             }
                         }
@@ -1167,6 +1303,34 @@ machine process_measurement_rows_loop(
                 }
             }
         }
+    }
+}
+
+machine render_measurement_report(
+    text: @[u8],
+    rows_offset: u64,
+    verify_binaries: bool,
+    hw_val: @[u8],
+    env_val: @[u8],
+    out: @mutable [u8],
+    seen_cases_scratch: @mutable [|sum|::TextSpan],
+    write_output: bool
+) -> MeasurementCompareResult
+    requires rows_offset <= text.length
+    ensures result.written <= out.length {
+    let r1: |sum|::SummaryWriteResult = append_bytes_raw(out, 0u64, "External measurements · percent change · positive is slower\n  ", write_output);
+    let r2: |sum|::SummaryWriteResult = match verify_binaries {
+        true -> then_bytes(out, r1, "Native binaries: verified (BLAKE3 matched supplied files)\n", write_output),
+        false -> then_bytes(out, r1, "Native binaries: producer-declared (unverified; pass --baseline-binary and --candidate-binary to verify)\n", write_output)
+    };
+    let r3: |sum|::SummaryWriteResult = then_bytes(out, r2, "  Producer-declared metadata (unverified by Omega):\n    hardware: ", write_output);
+    let r4: |sum|::SummaryWriteResult = then_bytes(out, r3, hw_val, write_output);
+    let r5: |sum|::SummaryWriteResult = then_bytes(out, r4, "\n    environment: ", write_output);
+    let r6: |sum|::SummaryWriteResult = then_bytes(out, r5, env_val, write_output);
+    let r7: |sum|::SummaryWriteResult = then_byte(out, r6, 10u8, write_output);
+    match r7.ok {
+        false -> fail_cmp(MeasurementErrorKind::BufferOverflow, 10u64),
+        true -> process_measurement_rows_loop(text, rows_offset, 0u64, out, r7.written, seen_cases_scratch, 0u64, false, false, write_output)
     }
 }
 
@@ -1407,67 +1571,29 @@ public machine compare_measurements(
                                                                                                                                                                                                 true -> {
                                                                                                                                                                                                     let hw_val: @[u8] = @hw_line[hw_start..hw_line.length];
                                                                                                                                                                                                     let env_val: @[u8] = @env_line[env_start..env_line.length];
-                                                                                                                                                                                                    let r1: |sum|::SummaryWriteResult = append_bytes_raw(
+                                                                                                                                                                                                    let check: MeasurementCompareResult = render_measurement_report(
+                                                                                                                                                                                                        text,
+                                                                                                                                                                                                        l10.next_offset,
+                                                                                                                                                                                                        verify_binaries,
+                                                                                                                                                                                                        hw_val,
+                                                                                                                                                                                                        env_val,
                                                                                                                                                                                                         out,
-                                                                                                                                                                                                        0u64,
-                                                                                                                                                                                                        "External measurements · percent change · positive is slower\n  "
+                                                                                                                                                                                                        seen_cases_scratch,
+                                                                                                                                                                                                        false
                                                                                                                                                                                                     );
-                                                                                                                                                                                                    let r2: |sum|::SummaryWriteResult = match verify_binaries {
-                                                                                                                                                                                                        true ->
-                                                                                                                                                                                                            then_bytes(
-                                                                                                                                                                                                                out,
-                                                                                                                                                                                                                r1,
-                                                                                                                                                                                                                "Native binaries: verified (BLAKE3 matched supplied files)\n"
-                                                                                                                                                                                                            ),
+                                                                                                                                                                                                    match check.ok {
                                                                                                                                                                                                         false ->
-                                                                                                                                                                                                            then_bytes(
-                                                                                                                                                                                                                out,
-                                                                                                                                                                                                                r1,
-                                                                                                                                                                                                                "Native binaries: producer-declared (unverified; pass --baseline-binary and --candidate-binary to verify)\n"
-                                                                                                                                                                                                            )
-                                                                                                                                                                                                    };
-                                                                                                                                                                                                    let r3: |sum|::SummaryWriteResult = then_bytes(
-                                                                                                                                                                                                        out,
-                                                                                                                                                                                                        r2,
-                                                                                                                                                                                                        "  Producer-declared metadata (unverified by Omega):\n    hardware: "
-                                                                                                                                                                                                    );
-                                                                                                                                                                                                    let r4: |sum|::SummaryWriteResult = then_bytes(
-                                                                                                                                                                                                        out,
-                                                                                                                                                                                                        r3,
-                                                                                                                                                                                                        hw_val
-                                                                                                                                                                                                    );
-                                                                                                                                                                                                    let r5: |sum|::SummaryWriteResult = then_bytes(
-                                                                                                                                                                                                        out,
-                                                                                                                                                                                                        r4,
-                                                                                                                                                                                                        "\n    environment: "
-                                                                                                                                                                                                    );
-                                                                                                                                                                                                    let r6: |sum|::SummaryWriteResult = then_bytes(
-                                                                                                                                                                                                        out,
-                                                                                                                                                                                                        r5,
-                                                                                                                                                                                                        env_val
-                                                                                                                                                                                                    );
-                                                                                                                                                                                                    let r7: |sum|::SummaryWriteResult = then_byte(
-                                                                                                                                                                                                        out,
-                                                                                                                                                                                                        r6,
-                                                                                                                                                                                                        10u8
-                                                                                                                                                                                                    );
-                                                                                                                                                                                                    match r7.ok {
-                                                                                                                                                                                                        false ->
-                                                                                                                                                                                                            fail_cmp(
-                                                                                                                                                                                                                MeasurementErrorKind::BufferOverflow,
-                                                                                                                                                                                                                10u64
-                                                                                                                                                                                                            ),
+                                                                                                                                                                                                            check,
                                                                                                                                                                                                         true ->
-                                                                                                                                                                                                            process_measurement_rows_loop(
+                                                                                                                                                                                                            render_measurement_report(
                                                                                                                                                                                                                 text,
                                                                                                                                                                                                                 l10.next_offset,
-                                                                                                                                                                                                                0u64,
+                                                                                                                                                                                                                verify_binaries,
+                                                                                                                                                                                                                hw_val,
+                                                                                                                                                                                                                env_val,
                                                                                                                                                                                                                 out,
-                                                                                                                                                                                                                r7.written,
                                                                                                                                                                                                                 seen_cases_scratch,
-                                                                                                                                                                                                                0u64,
-                                                                                                                                                                                                                false,
-                                                                                                                                                                                                                false
+                                                                                                                                                                                                                true
                                                                                                                                                                                                             )
                                                                                                                                                                                                     }
                                                                                                                                                                                                 }
