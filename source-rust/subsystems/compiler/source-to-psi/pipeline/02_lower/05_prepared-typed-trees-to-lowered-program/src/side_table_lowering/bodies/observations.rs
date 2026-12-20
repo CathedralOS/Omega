@@ -337,11 +337,7 @@ impl BodyLowerer<'_, '_> {
                 .static_argument_symbol(self.context.dense_index, operand)
             {
                 let active_tparams = self.context.active_type_parameters.or_else(|| {
-                    let plan = self
-                        .context
-                        .machine_plans
-                        .iter()
-                        .find(|plan| plan.machine_id == self.machine_id)?;
+                    let plan = self.context.machine_plan(self.machine_id)?;
                     Some(self.context.effective_machine_type_parameters(
                         Some(plan.source),
                         self.context.machine_decl(plan.source)?,

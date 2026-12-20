@@ -2099,11 +2099,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                             self.context.selected_machine_id(selected)
                                         });
                                     if let Some(target_machine_id) = target_machine
-                                        && let Some(target_plan) = self
-                                            .context
-                                            .machine_plans
-                                            .iter()
-                                            .find(|p| p.machine_id == target_machine_id)
+                                        && let Some(target_plan) =
+                                            self.context.machine_plan(target_machine_id)
                                         && let Some(target_decl) =
                                             self.context.machine_decl(target_plan.source)
                                     {

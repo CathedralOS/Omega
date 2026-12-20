@@ -779,11 +779,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             if let Some(actual) = arg_expr.result
                 && !actual.qualification().domains.is_empty()
                 && let CallTarget::Machine(target) = callee
-                && let Some(plan) = self
-                    .context
-                    .machine_plans
-                    .iter()
-                    .find(|plan| plan.machine_id == target)
+                && let Some(plan) = self.context.machine_plan(target)
                 && let Some(declaration) = self.context.machine_decl(plan.source)
                 && !declaration.type_parameters.is_empty()
                 && let Some(&state) = self
@@ -947,11 +943,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
         }
         if let CallTarget::Machine(target_id) = callee
-            && let Some(target_plan) = self
-                .context
-                .machine_plans
-                .iter()
-                .find(|plan| plan.machine_id == target_id)
+            && let Some(target_plan) = self.context.machine_plan(target_id)
             && let Some(target_decl) = self.context.machine_decl(target_plan.source)
             && let Some(&state_handle) = self
                 .context
@@ -1125,11 +1117,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
         let mut proof_arguments: Vec<crate::body::ProofSupply> = Vec::new();
         if let CallTarget::Machine(target_id) = callee
-            && let Some(target_plan) = self
-                .context
-                .machine_plans
-                .iter()
-                .find(|plan| plan.machine_id == target_id)
+            && let Some(target_plan) = self.context.machine_plan(target_id)
             && let Some(target_decl) = self.context.machine_decl(target_plan.source)
         {
             let target_tparams = self
@@ -1253,12 +1241,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         call: &syntax_trees::expression::TableCallExpression,
         source: SourceOrigin,
     ) -> Checked<()> {
-        let Some(plan) = self
-            .context
-            .machine_plans
-            .iter()
-            .find(|plan| plan.machine_id == callee_machine_id)
-        else {
+        let Some(plan) = self.context.machine_plan(callee_machine_id) else {
             return Ok(());
         };
         let Some(callee_decl) = self.context.machine_decl(plan.source) else {

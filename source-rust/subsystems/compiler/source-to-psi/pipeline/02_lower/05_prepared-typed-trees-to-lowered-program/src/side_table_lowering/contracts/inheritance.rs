@@ -470,11 +470,7 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                     .map(|plan| plan.machine_id)
                     .collect();
                 for target_machine_id in target_machine_ids {
-                    let plan_info = context
-                        .machine_plans
-                        .iter()
-                        .find(|plan| plan.machine_id == target_machine_id)
-                        .copied();
+                    let plan_info = context.machine_plan(target_machine_id).copied();
                     let plan_spec_args: Vec<u32> = plan_info
                         .map(|plan| context.plan_type_args(&plan).to_vec())
                         .unwrap_or_default();

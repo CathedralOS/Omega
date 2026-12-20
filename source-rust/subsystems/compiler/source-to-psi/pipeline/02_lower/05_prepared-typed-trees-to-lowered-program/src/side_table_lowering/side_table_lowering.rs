@@ -4907,9 +4907,7 @@ fn lower_from_side_tables_internal(
         let mut table = arena::IdTable::default();
         for (machine_id, _) in signatures.iter() {
             let relax = context
-                .machine_plans
-                .iter()
-                .find(|plan| plan.machine_id == machine_id)
+                .machine_plan(machine_id)
                 .map(|plan| {
                     let axes = context
                         .callback_dependencies
@@ -5711,15 +5709,12 @@ fn lower_from_side_tables_internal(
     // verifies every lowered machine's operational contract.
     // Derive termination for private machines whose CFG is acyclic and whose
     // direct callees all terminate (least fixed point, matching legacy `envelopes.rs`).
-    let mut derived_terminates: Vec<MachineId> = elaboration
-        .module
-        .machines
-        .iter()
-        .filter(|machine| {
-            machine.contract.termination == semantic_vocabulary::Termination::Terminates
-        })
-        .map(|machine| machine.id)
-        .collect();
+    let mut derived_terminates = arena::IdSet::new();
+    for machine in &elaboration.module.machines {
+        if machine.contract.termination == semantic_vocabulary::Termination::Terminates {
+            derived_terminates.insert(machine.id);
+        }
+    }
     // Private machines that explicitly opted out of termination (`terminates?` ->
     // `terminates_guarantee == false`, such as `omits_term` or `silent_acyclic`) must NOT
     // be silently promoted to `Terminates`. Only private machines with no authored
@@ -5730,11 +5725,9 @@ fn lower_from_side_tables_internal(
         .machines
         .iter()
         .filter(|machine| {
-            !derived_terminates.contains(&machine.id)
+            !derived_terminates.contains(machine.id)
                 && context
-                    .machine_plans
-                    .iter()
-                    .find(|plan| plan.machine_id == machine.id)
+                    .machine_plan(machine.id)
                     .and_then(|plan| context.machine_decl(plan.source))
                     .is_some_and(|decl| {
                         !decl.is_public
@@ -5750,22 +5743,17 @@ fn lower_from_side_tables_internal(
     loop {
         let mut changed = false;
         for &candidate_id in &private_eligible {
-            if derived_terminates.contains(&candidate_id) {
+            if derived_terminates.contains(candidate_id) {
                 continue;
             }
-            let Some(machine) = elaboration
-                .module
-                .machines
-                .iter()
-                .find(|machine| machine.id == candidate_id)
-            else {
+            let Some(machine) = elaboration.module.machine(candidate_id) else {
                 continue;
             };
             let all_callees_terminate = machine_direct_callees(machine).all(|callee_id| {
-                callee_id != candidate_id && derived_terminates.contains(&callee_id)
+                callee_id != candidate_id && derived_terminates.contains(callee_id)
             });
             if all_callees_terminate {
-                derived_terminates.push(candidate_id);
+                derived_terminates.insert(candidate_id);
                 changed = true;
             }
         }
@@ -5775,11 +5763,12 @@ fn lower_from_side_tables_internal(
     }
 
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
-    let mut machine_envelopes = Vec::with_capacity(signatures.len());
-    let mut derived_invokes_machines: Vec<MachineId> = Vec::new();
-    let mut inferred_callable_parameters = Vec::new();
+    let mut machine_envelopes = arena::IdTable::<MachineId, _>::default();
+    let mut derived_invokes_machines = arena::IdSet::new();
+    let mut inferred_callable_parameters = arena::IdSet::new();
     for (machine_id, signature) in signatures.iter() {
-        let machine_row = elaboration.module.machine(machine_id);
+        let machine_slot = elaboration.module.machine_position(machine_id);
+        let machine_row = machine_slot.map(|slot| &elaboration.module.machines[slot]);
         let suspends = machine_row.map_or_else(
             || signature.operational.suspension.unwrap_or(false),
             |machine| machine.published_may_suspend,
@@ -5788,10 +5777,8 @@ fn lower_from_side_tables_internal(
             || signature.operational.blocking.unwrap_or(false),
             |machine| machine.published_may_block,
         );
-        let termination = if derived_terminates.contains(&machine_id) {
-            let contract = &elaboration
-                .module
-                .machine(machine_id)
+        let termination = if derived_terminates.contains(machine_id) {
+            let contract = &machine_row
                 .ok_or_else(|| {
                     refuse(
                         machine_id,
@@ -5814,10 +5801,7 @@ fn lower_from_side_tables_internal(
             terminal_psi::TerminalCallableTermination::NotGuaranteed
         };
         let mut invocations = Vec::new();
-        if let Some(plan) = context
-            .machine_plans
-            .iter()
-            .find(|plan| plan.machine_id == machine_id)
+        if let Some(plan) = context.machine_plan(machine_id)
             && let Some(machine_decl) = context.machine_decl(plan.source)
         {
             if !machine_decl.service_reach_keyword_source_spans.is_empty() {
@@ -5922,10 +5906,10 @@ fn lower_from_side_tables_internal(
                 && !machine_decl.boundary
                 && matches!(plan.source, self::context::MachineSource::Item(_));
             if infer_entries {
-                derived_invokes_machines.push(machine_id);
+                derived_invokes_machines.insert(machine_id);
             }
             if infer_parameters {
-                inferred_callable_parameters.push(machine_id);
+                inferred_callable_parameters.insert(machine_id);
             }
             if !machine_decl.invokes.is_empty() {
                 let entries = context
@@ -5969,11 +5953,8 @@ fn lower_from_side_tables_internal(
                 )?;
             }
         }
-        let mut service_reach = elaboration
-            .module
-            .machines
-            .iter_mut()
-            .find(|machine| machine.id == machine_id)
+        let mut service_reach = machine_slot
+            .map(|slot| &mut elaboration.module.machines[slot])
             .map(|machine| {
                 for invocation in &invocations {
                     if let terminal_psi::TerminalCallableInvocation::Service(service_id) =
@@ -6029,7 +6010,7 @@ fn lower_from_side_tables_internal(
         service_reach.dedup();
         invocations.sort_unstable();
         invocations.dedup();
-        machine_envelopes.push(Some(terminal_psi::TerminalMachineEnvelope {
+        let stored = machine_envelopes.push(Some(terminal_psi::TerminalMachineEnvelope {
             machine: machine_id,
             envelope: terminal_psi::TerminalCallableEnvelope {
                 service_reach,
@@ -6039,108 +6020,100 @@ fn lower_from_side_tables_internal(
                 termination,
             },
         }));
+        if stored != machine_id {
+            return Err(refuse(
+                machine_id,
+                Construct::Machine,
+                Unserved::Machine("machine envelope order"),
+            ));
+        }
     }
     // Checked bodies infer transitive service reach even when exported.
     // Keep explicit invocation contracts independent of inferred reach.
-    let inferred_service_machines: Vec<MachineId> = context
-        .machine_plans
-        .iter()
-        .filter_map(|plan| {
-            let matches_item = matches!(plan.source, self::context::MachineSource::Item(_));
-            if !matches_item {
-                return None;
-            }
-            let decl = context.machine_decl(plan.source)?;
-            (!decl.bodyless
-                && !decl.boundary
-                && decl.service_reaches.is_empty()
-                && decl.service_reach_keyword_source_spans.is_empty())
-            .then_some(plan.machine_id)
-        })
-        .collect();
+    let mut inferred_service_machines = arena::IdSet::new();
+    for plan in &context.machine_plans {
+        if matches!(plan.source, self::context::MachineSource::Item(_))
+            && let Some(decl) = context.machine_decl(plan.source)
+            && !decl.bodyless
+            && !decl.boundary
+            && decl.service_reaches.is_empty()
+            && decl.service_reach_keyword_source_spans.is_empty()
+        {
+            inferred_service_machines.insert(plan.machine_id);
+        }
+    }
     if !inferred_service_machines.is_empty() {
-        let mut call_edges: Vec<(MachineId, MachineId)> = Vec::new();
-        for machine in &elaboration.module.machines {
-            if !inferred_service_machines.contains(&machine.id) {
+        // Resolve each edge once. The catalog stays fixed during propagation.
+        let mut call_edges = Vec::new();
+        for (caller, machine) in elaboration.module.machines.iter().enumerate() {
+            if !inferred_service_machines.contains(machine.id) {
                 continue;
             }
+            let mut add_edge = |callee| {
+                if let Some(target) = elaboration.module.machine_position(callee)
+                    && target != caller
+                {
+                    call_edges.push((caller, target));
+                }
+            };
             for block in &machine.blocks {
                 for operation in &block.operations {
                     if let Some(callee) = operation.kind.direct_callee() {
-                        call_edges.push((machine.id, callee));
+                        add_edge(callee);
                     }
                 }
                 if let terminal_psi::Terminator::InvokeNoNormal { callee, .. } = &block.terminator {
-                    call_edges.push((machine.id, *callee));
+                    add_edge(*callee);
                 }
             }
         }
         loop {
             let mut changed = false;
-            for &(caller_id, callee_id) in &call_edges {
-                let Some((callee_reach, callee_sync)) = elaboration
+            for &(source, target) in &call_edges {
+                let [caller, callee] = elaboration
                     .module
                     .machines
-                    .iter()
-                    .find(|m| m.id == callee_id)
-                    .map(|m| {
-                        (
-                            m.published_service_ceiling.clone(),
-                            m.published_synchronous_entries.clone(),
-                        )
-                    })
-                else {
-                    continue;
-                };
+                    .get_disjoint_mut([source, target])
+                    .expect("distinct catalog slots for non-self calls");
+                let callee_reach = &callee.published_service_ceiling;
+                let callee_sync = &callee.published_synchronous_entries;
                 if callee_reach.is_empty() && callee_sync.is_empty() {
                     continue;
                 }
-                if let Some(caller) = elaboration
-                    .module
-                    .machines
-                    .iter_mut()
-                    .find(|m| m.id == caller_id)
+                let prev_reach = caller.published_service_ceiling.len();
+                let prev_sync = caller.published_synchronous_entries.len();
+                for service_id in callee_reach {
+                    if !caller.published_service_ceiling.contains(service_id) {
+                        caller.published_service_ceiling.push(*service_id);
+                    }
+                }
+                if caller.declared_synchronous_entries.is_none() {
+                    for service_id in callee_sync {
+                        if !caller.published_synchronous_entries.contains(service_id) {
+                            caller.published_synchronous_entries.push(*service_id);
+                        }
+                    }
+                }
+                if caller.published_service_ceiling.len() != prev_reach
+                    || caller.published_synchronous_entries.len() != prev_sync
                 {
-                    let prev_reach = caller.published_service_ceiling.len();
-                    let prev_sync = caller.published_synchronous_entries.len();
-                    for service_id in &callee_reach {
-                        if !caller.published_service_ceiling.contains(service_id) {
-                            caller.published_service_ceiling.push(*service_id);
-                        }
-                    }
-                    if caller.declared_synchronous_entries.is_none() {
-                        for service_id in &callee_sync {
-                            if !caller.published_synchronous_entries.contains(service_id) {
-                                caller.published_synchronous_entries.push(*service_id);
-                            }
-                        }
-                    }
-                    if caller.published_service_ceiling.len() != prev_reach
-                        || caller.published_synchronous_entries.len() != prev_sync
-                    {
-                        caller.published_service_ceiling.sort_unstable();
-                        caller.published_synchronous_entries.sort_unstable();
-                        changed = true;
-                    }
+                    caller.published_service_ceiling.sort_unstable();
+                    caller.published_synchronous_entries.sort_unstable();
+                    changed = true;
                 }
             }
             if !changed {
                 break;
             }
         }
-        for env_slot in &mut machine_envelopes {
+        for (_, env_slot) in machine_envelopes.iter_mut() {
             let Some(env) = env_slot.as_mut() else {
                 continue;
             };
-            if !inferred_service_machines.contains(&env.machine) {
+            if !inferred_service_machines.contains(env.machine) {
                 continue;
             }
-            if let Some(machine) = elaboration
-                .module
-                .machines
-                .iter()
-                .find(|m| m.id == env.machine)
-            {
+            if let Some(machine) = elaboration.module.machine(env.machine) {
                 env.envelope.service_reach = machine.published_service_ceiling.clone();
                 for &service_id in &machine.published_synchronous_entries {
                     let entry = terminal_psi::TerminalCallableInvocation::Service(service_id);
@@ -6336,10 +6309,7 @@ fn lower_from_side_tables_internal(
         }
         for machine in &elaboration.module.machines {
             if machine.declared_service_reach.is_none()
-                && let Some(entry) = machine_envelopes
-                    .iter_mut()
-                    .flatten()
-                    .find(|entry| entry.machine == machine.id)
+                && let Some(Some(entry)) = machine_envelopes.get_mut(machine.id)
             {
                 entry.envelope.service_reach = machine.published_service_ceiling.clone();
             }
@@ -6358,7 +6328,7 @@ fn lower_from_side_tables_internal(
                 .collect();
             let boundary_invokes = &elaboration.module.interfaces.boundary_machines;
             for machine in &mut elaboration.module.machines {
-                if !derived_invokes_machines.contains(&machine.id) {
+                if !derived_invokes_machines.contains(machine.id) {
                     continue;
                 }
                 let mut added: Vec<semantic_vocabulary::ServiceId> = Vec::new();
@@ -6413,12 +6383,9 @@ fn lower_from_side_tables_internal(
             }
         }
         for machine in &elaboration.module.machines {
-            if derived_invokes_machines.contains(&machine.id)
+            if derived_invokes_machines.contains(machine.id)
                 && !machine.published_synchronous_entries.is_empty()
-                && let Some(entry) = machine_envelopes
-                    .iter_mut()
-                    .flatten()
-                    .find(|entry| entry.machine == machine.id)
+                && let Some(Some(entry)) = machine_envelopes.get_mut(machine.id)
             {
                 for &service_id in &machine.published_synchronous_entries {
                     let inv = terminal_psi::TerminalCallableInvocation::Service(service_id);
@@ -6438,7 +6405,7 @@ fn lower_from_side_tables_internal(
             Vec<(semantic_vocabulary::ValueId, Vec<u32>)>,
         )> = Vec::new();
         for machine in &elaboration.module.machines {
-            if !inferred_callable_parameters.contains(&machine.id) {
+            if !inferred_callable_parameters.contains(machine.id) {
                 continue;
             }
             let scalar_coords: Vec<u32> = if machine.contract.parameter_order.is_empty() {
@@ -6522,32 +6489,19 @@ fn lower_from_side_tables_internal(
         let mut param_inv_changed = true;
         while param_inv_changed {
             param_inv_changed = false;
-            let snapshot_envelopes: Vec<(MachineId, Vec<u32>)> = machine_envelopes
-                .iter()
-                .flatten()
-                .map(|entry| {
-                    let params = entry
-                        .envelope
-                        .invocations
-                        .iter()
-                        .filter_map(|inv| match inv {
-                            terminal_psi::TerminalCallableInvocation::Parameter(coord) => {
-                                Some(*coord)
-                            }
-                            _ => None,
-                        })
-                        .collect();
-                    (entry.machine, params)
-                })
-                .collect();
-            for machine in &elaboration.module.machines {
-                if !inferred_callable_parameters.contains(&machine.id) {
-                    continue;
-                }
-                let Some((_, origins)) = machine_param_origins
-                    .iter()
-                    .find(|(id, _)| *id == machine.id)
-                else {
+            let snapshot_envelopes = machine_envelopes.map(|_, entry| {
+                entry
+                    .as_ref()
+                    .into_iter()
+                    .flat_map(|entry| &entry.envelope.invocations)
+                    .filter_map(|inv| match inv {
+                        terminal_psi::TerminalCallableInvocation::Parameter(coord) => Some(*coord),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            });
+            for (machine_id, origins) in &machine_param_origins {
+                let Some(machine) = elaboration.module.machine(*machine_id) else {
                     continue;
                 };
                 let mut added_coords: Vec<u32> = Vec::new();
@@ -6582,10 +6536,10 @@ fn lower_from_side_tables_internal(
                                 arguments,
                                 ..
                             } => {
-                                if let Some((_, callee_coords)) =
-                                    snapshot_envelopes.iter().find(|(id, _)| *id == *callee)
+                                if let Some(callee_coords) = snapshot_envelopes.get(*callee)
+                                    && !callee_coords.is_empty()
                                     && let Some(callee_machine) =
-                                        elaboration.module.machines.iter().find(|m| m.id == *callee)
+                                        elaboration.module.machine(*callee)
                                 {
                                     for &callee_coord in callee_coords {
                                         let scalar_pos = callee_machine
@@ -6611,10 +6565,7 @@ fn lower_from_side_tables_internal(
                     }
                 }
                 if !added_coords.is_empty()
-                    && let Some(entry) = machine_envelopes
-                        .iter_mut()
-                        .flatten()
-                        .find(|entry| entry.machine == machine.id)
+                    && let Some(Some(entry)) = machine_envelopes.get_mut(machine.id)
                 {
                     let before = entry.envelope.invocations.len();
                     for coord in added_coords {
@@ -6686,13 +6637,13 @@ fn lower_from_side_tables_internal(
         )
         .chain(
             machine_envelopes
-                .iter()
+                .values()
                 .flatten()
                 .flat_map(|entry| entry.envelope.service_reach.iter().copied()),
         )
         .chain(
             machine_envelopes
-                .iter()
+                .values()
                 .flatten()
                 .flat_map(|entry| entry.envelope.invocations.iter())
                 .filter_map(|invocation| match invocation {
@@ -7144,7 +7095,7 @@ fn lower_from_side_tables_internal(
             .concrete
             .clone_from(&machine.published_service_ceiling);
     }
-    elaboration.module.execution.callables.machine_envelopes = machine_envelopes;
+    elaboration.module.execution.callables.machine_envelopes = machine_envelopes.into_values();
     publish_boundary_declaration_contracts(&mut elaboration.module)?;
     if updated_boundary_reach {
         for machine in &mut elaboration.module.machines {
@@ -12390,9 +12341,7 @@ fn attach_side_table_closed_reach_applications(
             };
             let mut bindings = Vec::new();
             let Some(target) = context
-                .machine_plans
-                .iter()
-                .find(|candidate| candidate.machine_id == callee)
+                .machine_plan(callee)
                 .and_then(|candidate| candidate.spec_id)
                 .and_then(|spec| context.prepared.specialization(spec))
             else {

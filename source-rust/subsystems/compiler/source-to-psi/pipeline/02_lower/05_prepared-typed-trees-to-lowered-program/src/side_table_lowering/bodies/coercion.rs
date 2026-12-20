@@ -1580,12 +1580,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 arguments,
                 ..
             } => {
-                let plan = self
-                    .context
-                    .machine_plans
-                    .iter()
-                    .find(|plan| plan.machine_id == *target)
-                    .ok_or_else(unavailable)?;
+                let plan = self.context.machine_plan(*target).ok_or_else(unavailable)?;
                 let declaration = self
                     .context
                     .machine_decl(plan.source)

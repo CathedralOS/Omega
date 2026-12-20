@@ -2074,22 +2074,21 @@ impl<'a> SideTableContext<'a> {
             BinaryOperator::ShiftRight => OperatorSpelling::ShiftRight,
             _ => return None,
         };
-        for plan in &self.machine_plans {
+        for &(spelling, slot) in &self.operator_plans {
+            if spelling != expected_spelling {
+                continue;
+            }
+            let plan = &self.machine_plans[slot];
             // Skip our own machine so an operator implementation body lowers to the
             // underlying carrier operation instead of recursively calling itself.
-            if plan.state_index != 0 || plan.machine_id == current_machine_id {
+            if plan.machine_id == current_machine_id {
                 continue;
             }
             let Some(decl) = self.machine_decl(plan.source) else {
                 continue;
             };
-            if decl.spelling != Some(expected_spelling) {
-                continue;
-            }
             let caller_source_id = self
-                .machine_plans
-                .iter()
-                .find(|caller| caller.machine_id == current_machine_id)
+                .machine_plan(current_machine_id)
                 .and_then(|caller| self.machine_decl(caller.source))
                 .map(|caller| caller.name.source_span().source_id);
             if !decl.is_public
@@ -2228,10 +2227,7 @@ impl<'a> SideTableContext<'a> {
             return Some(index);
         }
         if let Some(machine_id) = machine_id
-            && let Some(plan) = self
-                .machine_plans
-                .iter()
-                .find(|plan| plan.machine_id == machine_id)
+            && let Some(plan) = self.machine_plan(machine_id)
         {
             if let Some(decl) = self.machine_decl(plan.source)
                 && let Some(index) = find_trailing(decl.type_parameters)

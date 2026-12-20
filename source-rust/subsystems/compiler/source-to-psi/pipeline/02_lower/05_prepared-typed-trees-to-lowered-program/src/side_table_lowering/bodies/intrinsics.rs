@@ -99,12 +99,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         source: SourceOrigin,
     ) -> Checked<Option<Expression>> {
         let syntax = self.context.syntax;
-        let Some(plan) = self
-            .context
-            .machine_plans
-            .iter()
-            .find(|plan| plan.machine_id == callee_machine_id)
-        else {
+        let Some(plan) = self.context.machine_plan(callee_machine_id) else {
             return Ok(None);
         };
         let Some(declaration) = self.context.machine_decl(plan.source) else {
