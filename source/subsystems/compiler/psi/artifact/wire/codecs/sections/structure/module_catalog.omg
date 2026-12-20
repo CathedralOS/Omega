@@ -637,9 +637,11 @@ machine decode_module_tail_stages(
                     counts.machine_count = machines_result.machine_count;
                     let layouts_offset: u64 = machines_result.next;
                     // Stage 13: target_layout_applications + native_layouts (lines 235-236)
-                    let layouts_result: |layouts|::LayoutCatalogsResult = |layouts|::decode_layout_catalogs(
+                    let layouts_result: |layouts|::LayoutCatalogsResult = |layouts|::decode_layout_catalogs_with_types(
                         bytes,
                         layouts_offset,
+                        @tables.structural_types[..],
+                        counts.structural_type_count,
                         @mutable tables.target_layout_applications[..],
                         @mutable tables.native_layouts[..]
                     );

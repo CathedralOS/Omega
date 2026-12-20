@@ -7,7 +7,9 @@
 
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
-use {psi_declaration_encoding}/declarations/places.omg;
+use codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 
 public const SCHEMA_FIELD_KIND_SCALAR: u8 = 0u8;
 public const SCHEMA_FIELD_KIND_NESTED: u8 = 1u8;
@@ -31,7 +33,6 @@ public const FIELD_STORAGE_FRAGMENTED: u8 = 6u8;
 public const LAYOUT_SLOT_AT: u8 = 0u8;
 public const LAYOUT_SLOT_BITS: u8 = 2u8;
 
-public const BIT_FRAGMENT_BYTES: u64 = 40u64;
 public const DIGEST_BYTE_LENGTH: u64 = 32u64;
 const MAX_U64: u64 = 18446744073709551615u64;
 
@@ -110,6 +111,16 @@ public machine decode_target_layout_applications(
     offset: u64,
     output: @mutable [TargetLayoutApplicationRow]
 ) -> TargetLayoutCatalogResult {
+    mutable empty: [|structural|::StructuralRow; 1];
+    read_target_applications(bytes, offset, @empty[..0], output)
+}
+
+machine read_target_applications(
+    bytes: @[u8],
+    offset: u64,
+    records: @[|structural|::StructuralRow],
+    output: @mutable [TargetLayoutApplicationRow]
+) -> TargetLayoutCatalogResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let application_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
     transition {
@@ -125,7 +136,7 @@ public machine decode_target_layout_applications(
                 next: offset
             },
         _ -> {
-            let status: u8 = decode_target_application_rows(@mutable reader, bytes, output, 0u64, application_count.value);
+            let status: u8 = decode_target_application_rows(@mutable reader, bytes, records, output, 0u64, application_count.value);
             match status == |codec|::CODEC_OK {
                 true -> TargetLayoutCatalogResult {
                         status: status,
@@ -180,7 +191,46 @@ public machine decode_layout_catalogs(
     target_output: @mutable [TargetLayoutApplicationRow],
     native_output: @mutable [NativeLayoutRecordRow]
 ) -> LayoutCatalogsResult {
-    let target_result: TargetLayoutCatalogResult = decode_target_layout_applications(bytes, offset, target_output);
+    mutable empty: [|structural|::StructuralRow; 1];
+    read_layout_catalogs(bytes, offset, @empty[..0], target_output, native_output)
+}
+
+// The module tables may contain stale rows after the active prefix.
+// An empty prefix cannot back any target application.
+public machine decode_layout_catalogs_with_types(
+    bytes: @[u8],
+    offset: u64,
+    records: @[|structural|::StructuralRow],
+    type_count: u64,
+    target_output: @mutable [TargetLayoutApplicationRow],
+    native_output: @mutable [NativeLayoutRecordRow]
+) -> LayoutCatalogsResult {
+    let invalid: LayoutCatalogsResult = LayoutCatalogsResult {
+        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        native_layouts_start: offset,
+        next: offset,
+        ..
+    };
+    transition {
+        type_count > records.length -> invalid,
+        _ -> {
+            let result: LayoutCatalogsResult = read_layout_catalogs(bytes, offset, @records[..type_count], target_output, native_output);
+            match type_count == 0 && result.target_application_count != 0 {
+                true -> invalid,
+                false -> result
+            }
+        }
+    }
+}
+
+machine read_layout_catalogs(
+    bytes: @[u8],
+    offset: u64,
+    records: @[|structural|::StructuralRow],
+    target_output: @mutable [TargetLayoutApplicationRow],
+    native_output: @mutable [NativeLayoutRecordRow]
+) -> LayoutCatalogsResult {
+    let target_result: TargetLayoutCatalogResult = read_target_applications(bytes, offset, records, target_output);
     match target_result.status == |codec|::CODEC_OK {
         false ->
             LayoutCatalogsResult {
@@ -217,6 +267,7 @@ public machine decode_layout_catalogs(
 machine decode_target_application_rows(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    records: @[|structural|::StructuralRow],
     output: @mutable [TargetLayoutApplicationRow],
     row_index: u64,
     row_count: u64
@@ -226,10 +277,10 @@ machine decode_target_application_rows(
     match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
-            let status: u8 = decode_target_application_row(reader, bytes, @mutable output[row_index]);
+            let status: u8 = decode_target_application_row(reader, bytes, records, @mutable output[row_index]);
             match status == |codec|::CODEC_OK {
                 false -> status,
-                true -> decode_target_application_rows(reader, bytes, output, row_index + 1u64, row_count)
+                true -> decode_target_application_rows(reader, bytes, records, output, row_index + 1u64, row_count)
             }
         }
     }
@@ -238,6 +289,7 @@ machine decode_target_application_rows(
 machine decode_target_application_row(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    records: @[|structural|::StructuralRow],
     row: @mutable TargetLayoutApplicationRow
 ) -> u8 {
     row.start = reader.offset;
@@ -292,6 +344,7 @@ machine decode_target_application_row(
                                                                         reader,
                                                                         bytes,
                                                                         row,
+                                                                        record_fields(bytes, records, row.record_id, row.application_id),
                                                                         0u64,
                                                                         realization_count.value
                                                                     );
@@ -324,18 +377,20 @@ machine decode_target_realizations(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     row: @mutable TargetLayoutApplicationRow,
+    record: RecordFields,
     realization_index: u64,
     realization_count: u64
 ) -> u8
     requires realization_index <= realization_count
     terminates by realization_count - realization_index {
-    match realization_index == realization_count {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let status: u8 = decode_target_realization(reader, bytes, row, realization_index == 0u64);
+    transition {
+        !record.valid -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        realization_index == realization_count -> |codec|::CODEC_OK,
+        _ -> {
+            let status: u8 = decode_target_realization(reader, bytes, row, record, realization_index == 0u64);
             match status == |codec|::CODEC_OK {
                 false -> status,
-                true -> decode_target_realizations(reader, bytes, row, realization_index + 1u64, realization_count)
+                true -> decode_target_realizations(reader, bytes, row, record, realization_index + 1u64, realization_count)
             }
         }
     }
@@ -345,6 +400,7 @@ machine decode_target_realization(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     row: @mutable TargetLayoutApplicationRow,
+    record: RecordFields,
     is_first: bool
 ) -> u8 {
     let schema_argument: SchemaArgumentResult = decode_schema_argument(reader, bytes);
@@ -363,7 +419,7 @@ machine decode_target_realization(
                             match byte_alignment.status == |codec|::CODEC_OK {
                                 false -> byte_alignment.status,
                                 true -> {
-                                    let field_storages_status: u8 = skip_field_storages(reader, bytes);
+                                    let field_storages_status: u8 = read_field_storages(reader, bytes, record, byte_size.value);
                                     match field_storages_status == |codec|::CODEC_OK {
                                         false -> field_storages_status,
                                         true -> {
@@ -510,34 +566,56 @@ machine skip_schema_field(
     }
 }
 
-machine skip_field_storages(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let storage_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-    match storage_count.status == |codec|::CODEC_OK {
-        false -> storage_count.status,
-        true -> skip_field_storages_loop(reader, bytes, storage_count.value)
+// Each record realization stores its live fields in declaration order.
+// A zero offset denotes a section-only read or the separate tagged sum path.
+data RecordFields [copy] {
+    valid: bool;
+    offset: u64;
+    count: u64;
+}
+
+machine record_fields(
+    bytes: @[u8],
+    records: @[|structural|::StructuralRow],
+    id: u64,
+    application: u32
+) -> RecordFields {
+    match records.length == 0 {
+        true -> RecordFields { valid: true, offset: 0, count: 0 },
+        false -> lookup(bytes, records, id, application, 0, records.length)
     }
 
-    machine skip_field_storages_loop(
-        reader: @mutable |wire|::WireReader,
+    machine lookup(
         bytes: @[u8],
-        remaining: u64
-    ) -> u8
-        requires remaining >= 0u64
-        terminates by remaining {
-        match remaining == 0u64 {
-            true -> |codec|::CODEC_OK,
-            false -> {
-                let field_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                match field_id.status == |codec|::CODEC_OK {
-                    false -> field_id.status,
-                    true -> {
-                        let storage_status: u8 = skip_required_field_storage(reader, bytes);
-                        match storage_status == |codec|::CODEC_OK {
-                            false -> storage_status,
-                            true -> skip_field_storages_loop(reader, bytes, remaining - 1u64)
+        records: @[|structural|::StructuralRow],
+        id: u64,
+        application: u32,
+        start: u64,
+        end: u64
+    ) -> RecordFields
+        requires start <= end && end <= records.length
+        terminates by end - start {
+        let middle: u64 = start + (end - start) / 2;
+        transition {
+            middle >= end || middle < start -> RecordFields { valid: false, offset: 0, count: 0 },
+            records[middle].header.type_id < id -> lookup(bytes, records, id, application, middle + 1, end),
+            records[middle].header.type_id > id -> lookup(bytes, records, id, application, start, middle),
+            _ -> {
+                let record: |structural|::StructuralRow = records[middle];
+                let tag: u8 = record.header.shape.shape_tag;
+                mutable reader: |wire|::WireReader = |wire|::WireReader { offset: record.header.shape.offset };
+                let selected: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
+                transition {
+                    selected.status != |codec|::CODEC_OK || selected.value != application || application == 0 ->
+                        RecordFields { valid: false, offset: 0, count: 0 },
+                    tag == |types|::TAG_TARGET_SUM || tag == |types|::TAG_TARGET_SUM_WITH_REQUIRES -> RecordFields { valid: true, offset: 0, count: 0 },
+                    tag != |types|::TAG_RECORD_TARGET_LAYOUT -> RecordFields { valid: false, offset: 0, count: 0 },
+                    _ -> {
+                        let offset: u64 = |structural|::record_fields_start(bytes, record);
+                        RecordFields {
+                            valid: offset != 0,
+                            offset: offset,
+                            count: record.field_count
                         }
                     }
                 }
@@ -546,48 +624,90 @@ machine skip_field_storages(
     }
 }
 
-// Mirrors `target_layout_wire::RequiredStorage` and `structural_type_wire::decode_authored_field_storage`.
-machine skip_required_field_storage(
+machine read_field_storages(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    record: RecordFields,
+    size: u64
 ) -> u8 {
-    let storage_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1);
     transition {
-        storage_tag.status != |codec|::CODEC_OK -> storage_tag.status,
-        storage_tag.value == FIELD_STORAGE_ABSENT -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        storage_tag.value == FIELD_STORAGE_SCALAR_PLAIN || storage_tag.value == FIELD_STORAGE_DIRECT -> |wire|::read_u64(reader, bytes).status,
-        storage_tag.value == FIELD_STORAGE_SCALAR_STORED -> {
-            let byte_offset: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-            match byte_offset.status == |codec|::CODEC_OK {
-                false -> byte_offset.status,
-                true -> |places|::decode_scalar_type_wire(reader, bytes).status
-            }
-        },
-        storage_tag.value == FIELD_STORAGE_REPEATED -> skip_u64_words(reader, bytes, 2u64),
-        storage_tag.value == FIELD_STORAGE_FRAGMENTED -> {
-            let fragment_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, BIT_FRAGMENT_BYTES);
-            transition {
-                fragment_count.status != |codec|::CODEC_OK || fragment_count.value == 0u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                _ -> skip_bit_fragments(reader, bytes, fragment_count.value)
-            }
-        },
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
+        count.status != |codec|::CODEC_OK -> count.status,
+        record.offset == 0 -> standalone(reader, bytes, count.value),
+        _ -> paired(reader, bytes, record.offset, record.count, count.value, size)
     }
 
-    machine skip_bit_fragments(
+    machine paired(
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        offset: u64,
+        fields_left: u64,
+        storages_left: u64,
+        size: u64
+    ) -> u8
+        terminates by fields_left {
+        transition {
+            storages_left > fields_left -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+            fields_left == 0 -> |codec|::CODEC_OK,
+            _ -> {
+                mutable field: |fields|::FieldDeclaration;
+                let status: u8 = |fields|::decode_field(bytes, offset, @mutable field);
+                transition {
+                    status != |codec|::CODEC_OK -> status,
+                    field.header.relevance == |fields|::TAG_RELEVANCE_ERASED -> paired(reader, bytes, field.end, fields_left - 1, storages_left, size),
+                    storages_left == 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                    _ -> {
+                        let stored: u8 = read_entry(reader, bytes, @field, size, true);
+                        match stored == |codec|::CODEC_OK {
+                            false -> stored,
+                            true -> paired(reader, bytes, field.end, fields_left - 1, storages_left - 1, size)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine standalone(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         remaining: u64
     ) -> u8
-        requires remaining >= 0u64
         terminates by remaining {
-        match remaining == 0u64 {
+        transition remaining == 0 {
             true -> |codec|::CODEC_OK,
             false -> {
-                let fragment_status: u8 = skip_u64_words(reader, bytes, 5u64);
-                match fragment_status == |codec|::CODEC_OK {
-                    false -> fragment_status,
-                    true -> skip_bit_fragments(reader, bytes, remaining - 1u64)
+                mutable field: |fields|::FieldDeclaration;
+                let status: u8 = read_entry(reader, bytes, @field, 0, false);
+                match status == |codec|::CODEC_OK {
+                    false -> status,
+                    true -> standalone(reader, bytes, remaining - 1)
+                }
+            }
+        }
+    }
+
+    machine read_entry(
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        field: @|fields|::FieldDeclaration,
+        size: u64,
+        paired_field: bool
+    ) -> u8 {
+        let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+        transition {
+            id.status != |codec|::CODEC_OK -> id.status,
+            paired_field && id.value != field.header.field_id -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+            _ -> {
+                let storage: |types|::FieldStorageDecoded = |types|::decode_authored_field_storage(bytes, reader.offset);
+                transition {
+                    storage.status != |codec|::CODEC_OK -> storage.status,
+                    storage.tag == |types|::FIELD_STORAGE_NONE -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                    paired_field && !|structural|::valid_target_storage(bytes, field, @storage, size) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                    _ -> {
+                        reader.offset = storage.offset;
+                        |codec|::CODEC_OK
+                    }
                 }
             }
         }

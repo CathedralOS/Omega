@@ -2,6 +2,9 @@
 // `native_layouts`, and sequential `decode_layout_catalogs` decoding.
 
 use codecs/sections/structure/layout_catalog.omg as layouts;
+use codecs/sections/structure/structural_catalog.omg as structural;
+use codecs/values/semantic_prefix.omg as prefix;
+use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
@@ -665,6 +668,130 @@ public machine test_combined_layout_catalogs_sequential_and_rollback()
     );
     require_true(truncated_native.status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated_native.target_application_count == 0u64 && truncated_native.native_record_count == 0u64
         && truncated_native.native_layouts_start == combined_start && truncated_native.next == combined_start);
+}
+
+public machine test_target_record_fragment_coverage()
+    satisfies LayoutCatalogTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 512];
+    // Target record 11, application 3, one Boolean with sparse field ID 101.
+    bytes[0] = 1;
+    bytes[5] = 11;
+    bytes[13] = 2;
+    bytes[22] = 1;
+    bytes[25] = 1;
+    bytes[27] = 13;
+    bytes[28] = 3;
+    bytes[32] = 2;
+    bytes[36] = 7; // erased field precedes the only live field
+    bytes[44] = 4;
+    bytes[52] = 2;
+    bytes[54] = 3;
+    bytes[55] = 5;
+    bytes[59] = 101;
+    bytes[67] = 3;
+    bytes[75] = 1;
+    bytes[77] = 1;
+    bytes[78] = 1;
+    mutable records: [|structural|::StructuralRow; 1];
+    mutable names: [|prefix|::IdentitySlot; 6];
+    mutable paths: [|paths|::CanonicalStructuralSegment; 1];
+    mutable ids: [u64; 1];
+    let decoded: |structural|::CatalogResult = |structural|::decode_structural_catalog(
+        @bytes[..],
+        0,
+        @mutable records[..],
+        @mutable paths[..],
+        @mutable names[..],
+        @mutable ids[..]
+    );
+    require_true(decoded.status == |codec|::CODEC_OK && decoded.next == 79 && decoded.type_count == 1);
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    writer.offset = decoded.next;
+    put_u32(@mutable writer, @mutable bytes[..], 1);
+    put_u32(@mutable writer, @mutable bytes[..], 3);
+    put_id(@mutable writer, @mutable bytes[..], 11);
+    put_id(@mutable writer, @mutable bytes[..], 12);
+    put_u32(@mutable writer, @mutable bytes[..], 1);
+    put_u32(@mutable writer, @mutable bytes[..], 2);
+    put_u32(@mutable writer, @mutable bytes[..], 1);
+    put_target_input(@mutable writer, @mutable bytes[..], "x6", 8, 8, 4, 4, true);
+    put_u32(@mutable writer, @mutable bytes[..], 1);
+    put_u16(@mutable writer, @mutable bytes[..], |layouts|::TARGET_LAYOUT_ABI_RECORD);
+    put_u32(@mutable writer, @mutable bytes[..], 1);
+    put_schema_field(
+        @mutable writer,
+        @mutable bytes[..],
+        101,
+        201,
+        1000,
+        false,
+        0,
+        1,
+        1,
+        |layouts|::SCHEMA_FIELD_KIND_SCALAR,
+        |layouts|::FIELD_LAYOUT_SOURCE_SCALAR
+    );
+    put_u32(@mutable writer, @mutable bytes[..], 0);
+    put_target_input(@mutable writer, @mutable bytes[..], "x6", 8, 8, 4, 4, true);
+    put_u64(@mutable writer, @mutable bytes[..], 1);
+    put_u64(@mutable writer, @mutable bytes[..], 1);
+    put_u32(@mutable writer, @mutable bytes[..], 1);
+    put_id(@mutable writer, @mutable bytes[..], 101);
+    put_u8(@mutable writer, @mutable bytes[..], |layouts|::FIELD_STORAGE_FRAGMENTED);
+    put_u32(@mutable writer, @mutable bytes[..], 1);
+    put_u64(@mutable writer, @mutable bytes[..], 0);
+    put_u64(@mutable writer, @mutable bytes[..], 8);
+    put_u64(@mutable writer, @mutable bytes[..], 7);
+    put_u64(@mutable writer, @mutable bytes[..], 0);
+    put_u64(@mutable writer, @mutable bytes[..], 1);
+    put_u32(@mutable writer, @mutable bytes[..], 0); // native records
+    let end: u64 = writer.offset;
+    require_true(end >= 65 && end <= bytes.length);
+    check(@bytes[..end], @records[..], 1, |codec|::CODEC_OK);
+    check(@bytes[..end], @records[..], 0, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[28] = 4; // stale application ID
+    check(@bytes[..end], @records[..], 1, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[28] = 3;
+    bytes[end - 28] = 0;
+    bytes[end - 12] = 8; // the record has room, the Boolean has one bit
+    check(@bytes[..end], @records[..], 1, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[end - 12] = 1;
+    bytes[end - 44] = 1; // container beyond this realization
+    check(@bytes[..end], @records[..], 1, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[end - 44] = 0;
+    bytes[end - 57] = 102; // unknown field
+    check(@bytes[..end], @records[..], 1, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+
+    bytes[end - 57] = 7; // an erased field cannot take the live field's slot
+    check(@bytes[..end], @records[..], 1, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    bytes[end - 57] = 101;
+    bytes[end - 61] = 0; // missing live mapping
+    check(@bytes[..end], @records[..], 1, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+
+    machine check(
+        bytes: @[u8],
+        records: @[|structural|::StructuralRow],
+        type_count: u64,
+        expected: u8
+    )
+        crashes? Trap {
+        mutable targets: [|layouts|::TargetLayoutApplicationRow; 1];
+        mutable native: [|layouts|::NativeLayoutRecordRow; 1];
+        let result: |layouts|::LayoutCatalogsResult = |layouts|::decode_layout_catalogs_with_types(
+            bytes,
+            79,
+            records,
+            type_count,
+            @mutable targets[..],
+            @mutable native[..]
+        );
+        require_true(result.status == expected);
+        match expected == |codec|::CODEC_OK {
+            true -> require_true(result.next == bytes.length && result.target_application_count == 1),
+            false -> require_true(result.next == 79 && result.target_application_count == 0 && result.native_record_count == 0)
+        };
+    }
 }
 
 public machine test_target_layout_negative_rejections()
