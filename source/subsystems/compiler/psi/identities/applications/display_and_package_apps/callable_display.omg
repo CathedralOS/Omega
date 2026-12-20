@@ -334,12 +334,7 @@ machine parameter_layer(
 machine compound_tag(
     text: @[u8]
 ) -> bool {
-    matches_at(text, 0, "ref", 0) || matches_at(text, 0, "mut-ref", 0) || matches_at(text, 0, "array", 0) || matches_at(text, 0, "slice", 0) || matches_at(
-        text,
-        0,
-        "parameter",
-        0
-    )
+    matches_at(text, 0, "ref", 0) || matches_at(text, 0, "array", 0) || matches_at(text, 0, "slice", 0) || matches_at(text, 0, "parameter", 0)
 }
 
 machine type_layer(
@@ -373,17 +368,11 @@ machine type_layer(
             transition {
                 !element.found || element.start > element.end || element.end > body.length || !second.next_done -> plain,
                 matches_at(text, 0, "array(", 0) && extra.found -> TypeLayer { prefix: Prefix::Bracket, element: element, bound: extra },
+                extra.start > extra.end || extra.end > body.length -> plain,
+                extra.found && !call_body(@body[extra.start..extra.end], "region").found -> plain,
                 matches_at(text, 0, "ref-write(", 0) -> TypeLayer { prefix: Prefix::Write, element: element, .. },
-                matches_at(text, 0, "ref-mut(", 0) || matches_at(text, 0, "mut-ref(", 0) -> TypeLayer { prefix: Prefix::Mutable, element: element, .. },
-                matches_at(text, 0, "ref(", 0) -> {
-                    // Schema regions follow the type. Legacy access flags precede it.
-                    let flag: @[u8] = @text[element.start..element.end];
-                    match {
-                        extra.found && same(flag, "mutable(yes)") -> TypeLayer { prefix: Prefix::Mutable, element: extra, .. },
-                        extra.found && same(flag, "mutable(no)") -> TypeLayer { prefix: Prefix::Shared, element: extra, .. },
-                        _ -> TypeLayer { prefix: Prefix::Shared, element: element, .. }
-                    }
-                },
+                matches_at(text, 0, "ref-mut(", 0) -> TypeLayer { prefix: Prefix::Mutable, element: element, .. },
+                matches_at(text, 0, "ref(", 0) -> TypeLayer { prefix: Prefix::Shared, element: element, .. },
                 _ -> plain
             }
         }

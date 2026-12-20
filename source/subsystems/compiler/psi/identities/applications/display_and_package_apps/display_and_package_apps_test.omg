@@ -276,8 +276,13 @@ public machine test_shared_reference_keeps_referent_before_region()
     crashes? Trap {
     check_type("ref(compiler-type(atom(i64)),region(owner(schema),ordinal(1)))", "@i64");
     check_type("ref-mut(ref(compiler-type(atom(i64)),region(owner(schema),ordinal(1))),region(owner(schema),ordinal(0)))", "@mutable @i64");
-    check_type("ref(mutable(yes),named(name(Bucket)))", "@mutable Bucket");
-    check_type("ref(mutable(no),named(name(Bucket)))", "@Bucket");
+    check_type("ref-write(named(name(Bucket)),region(owner(schema),ordinal(0)))", "@write Bucket");
+    check_type("ref-mut(named(name(Bucket)))", "@mutable Bucket");
+    check_type("ref(named(name(Bucket)))", "@Bucket");
+    check_type("mut-ref(named(name(Bucket)))", "mut-ref(named(name(Bucket)))");
+    check_type("ref(mutable(yes),named(name(Bucket)))", "ref(mutable(yes),named(name(Bucket)))");
+    check_type("ref(mutable(no),named(name(Bucket)))", "ref(mutable(no),named(name(Bucket)))");
+    check_type("ref-write(named(name(Bucket)),other(1))", "ref-write(named(name(Bucket)),other(1))");
 }
 
 public machine test_parameter_access_and_const()
