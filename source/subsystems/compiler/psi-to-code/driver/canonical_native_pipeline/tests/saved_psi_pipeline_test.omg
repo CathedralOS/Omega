@@ -276,3 +276,21 @@ public machine test_runtime_calls_after_constant_and_missing_entry(
     |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[5].call_arg_count == 2);
     |fixtures|::require_ok(|selected|::selected_program_has_opcode(@bufs.bridge_workspace.pipeline_workspace.selected_program, |selected|::SEL_OP_XOR_RR));
 }
+
+public machine test_linux_external_registration(
+    bufs: @mutable |fixtures|::CanonicalNativeTestBufs
+)
+    satisfies SavedPsiPipelineTests::run
+    crashes? Trap {
+    mutable kinds: [u8; 8];
+    let boundary: |bridge|::ImportSource = |bridge|::ImportSource::Boundary { id: 17, param_count: 0, param_kinds: kinds };
+    let exit: |bridge|::ImportSource = |bridge|::ImportSource::ProcessExit;
+    mutable linux: |bridge|::ExternalImports = |bridge|::no_imports();
+    |fixtures|::require_ok(!|bridge|::register_linux_syscall(@mutable linux, boundary, 4294967296u64));
+    |fixtures|::require_ok(|bridge|::register_linux_syscall(@mutable linux, boundary, 0u64));
+    |fixtures|::require_ok(linux.table.count == 1 && linux.table.name_len == 0 && linux.table.entries[0].is_linux_syscall);
+    |fixtures|::require_ok(linux.table.entries[0].boundary_id == 17 && linux.table.entries[0].syscall_number == 0);
+    |fixtures|::require_ok(|bridge|::register_linux_syscall(@mutable linux, exit, 0u64));
+    |fixtures|::require_ok(!|bridge|::register_linux_syscall(@mutable linux, exit, 0u64));
+    |fixtures|::require_ok(linux.table.count == 2 && linux.table.has_process_exit && linux.table.process_exit_import_index == 1);
+}

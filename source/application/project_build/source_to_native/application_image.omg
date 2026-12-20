@@ -269,7 +269,7 @@ machine populate_external_imports(
     imports: @mutable |psiart_bridge|::ExternalImports
 ) -> bool {
     let count: u64 = workspace.publication.publication.published_native_binding_count;
-    let bindings_ok: bool = register_bindings(checked, workspace, imports, 0u64, count);
+    let bindings_ok: bool = register_bindings(checked, target, workspace, imports, 0u64, count);
     let needs_exit: bool = workspace.publication.publication.input.external_exit_count != 0u64;
     transition {
         !bindings_ok -> false,
@@ -277,12 +277,15 @@ machine populate_external_imports(
             |psiart_bridge|::register_import(imports, |psiart_bridge|::ImportSource::ProcessExit, "kernel32.dll", "ExitProcess"),
         needs_exit && target == |targets|::PROFILE_MACOS_X64 ->
             |psiart_bridge|::register_import(imports, |psiart_bridge|::ImportSource::ProcessExit, "/usr/lib/libSystem.B.dylib", "_exit"),
+        needs_exit && target == |targets|::PROFILE_LINUX_X64 ->
+            |psiart_bridge|::register_linux_syscall(imports, |psiart_bridge|::ImportSource::ProcessExit, 0u64),
         needs_exit -> false,
         _ -> true
     }
 
     machine register_bindings(
         checked: @|frontend|::Stage06Workspace,
+        target: u8,
         workspace: @Workspace,
         imports: @mutable |psiart_bridge|::ExternalImports,
         index: u64,
@@ -296,9 +299,27 @@ machine populate_external_imports(
             _ -> {
                 let pub_b: |stage07_pub|::PublishedNativeBinding = workspace.publication.publication.published_native_bindings[index];
                 let b: |lowered_ir|::NativeBinding = pub_b.binding;
-                transition b.binding_kind != |lowered_ir|::NATIVE_BINDING_DLL_IMPORT {
-                    true -> register_bindings(checked, workspace, imports, index + 1u64, limit),
-                    false -> {
+                transition {
+                    b.binding_kind == |lowered_ir|::NATIVE_BINDING_SYSCALL && target == |targets|::PROFILE_LINUX_X64 -> {
+                        mutable kinds: [u8; 8];
+                        let count: u64 = classify_external_param_kinds(@checked.typed, b.requirement_member, @mutable kinds);
+                        transition count <= 6u64 && |psiart_bridge|::register_linux_syscall(
+                                imports,
+                                |psiart_bridge|::ImportSource::Boundary {
+                                    id: pub_b.boundary_id,
+                                    param_count: count as u8,
+                                    param_kinds: kinds
+                                },
+                                b.syscall_number
+                            ) {
+                            true -> register_bindings(checked, target, workspace, imports, index + 1u64, limit),
+                            false -> false
+                        }
+                    },
+                    b.binding_kind == |lowered_ir|::NATIVE_BINDING_INTRINSIC -> register_bindings(checked, target, workspace, imports, index + 1u64, limit),
+                    b.binding_kind != |lowered_ir|::NATIVE_BINDING_DLL_IMPORT || (target != |targets|::PROFILE_WINDOWS_X64 && target != |targets|::PROFILE_MACOS_X64) ->
+                        false,
+                    _ -> {
                         let lib_start: u64 = b.object_start as u64;
                         let lib_len: u64 = b.object_len as u64;
                         let sym_start: u64 = b.symbol_start as u64;
@@ -321,7 +342,7 @@ machine populate_external_imports(
                                     @checked.lowered.native_binding_bytes[sym_start..sym_start + sym_len]
                                 );
                                 transition ok {
-                                    true -> register_bindings(checked, workspace, imports, index + 1u64, limit),
+                                    true -> register_bindings(checked, target, workspace, imports, index + 1u64, limit),
                                     false -> false
                                 }
                             }

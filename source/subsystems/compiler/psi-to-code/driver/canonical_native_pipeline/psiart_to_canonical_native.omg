@@ -87,6 +87,28 @@ public machine register_import(
     library: @[u8],
     symbol: @[u8]
 ) -> bool {
+    register_external(imports, source, library, symbol, false, 0u32)
+}
+
+public machine register_linux_syscall(
+    imports: @mutable ExternalImports,
+    source: ImportSource,
+    number: u64
+) -> bool {
+    transition number > 4294967295u64 {
+        true -> false,
+        false -> register_external(imports, source, "", "", true, number as u32)
+    }
+}
+
+machine register_external(
+    imports: @mutable ExternalImports,
+    source: ImportSource,
+    library: @[u8],
+    symbol: @[u8],
+    syscall: bool,
+    number: u32
+) -> bool {
     let table: @mutable |publication|::ExternalImportTable = @mutable imports.table;
     let slot: u64 = table.count;
     let start: u64 = table.name_len;
@@ -107,12 +129,20 @@ public machine register_import(
         }
     };
     // Reserve both names together. A refusal leaves the complete prefix intact.
-    transition !valid || slot >= table.entries.length || library.length == 0 || symbol.length == 0 || start > capacity || library.length > capacity - start
+    entry.is_linux_syscall = syscall;
+    entry.syscall_number = number;
+    transition !valid || slot >= table.entries.length || (!syscall && (library.length == 0 || symbol.length == 0)) || start > capacity || library.length > capacity - start
             || symbol.length > capacity - start - library.length {
         true -> false,
         false -> {
-            let lib_start: u64 = |publication|::append_external_import_name(table, library);
-            let sym_start: u64 = |publication|::append_external_import_name(table, symbol);
+            let lib_start: u64 = match syscall {
+                true -> 0u64,
+                false -> |publication|::append_external_import_name(table, library)
+            };
+            let sym_start: u64 = match syscall {
+                true -> 0u64,
+                false -> |publication|::append_external_import_name(table, symbol)
+            };
             transition lib_start > capacity || sym_start > capacity || library.length > capacity || symbol.length > capacity {
                 true -> {
                     table.name_len = start;

@@ -15,6 +15,40 @@ use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_isa_x86_64}/encoding/scalar_and_float_forms.omg as x86_scalar;
 use {backend_isa_x86_64}/encoding/selected_form_encoding.omg as x86_selected;
 use {image_pe}/imports/imports.omg as pe_imports;
+use {backend_target}/target_profile.omg as targets;
+
+// The caller stages SysV integer arguments. Linux takes argument four in
+// R10 because SYSCALL overwrites RCX with the return address.
+machine emit_linux_syscall(
+    text_store: @mutable [u8],
+    number: u32,
+    process_exit: bool,
+    count: u64,
+    start: u64,
+    workspace: @mutable |pipeline|::EmitScratch
+) -> u64 {
+    transition {
+        count > 6u64 || (process_exit && count != 1u64) -> |text|::INVALID_OFFSET,
+        process_exit -> {
+            let encoded: |x86_selected|::HostedExitEncoded = |x86_selected|::encode_hosted_exit_process(|targets|::target_linux_x64(), 7u8);
+            match encoded.ok {
+                true -> |text|::append_text_slice(@encoded.bytes[..], 12u64, start, text_store),
+                false -> |text|::INVALID_OFFSET
+            }
+        },
+        _ -> {
+            let position: u64 = match count >= 4u64 {
+                true -> |x86_bytes|::append_x86_copy_i64(text_store, 10u8, 1u8, start, workspace),
+                false -> start
+            };
+            let load_eax: [u8; 1] = [184u8];
+            let syscall: [u8; 2] = [15u8, 5u8];
+            let immediate: u64 = |text|::append_text_slice(@load_eax[..], 1u64, position, text_store);
+            let call: u64 = |text|::append_u32_le_text(number, immediate, text_store);
+            |text|::append_text_slice(@syscall[..], 2u64, call, text_store)
+        }
+    }
+}
 
 machine encode_x86_64_instruction(
     layout: |bound_ir|::ScalarCallLayout,
@@ -1608,7 +1642,8 @@ machine encode_x86_64_instruction(
             let call_site_offset: u64 = cursor.text_len;
             let iat_slot: u64 = workspace.pe_iat_call_count;
             let import_idx: u64 = inst.call_target_id;
-            transition import_idx >= workspace.external_imports.count || iat_slot >= workspace.pe_iat_calls.length {
+            let linux: bool = import_idx < workspace.external_imports.entries.length && workspace.external_imports.entries[import_idx].is_linux_syscall;
+            transition import_idx >= workspace.external_imports.count || import_idx >= workspace.external_imports.entries.length || (!linux && iat_slot >= workspace.pe_iat_calls.length) {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -1616,7 +1651,18 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let returned: u64 = |text|::append_text_slice(@call_seq[..], 6u64, cursor.text_len, text_store);
+                    let returned: u64 = match linux {
+                        true ->
+                            emit_linux_syscall(
+                                text_store,
+                                workspace.external_imports.entries[import_idx].syscall_number,
+                                workspace.external_imports.entries[import_idx].is_process_exit,
+                                inst.call_arg_count,
+                                cursor.text_len,
+                                workspace
+                            ),
+                        false -> |text|::append_text_slice(@call_seq[..], 6u64, cursor.text_len, text_store)
+                    };
                     let slots: u64 = |calls|::outgoing_slots(inst.call_arg_count, layout.register_count);
                     let after_call: u64 = match {
                         slots == 0 -> returned,
@@ -1632,8 +1678,13 @@ machine encode_x86_64_instruction(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            workspace.pe_iat_calls[iat_slot] = |pe_imports|::PeIatCallSite { text_offset: call_site_offset, import_index: import_idx };
-                            workspace.pe_iat_call_count = iat_slot + 1u64;
+                            match !linux && iat_slot < workspace.pe_iat_calls.length {
+                                true -> {
+                                    workspace.pe_iat_calls[iat_slot] = |pe_imports|::PeIatCallSite { text_offset: call_site_offset, import_index: import_idx };
+                                    workspace.pe_iat_call_count = iat_slot + 1u64;
+                                },
+                                false -> {}
+                            };
                             let next_len: u64 = match dst < 16u8 && dst != 0u8 {
                                 true -> |x86_bytes|::append_x86_copy_i64(text_store, dst, 0u8, after_call, workspace),
                                 false -> after_call
