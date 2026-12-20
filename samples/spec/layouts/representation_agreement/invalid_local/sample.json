@@ -1,6 +1,6 @@
 {
   "role": "intended-invalid",
   "rejection_contains": [
-    "round_trip"
+    "cannot prove ensures contract for exit from FirstAgreement::round_trip"
   ]
 }
