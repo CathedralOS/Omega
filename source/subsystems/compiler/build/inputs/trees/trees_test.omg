@@ -17,17 +17,17 @@ public trait BuildInputTreesTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -44,8 +44,7 @@ machine digests_equal(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32 {
             true ->
                 match x[byte_index] == y[byte_index] {
@@ -59,8 +58,7 @@ machine digests_equal(
 
 public machine test_portable_paths_and_symlinks()
     satisfies BuildInputTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Reserved DOS device names (case-insensitive, with or without extension)
     let nul_txt: [u8; 7] = "NUL.txt";
     require_true(|pp|::validate_portable_component(@nul_txt[..]) == |pp|::PATH_RESERVED_DEVICE);
@@ -72,10 +70,18 @@ public machine test_portable_paths_and_symlinks()
     require_true(|pp|::validate_portable_component(@conin[..]) == |pp|::PATH_RESERVED_DEVICE);
     let conout: [u8; 7] = "CONOUT$";
     require_true(|pp|::validate_portable_component(@conout[..]) == |pp|::PATH_RESERVED_DEVICE);
+    let con_spaced: [u8; 8] = "CON .txt";
+    require_true(|pp|::validate_portable_component(@con_spaced[..]) == |pp|::PATH_RESERVED_DEVICE);
+    let nul_spaced: [u8; 10] = "nul   .omg";
+    require_true(|pp|::validate_portable_component(@nul_spaced[..]) == |pp|::PATH_RESERVED_DEVICE);
+    let com1_spaced: [u8; 9] = "COM1 .bin";
+    require_true(|pp|::validate_portable_component(@com1_spaced[..]) == |pp|::PATH_RESERVED_DEVICE);
 
     // Non-reserved neighbors pass
     let com0: [u8; 4] = "COM0";
     require_true(|pp|::validate_portable_component(@com0[..]) == |pp|::PATH_OK);
+    let com0_spaced: [u8; 9] = "COM0 .txt";
+    require_true(|pp|::validate_portable_component(@com0_spaced[..]) == |pp|::PATH_OK);
     let normal: [u8; 10] = "module.omg";
     require_true(|pp|::validate_portable_component(@normal[..]) == |pp|::PATH_OK);
 
@@ -120,8 +126,7 @@ public machine test_portable_paths_and_symlinks()
 
 public machine test_tree_commitment_and_lookup()
     satisfies BuildInputTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable s_digests: [[u8; 32]; 8];
     mutable s_lens: [u64; 8];
 
@@ -241,8 +246,7 @@ public machine test_tree_commitment_and_lookup()
 
 public machine test_captured_source_snapshot_and_subset()
     satisfies BuildInputTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sorted canonical entries including sibling prefixes around '/' (47):
     //   0: "dir"         (dir)
     //   1: "dir-a"       (file, "a")        '-' = 45 < '/'
@@ -381,8 +385,7 @@ public machine test_captured_source_snapshot_and_subset()
 
 public machine test_namespace_digest_and_memory_tree()
     satisfies BuildInputTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool: "gen"(0..3) + "gen/a.bin"(3..12) + "tool"(12..16) + "tool/sub"(16..24) + "gen/sub/x"(24..33)
     let pool: [u8; 33] = "gengen/a.bintooltool/subgen/sub/x";
     let p_gen: |nmt|::PathSpan = |nmt|::PathSpan { start: 0u64, len: 3u64 };
@@ -491,8 +494,7 @@ public machine test_namespace_digest_and_memory_tree()
 
 public machine test_flat_source_snapshot_rows()
     satisfies BuildInputTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool: "" (0..0) + "a.omg" (0..5) + "dir" (5..8) + "dir/b.omg" (8..17) + "z.omg" (17..22)
     let pool: [u8; 22] = "a.omgdirdir/b.omgz.omg";
     let p_root: |nmt|::PathSpan = |nmt|::PathSpan { start: 0u64, len: 0u64 };
@@ -598,8 +600,7 @@ public machine test_flat_source_snapshot_rows()
 
 public machine test_required_outputs_roster()
     satisfies BuildInputTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool: "dir"(0..3) + "dir-a"(3..8) + "dir.b"(8..13) + "dir/a.bin"(13..22) + "dir/z.bin"(22..31) + "dir0"(31..35) + "../bad"(35..41)
     let pool: [u8; 41] = "dirdir-adir.bdir/a.bindir/z.bindir0../bad";
     let p_dir: |nmt|::PathSpan = |nmt|::PathSpan { start: 0u64, len: 3u64 };
@@ -647,8 +648,7 @@ public machine test_required_outputs_roster()
 
 public machine test_memfs_create_dir_and_tail_fastpaths()
     satisfies BuildInputTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool: "a/one.txt"(0..9) + "b/two.txt"(9..18) + "a/alpha.txt"(18..29) + "c/sub"(29..34) + "a/one.txt/sub"(34..47)
     let pool: [u8; 47] = "a/one.txtb/two.txta/alpha.txtc/suba/one.txt/sub";
     let p_a_one: |nmt|::PathSpan = |nmt|::PathSpan { start: 0u64, len: 9u64 };
@@ -699,8 +699,7 @@ public machine test_memfs_create_dir_and_tail_fastpaths()
 
 public machine test_toolchain_tree_identity()
     satisfies BuildInputTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // BLAKE3 over the Rust source-tree-v4 framing, including the domain NUL,
     // 0555 directory mode, two binary octets and the installed catalog.
     let paths: [u8; 16] = "aa/bpackages.tsv";
@@ -788,8 +787,7 @@ public machine test_toolchain_tree_identity()
 
 public machine test_wired_all_trees_entrypoints()
     satisfies BuildInputTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. captured_source.omg
     require_true(|tep|::trees_snapshot_path_is_canonical("src/main.omg", false));
     require_true(!|tep|::trees_snapshot_path_is_canonical("", false));
@@ -830,8 +828,7 @@ machine poison_slot_scratch(
     idx: u64
 )
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx < slots.length {
         false -> {},
         true -> {
@@ -848,8 +845,7 @@ machine build_multi_dir_tree_loop(
     dir_idx: u64
 )
     requires paths.length == 488u64 && payloads.length == 160u64 && entries.length == 64u64 && dir_idx <= 4u64
-    terminates by 4u64 - dir_idx
-{
+    terminates by 4u64 - dir_idx {
     transition dir_idx < 4u64 {
         false -> {},
         true -> {
@@ -882,8 +878,7 @@ machine build_multi_dir_tree_loop(
     )
         requires paths.length == 488u64 && payloads.length == 160u64 && entries.length == 64u64
         requires d_idx < 4u64 && base_entry == d_idx * 16u64 && file_path_base == d_idx * 122u64 + 2u64 && f_idx <= 15u64
-        terminates by 15u64 - f_idx
-    {
+        terminates by 15u64 - f_idx {
         transition f_idx < 15u64 {
             false -> {},
             true -> {
@@ -922,8 +917,7 @@ machine build_multi_dir_tree_loop(
 
 public machine test_staged_output_tree_indexed_commitment_and_prefix_lookup()
     satisfies BuildInputTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable paths: [u8; 488];
     mutable payloads: [u8; 160];
     mutable entries: [|sot|::TreeEntryRef; 64];

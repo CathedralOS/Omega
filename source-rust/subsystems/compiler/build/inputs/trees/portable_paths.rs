@@ -93,7 +93,7 @@ pub(crate) fn validate_portable_component(
             *byte < 0x20
                 || matches!(
                     *byte,
-                    b'\\' | b':' | b'*' | b'?' | b'"' | b'<' | b'>' | b'|'
+                    b'/' | b'\\' | b':' | b'*' | b'?' | b'"' | b'<' | b'>' | b'|'
                 )
         })
         || matches!(component.last(), Some(b'.' | b' '))
@@ -103,12 +103,16 @@ pub(crate) fn validate_portable_component(
             diagnostic_path.display()
         )));
     }
-    // Windows reserves DOS device names regardless of extension (e.g. `NUL.txt`),
-    // so we check the stem before the first dot.
-    let stem = component
+    // Windows reserves DOS device names regardless of extension or trailing
+    // spaces before the first dot (e.g. `NUL.txt`, `CON .txt`), so strip
+    // trailing ASCII spaces from the stem before checking.
+    let mut stem = component
         .split(|byte| *byte == b'.')
         .next()
         .unwrap_or(component);
+    while let Some(b' ') = stem.last() {
+        stem = &stem[..stem.len() - 1];
+    }
     let reserved_device = match stem.len() {
         3 => {
             stem.eq_ignore_ascii_case(b"CON")
@@ -156,7 +160,13 @@ mod tests {
     #[test]
     fn rejects_portability_collisions() {
         assert!(validate_portable_component(b"NUL.txt", Path::new("NUL.txt")).is_err());
+        assert!(validate_portable_component(b"CON .txt", Path::new("CON .txt")).is_err());
+        assert!(validate_portable_component(b"nul   .omg", Path::new("nul   .omg")).is_err());
+        assert!(validate_portable_component(b"COM1 .bin", Path::new("COM1 .bin")).is_err());
+        assert!(validate_portable_component(b"CONIN$ .log", Path::new("CONIN$ .log")).is_err());
         assert!(validate_portable_component(b"COM1", Path::new("COM1")).is_err());
+        assert!(validate_portable_component(b"a/b", Path::new("a/b")).is_err());
         assert!(validate_portable_component(b"trailing.", Path::new("trailing.")).is_err());
+        assert!(validate_portable_component(b"COM0 .txt", Path::new("COM0 .txt")).is_ok());
     }
 }

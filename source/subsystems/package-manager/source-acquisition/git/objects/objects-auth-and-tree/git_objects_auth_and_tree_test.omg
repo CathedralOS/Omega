@@ -192,6 +192,46 @@ public machine test_portable_component_and_reserved_windows_devices()
     ];
     assert_eq_u64(|goat|::validate_portable_git_component(@conout, 7u64), |goat|::COMP_ERR_RESERVED_DEVICE);
 
+    // Space-padded stem "CON .txt" -> reserved device CON; "COM0 .om" -> OK
+    let con_sp: [u8; 16] = [
+        67u8,
+        79u8,
+        78u8,
+        32u8,
+        46u8,
+        116u8,
+        120u8,
+        116u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_eq_u64(|goat|::validate_portable_git_component(@con_sp, 8u64), |goat|::COMP_ERR_RESERVED_DEVICE);
+    let com0_sp: [u8; 16] = [
+        67u8,
+        79u8,
+        77u8,
+        48u8,
+        32u8,
+        46u8,
+        111u8,
+        109u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_eq_u64(|goat|::validate_portable_git_component(@com0_sp, 8u64), |goat|::COMP_OK);
+
     // Trailing dot "foo." and forbidden char "a:b"
     let trail_dot: [u8; 16] = [
         102u8,
