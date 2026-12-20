@@ -1476,25 +1476,28 @@ public machine build_dependency_request_paths(
 
 machine walk_pred_chain_loop(
     preds: @[PredecessorEntry; MAX_RECONCILED_PACKAGES],
+    pkg_count: u64,
+    edge_count: u64,
     root_pos: u64,
     cur: u64,
     rev_edge_indices: @mutable [u64; MAX_RECONCILED_PACKAGES],
     step_count: u64
 ) -> PathExtractResult
-    requires step_count <= MAX_RECONCILED_PACKAGES
-    terminates by MAX_RECONCILED_PACKAGES - step_count {
+    requires pkg_count <= MAX_RECONCILED_PACKAGES && step_count <= pkg_count
+    ensures result.step_count <= pkg_count
+    terminates by pkg_count - step_count {
     transition cur == root_pos {
         true -> PathExtractResult { found: true, step_count: step_count },
         false ->
-            match cur >= MAX_RECONCILED_PACKAGES || step_count >= MAX_RECONCILED_PACKAGES {
+            match cur >= pkg_count || step_count >= pkg_count {
                 true -> PathExtractResult { found: false, step_count: 0u64 },
                 false -> {
                     let pe: PredecessorEntry = preds[cur];
-                    match !pe.present {
+                    match !pe.present || pe.edge_idx >= edge_count {
                         true -> PathExtractResult { found: false, step_count: 0u64 },
                         false -> {
                             rev_edge_indices[step_count] = pe.edge_idx;
-                            walk_pred_chain_loop(preds, root_pos, pe.requester_pos, rev_edge_indices, step_count + 1u64)
+                            walk_pred_chain_loop(preds, pkg_count, edge_count, root_pos, pe.requester_pos, rev_edge_indices, step_count + 1u64)
                         }
                     }
                 }
@@ -1539,7 +1542,7 @@ public machine extract_dependency_path_at(
         true -> PathExtractResult { found: false, step_count: 0u64 },
         false -> {
             mutable rev_indices: [u64; MAX_RECONCILED_PACKAGES];
-            let res: PathExtractResult = walk_pred_chain_loop(preds, root_position, target_position, @mutable rev_indices, 0u64);
+            let res: PathExtractResult = walk_pred_chain_loop(preds, pkg_count, edges.length, root_position, target_position, @mutable rev_indices, 0u64);
             match !res.found || res.step_count > MAX_RECONCILED_PACKAGES {
                 true -> PathExtractResult { found: false, step_count: 0u64 },
                 false ->
@@ -2126,6 +2129,7 @@ public machine build_dependency_request_paths_csr(
 machine walk_pred_chain_u32_loop(
     preds: @[CompactPredecessor],
     pkg_count: u64,
+    edge_count: u64,
     root_pos: u64,
     cur: u64,
     rev_edge_indices: @mutable [u32],
@@ -2142,11 +2146,11 @@ machine walk_pred_chain_u32_loop(
                 false -> PathExtractResult { found: false, step_count: 0u64 },
                 true -> {
                     let pe: CompactPredecessor = preds[cur];
-                    transition pe.requester_pos == NO_PREDECESSOR_U32 {
+                    transition pe.requester_pos == NO_PREDECESSOR_U32 || (pe.edge_idx as u64) >= edge_count {
                         true -> PathExtractResult { found: false, step_count: 0u64 },
                         false -> {
                             rev_edge_indices[step_count] = pe.edge_idx;
-                            walk_pred_chain_u32_loop(preds, pkg_count, root_pos, pe.requester_pos as u64, rev_edge_indices, step_count + 1u64)
+                            walk_pred_chain_u32_loop(preds, pkg_count, edge_count, root_pos, pe.requester_pos as u64, rev_edge_indices, step_count + 1u64)
                         }
                     }
                 }
@@ -2191,7 +2195,7 @@ public machine extract_dependency_path_at_csr(
     transition pkg_count <= preds.length && pkg_count <= rev_edge_indices.length && root_position < pkg_count && target_position < pkg_count {
         false -> PathExtractResult { found: false, step_count: 0u64 },
         true -> {
-            let res: PathExtractResult = walk_pred_chain_u32_loop(preds, pkg_count, root_position, target_position, rev_edge_indices, 0u64);
+            let res: PathExtractResult = walk_pred_chain_u32_loop(preds, pkg_count, edges.length, root_position, target_position, rev_edge_indices, 0u64);
             transition res.found && res.step_count <= out_steps.length {
                 false -> PathExtractResult { found: false, step_count: 0u64 },
                 true -> {
