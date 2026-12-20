@@ -623,3 +623,120 @@ public machine test_spilled_symmetric_squaring_and_padded_decimal(
         }
     }
 }
+
+public machine test_spilled_rational_fail_closed_and_extreme_rounding(
+    bufs: @mutable BignumSpillTestBufs
+)
+    satisfies BignumSpillTests::run
+    crashes? Trap {
+    mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
+    let one: |bn|::BigInt = |bn|::bi_one();
+
+    // 1. Invalid magnitude comparisons fail closed to CMP_UNORDERED (never equal to zero).
+    require_true(|bs|::bi_spill_cmp_mag(|bn|::bi_overflow(), |bn|::bi_zero(), @bufs.storage[..]) == |bn|::CMP_UNORDERED);
+    require_true(|bs|::bi_spill_cmp_mag(|bn|::bi_zero(), |bn|::bi_overflow(), @bufs.storage[..]) == |bn|::CMP_UNORDERED);
+
+    // 2. Extreme overflow (2^1500) and strict underflow (1 / 2^1500) round with ZERO scratch spill!
+    //    `small_storage` (32 limbs) only has room to hold the spilled operand itself (24 limbs),
+    //    leaving 8 limbs — far too small for a 24-limb shift in `spill_floor_log2`.
+    let p1500_tight: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 1500u64, @mutable bufs.small_storage[..], @mutable pool);
+    require_true(|bs|::bi_is_spilled(p1500_tight) && pool.used_limbs == 24u64 && !pool.capacity_exceeded);
+    let huge_tight: |bn|::BigRational = |bs|::br_spill_new(p1500_tight, one, @mutable bufs.small_storage[..], @mutable pool);
+    let tiny_tight: |bn|::BigRational = |bs|::br_spill_new(one, p1500_tight, @mutable bufs.small_storage[..], @mutable pool);
+    let neg_tiny_tight: |bn|::BigRational = |bs|::br_spill_negate(tiny_tight);
+    require_true(|bs|::br_spill_to_f64_bits(huge_tight, |bn|::IEEE_RNE, @mutable bufs.small_storage[..], @mutable pool) == 9218868437227405312u64);
+    require_true(|bs|::br_spill_to_f64_bits(huge_tight, |bn|::IEEE_RTZ, @mutable bufs.small_storage[..], @mutable pool) == 9218868437227405311u64);
+    require_true(|bs|::br_spill_to_f64_bits(tiny_tight, |bn|::IEEE_RNE, @mutable bufs.small_storage[..], @mutable pool) == 0u64);
+    require_true(|bs|::br_spill_to_f64_bits(tiny_tight, |bn|::IEEE_RTP, @mutable bufs.small_storage[..], @mutable pool) == 1u64);
+    require_true(|bs|::br_spill_to_f64_bits(neg_tiny_tight, |bn|::IEEE_RNE, @mutable bufs.small_storage[..], @mutable pool) == 9223372036854775808u64);
+    require_true(|bs|::br_spill_to_f64_bits(neg_tiny_tight, |bn|::IEEE_RTN, @mutable bufs.small_storage[..], @mutable pool) == 9223372036854775809u64);
+    require_true(!pool.capacity_exceeded && pool.used_limbs == 24u64);
+
+    // 3. Spilled rational comparisons short-circuit opposite signs and bit-length gaps with zero spill!
+    require_true(|bs|::br_spill_cmp(neg_tiny_tight, tiny_tight, @mutable bufs.small_storage[..], @mutable pool) == |bn|::CMP_LT);
+    require_true(|bs|::br_spill_cmp(tiny_tight, huge_tight, @mutable bufs.small_storage[..], @mutable pool) == |bn|::CMP_LT);
+    require_true(|bs|::br_spill_cmp(huge_tight, tiny_tight, @mutable bufs.small_storage[..], @mutable pool) == |bn|::CMP_GT);
+    require_true(!pool.capacity_exceeded && pool.used_limbs == 24u64);
+
+    // 4. Exact boundary checks in full storage: 2^1024 overflows and 2^-1076 strictly underflows,
+    //    while 2^-1075 (exact 0.5 * MIN_SUBNORMAL) ties to even (0.0 in RNE, 1 in RTP).
+    |bs|::spill_pool_reset(@mutable pool);
+    let p1024: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 1024u64, @mutable bufs.storage[..], @mutable pool);
+    let p1075: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 1075u64, @mutable bufs.storage[..], @mutable pool);
+    let p1076: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 1076u64, @mutable bufs.storage[..], @mutable pool);
+    let rat_2_1024: |bn|::BigRational = |bs|::br_spill_new(p1024, one, @mutable bufs.storage[..], @mutable pool);
+    let rat_half_sub: |bn|::BigRational = |bs|::br_spill_new(one, p1075, @mutable bufs.storage[..], @mutable pool);
+    let rat_above_half_sub: |bn|::BigRational = |bs|::br_spill_new(
+        one,
+        |bs|::bi_spill_sub(p1075, one, @mutable bufs.storage[..], @mutable pool),
+        @mutable bufs.storage[..],
+        @mutable pool
+    );
+    let rat_quarter_sub: |bn|::BigRational = |bs|::br_spill_new(one, p1076, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::br_spill_to_f64_bits(rat_2_1024, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == 9218868437227405312u64);
+    require_true(|bs|::br_spill_to_f64_bits(rat_2_1024, |bn|::IEEE_RTZ, @mutable bufs.storage[..], @mutable pool) == 9218868437227405311u64);
+    require_true(|bs|::br_spill_to_f64_bits(rat_half_sub, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == 0u64);
+    require_true(|bs|::br_spill_to_f64_bits(rat_half_sub, |bn|::IEEE_RTP, @mutable bufs.storage[..], @mutable pool) == 1u64);
+    require_true(|bs|::br_spill_to_f64_bits(rat_above_half_sub, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == 1u64);
+    require_true(|bs|::br_spill_to_f64_bits(rat_quarter_sub, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == 0u64);
+    require_true(|bs|::br_spill_to_f64_bits(rat_quarter_sub, |bn|::IEEE_RTP, @mutable bufs.storage[..], @mutable pool) == 1u64);
+
+    // 5. Pool exhaustion during `br_spill_mul` / `br_spill_div` GCD reduction MUST return
+    //    `br_invalid()` (`valid == 0`), never a fabricated `valid == 1` zero or zero-denominator rational.
+    //    Construct `p1088 = 2^1088` (18 limbs) and `big_multiple = (p1088 + 3) * 2^1088` (35 limbs)
+    //    in full storage, then copy into an exact-sized `tight_storage` slice where `bi_spill_gcd`
+    //    succeeds (`gcd = 2^1088`) and the subsequent `bi_spill_div_rem` runs out of scratch space!
+    let p1088: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 1088u64, @mutable bufs.storage[..], @mutable pool);
+    let p1088_plus_3: |bn|::BigInt = |bs|::bi_spill_add(p1088, |bn|::bi_from_u64(3u64), @mutable bufs.storage[..], @mutable pool);
+    let big_multiple: |bn|::BigInt = |bs|::bi_spill_shl_bits(p1088_plus_3, 1088u64, @mutable bufs.storage[..], @mutable pool);
+    let mul_left: |bn|::BigRational = |bn|::BigRational {
+        num: big_multiple,
+        den: |bn|::bi_from_u64(5u64),
+        neg_zero: 0u8,
+        valid: 1u8,
+        _pad: 0u16
+    };
+    let mul_right: |bn|::BigRational = |bn|::BigRational {
+        num: |bn|::bi_from_u64(7u64),
+        den: p1088,
+        neg_zero: 0u8,
+        valid: 1u8,
+        _pad: 0u16
+    };
+    let div_right: |bn|::BigRational = |bn|::BigRational {
+        num: p1088,
+        den: |bn|::bi_from_u64(7u64),
+        neg_zero: 0u8,
+        valid: 1u8,
+        _pad: 0u16
+    };
+    // Measure exact live limbs before the call (`live_base`), then slice `bufs.storage` to
+    // `live_base + 40` so `bi_spill_gcd` succeeds (uses 18 + 18 = 36 limbs) while the subsequent
+    // `bi_spill_div_rem(big_multiple, p1088)` (needs 18 more limbs) exhausts capacity!
+    let live_base: u64 = pool.used_limbs;
+    match live_base <= 4056u64 {
+        true -> {
+            let tight_limit: u64 = live_base + 40u64;
+            let exhausted_mul: |bn|::BigRational = |bs|::br_spill_mul(mul_left, mul_right, @mutable bufs.storage[0..tight_limit], @mutable pool);
+            require_true(exhausted_mul.valid == 0u8 && pool.capacity_exceeded);
+
+            pool.used_limbs = live_base;
+            pool.capacity_exceeded = false;
+            let exhausted_div: |bn|::BigRational = |bs|::br_spill_div(mul_left, div_right, @mutable bufs.storage[0..tight_limit], @mutable pool);
+            require_true(exhausted_div.valid == 0u8 && pool.capacity_exceeded);
+        },
+        _ -> {
+            require_true(false);
+        }
+    };
+
+    // Retrying against the full storage slice succeeds with exact reduced result `(7 * (2^1088 + 3)) / 5`.
+    pool.used_limbs = live_base;
+    pool.capacity_exceeded = false;
+    let recovered_mul: |bn|::BigRational = |bs|::br_spill_mul(mul_left, mul_right, @mutable bufs.storage[..], @mutable pool);
+    let recovered_div: |bn|::BigRational = |bs|::br_spill_div(mul_left, div_right, @mutable bufs.storage[..], @mutable pool);
+    let expected_num: |bn|::BigInt = |bs|::bi_spill_mul(p1088_plus_3, |bn|::bi_from_u64(7u64), @mutable bufs.storage[..], @mutable pool);
+    let expected_rat: |bn|::BigRational = |bs|::br_spill_new(expected_num, |bn|::bi_from_u64(5u64), @mutable bufs.storage[..], @mutable pool);
+    require_true(recovered_mul.valid != 0u8 && |bs|::br_spill_eq(recovered_mul, expected_rat, @mutable bufs.storage[..], @mutable pool));
+    require_true(recovered_div.valid != 0u8 && |bs|::br_spill_eq(recovered_div, expected_rat, @mutable bufs.storage[..], @mutable pool));
+}

@@ -3017,60 +3017,84 @@ public machine br_add(
                                                                     }
                                                                 },
                                                                 _ -> {
-                                                                    let left_den_reduced: BigInt = bi_div_rem(left.den, den_gcd).q;
-                                                                    let right_den_reduced: BigInt = bi_div_rem(right.den, den_gcd).q;
-                                                                    let combined_num: BigInt = bi_add(
-                                                                        bi_mul(left.num, right_den_reduced),
-                                                                        bi_mul(right.num, left_den_reduced)
-                                                                    );
-                                                                    match combined_num.overflow != 0 || left_den_reduced.overflow != 0 || right_den_reduced.overflow != 0 {
-                                                                        true -> br_invalid(),
-                                                                        _ ->
-                                                                            match combined_num.len == 0 {
-                                                                                true -> br_zero(),
-                                                                                _ -> {
-                                                                                    let post_gcd: BigInt = bi_gcd(combined_num, den_gcd);
-                                                                                    match post_gcd.overflow != 0 || post_gcd.len == 0 {
-                                                                                        true -> br_invalid(),
-                                                                                        _ ->
-                                                                                            match bi_is_one(post_gcd) {
-                                                                                                true -> {
-                                                                                                    let den: BigInt = bi_mul(left_den_reduced, right.den);
-                                                                                                    match den.overflow != 0 {
-                                                                                                        true -> br_invalid(),
-                                                                                                        _ ->
-                                                                                                            BigRational {
-                                                                                                                num: combined_num,
-                                                                                                                den: den,
-                                                                                                                neg_zero: 0,
-                                                                                                                valid: 1,
-                                                                                                                _pad: 0
+                                                                    let left_den_division: BigDivRem = bi_div_rem(left.den, den_gcd);
+                                                                    let right_den_division: BigDivRem = bi_div_rem(right.den, den_gcd);
+                                                                    match left_den_division.ok && right_den_division.ok {
+                                                                        false -> br_invalid(),
+                                                                        true -> {
+                                                                            let left_den_reduced: BigInt = left_den_division.q;
+                                                                            let right_den_reduced: BigInt = right_den_division.q;
+                                                                            let combined_num: BigInt = bi_add(
+                                                                                bi_mul(left.num, right_den_reduced),
+                                                                                bi_mul(right.num, left_den_reduced)
+                                                                            );
+                                                                            match combined_num.overflow != 0 || left_den_reduced.overflow != 0
+                                                                                    || right_den_reduced.overflow != 0 {
+                                                                                true -> br_invalid(),
+                                                                                _ ->
+                                                                                    match combined_num.len == 0 {
+                                                                                        true -> br_zero(),
+                                                                                        _ -> {
+                                                                                            let post_gcd: BigInt = bi_gcd(combined_num, den_gcd);
+                                                                                            match post_gcd.overflow != 0 || post_gcd.len == 0 {
+                                                                                                true -> br_invalid(),
+                                                                                                _ ->
+                                                                                                    match bi_is_one(post_gcd) {
+                                                                                                        true -> {
+                                                                                                            let den: BigInt = bi_mul(
+                                                                                                                left_den_reduced,
+                                                                                                                right.den
+                                                                                                            );
+                                                                                                            match den.overflow != 0 {
+                                                                                                                true -> br_invalid(),
+                                                                                                                _ ->
+                                                                                                                    BigRational {
+                                                                                                                        num: combined_num,
+                                                                                                                        den: den,
+                                                                                                                        neg_zero: 0,
+                                                                                                                        valid: 1,
+                                                                                                                        _pad: 0
+                                                                                                                    }
                                                                                                             }
-                                                                                                    }
-                                                                                                },
-                                                                                                _ -> {
-                                                                                                    let num: BigInt = bi_div_rem(combined_num, post_gcd).q;
-                                                                                                    let right_den_final: BigInt = bi_div_rem(
-                                                                                                        right.den,
-                                                                                                        post_gcd
-                                                                                                    ).q;
-                                                                                                    let den: BigInt = bi_mul(left_den_reduced, right_den_final);
-                                                                                                    match num.overflow != 0 || den.overflow != 0 {
-                                                                                                        true -> br_invalid(),
-                                                                                                        _ ->
-                                                                                                            BigRational {
-                                                                                                                num: num,
-                                                                                                                den: den,
-                                                                                                                neg_zero: 0,
-                                                                                                                valid: 1,
-                                                                                                                _pad: 0
+                                                                                                        },
+                                                                                                        _ -> {
+                                                                                                            let reduced_num_division: BigDivRem = bi_div_rem(
+                                                                                                                combined_num,
+                                                                                                                post_gcd
+                                                                                                            );
+                                                                                                            let reduced_right_den_division: BigDivRem = bi_div_rem(
+                                                                                                                right.den,
+                                                                                                                post_gcd
+                                                                                                            );
+                                                                                                            match reduced_num_division.ok && reduced_right_den_division.ok {
+                                                                                                                false -> br_invalid(),
+                                                                                                                true -> {
+                                                                                                                    let num: BigInt = reduced_num_division.q;
+                                                                                                                    let den: BigInt = bi_mul(
+                                                                                                                        left_den_reduced,
+                                                                                                                        reduced_right_den_division.q
+                                                                                                                    );
+                                                                                                                    match num.overflow != 0 || den.overflow != 0
+                                                                                                                            || den.len == 0 {
+                                                                                                                        true -> br_invalid(),
+                                                                                                                        _ ->
+                                                                                                                            BigRational {
+                                                                                                                                num: num,
+                                                                                                                                den: den,
+                                                                                                                                neg_zero: 0,
+                                                                                                                                valid: 1,
+                                                                                                                                _pad: 0
+                                                                                                                            }
+                                                                                                                    }
+                                                                                                                }
                                                                                                             }
+                                                                                                        }
                                                                                                     }
-                                                                                                }
                                                                                             }
+                                                                                        }
                                                                                     }
-                                                                                }
                                                                             }
+                                                                        }
                                                                     }
                                                                 }
                                                             }
@@ -3119,27 +3143,37 @@ public machine br_mul(
                                 true -> bi_one(),
                                 _ -> bi_gcd(right.num, left.den)
                             };
-                            let left_num_reduced: BigInt = match bi_is_one(left_cross_gcd) {
-                                true -> left.num,
-                                _ -> bi_div_rem(left.num, left_cross_gcd).q
-                            };
-                            let right_den_reduced: BigInt = match bi_is_one(left_cross_gcd) {
-                                true -> right.den,
-                                _ -> bi_div_rem(right.den, left_cross_gcd).q
-                            };
-                            let right_num_reduced: BigInt = match bi_is_one(right_cross_gcd) {
-                                true -> right.num,
-                                _ -> bi_div_rem(right.num, right_cross_gcd).q
-                            };
-                            let left_den_reduced: BigInt = match bi_is_one(right_cross_gcd) {
-                                true -> left.den,
-                                _ -> bi_div_rem(left.den, right_cross_gcd).q
-                            };
-                            let num: BigInt = bi_mul(left_num_reduced, right_num_reduced);
-                            let den: BigInt = bi_mul(left_den_reduced, right_den_reduced);
-                            match num.overflow != 0 || den.overflow != 0 || left_cross_gcd.overflow != 0 || right_cross_gcd.overflow != 0 {
+                            match left_cross_gcd.overflow != 0 || right_cross_gcd.overflow != 0 || left_cross_gcd.len == 0 || right_cross_gcd.len == 0 {
                                 true -> br_invalid(),
-                                _ -> BigRational { num: num, den: den, neg_zero: 0, valid: 1, _pad: 0 }
+                                _ -> {
+                                    let left_num_division: BigDivRem = match bi_is_one(left_cross_gcd) {
+                                        true -> BigDivRem { q: left.num, r: bi_zero(), ok: true },
+                                        _ -> bi_div_rem(left.num, left_cross_gcd)
+                                    };
+                                    let right_den_division: BigDivRem = match bi_is_one(left_cross_gcd) {
+                                        true -> BigDivRem { q: right.den, r: bi_zero(), ok: true },
+                                        _ -> bi_div_rem(right.den, left_cross_gcd)
+                                    };
+                                    let right_num_division: BigDivRem = match bi_is_one(right_cross_gcd) {
+                                        true -> BigDivRem { q: right.num, r: bi_zero(), ok: true },
+                                        _ -> bi_div_rem(right.num, right_cross_gcd)
+                                    };
+                                    let left_den_division: BigDivRem = match bi_is_one(right_cross_gcd) {
+                                        true -> BigDivRem { q: left.den, r: bi_zero(), ok: true },
+                                        _ -> bi_div_rem(left.den, right_cross_gcd)
+                                    };
+                                    match left_num_division.ok && right_den_division.ok && right_num_division.ok && left_den_division.ok {
+                                        false -> br_invalid(),
+                                        true -> {
+                                            let num: BigInt = bi_mul(left_num_division.q, right_num_division.q);
+                                            let den: BigInt = bi_mul(left_den_division.q, right_den_division.q);
+                                            match num.overflow != 0 || den.overflow != 0 || den.len == 0 {
+                                                true -> br_invalid(),
+                                                _ -> BigRational { num: num, den: den, neg_zero: 0, valid: 1, _pad: 0 }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -3164,32 +3198,42 @@ public machine br_div(
                         true -> bi_one(),
                         _ -> bi_gcd(left.den, right.den)
                     };
-                    let left_num_reduced: BigInt = match bi_is_one(num_gcd) {
-                        true -> bi_abs(left.num),
-                        _ -> bi_div_rem(bi_abs(left.num), num_gcd).q
-                    };
-                    let right_num_reduced: BigInt = match bi_is_one(num_gcd) {
-                        true -> bi_abs(right.num),
-                        _ -> bi_div_rem(bi_abs(right.num), num_gcd).q
-                    };
-                    let left_den_reduced: BigInt = match bi_is_one(den_gcd) {
-                        true -> left.den,
-                        _ -> bi_div_rem(left.den, den_gcd).q
-                    };
-                    let right_den_reduced: BigInt = match bi_is_one(den_gcd) {
-                        true -> right.den,
-                        _ -> bi_div_rem(right.den, den_gcd).q
-                    };
-                    let raw_num: BigInt = bi_mul(left_num_reduced, right_den_reduced);
-                    let den: BigInt = bi_mul(left_den_reduced, right_num_reduced);
-                    match raw_num.overflow != 0 || den.overflow != 0 || num_gcd.overflow != 0 || den_gcd.overflow != 0 {
+                    match num_gcd.overflow != 0 || den_gcd.overflow != 0 || num_gcd.len == 0 || den_gcd.len == 0 {
                         true -> br_invalid(),
                         _ -> {
-                            let num: BigInt = match neg_sign {
-                                true -> bi_negate(raw_num),
-                                _ -> raw_num
+                            let left_num_division: BigDivRem = match bi_is_one(num_gcd) {
+                                true -> BigDivRem { q: bi_abs(left.num), r: bi_zero(), ok: true },
+                                _ -> bi_div_rem(bi_abs(left.num), num_gcd)
                             };
-                            BigRational { num: num, den: den, neg_zero: 0, valid: 1, _pad: 0 }
+                            let right_num_division: BigDivRem = match bi_is_one(num_gcd) {
+                                true -> BigDivRem { q: bi_abs(right.num), r: bi_zero(), ok: true },
+                                _ -> bi_div_rem(bi_abs(right.num), num_gcd)
+                            };
+                            let left_den_division: BigDivRem = match bi_is_one(den_gcd) {
+                                true -> BigDivRem { q: left.den, r: bi_zero(), ok: true },
+                                _ -> bi_div_rem(left.den, den_gcd)
+                            };
+                            let right_den_division: BigDivRem = match bi_is_one(den_gcd) {
+                                true -> BigDivRem { q: right.den, r: bi_zero(), ok: true },
+                                _ -> bi_div_rem(right.den, den_gcd)
+                            };
+                            match left_num_division.ok && right_num_division.ok && left_den_division.ok && right_den_division.ok {
+                                false -> br_invalid(),
+                                true -> {
+                                    let raw_num: BigInt = bi_mul(left_num_division.q, right_den_division.q);
+                                    let den: BigInt = bi_mul(left_den_division.q, right_num_division.q);
+                                    match raw_num.overflow != 0 || den.overflow != 0 || den.len == 0 {
+                                        true -> br_invalid(),
+                                        _ -> {
+                                            let num: BigInt = match neg_sign {
+                                                true -> bi_negate(raw_num),
+                                                _ -> raw_num
+                                            };
+                                            BigRational { num: num, den: den, neg_zero: 0, valid: 1, _pad: 0 }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -3391,23 +3435,47 @@ machine br_to_ieee_bits(
         ) as i64;
         let min_exp: i64 = 1 - bias;
         let max_exp: i64 = bias;
+        let half_subnormal_exp: i64 = min_exp - (frac_bits as i64) - 1;
         let precision: i64 = (frac_bits + 1) as i64;
         let abs_num: BigInt = bi_abs(rational.num);
         let exponent: i64 = br_floor_log2(abs_num, rational.den);
-        let subnormal: bool = exponent < min_exp;
-        let shift: i64 = match subnormal {
-            true -> (frac_bits as i64) - min_exp,
-            _ -> precision - 1 - exponent
+        let all_exp: u64 = (1u64 << (exp_bits as u8)) - 1;
+        let max_fin_exp: u64 = match all_exp >= 1 {
+            true -> all_exp - 1,
+            _ -> 0
         };
-        let rounded: RoundedQuotient = rounded_scaled_quotient(abs_num, rational.den, shift, is_negative, rounding);
-        let significand: u64 = rounded.value;
-        transition !rounded.ok {
-            true -> (((1u64 << (exp_bits as u8)) - 1) << (frac_bits as u8)) | (1u64 << ((frac_bits - 1) as u8)),
-            _ ->
-                match subnormal {
-                    true -> finish_subnormal(significand, frac_bits, sign),
-                    _ -> finish_normal(significand, exponent, max_exp, bias, exp_bits, frac_bits, is_negative, rounding, sign)
+        transition exponent > max_exp {
+            true ->
+                match rounding_overflows_to_inf(is_negative, rounding) {
+                    true -> sign | u64_wrap_shl(all_exp, frac_bits),
+                    _ -> sign | u64_wrap_shl(max_fin_exp, frac_bits) | ((1u64 << (frac_bits as u8)) - 1)
+                },
+            _ -> {
+                transition exponent < half_subnormal_exp {
+                    true ->
+                        match (rounding == IEEE_RTP && !is_negative) || (rounding == IEEE_RTN && is_negative) {
+                            true -> sign | 1u64,
+                            _ -> sign
+                        },
+                    _ -> {
+                        let subnormal: bool = exponent < min_exp;
+                        let shift: i64 = match subnormal {
+                            true -> (frac_bits as i64) - min_exp,
+                            _ -> precision - 1 - exponent
+                        };
+                        let rounded: RoundedQuotient = rounded_scaled_quotient(abs_num, rational.den, shift, is_negative, rounding);
+                        let significand: u64 = rounded.value;
+                        transition !rounded.ok {
+                            true -> (((1u64 << (exp_bits as u8)) - 1) << (frac_bits as u8)) | (1u64 << ((frac_bits - 1) as u8)),
+                            _ ->
+                                match subnormal {
+                                    true -> finish_subnormal(significand, frac_bits, sign),
+                                    _ -> finish_normal(significand, exponent, max_exp, bias, exp_bits, frac_bits, is_negative, rounding, sign)
+                                }
+                        }
+                    }
                 }
+            }
         }
     }
 
