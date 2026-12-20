@@ -43885,7 +43885,10 @@ machine bad_mut_read(bodies: @mutable [Body], cslot: u64) -> u64
     requires cslot < bodies.length
 {
     transition !(bodies[cslot].def_count > MAX_VALS) {
-        true -> need_le_max(bodies[cslot].def_count),
+        true -> {
+            bodies[cslot].def_count = 99u64;
+            need_le_max(bodies[cslot].def_count)
+        },
         false -> 0u64
     }
 }
@@ -47831,6 +47834,784 @@ public machine main() -> u8 {
 
     return programs, refusals
 
+def deref_mutable_record_copy_ranking_call_local_unshifted_field_order_and_record_match_bool_pr204_cases():
+    def neg_case(name, src, status, needle, last=False):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        idx = src.rindex(needle) if last else src.index(needle)
+        return (name, pkt, (status, rows[0][1] + idx))
+
+    deref_record_copy_ok = rb"""
+data Plan [copy] {
+    function_count: u64;
+    wide_limit: u64;
+}
+data RunOut [copy] {
+    status: u64;
+    val: u64;
+}
+
+machine loop_rules(plan: @mutable Plan, out: @mutable RunOut)
+    requires plan.function_count <= 64u64 && plan.wide_limit <= 4294967296u64
+{
+    out.val = plan.function_count;
+}
+
+machine read_plan(plan: @Plan) -> u64
+    requires plan.function_count <= 64u64 && plan.wide_limit <= 4294967296u64
+{
+    plan.function_count
+}
+
+machine run_mut(plan: @mutable Plan) -> RunOut {
+    mutable run_out: RunOut;
+    match plan.function_count > 64u64 || plan.wide_limit > 4294967296u64 {
+        true -> run_out,
+        false -> {
+            mutable working: Plan = $plan;
+            loop_rules(@mutable working, @mutable run_out);
+            run_out
+        }
+    }
+}
+
+machine run_imm(plan: @mutable Plan) -> u64 {
+    match plan.function_count > 64u64 || plan.wide_limit > 4294967296u64 {
+        true -> 0u64,
+        false -> {
+            let working: Plan = $plan;
+            read_plan(@working)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable p: Plan = Plan { function_count: 20u64, wide_limit: 4294967296u64 };
+    let r: RunOut = run_mut(@mutable p);
+    let v: u64 = run_imm(@mutable p);
+    match r.val == 20u64 && v == 20u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    deref_record_copy_clobbered_bad = rb"""
+data Plan [copy] {
+    function_count: u64;
+    extra: u64;
+}
+data RunOut [copy] {
+    val: u64;
+}
+
+machine loop_rules(plan: @mutable Plan, out: @mutable RunOut)
+    requires plan.function_count <= 64u64
+{
+    out.val = plan.function_count;
+}
+
+machine run_mut(plan: @mutable Plan) -> RunOut {
+    mutable run_out: RunOut;
+    match plan.function_count > 64u64 {
+        true -> run_out,
+        false -> {
+            mutable working: Plan = $plan;
+            working.function_count = 99u64;
+            loop_rules(@mutable working, @mutable run_out);
+            run_out
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable p: Plan = Plan { function_count: 10u64, extra: 0u64 };
+    let _r: RunOut = run_mut(@mutable p);
+    42u8
+}
+"""
+
+    deref_record_copy_unguarded_bad = rb"""
+data Plan [copy] {
+    function_count: u64;
+    extra: u64;
+}
+data RunOut [copy] {
+    val: u64;
+}
+
+machine loop_rules(plan: @mutable Plan, out: @mutable RunOut)
+    requires plan.function_count <= 64u64
+{
+    out.val = plan.function_count;
+}
+
+machine run_mut(plan: @mutable Plan) -> RunOut {
+    mutable run_out: RunOut;
+    mutable working: Plan = $plan;
+    loop_rules(@mutable working, @mutable run_out);
+    run_out
+}
+
+public machine main() -> u8 {
+    mutable p: Plan = Plan { function_count: 10u64, extra: 0u64 };
+    let _r: RunOut = run_mut(@mutable p);
+    42u8
+}
+"""
+
+    ranking_call_local_ok = rb"""
+machine mk_u32(x: u32) -> u32 { x }
+
+machine prep(work_len: u32, rem_expands: u32, work_cap: u64, stride: u64) -> u32
+    requires work_cap <= 1024u64 && stride <= 2048u64 && work_cap < stride && (work_len as u64) <= work_cap
+    terminates by stride * (rem_expands as u64) + (work_len as u64)
+{
+    transition rem_expands == 0u32 {
+        true -> work_len,
+        _ -> {
+            let next_w: u32 = mk_u32(work_len);
+            match (next_w as u64) > work_cap {
+                true -> 0u32,
+                _ -> prep(next_w, rem_expands - 1u32, work_cap, stride)
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    match prep(42u32, 2u32, 100u64, 101u64) == 42u32 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    ranking_call_local_unguarded_bad = rb"""
+machine mk_u32(x: u32) -> u32 { x }
+
+machine prep(work_len: u32, rem_expands: u32, work_cap: u64, stride: u64) -> u32
+    requires work_cap <= 1024u64 && stride <= 2048u64 && work_cap < stride && (work_len as u64) <= work_cap
+    terminates by stride * (rem_expands as u64) + (work_len as u64)
+{
+    transition rem_expands == 0u32 {
+        true -> work_len,
+        _ -> {
+            let next_w: u32 = mk_u32(work_len);
+            prep(next_w, rem_expands - 1u32, work_cap, stride)
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    ranking_call_local_weak_cap_bad = rb"""
+machine mk_u32(x: u32) -> u32 { x }
+
+machine prep(work_len: u32, rem_expands: u32, work_cap: u64, stride: u64) -> u32
+    requires work_cap <= 1024u64 && stride <= 2048u64 && work_cap < stride && (work_len as u64) <= work_cap
+    terminates by stride * (rem_expands as u64) + (work_len as u64)
+{
+    transition rem_expands == 0u32 {
+        true -> work_len,
+        _ -> {
+            let next_w: u32 = mk_u32(work_len);
+            match (next_w as u64) > stride {
+                true -> 0u32,
+                _ -> prep(next_w, rem_expands - 1u32, work_cap, stride)
+            }
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    unshifted_field_order_ok = rb"""
+data Tbl {
+    pkg_count: u64;
+    root_idx: u64;
+}
+
+machine step_direct(table: @Tbl, cur: u64, count: u64) -> u64
+    requires table.pkg_count <= 64u64 && count <= table.pkg_count
+    terminates by table.pkg_count - count
+{
+    transition cur != table.root_idx {
+        true -> {
+            let next_count: u64 = count + 1u64;
+            match next_count > table.pkg_count {
+                true -> 0u64,
+                _ -> step_direct(table, 0u64, next_count)
+            }
+        },
+        _ -> count
+    }
+}
+
+machine step_nested(table: @Tbl, cur: u64, count: u64) -> u64
+    requires table.pkg_count <= 64u64 && count <= table.pkg_count
+    terminates by table.pkg_count - count
+{
+    transition cur != table.root_idx {
+        true -> {
+            let next_count: u64 = count + 1u64;
+            match next_count > 100u64 {
+                true -> 0u64,
+                _ -> match next_count > table.pkg_count {
+                    true -> 0u64,
+                    _ -> match cur == 99u64 {
+                        true -> 0u64,
+                        _ -> step_nested(table, 0u64, next_count)
+                    }
+                }
+            }
+        },
+        _ -> count
+    }
+}
+
+public machine main() -> u8 {
+    let t: Tbl = Tbl { pkg_count: 10u64, root_idx: 0u64 };
+    let a: u64 = step_direct(@t, 1u64, 0u64);
+    let b: u64 = step_nested(@t, 1u64, 0u64);
+    match a == 1u64 && b == 1u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    unshifted_field_order_unguarded_bad = rb"""
+data Tbl {
+    pkg_count: u64;
+    root_idx: u64;
+}
+
+machine step(table: @Tbl, cur: u64, count: u64) -> u64
+    requires table.pkg_count <= 64u64 && count <= table.pkg_count
+    terminates by table.pkg_count - count
+{
+    transition cur != table.root_idx {
+        true -> {
+            let next_count: u64 = count + 1u64;
+            step(table, 0u64, next_count)
+        },
+        _ -> count
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    unshifted_field_order_strict_bad = rb"""
+data Tbl {
+    pkg_count: u64;
+    root_idx: u64;
+}
+
+machine need_strict(table: @Tbl, count: u64) -> u64
+    requires table.pkg_count <= 64u64 && count < table.pkg_count
+{
+    count
+}
+
+machine caller(table: @Tbl, count: u64) -> u64
+    requires table.pkg_count <= 64u64 && count <= table.pkg_count
+{
+    let next_count: u64 = count + 1u64;
+    match next_count > table.pkg_count {
+        true -> 0u64,
+        _ -> need_strict(table, next_count)
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    record_match_bool_ok = rb"""
+data OpenOut {
+    ok: bool;
+    needs_opening: bool;
+}
+
+machine helper(x: u64) -> OpenOut {
+    OpenOut { ok: true, needs_opening: x == 0u64 }
+}
+
+machine check_open(schemas: @[u64], sidx: u64, erased: bool) -> u64 {
+    let open_res: OpenOut = match sidx < schemas.length && !erased {
+        true -> helper(sidx),
+        _ -> OpenOut { ok: true, needs_opening: false }
+    };
+    match !open_res.ok {
+        true -> 0u64,
+        _ -> match open_res.needs_opening {
+            true -> {
+                let s: u64 = schemas[sidx];
+                s
+            },
+            _ -> 0u64
+        }
+    }
+}
+
+machine check_flipped(schemas: @[u64], sidx: u64) -> u64 {
+    let open_res: OpenOut = match sidx >= schemas.length {
+        true -> OpenOut { ok: true, needs_opening: false },
+        _ -> helper(sidx)
+    };
+    match open_res.needs_opening {
+        true -> schemas[sidx],
+        _ -> 0u64
+    }
+}
+
+machine check_direct_lit(schemas: @[u64], sidx: u64) -> u64 {
+    let open_res: OpenOut = OpenOut { ok: true, needs_opening: sidx < schemas.length };
+    match open_res.needs_opening {
+        true -> schemas[sidx],
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    let xs: [u64; 1] = [14u64];
+    let a: u64 = check_open(@xs[..], 0u64, false);
+    let b: u64 = check_flipped(@xs[..], 0u64);
+    let c: u64 = check_direct_lit(@xs[..], 0u64);
+    match a == 14u64 && b == 14u64 && c == 14u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    record_match_bool_nondead_bad = rb"""
+data OpenOut {
+    ok: bool;
+    needs_opening: bool;
+}
+
+machine helper(x: u64) -> OpenOut {
+    OpenOut { ok: true, needs_opening: x == 0u64 }
+}
+
+machine check_open(schemas: @[u64], sidx: u64, erased: bool) -> u64 {
+    let open_res: OpenOut = match sidx < schemas.length && !erased {
+        true -> helper(sidx),
+        _ -> OpenOut { ok: true, needs_opening: true }
+    };
+    match open_res.needs_opening {
+        true -> schemas[sidx],
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    record_match_bool_mut_rec_bad = rb"""
+data OpenOut {
+    ok: bool;
+    needs_opening: bool;
+}
+
+machine helper(x: u64) -> OpenOut {
+    OpenOut { ok: true, needs_opening: x == 0u64 }
+}
+
+machine check_open(schemas: @[u64], sidx: u64, erased: bool) -> u64 {
+    mutable open_res: OpenOut = match sidx < schemas.length && !erased {
+        true -> helper(sidx),
+        _ -> OpenOut { ok: true, needs_opening: false }
+    };
+    match open_res.needs_opening {
+        true -> schemas[sidx],
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    record_match_bool_mut_idx_bad = rb"""
+data OpenOut {
+    ok: bool;
+    needs_opening: bool;
+}
+
+machine helper(x: u64) -> OpenOut {
+    OpenOut { ok: true, needs_opening: x == 0u64 }
+}
+
+machine check_open(schemas: @[u64], init: u64) -> u64 {
+    mutable sidx: u64 = init;
+    let open_res: OpenOut = match sidx < schemas.length {
+        true -> helper(sidx),
+        _ -> OpenOut { ok: true, needs_opening: false }
+    };
+    sidx = 999u64;
+    match open_res.needs_opening {
+        true -> schemas[sidx],
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    p1 = encode([("app", 0)], [], [(0, deref_record_copy_ok)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, ranking_call_local_ok)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, unshifted_field_order_ok)], 0, b"main", paths=["main.omg"])[0]
+    p4 = encode([("app", 0)], [], [(0, record_match_bool_ok)], 0, b"main", paths=["main.omg"])[0]
+
+    return (
+        [
+            ("deref-mutable-record-copy-entry-bound-pr204", p1, 42),
+            ("ranking-guarded-call-local-widened-cell-pr204", p2, 42),
+            ("unshifted-succ-local-field-order-pr204", p3, 42),
+            ("record-match-bool-field-contrapositive-pr204", p4, 42),
+        ],
+        [
+            neg_case("deref-mutable-record-copy-clobbered-refused-pr204", deref_record_copy_clobbered_bad, 2, b"loop_rules(@mutable working", last=True),
+            neg_case("deref-mutable-record-copy-unguarded-refused-pr204", deref_record_copy_unguarded_bad, 2, b"loop_rules(@mutable working", last=True),
+            neg_case("ranking-guarded-call-local-unguarded-refused-pr204", ranking_call_local_unguarded_bad, 2, b"prep(next_w", last=True),
+            neg_case("ranking-guarded-call-local-weak-cap-refused-pr204", ranking_call_local_weak_cap_bad, 2, b"prep(next_w", last=True),
+            neg_case("unshifted-succ-local-field-order-unguarded-refused-pr204", unshifted_field_order_unguarded_bad, 2, b"step(table", last=True),
+            neg_case("unshifted-succ-local-field-order-strict-refused-pr204", unshifted_field_order_strict_bad, 2, b"need_strict(table", last=True),
+            neg_case("record-match-bool-field-nondead-fallback-refused-pr204", record_match_bool_nondead_bad, 2, b"schemas[sidx]"),
+            neg_case("record-match-bool-field-mutable-record-refused-pr204", record_match_bool_mut_rec_bad, 2, b"schemas[sidx]"),
+            neg_case("record-match-bool-field-mutable-index-refused-pr204", record_match_bool_mut_idx_bad, 2, b"schemas[sidx]"),
+        ],
+    )
+
+
+
+
+def dyn_weight_widened_add_commutative_wide_triple_and_chained_min_slice_pr205_cases():
+    def neg_case(name, src, status, needle, last=False):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        idx = src.rindex(needle) if last else src.index(needle)
+        return (name, pkt, (status, rows[0][1] + idx))
+
+    dyn_weight_add_ok = rb"""
+machine prep(work_len: u32, rem_expands: u32, work_cap: u64, stride: u64) -> u32
+    requires work_cap <= 1024u64 && stride <= 2048u64 && work_cap < stride && (work_len as u64) <= work_cap
+    terminates by stride * (rem_expands as u64) + (work_len as u64)
+{
+    let w1: u64 = work_len as u64;
+    match w1 + 2u64 > work_cap || rem_expands == 0u32 {
+        true -> work_len,
+        _ -> {
+            let next_w: u32 = work_len + 2u32;
+            prep(next_w, rem_expands - 1u32, work_cap, stride)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    match prep(40u32, 1u32, 100u64, 101u64) == 42u32 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    dyn_weight_add_weak_guard_bad = rb"""
+machine prep(work_len: u32, rem_expands: u32, work_cap: u64, stride: u64) -> u32
+    requires work_cap <= 1024u64 && stride <= 2048u64 && work_cap < stride && (work_len as u64) <= work_cap
+    terminates by stride * (rem_expands as u64) + (work_len as u64)
+{
+    let w1: u64 = work_len as u64;
+    match w1 + 1u64 > work_cap || rem_expands == 0u32 {
+        true -> work_len,
+        _ -> {
+            let next_w: u32 = work_len + 2u32;
+            prep(next_w, rem_expands - 1u32, work_cap, stride)
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    dyn_weight_add_nonstrict_stride_bad = rb"""
+machine prep(work_len: u32, rem_expands: u32, work_cap: u64, stride: u64) -> u32
+    requires work_cap <= 1024u64 && stride <= 2048u64 && work_cap <= stride && (work_len as u64) <= work_cap
+    terminates by stride * (rem_expands as u64) + (work_len as u64)
+{
+    let w1: u64 = work_len as u64;
+    match w1 + 2u64 > work_cap || rem_expands == 0u32 {
+        true -> work_len,
+        _ -> {
+            let next_w: u32 = work_len + 2u32;
+            prep(next_w, rem_expands - 1u32, work_cap, stride)
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    wide_triple_comm_ok = rb"""
+machine walk_a(
+    stack_cap: u64,
+    stack_top: u64,
+    remaining_seen: u64,
+    remaining_steps: u64
+) -> u64
+    requires stack_cap <= 1073741824u64 && stack_top <= stack_cap
+    requires remaining_seen <= 1073741824u64 && remaining_steps <= 4294967295u64
+    terminates by remaining_steps + 1073741825u64 * remaining_seen + stack_top
+{
+    match remaining_steps > 0u64 {
+        true -> walk_a(stack_cap, stack_top, remaining_seen, remaining_steps - 1u64),
+        false -> match remaining_seen > 0u64 && stack_top < stack_cap {
+            true -> walk_a(stack_cap, stack_top + 1u64, remaining_seen - 1u64, remaining_steps),
+            false -> match stack_top > 0u64 {
+                true -> walk_a(stack_cap, stack_top - 1u64, remaining_seen, remaining_steps),
+                false -> 21u64
+            }
+        }
+    }
+}
+
+machine walk_b(
+    stack_cap: u64,
+    stack_top: u64,
+    remaining_seen: u64,
+    remaining_steps: u64
+) -> u64
+    requires stack_cap <= 1073741824u64 && stack_top <= stack_cap
+    requires remaining_seen <= 1073741824u64 && remaining_steps <= 4294967295u64
+    terminates by remaining_steps + remaining_seen * 1073741825u64 + stack_top
+{
+    match remaining_seen > 0u64 && stack_top < stack_cap {
+        true -> walk_b(stack_cap, stack_top + 1u64, remaining_seen - 1u64, remaining_steps),
+        false -> match stack_top > 0u64 {
+            true -> walk_b(stack_cap, stack_top - 1u64, remaining_seen, remaining_steps),
+            false -> 21u64
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let a: u64 = walk_a(10u64, 0u64, 2u64, 1u64);
+    let b: u64 = walk_b(10u64, 0u64, 2u64, 1u64);
+    match a == 21u64 && b == 21u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    wide_triple_overflow_bad = rb"""
+machine walk_ovf(
+    stack_cap: u64,
+    stack_top: u64,
+    remaining_seen: u64,
+    remaining_steps: u64
+) -> u64
+    requires stack_cap <= 1073741824u64 && stack_top <= stack_cap
+    requires remaining_steps <= 4294967295u64
+    terminates by remaining_steps + 1073741825u64 * remaining_seen + stack_top
+{
+    match stack_top > 0u64 {
+        true -> walk_ovf(stack_cap, stack_top - 1u64, remaining_seen, remaining_steps),
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    wide_triple_nondec_bad = rb"""
+machine walk_bad(
+    stack_cap: u64,
+    stack_top: u64,
+    remaining_seen: u64,
+    remaining_steps: u64
+) -> u64
+    requires stack_cap <= 1073741824u64 && stack_top <= stack_cap
+    requires remaining_seen <= 1073741824u64 && remaining_steps <= 4294967295u64
+    terminates by remaining_steps + 1073741825u64 * remaining_seen + stack_top
+{
+    match stack_top < stack_cap {
+        true -> walk_bad(stack_cap, stack_top + 1u64, remaining_seen, remaining_steps),
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    chained_min_slice_ok = rb"""
+const MAX_ENT: u64 = 1024u64;
+
+data St [copy] {
+    entry_count: u64;
+}
+
+machine find_cap(hashes: @[u64], entries: @[u64], count: u64) -> u64
+    requires count <= hashes.length && count <= entries.length
+{
+    count
+}
+
+machine find_strict(hashes: @[u64], entries: @[u64], idx: u64) -> u64
+    requires idx < hashes.length && idx < entries.length
+{
+    hashes[idx]
+}
+
+machine ins(hashes: @mutable [u64], entries: @mutable [u64], state: @mutable St) -> u64 {
+    let cap_pair: u64 = match hashes.length <= entries.length {
+        true -> hashes.length,
+        false -> entries.length
+    };
+    let entry_cap: u64 = match cap_pair <= MAX_ENT {
+        true -> cap_pair,
+        false -> MAX_ENT
+    };
+    match state.entry_count > entry_cap {
+        true -> 0u64,
+        false -> {
+            let n: u64 = find_cap(@hashes[..], @entries[..], state.entry_count);
+            match state.entry_count < entry_cap {
+                true -> find_strict(@hashes[..], @entries[..], state.entry_count),
+                false -> n
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable h: [u64; 2] = [42u64, 7u64];
+    mutable e: [u64; 2] = [3u64, 4u64];
+    mutable st: St = St { entry_count: 0u64 };
+    match ins(@mutable h[..], @mutable e[..], @mutable st) == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    chained_min_max_swap_bad = rb"""
+const MAX_ENT: u64 = 1024u64;
+
+data St [copy] {
+    entry_count: u64;
+}
+
+machine find_cap(hashes: @[u64], entries: @[u64], count: u64) -> u64
+    requires count <= hashes.length && count <= entries.length
+{
+    count
+}
+
+machine ins(hashes: @mutable [u64], entries: @mutable [u64], state: @mutable St) -> u64 {
+    let cap_pair: u64 = match hashes.length <= entries.length {
+        true -> entries.length,
+        false -> hashes.length
+    };
+    let entry_cap: u64 = match cap_pair <= MAX_ENT {
+        true -> cap_pair,
+        false -> MAX_ENT
+    };
+    match state.entry_count > entry_cap {
+        true -> 0u64,
+        false -> find_cap(@hashes[..], @entries[..], state.entry_count)
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    chained_min_wrong_slice_bad = rb"""
+const MAX_ENT: u64 = 1024u64;
+
+data St [copy] {
+    entry_count: u64;
+}
+
+machine find_cap(hashes: @[u64], entries: @[u64], count: u64) -> u64
+    requires count <= hashes.length && count <= entries.length
+{
+    count
+}
+
+machine ins(hashes: @mutable [u64], entries: @mutable [u64], other: @[u64], state: @mutable St) -> u64 {
+    let cap_pair: u64 = match hashes.length <= other.length {
+        true -> hashes.length,
+        false -> other.length
+    };
+    let entry_cap: u64 = match cap_pair <= MAX_ENT {
+        true -> cap_pair,
+        false -> MAX_ENT
+    };
+    match state.entry_count > entry_cap {
+        true -> 0u64,
+        false -> find_cap(@hashes[..], @entries[..], state.entry_count)
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    chained_min_strict_when_le_bad = rb"""
+const MAX_ENT: u64 = 1024u64;
+
+data St [copy] {
+    entry_count: u64;
+}
+
+machine find_strict(hashes: @[u64], idx: u64) -> u64
+    requires idx < hashes.length
+{
+    hashes[idx]
+}
+
+machine ins(hashes: @mutable [u64], entries: @mutable [u64], state: @mutable St) -> u64 {
+    let cap_pair: u64 = match hashes.length <= entries.length {
+        true -> hashes.length,
+        false -> entries.length
+    };
+    let entry_cap: u64 = match cap_pair <= MAX_ENT {
+        true -> cap_pair,
+        false -> MAX_ENT
+    };
+    match state.entry_count > entry_cap {
+        true -> 0u64,
+        false -> find_strict(@hashes[..], state.entry_count)
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    p1 = encode([("app", 0)], [], [(0, dyn_weight_add_ok)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, wide_triple_comm_ok)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, chained_min_slice_ok)], 0, b"main", paths=["main.omg"])[0]
+
+    return (
+        [
+            ("dyn-weight-entry-bridge-widened-add-pr205", p1, 42),
+            ("commutative-wide-weighted-triple-rank-pr205", p2, 42),
+            ("chained-min-match-slice-bound-pr205", p3, 42),
+        ],
+        [
+            neg_case("dyn-weight-entry-bridge-weak-add-guard-refused-pr205", dyn_weight_add_weak_guard_bad, 2, b"prep(next_w", last=True),
+            neg_case("dyn-weight-entry-bridge-nonstrict-stride-refused-pr205", dyn_weight_add_nonstrict_stride_bad, 1, b"machine prep("),
+            neg_case("commutative-wide-weighted-triple-overflow-refused-pr205", wide_triple_overflow_bad, 1, b"machine walk_ovf("),
+            neg_case("commutative-wide-weighted-triple-nondec-refused-pr205", wide_triple_nondec_bad, 2, b"walk_bad(stack_cap", last=True),
+            neg_case("chained-min-match-max-swap-refused-pr205", chained_min_max_swap_bad, 2, b"find_cap(@hashes", last=True),
+            neg_case("chained-min-match-wrong-slice-refused-pr205", chained_min_wrong_slice_bad, 2, b"find_cap(@hashes", last=True),
+            neg_case("chained-min-match-strict-when-le-refused-pr205", chained_min_strict_when_le_bad, 2, b"find_strict(@hashes", last=True),
+        ],
+    )
+
+
 
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
@@ -48453,6 +49234,12 @@ if __name__ == "__main__":
     b10_pr203_pos, b10_pr203_neg = exit_slice_plus_const_post_inc_call_and_entry_field_chain_pr203_cases()
     programs.extend(b10_pr203_pos)
     refusals.extend(b10_pr203_neg)
+    dm_pr204_pos, dm_pr204_neg = deref_mutable_record_copy_ranking_call_local_unshifted_field_order_and_record_match_bool_pr204_cases()
+    programs.extend(dm_pr204_pos)
+    refusals.extend(dm_pr204_neg)
+    dw_pr205_pos, dw_pr205_neg = dyn_weight_widened_add_commutative_wide_triple_and_chained_min_slice_pr205_cases()
+    programs.extend(dw_pr205_pos)
+    refusals.extend(dw_pr205_neg)
     run_cases(__doc__, programs, refusals)
 
 
