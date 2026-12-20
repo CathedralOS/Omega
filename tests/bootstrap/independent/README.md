@@ -15,6 +15,41 @@ python3 tests/bootstrap/independent/construct.py --with-build-sources --input bu
 python3 -m unittest discover -s tests/bootstrap/independent -p test_construct.py
 ```
 
+## Refresh the compiler's Product registrations
+
+[hosted-product.sources](hosted-product.sources) records the application,
+package roots and Product edges from the ordinary Linux Build observer.
+The observer runs only when refreshing or comparing a snapshot. Bootstrap
+reads the reviewed rows directly. The implicit core, system role and private
+preparing Build registrations remain in `HOSTED_INPUTS` in [construct.py](construct.py).
+
+From the repository root, run the observer on the complete source tree.
+Use a separate output directory so a failed observation leaves the pinned
+graph intact.
+
+```sh
+mbx build --release -p package-manager --example bootstrap-hosted-build
+work=$(mktemp -d)
+observer="${CARGO_TARGET_DIR:-target}/release/examples/bootstrap-hosted-build"
+OMEGA_LIBRARY_ROOT="$PWD/source/library" "$observer" "$PWD" "$work/build" > "$work/plan.tsv" &&
+  grep -E '^(application|package|edge)[[:space:]]' "$work/plan.tsv" > "$work/hosted-product.sources"
+diff -u tests/bootstrap/independent/hosted-product.sources "$work/hosted-product.sources"
+```
+
+Review changed requesters and suppliers against their Build definitions.
+For intended changes, copy the new rows and rerun the capture checks.
+
+```sh
+cp "$work/hosted-product.sources" tests/bootstrap/independent/hosted-product.sources
+python3 -m unittest discover -s tests/bootstrap/independent -p test_construct.py
+```
+
+The capture assigns ordinal zero to the application and preserves plan
+order for other observed packages. The core follows them. Revision replay
+reads the graph from the selected commit, including the original ordering
+of deployments which predate this file. The [hosted replay](WHOLE_REQUEST.md)
+compares the evaluated plan against the encoded packet.
+
 ## Probe compiler package closures
 
 Build the native Epsilon constructor once on Linux x86-64 with a release
