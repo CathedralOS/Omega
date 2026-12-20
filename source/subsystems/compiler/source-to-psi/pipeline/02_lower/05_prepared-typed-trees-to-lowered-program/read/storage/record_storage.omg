@@ -513,9 +513,12 @@ public machine plain_storage(
     let plain: bool = definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR && (definition.generics.type_parameters.count == 0
         || (defaulting && application != 0)) && definition.generics.lifetime_parameters.count == 0 && definition.cleanup_selection.arena_index == 0
         && definition.quotient.carrier.arena_index == 0 && definition.retired.count == 0;
-    transition plain && first > 0 && count > 0 {
-        false -> false,
-        true -> {
+    transition {
+        !plain -> false,
+        count == 0 ->
+            defaulting && definition.supply_mode == |semantics|::SUPPLY_CHECKED_SHAPE && definition.requires_facts.count == 0 && definition.generics.type_parameters.count == 0,
+        first == 0 -> false,
+        _ -> {
             let base: u64 = first - 1;
             base <= tables.data_members.length && count <= tables.data_members.length - base && eligible(
                 policy_source,

@@ -4726,3 +4726,27 @@ public machine test_nested_array_update()
     let outside: @[u8] = "data Row [copy] { values: [i32; 2]; } data State { row: Row; } machine update(state: @mutable State) { state.row.values[2] = 5; } machine main() { mutable state: State; update(@mutable state); }";
     require_ok(|envelope|::parse_through_check_text(outside, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
 }
+
+public machine test_float_array_destination()
+    satisfies ProjectedArrayTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let source: @[u8] = "data State { values: [f64; 2]; low: f64; } machine main() { mutable state: State; state.values[0] = 20.5; state.low = state.values[0]; }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0);
+    let wrong_width: @[u8] = "data State { values: [f64; 2]; low: f64; } machine main() { mutable state: State; state.values[0] = 20.5f32; state.low = state.values[0]; }";
+    require_ok(|envelope|::parse_through_check_text(wrong_width, @mutable workspace) in |envelope|::ParseThroughCheckResult::TypeRefused);
+}
+
+public machine test_empty_product_default()
+    satisfies ProjectedArrayTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage06Workspace;
+    let source: @[u8] = "data Context {} machine use_context(context: @mutable Context) {} machine main() { mutable context: Context; use_context(@mutable context); }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let required: @[u8] = "data Context requires self.code > 0 { code: i32; } machine use_context(context: @mutable Context) {} machine main() { mutable context: Context; use_context(@mutable context); }";
+    require_ok(|envelope|::parse_through_check_text(required, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+}
