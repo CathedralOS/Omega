@@ -66,69 +66,69 @@ public machine test_package_policies()
         }
     };
     match |args|::validate_package_option_for_kind(|args|::PackageCommandKind::Install, |args|::PackageOptionKind::To) {
-        |args|::PackageArgumentStatus::OptionNotValidForKind -> {},
+        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::OptionNotValidForKind),
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_package_option_for_kind(|args|::PackageCommandKind::Update, |args|::PackageOptionKind::Package) {
-        |args|::PackageArgumentStatus::PackageOnlyInstall -> {},
+        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::PackageOnlyInstall),
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_package_option_for_kind(|args|::PackageCommandKind::Update, |args|::PackageOptionKind::As) {
-        |args|::PackageArgumentStatus::AsOnlyInstall -> {},
+        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::AsOnlyInstall),
         _ -> {
             crash Trap;
         }
     };
 
     match |args|::validate_package_positional(|args|::PackageCommandKind::Install, 1u64, false, false) {
-        |args|::PackageArgumentStatus::InstallMultipleSources -> {},
+        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::InstallMultipleSources),
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_package_positional(|args|::PackageCommandKind::Update, 1u64, false, true) {
-        |args|::PackageArgumentStatus::DuplicatePositional -> {},
+        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::DuplicatePositional),
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_package_positional(|args|::PackageCommandKind::Update, 0u64, true, false) {
-        |args|::PackageArgumentStatus::EmptyPositional -> {},
+        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::EmptyPositional),
         _ -> {
             crash Trap;
         }
     };
 
     match |args|::validate_package_command_combination(|args|::PackageCommandKind::Install, false, true, false, true, 0u64, false, false, false, false, false) {
-        |args|::PackageArgumentStatus::DiscardReviewWithGrants -> {},
+        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::DiscardReviewWithGrants),
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_package_command_combination(|args|::PackageCommandKind::Install, true, true, false, false, 0u64, false, false, false, false, false) {
-        |args|::PackageArgumentStatus::ResumeAndDiscardReview -> {},
+        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::ResumeAndDiscardReview),
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_package_command_combination(|args|::PackageCommandKind::Install, false, true, true, false, 0u64, false, false, false, false, false) {
-        |args|::PackageArgumentStatus::DiscardReviewAndAcceptAll -> {},
+        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::DiscardReviewAndAcceptAll),
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_package_command_combination(|args|::PackageCommandKind::Update, true, false, false, false, 0u64, true, false, false, false, false) {
-        |args|::PackageArgumentStatus::ResumeOrDiscardWithSelection -> {},
+        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::ResumeOrDiscardWithSelection),
         _ -> {
             crash Trap;
         }
     };
     match |args|::validate_package_command_combination(|args|::PackageCommandKind::Install, false, false, false, false, 0u64, false, false, false, false, false) {
-        |args|::PackageArgumentStatus::InstallMissingSource -> {},
+        |args|::PackageArgumentStatus::Rejected { issue } -> assert_true(issue in |args|::PackageArgumentIssue::InstallMissingSource),
         _ -> {
             crash Trap;
         }

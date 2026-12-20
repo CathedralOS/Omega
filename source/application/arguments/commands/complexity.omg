@@ -259,7 +259,10 @@ machine parse_complexity_loop(
                                             }
                                         },
                                         length > 0u64 && token[0u64] == 45u8 ->
-                                            |request|::Invocation::ComplexityUsage { reason: |request|::ComplexityUsageReason::UnknownFlag },
+                                            |request|::Invocation::UnknownOption {
+                                                command: |request|::OptionCommand::Complexity,
+                                                length: length
+                                            },
                                         state.has_root ->
                                             |request|::Invocation::ComplexityUsage {
                                                 reason: |request|::ComplexityUsageReason::UnexpectedPositional

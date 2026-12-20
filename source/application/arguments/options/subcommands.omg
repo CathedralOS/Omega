@@ -22,6 +22,10 @@ public data PackageOptionKind [copy] {
 
 public data PackageArgumentStatus [copy] {
     case Valid;
+    case Rejected(issue: PackageArgumentIssue);
+}
+
+public data PackageArgumentIssue [copy] {
     case OptionNotValidForKind;
     case PackageOnlyInstall;
     case AsOnlyInstall;
@@ -177,22 +181,22 @@ public machine validate_package_option_for_kind(
         PackageOptionKind::Rev ->
             match kind {
                 PackageCommandKind::Install -> PackageArgumentStatus::Valid,
-                PackageCommandKind::Update -> PackageArgumentStatus::OptionNotValidForKind
+                PackageCommandKind::Update -> PackageArgumentStatus::Rejected { issue: PackageArgumentIssue::OptionNotValidForKind }
             },
         PackageOptionKind::To ->
             match kind {
                 PackageCommandKind::Update -> PackageArgumentStatus::Valid,
-                PackageCommandKind::Install -> PackageArgumentStatus::OptionNotValidForKind
+                PackageCommandKind::Install -> PackageArgumentStatus::Rejected { issue: PackageArgumentIssue::OptionNotValidForKind }
             },
         PackageOptionKind::Package ->
             match kind {
                 PackageCommandKind::Install -> PackageArgumentStatus::Valid,
-                PackageCommandKind::Update -> PackageArgumentStatus::PackageOnlyInstall
+                PackageCommandKind::Update -> PackageArgumentStatus::Rejected { issue: PackageArgumentIssue::PackageOnlyInstall }
             },
         PackageOptionKind::As ->
             match kind {
                 PackageCommandKind::Install -> PackageArgumentStatus::Valid,
-                PackageCommandKind::Update -> PackageArgumentStatus::AsOnlyInstall
+                PackageCommandKind::Update -> PackageArgumentStatus::Rejected { issue: PackageArgumentIssue::AsOnlyInstall }
             }
     }
 }
@@ -203,21 +207,11 @@ public machine validate_package_positional(
     is_empty: bool,
     is_duplicate: bool
 ) -> PackageArgumentStatus {
-    match is_empty {
-        true -> PackageArgumentStatus::EmptyPositional,
-        false ->
-            match kind {
-                PackageCommandKind::Install ->
-                    match existing_count > 0u64 {
-                        true -> PackageArgumentStatus::InstallMultipleSources,
-                        false -> PackageArgumentStatus::Valid
-                    },
-                PackageCommandKind::Update ->
-                    match is_duplicate {
-                        true -> PackageArgumentStatus::DuplicatePositional,
-                        false -> PackageArgumentStatus::Valid
-                    }
-            }
+    match {
+        is_empty -> PackageArgumentStatus::Rejected { issue: PackageArgumentIssue::EmptyPositional },
+        kind in PackageCommandKind::Install && existing_count > 0 -> PackageArgumentStatus::Rejected { issue: PackageArgumentIssue::InstallMultipleSources },
+        kind in PackageCommandKind::Update && is_duplicate -> PackageArgumentStatus::Rejected { issue: PackageArgumentIssue::DuplicatePositional },
+        _ -> PackageArgumentStatus::Valid
     }
 }
 
@@ -235,33 +229,14 @@ public machine validate_package_command_combination(
     has_targets: bool
 ) -> PackageArgumentStatus {
     let has_selection: bool = positional_count > 0u64 || has_revision || has_alias || has_package || has_build_inputs || has_targets;
-    match discard_review && has_grants {
-        true -> PackageArgumentStatus::DiscardReviewWithGrants,
-        false ->
-            match resume && discard_review {
-                true -> PackageArgumentStatus::ResumeAndDiscardReview,
-                false ->
-                    match discard_review && accept_all {
-                        true -> PackageArgumentStatus::DiscardReviewAndAcceptAll,
-                        false ->
-                            match (resume || discard_review) && has_selection {
-                                true -> PackageArgumentStatus::ResumeOrDiscardWithSelection,
-                                false ->
-                                    match resume || discard_review {
-                                        true -> PackageArgumentStatus::Valid,
-                                        false ->
-                                            match kind {
-                                                PackageCommandKind::Install ->
-                                                    match positional_count == 0u64 {
-                                                        true -> PackageArgumentStatus::InstallMissingSource,
-                                                        false -> PackageArgumentStatus::Valid
-                                                    },
-                                                PackageCommandKind::Update -> PackageArgumentStatus::Valid
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        discard_review && has_grants -> PackageArgumentStatus::Rejected { issue: PackageArgumentIssue::DiscardReviewWithGrants },
+        resume && discard_review -> PackageArgumentStatus::Rejected { issue: PackageArgumentIssue::ResumeAndDiscardReview },
+        discard_review && accept_all -> PackageArgumentStatus::Rejected { issue: PackageArgumentIssue::DiscardReviewAndAcceptAll },
+        (resume || discard_review) && has_selection -> PackageArgumentStatus::Rejected { issue: PackageArgumentIssue::ResumeOrDiscardWithSelection },
+        resume || discard_review -> PackageArgumentStatus::Valid,
+        kind in PackageCommandKind::Install && positional_count == 0 -> PackageArgumentStatus::Rejected { issue: PackageArgumentIssue::InstallMissingSource },
+        _ -> PackageArgumentStatus::Valid
     }
 }
 

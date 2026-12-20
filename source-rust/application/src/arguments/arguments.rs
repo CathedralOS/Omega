@@ -371,6 +371,10 @@ fn set_once<T>(
     Ok(())
 }
 
+fn unrecognized_option(argument: &str) -> String {
+    format!("unrecognized option `{argument}`")
+}
+
 /// Stores a command's one positional argument, refusing an unrecognized
 /// option or a second positional argument.
 fn positional<T>(
@@ -379,10 +383,7 @@ fn positional<T>(
     value: impl FnOnce(OsString) -> Result<T, String>,
 ) -> Result<(), String> {
     if argument.as_encoded_bytes().starts_with(b"-") {
-        return Err(format!(
-            "unrecognized option `{}`",
-            argument.to_string_lossy()
-        ));
+        return Err(unrecognized_option(&argument.to_string_lossy()));
     }
     if slot.is_some() {
         return Err(format!(
@@ -1279,9 +1280,31 @@ mod tests {
     }
 
     #[test]
-    fn inspect_reports_specific_errors() {
-        let error = parse_slice(&["psi", "inspect", "--unknown"]).err().unwrap();
-        assert!(error.contains("unrecognized option `--unknown`"), "{error}");
+    fn unknown_options_keep_their_spelling_before_the_usage_line() {
+        for command in [
+            &["psi", "inspect"][..],
+            &["source", "analyze"],
+            &["source", "complexity"],
+            &["packages", "install"],
+            &["packages", "update"],
+            &["packages", "audit"],
+            &["run"],
+            &["build"],
+        ] {
+            let request =
+                |flag: &str| parse(command.iter().copied().chain([flag]).map(OsString::from));
+            let Ok((Invocation::Help(usage), _)) = request("--help") else {
+                panic!("missing help for {command:?}");
+            };
+            let Err(error) = request("--unknown") else {
+                panic!("accepted an unknown option for {command:?}");
+            };
+            assert_eq!(
+                error.message,
+                format!("unrecognized option `--unknown`\n{usage}"),
+                "{command:?}"
+            );
+        }
     }
 
     #[test]

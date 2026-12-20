@@ -2,6 +2,7 @@
 use arguments/build_inputs.omg as capture;
 use {omega_package_manager}/driver/planning/command_plan.omg as planning;
 use {cli_options}/compile.omg;
+use {cli_options}/subcommands.omg as tokens;
 use {cli_options}/format.omg;
 use {cli_options}/build_section.omg as section;
 
@@ -15,7 +16,6 @@ public data InspectUsageReason [copy] {
     case MultipleProfiles;
     case MissingValue;
     case InvalidMaxBytes;
-    case UnknownFlag;
     case UnexpectedPositional;
     case ArtifactMixedWithSource;
     case ProfileRequiresArtifact;
@@ -91,7 +91,6 @@ public data RunUsageReason [copy] {
     case InvalidWorkBudget;
     case InvalidTrustedArtifact;
     case OfflineUnsupported;
-    case UnknownFlag;
     case UnexpectedPositional;
     case MissingRootPath;
     case MaxBytesRequiresPsi;
@@ -115,7 +114,6 @@ public data AnalyzeUsageReason [copy] {
     case PercentageOutOfRange;
     case MaxBytesRequiresArtifact;
     case NeedSingleInput;
-    case UnknownFlag;
     case UnexpectedPositional;
 }
 
@@ -146,7 +144,6 @@ public data ComplexityUsageReason [copy] {
     case DuplicateFlag;
     case MissingValue;
     case InvalidNumber;
-    case UnknownFlag;
     case UnexpectedPositional;
     case BinariesMustPair;
     case BinariesRequireMeasurements;
@@ -189,7 +186,6 @@ public data RewriteRequest [copy] {
 public data PackagesUsageReason [copy] {
     case DuplicateFlag;
     case MissingValue;
-    case UnknownFlag;
     case UnexpectedPositional;
     case InvalidSourceKind;
     case MixedLocatorAndProject;
@@ -197,19 +193,21 @@ public data PackagesUsageReason [copy] {
     case RevDisallowedForLocal;
     case MissingLocator;
     case EmptyLocator;
-    case OptionNotValidForKind;
-    case PackageOnlyInstall;
-    case AsOnlyInstall;
-    case EmptyPositional;
-    case InstallMultipleSources;
-    case DuplicatePositional;
-    case DiscardReviewWithGrants;
-    case ResumeAndDiscardReview;
-    case DiscardReviewAndAcceptAll;
-    case ResumeOrDiscardWithSelection;
-    case InstallMissingSource;
+    case Selection(issue: |tokens|::PackageArgumentIssue);
     case InvalidGrantService;
     case InvalidGrantCombination;
+}
+
+// A rejected option keeps its bytes in the caller's argument buffer.
+// The command determines which synopsis follows the diagnostic.
+public data OptionCommand [copy] {
+    case Run;
+    case Inspect;
+    case Analyze;
+    case Complexity;
+    case PackagesInstall;
+    case PackagesUpdate;
+    case PackagesAudit;
 }
 
 public data Invocation [copy] {
@@ -222,6 +220,7 @@ public data Invocation [copy] {
     case InputUsage(issue: |capture|::Issue, run: bool);
     case DiscoveryFailed;
     case BuildUsage(reason: |compile|::BuildRefusal);
+    case UnknownOption(command: OptionCommand, length: u64);
     case SectionUsage(issue: |section|::Issue, run: bool);
     case SourceHelp;
     case ParseHelp;

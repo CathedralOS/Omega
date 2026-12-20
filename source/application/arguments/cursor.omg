@@ -108,6 +108,22 @@ public machine take_test_selector(
     }
 }
 
+// Some parsers keep a root path in output and scan options in scratch.
+// On refusal the rejected spelling replaces the path before scratch expires.
+public machine unknown_option(
+    command: |request|::OptionCommand,
+    token: @[u8],
+    output: @mutable [u8]
+) -> |request|::Invocation {
+    transition token.length <= output.length {
+        false -> |request|::Invocation::ReadError,
+        true -> {
+            copy_bytes_loop(token, output, 0);
+            |request|::Invocation::UnknownOption { command: command, length: token.length }
+        }
+    }
+}
+
 public machine copy_bytes_loop(
     src: @[u8],
     dst: @mutable [u8],

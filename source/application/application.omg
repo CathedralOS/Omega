@@ -1,5 +1,6 @@
 use {cli_command_policies}/policy.omg as cmd_policies;
 use {cli_options}/compile.omg;
+use {cli_options}/subcommands.omg as tokens;
 use {backend_target}/explicit_target_set.omg as sets;
 use {cli_options}/build_section.omg as section;
 use arguments/build_inputs.omg as capture;
@@ -33,7 +34,6 @@ machine complexity_usage_message(
         |args|::ComplexityUsageReason::DuplicateFlag -> "duplicate option",
         |args|::ComplexityUsageReason::MissingValue -> "missing option value",
         |args|::ComplexityUsageReason::InvalidNumber -> "option expects a nonnegative integer",
-        |args|::ComplexityUsageReason::UnknownFlag -> "unknown option",
         |args|::ComplexityUsageReason::UnexpectedPositional -> "unexpected extra argument",
         |args|::ComplexityUsageReason::BinariesMustPair -> "--baseline-binary and --candidate-binary must be supplied together",
         |args|::ComplexityUsageReason::BinariesRequireMeasurements -> "--baseline-binary and --candidate-binary require --measurements",
@@ -56,7 +56,6 @@ machine analyze_usage_message(
         |args|::AnalyzeUsageReason::PercentageOutOfRange -> "analysis percentages must be between 0 and 100",
         |args|::AnalyzeUsageReason::MaxBytesRequiresArtifact -> "--max-psi-input-bytes requires --artifact",
         |args|::AnalyzeUsageReason::NeedSingleInput -> "provide exactly one <root.omg> or --artifact <file>",
-        |args|::AnalyzeUsageReason::UnknownFlag -> "unknown option",
         |args|::AnalyzeUsageReason::UnexpectedPositional -> "unexpected extra argument"
     }
 }
@@ -74,7 +73,6 @@ machine inspect_usage_message(
         |args|::InspectUsageReason::MultipleProfiles -> "choose one observation profile action",
         |args|::InspectUsageReason::MissingValue -> "missing option value",
         |args|::InspectUsageReason::InvalidMaxBytes -> "--max-psi-input-bytes requires a nonnegative integer byte count",
-        |args|::InspectUsageReason::UnknownFlag -> "unknown option",
         |args|::InspectUsageReason::UnexpectedPositional -> "unexpected extra argument",
         |args|::InspectUsageReason::ArtifactMixedWithSource -> "--artifact cannot be combined with source inspection arguments",
         |args|::InspectUsageReason::ProfileRequiresArtifact -> "observation profile inspection requires --artifact",
@@ -119,7 +117,6 @@ machine run_usage_message(
         |args|::RunUsageReason::InvalidWorkBudget -> "--psi-work-budget requires a positive u64",
         |args|::RunUsageReason::InvalidTrustedArtifact -> "--trusted-artifact requires the 64 hexadecimal digits issued by the trusted producer",
         |args|::RunUsageReason::OfflineUnsupported -> "omega run does not support --offline",
-        |args|::RunUsageReason::UnknownFlag -> "unrecognized option",
         |args|::RunUsageReason::UnexpectedPositional -> "unexpected extra argument",
         |args|::RunUsageReason::MissingRootPath -> "missing root Omega source path",
         |args|::RunUsageReason::MaxBytesRequiresPsi -> "--max-psi-input-bytes applies to a saved .psi program",
@@ -134,7 +131,6 @@ machine packages_usage_message(
     match reason {
         |args|::PackagesUsageReason::DuplicateFlag -> "duplicate option",
         |args|::PackagesUsageReason::MissingValue -> "missing option value",
-        |args|::PackagesUsageReason::UnknownFlag -> "unrecognized option",
         |args|::PackagesUsageReason::UnexpectedPositional -> "unexpected extra argument",
         |args|::PackagesUsageReason::InvalidSourceKind -> "--kind requires `local` or `git`",
         |args|::PackagesUsageReason::MixedLocatorAndProject -> "a --kind package-source audit cannot include project audit arguments",
@@ -142,18 +138,21 @@ machine packages_usage_message(
         |args|::PackagesUsageReason::RevDisallowedForLocal -> "--rev applies only to --kind git",
         |args|::PackagesUsageReason::MissingLocator -> "missing source locator",
         |args|::PackagesUsageReason::EmptyLocator -> "source locator must not be empty",
-        |args|::PackagesUsageReason::OptionNotValidForKind -> "option is not valid for this package command",
-        |args|::PackagesUsageReason::PackageOnlyInstall -> "--package is only valid for install",
-        |args|::PackagesUsageReason::AsOnlyInstall -> "--as is only valid for install",
-        |args|::PackagesUsageReason::EmptyPositional -> "source or package selection must not be empty",
-        |args|::PackagesUsageReason::InstallMultipleSources -> "install requires exactly one source",
-        |args|::PackagesUsageReason::DuplicatePositional -> "duplicate package selection",
-        |args|::PackagesUsageReason::DiscardReviewWithGrants -> "--discard-review cannot accept Build grants",
-        |args|::PackagesUsageReason::ResumeAndDiscardReview -> "--resume and --discard-review cannot be combined",
-        |args|::PackagesUsageReason::DiscardReviewAndAcceptAll -> "--discard-review and --dangerously-accept-all cannot be combined",
-        |args|::PackagesUsageReason::ResumeOrDiscardWithSelection ->
-            "--resume and --discard-review reuse the pending package selection, targets and Build inputs",
-        |args|::PackagesUsageReason::InstallMissingSource -> "install requires a source",
+        |args|::PackagesUsageReason::Selection { issue } ->
+            match issue {
+                |tokens|::PackageArgumentIssue::OptionNotValidForKind -> "option is not valid for this package command",
+                |tokens|::PackageArgumentIssue::PackageOnlyInstall -> "--package is only valid for install",
+                |tokens|::PackageArgumentIssue::AsOnlyInstall -> "--as is only valid for install",
+                |tokens|::PackageArgumentIssue::EmptyPositional -> "source or package selection must not be empty",
+                |tokens|::PackageArgumentIssue::InstallMultipleSources -> "install requires exactly one source",
+                |tokens|::PackageArgumentIssue::DuplicatePositional -> "duplicate package selection",
+                |tokens|::PackageArgumentIssue::DiscardReviewWithGrants -> "--discard-review cannot accept Build grants",
+                |tokens|::PackageArgumentIssue::ResumeAndDiscardReview -> "--resume and --discard-review cannot be combined",
+                |tokens|::PackageArgumentIssue::DiscardReviewAndAcceptAll -> "--discard-review and --dangerously-accept-all cannot be combined",
+                |tokens|::PackageArgumentIssue::ResumeOrDiscardWithSelection ->
+                    "--resume and --discard-review reuse the pending package selection, targets and Build inputs",
+                |tokens|::PackageArgumentIssue::InstallMissingSource -> "install requires a source"
+            },
         |args|::PackagesUsageReason::InvalidGrantService -> "--allow requires Network or ProgramLaunch",
         |args|::PackagesUsageReason::InvalidGrantCombination -> "invalid Build grant option combination"
     }
@@ -265,6 +264,10 @@ machine execute(
                 true -> |usage|::run(true),
                 false -> |usage|::help(true)
             };
+            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+        },
+        |args|::Invocation::UnknownOption { command as topic, length } -> {
+            |usage|::unknown_option(topic, @work.argument[..], length);
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::BuildUsage { reason } -> {
@@ -625,14 +628,7 @@ machine build_usage_error(
             };
             |err|::ErrorConsole::write_line("`");
         },
-        |compile|::BuildRefusal::UnknownOption { length } -> {
-            |err|::ErrorConsole::write("unrecognized option `");
-            match length <= argument.length {
-                true -> |err|::ErrorConsole::write(@argument[..length]),
-                false -> {}
-            };
-            |err|::ErrorConsole::write_line("`");
-        },
+        |compile|::BuildRefusal::UnknownOption { length } -> |usage|::write_option_error(argument, length),
         |compile|::BuildRefusal::MissingPsi -> |err|::ErrorConsole::write_line("--emit-psi requires a value"),
         |compile|::BuildRefusal::InvalidPsi -> |err|::ErrorConsole::write_line("--emit-psi requires a nonempty value, not an option"),
         |compile|::BuildRefusal::PsiExtension -> |err|::ErrorConsole::write_line("--emit-psi requires a .psi output file"),
