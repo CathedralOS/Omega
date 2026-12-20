@@ -1,11 +1,9 @@
 // Scalar application observation recording, layout observation checks, and condition discharge.
-// Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/scalar-applications/observations.rs` 1:1.
+// Rust counterpart in `source-rust/subsystems/compiler/psi/execution-inputs/scalar-applications/observations.rs`.
 
 use model/conditions.omg as cond;
 use model/application_model.omg as sa;
 
-public const MAX_APPLICATIONS: u64 = 16u64;
-public const MAX_ROOTS: u64 = 16u64;
 public const LAYOUT_SEMANTICS_VERSION: u32 = 1u32;
 
 public const OBS_OK: u8 = 0u8;
@@ -32,7 +30,7 @@ public const OBS_ERR_INVERTED_BOUNDS: u8 = 20u8;
 public const OBS_ERR_RANGE_OUT_OF_BOUNDS: u8 = 21u8;
 public const OBS_ERR_CAPACITY: u8 = 22u8;
 
-public data ScalarObservationsHeader [copy] {
+public data ScalarObservations [copy] {
     artifact_hash: u64;
     custody_hash: u64;
     has_target: bool;
@@ -45,69 +43,12 @@ public data ScalarObservationsHeader [copy] {
     has_inherited: bool;
     inherited_address_model_hash: u64;
     app_count: u64;
-}
-
-public data ScalarObservationsState [copy] {
-    artifact_hash: u64;
-    custody_hash: u64;
-    has_target: bool;
-    target_hash: u64;
-    has_layouts: bool;
-    has_carrier_layout: bool;
-    carrier_layout_hash: u64;
-    condition_scope: u8;
-    root_count: u64;
-    roots: [u64; 16];
-    has_inherited: bool;
-    inherited_address_model_hash: u64;
-    app_count: u64;
-    apps: [|sa|::ApplicationObservationsRow; 16];
-    inherited_has_value: [bool; 16];
-    inherited_value: [i64; 16];
-    reexecuted: [bool; 16];
 }
 
 public data ExtentResult [copy] {
     status: u8;
     has_value: bool;
     value: u64;
-}
-
-machine read_state_header(
-    obs: @ScalarObservationsState
-) -> ScalarObservationsHeader {
-    ScalarObservationsHeader {
-        artifact_hash: obs.artifact_hash,
-        custody_hash: obs.custody_hash,
-        has_target: obs.has_target,
-        target_hash: obs.target_hash,
-        has_layouts: obs.has_layouts,
-        has_carrier_layout: obs.has_carrier_layout,
-        carrier_layout_hash: obs.carrier_layout_hash,
-        condition_scope: obs.condition_scope,
-        root_count: obs.root_count,
-        has_inherited: obs.has_inherited,
-        inherited_address_model_hash: obs.inherited_address_model_hash,
-        app_count: obs.app_count
-    }
-}
-
-machine write_state_header(
-    obs: @mutable ScalarObservationsState,
-    header: @ScalarObservationsHeader
-) {
-    obs.artifact_hash = header.artifact_hash;
-    obs.custody_hash = header.custody_hash;
-    obs.has_target = header.has_target;
-    obs.target_hash = header.target_hash;
-    obs.has_layouts = header.has_layouts;
-    obs.has_carrier_layout = header.has_carrier_layout;
-    obs.carrier_layout_hash = header.carrier_layout_hash;
-    obs.condition_scope = header.condition_scope;
-    obs.root_count = header.root_count;
-    obs.has_inherited = header.has_inherited;
-    obs.inherited_address_model_hash = header.inherited_address_model_hash;
-    obs.app_count = header.app_count;
 }
 
 machine validate_init_inputs(
@@ -137,8 +78,8 @@ machine validate_init_inputs(
     }
 }
 
-// Mirrors `ScalarApplicationObservations::new` over caller-owned unbounded slices.
-public machine init_observations_slices(
+// Mirrors `ScalarApplicationObservations::new` over caller-owned slices.
+public machine init_observations(
     artifact_hash: u64,
     custody_hash: u64,
     has_target: bool,
@@ -151,8 +92,8 @@ public machine init_observations_slices(
     provider_folded_target_hash: u64,
     has_target_layout: bool,
     app_count: u64,
-    out_header: @mutable ScalarObservationsHeader,
-    out_apps: @mutable [|sa|::ApplicationObservationsHeader],
+    out_header: @mutable ScalarObservations,
+    out_apps: @mutable [|sa|::ApplicationObservations],
     out_inherited_has_value: @mutable [bool],
     out_inherited_value: @mutable [i64],
     out_reexecuted: @mutable [bool]
@@ -195,7 +136,7 @@ public machine init_observations_slices(
     }
 
     machine clear_apps(
-        out_apps: @mutable [|sa|::ApplicationObservationsHeader],
+        out_apps: @mutable [|sa|::ApplicationObservations],
         out_inherited_has_value: @mutable [bool],
         out_inherited_value: @mutable [i64],
         out_reexecuted: @mutable [bool],
@@ -210,7 +151,7 @@ public machine init_observations_slices(
         terminates by app_count - app_index {
         transition app_index < app_count {
             true -> {
-                out_apps[app_index] = |sa|::ApplicationObservationsHeader {
+                out_apps[app_index] = |sa|::ApplicationObservations {
                     has_value: false,
                     scalar_type_tag: 0u8,
                     int_value: 0i64,
@@ -230,8 +171,8 @@ public machine init_observations_slices(
 
 // Configures the flat CSR entry-result span `[result_start, result_start + result_cap)` for one
 // application row within a caller-owned `EntryResult` pool of length `pool_len`.
-public machine configure_entry_result_span_slice(
-    apps: @mutable [|sa|::ApplicationObservationsHeader],
+public machine configure_entry_result_span(
+    apps: @mutable [|sa|::ApplicationObservations],
     app_idx: u64,
     result_start: u64,
     result_cap: u64,
@@ -255,8 +196,8 @@ public machine configure_entry_result_span_slice(
 // Partitions a caller-owned `EntryResult` pool into contiguous spans of length `per_app_cap` for
 // `app_count` applications. Fails closed before mutating if `app_count > apps.length` or if the
 // pool cannot fit all spans.
-public machine configure_uniform_entry_result_spans_slice(
-    apps: @mutable [|sa|::ApplicationObservationsHeader],
+public machine configure_uniform_entry_result_spans(
+    apps: @mutable [|sa|::ApplicationObservations],
     app_count: u64,
     per_app_cap: u64,
     pool_len: u64
@@ -293,7 +234,7 @@ public machine configure_uniform_entry_result_spans_slice(
     }
 
     machine assign_spans(
-        apps: @mutable [|sa|::ApplicationObservationsHeader],
+        apps: @mutable [|sa|::ApplicationObservations],
         app_count: u64,
         per_app_cap: u64,
         pool_len: u64,
@@ -318,83 +259,9 @@ public machine configure_uniform_entry_result_spans_slice(
     }
 }
 
-// Mirrors `ScalarApplicationObservations::new`.
-public machine init_observations(
-    artifact_hash: u64,
-    custody_hash: u64,
-    has_target: bool,
-    target_terminal_hash: u64,
-    target_hash: u64,
-    provider_custody_hash: u64,
-    has_folded_target: bool,
-    folded_target_hash: u64,
-    provider_folded_has_target: bool,
-    provider_folded_target_hash: u64,
-    has_target_layout: bool,
-    app_count: u64,
-    out: @mutable ScalarObservationsState
-) -> u8 {
-    let check_status: u8 = validate_init_inputs(
-        artifact_hash,
-        custody_hash,
-        has_target,
-        target_terminal_hash,
-        target_hash,
-        provider_custody_hash,
-        has_folded_target,
-        folded_target_hash,
-        provider_folded_has_target,
-        provider_folded_target_hash,
-        has_target_layout
-    );
-    match check_status != OBS_OK {
-        true -> check_status,
-        _ ->
-            match app_count > MAX_APPLICATIONS {
-                true -> OBS_ERR_CAPACITY,
-                _ -> {
-                    out.artifact_hash = artifact_hash;
-                    out.custody_hash = custody_hash;
-                    out.has_target = has_target;
-                    out.target_hash = target_hash;
-                    out.has_layouts = has_target_layout;
-                    out.has_carrier_layout = false;
-                    out.carrier_layout_hash = 0u64;
-                    out.condition_scope = |cond|::SCOPE_SOURCE;
-                    out.root_count = 0u64;
-                    out.has_inherited = false;
-                    out.inherited_address_model_hash = 0u64;
-                    out.app_count = app_count;
-                    clear_apps(out, app_count, 0u64);
-                    OBS_OK
-                }
-            }
-    }
-
-    machine clear_apps(
-        out: @mutable ScalarObservationsState,
-        app_count: u64,
-        app_index: u64
-    )
-        requires app_count <= MAX_APPLICATIONS && app_index <= app_count
-        terminates by app_count - app_index {
-        transition app_index < app_count {
-            true -> {
-                out.apps[app_index].has_value = false;
-                out.apps[app_index].result_count = 0u64;
-                out.inherited_has_value[app_index] = false;
-                out.inherited_value[app_index] = 0i64;
-                out.reexecuted[app_index] = false;
-                clear_apps(out, app_count, app_index + 1u64)
-            },
-            _ -> {}
-        }
-    }
-}
-
-// Mirrors `ScalarApplicationObservations::with_target_carriers` over `ScalarObservationsHeader`.
-public machine set_target_carriers_header(
-    header: @mutable ScalarObservationsHeader,
+// Mirrors `ScalarApplicationObservations::with_target_carriers` over `ScalarObservations`.
+public machine set_target_carriers(
+    header: @mutable ScalarObservations,
     has_carriers: bool,
     carrier_layout_hash: u64
 ) -> u8 {
@@ -412,26 +279,9 @@ public machine set_target_carriers_header(
     }
 }
 
-// Mirrors `ScalarApplicationObservations::with_target_carriers`.
-public machine set_target_carriers(
-    obs: @mutable ScalarObservationsState,
-    has_carriers: bool,
-    carrier_layout_hash: u64
-) -> u8 {
-    mutable header: ScalarObservationsHeader = read_state_header(obs);
-    let rc: u8 = set_target_carriers_header(@mutable header, has_carriers, carrier_layout_hash);
-    match rc == OBS_OK {
-        true -> {
-            write_state_header(obs, @header);
-            OBS_OK
-        },
-        _ -> rc
-    }
-}
-
 // Mirrors `ScalarApplicationObservations::with_invocation_roots` over caller-owned root storage.
-public machine set_invocation_roots_slice(
-    header: @mutable ScalarObservationsHeader,
+public machine set_invocation_roots(
+    header: @mutable ScalarObservations,
     roots_buf: @mutable [u64],
     roots: @[u64]
 ) -> u8 {
@@ -455,7 +305,7 @@ public machine set_invocation_roots_slice(
     }
 
     machine append_unique(
-        header: @mutable ScalarObservationsHeader,
+        header: @mutable ScalarObservations,
         roots_buf: @mutable [u64],
         roots: @[u64],
         root_index: u64
@@ -487,26 +337,9 @@ public machine set_invocation_roots_slice(
     }
 }
 
-// Mirrors `ScalarApplicationObservations::with_invocation_roots`.
-public machine set_invocation_roots(
-    obs: @mutable ScalarObservationsState,
-    roots: @[u64]
-) -> u8 {
-    mutable header: ScalarObservationsHeader = read_state_header(obs);
-    let rc: u8 = set_invocation_roots_slice(@mutable header, @mutable obs.roots[..], roots);
-    obs.root_count = header.root_count;
-    match rc == OBS_OK {
-        true -> {
-            obs.condition_scope = header.condition_scope;
-            OBS_OK
-        },
-        _ -> rc
-    }
-}
-
-// Mirrors `ScalarApplicationObservations::with_abi_storage` over `ScalarObservationsHeader`.
-public machine set_abi_storage_scope_header(
-    header: @mutable ScalarObservationsHeader,
+// Mirrors `ScalarApplicationObservations::with_abi_storage` over `ScalarObservations`.
+public machine set_abi_storage_scope(
+    header: @mutable ScalarObservations,
     demand_artifact_hash: u64,
     demand_target_hash: u64
 ) -> u8 {
@@ -527,26 +360,9 @@ public machine set_abi_storage_scope_header(
     }
 }
 
-// Mirrors `ScalarApplicationObservations::with_abi_storage`.
-public machine set_abi_storage_scope(
-    obs: @mutable ScalarObservationsState,
-    demand_artifact_hash: u64,
-    demand_target_hash: u64
-) -> u8 {
-    mutable header: ScalarObservationsHeader = read_state_header(obs);
-    let rc: u8 = set_abi_storage_scope_header(@mutable header, demand_artifact_hash, demand_target_hash);
-    match rc == OBS_OK {
-        true -> {
-            write_state_header(obs, @header);
-            OBS_OK
-        },
-        _ -> rc
-    }
-}
-
 // Mirrors `ScalarApplicationObservations::extends_completed_application` over caller-owned slices.
-public machine extends_completed_application_slices(
-    header: @ScalarObservationsHeader,
+public machine extends_completed_application(
+    header: @ScalarObservations,
     inherited_has_value: @[bool],
     reexecuted: @[bool],
     app_idx: u64
@@ -555,19 +371,10 @@ public machine extends_completed_application_slices(
         && inherited_has_value[app_idx]
 }
 
-// Mirrors `ScalarApplicationObservations::extends_completed_application`.
-public machine extends_completed_application(
-    obs: @ScalarObservationsState,
-    app_idx: u64
-) -> bool {
-    let header: ScalarObservationsHeader = read_state_header(obs);
-    extends_completed_application_slices(@header, @obs.inherited_has_value[..], @obs.reexecuted[..], app_idx)
-}
-
 // Mirrors `ScalarApplicationObservations::request_additional_entry_results` over caller-owned slices.
-public machine request_additional_entry_result_slices(
-    header: @ScalarObservationsHeader,
-    apps: @mutable [|sa|::ApplicationObservationsHeader],
+public machine request_additional_entry_result(
+    header: @ScalarObservations,
+    apps: @mutable [|sa|::ApplicationObservations],
     entry_results: @[|sa|::EntryResult],
     inherited_has_value: @[bool],
     reexecuted: @[bool],
@@ -590,8 +397,8 @@ public machine request_additional_entry_result_slices(
                             match span_start <= span_end && span_end <= entry_results.length {
                                 false -> OBS_ERR_CAPACITY,
                                 _ -> {
-                                    let ext: bool = extends_completed_application_slices(header, inherited_has_value, reexecuted, app_idx);
-                                    let existing: |sa|::EntryResult = |sa|::find_entry_result_slice(@entry_results[span_start..span_end], needed_value_id);
+                                    let ext: bool = extends_completed_application(header, inherited_has_value, reexecuted, app_idx);
+                                    let existing: |sa|::EntryResult = |sa|::find_entry_result(@entry_results[span_start..span_end], needed_value_id);
                                     match !ext || !apps[app_idx].has_value || existing.observed {
                                         true -> OBS_ERR_NO_ADDITIONAL_RESULT,
                                         _ -> {
@@ -608,29 +415,7 @@ public machine request_additional_entry_result_slices(
     }
 }
 
-// Mirrors `ScalarApplicationObservations::request_additional_entry_results`.
-public machine request_additional_entry_result(
-    obs: @mutable ScalarObservationsState,
-    app_idx: u64,
-    needed_value_id: u64
-) -> u8 {
-    match app_idx < obs.app_count && app_idx < MAX_APPLICATIONS {
-        false -> OBS_ERR_UNKNOWN_APPLICATION,
-        _ -> {
-            let ext: bool = extends_completed_application(obs, app_idx);
-            let existing: |sa|::EntryResult = |sa|::find_entry_result(@obs.apps[app_idx], needed_value_id);
-            match !ext || !obs.apps[app_idx].has_value || existing.observed {
-                true -> OBS_ERR_NO_ADDITIONAL_RESULT,
-                _ -> {
-                    obs.apps[app_idx].has_value = false;
-                    OBS_OK
-                }
-            }
-        }
-    }
-}
-
-machine validate_application_value_core(
+machine validate_application_value(
     expected_tag: u8,
     actual_tag: u8,
     value: i64,
@@ -660,9 +445,9 @@ machine validate_application_value_core(
 }
 
 // Mirrors `ScalarApplicationObservations::store_value` and `validate_value` over caller-owned slices.
-public machine record_application_value_slices(
-    header: @ScalarObservationsHeader,
-    apps: @mutable [|sa|::ApplicationObservationsHeader],
+public machine record_application_value(
+    header: @ScalarObservations,
+    apps: @mutable [|sa|::ApplicationObservations],
     inherited_has_value: @[bool],
     inherited_value: @[i64],
     reexecuted: @mutable [bool],
@@ -679,8 +464,8 @@ public machine record_application_value_slices(
             match app_idx < apps.length && app_idx < inherited_has_value.length && app_idx < inherited_value.length && app_idx < reexecuted.length {
                 false -> OBS_ERR_CAPACITY,
                 _ -> {
-                    let extending: bool = extends_completed_application_slices(header, inherited_has_value, @reexecuted[..], app_idx);
-                    let status: u8 = validate_application_value_core(
+                    let extending: bool = extends_completed_application(header, inherited_has_value, @reexecuted[..], app_idx);
+                    let status: u8 = validate_application_value(
                         expected_tag,
                         actual_tag,
                         value,
@@ -711,54 +496,10 @@ public machine record_application_value_slices(
     }
 }
 
-// Mirrors `ScalarApplicationObservations::store_value` and `validate_value`.
-public machine record_application_value(
-    obs: @mutable ScalarObservationsState,
-    app_idx: u64,
-    expected_tag: u8,
-    actual_tag: u8,
-    value: i64,
-    carrier_min: i64,
-    carrier_max: i64
-) -> u8 {
-    match app_idx < obs.app_count && app_idx < MAX_APPLICATIONS {
-        false -> OBS_ERR_UNKNOWN_APPLICATION,
-        _ -> {
-            let extending: bool = extends_completed_application(obs, app_idx);
-            let status: u8 = validate_application_value_core(
-                expected_tag,
-                actual_tag,
-                value,
-                carrier_min,
-                carrier_max,
-                extending,
-                obs.inherited_has_value[app_idx],
-                obs.inherited_value[app_idx],
-                obs.apps[app_idx].has_value
-            );
-            match status != OBS_OK {
-                true -> status,
-                _ -> {
-                    obs.apps[app_idx].has_value = true;
-                    obs.apps[app_idx].scalar_type_tag = actual_tag;
-                    obs.apps[app_idx].int_value = value;
-                    match extending {
-                        true -> {
-                            obs.reexecuted[app_idx] = true;
-                        },
-                        _ -> {}
-                    };
-                    OBS_OK
-                }
-            }
-        }
-    }
-}
-
 // Mirrors `ScalarApplicationObservations::record_entry_result` over caller-owned CSR entry-result storage.
-public machine record_entry_result_value_slices(
-    header: @ScalarObservationsHeader,
-    apps: @mutable [|sa|::ApplicationObservationsHeader],
+public machine record_entry_result_value(
+    header: @ScalarObservations,
+    apps: @mutable [|sa|::ApplicationObservations],
     entry_results: @mutable [|sa|::EntryResult],
     inherited_has_value: @[bool],
     reexecuted: @[bool],
@@ -787,13 +528,10 @@ public machine record_entry_result_value_slices(
                                     match span_start <= span_end && span_end <= entry_results.length {
                                         false -> OBS_ERR_CAPACITY,
                                         _ -> {
-                                            let existing: |sa|::EntryResult = |sa|::find_entry_result_slice(
-                                                @entry_results[span_start..span_end],
-                                                result_value_id
-                                            );
+                                            let existing: |sa|::EntryResult = |sa|::find_entry_result(@entry_results[span_start..span_end], result_value_id);
                                             match existing.observed {
                                                 true ->
-                                                    match extends_completed_application_slices(header, inherited_has_value, reexecuted, app_idx) {
+                                                    match extends_completed_application(header, inherited_has_value, reexecuted, app_idx) {
                                                         true ->
                                                             match existing.int_value == value {
                                                                 true -> OBS_OK,
@@ -826,55 +564,7 @@ public machine record_entry_result_value_slices(
     }
 }
 
-// Mirrors `ScalarApplicationObservations::record_entry_result`.
-public machine record_entry_result_value(
-    obs: @mutable ScalarObservationsState,
-    app_idx: u64,
-    result_value_id: u64,
-    expected_tag: u8,
-    actual_tag: u8,
-    value: i64
-) -> u8 {
-    match app_idx < obs.app_count && app_idx < MAX_APPLICATIONS {
-        false -> OBS_ERR_UNKNOWN_APPLICATION,
-        _ ->
-            match actual_tag != expected_tag {
-                true -> OBS_ERR_CARRIER_MISMATCH,
-                _ -> {
-                    let existing: |sa|::EntryResult = |sa|::find_entry_result(@obs.apps[app_idx], result_value_id);
-                    match existing.observed {
-                        true ->
-                            match extends_completed_application(obs, app_idx) {
-                                true ->
-                                    match existing.int_value == value {
-                                        true -> OBS_OK,
-                                        _ -> OBS_ERR_EXTENSION_CHANGED_VALUE
-                                    },
-                                _ -> OBS_ERR_DUPLICATE_RESULT
-                            },
-                        _ -> {
-                            let cnt: u64 = obs.apps[app_idx].result_count;
-                            match cnt < |sa|::MAX_ENTRY_RESULTS {
-                                false -> OBS_ERR_CAPACITY,
-                                _ -> {
-                                    obs.apps[app_idx].results[cnt] = |sa|::EntryResult {
-                                        observed: true,
-                                        result_value_id: result_value_id,
-                                        scalar_type_tag: actual_tag,
-                                        int_value: value
-                                    };
-                                    obs.apps[app_idx].result_count = cnt + 1u64;
-                                    OBS_OK
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-    }
-}
-
-machine validate_layout_measurement_header(
+machine validate_layout_measurement(
     semantics_version: u32,
     alignment: u64,
     expected_tag: u8
@@ -894,9 +584,9 @@ machine validate_layout_measurement_header(
 }
 
 // Mirrors `ScalarApplicationObservations::observe_layout` validation and storage over caller-owned slices.
-public machine observe_layout_measurement_slices(
-    header: @ScalarObservationsHeader,
-    apps: @mutable [|sa|::ApplicationObservationsHeader],
+public machine observe_layout_measurement(
+    header: @ScalarObservations,
+    apps: @mutable [|sa|::ApplicationObservations],
     inherited_has_value: @[bool],
     inherited_value: @[i64],
     reexecuted: @mutable [bool],
@@ -907,7 +597,7 @@ public machine observe_layout_measurement_slices(
     measure_size: bool,
     expected_tag: u8
 ) -> u8 {
-    let check_status: u8 = validate_layout_measurement_header(semantics_version, alignment, expected_tag);
+    let check_status: u8 = validate_layout_measurement(semantics_version, alignment, expected_tag);
     match check_status != OBS_OK {
         true -> check_status,
         _ -> {
@@ -918,7 +608,7 @@ public machine observe_layout_measurement_slices(
             match measured > 9223372036854775807u64 {
                 true -> OBS_ERR_OUT_OF_CARRIER_RANGE,
                 _ ->
-                    record_application_value_slices(
+                    record_application_value(
                         header,
                         apps,
                         inherited_has_value,
@@ -936,33 +626,7 @@ public machine observe_layout_measurement_slices(
     }
 }
 
-// Mirrors `ScalarApplicationObservations::observe_layout` validation and storage.
-public machine observe_layout_measurement(
-    obs: @mutable ScalarObservationsState,
-    app_idx: u64,
-    semantics_version: u32,
-    size: u64,
-    alignment: u64,
-    measure_size: bool,
-    expected_tag: u8
-) -> u8 {
-    let check_status: u8 = validate_layout_measurement_header(semantics_version, alignment, expected_tag);
-    match check_status != OBS_OK {
-        true -> check_status,
-        _ -> {
-            let measured: u64 = match measure_size {
-                true -> size,
-                _ -> alignment
-            };
-            match measured > 9223372036854775807u64 {
-                true -> OBS_ERR_OUT_OF_CARRIER_RANGE,
-                _ -> record_application_value(obs, app_idx, expected_tag, expected_tag, measured as i64, 0i64, 9223372036854775807i64)
-            }
-        }
-    }
-}
-
-machine extent_u64_core(
+machine convert_extent(
     has_value: bool,
     scalar_type_tag: u8,
     int_value: i64
@@ -982,9 +646,9 @@ machine extent_u64_core(
 }
 
 // Mirrors `ScalarApplicationObservations::extent` over caller-owned slices.
-public machine extent_u64_slices(
-    header: @ScalarObservationsHeader,
-    apps: @[|sa|::ApplicationObservationsHeader],
+public machine extent_u64(
+    header: @ScalarObservations,
+    apps: @[|sa|::ApplicationObservations],
     app_idx: u64
 ) -> ExtentResult {
     match app_idx < header.app_count {
@@ -996,26 +660,8 @@ public machine extent_u64_slices(
         _ ->
             match app_idx < apps.length {
                 false -> ExtentResult { status: OBS_ERR_CAPACITY, has_value: false, value: 0u64 },
-                _ -> extent_u64_core(apps[app_idx].has_value, apps[app_idx].scalar_type_tag, apps[app_idx].int_value)
+                _ -> convert_extent(apps[app_idx].has_value, apps[app_idx].scalar_type_tag, apps[app_idx].int_value)
             }
-    }
-}
-
-// Mirrors `ScalarApplicationObservations::extent`.
-public machine extent_u64(
-    obs: @ScalarObservationsState,
-    app_idx: u64
-) -> ExtentResult {
-    match app_idx < obs.app_count && app_idx < MAX_APPLICATIONS {
-        false -> ExtentResult {
-                status: OBS_ERR_UNKNOWN_APPLICATION,
-                has_value: false,
-                value: 0u64
-            },
-        _ -> {
-            let row: |sa|::ApplicationObservationsRow = obs.apps[app_idx];
-            extent_u64_core(row.has_value, row.scalar_type_tag, row.int_value)
-        }
     }
 }
 

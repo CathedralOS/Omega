@@ -7,7 +7,6 @@ use model/application_model.omg as sa;
 use checks/entry_checks.omg as ec;
 use checks/observations.omg as obs;
 use checks/completion.omg as comp;
-use scalar_applications.omg as sa_ep;
 
 public trait PsiScalarApplicationsTests {
     machine run()
@@ -209,14 +208,15 @@ public machine test_abi_storage_demand_and_completed_conditions()
     ];
     let pool: [u64; 3] = [5u64, 9u64, 14u64];
     mutable demand: |abi|::CallingAbiStorageDemand;
+    mutable applications: [u64; 2];
 
     // Missing declaration.
-    require_true(|abi|::new_calling_abi_storage_demand(77u64, 88u64, 99u64, 1001u64, @sigs[..], @pool[..], @mutable demand) == |abi|::ABI_ERR_NO_CANONICAL_DECLARATION);
+    require_true(|abi|::new_calling_abi_storage_demand(77u64, 88u64, 99u64, 1001u64, @sigs[..], @pool[..], @mutable demand, @mutable applications[..]) == |abi|::ABI_ERR_NO_CANONICAL_DECLARATION);
     // Key mismatch.
-    require_true(|abi|::new_calling_abi_storage_demand(77u64, 88u64, 10u64, 9999u64, @sigs[..], @pool[..], @mutable demand) == |abi|::ABI_ERR_DECLARATION_KEY_MISMATCH);
+    require_true(|abi|::new_calling_abi_storage_demand(77u64, 88u64, 10u64, 9999u64, @sigs[..], @pool[..], @mutable demand, @mutable applications[..]) == |abi|::ABI_ERR_DECLARATION_KEY_MISMATCH);
     // Valid demand and artifact verification.
-    require_true(|abi|::new_calling_abi_storage_demand(77u64, 88u64, 10u64, 1001u64, @sigs[..], @pool[..], @mutable demand) == |abi|::ABI_OK);
-    require_true(demand.application_count == 2u64 && demand.applications[0u64] == 5u64 && demand.applications[1u64] == 9u64);
+    require_true(|abi|::new_calling_abi_storage_demand(77u64, 88u64, 10u64, 1001u64, @sigs[..], @pool[..], @mutable demand, @mutable applications[..]) == |abi|::ABI_OK);
+    require_true(demand.application_count == 2u64 && applications[0u64] == 5u64 && applications[1u64] == 9u64);
     require_true(|abi|::require_artifact(@demand, 77u64) == |abi|::ABI_OK);
     require_true(|abi|::require_artifact(@demand, 78u64) == |abi|::ABI_ERR_ARTIFACT_MISMATCH);
 
@@ -224,23 +224,26 @@ public machine test_abi_storage_demand_and_completed_conditions()
     let r_in: [u64; 3] = [9u64, 2u64, 5u64];
     let p_in: [u64; 2] = [1u64, 4u64];
     let c_in: [u64; 2] = [7u64, 3u64];
+    mutable ranges: [u64; 3];
+    mutable predicates: [u64; 2];
+    mutable completions: [u64; 2];
     mutable completed: |sa|::CompletedScalarConditions;
-    require_true(|sa|::build_completed_scalar_conditions(@r_in[..], @p_in[..], @c_in[..], @mutable completed));
-    require_true(completed.range_count == 3u64 && completed.ranges[0u64] == 2u64 && completed.ranges[1u64] == 5u64 && completed.ranges[2u64] == 9u64
-        && completed.predicate_count == 2u64 && completed.predicates[0u64] == 1u64 && completed.predicates[1u64] == 4u64 && completed.completion_count == 2u64
-        && completed.completions[0u64] == 3u64 && completed.completions[1u64] == 7u64);
+    require_true(|sa|::build_completed_scalar_conditions(
+        @r_in[..],
+        @p_in[..],
+        @c_in[..],
+        @mutable ranges[..],
+        @mutable predicates[..],
+        @mutable completions[..],
+        @mutable completed
+    ));
+    require_true(completed.range_count == 3u64 && ranges[0u64] == 2u64 && ranges[1u64] == 5u64 && ranges[2u64] == 9u64 && completed.predicate_count == 2u64
+        && predicates[0u64] == 1u64 && predicates[1u64] == 4u64 && completed.completion_count == 2u64 && completions[0u64] == 3u64 && completions[1u64] == 7u64);
 
     // EntryResult lookup.
-    mutable row: |sa|::ApplicationObservationsRow;
-    row.result_count = 1u64;
-    row.results[0u64] = |sa|::EntryResult {
-        observed: true,
-        result_value_id: 42u64,
-        scalar_type_tag: |sa|::SCALAR_TYPE_SIGNED_INT,
-        int_value: -17i64
-    };
-    let hit: |sa|::EntryResult = |sa|::find_entry_result(@row, 42u64);
-    let miss: |sa|::EntryResult = |sa|::find_entry_result(@row, 99u64);
+    let results: [|sa|::EntryResult; 1] = [|sa|::EntryResult { observed: true, result_value_id: 42u64, scalar_type_tag: |sa|::SCALAR_TYPE_SIGNED_INT, int_value: -17i64 }];
+    let hit: |sa|::EntryResult = |sa|::find_entry_result(@results[..], 42u64);
+    let miss: |sa|::EntryResult = |sa|::find_entry_result(@results[..], 99u64);
     require_true(hit.observed && hit.int_value == -17i64 && !miss.observed);
 }
 
@@ -318,17 +321,12 @@ public machine test_entry_prerequisites_admit_and_discharge()
         result_value_id: 55u64,
         scalar_type_tag: |sa|::SCALAR_TYPE_SIGNED_INT
     };
-    mutable in0: [|ec|::ObservationRef; 4];
-    in0[0u64] = ext_obs;
-    mutable in1: [|ec|::ObservationRef; 4];
-    in1[0u64] = loc_obs;
-    in1[1u64] = ext_obs;
-
+    let inputs: [|ec|::ObservationRef; 3] = [ext_obs, loc_obs, ext_obs];
     let specs: [|ec|::ConditionSpec; 2] = [
         |ec|::ConditionSpec {
             id: |ec|::ConditionId { kind: |ec|::COND_RANGE, position: 0u64 },
             input_count: 1u64,
-            inputs: in0,
+            input_start: 0u64,
             requirement_kind: |ec|::REQ_ADDRESS_MODEL,
             minimum: 0i64,
             maximum: 100i64,
@@ -338,7 +336,7 @@ public machine test_entry_prerequisites_admit_and_discharge()
         |ec|::ConditionSpec {
             id: |ec|::ConditionId { kind: |ec|::COND_PREDICATE, position: 1u64 },
             input_count: 2u64,
-            inputs: in1,
+            input_start: 1u64,
             requirement_kind: |ec|::REQ_FIXED,
             minimum: 0i64,
             maximum: 0i64,
@@ -348,9 +346,9 @@ public machine test_entry_prerequisites_admit_and_discharge()
     ];
 
     mutable dep_apps: [u64; 4];
-    let n_apps: u64 = |ec|::collect_prerequisite_applications(@specs[..], 7u64, 11u64, @mutable dep_apps[..]);
-    require_true(n_apps == 1u64 && dep_apps[0u64] == 5u64);
-    let why: |ec|::DependencyReasonResult = |ec|::find_dependency_reason(@specs[..], 7u64, 11u64, 5u64);
+    let collected: |ec|::PrepareResult = |ec|::collect_prerequisite_applications(@specs[..], @inputs[..], 7u64, 11u64, @mutable dep_apps[..]);
+    require_true(collected.status == |ec|::ENTRY_OK && collected.row_count == 1u64 && dep_apps[0u64] == 5u64);
+    let why: |ec|::DependencyReasonResult = |ec|::find_dependency_reason(@specs[..], @inputs[..], 7u64, 11u64, 5u64);
     require_true(why.found && why.row.kind == |ec|::COND_RANGE && why.row.position == 0u64);
 
     let bad_model: |ec|::AddressModelSpec = |ec|::AddressModelSpec {
@@ -369,57 +367,262 @@ public machine test_entry_prerequisites_admit_and_discharge()
     };
     let known: [|ec|::KnownObservation; 1] = [|ec|::KnownObservation { obs: ext_obs, scalar_type_tag: |sa|::SCALAR_TYPE_SIGNED_INT, value: 10i64 }];
     mutable checks: |ec|::ScalarEntryChecks;
+    mutable captures: [|ec|::CapturedResultKey; 1];
+    mutable pending: [|ec|::EntryCheck; 1];
+    mutable bound: [|ec|::EntryCheckInput; 2];
 
     // Wrong target address model is refused.
-    require_true(|ec|::admit_entry_checks(@specs[..], 7u64, 11u64, 500u64, bad_model, @known[..], @mutable checks) == |ec|::ENTRY_ERR_ADDRESS_MODEL_MISMATCH);
+    require_true(|ec|::admit_entry_checks(
+        @specs[..],
+        @inputs[..],
+        7u64,
+        11u64,
+        500u64,
+        bad_model,
+        @known[..],
+        @mutable checks,
+        @mutable captures[..],
+        @mutable pending[..],
+        @mutable bound[..]
+    ) == |ec|::ENTRY_ERR_ADDRESS_MODEL_MISMATCH);
+
+    // The supplied carrier must agree with the observation even for an immediately evaluated input.
+    let wrong_type: [|ec|::KnownObservation; 1] = [|ec|::KnownObservation { obs: ext_obs, scalar_type_tag: |sa|::SCALAR_TYPE_UNSIGNED_INT, value: 10i64 }];
+    require_true(|ec|::admit_entry_checks(
+        @specs[..],
+        @inputs[..],
+        7u64,
+        11u64,
+        500u64,
+        good_model,
+        @wrong_type[..],
+        @mutable checks,
+        @mutable captures[..],
+        @mutable pending[..],
+        @mutable bound[..]
+    ) == |ec|::ENTRY_ERR_CARRIER_MISMATCH);
+
+    let no_inputs: [|ec|::KnownObservation; 0] = [];
+    require_true(|ec|::admit_entry_checks(
+        @specs[..],
+        @inputs[..],
+        7u64,
+        11u64,
+        500u64,
+        good_model,
+        @no_inputs[..],
+        @mutable checks,
+        @mutable captures[..],
+        @mutable pending[..],
+        @mutable bound[..]
+    ) == |ec|::ENTRY_ERR_MISSING_INDEPENDENT);
+    mutable boolean: |ec|::ObservationRef = ext_obs;
+    boolean.scalar_type_tag = |sa|::SCALAR_TYPE_BOOL;
+    let bool_input: [|ec|::ObservationRef; 1] = [boolean];
+    let bool_value: [|ec|::KnownObservation; 1] = [|ec|::KnownObservation { obs: boolean, scalar_type_tag: |sa|::SCALAR_TYPE_BOOL, value: 1i64 }];
+    require_true(|ec|::admit_entry_checks(
+        @specs[0u64..1u64],
+        @bool_input[..],
+        7u64,
+        11u64,
+        500u64,
+        good_model,
+        @bool_value[..],
+        @mutable checks,
+        @mutable captures[..],
+        @mutable pending[..],
+        @mutable bound[..]
+    ) == |ec|::ENTRY_ERR_NOT_INTEGER);
 
     // Valid address model discharges non-local range immediately and queues only the local predicate.
-    require_true(|ec|::admit_entry_checks(@specs[..], 7u64, 11u64, 500u64, good_model, @known[..], @mutable checks) == |ec|::ENTRY_OK);
-    require_true(checks.result_count == 1u64 && checks.results[0u64].result_value_id == 55u64 && checks.pending_count == 1u64);
-    require_true(|ec|::require_entry_checks_complete(@checks) == |ec|::ENTRY_ERR_INCOMPLETE);
+    require_true(|ec|::admit_entry_checks(
+        @specs[..],
+        @inputs[..],
+        7u64,
+        11u64,
+        500u64,
+        good_model,
+        @known[..],
+        @mutable checks,
+        @mutable captures[..],
+        @mutable pending[..],
+        @mutable bound[..]
+    ) == |ec|::ENTRY_OK);
+    require_true(checks.result_count == 1u64 && captures[0u64].result_value_id == 55u64 && checks.pending_count == 1u64);
+    require_true(|ec|::require_entry_checks_complete(@checks, @pending[..]) == |ec|::ENTRY_ERR_INCOMPLETE);
+
+    // An absent local result remains pending and can be supplied by a later discharge.
+    let none: [|sa|::EntryResult; 0] = [];
+    require_true(|ec|::discharge_entry_checks(@checks, @mutable pending[..], @mutable bound[..], @none[..]) == |ec|::ENTRY_OK);
+    require_true(|ec|::require_entry_checks_complete(@checks, @pending[..]) == |ec|::ENTRY_ERR_INCOMPLETE);
 
     // Negative twin: carrier mismatch is refused.
     let bad_carrier: [|sa|::EntryResult; 1] = [|sa|::EntryResult { observed: true, result_value_id: 55u64, scalar_type_tag: |sa|::SCALAR_TYPE_UNSIGNED_INT, int_value: 20i64 }];
-    require_true(|ec|::discharge_entry_checks(@mutable checks, @bad_carrier[..]) == |ec|::ENTRY_ERR_CARRIER_MISMATCH);
+    require_true(|ec|::discharge_entry_checks(@checks, @mutable pending[..], @mutable bound[..], @bad_carrier[..]) == |ec|::ENTRY_ERR_CARRIER_MISMATCH);
 
     // Negative twin: predicate 5 > 10 fails.
     let failing_obs: [|sa|::EntryResult; 1] = [|sa|::EntryResult { observed: true, result_value_id: 55u64, scalar_type_tag: |sa|::SCALAR_TYPE_SIGNED_INT, int_value: 5i64 }];
-    mutable checks_fail: |ec|::ScalarEntryChecks = checks;
-    require_true(|ec|::discharge_entry_checks(@mutable checks_fail, @failing_obs[..]) == |ec|::ENTRY_ERR_PREDICATE_FALSE);
+    mutable failing_pending: [|ec|::EntryCheck; 1] = pending;
+    mutable failing_inputs: [|ec|::EntryCheckInput; 2] = bound;
+    require_true(|ec|::discharge_entry_checks(@checks, @mutable failing_pending[..], @mutable failing_inputs[..], @failing_obs[..]) == |ec|::ENTRY_ERR_PREDICATE_FALSE);
 
     // Positive: 20 > 10 discharges and completes all checks.
     let good_obs: [|sa|::EntryResult; 1] = [|sa|::EntryResult { observed: true, result_value_id: 55u64, scalar_type_tag: |sa|::SCALAR_TYPE_SIGNED_INT, int_value: 20i64 }];
-    require_true(|ec|::discharge_entry_checks(@mutable checks, @good_obs[..]) == |ec|::ENTRY_OK);
-    require_true(|ec|::require_entry_checks_complete(@checks) == |ec|::ENTRY_OK);
+    require_true(|ec|::discharge_entry_checks(@checks, @mutable pending[..], @mutable bound[..], @good_obs[..]) == |ec|::ENTRY_OK);
+    require_true(|ec|::require_entry_checks_complete(@checks, @pending[..]) == |ec|::ENTRY_OK);
 }
 
 public machine test_observations_recording_layout_and_extension()
     satisfies PsiScalarApplicationsTests::run
     crashes? Trap {
-    mutable st: |obs|::ScalarObservationsState;
+    mutable st: |obs|::ScalarObservations;
+    mutable apps: [|sa|::ApplicationObservations; 3];
+    mutable inherited: [bool; 3];
+    mutable values: [i64; 3];
+    mutable reexecuted: [bool; 3];
     // Target/layout mismatch refused.
-    require_true(|obs|::init_observations(10u64, 20u64, true, 10u64, 30u64, 20u64, false, 0u64, false, 0u64, false, 3u64, @mutable st) == |obs|::OBS_ERR_LAYOUT_DISAGREE);
+    require_true(|obs|::init_observations(
+        10u64,
+        20u64,
+        true,
+        10u64,
+        30u64,
+        20u64,
+        false,
+        0u64,
+        false,
+        0u64,
+        false,
+        3u64,
+        @mutable st,
+        @mutable apps[..],
+        @mutable inherited[..],
+        @mutable values[..],
+        @mutable reexecuted[..]
+    ) == |obs|::OBS_ERR_LAYOUT_DISAGREE);
     // Valid init.
-    require_true(|obs|::init_observations(10u64, 20u64, true, 10u64, 30u64, 20u64, true, 30u64, true, 30u64, true, 3u64, @mutable st) == |obs|::OBS_OK);
+    require_true(|obs|::init_observations(
+        10u64,
+        20u64,
+        true,
+        10u64,
+        30u64,
+        20u64,
+        true,
+        30u64,
+        true,
+        30u64,
+        true,
+        3u64,
+        @mutable st,
+        @mutable apps[..],
+        @mutable inherited[..],
+        @mutable values[..],
+        @mutable reexecuted[..]
+    ) == |obs|::OBS_OK);
     require_true(|obs|::set_target_carriers(@mutable st, true, 777u64) == |obs|::OBS_OK);
 
     // Record application 0 value, reject out-of-range and duplicate.
-    require_true(|obs|::record_application_value(@mutable st, 0u64, |sa|::SCALAR_TYPE_SIGNED_INT, |sa|::SCALAR_TYPE_SIGNED_INT, 500i64, 0i64, 255i64) == |obs|::OBS_ERR_OUT_OF_CARRIER_RANGE);
-    require_true(|obs|::record_application_value(@mutable st, 0u64, |sa|::SCALAR_TYPE_SIGNED_INT, |sa|::SCALAR_TYPE_SIGNED_INT, 64i64, 0i64, 255i64) == |obs|::OBS_OK);
-    require_true(|obs|::record_application_value(@mutable st, 0u64, |sa|::SCALAR_TYPE_SIGNED_INT, |sa|::SCALAR_TYPE_SIGNED_INT, 64i64, 0i64, 255i64) == |obs|::OBS_ERR_DUPLICATE_VALUE);
+    require_true(|obs|::record_application_value(
+        @st,
+        @mutable apps[..],
+        @inherited[..],
+        @values[..],
+        @mutable reexecuted[..],
+        0u64,
+        |sa|::SCALAR_TYPE_SIGNED_INT,
+        |sa|::SCALAR_TYPE_SIGNED_INT,
+        500i64,
+        0i64,
+        255i64
+    ) == |obs|::OBS_ERR_OUT_OF_CARRIER_RANGE);
+    require_true(|obs|::record_application_value(
+        @st,
+        @mutable apps[..],
+        @inherited[..],
+        @values[..],
+        @mutable reexecuted[..],
+        0u64,
+        |sa|::SCALAR_TYPE_SIGNED_INT,
+        |sa|::SCALAR_TYPE_SIGNED_INT,
+        64i64,
+        0i64,
+        255i64
+    ) == |obs|::OBS_OK);
+    require_true(|obs|::record_application_value(
+        @st,
+        @mutable apps[..],
+        @inherited[..],
+        @values[..],
+        @mutable reexecuted[..],
+        0u64,
+        |sa|::SCALAR_TYPE_SIGNED_INT,
+        |sa|::SCALAR_TYPE_SIGNED_INT,
+        64i64,
+        0i64,
+        255i64
+    ) == |obs|::OBS_ERR_DUPLICATE_VALUE);
 
     // Extent extraction succeeds for non-negative int and fails for negative int.
-    let ext0: |obs|::ExtentResult = |obs|::extent_u64(@st, 0u64);
+    let ext0: |obs|::ExtentResult = |obs|::extent_u64(@st, @apps[..], 0u64);
     require_true(ext0.status == |obs|::OBS_OK && ext0.has_value && ext0.value == 64u64);
-    require_true(|obs|::record_application_value(@mutable st, 1u64, |sa|::SCALAR_TYPE_SIGNED_INT, |sa|::SCALAR_TYPE_SIGNED_INT, -4i64, -100i64, 100i64) == |obs|::OBS_OK);
-    let ext1: |obs|::ExtentResult = |obs|::extent_u64(@st, 1u64);
+    require_true(|obs|::record_application_value(
+        @st,
+        @mutable apps[..],
+        @inherited[..],
+        @values[..],
+        @mutable reexecuted[..],
+        1u64,
+        |sa|::SCALAR_TYPE_SIGNED_INT,
+        |sa|::SCALAR_TYPE_SIGNED_INT,
+        -4i64,
+        -100i64,
+        100i64
+    ) == |obs|::OBS_OK);
+    let ext1: |obs|::ExtentResult = |obs|::extent_u64(@st, @apps[..], 1u64);
     require_true(ext1.status == |obs|::OBS_ERR_EXTENT_INVALID);
 
     // Layout observation validates alignment power of two and semantics version.
-    require_true(|obs|::observe_layout_measurement(@mutable st, 2u64, 99u32, 16u64, 8u64, true, |sa|::SCALAR_TYPE_UNSIGNED_INT) == |obs|::OBS_ERR_BAD_LAYOUT_VERSION);
-    require_true(|obs|::observe_layout_measurement(@mutable st, 2u64, 1u32, 16u64, 6u64, true, |sa|::SCALAR_TYPE_UNSIGNED_INT) == |obs|::OBS_ERR_BAD_ALIGNMENT);
-    require_true(|obs|::observe_layout_measurement(@mutable st, 2u64, 1u32, 16u64, 8u64, true, |sa|::SCALAR_TYPE_UNSIGNED_INT) == |obs|::OBS_OK);
-    let ext2: |obs|::ExtentResult = |obs|::extent_u64(@st, 2u64);
+    require_true(|obs|::observe_layout_measurement(
+        @st,
+        @mutable apps[..],
+        @inherited[..],
+        @values[..],
+        @mutable reexecuted[..],
+        2u64,
+        99u32,
+        16u64,
+        8u64,
+        true,
+        |sa|::SCALAR_TYPE_UNSIGNED_INT
+    ) == |obs|::OBS_ERR_BAD_LAYOUT_VERSION);
+    require_true(|obs|::observe_layout_measurement(
+        @st,
+        @mutable apps[..],
+        @inherited[..],
+        @values[..],
+        @mutable reexecuted[..],
+        2u64,
+        1u32,
+        16u64,
+        6u64,
+        true,
+        |sa|::SCALAR_TYPE_UNSIGNED_INT
+    ) == |obs|::OBS_ERR_BAD_ALIGNMENT);
+    require_true(|obs|::observe_layout_measurement(
+        @st,
+        @mutable apps[..],
+        @inherited[..],
+        @values[..],
+        @mutable reexecuted[..],
+        2u64,
+        1u32,
+        16u64,
+        8u64,
+        true,
+        |sa|::SCALAR_TYPE_UNSIGNED_INT
+    ) == |obs|::OBS_OK);
+    let ext2: |obs|::ExtentResult = |obs|::extent_u64(@st, @apps[..], 2u64);
     require_true(ext2.status == |obs|::OBS_OK && ext2.has_value && ext2.value == 16u64);
 
     // Inherited range discharge skips already discharged positions.
@@ -432,9 +635,43 @@ public machine test_observations_recording_layout_and_extension()
 public machine test_closure_debt_verification_and_restore_scope()
     satisfies PsiScalarApplicationsTests::run
     crashes? Trap {
-    mutable st: |obs|::ScalarObservationsState;
-    require_true(|obs|::init_observations(10u64, 20u64, true, 10u64, 30u64, 20u64, false, 0u64, false, 0u64, true, 2u64, @mutable st) == |obs|::OBS_OK);
-    require_true(|obs|::record_application_value(@mutable st, 0u64, |sa|::SCALAR_TYPE_UNSIGNED_INT, |sa|::SCALAR_TYPE_UNSIGNED_INT, 8i64, 0i64, 100i64) == |obs|::OBS_OK);
+    mutable st: |obs|::ScalarObservations;
+    mutable apps: [|sa|::ApplicationObservations; 2];
+    mutable inherited: [bool; 2];
+    mutable values: [i64; 2];
+    mutable reexecuted: [bool; 2];
+    require_true(|obs|::init_observations(
+        10u64,
+        20u64,
+        true,
+        10u64,
+        30u64,
+        20u64,
+        false,
+        0u64,
+        false,
+        0u64,
+        true,
+        2u64,
+        @mutable st,
+        @mutable apps[..],
+        @mutable inherited[..],
+        @mutable values[..],
+        @mutable reexecuted[..]
+    ) == |obs|::OBS_OK);
+    require_true(|obs|::record_application_value(
+        @st,
+        @mutable apps[..],
+        @inherited[..],
+        @values[..],
+        @mutable reexecuted[..],
+        0u64,
+        |sa|::SCALAR_TYPE_UNSIGNED_INT,
+        |sa|::SCALAR_TYPE_UNSIGNED_INT,
+        8i64,
+        0i64,
+        100i64
+    ) == |obs|::OBS_OK);
 
     let cat_comp: [|comp|::CatalogConditionRef; 1] = [|comp|::CatalogConditionRef { subject_kind: |cond|::SUBJECT_APPLICATION, application_idx: 0u64, present: true }];
     let cat_range: [|comp|::CatalogConditionRef; 1] = [|comp|::CatalogConditionRef { subject_kind: |cond|::SUBJECT_MODULE, application_idx: 0u64, present: true }];
@@ -442,27 +679,123 @@ public machine test_closure_debt_verification_and_restore_scope()
     let empty_sel: [u64; 0] = [];
     let sel0: [u64; 1] = [0u64];
 
-    mutable cl: |comp|::ScalarClosureState;
-    require_true(|comp|::init_closure(10u64, 20u64, |comp|::CLOSURE_KIND_SOURCE, true, 30u64, 1u64, 0u64, 1u64, @mutable cl) == |comp|::COMP_OK);
+    mutable cl: |comp|::ScalarClosure;
+    mutable has_target: [bool; 1];
+    mutable targets: [u64; 1];
+    mutable closed: [bool; 1];
+    mutable ranges: [bool; 1];
+    mutable predicates: [bool; 0];
+    mutable completions: [bool; 1];
+    require_true(|comp|::init_closure(
+        10u64,
+        20u64,
+        |comp|::CLOSURE_KIND_SOURCE,
+        true,
+        30u64,
+        1u64,
+        0u64,
+        1u64,
+        @mutable cl,
+        @mutable has_target[..],
+        @mutable targets[..],
+        @mutable closed[..],
+        @mutable ranges[..],
+        @mutable predicates[..],
+        @mutable completions[..]
+    ) == |comp|::COMP_OK);
 
     // Negative twin: completed app 0 with unselected completion debt is refused.
-    require_true(|comp|::close_closure_scope(@mutable cl, @st, @cat_comp[..], @cat_range[..], @cat_pred[..], @empty_sel[..], @sel0[..], @empty_sel[..]) == |comp|::COMP_ERR_UNSELECTED_COMPLETION_DEBT);
+    require_true(|comp|::close_closure_scope(
+        @mutable cl,
+        @has_target[..],
+        @targets[..],
+        @mutable closed[..],
+        @mutable ranges[..],
+        @mutable predicates[..],
+        @mutable completions[..],
+        @st,
+        @apps[..],
+        @cat_comp[..],
+        @cat_range[..],
+        @cat_pred[..],
+        @empty_sel[..],
+        @sel0[..],
+        @empty_sel[..]
+    ) == |comp|::COMP_ERR_UNSELECTED_COMPLETION_DEBT);
 
     // Positive: selecting completion 0 and range 0 closes primary scope.
-    require_true(|comp|::close_closure_scope(@mutable cl, @st, @cat_comp[..], @cat_range[..], @cat_pred[..], @sel0[..], @sel0[..], @empty_sel[..]) == |comp|::COMP_OK);
+    require_true(|comp|::close_closure_scope(
+        @mutable cl,
+        @has_target[..],
+        @targets[..],
+        @mutable closed[..],
+        @mutable ranges[..],
+        @mutable predicates[..],
+        @mutable completions[..],
+        @st,
+        @apps[..],
+        @cat_comp[..],
+        @cat_range[..],
+        @cat_pred[..],
+        @sel0[..],
+        @sel0[..],
+        @empty_sel[..]
+    ) == |comp|::COMP_OK);
     // Duplicate close of same scope refused.
-    require_true(|comp|::close_closure_scope(@mutable cl, @st, @cat_comp[..], @cat_range[..], @cat_pred[..], @sel0[..], @sel0[..], @empty_sel[..]) == |comp|::COMP_ERR_DUPLICATE_SCOPE);
-    let fin: |comp|::FinishClosureResult = |comp|::finish_closure(@cl, @cat_comp[..], @cat_range[..], @cat_pred[..]);
+    require_true(|comp|::close_closure_scope(
+        @mutable cl,
+        @has_target[..],
+        @targets[..],
+        @mutable closed[..],
+        @mutable ranges[..],
+        @mutable predicates[..],
+        @mutable completions[..],
+        @st,
+        @apps[..],
+        @cat_comp[..],
+        @cat_range[..],
+        @cat_pred[..],
+        @sel0[..],
+        @sel0[..],
+        @empty_sel[..]
+    ) == |comp|::COMP_ERR_DUPLICATE_SCOPE);
+    let fin: |comp|::FinishClosureResult = |comp|::finish_closure(
+        @cl,
+        @closed[..],
+        @ranges[..],
+        @predicates[..],
+        @completions[..],
+        @cat_comp[..],
+        @cat_range[..],
+        @cat_pred[..]
+    );
     require_true(fin.status == |comp|::COMP_OK && fin.product_formation && fin.supplemental_count == 0u64);
 
     // Restore scope requires fresh Product observations matching custody and inputs.
-    require_true(|comp|::can_restore_completed_scope(true, 20u64, 555u64, @st, 555u64, true) == |comp|::COMP_ERR_NOT_FRESH);
-    mutable fresh: |obs|::ScalarObservationsState;
-    require_true(|obs|::init_observations(10u64, 20u64, true, 10u64, 30u64, 20u64, false, 0u64, false, 0u64, true, 2u64, @mutable fresh) == |obs|::OBS_OK);
-    require_true(|comp|::can_restore_completed_scope(false, 20u64, 555u64, @fresh, 555u64, true) == |comp|::COMP_ERR_NOT_PRODUCT_FORMATION);
-    require_true(|comp|::can_restore_completed_scope(true, 21u64, 555u64, @fresh, 555u64, true) == |comp|::COMP_ERR_CUSTODY_MISMATCH);
-    require_true(|comp|::can_restore_completed_scope(true, 20u64, 555u64, @fresh, 556u64, true) == |comp|::COMP_ERR_INPUTS_CHANGED);
-    require_true(|comp|::can_restore_completed_scope(true, 20u64, 555u64, @fresh, 555u64, true) == |comp|::COMP_OK);
+    require_true(|comp|::can_restore_completed_scope(true, 20u64, 555u64, @st, @apps[..], 555u64, true) == |comp|::COMP_ERR_NOT_FRESH);
+    require_true(|obs|::init_observations(
+        10u64,
+        20u64,
+        true,
+        10u64,
+        30u64,
+        20u64,
+        false,
+        0u64,
+        false,
+        0u64,
+        true,
+        2u64,
+        @mutable st,
+        @mutable apps[..],
+        @mutable inherited[..],
+        @mutable values[..],
+        @mutable reexecuted[..]
+    ) == |obs|::OBS_OK);
+    require_true(|comp|::can_restore_completed_scope(false, 20u64, 555u64, @st, @apps[..], 555u64, true) == |comp|::COMP_ERR_NOT_PRODUCT_FORMATION);
+    require_true(|comp|::can_restore_completed_scope(true, 21u64, 555u64, @st, @apps[..], 555u64, true) == |comp|::COMP_ERR_CUSTODY_MISMATCH);
+    require_true(|comp|::can_restore_completed_scope(true, 20u64, 555u64, @st, @apps[..], 556u64, true) == |comp|::COMP_ERR_INPUTS_CHANGED);
+    require_true(|comp|::can_restore_completed_scope(true, 20u64, 555u64, @st, @apps[..], 555u64, true) == |comp|::COMP_OK);
 }
 
 public machine test_adaptive_sorted_lookup_and_extend_unique()
@@ -667,19 +1000,15 @@ machine push_unique_sequence(
     }
 }
 
-public machine test_wired_all_scalar_applications_entrypoints()
+public machine test_empty_catalog_and_unfinished_deployment_scope()
     satisfies PsiScalarApplicationsTests::run
     crashes? Trap {
     let empty_sigs: [|abi|::CallingAbiSignatureRow; 0] = [];
     let empty_ext: [u64; 0] = [];
-    mutable demand: |abi|::CallingAbiStorageDemand;
-    require_true(|sa_ep|::sa_new_calling_abi_storage_demand(1u64, 2u64, 3u64, 4u64, @empty_sigs[..], @empty_ext[..], @mutable demand) == |abi|::ABI_ERR_NO_CANONICAL_DECLARATION);
-    mutable closure: |comp|::ScalarClosureState;
-    require_true(|sa_ep|::sa_init_closure(10u64, 20u64, |comp|::CLOSURE_KIND_SOURCE, false, 0u64, 0u64, 0u64, 0u64, @mutable closure) == |comp|::COMP_OK);
     let s_ok: [u64; 3] = [1u64, 3u64, 9u64];
     let s_bad: [u64; 3] = [1u64, 9u64, 3u64];
-    require_true(|sa_ep|::sa_is_sorted_u64(@s_ok[..]));
-    require_true(!|sa_ep|::sa_is_sorted_u64(@s_bad[..]));
+    require_true(|cond|::is_sorted_u64(@s_ok[..]));
+    require_true(!|cond|::is_sorted_u64(@s_bad[..]));
     let r1: |ec|::ObservationRef = |ec|::ObservationRef {
         kind: |ec|::OBS_APPLICATION,
         application_id: 1u64,
@@ -694,10 +1023,10 @@ public machine test_wired_all_scalar_applications_entrypoints()
         result_value_id: 0u64,
         scalar_type_tag: 0u8
     };
-    require_true(|sa_ep|::sa_obs_eq(r1, r1));
-    require_true(!|sa_ep|::sa_obs_eq(r1, r2));
+    require_true(|ec|::obs_eq(r1, r1));
+    require_true(!|ec|::obs_eq(r1, r2));
     mutable ibuf: [u8; 16];
-    let ienc: |idb|::EncodeIdentityResult = |sa_ep|::sa_encode_integer_type_key(
+    let ienc: |idb|::EncodeIdentityResult = |idb|::encode_integer_type_key(
         @mutable ibuf[..],
         0u64,
         |idb|::IntegerTypeKey {
@@ -708,30 +1037,14 @@ public machine test_wired_all_scalar_applications_entrypoints()
         }
     );
     require_true(ienc.ok && ienc.next_offset > 0u64);
-    mutable ostate: |obs|::ScalarObservationsState;
-    require_true(|sa_ep|::sa_init_observations(10u64, 20u64, false, 0u64, 0u64, 20u64, false, 0u64, false, 0u64, false, 0u64, @mutable ostate) == |obs|::OBS_OK);
-    mutable completed: |sa|::CompletedScalarConditions;
-    require_true(|sa_ep|::sa_build_completed_scalar_conditions(@s_ok[..], @empty_ext[..], @empty_ext[..], @mutable completed));
-    require_true(completed.range_count == 3u64);
-
-    // Wire checks for unbounded slice entrypoints.
-    mutable demand_hdr: |abi|::CallingAbiStorageDemandHeader;
+    mutable demand_hdr: |abi|::CallingAbiStorageDemand;
     mutable demand_apps: [u64; 4];
-    require_true(|sa_ep|::sa_new_calling_abi_storage_demand_slice(
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        @empty_sigs[..],
-        @empty_ext[..],
-        @mutable demand_hdr,
-        @mutable demand_apps[..]
-    ) == |abi|::ABI_ERR_NO_CANONICAL_DECLARATION);
-    mutable cond_hdr: |sa|::CompletedScalarConditionsHeader;
+    require_true(|abi|::new_calling_abi_storage_demand(1u64, 2u64, 3u64, 4u64, @empty_sigs[..], @empty_ext[..], @mutable demand_hdr, @mutable demand_apps[..]) == |abi|::ABI_ERR_NO_CANONICAL_DECLARATION);
+    mutable cond_hdr: |sa|::CompletedScalarConditions;
     mutable out_r: [u64; 4];
     mutable out_p: [u64; 4];
     mutable out_c: [u64; 4];
-    require_true(|sa_ep|::sa_build_completed_scalar_conditions_slices(
+    require_true(|sa|::build_completed_scalar_conditions(
         @s_ok[..],
         @empty_ext[..],
         @empty_ext[..],
@@ -742,13 +1055,13 @@ public machine test_wired_all_scalar_applications_entrypoints()
     ));
     require_true(cond_hdr.range_count == 3u64);
     let empty_er: [|sa|::EntryResult; 0] = [];
-    require_true(!|sa_ep|::sa_find_entry_result_slice(@empty_er[..], 1u64).observed);
-    mutable obs_hdr: |obs|::ScalarObservationsHeader;
-    mutable obs_apps: [|sa|::ApplicationObservationsHeader; 2];
+    require_true(!|sa|::find_entry_result(@empty_er[..], 1u64).observed);
+    mutable obs_hdr: |obs|::ScalarObservations;
+    mutable obs_apps: [|sa|::ApplicationObservations; 2];
     mutable obs_inh_has: [bool; 2];
     mutable obs_inh_val: [i64; 2];
     mutable obs_reexec: [bool; 2];
-    require_true(|sa_ep|::sa_init_observations_slices(
+    require_true(|obs|::init_observations(
         10u64,
         20u64,
         false,
@@ -768,11 +1081,11 @@ public machine test_wired_all_scalar_applications_entrypoints()
         @mutable obs_reexec[..]
     ) == |obs|::OBS_OK);
     mutable roots_buf: [u64; 4];
-    require_true(|sa_ep|::sa_set_invocation_roots_slice(@mutable obs_hdr, @mutable roots_buf[..], @s_ok[..]) == |obs|::OBS_OK);
+    require_true(|obs|::set_invocation_roots(@mutable obs_hdr, @mutable roots_buf[..], @s_ok[..]) == |obs|::OBS_OK);
     require_true(obs_hdr.root_count == 3u64);
     mutable er_pool: [|sa|::EntryResult; 4];
-    require_true(|sa_ep|::sa_configure_uniform_entry_result_spans_slice(@mutable obs_apps[..], 2u64, 2u64, 4u64) == |obs|::OBS_OK);
-    require_true(|sa_ep|::sa_record_entry_result_value_slices(
+    require_true(|obs|::configure_uniform_entry_result_spans(@mutable obs_apps[..], 2u64, 2u64, 4u64) == |obs|::OBS_OK);
+    require_true(|obs|::record_entry_result_value(
         @obs_hdr,
         @mutable obs_apps[..],
         @mutable er_pool[..],
@@ -785,15 +1098,14 @@ public machine test_wired_all_scalar_applications_entrypoints()
         123i64
     ) == |obs|::OBS_OK);
 
-    // Wire checks for unbounded completion and entry_checks slice entrypoints.
-    mutable cl_hdr: |comp|::ScalarClosureHeader;
+    mutable cl_hdr: |comp|::ScalarClosure;
     mutable sc_has: [bool; 2];
     mutable sc_tgt: [u64; 2];
     mutable sc_done: [bool; 2];
     mutable rd: [bool; 2];
     mutable pd: [bool; 2];
     mutable cd: [bool; 2];
-    require_true(|sa_ep|::sa_init_closure_slices(
+    require_true(|comp|::init_closure(
         10u64,
         20u64,
         |comp|::CLOSURE_KIND_SOURCE,
@@ -811,10 +1123,10 @@ public machine test_wired_all_scalar_applications_entrypoints()
         @mutable cd[..]
     ) == |comp|::COMP_OK);
     let extra_one: [u64; 1] = [99u64];
-    require_true(|sa_ep|::sa_add_deployment_scopes_slices(@mutable cl_hdr, @mutable sc_has[..], @mutable sc_tgt[..], @mutable sc_done[..], @extra_one[..]) == |comp|::COMP_OK);
+    require_true(|comp|::add_deployment_scopes(@mutable cl_hdr, @mutable sc_has[..], @mutable sc_tgt[..], @mutable sc_done[..], @extra_one[..]) == |comp|::COMP_OK);
     let empty_cat: [|comp|::CatalogConditionRef; 0] = [];
     obs_hdr.condition_scope = |cond|::SCOPE_SOURCE_ROOTS;
-    require_true(|sa_ep|::sa_close_closure_scope_slices(
+    require_true(|comp|::close_closure_scope(
         @mutable cl_hdr,
         @sc_has[..],
         @sc_tgt[..],
@@ -831,7 +1143,7 @@ public machine test_wired_all_scalar_applications_entrypoints()
         @empty_ext[..],
         @empty_ext[..]
     ) == |comp|::COMP_OK);
-    let fin_unfin: |comp|::FinishClosureResult = |sa_ep|::sa_finish_closure_slices(
+    let fin_unfin: |comp|::FinishClosureResult = |comp|::finish_closure(
         @cl_hdr,
         @sc_done[..],
         @rd[..],
@@ -842,14 +1154,14 @@ public machine test_wired_all_scalar_applications_entrypoints()
         @empty_cat[..]
     );
     require_true(fin_unfin.status == |comp|::COMP_ERR_UNFINISHED_SCOPE);
-    require_true(|sa_ep|::sa_can_restore_completed_scope_slices(true, 20u64, 1u64, @obs_hdr, @obs_apps[..], 1u64, true) == |comp|::COMP_ERR_NOT_FRESH);
+    require_true(|comp|::can_restore_completed_scope(true, 20u64, 1u64, @obs_hdr, @obs_apps[..], 1u64, true) == |comp|::COMP_ERR_NOT_FRESH);
 
-    let empty_specs: [|ec|::ConditionSpecHeader; 0] = [];
+    let empty_specs: [|ec|::ConditionSpec; 0] = [];
     let empty_obs_refs: [|ec|::ObservationRef; 0] = [];
     let empty_known: [|ec|::KnownObservation; 0] = [];
-    mutable ec_hdr: |ec|::ScalarEntryChecksHeader;
+    mutable ec_hdr: |ec|::ScalarEntryChecks;
     mutable ec_res: [|ec|::CapturedResultKey; 2];
-    mutable ec_pend: [|ec|::EntryCheckHeader; 2];
+    mutable ec_pend: [|ec|::EntryCheck; 2];
     mutable ec_in: [|ec|::EntryCheckInput; 2];
     let no_model: |ec|::AddressModelSpec = |ec|::AddressModelSpec {
         present: false,
@@ -858,7 +1170,7 @@ public machine test_wired_all_scalar_applications_entrypoints()
         carrier_bits: 0u16,
         semantics_version: 0u32
     };
-    require_true(|sa_ep|::sa_admit_entry_checks_slices(
+    require_true(|ec|::admit_entry_checks(
         @empty_specs[..],
         @empty_obs_refs[..],
         1u64,
@@ -871,8 +1183,8 @@ public machine test_wired_all_scalar_applications_entrypoints()
         @mutable ec_pend[..],
         @mutable ec_in[..]
     ) == |ec|::ENTRY_OK);
-    require_true(|sa_ep|::sa_discharge_entry_checks_slices(@ec_hdr, @mutable ec_pend[..], @mutable ec_in[..], @empty_er[..]) == |ec|::ENTRY_OK);
-    require_true(|sa_ep|::sa_require_entry_checks_complete_slices(@ec_hdr, @ec_pend[..]) == |ec|::ENTRY_OK);
+    require_true(|ec|::discharge_entry_checks(@ec_hdr, @mutable ec_pend[..], @mutable ec_in[..], @empty_er[..]) == |ec|::ENTRY_OK);
+    require_true(|ec|::require_entry_checks_complete(@ec_hdr, @ec_pend[..]) == |ec|::ENTRY_OK);
 }
 
 machine fill_descending_u64(
@@ -910,8 +1222,8 @@ machine fill_roots_with_dups(
 }
 
 machine record_twelve_results(
-    header: @|obs|::ScalarObservationsHeader,
-    apps: @mutable [|sa|::ApplicationObservationsHeader],
+    header: @|obs|::ScalarObservations,
+    apps: @mutable [|sa|::ApplicationObservations],
     entry_results: @mutable [|sa|::EntryResult],
     inherited_has_value: @[bool],
     reexecuted: @[bool],
@@ -922,7 +1234,7 @@ machine record_twelve_results(
     terminates by 12u64 - idx {
     transition idx < 12u64 {
         true -> {
-            let rc: u8 = |obs|::record_entry_result_value_slices(
+            let rc: u8 = |obs|::record_entry_result_value(
                 header,
                 apps,
                 entry_results,
@@ -943,42 +1255,24 @@ machine record_twelve_results(
     }
 }
 
-public machine test_unbounded_abi_storage_completed_conditions_and_observations_slices()
+public machine test_large_abi_storage_completed_conditions_and_observations()
     satisfies PsiScalarApplicationsTests::run
     crashes? Trap {
-    // 1. CallingAbiStorageDemand past MAX_ABI_APPLICATIONS = 32 (40 extents).
+    // Resolve 40 extents.
     mutable pool40: [u64; 40];
     fill_descending_u64(@mutable pool40[..], 100u64, 0u64);
     let sig40: [|abi|::CallingAbiSignatureRow; 1] = [|abi|::CallingAbiSignatureRow { id: 77u64, key_hash: 999u64, extent_start: 0u64, extent_len: 40u64 }];
-    mutable demand_hdr: |abi|::CallingAbiStorageDemandHeader;
+    mutable demand_hdr: |abi|::CallingAbiStorageDemand;
     mutable out_apps40: [u64; 40];
-    require_true(|abi|::new_calling_abi_storage_demand_slice(
-        111u64,
-        222u64,
-        77u64,
-        999u64,
-        @sig40[..],
-        @pool40[..],
-        @mutable demand_hdr,
-        @mutable out_apps40[..]
-    ) == |abi|::ABI_OK);
+    require_true(|abi|::new_calling_abi_storage_demand(111u64, 222u64, 77u64, 999u64, @sig40[..], @pool40[..], @mutable demand_hdr, @mutable out_apps40[..]) == |abi|::ABI_OK);
     require_true(demand_hdr.application_count == 40u64 && out_apps40[0u64] == 140u64 && out_apps40[39u64] == 101u64);
-    require_true(|abi|::require_artifact_header(@demand_hdr, 111u64) == |abi|::ABI_OK);
-    require_true(|abi|::require_artifact_header(@demand_hdr, 112u64) == |abi|::ABI_ERR_ARTIFACT_MISMATCH);
+    require_true(|abi|::require_artifact(@demand_hdr, 111u64) == |abi|::ABI_OK);
+    require_true(|abi|::require_artifact(@demand_hdr, 112u64) == |abi|::ABI_ERR_ARTIFACT_MISMATCH);
     // Negative twin: undersized caller output slice fails closed.
     mutable out_apps39: [u64; 39];
-    require_true(|abi|::new_calling_abi_storage_demand_slice(
-        111u64,
-        222u64,
-        77u64,
-        999u64,
-        @sig40[..],
-        @pool40[..],
-        @mutable demand_hdr,
-        @mutable out_apps39[..]
-    ) == |abi|::ABI_ERR_EXTENT_CAPACITY_EXCEEDED);
+    require_true(|abi|::new_calling_abi_storage_demand(111u64, 222u64, 77u64, 999u64, @sig40[..], @pool40[..], @mutable demand_hdr, @mutable out_apps39[..]) == |abi|::ABI_ERR_EXTENT_CAPACITY_EXCEEDED);
 
-    // 2. CompletedScalarConditions past MAX_COMPLETED_POSITIONS = 32 (40 unsorted entries).
+    // Sort 40 completed conditions.
     mutable r_in40: [u64; 40];
     mutable p_in40: [u64; 40];
     mutable c_in40: [u64; 40];
@@ -988,8 +1282,8 @@ public machine test_unbounded_abi_storage_completed_conditions_and_observations_
     mutable r_out40: [u64; 40];
     mutable p_out40: [u64; 40];
     mutable c_out40: [u64; 40];
-    mutable cond_hdr: |sa|::CompletedScalarConditionsHeader;
-    require_true(|sa|::build_completed_scalar_conditions_slices(
+    mutable cond_hdr: |sa|::CompletedScalarConditions;
+    require_true(|sa|::build_completed_scalar_conditions(
         @r_in40[..],
         @p_in40[..],
         @c_in40[..],
@@ -1002,7 +1296,7 @@ public machine test_unbounded_abi_storage_completed_conditions_and_observations_
         && p_out40[39u64] == 240u64 && cond_hdr.completion_count == 40u64 && c_out40[0u64] == 401u64 && c_out40[39u64] == 440u64);
     // Negative twin: undersized output slice fails closed.
     mutable r_out39: [u64; 39];
-    require_true(!|sa|::build_completed_scalar_conditions_slices(
+    require_true(!|sa|::build_completed_scalar_conditions(
         @r_in40[..],
         @p_in40[..],
         @c_in40[..],
@@ -1012,14 +1306,13 @@ public machine test_unbounded_abi_storage_completed_conditions_and_observations_
         @mutable cond_hdr
     ));
 
-    // 3. ScalarObservations past MAX_APPLICATIONS = 16 (24 apps), MAX_ROOTS = 16 (20 unique roots),
-    // and MAX_ENTRY_RESULTS = 8 (12 entry results on app 23 via flat CSR spans).
-    mutable obs_hdr: |obs|::ScalarObservationsHeader;
-    mutable apps24: [|sa|::ApplicationObservationsHeader; 24];
+    // Observe 24 applications, 20 unique roots and 12 results on the last application.
+    mutable obs_hdr: |obs|::ScalarObservations;
+    mutable apps24: [|sa|::ApplicationObservations; 24];
     mutable inh_has24: [bool; 24];
     mutable inh_val24: [i64; 24];
     mutable reexec24: [bool; 24];
-    require_true(|obs|::init_observations_slices(
+    require_true(|obs|::init_observations(
         10u64,
         20u64,
         true,
@@ -1039,8 +1332,8 @@ public machine test_unbounded_abi_storage_completed_conditions_and_observations_
         @mutable reexec24[..]
     ) == |obs|::OBS_OK);
     // Negative twin: init with undersized backing slice fails closed.
-    mutable apps23: [|sa|::ApplicationObservationsHeader; 23];
-    require_true(|obs|::init_observations_slices(
+    mutable apps23: [|sa|::ApplicationObservations; 23];
+    require_true(|obs|::init_observations(
         10u64,
         20u64,
         true,
@@ -1060,18 +1353,18 @@ public machine test_unbounded_abi_storage_completed_conditions_and_observations_
         @mutable reexec24[..]
     ) == |obs|::OBS_ERR_CAPACITY);
 
-    // 20 unique roots out of 24 input roots (exceeds MAX_ROOTS = 16).
+    // 20 unique roots out of 24 input roots.
     mutable roots_in24: [u64; 24];
     fill_roots_with_dups(@mutable roots_in24[..], 0u64);
     mutable roots_buf20: [u64; 20];
-    require_true(|obs|::set_invocation_roots_slice(@mutable obs_hdr, @mutable roots_buf20[..], @roots_in24[..]) == |obs|::OBS_OK);
+    require_true(|obs|::set_invocation_roots(@mutable obs_hdr, @mutable roots_buf20[..], @roots_in24[..]) == |obs|::OBS_OK);
     require_true(obs_hdr.root_count == 20u64 && obs_hdr.condition_scope == |cond|::SCOPE_INVOCATION && roots_buf20[0u64] == 100u64 && roots_buf20[19u64] == 119u64);
     // Negative twin: 19-slot root buffer fails closed on 20 unique roots.
     mutable roots_buf19: [u64; 19];
-    require_true(|obs|::set_invocation_roots_slice(@mutable obs_hdr, @mutable roots_buf19[..], @roots_in24[..]) == |obs|::OBS_ERR_CAPACITY);
+    require_true(|obs|::set_invocation_roots(@mutable obs_hdr, @mutable roots_buf19[..], @roots_in24[..]) == |obs|::OBS_ERR_CAPACITY);
 
-    // Layout observation and extent on app 23 (past MAX_APPLICATIONS = 16).
-    require_true(|sa_ep|::sa_observe_layout_measurement_slices(
+    // Layout observation and extent on app 23.
+    require_true(|obs|::observe_layout_measurement(
         @obs_hdr,
         @mutable apps24[..],
         @inh_has24[..],
@@ -1084,20 +1377,20 @@ public machine test_unbounded_abi_storage_completed_conditions_and_observations_
         true,
         |sa|::SCALAR_TYPE_UNSIGNED_INT
     ) == |obs|::OBS_OK);
-    let ext23: |obs|::ExtentResult = |sa_ep|::sa_extent_u64_slices(@obs_hdr, @apps24[..], 23u64);
+    let ext23: |obs|::ExtentResult = |obs|::extent_u64(@obs_hdr, @apps24[..], 23u64);
     require_true(ext23.status == |obs|::OBS_OK && ext23.has_value && ext23.value == 128u64);
 
-    // Flat CSR entry-result span with 12 results on app 23 (past MAX_ENTRY_RESULTS = 8).
+    // Flat CSR entry-result span with 12 results on app 23.
     mutable er_pool24: [|sa|::EntryResult; 24];
-    require_true(|sa_ep|::sa_configure_entry_result_span_slice(@mutable apps24[..], 23u64, 12u64, 12u64, 24u64) == |obs|::OBS_OK);
+    require_true(|obs|::configure_entry_result_span(@mutable apps24[..], 23u64, 12u64, 12u64, 24u64) == |obs|::OBS_OK);
     // Negative twin: span out of pool bounds fails closed.
-    require_true(|sa_ep|::sa_configure_entry_result_span_slice(@mutable apps24[..], 22u64, 20u64, 5u64, 24u64) == |obs|::OBS_ERR_CAPACITY);
+    require_true(|obs|::configure_entry_result_span(@mutable apps24[..], 22u64, 20u64, 5u64, 24u64) == |obs|::OBS_ERR_CAPACITY);
     require_true(record_twelve_results(@obs_hdr, @mutable apps24[..], @mutable er_pool24[..], @inh_has24[..], @reexec24[..], 23u64, 0u64) == |obs|::OBS_OK);
     require_true(apps24[23u64].result_count == 12u64);
-    let hit11: |sa|::EntryResult = |sa|::find_entry_result_slice(@er_pool24[12u64..24u64], 511u64);
+    let hit11: |sa|::EntryResult = |sa|::find_entry_result(@er_pool24[12u64..24u64], 511u64);
     require_true(hit11.observed && hit11.int_value == 60i64);
     // Negative twin: 13th entry result exceeds the configured 12-slot CSR span.
-    require_true(|obs|::record_entry_result_value_slices(
+    require_true(|obs|::record_entry_result_value(
         @obs_hdr,
         @mutable apps24[..],
         @mutable er_pool24[..],
@@ -1110,16 +1403,16 @@ public machine test_unbounded_abi_storage_completed_conditions_and_observations_
         1i64
     ) == |obs|::OBS_ERR_CAPACITY);
 
-    // Inherited extension workflow on app 23 past MAX_APPLICATIONS = 16.
+    // Inherited extension workflow on app 23.
     obs_hdr.has_inherited = true;
     inh_has24[23u64] = true;
     inh_val24[23u64] = 128i64;
-    require_true(|sa_ep|::sa_extends_completed_application_slices(@obs_hdr, @inh_has24[..], @reexec24[..], 23u64));
+    require_true(|obs|::extends_completed_application(@obs_hdr, @inh_has24[..], @reexec24[..], 23u64));
     // Already-observed result_value_id 511 cannot request additional re-execution.
-    require_true(|sa_ep|::sa_request_additional_entry_result_slices(@obs_hdr, @mutable apps24[..], @er_pool24[..], @inh_has24[..], @reexec24[..], 23u64, 511u64) == |obs|::OBS_ERR_NO_ADDITIONAL_RESULT);
+    require_true(|obs|::request_additional_entry_result(@obs_hdr, @mutable apps24[..], @er_pool24[..], @inh_has24[..], @reexec24[..], 23u64, 511u64) == |obs|::OBS_ERR_NO_ADDITIONAL_RESULT);
     // Unobserved result_value_id 777 unlocks re-execution; re-recording mismatched value fails closed; matching value succeeds.
-    require_true(|sa_ep|::sa_request_additional_entry_result_slices(@obs_hdr, @mutable apps24[..], @er_pool24[..], @inh_has24[..], @reexec24[..], 23u64, 777u64) == |obs|::OBS_OK);
-    require_true(|sa_ep|::sa_record_application_value_slices(
+    require_true(|obs|::request_additional_entry_result(@obs_hdr, @mutable apps24[..], @er_pool24[..], @inh_has24[..], @reexec24[..], 23u64, 777u64) == |obs|::OBS_OK);
+    require_true(|obs|::record_application_value(
         @obs_hdr,
         @mutable apps24[..],
         @inh_has24[..],
@@ -1132,7 +1425,7 @@ public machine test_unbounded_abi_storage_completed_conditions_and_observations_
         0i64,
         1000i64
     ) == |obs|::OBS_ERR_EXTENSION_CHANGED_VALUE);
-    require_true(|sa_ep|::sa_record_application_value_slices(
+    require_true(|obs|::record_application_value(
         @obs_hdr,
         @mutable apps24[..],
         @inh_has24[..],
@@ -1145,7 +1438,7 @@ public machine test_unbounded_abi_storage_completed_conditions_and_observations_
         0i64,
         1000i64
     ) == |obs|::OBS_OK);
-    require_true(reexec24[23u64] && !|sa_ep|::sa_extends_completed_application_slices(@obs_hdr, @inh_has24[..], @reexec24[..], 23u64));
+    require_true(reexec24[23u64] && !|obs|::extends_completed_application(@obs_hdr, @inh_has24[..], @reexec24[..], 23u64));
 }
 
 machine fill_sequential_u64(
@@ -1202,14 +1495,14 @@ machine fill_extra_targets11(
 }
 
 machine close_eleven_supplemental_scopes(
-    cl_hdr: @mutable |comp|::ScalarClosureHeader,
+    cl_hdr: @mutable |comp|::ScalarClosure,
     sc_has: @[bool],
     sc_tgt: @[u64],
     sc_done: @mutable [bool],
     rd: @mutable [bool],
     pd: @mutable [bool],
     cd: @mutable [bool],
-    obs_apps: @[|sa|::ApplicationObservationsHeader],
+    obs_apps: @[|sa|::ApplicationObservations],
     cat_c: @[|comp|::CatalogConditionRef],
     cat_r: @[|comp|::CatalogConditionRef],
     cat_p: @[|comp|::CatalogConditionRef],
@@ -1220,7 +1513,7 @@ machine close_eleven_supplemental_scopes(
     terminates by 11u64 - idx {
     transition idx < 11u64 {
         true -> {
-            let supp_obs: |obs|::ScalarObservationsHeader = |obs|::ScalarObservationsHeader {
+            let supp_obs: |obs|::ScalarObservations = |obs|::ScalarObservations {
                 artifact_hash: 10u64,
                 custody_hash: 20u64,
                 has_target: true,
@@ -1234,23 +1527,7 @@ machine close_eleven_supplemental_scopes(
                 inherited_address_model_hash: 0u64,
                 app_count: 24u64
             };
-            let rc: u8 = |comp|::close_closure_scope_slices(
-                cl_hdr,
-                sc_has,
-                sc_tgt,
-                sc_done,
-                rd,
-                pd,
-                cd,
-                @supp_obs,
-                obs_apps,
-                cat_c,
-                cat_r,
-                cat_p,
-                sel40,
-                sel40,
-                sel40
-            );
+            let rc: u8 = |comp|::close_closure_scope(cl_hdr, sc_has, sc_tgt, sc_done, rd, pd, cd, @supp_obs, obs_apps, cat_c, cat_r, cat_p, sel40, sel40, sel40);
             match rc != |comp|::COMP_OK {
                 true -> rc,
                 _ -> close_eleven_supplemental_scopes(cl_hdr, sc_has, sc_tgt, sc_done, rd, pd, cd, obs_apps, cat_c, cat_r, cat_p, sel40, idx + 1u64)
@@ -1260,8 +1537,8 @@ machine close_eleven_supplemental_scopes(
     }
 }
 
-machine fill_unbounded_entry_specs(
-    specs: @mutable [|ec|::ConditionSpecHeader],
+machine fill_entry_specs(
+    specs: @mutable [|ec|::ConditionSpec],
     spec_inputs: @mutable [|ec|::ObservationRef],
     known: @mutable [|ec|::KnownObservation],
     observed: @mutable [|sa|::EntryResult]
@@ -1271,9 +1548,9 @@ machine fill_unbounded_entry_specs(
     fill_known5(known, 0u64);
     // 20 local observed EntryResults with result_value_id 300..319.
     fill_observed20(observed, 0u64);
-    // Spec 0: 6-input range check [0, 100] (5 non-local + 1 local, exceeds MAX_CHECK_INPUTS = 4).
+    // Spec 0: 6-input range check [0, 100] (5 non-local + 1 local).
     fill_spec0_inputs(spec_inputs, 0u64);
-    specs[0u64] = |ec|::ConditionSpecHeader {
+    specs[0u64] = |ec|::ConditionSpec {
         id: |ec|::ConditionId { kind: |ec|::COND_RANGE, position: 0u64 },
         input_start: 0u64,
         input_count: 6u64,
@@ -1293,7 +1570,7 @@ machine fill_unbounded_entry_specs(
         result_value_id: 0u64,
         scalar_type_tag: |sa|::SCALAR_TYPE_SIGNED_INT
     };
-    specs[40u64] = |ec|::ConditionSpecHeader {
+    specs[40u64] = |ec|::ConditionSpec {
         id: |ec|::ConditionId { kind: |ec|::COND_RANGE, position: 40u64 },
         input_start: 45u64,
         input_count: 1u64,
@@ -1382,7 +1659,7 @@ machine fill_unbounded_entry_specs(
     }
 
     machine fill_local_specs(
-        specs: @mutable [|ec|::ConditionSpecHeader],
+        specs: @mutable [|ec|::ConditionSpec],
         spec_inputs: @mutable [|ec|::ObservationRef],
         idx: u64
     )
@@ -1399,7 +1676,7 @@ machine fill_unbounded_entry_specs(
                     result_value_id: res_id,
                     scalar_type_tag: |sa|::SCALAR_TYPE_SIGNED_INT
                 };
-                specs[idx] = |ec|::ConditionSpecHeader {
+                specs[idx] = |ec|::ConditionSpec {
                     id: |ec|::ConditionId { kind: |ec|::COND_RANGE, position: idx },
                     input_start: slot,
                     input_count: 1u64,
@@ -1416,19 +1693,18 @@ machine fill_unbounded_entry_specs(
     }
 }
 
-public machine test_unbounded_completion_and_entry_checks_slices()
+public machine test_large_completion_and_entry_checks()
     satisfies PsiScalarApplicationsTests::run
     crashes? Trap {
-    // 1. ScalarClosure past MAX_CLOSURE_SCOPES = 8 (12 scopes) and MAX_CATALOG_CONDITIONS = 32 (40 conditions),
-    // operating against a 24-application ScalarObservationsHeader (past MAX_APPLICATIONS = 16).
-    mutable cl_hdr: |comp|::ScalarClosureHeader;
+    // Close 12 scopes with 40 conditions over 24 applications.
+    mutable cl_hdr: |comp|::ScalarClosure;
     mutable sc_has12: [bool; 12];
     mutable sc_tgt12: [u64; 12];
     mutable sc_done12: [bool; 12];
     mutable rd40: [bool; 40];
     mutable pd40: [bool; 40];
     mutable cd40: [bool; 40];
-    require_true(|comp|::init_closure_slices(
+    require_true(|comp|::init_closure(
         10u64,
         20u64,
         |comp|::CLOSURE_KIND_SOURCE,
@@ -1447,7 +1723,7 @@ public machine test_unbounded_completion_and_entry_checks_slices()
     ) == |comp|::COMP_OK);
     // Negative twin: undersized condition done slice fails closed.
     mutable rd39: [bool; 39];
-    require_true(|comp|::init_closure_slices(
+    require_true(|comp|::init_closure(
         10u64,
         20u64,
         |comp|::CLOSURE_KIND_SOURCE,
@@ -1465,17 +1741,17 @@ public machine test_unbounded_completion_and_entry_checks_slices()
         @mutable cd40[..]
     ) == |comp|::COMP_ERR_CAPACITY);
 
-    // Add 11 extra deployment target scopes (12 total > MAX_CLOSURE_SCOPES = 8).
+    // Add 11 extra deployment target scopes (12 total).
     mutable extra11: [u64; 11];
     fill_extra_targets11(@mutable extra11[..], 0u64);
-    require_true(|comp|::add_deployment_scopes_slices(@mutable cl_hdr, @mutable sc_has12[..], @mutable sc_tgt12[..], @mutable sc_done12[..], @extra11[..]) == |comp|::COMP_OK);
+    require_true(|comp|::add_deployment_scopes(@mutable cl_hdr, @mutable sc_has12[..], @mutable sc_tgt12[..], @mutable sc_done12[..], @extra11[..]) == |comp|::COMP_OK);
     require_true(cl_hdr.scope_count == 12u64);
     // Negative twin: 11-slot scope slices fail closed on 12 total scopes.
-    mutable cl_hdr_small: |comp|::ScalarClosureHeader;
+    mutable cl_hdr_small: |comp|::ScalarClosure;
     mutable sc_has11: [bool; 11];
     mutable sc_tgt11: [u64; 11];
     mutable sc_done11: [bool; 11];
-    require_true(|comp|::init_closure_slices(
+    require_true(|comp|::init_closure(
         10u64,
         20u64,
         |comp|::CLOSURE_KIND_SOURCE,
@@ -1492,19 +1768,19 @@ public machine test_unbounded_completion_and_entry_checks_slices()
         @mutable pd40[..],
         @mutable cd40[..]
     ) == |comp|::COMP_OK);
-    require_true(|comp|::add_deployment_scopes_slices(@mutable cl_hdr_small, @mutable sc_has11[..], @mutable sc_tgt11[..], @mutable sc_done11[..], @extra11[..]) == |comp|::COMP_ERR_CAPACITY);
+    require_true(|comp|::add_deployment_scopes(@mutable cl_hdr_small, @mutable sc_has11[..], @mutable sc_tgt11[..], @mutable sc_done11[..], @extra11[..]) == |comp|::COMP_ERR_CAPACITY);
 
     // Build 40 catalog conditions and 24-app observations with app 23 completed.
     mutable cat40: [|comp|::CatalogConditionRef; 40];
     fill_catalog40(@mutable cat40[..], 0u64);
     mutable sel40: [u64; 40];
     fill_sequential_u64(@mutable sel40[..], 0u64, 0u64);
-    mutable obs_hdr: |obs|::ScalarObservationsHeader;
-    mutable obs_apps24: [|sa|::ApplicationObservationsHeader; 24];
+    mutable obs_hdr: |obs|::ScalarObservations;
+    mutable obs_apps24: [|sa|::ApplicationObservations; 24];
     mutable obs_inh_has24: [bool; 24];
     mutable obs_inh_val24: [i64; 24];
     mutable obs_reexec24: [bool; 24];
-    require_true(|obs|::init_observations_slices(
+    require_true(|obs|::init_observations(
         10u64,
         20u64,
         true,
@@ -1524,11 +1800,11 @@ public machine test_unbounded_completion_and_entry_checks_slices()
         @mutable obs_reexec24[..]
     ) == |obs|::OBS_OK);
     // Fresh 24-app observation set admits restore_scope; undersized slice fails closed.
-    require_true(|comp|::can_restore_completed_scope_slices(true, 20u64, 555u64, @obs_hdr, @obs_apps24[..], 555u64, true) == |comp|::COMP_OK);
-    require_true(|comp|::can_restore_completed_scope_slices(true, 20u64, 555u64, @obs_hdr, @obs_apps24[0u64..23u64], 555u64, true) == |comp|::COMP_ERR_CAPACITY);
+    require_true(|comp|::can_restore_completed_scope(true, 20u64, 555u64, @obs_hdr, @obs_apps24[..], 555u64, true) == |comp|::COMP_OK);
+    require_true(|comp|::can_restore_completed_scope(true, 20u64, 555u64, @obs_hdr, @obs_apps24[0u64..23u64], 555u64, true) == |comp|::COMP_ERR_CAPACITY);
 
-    // Complete app 23 (> MAX_APPLICATIONS = 16); restore_scope now fails closed with COMP_ERR_NOT_FRESH.
-    require_true(|sa_ep|::sa_record_application_value_slices(
+    // Complete app 23; restore_scope now fails closed with COMP_ERR_NOT_FRESH.
+    require_true(|obs|::record_application_value(
         @obs_hdr,
         @mutable obs_apps24[..],
         @obs_inh_has24[..],
@@ -1541,11 +1817,11 @@ public machine test_unbounded_completion_and_entry_checks_slices()
         0i64,
         100i64
     ) == |obs|::OBS_OK);
-    require_true(|comp|::can_restore_completed_scope_slices(true, 20u64, 555u64, @obs_hdr, @obs_apps24[..], 555u64, true) == |comp|::COMP_ERR_NOT_FRESH);
+    require_true(|comp|::can_restore_completed_scope(true, 20u64, 555u64, @obs_hdr, @obs_apps24[..], 555u64, true) == |comp|::COMP_ERR_NOT_FRESH);
 
     obs_hdr.condition_scope = |cond|::SCOPE_SOURCE_ROOTS;
     // Negative twin: omitting completion 39 (for app 23) fails closed with COMP_ERR_UNSELECTED_COMPLETION_DEBT.
-    require_true(|comp|::close_closure_scope_slices(
+    require_true(|comp|::close_closure_scope(
         @mutable cl_hdr,
         @sc_has12[..],
         @sc_tgt12[..],
@@ -1564,7 +1840,7 @@ public machine test_unbounded_completion_and_entry_checks_slices()
     ) == |comp|::COMP_ERR_UNSELECTED_COMPLETION_DEBT);
 
     // Close primary scope and all 11 supplemental scopes.
-    require_true(|comp|::close_closure_scope_slices(
+    require_true(|comp|::close_closure_scope(
         @mutable cl_hdr,
         @sc_has12[..],
         @sc_tgt12[..],
@@ -1596,7 +1872,7 @@ public machine test_unbounded_completion_and_entry_checks_slices()
         @sel40[..],
         0u64
     ) == |comp|::COMP_OK);
-    let fin12: |comp|::FinishClosureResult = |comp|::finish_closure_slices(
+    let fin12: |comp|::FinishClosureResult = |comp|::finish_closure(
         @cl_hdr,
         @sc_done12[..],
         @rd40[..],
@@ -1608,27 +1884,20 @@ public machine test_unbounded_completion_and_entry_checks_slices()
     );
     require_true(fin12.status == |comp|::COMP_OK && fin12.product_formation && fin12.supplemental_count == 11u64 && cd40[39u64] && rd40[39u64] && pd40[39u64]);
 
-    // 2. ScalarEntryChecks past MAX_PREREQ_ROWS = 32 (40 pending), MAX_CAPTURED_RESULTS = 16 (20 captured),
-    // and MAX_CHECK_INPUTS = 4 (6 inputs on spec 0).
-    mutable specs41: [|ec|::ConditionSpecHeader; 41];
+    // Admit 40 pending checks and 20 captures with 6 inputs on the first check.
+    mutable specs41: [|ec|::ConditionSpec; 41];
     mutable spec_inputs46: [|ec|::ObservationRef; 46];
     mutable known5: [|ec|::KnownObservation; 5];
     mutable observed20: [|sa|::EntryResult; 20];
-    fill_unbounded_entry_specs(@mutable specs41[..], @mutable spec_inputs46[..], @mutable known5[..], @mutable observed20[..]);
+    fill_entry_specs(@mutable specs41[..], @mutable spec_inputs46[..], @mutable known5[..], @mutable observed20[..]);
 
     mutable dep_apps5: [u64; 5];
-    let dep_res: |ec|::PrepareResult = |sa_ep|::sa_collect_prerequisite_applications_slices(
-        @specs41[..],
-        @spec_inputs46[..],
-        77u64,
-        88u64,
-        @mutable dep_apps5[..]
-    );
+    let dep_res: |ec|::PrepareResult = |ec|::collect_prerequisite_applications(@specs41[..], @spec_inputs46[..], 77u64, 88u64, @mutable dep_apps5[..]);
     require_true(dep_res.status == |ec|::ENTRY_OK && dep_res.row_count == 5u64 && dep_apps5[0u64] == 100u64 && dep_apps5[4u64] == 104u64);
     // Negative twin: 4-slot output slice fails closed when 5 distinct dependency apps exist.
     mutable dep_apps4: [u64; 4];
-    require_true(|sa_ep|::sa_collect_prerequisite_applications_slices(@specs41[..], @spec_inputs46[..], 77u64, 88u64, @mutable dep_apps4[..]).status == |ec|::ENTRY_ERR_CAPACITY);
-    let reason104: |ec|::DependencyReasonResult = |sa_ep|::sa_find_dependency_reason_slices(@specs41[..], @spec_inputs46[..], 77u64, 88u64, 104u64);
+    require_true(|ec|::collect_prerequisite_applications(@specs41[..], @spec_inputs46[..], 77u64, 88u64, @mutable dep_apps4[..]).status == |ec|::ENTRY_ERR_CAPACITY);
+    let reason104: |ec|::DependencyReasonResult = |ec|::find_dependency_reason(@specs41[..], @spec_inputs46[..], 77u64, 88u64, 104u64);
     require_true(reason104.found && reason104.row.kind == |ec|::COND_RANGE && reason104.row.position == 0u64);
 
     let no_model: |ec|::AddressModelSpec = |ec|::AddressModelSpec {
@@ -1638,11 +1907,11 @@ public machine test_unbounded_completion_and_entry_checks_slices()
         carrier_bits: 0u16,
         semantics_version: 0u32
     };
-    mutable ec_hdr: |ec|::ScalarEntryChecksHeader;
+    mutable ec_hdr: |ec|::ScalarEntryChecks;
     mutable ec_res20: [|ec|::CapturedResultKey; 20];
-    mutable ec_pend40: [|ec|::EntryCheckHeader; 40];
+    mutable ec_pend40: [|ec|::EntryCheck; 40];
     mutable ec_bound46: [|ec|::EntryCheckInput; 46];
-    require_true(|ec|::admit_entry_checks_slices(
+    require_true(|ec|::admit_entry_checks(
         @specs41[..],
         @spec_inputs46[..],
         77u64,
@@ -1658,9 +1927,9 @@ public machine test_unbounded_completion_and_entry_checks_slices()
     require_true(ec_hdr.result_count == 20u64 && ec_hdr.pending_count == 40u64 && ec_hdr.bound_input_count == 45u64);
 
     // Negative twins: undersized result, pending, or bound-input slices fail closed with ENTRY_ERR_CAPACITY.
-    mutable ec_hdr_bad: |ec|::ScalarEntryChecksHeader;
+    mutable ec_hdr_bad: |ec|::ScalarEntryChecks;
     mutable ec_res19: [|ec|::CapturedResultKey; 19];
-    require_true(|ec|::admit_entry_checks_slices(
+    require_true(|ec|::admit_entry_checks(
         @specs41[..],
         @spec_inputs46[..],
         77u64,
@@ -1673,8 +1942,8 @@ public machine test_unbounded_completion_and_entry_checks_slices()
         @mutable ec_pend40[..],
         @mutable ec_bound46[..]
     ) == |ec|::ENTRY_ERR_CAPACITY);
-    mutable ec_pend39: [|ec|::EntryCheckHeader; 39];
-    require_true(|ec|::admit_entry_checks_slices(
+    mutable ec_pend39: [|ec|::EntryCheck; 39];
+    require_true(|ec|::admit_entry_checks(
         @specs41[..],
         @spec_inputs46[..],
         77u64,
@@ -1688,7 +1957,7 @@ public machine test_unbounded_completion_and_entry_checks_slices()
         @mutable ec_bound46[..]
     ) == |ec|::ENTRY_ERR_CAPACITY);
     mutable ec_bound44: [|ec|::EntryCheckInput; 44];
-    require_true(|ec|::admit_entry_checks_slices(
+    require_true(|ec|::admit_entry_checks(
         @specs41[..],
         @spec_inputs46[..],
         77u64,
@@ -1703,7 +1972,7 @@ public machine test_unbounded_completion_and_entry_checks_slices()
     ) == |ec|::ENTRY_ERR_CAPACITY);
 
     // Re-admit clean state, verify incomplete before discharge, then discharge all 40 pending checks.
-    require_true(|ec|::admit_entry_checks_slices(
+    require_true(|ec|::admit_entry_checks(
         @specs41[..],
         @spec_inputs46[..],
         77u64,
@@ -1716,12 +1985,12 @@ public machine test_unbounded_completion_and_entry_checks_slices()
         @mutable ec_pend40[..],
         @mutable ec_bound46[..]
     ) == |ec|::ENTRY_OK);
-    require_true(|ec|::require_entry_checks_complete_slices(@ec_hdr, @ec_pend40[..]) == |ec|::ENTRY_ERR_INCOMPLETE);
-    require_true(|ec|::discharge_entry_checks_slices(@ec_hdr, @mutable ec_pend40[..], @mutable ec_bound46[..], @observed20[..]) == |ec|::ENTRY_OK);
-    require_true(|ec|::require_entry_checks_complete_slices(@ec_hdr, @ec_pend40[..]) == |ec|::ENTRY_OK);
+    require_true(|ec|::require_entry_checks_complete(@ec_hdr, @ec_pend40[..]) == |ec|::ENTRY_ERR_INCOMPLETE);
+    require_true(|ec|::discharge_entry_checks(@ec_hdr, @mutable ec_pend40[..], @mutable ec_bound46[..], @observed20[..]) == |ec|::ENTRY_OK);
+    require_true(|ec|::require_entry_checks_complete(@ec_hdr, @ec_pend40[..]) == |ec|::ENTRY_OK);
 
-    // Negative twin: discharging spec 0 when its 6th input (index 5 >= MAX_CHECK_INPUTS = 4) is out of range fails closed.
-    require_true(|ec|::admit_entry_checks_slices(
+    // Negative twin: discharging spec 0 when its 6th input is out of range fails closed.
+    require_true(|ec|::admit_entry_checks(
         @specs41[0u64..1u64],
         @spec_inputs46[..],
         77u64,
@@ -1735,5 +2004,5 @@ public machine test_unbounded_completion_and_entry_checks_slices()
         @mutable ec_bound46[..]
     ) == |ec|::ENTRY_OK);
     observed20[0u64].int_value = 999i64;
-    require_true(|ec|::discharge_entry_checks_slices(@ec_hdr_bad, @mutable ec_pend40[..], @mutable ec_bound46[..], @observed20[..]) == |ec|::ENTRY_ERR_RANGE_OUT_OF_BOUNDS);
+    require_true(|ec|::discharge_entry_checks(@ec_hdr_bad, @mutable ec_pend40[..], @mutable ec_bound46[..], @observed20[..]) == |ec|::ENTRY_ERR_RANGE_OUT_OF_BOUNDS);
 }
