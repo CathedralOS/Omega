@@ -171,15 +171,60 @@ machine field_bound_implies(
     lower_ok && upper_ok
 }
 
+// Return true only when `cand` writes a field (or fixed-array element inside a
+// field) directly on `param_local` whose top-level field offset differs from
+// `protected_field`. Fails closed on sum/case records, slices, and indirections.
+machine is_disjoint_param_field_write(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    cand: |lpir|::LoweredInst,
+    param_local: u32,
+    protected_field: u64
+) -> bool {
+    let param_slot: u64 = (param_local as u64) -| 1u64;
+    let valid_owner: bool = match param_local != 0u32 && param_slot < program.locals.length {
+        false -> false,
+        true -> {
+            let carrier: u32 = |tside|::reference_carrier(@typed.pool, program.locals[param_slot].type_id);
+            let kind: u8 = |tside|::type_kind(@typed.pool, carrier);
+            let record_sym: u32 = |tside|::type_data_a(@typed.pool, carrier);
+            let record_slot: u64 = (record_sym as u64) -| 1u64;
+            (kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE) && record_sym != 0u32 && record_slot < program.records.length
+                && (program.records[record_slot] in |lpir|::SourceRecord::Fields)
+        }
+    };
+    transition !valid_owner {
+        true -> false,
+        false ->
+            match {
+                cand.op == |lpir|::OP_FIELD_WRITE -> cand.imm_u64 != protected_field && |branch_bounds|::loaded_local(program, cand.arg_a) == param_local,
+                cand.op == |lpir|::OP_INDEX_WRITE -> {
+                    let col_slot: u64 = (cand.arg_a as u64) -| 1u64;
+                    match cand.arg_a != 0u32 && col_slot < program.insts.length {
+                        false -> false,
+                        true -> {
+                            let col_inst: |lpir|::LoweredInst = program.insts[col_slot];
+                            col_inst.op == |lpir|::OP_FIELD_READ && col_inst.imm_u64 == 0u64 && |tside|::type_kind(@typed.pool, col_inst.type_id) == |tside|::TY_KIND_ARRAY
+                                && (col_inst.arg_b as u64) != protected_field && |branch_bounds|::loaded_local(program, col_inst.arg_a) == param_local
+                        }
+                    }
+                },
+                _ -> false
+            }
+    }
+}
+
 // Return true only when `param_local` is in the machine's entry block and no
-// prior instruction in that block could have modified `*param_local`.
+// prior instruction in that block could have modified `*param_local` (or, when
+// `field_offset_plus_one > 0`, the top-level field `field_offset_plus_one - 1`).
 machine ref_param_unmodified_in_entry_block(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
     machine_idx: u32,
     block_idx: u32,
     before_inst: u32,
-    param_local: u32
+    param_local: u32,
+    field_offset_plus_one: u64
 ) -> bool {
     let m_slot: u64 = (machine_idx as u64) -| 1u64;
     let blk_slot: u64 = (block_idx as u64) -| 1u64;
@@ -195,7 +240,7 @@ machine ref_param_unmodified_in_entry_block(
                     let cursor: u64 = before_slot -| 1u64;
                     transition cursor >= |lpir|::MAX_LOWERED_INSTS || start > cursor {
                         true -> false,
-                        false -> scan_clean(program, typed, start, cursor, param_local)
+                        false -> scan_clean(program, typed, start, cursor, param_local, field_offset_plus_one)
                     }
                 }
             }
@@ -207,7 +252,8 @@ machine ref_param_unmodified_in_entry_block(
         typed: @|tside|::TypedSyntaxSideTable,
         start: u64,
         cursor: u64,
-        param_local: u32
+        param_local: u32,
+        field_offset_plus_one: u64
     ) -> bool
         requires cursor < |lpir|::MAX_LOWERED_INSTS && start <= cursor
         terminates by cursor - start {
@@ -219,14 +265,21 @@ machine ref_param_unmodified_in_entry_block(
             target_local,
             param_local
         );
+        let safe_field_write: bool = field_offset_plus_one > 0u64 && is_disjoint_param_field_write(
+            program,
+            typed,
+            cand,
+            param_local,
+            field_offset_plus_one - 1u64
+        );
         let safe_call: bool = cand.op == |lpir|::OP_CALL && |projection_bounds|::call_only_non_exclusive_params(program, typed, cand);
-        let mutating: bool = ((cand.op == |lpir|::OP_FIELD_WRITE || cand.op == |lpir|::OP_INDEX_WRITE) && !safe_local_write) || (cand.op == |lpir|::OP_CALL
-            && !safe_call) || cand.op == |lpir|::OP_BOUNDARY_CALL || cand.op == |lpir|::OP_INDIRECT_CALL || cand.op == |lpir|::OP_AUTHORED_ASSEMBLY
+        let mutating: bool = ((cand.op == |lpir|::OP_FIELD_WRITE || cand.op == |lpir|::OP_INDEX_WRITE) && !safe_local_write && !safe_field_write)
+            || (cand.op == |lpir|::OP_CALL && !safe_call) || cand.op == |lpir|::OP_BOUNDARY_CALL || cand.op == |lpir|::OP_INDIRECT_CALL || cand.op == |lpir|::OP_AUTHORED_ASSEMBLY
             || cand.op == |lpir|::OP_ATOMIC_OP || (cand.op == |lpir|::OP_STORE_LOCAL && cand.arg_a == param_local) || (cand.op == |lpir|::OP_BORROW
             && cand.arg_b != |tside|::REF_ACCESS_SHARED);
         transition {
             mutating -> false,
-            cursor > start -> scan_clean(program, typed, start, cursor - 1u64, param_local),
+            cursor > start -> scan_clean(program, typed, start, cursor - 1u64, param_local, field_offset_plus_one),
             _ -> true
         }
     }
@@ -260,7 +313,8 @@ machine root_param_local_of_val_or_clean_ref(
     machine_idx: u32,
     block_idx: u32,
     before_inst: u32,
-    val_id: u32
+    val_id: u32,
+    field_offset_plus_one: u64
 ) -> u32 {
     let val_slot: u64 = (val_id as u64) -| 1u64;
     transition val_id == 0u32 || val_slot >= program.insts.length {
@@ -278,7 +332,7 @@ machine root_param_local_of_val_or_clean_ref(
                     let row: |lpir|::LoweredLocal = program.locals[local_slot];
                     transition {
                         !row.is_mutable -> |branch_bounds|::canonical_local(program, local_id),
-                        row.is_param && |tside|::type_kind(@typed.pool, row.type_id) == |tside|::TY_KIND_REFERENCE && ref_param_unmodified_in_entry_block(program, typed, machine_idx, block_idx, before_inst, local_id) ->
+                        row.is_param && |tside|::type_kind(@typed.pool, row.type_id) == |tside|::TY_KIND_REFERENCE && ref_param_unmodified_in_entry_block(program, typed, machine_idx, block_idx, before_inst, local_id, field_offset_plus_one) ->
                             local_id,
                         _ -> 0u32
                     }
@@ -399,7 +453,11 @@ machine param_field_bound_holds(
     ) -> bool
         requires caller_idx > 0u32 && program.param_field_bound_count <= program.param_field_bounds.length
         terminates by fuel {
-        let caller_root: u32 = root_param_local_of_val_or_clean_ref(program, typed, caller_idx, block_idx, before_inst, current_val);
+        let protected_field_plus_one: u64 = match !req.has_index && req.depth > 0u64 && req.depth <= req.offsets.length {
+            true -> (req.offsets[req.depth - 1u64] as u64) + 1u64,
+            false -> 0u64
+        };
+        let caller_root: u32 = root_param_local_of_val_or_clean_ref(program, typed, caller_idx, block_idx, before_inst, current_val, protected_field_plus_one);
         transition {
             caller_root != 0u32 && scan_caller_param_bounds(program, (caller_idx as u64) - 1u64, caller_root, req, program.param_field_bound_count) -> true,
             fuel == 0u64 || current_val == 0u32 -> false,
@@ -686,7 +744,16 @@ machine apply_param_field_bounds(
         requires step >= 1u64 && step <= bound.depth && bound.depth <= bound.offsets.length
         terminates by bound.depth - step {
         transition step == bound.depth {
-            true -> root_param_local_of_val_or_clean_ref(program, typed, machine_idx, block_idx, before_inst, current_val) == bound.param_local,
+            true ->
+                root_param_local_of_val_or_clean_ref(
+                    program,
+                    typed,
+                    machine_idx,
+                    block_idx,
+                    before_inst,
+                    current_val,
+                    (bound.offsets[bound.depth - 1u64] as u64) + 1u64
+                ) == bound.param_local,
             false -> {
                 let parent_val: u32 = step_parent(program, block_idx, current_val, bound.offsets[step]);
                 transition parent_val == 0u32 {

@@ -16,6 +16,11 @@ public trait CheckLoweredTests {
         crashes? Trap;
 }
 
+public trait DisjointParamFieldTests {
+    machine run()
+        crashes? Trap;
+}
+
 public machine test_refused_lowering_clears_the_previous_verdict()
     satisfies CheckLoweredTests::run
     crashes? Trap {
@@ -9010,4 +9015,110 @@ public machine test_projection_reuse_requires_complete_call_parameters()
     program.local_count = 2;
     program.machines[0].param_count = 1;
     require_ok(!|projections|::call_only_non_exclusive_params(@program, @typed, call));
+}
+
+public machine test_disjoint_param_field_write_preserves_and_invalidates_bounds()
+    satisfies DisjointParamFieldTests::run
+    crashes? Trap {
+    // Positive twin: writing disjoint scalar field `t` (offset 3) and disjoint
+    // fixed-array field `items` (offset 0) preserves `requires p.r < 3` (offset 1)
+    // and `requires p.w < 3` (offset 2) on `@mutable Partition`.
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let array_ty: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U64, |tside|::FixedArrayLength::Literal { value: 3u64 });
+    let slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U64, 0u32, 0u32);
+    let partition_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 10u32, 0u32, 0u32);
+    let mut_part_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, partition_ty, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    typed.sym_types[19] = array_ty;
+    typed.sym_types[20] = |tside|::TYPE_U64;
+    typed.sym_types[21] = |tside|::TYPE_U64;
+    typed.sym_types[22] = |tside|::TYPE_U64;
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    program.records[9] = |lpir|::SourceRecord::Fields { first: 0u32, count: 4u32 };
+    program.fields[0] = |lpir|::SourceField { symbol: 20u32, type_id: array_ty, .. };
+    program.fields[1] = |lpir|::SourceField { symbol: 21u32, type_id: |tside|::TYPE_U64, .. };
+    program.fields[2] = |lpir|::SourceField { symbol: 22u32, type_id: |tside|::TYPE_U64, .. };
+    program.fields[3] = |lpir|::SourceField { symbol: 23u32, type_id: |tside|::TYPE_U64, .. };
+    program.field_count = 4u64;
+
+    let p_part: u32 = |lpir|::append_local(@mutable program, 30u32, mut_part_ty, true, true);
+    let b0: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b0);
+    let ld_p0: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LOAD_LOCAL, mut_part_ty, p_part, 0u32, 0u64);
+    let rd_items0: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_READ, array_ty, ld_p0, 0u32, 0u64);
+    let rd_r0: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_READ, |tside|::TYPE_U64, ld_p0, 1u32, 0u64);
+    let rd_el_r: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_INDEX_READ, |tside|::TYPE_U64, rd_items0, rd_r0, 0u64);
+    _ = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_WRITE, |tside|::TYPE_U64, ld_p0, rd_el_r, 3u64);
+    let ld_p1: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LOAD_LOCAL, mut_part_ty, p_part, 0u32, 0u64);
+    let rd_items1: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_READ, array_ty, ld_p1, 0u32, 0u64);
+    let rd_r1: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_READ, |tside|::TYPE_U64, ld_p1, 1u32, 0u64);
+    let rd_w1: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_READ, |tside|::TYPE_U64, ld_p1, 2u32, 0u64);
+    let rd_el_w: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_INDEX_READ, |tside|::TYPE_U64, rd_items1, rd_w1, 0u64);
+    _ = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_INDEX_WRITE, |tside|::TYPE_U64, rd_items1, rd_r1, rd_el_w as u64);
+    let rd_w2: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_READ, |tside|::TYPE_U64, ld_p1, 2u32, 0u64);
+    let rd_el_w2: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_INDEX_READ, |tside|::TYPE_U64, rd_items1, rd_w2, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, rd_el_w2, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: b0,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32
+    };
+    program.machine_count = 1u32;
+    program.param_field_bounds[0] = |lpir|::ParameterFieldBound {
+        owner: 0u64,
+        param_local: p_part,
+        depth: 1u64,
+        upper: true,
+        strict: true,
+        endpoint: 3u64,
+        ..
+    };
+    program.param_field_bounds[0].offsets[0] = 1u32;
+    program.param_field_bounds[1] = |lpir|::ParameterFieldBound {
+        owner: 0u64,
+        param_local: p_part,
+        depth: 1u64,
+        upper: true,
+        strict: true,
+        endpoint: 3u64,
+        ..
+    };
+    program.param_field_bounds[1].offsets[0] = 2u32;
+    program.param_field_bound_count = 2u64;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: overwriting `p.w` (offset 2) invalidates `requires p.w < 3`.
+    program.insts[4].imm_u64 = 2u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict));
+
+    // Negative twin 2: writing through a slice field (potential alias) fails closed.
+    program.insts[4].imm_u64 = 3u64;
+    typed.sym_types[19] = slice_ty;
+    program.fields[0].type_id = slice_ty;
+    program.insts[1].type_id = slice_ty;
+    program.insts[6].type_id = slice_ty;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict));
+
+    // Negative twin 3: sum/case records fail closed.
+    typed.sym_types[19] = array_ty;
+    program.fields[0].type_id = array_ty;
+    program.insts[1].type_id = array_ty;
+    program.insts[6].type_id = array_ty;
+    program.records[9] = |lpir|::SourceRecord::Cases { first: 0u32, count: 1u32 };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict));
 }
