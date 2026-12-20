@@ -159,84 +159,24 @@ pub(super) fn infer_generic_boundary_type_args(
     }
 }
 
-fn local_type_references(context: &SideTableContext<'_>) -> Vec<Option<TypeReferenceHandle>> {
-    let mut references = vec![None; context.typed.symbol_types.len()];
-    for (_, handle) in context.dense_index.statements.handles() {
-        if let syntax_trees::statement::StatementNode::LocalData(local) =
-            context.syntax.statements.statement(handle)
-            && let Some(symbol) = context.resolved.local_symbol(context.dense_index, handle)
-            && let Some(slot) = references.get_mut(symbol.zero_based_index())
-        {
-            *slot = Some(local.type_reference);
-        }
-    }
-    references
-}
-
 // Structural inference sees only the type pool. Keep the syntax of an
 // inferred argument too, so e.g. borrowing a Run retains its placement.
 fn boundary_argument_reference(
     context: &SideTableContext<'_>,
-    locals: &[Option<TypeReferenceHandle>],
-    spec: Option<SpecId>,
     mut expression: syntax_trees::expression::ExpressionHandle,
 ) -> Option<TypeReferenceHandle> {
     use syntax_trees::expression::ExpressionNode;
-    let items = &context.syntax.items;
     loop {
         match context.syntax.expressions.expression(expression) {
             ExpressionNode::Borrow(borrow) => expression = borrow.target,
             ExpressionNode::Unary(unary) => expression = unary.operand,
-            ExpressionNode::Member(member) => {
-                let receiver = context.effective_expression_type(spec, member.receiver)?;
-                let ty = unwrap_reference_type_id(context.typed, receiver);
-                let row = context.typed.type_pool.row(ty)?;
-                if !matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) {
-                    return None;
-                }
-                let Item::Data(definition) = items.item(context.item_for_symbol(row.data_first)?)
-                else {
-                    return None;
-                };
-                return items
-                    .data_members(definition.members)
-                    .iter()
-                    .find_map(|field| {
-                        let syntax_trees::item::DataMember::Field(field) = field else {
-                            return None;
-                        };
-                        (field.name.as_str(context.syntax) == member.member.as_str(context.syntax))
-                            .then_some(field.type_reference)
-                    });
-            }
-            ExpressionNode::Name { members, .. } => {
-                if let Some(symbol) = context.effective_expression_symbol(spec, expression)
-                    && let Some(&Some(reference)) = locals.get(symbol.zero_based_index())
-                {
-                    return reference.is_valid().then_some(reference);
-                }
-                // Stage 02 records symbols for type parameters only. Value
-                // parameters use the caller's formal names, as in body lowering.
-                let [name] = context.syntax.expressions.identifier_path_members(*members) else {
-                    return None;
-                };
-                let caller = context.prepared.specialization(spec?)?;
-                let machine = context.machine_decl(
-                    context.machine_source_for_symbol(caller.declaration_symbol_id)?,
-                )?;
-                let mut matching = items
-                    .state_handles(machine.states)
-                    .iter()
-                    .flat_map(|&state| items.state_parameters(items.state(state).parameters))
-                    .map(|&parameter| items.state_parameter(parameter))
-                    .filter(|param| {
-                        param.name.as_str(context.syntax) == name.as_str(context.syntax)
-                    });
-                let parameter = matching.next()?;
-                return matching
-                    .next()
-                    .is_none()
-                    .then_some(parameter.type_reference);
+            ExpressionNode::Member(_) | ExpressionNode::Name { .. } => {
+                let slot = context.dense_index.expression_slot(expression)?;
+                let reference = context.typed.binding_reference(slot)?;
+                return context
+                    .dense_index
+                    .type_references
+                    .handle_at(reference as usize);
             }
             _ => return None,
         }
@@ -420,7 +360,6 @@ pub(super) fn register_specialized_generic_boundary_machines(
     // Run's lowered carrier erases the placement domain. Keep the resolved
     // placement alongside its arguments until the signature is registered.
     let mut run_placements = Vec::new();
-    let mut local_references = None;
     let mut registered_specializations: Vec<(
         u32,
         Vec<u32>,
@@ -813,12 +752,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
                         .type_pool
                         .kind(unwrap_reference_type_id(context.typed, param_ty))
                         == Some(TypeKind::GenericInstance)
-                    && let Some(reference) = boundary_argument_reference(
-                        context,
-                        local_references.get_or_insert_with(|| local_type_references(context)),
-                        spec_opt,
-                        actual_expr,
-                    )
+                    && let Some(reference) = boundary_argument_reference(context, actual_expr)
                 {
                     infer_boundary_argument_refs(
                         context,

@@ -1,0 +1,18 @@
+public data Token {
+    value: u64;
+}
+public domain Token::Ready;
+public data Marked = Token in Ready;
+public data Envelope {
+    token: Marked;
+}
+public data Result {
+    token: Token in Ready;
+}
+
+public machine main(
+    source: Envelope
+) -> Result {
+    let { token } = move source;
+    Result { token: move token }
+}

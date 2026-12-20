@@ -235,6 +235,7 @@ impl<'input> SideTableTyper<'input> {
                             .lower_type_reference(field.type_reference, field.name.source_span())
                             .unwrap_or(TypeId::UNIT);
                         self.local_bindings.push(LocalBindingEntry {
+                            type_reference: field.type_reference,
                             symbol_id: None,
                             name_text: field.name.as_str(self.ast).to_owned(),
                             type_id: field_ty,
@@ -329,6 +330,7 @@ impl<'input> SideTableTyper<'input> {
                                     )
                                     .unwrap_or(TypeId::UNIT);
                                 self.local_bindings.push(LocalBindingEntry {
+                                    type_reference: param.type_reference,
                                     symbol_id: None,
                                     name_text: param.name.as_str(self.ast).to_owned(),
                                     type_id: param_ty,
@@ -371,6 +373,7 @@ impl<'input> SideTableTyper<'input> {
                             self.lower_type_reference(domain.target_type, domain.name.source_span())
                     {
                         self.local_bindings.push(LocalBindingEntry {
+                            type_reference: domain.target_type,
                             symbol_id: None,
                             name_text: "self".to_owned(),
                             type_id: target_ty,
@@ -390,6 +393,7 @@ impl<'input> SideTableTyper<'input> {
                             .lower_type_reference(param.type_reference, param.name.source_span())
                             .unwrap_or(TypeId::UNIT);
                         self.local_bindings.push(LocalBindingEntry {
+                            type_reference: param.type_reference,
                             symbol_id: None,
                             name_text: param.name.as_str(self.ast).to_owned(),
                             type_id: param_ty,
@@ -401,14 +405,21 @@ impl<'input> SideTableTyper<'input> {
                         && let Some(owner_sym) =
                             self.lookup_data_symbol_by_name(owner_ident.as_str(self.ast))
                     {
-                        let fields: Vec<(String, TypeId)> = self
+                        let fields: Vec<_> = self
                             .data_fields
                             .iter()
                             .filter(|entry| entry.owner_symbol == owner_sym)
-                            .map(|entry| (entry.field_name.to_owned(), entry.field_type))
+                            .map(|entry| {
+                                (
+                                    entry.field_name.to_owned(),
+                                    entry.field_type,
+                                    entry.field_type_ref,
+                                )
+                            })
                             .collect();
-                        for (field_name, field_type) in fields {
+                        for (field_name, field_type, field_reference) in fields {
                             self.local_bindings.push(LocalBindingEntry {
+                                type_reference: field_reference,
                                 symbol_id: None,
                                 name_text: field_name,
                                 type_id: field_type,
@@ -470,6 +481,7 @@ impl<'input> SideTableTyper<'input> {
                     TypeId::UNIT
                 };
                 self.local_bindings.push(LocalBindingEntry {
+                    type_reference: TypeReferenceHandle::invalid(),
                     symbol_id: None,
                     name_text: param.name.as_str(self.ast).to_owned(),
                     type_id: param_ty,
@@ -587,6 +599,7 @@ impl<'input> SideTableTyper<'input> {
                         .push((param_name, param.type_reference));
                 }
                 self.local_bindings.push(LocalBindingEntry {
+                    type_reference: param.type_reference,
                     symbol_id: None,
                     name_text: param_name.to_owned(),
                     type_id: param_ty,
@@ -872,6 +885,7 @@ impl<'input> SideTableTyper<'input> {
             );
             if let Some(binding) = &contract.binding {
                 self.local_bindings.push(LocalBindingEntry {
+                    type_reference: TypeReferenceHandle::invalid(),
                     symbol_id: None,
                     name_text: binding.as_str(self.ast).to_owned(),
                     type_id: if is_ensures {
@@ -885,6 +899,7 @@ impl<'input> SideTableTyper<'input> {
             }
             if is_ensures {
                 self.local_bindings.push(LocalBindingEntry {
+                    type_reference: TypeReferenceHandle::invalid(),
                     symbol_id: None,
                     name_text: "result".to_owned(),
                     type_id: return_type,
@@ -1011,6 +1026,7 @@ impl<'input> SideTableTyper<'input> {
                 self.register_opened_package_binding(param_name, parameter.type_reference, None);
             }
             self.local_bindings.push(LocalBindingEntry {
+                type_reference: parameter.type_reference,
                 symbol_id: None,
                 name_text: param_name.to_owned(),
                 type_id: parameter_type,
