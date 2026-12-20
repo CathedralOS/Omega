@@ -40,3 +40,4 @@ worker-budget = { path = "../../foundation/worker-budget" }
 source-compiler = { path = "../../source-to-psi", features = ["test-support"] }
 source-syntax = { path = "../../source-to-psi/source-syntax" }
 symbol-resolved-trees = { path = "../../source-to-psi/representations/symbol-resolved-trees" }
+terminal-codec = { path = "../../psi/artifact/codec" }

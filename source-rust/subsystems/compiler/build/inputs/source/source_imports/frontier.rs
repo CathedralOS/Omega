@@ -380,11 +380,13 @@ impl SourceStorage {
             .collect();
         if let Ok(paths) = self.filesystem.captured_files(root) {
             for path in paths {
-                if path.file_name().is_some_and(|name| name == "build.omg")
+                if path
+                    .file_name()
+                    .is_some_and(|name| name == crate::build_declarations::BUILD_FILE_NAME)
                     && let Some(package_dir) = path.parent()
                     && package_dir != root
                     && !nested.iter().any(|existing| existing == package_dir)
-                    && self.is_nested_build_entry(&path, catalogue)
+                    && self.is_build_entry(&path, catalogue)
                 {
                     nested.push(package_dir.to_path_buf());
                 }
@@ -393,7 +395,7 @@ impl SourceStorage {
         nested
     }
 
-    fn is_nested_build_entry(
+    fn is_build_entry(
         &self,
         path: &Path,
         catalogue: &mut source_compiler::CompilationSources,
@@ -415,9 +417,23 @@ impl SourceStorage {
             .is_ok_and(|units| units[0].free_machines("build").next().is_some())
     }
 
+    fn is_sibling_root_build_entry(
+        &self,
+        root: &Path,
+        path: &Path,
+        catalogue: &mut source_compiler::CompilationSources,
+    ) -> bool {
+        path.parent() == Some(root)
+            && path
+                .file_name()
+                .is_some_and(|name| name == crate::build_declarations::BUILD_FILE_NAME)
+            && self.is_build_entry(path, catalogue)
+    }
+
     /// A named Product checks every declaration owned by its subject, including
     /// modules that no entry imports. Units already checked under Build authority
-    /// enter Product scope only through its normal entry and import requests.
+    /// and an unselected sibling root `build.omg` Build entry enter Product scope
+    /// only through its normal entry and import requests.
     pub(crate) fn product_subject_sources(
         &self,
         catalogue: &mut source_compiler::CompilationSources,
@@ -458,6 +474,7 @@ impl SourceStorage {
                 && !nested_packages
                     .iter()
                     .any(|package| path.starts_with(package))
+                && !self.is_sibling_root_build_entry(root, path, catalogue)
         });
         Ok(paths)
     }
