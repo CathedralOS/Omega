@@ -718,12 +718,11 @@ public machine test_spilled_rational_fail_closed_and_extreme_rounding(
         true -> {
             let tight_limit: u64 = live_base + 40u64;
             let exhausted_mul: |bn|::BigRational = |bs|::br_spill_mul(mul_left, mul_right, @mutable bufs.storage[0..tight_limit], @mutable pool);
-            require_true(exhausted_mul.valid == 0u8 && pool.capacity_exceeded);
+            require_true(exhausted_mul.valid == 0u8 && pool.capacity_exceeded && pool.used_limbs == live_base);
 
-            pool.used_limbs = live_base;
             pool.capacity_exceeded = false;
             let exhausted_div: |bn|::BigRational = |bs|::br_spill_div(mul_left, div_right, @mutable bufs.storage[0..tight_limit], @mutable pool);
-            require_true(exhausted_div.valid == 0u8 && pool.capacity_exceeded);
+            require_true(exhausted_div.valid == 0u8 && pool.capacity_exceeded && pool.used_limbs == live_base);
         },
         _ -> {
             require_true(false);
@@ -731,7 +730,6 @@ public machine test_spilled_rational_fail_closed_and_extreme_rounding(
     };
 
     // Retrying against the full storage slice succeeds with exact reduced result `(7 * (2^1088 + 3)) / 5`.
-    pool.used_limbs = live_base;
     pool.capacity_exceeded = false;
     let recovered_mul: |bn|::BigRational = |bs|::br_spill_mul(mul_left, mul_right, @mutable bufs.storage[..], @mutable pool);
     let recovered_div: |bn|::BigRational = |bs|::br_spill_div(mul_left, div_right, @mutable bufs.storage[..], @mutable pool);
@@ -775,4 +773,142 @@ public machine test_spilled_rational_fail_closed_and_extreme_rounding(
     require_true(|bs|::br_spill_div(bad_spill_rat, expected_rat, @mutable bufs.storage[..], @mutable pool).valid == 0u8);
     require_true(|bs|::br_spill_to_f64_bits(expected_rat, 4u8, @mutable bufs.storage[..], @mutable pool) == 9221120237041090560u64);
     require_true(|bs|::br_spill_to_f64_bits(neg_den_rat, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == 9221120237041090560u64);
+}
+
+public machine test_spilled_storage_bounds_unnormalized_inline_and_rollback(
+    bufs: @mutable BignumSpillTestBufs
+)
+    satisfies BignumSpillTests::run
+    crashes? Trap {
+    mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
+    let one: |bn|::BigInt = |bn|::bi_one();
+    let qnan: u64 = 9221120237041090560u64;
+
+    // 1. Out-of-bounds spilled handles against truncated storage must fail closed across all operations.
+    let p1024: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 1024u64, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_spilled(p1024) && |bs|::bi_spill_bit_length(p1024, @bufs.storage[..]) == 1025u64);
+    require_true(|bs|::bi_get_limb(p1024, @bufs.storage[0..16], 16u64) == 0u64);
+    require_true(|bs|::bi_spill_bit_length(p1024, @bufs.storage[0..16]) == 0u64);
+    require_true(|bs|::bi_spill_cmp_mag(p1024, one, @bufs.storage[0..16]) == |bn|::CMP_UNORDERED);
+    require_true(|bs|::bi_spill_cmp(p1024, one, @bufs.storage[0..16]) == |bn|::CMP_UNORDERED);
+    require_true(!|bs|::bi_is_valid(|bs|::bi_spill_add(p1024, one, @mutable bufs.storage[0..16], @mutable pool)));
+    require_true(!|bs|::bi_is_valid(|bs|::bi_spill_mul(p1024, one, @mutable bufs.storage[0..16], @mutable pool)));
+    require_true(!|bs|::bi_is_valid(|bs|::bi_spill_square(p1024, @mutable bufs.storage[0..16], @mutable pool)));
+    require_true(!|bs|::bi_is_valid(|bs|::bi_spill_shl_bits(p1024, 1u64, @mutable bufs.storage[0..16], @mutable pool)));
+    require_true(!|bs|::bi_is_valid(|bs|::bi_spill_shr_bits_mag(p1024, 1u64, @mutable bufs.storage[0..16], @mutable pool)));
+    require_true(!|bs|::bi_is_valid(|bs|::bi_spill_shr_bits(p1024, 1u64, @mutable bufs.storage[0..16], @mutable pool)));
+    require_true(!|bs|::bi_is_valid(|bs|::bi_spill_mul_add_u64(p1024, 2u64, 1u64, @mutable bufs.storage[0..16], @mutable pool)));
+    require_true(!|bs|::bi_spill_div_rem(p1024, one, @mutable bufs.storage[0..16], @mutable pool).ok);
+    require_true(!|bs|::bi_is_valid(|bs|::bi_spill_gcd(p1024, one, @mutable bufs.storage[0..16], @mutable pool)));
+    require_true(|bs|::br_spill_new(p1024, one, @mutable bufs.storage[0..16], @mutable pool).valid == 0u8);
+    let spilled_rat: |bn|::BigRational = |bs|::br_spill_new(p1024, one, @mutable bufs.storage[..], @mutable pool);
+    require_true(spilled_rat.valid != 0u8);
+    require_true(|bs|::br_spill_cmp(spilled_rat, |bn|::br_zero(), @mutable bufs.storage[0..16], @mutable pool) == |bn|::CMP_UNORDERED);
+    require_true(|bs|::br_spill_add(spilled_rat, |bn|::br_zero(), @mutable bufs.storage[0..16], @mutable pool).valid == 0u8);
+    require_true(|bs|::br_spill_mul(spilled_rat, |bn|::br_zero(), @mutable bufs.storage[0..16], @mutable pool).valid == 0u8);
+    require_true(|bs|::br_spill_div(spilled_rat, spilled_rat, @mutable bufs.storage[0..16], @mutable pool).valid == 0u8);
+    require_true(|bs|::br_spill_to_f64_bits(spilled_rat, |bn|::IEEE_RNE, @mutable bufs.storage[0..16], @mutable pool) == qnan);
+
+    // 2. Corrupted spilled handle with zeroed top limb in backing storage must fail closed.
+    let saved_top: u64 = bufs.storage[16u64];
+    bufs.storage[16u64] = 0u64;
+    require_true(|bs|::bi_get_limb(p1024, @bufs.storage[..], 0u64) == 0u64);
+    require_true(|bs|::bi_spill_bit_length(p1024, @bufs.storage[..]) == 0u64);
+    require_true(|bs|::bi_spill_cmp(p1024, one, @bufs.storage[..]) == |bn|::CMP_UNORDERED);
+    require_true(!|bs|::bi_is_valid(|bs|::bi_spill_add(p1024, one, @mutable bufs.storage[..], @mutable pool)));
+    require_true(|bs|::br_spill_to_f64_bits(spilled_rat, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == qnan);
+    bufs.storage[16u64] = saved_top;
+
+    // Corrupt inline/spilled metadata must also return 0 from `bi_get_limb` and `bi_spill_bit_length`.
+    mutable corrupt_inline: |bn|::BigInt = |bn|::bi_from_u64(42u64);
+    corrupt_inline.len = 17u16;
+    require_true(|bs|::bi_get_limb(corrupt_inline, @bufs.storage[..], 0u64) == 0u64);
+    require_true(|bs|::bi_spill_bit_length(corrupt_inline, @bufs.storage[..]) == 0u64);
+    mutable corrupt_spilled: |bn|::BigInt = p1024;
+    corrupt_spilled.len = 1u16;
+    require_true(|bs|::bi_get_limb(corrupt_spilled, @bufs.storage[..], 16u64) == 0u64);
+    require_true(|bs|::bi_spill_bit_length(corrupt_spilled, @bufs.storage[..]) == 0u64);
+
+    // 3. Unnormalized inline operands (negative zero, trailing zero limbs) normalize cleanly.
+    mutable neg_zero: |bn|::BigInt = |bn|::bi_zero();
+    neg_zero.neg = 1u8;
+    let neg_zero_negated: |bn|::BigInt = |bs|::bi_spill_negate(neg_zero);
+    require_true(neg_zero_negated.len == 0u16 && neg_zero_negated.neg == 0u8);
+    let add_neg_zero: |bn|::BigInt = |bs|::bi_spill_add(|bn|::bi_zero(), neg_zero, @mutable bufs.storage[..], @mutable pool);
+    require_true(add_neg_zero.len == 0u16 && add_neg_zero.neg == 0u8);
+    let shl_neg_zero: |bn|::BigInt = |bs|::bi_spill_shl_bits(neg_zero, 0u64, @mutable bufs.storage[..], @mutable pool);
+    require_true(shl_neg_zero.len == 0u16 && shl_neg_zero.neg == 0u8);
+    let shr_neg_zero: |bn|::BigInt = |bs|::bi_spill_shr_bits(neg_zero, 0u64, @mutable bufs.storage[..], @mutable pool);
+    require_true(shr_neg_zero.len == 0u16 && shr_neg_zero.neg == 0u8);
+
+    mutable unnorm_zero: |bn|::BigInt = |bn|::bi_zero();
+    unnorm_zero.len = 2u16;
+    unnorm_zero.neg = 1u8;
+    require_true(|bs|::bi_spill_is_zero(unnorm_zero) && !|bs|::bi_spill_is_neg(unnorm_zero) && |bs|::bi_limb_count(unnorm_zero) == 0u64);
+    require_true(|bs|::bi_spill_bit_length(unnorm_zero, @bufs.storage[..]) == 0u64);
+    let used_before_div0: u64 = pool.used_limbs;
+    let req_before_div0: u64 = pool.required_limbs;
+    require_true(!|bs|::bi_spill_div_rem(p1024, unnorm_zero, @mutable bufs.storage[..], @mutable pool).ok);
+    require_true(pool.used_limbs == used_before_div0 && pool.required_limbs == req_before_div0);
+    require_true(|bs|::br_spill_new(p1024, unnorm_zero, @mutable bufs.storage[..], @mutable pool).valid == 0u8);
+    let unnorm_zero_den_rat: |bn|::BigRational = |bn|::BigRational {
+        num: one,
+        den: unnorm_zero,
+        neg_zero: 0u8,
+        valid: 1u8,
+        _pad: 0u16
+    };
+    require_true(|bs|::br_spill_to_f64_bits(unnorm_zero_den_rat, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == qnan);
+
+    mutable unnorm_five: |bn|::BigInt = |bn|::bi_from_u64(5u64);
+    unnorm_five.len = 3u16;
+    require_true(|bs|::bi_limb_count(unnorm_five) == 1u64 && |bs|::bi_spill_bit_length(unnorm_five, @bufs.storage[..]) == 3u64);
+    let sum_unnorm: |bn|::BigInt = |bs|::bi_spill_add(p1024, unnorm_five, @mutable bufs.storage[..], @mutable pool);
+    let sum_canon: |bn|::BigInt = |bs|::bi_spill_add(p1024, |bn|::bi_from_u64(5u64), @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_spill_eq(sum_unnorm, sum_canon, @bufs.storage[..]));
+
+    // 4. Multi-step pool rollback on failure preserves `used_limbs` while recording `required_limbs`.
+    mutable small_pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
+    let keep: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 1024u64, @mutable bufs.small_storage[..], @mutable small_pool);
+    require_true(|bs|::bi_is_spilled(keep) && small_pool.used_limbs == 17u64);
+
+    let failed_pow: |bn|::BigInt = |bs|::bi_spill_pow10(500u64, @mutable bufs.small_storage[..], @mutable small_pool);
+    require_true(!|bs|::bi_is_valid(failed_pow) && small_pool.capacity_exceeded && small_pool.used_limbs == 17u64);
+    require_true(small_pool.required_limbs > 32u64);
+
+    // Invalid trailing digit after multi-chunk spilled decimal parse rewinds `pool.used_limbs`.
+    mutable bad_dec: [u8; 340];
+    bad_dec[0u64] = 49u8; // '1'
+    fill_zeros_340(@mutable bad_dec, 1u64, 339u64);
+    bad_dec[339u64] = 120u8; // 'x'
+    let used_before_dec: u64 = pool.used_limbs;
+    let parsed_bad: |bn|::BigInt = |bs|::bi_spill_from_decimal(@bad_dec[..], @mutable bufs.storage[..], @mutable pool);
+    require_true(!|bs|::bi_is_valid(parsed_bad) && pool.used_limbs == used_before_dec);
+
+    // Multi-step `br_spill_add` exhaustion rewinds `used_limbs` cleanly so migrate + retry succeeds.
+    small_pool.capacity_exceeded = false;
+    let keep_rat: |bn|::BigRational = |bs|::br_spill_new(one, keep, @mutable bufs.small_storage[..], @mutable small_pool);
+    let other_rat: |bn|::BigRational = |bs|::br_spill_new(one, |bn|::bi_from_u64(3u64), @mutable bufs.small_storage[..], @mutable small_pool);
+    require_true(keep_rat.valid != 0u8 && other_rat.valid != 0u8 && small_pool.used_limbs == 17u64);
+    let failed_add: |bn|::BigRational = |bs|::br_spill_add(keep_rat, other_rat, @mutable bufs.small_storage[..], @mutable small_pool);
+    require_true(failed_add.valid == 0u8 && small_pool.capacity_exceeded && small_pool.used_limbs == 17u64);
+    require_true(|bs|::spill_pool_migrate(@bufs.small_storage[..], @mutable bufs.storage[..], @mutable small_pool));
+    let retried_add: |bn|::BigRational = |bs|::br_spill_add(keep_rat, other_rat, @mutable bufs.storage[..], @mutable small_pool);
+    require_true(retried_add.valid != 0u8 && |bs|::bi_spill_bit_length(retried_add.num, @bufs.storage[..]) == 1025u64);
+
+    machine fill_zeros_340(
+        dst: @mutable [u8; 340],
+        idx: u64,
+        end_idx: u64
+    )
+        requires idx <= end_idx && end_idx <= 340u64
+        terminates by end_idx - idx {
+        transition idx < end_idx {
+            true -> {
+                dst[idx] = 48u8;
+                fill_zeros_340(dst, idx + 1u64, end_idx)
+            },
+            _ -> {}
+        }
+    }
 }
