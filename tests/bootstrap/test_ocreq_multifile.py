@@ -18,8 +18,10 @@ class OcreqMultifileTests(unittest.TestCase):
         self.assertEqual(
             positives,
             [
+                "local-build-riscv-entry",
                 "local-build-first",
                 "local-build-second",
+                "provider-linux-targets",
                 "provider-first",
                 "provider-second",
                 "provider-isolated",

@@ -269,7 +269,7 @@ machine Main::run_deployment(@mutable self, deployment: @[u8], roots: @[u8], pur
     }
     machine plan(target_id: i32) {
         self.requested_target = target_id;
-        transition (deployment.len > 0) && (target_id >= 0) && (target_id <= 12) {
+        transition (deployment.len > 0) && (omega_build_program_target(target_id) == 1) {
             true -> custody(self.console.remaining_input)
             _ -> self.console.exit_process(3)
         }
@@ -1069,7 +1069,7 @@ machine Main::replay_graph(@mutable self, source: @[u8], owner: i32, roots: @[u8
 machine Main::collect_choices(@mutable self) -> i32 {
     transition true { true -> next(0, 1) }
     machine next(target: i32, bit: i32) {
-        transition target < 16 { true -> choice(target, bit) _ -> alpha() }
+        transition target < omega_build_target_count() { true -> choice(target, bit) _ -> alpha() }
     }
     machine choice(target: i32, bit: i32) {
         let exit_bit: i32 = self.compiler.build.selected_targets[target] * bit;
