@@ -12,9 +12,11 @@
 //    into VEX ALU, and scalar `mov mem, %tmp` into ALU/`cmp`/`imul`.
 // 5. Fuse multi-limb carry sequences (`setb; movzbl; lea/sub`) into `adc`/`sbb`
 //    and forward consecutive XMM stack-lane stores into YMM reloads.
+// 6. Reuse unchanged stack values and fold self-extensions into their producers.
 
-use super::aarch64_decode::{MemAccess, REG_FLAGS};
-use super::x86_decode::{bmi2_register_shift, decode_x86_64};
+use super::aarch64_decode::{MemAccess, MemLoc, REG_FLAGS};
+use super::aarch64_ldpstp::may_alias_loc;
+use super::x86_decode::{bmi2_register_shift, decode_liveness, decode_x86_64};
 use machine_code::FunctionFragmentInstructionSpan;
 use selected_instructions::MachineAlternativeFamily;
 
@@ -100,7 +102,7 @@ pub(super) fn optimize_x86_64_region(
 
     // Pass 1a: Collapse `sete; movzbl; test; sete; movzbl` -> `setne; movzbl`,
     // elide redundant `cmp`/`test` across flag-preserving instructions (including
-    // `test r64, r64` after `and`/`or`/`xor` into `r64`), and elide dead `mov %r32, %r32`.
+    // `test r64, r64` after `and`/`or`/`xor` into `r64`).
     let mut known_flags: Option<KnownFlagOp> = None;
     let mut i = 0;
     while i < len {
@@ -191,17 +193,6 @@ pub(super) fn optimize_x86_64_region(
                     known_flags = None;
                 }
             }
-        }
-        // Dead 32-bit self-move `mov %r32, %r32` immediately after a 32-bit
-        // zero-extending write to the exact same register.
-        if let Some(j) = next_non_empty(region, i + 1)
-            && let Some(dst) = match_mov_r32_self(&region[j].bytes)
-            && writes_zero_extended_u32_to(&region[i].bytes, dst)
-        {
-            region[j].bytes.clear();
-            changed = true;
-            i = j + 1;
-            continue;
         }
         i += 1;
     }
@@ -452,26 +443,8 @@ pub(super) fn optimize_x86_64_region(
         i += 1;
     }
 
-    // Pass 2 (Rule A): `lea addr, %tmp; mem_op (%tmp)` -> `mem_op addr`.
-    let mut i = 0;
-    while i < len {
-        if region[i].bytes.is_empty() {
-            i += 1;
-            continue;
-        }
-        if let Some(j) = next_non_empty(region, i + 1)
-            && let Some((tmp, addr)) = match_lea64(&region[i].bytes)
-            && tmp != 4
-            && let Some(rewritten) = try_fold_lea_into_mem_op(region, j, tmp, addr, live_gpr_at_end)
-        {
-            region[i].bytes.clear();
-            rewritten.write_into(&mut region[j].bytes);
-            changed = true;
-            i = j + 1;
-            continue;
-        }
-        i += 1;
-    }
+    // Pass 2: expose frame operands before forwarding and folding extensions.
+    changed |= fold_scalar_operands(region, live_gpr_at_end);
 
     // Pass 3 (Rule B): `vmovups/vmovdqu mem, %vec_tmp; VEX_ALU` -> `VEX_ALU mem, ...`.
     let mut i = 0;
@@ -1164,9 +1137,13 @@ fn match_xor_r32_self(bytes: &[u8]) -> Option<u8> {
 }
 
 fn encode_mov_r64_r64(src: u8, dst: u8) -> EncodedInsn16 {
-    let rex = 0x48 | (((src >> 3) & 1) << 2) | ((dst >> 3) & 1);
+    encode_gpr_copy(src, dst, true)
+}
+
+fn encode_gpr_copy(src: u8, dst: u8, wide: bool) -> EncodedInsn16 {
+    let rex = 0x40 | (u8::from(wide) << 3) | (((src >> 3) & 1) << 2) | ((dst >> 3) & 1);
     let modrm = 0xc0 | ((src & 7) << 3) | (dst & 7);
-    EncodedInsn16::from_slice(&[rex, 0x89, modrm])
+    EncodedInsn16::from_slice(&[rex, 0x89, modrm][usize::from(rex == 0x40)..])
 }
 
 fn encode_lea_base_disp(dst: u8, base: u8, disp: i32) -> EncodedInsn16 {
@@ -2111,6 +2088,212 @@ fn match_lea64(bytes: &[u8]) -> Option<(u8, MemAddr)> {
     Some((reg_low | (rex_r << 3), addr))
 }
 
+// Bound work even for a very large straight-line block. The CFG pass runs
+// before copy and address folding, when some stack operands are still hidden.
+const SCALAR_WINDOW: usize = 32;
+
+fn fold_scalar_operands(
+    region: &mut [FunctionFragmentInstructionSpan],
+    live_gpr_at_end: u16,
+) -> bool {
+    let mut changed = false;
+    for index in 0..region.len() {
+        if region[index].bytes.is_empty() {
+            continue;
+        }
+        if let Some((temporary, address)) = match_lea64(&region[index].bytes)
+            && temporary != 4
+            && let Some((consumer, rewritten)) =
+                fold_address(region, index, temporary, address, live_gpr_at_end)
+        {
+            region[index].bytes.clear();
+            rewritten.write_into(&mut region[consumer].bytes);
+            changed = true;
+            continue;
+        }
+        let (before, current) = region.split_at_mut(index);
+        let bytes = &mut current[0].bytes;
+        if let Some(load) = match_mov_mem_to_gpr(bytes)
+            && load.dst != 4
+            && let Some((4, offset)) = load.addr.base_and_offset()
+            && let Some(source) = stack_source(before, offset, load.is_64)
+        {
+            // Even a self-copy must clear the high half after a dword store.
+            if load.is_64 && source == load.dst {
+                bytes.clear();
+            } else {
+                encode_gpr_copy(source, load.dst, load.is_64).write_into(bytes);
+            }
+            changed = true;
+        }
+        if fold_self_extension(before, bytes) {
+            bytes.clear();
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Find an unchanged MOV source for these exact bytes. A wider source
+/// also supplies its low dword on x86. Stop at the first possible alias,
+/// including stores through a register holding an escaped frame address.
+fn stack_source(before: &[FunctionFragmentInstructionSpan], offset: i64, wide: bool) -> Option<u8> {
+    let size = if wide { 8 } else { 4 };
+    let stack_range = |offset, size| MemLoc::BaseOffset {
+        base: 4,
+        offset,
+        size,
+    };
+    let slot = stack_range(offset, size);
+    let mut clobbered = 1u16 << 4;
+    for row in before.iter().rev().take(SCALAR_WINDOW) {
+        if row.bytes.is_empty() {
+            continue;
+        }
+        let decoded = decode_liveness(&row.bytes);
+        if decoded.writes & (1 << 4) != 0 {
+            return None;
+        }
+        if decoded.is_barrier {
+            match classify_vex_simd_mem(&row.bytes) {
+                Some(VexMemEffect::NoneOrLoad) => continue,
+                Some(VexMemEffect::StoreSp { offset, size }) => {
+                    if may_alias_loc(slot, stack_range(offset, size)) {
+                        return None;
+                    }
+                    continue;
+                }
+                Some(VexMemEffect::StoreOther) | None => return None,
+            }
+        }
+        if let MemAccess::Load(location) | MemAccess::Store(location) = decoded.mem {
+            if let MemLoc::BaseOffset {
+                base: 4,
+                offset: start,
+                size: width,
+            } = location
+                && start == offset
+                && width >= size
+            {
+                let (rex, body) = match row.bytes.as_slice() {
+                    [prefix @ 0x40..=0x4f, rest @ ..] => (*prefix, rest),
+                    bytes => (0, bytes),
+                };
+                if let [0x89 | 0x8b, operands, ..] = body {
+                    let source = ((operands >> 3) & 7) | ((rex & 4) << 1);
+                    if clobbered & (1 << source) == 0 {
+                        return Some(source);
+                    }
+                }
+            }
+            if matches!(decoded.mem, MemAccess::Store(_)) && may_alias_loc(slot, location) {
+                return None;
+            }
+        }
+        clobbered |= decoded.writes as u16;
+    }
+    None
+}
+
+/// Keep the memory access at its original position. A dword MOV followed
+/// by self-MOVSXD needs a signed load, even if the MOV cleared bits 63:32.
+/// LEA can truncate its result without changing the address size or flags.
+fn fold_self_extension(before: &mut [FunctionFragmentInstructionSpan], bytes: &[u8]) -> bool {
+    let (register, signed) = match bytes {
+        [rex @ (0x48 | 0x4d), 0x63, operands]
+            if operands >> 6 == 3 && (operands >> 3) & 7 == operands & 7 =>
+        {
+            ((operands & 7) | ((rex & 1) << 3), true)
+        }
+        _ => match match_mov_r32_self(bytes) {
+            Some(register) => (register, false),
+            None => return false,
+        },
+    };
+    if register == 4 {
+        return false;
+    }
+    let mask = 1 << register;
+    let mut observed = false;
+    for row in before.iter_mut().rev().take(SCALAR_WINDOW) {
+        if row.bytes.is_empty() {
+            continue;
+        }
+        let decoded = decode_liveness(&row.bytes);
+        if decoded.is_barrier || decoded.writes & (1 << 4) != 0 {
+            return false;
+        }
+        if decoded.writes & mask == 0 {
+            observed |= decoded.reads & mask != 0;
+            continue;
+        }
+        if !signed && writes_zero_extended_u32_to(&row.bytes, register) {
+            return true;
+        }
+        if observed {
+            return false;
+        }
+        if signed {
+            let Some(load) = match_mov_mem_to_gpr(&row.bytes) else {
+                return false;
+            };
+            if load.dst != register
+                || load.is_64
+                || !matches!(load.addr.base_and_offset(), Some((4, _)))
+            {
+                return false;
+            }
+            let mut result = EncodedInsn16::from_slice(&[0x48 | ((register >> 3) << 2), 0x63]);
+            load.addr.emit(register & 7, &mut result);
+            result.write_into(&mut row.bytes);
+            return true;
+        }
+        if matches!(match_lea64(&row.bytes), Some((destination, _)) if destination == register) {
+            row.bytes[0] &= !8;
+            if row.bytes[0] == 0x40 {
+                row.bytes.remove(0);
+            }
+            return true;
+        }
+        return false;
+    }
+    false
+}
+
+/// Keep the adjacent rule for arbitrary addresses. For a fixed frame
+/// address, the only dependencies across a gap are RSP and the temporary.
+fn fold_address(
+    region: &[FunctionFragmentInstructionSpan],
+    index: usize,
+    temporary: u8,
+    address: MemAddr,
+    live_gpr_at_end: u16,
+) -> Option<(usize, EncodedInsn16)> {
+    let first = next_non_empty(region, index + 1)?;
+    let stack = matches!(address.base_and_offset(), Some((4, _)));
+    for (consumer, row) in region.iter().enumerate().skip(first).take(SCALAR_WINDOW) {
+        if row.bytes.is_empty() {
+            continue;
+        }
+        if let Some(rewritten) =
+            try_fold_lea_into_mem_op(region, consumer, temporary, address, live_gpr_at_end)
+        {
+            return Some((consumer, rewritten));
+        }
+        if !stack {
+            return None;
+        }
+        let decoded = decode_liveness(&row.bytes);
+        if decoded.is_barrier
+            || decoded.writes & (1 << 4) != 0
+            || (decoded.reads | decoded.writes) & (1 << temporary) != 0
+        {
+            return None;
+        }
+    }
+    None
+}
+
 /// Rule A: Rewrite `mem_op (%tmp)` at `region[j]` to `mem_op addr` when `%tmp` is dead
 /// after `region[j]` (or overwritten by a scalar load into `%tmp` itself).
 fn try_fold_lea_into_mem_op(
@@ -2285,8 +2468,24 @@ fn try_fold_lea_into_scalar_mem_op(
     if matches!(op1, 0xc6 | 0xc7) && (reg_low != 0 || rex_r != 0) {
         return None;
     }
+    let mut addr = addr;
     if cur_addr.zero_disp_base_only() != Some(tmp) {
-        return None;
+        let (4, start) = addr.base_and_offset()? else {
+            return None;
+        };
+        let (base, displacement) = cur_addr.base_and_offset()?;
+        if base != tmp {
+            return None;
+        }
+        let offset = i32::try_from(start + displacement).ok()?;
+        (addr.mod_bits, addr.disp_len) = if offset == 0 {
+            (0, 0)
+        } else if i8::try_from(offset).is_ok() {
+            (1, 1)
+        } else {
+            (2, 4)
+        };
+        addr.disp = offset.to_le_bytes();
     }
     let reg = reg_low | (rex_r << 3);
     // Avoid changing high-byte AH/CH/DH/BH semantics if a REX prefix is newly added.
