@@ -34,8 +34,8 @@ fn c_compiler() -> OsString {
         .unwrap_or_else(|| if cfg!(windows) { "clang" } else { "cc" }.into())
 }
 
-#[cfg(target_os = "linux")]
-fn linux_compiler_path(
+#[cfg(unix)]
+fn unix_compiler_path(
     compiler: &std::ffi::OsStr,
     search: Option<&std::ffi::OsStr>,
 ) -> Result<PathBuf, String> {
@@ -397,9 +397,9 @@ impl Library {
         darwin_stat: bool,
     ) -> Result<Self, String> {
         let mut command = Command::new(tool);
-        // Linux ConsoleProcess uses execve directly, without a PATH search.
-        #[cfg(target_os = "linux")]
-        command.arg("--cc").arg(linux_compiler_path(
+        // Unix ConsoleProcess uses execve directly, without a PATH search.
+        #[cfg(unix)]
+        command.arg("--cc").arg(unix_compiler_path(
             &c_compiler(),
             std::env::var_os("PATH").as_deref(),
         )?);
@@ -539,19 +539,19 @@ mod tests {
     use super::*;
 
     #[test]
-    #[cfg(target_os = "linux")]
-    fn linux_fixture_compiler_resolves_names_and_preserves_explicit_paths() {
+    #[cfg(unix)]
+    fn unix_fixture_compiler_resolves_names_and_preserves_explicit_paths() {
         let executable = std::env::current_exe().unwrap();
         let name = executable.file_name().unwrap();
         let search = executable.parent().unwrap().as_os_str();
-        assert_eq!(linux_compiler_path(name, Some(search)).unwrap(), executable);
+        assert_eq!(unix_compiler_path(name, Some(search)).unwrap(), executable);
         assert_eq!(
-            linux_compiler_path(executable.as_os_str(), None).unwrap(),
+            unix_compiler_path(executable.as_os_str(), None).unwrap(),
             executable
         );
-        assert!(linux_compiler_path(name, None).is_err());
+        assert!(unix_compiler_path(name, None).is_err());
         assert!(
-            linux_compiler_path(
+            unix_compiler_path(
                 Path::new(&format!("/{}", "a".repeat(512))).as_os_str(),
                 None
             )
