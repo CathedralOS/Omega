@@ -9,6 +9,7 @@ use read_file.omg as pages;
 use arguments/build_inputs.omg as capture;
 use project_build/build_inputs.omg as inventory;
 use project_build/page_slabs.omg;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use commands/compile/saved_psi.omg as saved;
 use {cli_options}/compile.omg;
 use {backend_target}/target_profile.omg as profile;
@@ -783,7 +784,55 @@ machine compile_batch(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition rows.length <= 15 {
+    // Keep the root alive from load through the final target, independently
+    // of the bound Product. Together they exceed the native record limit.
+    transition |page_slabs|::allocate_stage06() {
+        |page_slabs|::Stage06Allocation::Failed -> {
+            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+            false
+        },
+        |page_slabs|::Stage06Allocation::Ready { storage as owned } -> {
+            mutable storage: |run|::Run<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> in |run|::Run::Live<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> = move owned;
+            let built: bool = blocks? compile_with_workspace(
+                artifact,
+                ids,
+                rows,
+                batch,
+                result,
+                entry,
+                path,
+                request,
+                inputs,
+                project,
+                slabs,
+                |run|::Run::as_mut_slice::<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace>(@mutable storage)
+            );
+            |page_slabs|::release_stage06(move storage);
+            built
+        }
+    }
+}
+
+machine compile_with_workspace(
+    artifact: @[u8],
+    ids: @mutable [|prefix|::IdentitySlot],
+    rows: @mutable [|output|::Directory],
+    batch: bool,
+    result: |staged|::Preparation,
+    entry: @[u8],
+    path: @[u8],
+    request: |compile|::ProjectBuildRequest,
+    inputs: @|capture|::Inventory,
+    project: @mutable |build|::Project,
+    slabs: @mutable |page_slabs|::ProjectSlabs,
+    slots: @mutable [|frontend|::Stage06Workspace]
+) -> bool
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition rows.length <= 15 && slots.length > 0 {
         false -> {
             unavailable();
             false
@@ -801,6 +850,7 @@ machine compile_batch(
                                 request.verbose,
                                 request.mode in |compile|::ProjectBuildModeKind::Check,
                                 project,
+                                @mutable slots[0],
                                 @mutable slabs.root
                             ),
                         false -> false
@@ -809,7 +859,23 @@ machine compile_batch(
             };
             project.loaded = loaded;
             mutable failed: [bool; 15];
-            let count: u64 = blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inputs, project, slabs, @mutable failed[..], 0, 0);
+            let count: u64 = blocks? plan_targets(
+                artifact,
+                ids,
+                rows,
+                batch,
+                result,
+                entry,
+                path,
+                request,
+                inputs,
+                project,
+                @mutable slots[0],
+                slabs,
+                @mutable failed[..],
+                0,
+                0
+            );
             match batch && !request.input.saved && count > 0 {
                 true -> {
                     write_count(count);
@@ -888,6 +954,7 @@ machine plan_targets(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
+    workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectSlabs,
     failed: @mutable [bool],
     index: u64,
@@ -918,7 +985,7 @@ machine plan_targets(
                     report_preparation(@rows[index], |staged|::Preparation::Unavailable, entry, path, request.verbose);
                     false
                 },
-                request.input.saved -> blocks? |build|::compile_saved(project, @rows[index], batch, artifact, ids, request.input.identity),
+                request.input.saved -> blocks? |build|::compile_saved(project, workspace, @rows[index], batch, artifact, ids, request.input.identity),
                 _ ->
                     match result {
                         |staged|::Preparation::Ready { root_end, name_start, end } ->
@@ -926,6 +993,7 @@ machine plan_targets(
                                 true ->
                                     blocks? |build|::plan_target(
                                         project,
+                                        workspace,
                                         slabs,
                                         entry,
                                         @path[..root_end],
@@ -969,8 +1037,42 @@ machine plan_targets(
                 false -> {}
             };
             transition ok {
-                true -> blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inputs, project, slabs, failed, index + 1, failures),
-                false -> blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inputs, project, slabs, failed, index + 1, failures + 1)
+                true ->
+                    blocks? plan_targets(
+                        artifact,
+                        ids,
+                        rows,
+                        batch,
+                        result,
+                        entry,
+                        path,
+                        request,
+                        inputs,
+                        project,
+                        workspace,
+                        slabs,
+                        failed,
+                        index + 1,
+                        failures
+                    ),
+                false ->
+                    blocks? plan_targets(
+                        artifact,
+                        ids,
+                        rows,
+                        batch,
+                        result,
+                        entry,
+                        path,
+                        request,
+                        inputs,
+                        project,
+                        workspace,
+                        slabs,
+                        failed,
+                        index + 1,
+                        failures + 1
+                    )
             }
         }
     }
