@@ -166,6 +166,19 @@ public machine test_trapping_integer_inputs()
     }
 }
 
+machine check_completion(
+    bytes: @[u8],
+    start: u64,
+    end: u64,
+    expected: bool
+)
+    crashes? Trap {
+    mutable stats: |catalog|::MachineSyncScanState = |catalog|::zero_machine_sync_scan_state();
+    mutable unused: [u8; 1];
+    require_true(|catalog|::scan_machine_body_sync(bytes, start, end, false, |catalog|::SYNC_SCAN_STATS, @mutable stats, @mutable unused[..0]) == |codec|::CODEC_OK);
+    require_true(stats.has_external_completion == expected && stats.boundary_calls == 0);
+}
+
 // ============================================================================
 // Positive test 1: Real Rust-exported scalar machine (`tick(x: u32) = x +% 1`)
 // ============================================================================
@@ -217,6 +230,7 @@ public machine test_rust_scalar_machine_stops_at_contract_boundary()
     let decoded: |catalog|::MachineBodyPrefixResult = |catalog|::decode_machine_body_prefix(@buffer[..], machine_start);
     require_true(decoded.status == |codec|::CODEC_OK);
     require_true(decoded.next == expected_contract_start);
+    check_completion(@buffer[..], machine_start, expected_contract_start, false);
     require_true(decoded.row.start == machine_start);
     require_true(decoded.row.blocks_end == expected_contract_start);
     require_true(decoded.row.machine_id == 1u64);
@@ -1631,6 +1645,7 @@ public machine test_encoded_ranked_scc_and_structural_body_roundtrip_and_refusal
     require_true(decoded.status == |codec|::CODEC_OK && decoded.next == encoded_len);
     require_true(decoded.row.machine_id == 42u64 && decoded.row.assembly_target == |catalog|::ASSEMBLY_TARGET_ANY && decoded.row.entry_block == 1u64);
     require_true(decoded.row.block_count == 3u64 && decoded.row.operation_count == 1u64);
+    check_completion(@buffer[..], 0, encoded_len, true);
 
     // Positive 2: places::decode_integer_type_wire decodes the rank tuple's integer type directly.
     mutable int_reader: |wire|::WireReader = |wire|::WireReader { offset: first_int_type_offset };

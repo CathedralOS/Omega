@@ -7103,7 +7103,7 @@ public machine execute_compilation(
 
 // Execute a freshly published product while capturing stdout/stderr bytes
 // into caller-supplied bounded buffers and recording whether the module
-// declares a ProcessExit boundary.
+// contains a process-ending terminator.
 public machine execute_compilation_capturing(
     artifact: @[u8],
     fingerprint: [u8; 32],
@@ -7140,7 +7140,7 @@ public machine execute_compilation_capturing(
     );
     transition launch {
         BoundStart::Refused { event } -> CapturedExecution { event: event, .. },
-        BoundStart::Started { summary, first } -> {
+        BoundStart::Started { summary, first, can_exit } -> {
             let start: u64 = summary.sections.semantic_start;
             let length: u64 = summary.sections.semantic_len;
             let count: u64 = summary.counts.boundary_machine_count;
@@ -7149,7 +7149,6 @@ public machine execute_compilation_capturing(
                     CapturedExecution { event: RunEvent::InvalidArtifact, .. },
                 _ -> {
                     let semantic: @[u8] = @artifact[start..start + length];
-                    let can_exit: bool = has_process_exit_boundary(semantic, identities, summary.identity_count, @tables.boundary_machines[..count], 0);
                     capture_stream_loop(
                         semantic,
                         @summary,
@@ -7164,25 +7163,6 @@ public machine execute_compilation_capturing(
                 }
             }
         }
-    }
-}
-
-machine has_process_exit_boundary(
-    semantic: @[u8],
-    identities: @[|prefix|::IdentitySlot],
-    identity_count: u64,
-    boundaries: @[|access_calling|::BoundaryMachineRow],
-    boundary_index: u64
-) -> bool
-    requires boundary_index <= boundaries.length
-    terminates by boundaries.length - boundary_index {
-    transition boundary_index == boundaries.length {
-        true -> false,
-        false ->
-            match |bounds|::is_process_exit_boundary(semantic, identities, identity_count, boundaries[boundary_index].identity) {
-                true -> true,
-                false -> has_process_exit_boundary(semantic, identities, identity_count, boundaries, boundary_index + 1u64)
-            }
     }
 }
 
@@ -7671,7 +7651,7 @@ machine resume_reply(
 // continuation. All launchers share target selection and provider installation.
 data BoundStart [copy] {
     case Refused(event: RunEvent);
-    case Started(summary: |mi|::ModuleSummary, first: RunEvent);
+    case Started(summary: |mi|::ModuleSummary, first: RunEvent, can_exit: bool);
 }
 
 machine first_event(
@@ -7720,19 +7700,7 @@ machine execute_bound(
                             transition {
                                 id != bound_entry -> BoundStart::Refused { event: RunEvent::NoTargetEntry },
                                 _ -> {
-                                    let first: RunEvent = execute_selected(
-                                        @artifact[start..start + length],
-                                        @summary,
-                                        tables,
-                                        target,
-                                        work_budget,
-                                        input,
-                                        spans,
-                                        bytes,
-                                        calls,
-                                        vm
-                                    );
-                                    BoundStart::Started { summary: summary, first: first }
+                                    execute_selected(@artifact[start..start + length], @summary, tables, target, work_budget, input, spans, bytes, calls, vm)
                                 }
                             }
                         },
@@ -7769,10 +7737,11 @@ machine execute_selected(
     bytes: @[u8],
     calls: @[|requests|::Site],
     vm: @mutable |st|::InterpreterState
-) -> RunEvent
+) -> BoundStart
     terminates? {
-    let dispatch: |report|::ExecutionCalls = |report|::execution_calls(semantic, selected, tables, calls.length);
-    transition {
+    let review: |report|::ExecutionReview = |report|::execution_review(semantic, selected, tables, calls.length);
+    let dispatch: |report|::ExecutionCalls = review.dispatch;
+    let first: RunEvent = match {
         dispatch in |report|::ExecutionCalls::Refused -> RunEvent::SynchronizationRefused,
         init_with_requests(semantic, selected, tables, work_budget, input, spans, bytes, calls, vm) != INIT_OK -> RunEvent::Malformed { code: 138u8 },
         dispatch in |report|::ExecutionCalls::NeedsProviders && !|providers|::install(semantic, target, @selected.counts, tables, @mutable vm.provider_machines[..]) ->
@@ -7794,7 +7763,8 @@ machine execute_selected(
             };
             event
         }
-    }
+    };
+    BoundStart::Started { summary: $selected, first: first, can_exit: review.can_exit }
 }
 
 // Only the admitted launch and the corresponding one-shot reply resume the loop.
@@ -7859,7 +7829,7 @@ public machine execute_artifact(
                             mutable input: EntryInput = EntryInput { .. };
                             mutable empty: [|views|::FieldSpan; 1];
                             let calls: [|requests|::Site; 0] = [];
-                            execute_selected(semantic, @selected, tables, target, work_budget, @mutable input, @empty[..0], "", @calls[..], vm)
+                            first_event(execute_selected(semantic, @selected, tables, target, work_budget, @mutable input, @empty[..0], "", @calls[..], vm))
                         }
                     }
                 }

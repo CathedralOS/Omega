@@ -5827,7 +5827,7 @@ public machine synchronization_free(
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables
 ) -> bool {
-    classify_calls(semantic, summary, tables, 0, CallReview::NoEffects) in ExecutionCalls::Ready
+    classify_calls(semantic, summary, tables, 0, CallReview::NoEffects).dispatch in ExecutionCalls::Ready
 }
 
 // Mirrors Rust `#19776` (`synchronization.rs::review_inventory` for entryless
@@ -5869,7 +5869,7 @@ public machine matches_sync_obligation_count(
     tables: @|catalog|::ModuleCatalogTables,
     expected_calls: u64
 ) -> bool {
-    classify_calls(semantic, summary, tables, expected_calls, CallReview::Direct) in ExecutionCalls::Ready
+    classify_calls(semantic, summary, tables, expected_calls, CallReview::Direct).dispatch in ExecutionCalls::Ready
 }
 
 // A saved program can also discharge a catalog call when every possible
@@ -5898,6 +5898,22 @@ public machine execution_calls(
     tables: @|catalog|::ModuleCatalogTables,
     expected_calls: u64
 ) -> ExecutionCalls {
+    execution_review(semantic, summary, tables, expected_calls).dispatch
+}
+
+// The same scan that admits ordinary calls sees every block terminator.
+// A boundary declaration alone says nothing about how a block can end.
+public data ExecutionReview [copy] {
+    dispatch: ExecutionCalls;
+    can_exit: bool;
+}
+
+public machine execution_review(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    expected_calls: u64
+) -> ExecutionReview {
     classify_calls(semantic, summary, tables, expected_calls, CallReview::Execution)
 }
 
@@ -5913,16 +5929,17 @@ machine classify_calls(
     tables: @|catalog|::ModuleCatalogTables,
     expected_calls: u64,
     review: CallReview
-) -> ExecutionCalls {
+) -> ExecutionReview {
     // The scan includes dormant bodies. A local descriptor call can
     // coexist with a provider slot elsewhere in the same inventory.
     let allow_catalog: bool = review in CallReview::Execution;
     let count: u64 = summary.counts.machine_count;
     let descriptors: u64 = summary.counts.callable_descriptor_count;
+    let refused: ExecutionReview = ExecutionReview { dispatch: ExecutionCalls::Refused, can_exit: false };
     transition {
-        count == 0u64 || count > tables.machines.length -> ExecutionCalls::Refused,
-        descriptors > tables.callable_descriptors.length -> ExecutionCalls::Refused,
-        semantic.length != summary.sections.semantic_len || summary.matched_seal_count != summary.seal_count -> ExecutionCalls::Refused,
+        count == 0u64 || count > tables.machines.length -> refused,
+        descriptors > tables.callable_descriptors.length -> refused,
+        semantic.length != summary.sections.semantic_len || summary.matched_seal_count != summary.seal_count -> refused,
         _ -> {
             let machines: @[|catalog|::MachineEntryRow] = @tables.machines[..count];
             mutable stats: |machine_body|::MachineSyncScanState = |machine_body|::zero_machine_sync_scan_state();
@@ -5936,13 +5953,14 @@ machine classify_calls(
                 CallReview::Execution -> stats.catalog_calls +| stats.may_block_rows
             };
             let outstanding: u64 = stats.obligations -| reviewed;
-            match {
+            let dispatch: ExecutionCalls = match {
                 !stats.out_ok || stats.rows == 0 || reviewed > stats.obligations -> ExecutionCalls::Refused,
                 outstanding == expected_calls && stats.boundary_calls == expected_calls && stats.has_slots == (expected_calls != 0) -> ExecutionCalls::Ready,
                 allow_catalog && expected_calls == 0 && stats.has_slots && stats.boundary_calls != 0 && outstanding == stats.boundary_calls ->
                     ExecutionCalls::NeedsProviders,
                 _ -> ExecutionCalls::Refused
-            }
+            };
+            ExecutionReview { dispatch: dispatch, can_exit: stats.has_external_completion }
         }
     }
 }
