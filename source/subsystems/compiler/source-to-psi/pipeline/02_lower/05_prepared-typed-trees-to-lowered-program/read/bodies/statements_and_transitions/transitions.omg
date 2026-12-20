@@ -236,3 +236,27 @@ public machine validate_borrowed_subject_capture_access(
         _ -> TRANS_REJECT
     }
 }
+
+// Mirrors `#24049` `bodies.rs`: when `StatementNode::Dispatch` lowers to
+// `Statement::Arm` sequences, record each non-crashing arm's exit ordinal as
+// `dispatch_index + 1 + arm_index` to match `Statement::Dispatch`.
+public data DispatchArmExitResult [copy] {
+    recorded: bool;
+    exit_ordinal: u64;
+}
+
+public machine dispatch_arm_exit_ordinal(
+    dispatch_index: u64,
+    arm_index: u64,
+    arm_crashes: bool
+) -> DispatchArmExitResult
+    requires dispatch_index <= 1073741824u64
+    requires arm_index <= 1073741824u64 {
+    match arm_crashes {
+        true -> DispatchArmExitResult { recorded: false, exit_ordinal: 0u64 },
+        false -> DispatchArmExitResult {
+                recorded: true,
+                exit_ordinal: dispatch_index + 1u64 + arm_index
+            }
+    }
+}

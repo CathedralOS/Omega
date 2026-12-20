@@ -2219,3 +2219,27 @@ public machine filter_active_implications(
         0u64
     )
 }
+
+// --- #24136 Float order tracking guard and abstract TypeParameter law quoting ---
+
+// Mirrors `#24136` `fact_tables.rs::tracks_float_value` & `ieee_float_order.rs`:
+// guard `float_endpoint_has_no_order_edges` on values tracked in the float family
+// so unindexed values inside `prove_under` branches never prune valid float assumptions.
+public machine float_endpoint_has_no_order_edges_guarded(
+    value_is_tracked_in_family: bool,
+    family_has_order_edges: bool
+) -> bool {
+    value_is_tracked_in_family && !family_has_order_edges
+}
+
+// Mirrors `#24136` `proofs/laws/pointwise.rs`:
+// quote authored `law.text` on unspecialized (`!has_case_specialization`) `Term::Id`
+// goals over abstract `TypeParameter` carriers instead of normalizing to `core\Identity`.
+public machine should_quote_abstract_type_param_id_goal(
+    has_case_specialization: bool,
+    goal_is_identity_term: bool,
+    carrier_is_type_parameter: bool,
+    law_text_non_empty: bool
+) -> bool {
+    !has_case_specialization && goal_is_identity_term && carrier_is_type_parameter && law_text_non_empty
+}

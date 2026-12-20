@@ -465,4 +465,17 @@ public machine test_external_access_views_layout_ops_and_view_resident_twins()
     mutable vr_bad_target: |av|::ViewResidentInput = vr_mut_ok;
     vr_bad_target.domain_target_matches_source = false;
     assert_true(|av|::validate_view_resident_call(vr_bad_target).status == |av|::ACCESS_OP_ERR_INVALID_POLICY);
+
+    // #24049: Direct shared view subslices positive/negative twins.
+    assert_true(|av|::should_keep_shared_view_subslice_direct(|av|::VIEW_CARRIER_ELEMENT_VIEW, true, |av|::BORROW_ACCESS_SHARED));
+    assert_true(|av|::should_keep_shared_view_subslice_direct(|av|::VIEW_CARRIER_BYTE_SEQUENCE, true, |av|::BORROW_ACCESS_SHARED));
+    assert_true(!|av|::should_keep_shared_view_subslice_direct(|av|::VIEW_CARRIER_ELEMENT_VIEW, true, |av|::BORROW_ACCESS_MUTABLE));
+    assert_true(!|av|::should_keep_shared_view_subslice_direct(|av|::VIEW_CARRIER_BYTE_SEQUENCE, true, |av|::BORROW_ACCESS_NONE));
+    assert_true(!|av|::should_keep_shared_view_subslice_direct(|av|::VIEW_CARRIER_ELEMENT_VIEW, false, |av|::BORROW_ACCESS_SHARED));
+    assert_true(!|av|::should_keep_shared_view_subslice_direct(|av|::VIEW_CARRIER_OTHER, true, |av|::BORROW_ACCESS_SHARED));
+
+    // #24158: Placed access views stay direct alongside slice/element views.
+    assert_true(|av|::should_keep_borrowed_local_direct_descriptor(true, false));
+    assert_true(|av|::should_keep_borrowed_local_direct_descriptor(false, true));
+    assert_true(!|av|::should_keep_borrowed_local_direct_descriptor(false, false));
 }

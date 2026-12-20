@@ -973,3 +973,37 @@ public machine validate_view_resident_call(
         }
     }
 }
+
+// --- #24049 & #24158 Direct shared view subslices and placed access view descriptors ---
+
+public const VIEW_CARRIER_OTHER: u8 = 0u8;
+public const VIEW_CARRIER_ELEMENT_VIEW: u8 = 1u8;
+public const VIEW_CARRIER_BYTE_SEQUENCE: u8 = 2u8;
+
+public const BORROW_ACCESS_NONE: u8 = 0u8;
+public const BORROW_ACCESS_SHARED: u8 = 1u8;
+public const BORROW_ACCESS_MUTABLE: u8 = 2u8;
+
+// Mirrors `#24049` `bodies/collections.rs`: keep range subslices on already-shared
+// borrowed `ElementView` and `ByteSequence(BorrowedView { access: SharedBorrow })`
+// carriers direct instead of wrapping in `CollectionView`, while still wrapping
+// mutable/unqualified borrowed views so mutable-to-shared adaptation stays intact.
+public machine should_keep_shared_view_subslice_direct(
+    carrier_kind: u8,
+    is_borrowed_view: bool,
+    borrow_access: u8
+) -> bool {
+    let is_view_carrier: bool = carrier_kind == VIEW_CARRIER_ELEMENT_VIEW || carrier_kind == VIEW_CARRIER_BYTE_SEQUENCE;
+    is_view_carrier && is_borrowed_view && borrow_access == BORROW_ACCESS_SHARED
+}
+
+// Mirrors `#24158` `bodies/statements.rs::is_slice_view_local`:
+// exclude placed access view carriers (`context.views`) alongside slice/element
+// views so borrowed locals keep unwrapped view descriptors instead of being
+// double-wrapped in `StorageShape::Reference`.
+public machine should_keep_borrowed_local_direct_descriptor(
+    is_slice_or_element_view: bool,
+    is_placed_access_view: bool
+) -> bool {
+    is_slice_or_element_view || is_placed_access_view
+}

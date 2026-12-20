@@ -1279,3 +1279,22 @@ public machine test_large_sum_match_implication_filtering_avoids_cubic_cliff()
     );
     assert_true(preserved.kept_count == 1u64 && kept_facts[0u64] == 42u64 && preserved.skipped_refuted == 198u64 && preserved.hashed_implications == 1u64);
 }
+
+// #24136: Tracked float-order pruning guard and abstract TypeParameter law quoting twins.
+public machine test_float_order_tracking_and_abstract_id_law_quoting_twins()
+    satisfies SearchTests::run
+    crashes? Trap {
+    // Positive twin: tracked float with zero order edges may report no order edges.
+    assert_true(|ft|::float_endpoint_has_no_order_edges_guarded(true, false));
+    // Negative twins: untracked float value or float with edges must NOT claim no order edges.
+    assert_true(!|ft|::float_endpoint_has_no_order_edges_guarded(false, false));
+    assert_true(!|ft|::float_endpoint_has_no_order_edges_guarded(true, true));
+    assert_true(!|ft|::float_endpoint_has_no_order_edges_guarded(false, true));
+
+    // #24136 pointwise.rs quoting twins.
+    assert_true(|ft|::should_quote_abstract_type_param_id_goal(false, true, true, true));
+    assert_true(!|ft|::should_quote_abstract_type_param_id_goal(true, true, true, true));
+    assert_true(!|ft|::should_quote_abstract_type_param_id_goal(false, false, true, true));
+    assert_true(!|ft|::should_quote_abstract_type_param_id_goal(false, true, false, true));
+    assert_true(!|ft|::should_quote_abstract_type_param_id_goal(false, true, true, false));
+}

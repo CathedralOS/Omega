@@ -483,4 +483,12 @@ public machine test_dispatch_hoist_block_reachability_and_borrowed_captures()
     assert_true(|trans|::validate_borrowed_subject_capture_access(|trans|::BACKING_IMMUTABLE_OR_SHARED, |trans|::CAPTURE_MUTABLE) == |trans|::TRANS_REJECT);
     assert_true(|trans|::validate_borrowed_subject_capture_access(|trans|::BACKING_IMMUTABLE_OR_SHARED, |trans|::CAPTURE_WRITE_ONLY) == |trans|::TRANS_REJECT);
     assert_true(|trans|::validate_borrowed_subject_capture_access(|trans|::BACKING_WRITE_ONLY, |trans|::CAPTURE_SHARED) == |trans|::TRANS_REJECT);
+
+    // #24049: Dispatch arm exit ordinals align with `dispatch_index + 1 + arm_index` and skip crashing arms.
+    let arm0: |trans|::DispatchArmExitResult = |trans|::dispatch_arm_exit_ordinal(4u64, 0u64, false);
+    let arm2: |trans|::DispatchArmExitResult = |trans|::dispatch_arm_exit_ordinal(4u64, 2u64, false);
+    let arm_crash: |trans|::DispatchArmExitResult = |trans|::dispatch_arm_exit_ordinal(4u64, 1u64, true);
+    assert_true(arm0.recorded && arm0.exit_ordinal == 5u64);
+    assert_true(arm2.recorded && arm2.exit_ordinal == 7u64);
+    assert_true(!arm_crash.recorded && arm_crash.exit_ordinal == 0u64);
 }
