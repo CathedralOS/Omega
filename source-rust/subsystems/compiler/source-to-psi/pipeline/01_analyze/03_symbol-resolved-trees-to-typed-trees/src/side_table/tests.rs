@@ -3876,15 +3876,46 @@ fn callback_static_arity_belongs_to_the_declared_signature() {
             typed.typing_diagnostics()
         );
     }
-    let swapped = parse_resolve_and_type(&source.replace("identity, bounded", "bounded, identity"));
-    assert!(
-        swapped
-            .refusals()
-            .iter()
-            .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
-        "{:?}",
-        swapped.typing_diagnostics()
-    );
+    for selected in ["bounded, bounded", "identity, identity"] {
+        let invalid = parse_resolve_and_type(&source.replace("identity, bounded", selected));
+        assert!(
+            invalid
+                .refusals()
+                .iter()
+                .any(|refusal| refusal.kind == TypeRefusalKind::ContractMismatch),
+            "{selected}: {:?}",
+            invalid.typing_diagnostics()
+        );
+    }
+}
+
+#[test]
+fn callback_alias_parameters_stay_separate_from_invocation_parameters() {
+    let source = "
+        data Fixed<Element> = machine(value: Element) -> Element;
+        data Family<Element> = machine<Inner>(value: Inner) -> Inner;
+        data Forwarded<Element> = Family<Element>;
+        machine invoke<Element, const Direct: Fixed<Element>, const Visit: Forwarded<Element>>(value: Element) -> Element {
+            let first: u32 = Visit::<u32>(1u32);
+            Visit::<Element>(Direct(value))
+        }
+    ";
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    for invalid in [
+        source.replace("Direct(value)", "Direct::<Element>(value)"),
+        source.replace("Visit::<Element>", "Visit"),
+    ] {
+        let typed = parse_resolve_and_type(&invalid);
+        assert!(
+            typed
+                .refusals()
+                .iter()
+                .any(|refusal| refusal.kind == TypeRefusalKind::ArityMismatch),
+            "{invalid}: {:?}",
+            typed.typing_diagnostics()
+        );
+    }
 }
 
 #[test]
