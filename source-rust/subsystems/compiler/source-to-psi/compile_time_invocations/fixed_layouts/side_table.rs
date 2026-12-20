@@ -408,7 +408,9 @@ fn representation_bits(
 ) -> Option<u64> {
     let row = context.typed.type_pool.row(field_type)?;
     match row.kind {
-        TypeKind::Bool => Some(1),
+        // Legacy truth fields occupy one bit in existing packed plans.
+        TypeKind::Bool if row.is_truth_only_boolean() => Some(1),
+        TypeKind::Bool => row.boolean_width(),
         TypeKind::Int if row.data_second == 0 => target.pointer_size.checked_mul(8),
         TypeKind::Int => Some(u64::from(row.data_second)),
         TypeKind::Float => Some(u64::from(row.data_first)),
@@ -476,13 +478,23 @@ fn side_table_type_geometry_inner(
             },
             PlanLaidSchemaFieldKind::Scalar,
         )),
-        TypeKind::Bool => Ok((
+        TypeKind::Bool if row.is_truth_only_boolean() => Ok((
             StorageGeometry {
                 byte_size: 1,
                 byte_alignment: 1,
             },
             PlanLaidSchemaFieldKind::Scalar,
         )),
+        TypeKind::Bool => {
+            let width = row
+                .boolean_width()
+                .ok_or("missing layout field Boolean width")?;
+            let geometry = u16::try_from(width)
+                .ok()
+                .and_then(integer_geometry)
+                .ok_or_else(|| format!("unsupported layout field Boolean width {width}"))?;
+            Ok((geometry, PlanLaidSchemaFieldKind::Scalar))
+        }
         TypeKind::Int => {
             // Only address-sized integers depend on the pointer layout.
             let geometry = match row.data_second {
@@ -2071,7 +2083,7 @@ fn settle_one_layout_storage_type(
 }
 
 #[test]
-fn reflects_integer_fields_independently_of_pointer_size() {
+fn reflects_fixed_width_fields_independently_of_pointer_size() {
     use typed_trees::side_table::{FixedArrayExtent, TypedSideTableCounts};
     use typed_trees_to_prepared_typed_trees::prepare_syntax_side_table;
 
@@ -2079,6 +2091,12 @@ fn reflects_integer_fields_independently_of_pointer_size() {
     let dense_index = syntax.dense_index();
     let resolved = ResolvedSideTable::from_dense_index(&dense_index);
     let mut typed = TypedSideTable::from_counts(TypedSideTableCounts::default());
+    let [bit, byte, flag, block, oversized] =
+        [1, 8, 24, 128, (1 << 32) + 8].map(|width| typed.type_pool.intern_boolean(width).unwrap());
+    let flags = typed
+        .type_pool
+        .intern_array(block, FixedArrayExtent::Literal(2))
+        .unwrap();
     let packed = typed.type_pool.intern(TypeKind::Int, 0, 24, TypeId::NONE);
     let wide = typed.type_pool.intern(TypeKind::Int, 1, 65, TypeId::NONE);
     let triple = typed.type_pool.intern(TypeKind::Int, 0, 192, TypeId::NONE);
@@ -2103,7 +2121,24 @@ fn reflects_integer_fields_independently_of_pointer_size() {
         pointer_alignment: 4,
         ..Default::default()
     };
+    for (id, width) in [
+        (TypeId::BOOL, 1),
+        (bit, 1),
+        (byte, 8),
+        (flag, 24),
+        (block, 128),
+        (oversized, (1 << 32) + 8),
+    ] {
+        assert_eq!(representation_bits(&context, id, &target), Some(width));
+    }
+    assert!(side_table_type_geometry(&context, oversized, &target).is_err());
     for (id, size, alignment) in [
+        (TypeId::BOOL, 1, 1),
+        (bit, 1, 1),
+        (byte, 1, 1),
+        (flag, 3, 4),
+        (block, 16, 16),
+        (flags, 32, 8),
         (TypeId::ADDRESS, 4, 4),
         (TypeId::ISIZE, 4, 4),
         (packed, 3, 4),
