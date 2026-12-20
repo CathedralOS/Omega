@@ -416,7 +416,6 @@ machine OmegaParser::parse_valid_units(@mutable self, source: @[u8], preflight: 
 // identify a file and never enter its source name table.
 machine OmegaParser::retain_unit_namespace(@mutable self, source: @[u8], index: i32,
     path: OmegaRelativeSpan) {
-    self.sources.units[index].is_root_file = 1;
     self.sources.units[index].is_core_assembly_model = (self.sources.packages[self.sources.units[index].package].role == 1) &&
         (self.scan.span_equals(source, path.start, path.end, "hardware/assembly_model.omg") == 1);
     self.status = OmegaParserStatus::Complete;
@@ -446,12 +445,8 @@ machine OmegaParser::retain_unit_namespace(@mutable self, source: @[u8], index: 
         transition (end == start) || (self.scan.span_equals(source, start, end, ".") == 1) ||
             (self.scan.span_equals(source, start, end, "..") == 1) {
             true -> invalid(start, end)
-            _ -> nested(end)
+            _ -> scan(end + 1, end + 1)
         }
-    }
-    machine nested(end: i32) {
-        self.sources.units[index].is_root_file = 0;
-        transition true { true -> scan(end + 1, end + 1) }
     }
     machine basename(start: i32) {
         transition (start == path.end) || (self.scan.span_equals(source, start, path.end, ".") == 1) ||

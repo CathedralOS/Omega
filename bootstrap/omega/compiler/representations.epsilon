@@ -277,7 +277,6 @@ data OmegaSourceUnit {
     start: i32;
     end: i32;
     path: OmegaRelativeSpan;
-    is_root_file: i32;
     is_core_assembly_model: i32;
 }
 

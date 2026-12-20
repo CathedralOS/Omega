@@ -69,7 +69,7 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
         transition ((self.build.checking_scope == 1) ||
             (self.is_subject_unit(self.parser.sources.unit_at(row.name.start)) == 0)) &&
             (self.core_file_name(source, row.name, "process/process_exit.omg", "ProcessExit") == 0) &&
-            ((row.is_public == 0) || (self.package_root_name(source, row.name, 2, "Console") == 0)) {
+            ((row.is_public == 0) || (self.console_service_name(source, row.name) == 0)) {
             true -> name(index, row.name)
             _ -> unsupported(self.parser.static_parameters[row.first_static_parameter].name.start)
         }
@@ -118,7 +118,7 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
         transition ((self.build.checking_scope == 1) ||
             (self.is_subject_unit(self.parser.sources.unit_at(row.name.start)) == 0)) &&
             (self.core_file_name(source, row.name, "process/process_exit.omg", "ProcessExit") == 0) &&
-            ((row.is_public == 0) || (self.package_root_name(source, row.name, 2, "Console") == 0)) {
+            ((row.is_public == 0) || (self.console_service_name(source, row.name) == 0)) {
             true -> name(index, row.name)
             _ -> unsupported(generic)
         }
@@ -183,7 +183,7 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
     machine abstract(index: i32, row: OmegaBoundaryTraitSyntax) {
         // A recognized host interface must retain its complete physical contract.
         transition (self.core_file_name(source, row.name, "process/process_exit.omg", "ProcessExit") == 1) ||
-            ((row.is_public == 1) && (self.package_root_name(source, row.name, 2, "Console") == 1)) {
+            ((row.is_public == 1) && (self.console_service_name(source, row.name) == 1)) {
             true -> unsupported(row.boundary_keyword.start)
             _ -> declaration(index, row)
         }
@@ -204,7 +204,7 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
         transition ((self.build.checking_scope == 1) ||
             (self.is_subject_unit(self.parser.sources.unit_at(row.name.start)) == 0)) &&
             (self.core_file_name(source, row.name, "process/process_exit.omg", "ProcessExit") == 0) &&
-            ((row.is_public == 0) || (self.package_root_name(source, row.name, 2, "Console") == 0)) {
+            ((row.is_public == 0) || (self.console_service_name(source, row.name) == 0)) {
             true -> reset_and_name(index, row.name)
             _ -> 0
         }
@@ -414,7 +414,7 @@ machine OmegaScalarCompiler::declares_console_service(
 ) -> i32 {
     let row: OmegaBoundaryTraitSyntax = self.parser.boundary_traits[service];
     transition (row.is_public == 1) && (row.requirement_count > 0) &&
-        (self.package_root_name(source, row.name, 2, "Console") == 1) {
+        (self.console_service_name(source, row.name) == 1) {
         true -> req(row.first_requirement, row.first_requirement + row.requirement_count, 0, -1, -1)
         _ -> 0
     }
