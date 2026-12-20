@@ -1,3 +1,6 @@
+use {window}/platforms/linux/wayland/input.omg as seat;
+use {window}/platforms/linux/input.omg as keyboard;
+use {system}/console_process/platforms/posix/console_process_adapter.omg as posix;
 use {window}/window.omg as api;
 use {omega}/language/core/authority/filesystem_authority.omg as fs;
 use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
@@ -8,12 +11,19 @@ use {omega}/language/core/authority/time_authority.omg as time;
 use {omega}/language/core/memory/unsafe.omg as trust;
 
 use {window}/platforms/linux/wayland/wayland.omg as wire;
-use {window}/platforms/linux/wayland/paste.omg;
+use {window}/platforms/linux/wayland/clipboard.omg;
 use {system}/window/desktop.omg;
 use {system}/console_process/console_process.omg as pipes;
 use {system}/input/platforms/linux/input.omg as transport;
 
 boundary trait Test {
+    machine send(
+        descriptor: i32,
+        header: @|transport|::Message,
+        flags: i32
+    ) -> i64
+        reaches |presentation|::WindowManagement;
+
     machine pair(
         family: i32,
         kind: i32,
@@ -37,7 +47,7 @@ boundary trait Test {
 }
 
 public machine main()
-    reaches |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit + |desktop|::ClipboardRead
+    reaches |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit + |desktop|::ClipboardRead + |desktop|::ClipboardWrite
     crashes? Trap
     blocks?
     terminates? {
@@ -65,15 +75,23 @@ machine verify(
     client: i32,
     server: i32
 ) -> bool
-    blocks? {
+    blocks?
+    terminates? {
     mutable window: |api|::Window;
+    |keyboard|::begin(@mutable window);
     window.backend = 1;
+    window.first_fd = -1;
+    window.second_fd = -1;
+    window.selection.writer = -1;
     window.descriptor = client;
     window.next_object = 14;
     window.seat_id = 13;
     window.selection.manager = 110;
-    transition |paste|::watch(@mutable window) && read_request(server, 64, 0x300000, false) {
-        false -> false,
+    transition |clipboard|::watch(@mutable window) && read_request(server, 64, 0x300000, false) {
+        false -> {
+            |keyboard|::finish(@mutable window);
+            false
+        },
         true -> {
             mutable event: |api|::Event;
             mutable packet: [u32; 1024];
@@ -93,16 +111,21 @@ machine verify(
             packet[1] = 0xC0005;
             packet[2] = 0xFF000011;
             |wire|::observe(@mutable window, @mutable event, @packet);
-            let denied: |pipes|::PipeReader = blocks? |paste|::request(@window);
+            let denied: |pipes|::PipeReader = blocks? |clipboard|::request(@window);
             let refused: bool = !|pipes|::pipe_reader_is_open(@denied);
             _ = |pipes|::ConsoleProcessService::close_reader(denied);
             window.input.focused = true;
-            let reader: |pipes|::PipeReader = blocks? |paste|::request(@window);
+            let reader: |pipes|::PipeReader = blocks? |clipboard|::request(@window);
             let ok: bool = |pipes|::pipe_reader_is_open(@reader) && read_request(server, 24, 0x180001, true) && blocks? received(@reader);
             _ = |pipes|::ConsoleProcessService::close_reader(reader);
             packet[2] = 0;
             |wire|::observe(@mutable window, @mutable event, @packet);
-            ok && refused && pending && window.selection.offer == 0 && read_request(server, 8, 0x80002, false)
+            let passed: bool = ok && refused && pending && window.selection.offer == 0 && read_request(server, 8, 0x80002, false) && blocks? check_copy(
+                @mutable window,
+                server
+            );
+            |keyboard|::finish(@mutable window);
+            passed
         }
     }
 }
@@ -149,4 +172,157 @@ machine read_request(
         },
         false -> valid && !transfer
     }
+}
+
+// The application supplies bytes only when asked, including after losing focus.
+machine check_copy(
+    window: @mutable |api|::Window,
+    server: i32
+) -> bool
+    blocks?
+    terminates? {
+    let refused: bool = !|clipboard|::claim(window);
+    mutable key: [u32; 1024];
+    mutable event: |api|::Event;
+    window.pointer_inside = true;
+    key[1] = 0x180003;
+    key[2] = 42;
+    key[4] = 272;
+    key[5] = 1;
+    |seat|::pointer(window, @mutable event, @key);
+    transition refused && |clipboard|::claim(window) && read_request(server, 92, 0xC0000, false) && !|clipboard|::claim(window) {
+        false -> false,
+        true -> {
+            window.input.focused = false;
+            let pair: |pipes|::PipePairOutcome = blocks? |pipes|::ConsoleProcessService::create_pipe();
+            transition pair {
+                |pipes|::PipePairOutcome::Ok { reader, writer } -> {
+                    let sent: bool = send_event(server, window.selection.active, |posix|::writer_descriptor(@writer));
+                    _ = |pipes|::ConsoleProcessService::close_writer(writer);
+                    let ok: bool = sent && blocks? answer(window) && blocks? received(@reader);
+                    _ = |pipes|::ConsoleProcessService::close_reader(reader);
+                    ok && blocks? ignore_request(window, server) && replace(window, server)
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine ignore_request(
+    window: @mutable |api|::Window,
+    server: i32
+) -> bool
+    blocks?
+    terminates? {
+    let pair: |pipes|::PipePairOutcome = blocks? |pipes|::ConsoleProcessService::create_pipe();
+    transition pair {
+        |pipes|::PipePairOutcome::Ok { reader, writer } -> {
+            let sent: bool = send_event(server, window.selection.active, |posix|::writer_descriptor(@writer));
+            _ = |pipes|::ConsoleProcessService::close_writer(writer);
+            mutable event: |api|::Event;
+            let pending: bool = sent && |api|::WindowHost::poll(window, @mutable event) && event.kind == |api|::SELECTION_REQUEST;
+            _ = |api|::WindowHost::poll(window, @mutable event);
+            mutable buffer: [u8; 1];
+            let result_read: |pipes|::PipeTransferOutcome = blocks? |pipes|::ConsoleProcessService::read_pipe(@reader, @mutable buffer[..], 1);
+            _ = |pipes|::ConsoleProcessService::close_reader(reader);
+            transition result_read {
+                |pipes|::PipeTransferOutcome::Ok { count } -> pending && count == 0,
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine answer(
+    window: @mutable |api|::Window
+) -> bool
+    blocks?
+    terminates? {
+    mutable event: |api|::Event;
+    transition |api|::WindowHost::poll(window, @mutable event) && event.kind == |api|::SELECTION_REQUEST {
+        true -> {
+            let writer: |pipes|::PipeWriter = |clipboard|::take_writer(window);
+            let duplicate: |pipes|::PipeWriter = |clipboard|::take_writer(window);
+            let unique: bool = !|pipes|::pipe_writer_is_open(@duplicate);
+            _ = |pipes|::ConsoleProcessService::close_writer(duplicate);
+            let text: [u8; 3] = [65, 206, 169];
+            let sent: |pipes|::PipeTransferOutcome = blocks? |pipes|::ConsoleProcessService::write_pipe(@writer, @text[..]);
+            _ = |pipes|::ConsoleProcessService::close_writer(writer);
+            transition sent {
+                |pipes|::PipeTransferOutcome::Ok { count } -> unique && count == 3,
+                _ -> false
+            }
+        },
+        false -> false
+    }
+}
+
+machine send_event(
+    server: i32,
+    source: u32,
+    writer: i32
+) -> bool {
+    let packet: [u32; 6] = [source, 0x180001, 11, 0x74786574, 0x616c702f, 0x6e69];
+    let vector: |transport|::Vector = |transport|::Vector { base: address_of(@packet), length: 24 };
+    let control: |transport|::Control = |transport|::Control {
+        length: 20,
+        level: 1,
+        kind: 1,
+        descriptor: writer,
+        padding: 0
+    };
+    let header: |transport|::Message = |transport|::Message {
+        name: 0,
+        name_size: 0,
+        vectors: address_of(@vector),
+        count: 1,
+        control: address_of(@control),
+        size: 24,
+        flags: 0
+    };
+    Test::send(server, @header, 16384) == 24
+}
+
+// Replace once, wait for delete_id before recycling, and handle cancellation.
+machine replace(
+    window: @mutable |api|::Window,
+    server: i32
+) -> bool
+    terminates? {
+    let previous: u32 = window.selection.active;
+    window.selection.can_offer = true;
+    window.selection.serial = 43;
+    transition |clipboard|::claim(window) && window.selection.active != previous && read_request(server, 100, 0xC0000, false) {
+        false -> false,
+        true -> {
+            window.selection.can_offer = true;
+            window.selection.serial = 44;
+            let retired: [u32; 3] = [1, 0xC0001, previous];
+            mutable event: |api|::Event;
+            transition !|clipboard|::claim(window) && signal(server, @retired, 12) && !|api|::WindowHost::poll(window, @mutable event) && |clipboard|::claim(window)
+                    && window.selection.active == previous && read_request(server, 100, 0xC0000, false) {
+                false -> false,
+                true -> {
+                    let cancelled: [u32; 3] = [previous, 0x80002, 0];
+                    signal(server, @cancelled, 8) && |api|::WindowHost::poll(window, @mutable event) && event.kind == |api|::SELECTION_LOST && window.selection.active == 0
+                        && read_request(server, 8, 0x80001, false)
+                }
+            }
+        }
+    }
+}
+
+machine signal(
+    server: i32,
+    words: @[u32; 3],
+    size: u64
+) -> bool
+    requires size <= 12 {
+    let vector: |transport|::Vector = |transport|::Vector { base: address_of(@words[0]), length: size };
+    mutable header: |transport|::Message;
+    header.vectors = address_of(@vector);
+    header.count = 1;
+    Test::send(server, @header, 16384) == (size as i64)
 }
