@@ -1,0 +1,323 @@
+// Diagnostic display of authored Psi names. The caller lends the unused
+// tail of its text pool. Decode there once, then compact the path in place.
+// Only a successful result commits bytes to the caller's pool.
+//
+// callable_display_parser.omg owns escaped atoms and balanced calls.
+// The Rust counterpart is type_identity/callable_display.rs.
+
+use callable_display_parser.omg as parser;
+
+public data DisplayResult [copy] {
+    ok: bool;
+    length: u64;
+}
+
+// An absent field is distinct from a present field with an empty body.
+data Field [copy] {
+    found: bool;
+    start: u64;
+    end: u64;
+}
+
+machine matches_at(
+    text: @[u8],
+    offset: u64,
+    pattern: @[u8],
+    index: u64
+) -> bool
+    requires index <= pattern.length
+    terminates by pattern.length - index {
+    transition {
+        index == pattern.length -> true,
+        offset >= text.length || text[offset] != pattern[index] -> false,
+        _ -> matches_at(text, offset + 1, pattern, index + 1)
+    }
+}
+
+machine find_marker(
+    text: @[u8],
+    marker: @[u8],
+    cursor: u64
+) -> u64
+    requires cursor <= text.length
+    ensures result <= text.length
+    terminates by text.length - cursor {
+    transition {
+        cursor == text.length || marker.length > text.length - cursor -> text.length,
+        matches_at(text, cursor, marker, 0) -> cursor,
+        _ -> find_marker(text, marker, cursor + 1)
+    }
+}
+
+machine call_body(
+    text: @[u8],
+    tag: @[u8]
+) -> Field {
+    let bounds: |parser|::CallBoundsResult = |parser|::parse_call_bounds(text);
+    match bounds.ok && bounds.tag_len == tag.length && matches_at(text, 0, tag, 0) {
+        true -> Field {
+                found: true,
+                start: bounds.inner_start,
+                end: bounds.inner_end
+            },
+        false -> Field { .. }
+    }
+}
+
+// Inspect immediate children only. A nested owner may itself contain
+// path(...) and name(...) fields belonging to another machine.
+machine find_field(
+    text: @[u8],
+    tag: @[u8],
+    cursor: u64
+) -> Field
+    requires cursor <= text.length
+    terminates by text.length - cursor {
+    let part: |parser|::TopLevelPartResult = |parser|::next_top_level_part(text, cursor, false);
+    transition {
+        !part.has_part || part.part_start > part.part_end || part.part_end > text.length -> Field { .. },
+        _ -> {
+            let value: Field = call_body(@text[part.part_start..part.part_end], tag);
+            transition {
+                value.found && value.start <= value.end && value.end <= part.part_end - part.part_start ->
+                    Field {
+                        found: true,
+                        start: part.part_start + value.start,
+                        end: part.part_start + value.end
+                    },
+                !part.next_done && part.next_offset > cursor && part.next_offset <= text.length -> find_field(text, tag, part.next_offset),
+                _ -> Field { .. }
+            }
+        }
+    }
+}
+
+machine field_at(
+    text: @[u8],
+    offset: u64,
+    container: @[u8],
+    tag: @[u8]
+) -> Field
+    requires offset <= text.length {
+    let body: Field = call_body(@text[offset..], container);
+    transition body.found && body.start <= body.end && body.end <= text.length - offset {
+        true -> find_field(@text[0..offset + body.end], tag, offset + body.start),
+        false -> Field { .. }
+    }
+}
+
+machine copy_atom(
+    source: @[u8],
+    destination: @mutable [u8],
+    unescape: bool,
+    cursor: u64,
+    written: u64
+) -> DisplayResult
+    requires cursor <= source.length, written <= destination.length
+    terminates by source.length - cursor {
+    transition {
+        cursor == source.length -> DisplayResult { ok: true, length: written },
+        written == destination.length -> DisplayResult { .. },
+        _ -> {
+            let position: u64 = match unescape && source[cursor] == 92 && cursor + 1 < source.length {
+                true -> cursor + 1,
+                false -> cursor
+            };
+            destination[written] = source[position];
+            copy_atom(source, destination, unescape, position + 1, written + 1)
+        }
+    }
+}
+
+// Source and destination may overlap. Moving left keeps all unread bytes intact.
+machine compact_atom(
+    text: @mutable [u8],
+    destination: u64,
+    cursor: u64,
+    end: u64
+) -> u64
+    requires destination <= cursor && cursor <= end && end <= text.length
+    ensures result >= destination && result <= end
+    terminates by end - cursor {
+    transition cursor == end {
+        true -> destination,
+        false -> {
+            let position: u64 = match text[cursor] == 92 && cursor + 1 < end {
+                true -> cursor + 1,
+                false -> cursor
+            };
+            text[destination] = text[position];
+            compact_atom(text, destination + 1, position + 1, end)
+        }
+    }
+}
+
+// Strip simple type wrappers before looking for an authored path.
+machine type_payload(
+    text: @[u8],
+    start: u64,
+    end: u64
+) -> Field
+    requires start <= end && end <= text.length
+    terminates by end - start {
+    let call: |parser|::CallBoundsResult = |parser|::parse_call_bounds(@text[start..end]);
+    transition {
+        !call.ok || call.inner_start == 0 || call.inner_start > call.inner_end || call.inner_end > end - start -> Field { found: true, start: start, end: end },
+        matches_at(text, start, "named(", 0) || matches_at(text, start, "name(", 0) || matches_at(text, start, "index-expression(", 0) || matches_at(text, start, "compiler-type(", 0) ->
+            type_payload(text, start + call.inner_start, start + call.inner_end),
+        matches_at(text, start, "nominal(", 0) -> find_field(@text[0..start + call.inner_end], "path", start + call.inner_start),
+        matches_at(text, start, "path(", 0) || matches_at(text, start, "atom(", 0) || matches_at(text, start, "literal(", 0) || matches_at(text, start, "integer(", 0) || matches_at(text, start, "const-parameter(", 0) ->
+            Field {
+                found: true,
+                start: start + call.inner_start,
+                end: start + call.inner_end
+            },
+        _ -> Field { found: true, start: start, end: end }
+    }
+}
+
+// Keep only the last owner component, stopping before its local ordinal.
+machine owner_component(
+    text: @[u8],
+    cursor: u64,
+    start: u64,
+    end: u64
+) -> Field
+    requires cursor <= text.length
+    terminates by text.length - cursor {
+    transition {
+        cursor == text.length -> Field { found: true, start: start, end: end },
+        text[cursor] == 58 && cursor + 1 < text.length && text[cursor + 1] == 58 -> owner_component(text, cursor + 2, cursor + 2, text.length),
+        text[cursor] == 35 && cursor < end -> owner_component(text, cursor + 1, start, cursor),
+        _ -> owner_component(text, cursor + 1, start, end)
+    }
+}
+
+machine compact_nested_machine(
+    path: @mutable [u8]
+) -> u64
+    ensures result <= path.length {
+    let marker: u64 = find_marker(@path[..], "::nested-machine(", 0);
+    transition {
+        marker == path.length || marker + 1 == path.length -> path.length,
+        _ -> {
+            let suffix_start: u64 = marker + 2;
+            let written: u64 = compact_nested_suffix(@mutable path[suffix_start..]);
+            suffix_start + written
+        }
+    }
+}
+
+machine owner_name(
+    suffix: @[u8],
+    owner: Field
+) -> Field
+    requires owner.start <= owner.end && owner.end <= suffix.length {
+    let payload: Field = type_payload(suffix, owner.start, owner.end);
+    let path: Field = match payload.found {
+        true -> payload,
+        false -> owner
+    };
+    transition {
+        path.start > path.end || path.end > owner.end -> Field { .. },
+        _ -> {
+            let marker: u64 = find_marker(@suffix[0..path.end], "::nested-machine(", path.start);
+            let component: Field = match path.end - marker >= 2 {
+                true -> field_at(@suffix[0..path.end], marker + 2, "nested-machine", "name"),
+                false -> path
+            };
+            transition component.found && component.start <= component.end && component.end <= path.end {
+                true -> owner_component(@suffix[0..component.end], component.start, component.start, component.end),
+                false -> Field { .. }
+            }
+        }
+    }
+}
+
+// Read both immediate fields before overwriting the encoded suffix. Its
+// owner precedes the name, leaving room for the two colons between them.
+machine compact_nested_suffix(
+    suffix: @mutable [u8]
+) -> u64
+    ensures result <= suffix.length {
+    let owner: Field = field_at(@suffix[..], 0, "nested-machine", "owner");
+    let name: Field = field_at(@suffix[..], 0, "nested-machine", "name");
+    transition {
+        !owner.found || !name.found || owner.start > owner.end || owner.end > name.start || name.start > name.end || name.end > suffix.length -> suffix.length,
+        _ -> {
+            let component: Field = owner_name(@suffix[..], owner);
+            transition {
+                !component.found || component.start > component.end || component.end >= name.start || component.end + 1 >= name.start -> suffix.length,
+                _ -> {
+                    let written: u64 = compact_atom(suffix, 0, component.start, component.end);
+                    suffix[written] = 58;
+                    suffix[written + 1] = 58;
+                    compact_atom(suffix, written + 2, name.start, name.end)
+                }
+            }
+        }
+    }
+}
+
+machine compact_path(
+    text: @mutable [u8],
+    field: Field
+) -> DisplayResult {
+    transition field.found && field.start <= field.end && field.end <= text.length {
+        false -> DisplayResult { ok: true, length: text.length },
+        true -> {
+            let written: u64 = compact_atom(text, 0, field.start, field.end);
+            let length: u64 = compact_nested_machine(@mutable text[0..written]);
+            DisplayResult { ok: true, length: length }
+        }
+    }
+}
+
+public machine display_type(
+    identity: @[u8],
+    destination: @mutable [u8]
+) -> DisplayResult {
+    // Peel visible wrappers before borrowing output space. A three-byte
+    // destination suffices for a named u64, even at the very end of a pool.
+    let payload: Field = type_payload(identity, 0, identity.length);
+    let decoded: DisplayResult = match payload.found && payload.start <= payload.end && payload.end <= identity.length {
+        true -> copy_atom(@identity[payload.start..payload.end], destination, true, 0, 0),
+        false -> copy_atom(identity, destination, true, 0, 0)
+    };
+    transition decoded.ok && decoded.length <= destination.length {
+        false -> DisplayResult { .. },
+        true -> {
+            let field: Field = type_payload(@destination[0..decoded.length], 0, decoded.length);
+            compact_path(@mutable destination[0..decoded.length], field)
+        }
+    }
+}
+
+public machine callable_display_path(
+    identity: @[u8],
+    destination: @mutable [u8]
+) -> DisplayResult {
+    let head: @[u8] = "named-callable(path(";
+    let marker: u64 = find_marker(identity, head, 0);
+    transition head.length > identity.length - marker {
+        true -> copy_atom(identity, destination, false, 0, 0),
+        false -> {
+            let start: u64 = marker + head.length;
+            let encoded: @[u8] = @identity[start..identity.length];
+            let payload: |parser|::AtomPayloadScan = |parser|::scan_atom_payload(encoded);
+            transition !payload.ok || payload.payload_len > encoded.length {
+                true -> copy_atom(identity, destination, false, 0, 0),
+                false -> {
+                    let decoded: DisplayResult = copy_atom(@encoded[0..payload.payload_len], destination, payload.saw_escape, 0, 0);
+                    transition decoded.ok && decoded.length <= destination.length {
+                        false -> DisplayResult { .. },
+                        true -> {
+                            let path: Field = field_at(@destination[0..decoded.length], 0, "nominal", "path");
+                            compact_path(@mutable destination[0..decoded.length], path)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

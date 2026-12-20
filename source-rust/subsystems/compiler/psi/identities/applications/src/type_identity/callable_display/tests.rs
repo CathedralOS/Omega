@@ -37,6 +37,16 @@ fn requirement_path_looks_through_the_nominal_owner() {
 }
 
 #[test]
+fn requirement_path_uses_the_enclosing_machines_name() {
+    assert_eq!(
+        requirement_path(
+            "named-callable(path(nominal\\(toolchain-owner\\,path\\(work.omg::nested-machine\\(owner\\(nominal\\(toolchain-owner\\,path\\(work.omg::nested-machine\\(owner\\(path\\(outer\\)\\)\\,name\\(mid#8\\)\\)\\)\\)\\)\\,name\\(leaf\\)\\)\\)\\)),parameters())"
+        ),
+        "work.omg::mid::leaf"
+    );
+}
+
+#[test]
 fn requirement_path_renders_what_it_cannot_unwrap_as_written() {
     assert_eq!(
         requirement_path("named-callable(path(Gui::window_create"),
@@ -100,4 +110,32 @@ fn requirement_path_unwraps_nested_machines() {
         "named-callable(path(nominal\\({OWNER}\\,path\\(windows.omg::nested-machine\\(owner\\(nominal\\({OWNER}\\,path\\(windows.omg::windows_loop\\)\\)\\)\\,name\\(draw\\)\\)\\)\\)),parameters(),result-dispatch())"
     );
     assert_eq!(requirement_path(&nested), "windows.omg::windows_loop::draw");
+}
+
+#[test]
+fn requirement_path_keeps_long_names_and_uses_only_immediate_fields() {
+    let file = "module_".repeat(78) + "src.omg";
+    let owner = "loop_".repeat(64) + "owner";
+    let identity = format!(
+        "named-callable(path(nominal\\(toolchain-owner\\,path\\({file}::nested-machine\\(owner\\(path\\(compiler::{owner}#1\\)\\)\\,name\\(leaf\\)\\)\\)\\)),parameters())"
+    );
+    assert_eq!(
+        requirement_path(&identity),
+        format!("{file}::{owner}::leaf")
+    );
+    assert_eq!(
+        requirement_path(
+            "named-callable(path(nominal\\(owner\\(path\\(wrong\\)\\)\\,path\\(right\\)\\)),parameters())"
+        ),
+        "right"
+    );
+    assert_eq!(
+        requirement_path(
+            "named-callable(path(nominal\\(toolchain-owner\\,path\\(source.omg::nested-machine\\(owner\\(named\\(name\\(owner_scope#12\\)\\)\\)\\,name\\(nested_body\\)\\)\\)\\)),parameters())"
+        ),
+        "source.omg::owner_scope::nested_body"
+    );
+    for raw in ["named(name(opaque))", "named-callable(path(incomplete\\,"] {
+        assert!(matches!(requirement_path(raw), std::borrow::Cow::Borrowed(value) if value == raw));
+    }
 }

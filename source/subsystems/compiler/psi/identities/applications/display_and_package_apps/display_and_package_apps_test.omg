@@ -1,3 +1,4 @@
+use callable_display.omg as display;
 use callable_display_parser.omg as cdp;
 use package_application_matcher.omg as pam;
 use display_and_package_apps_entrypoints.omg as ep;
@@ -155,4 +156,107 @@ public machine test_wired_display_and_package_apps_entrypoints()
     mutable stack: [u64; 4];
     require_true(|ep|::display_and_package_apps_application_uses_witness(@nodes[..], @args[..], 0u64, 100u32, @mutable stack[..]));
     require_true(!|ep|::display_and_package_apps_application_uses_witness(@nodes[..], @args[..], 0u64, 200u32, @mutable stack[..]));
+}
+
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8],
+    cursor: u64
+) -> bool
+    requires cursor <= left.length
+    terminates by left.length - cursor {
+    transition {
+        left.length != right.length -> false,
+        cursor == left.length -> true,
+        left[cursor] != right[cursor] -> false,
+        _ -> bytes_equal(left, right, cursor + 1)
+    }
+}
+
+machine check_path(
+    identity: @[u8],
+    expected: @[u8]
+)
+    crashes? Trap {
+    mutable output: [u8; 512];
+    let result: |display|::DisplayResult = |display|::callable_display_path(identity, @mutable output[..]);
+    require_true(result.ok && result.length <= output.length && bytes_equal(@output[0..result.length], expected, 0));
+}
+
+public machine test_callable_display_path_uses_immediate_fields()
+    satisfies DisplayAndPackageAppsTests::run
+    crashes? Trap {
+    check_path(
+        "named-callable(path(nominal\\(toolchain-owner\\,path\\(windows.omg::nested-machine\\(owner\\(nominal\\(toolchain-owner\\,path\\(windows.omg::windows_loop\\)\\)\\)\\,name\\(draw\\)\\)\\)\\)),parameters())",
+        "windows.omg::windows_loop::draw"
+    );
+    check_path(
+        "named-callable(path(nominal\\(toolchain-owner\\,path\\(source.omg::nested-machine\\(owner\\(named\\(name\\(owner_scope#12\\)\\)\\)\\,name\\(nested_body\\)\\)\\)\\)),parameters())",
+        "source.omg::owner_scope::nested_body"
+    );
+    check_path("named-callable(path(nominal\\(owner\\(path\\(wrong\\)\\)\\,path\\(right\\)\\)),parameters())", "right");
+    check_path(
+        "named-callable(path(nominal\\(toolchain-owner\\,path\\(work.omg::nested-machine\\(owner\\(nominal\\(toolchain-owner\\,path\\(work.omg::nested-machine\\(owner\\(path\\(outer\\)\\)\\,name\\(mid#8\\)\\)\\)\\)\\)\\,name\\(leaf\\)\\)\\)\\)),parameters())",
+        "work.omg::mid::leaf"
+    );
+}
+
+public machine test_callable_display_path_preserves_unrecognized_identities()
+    satisfies DisplayAndPackageAppsTests::run
+    crashes? Trap {
+    check_path("named(name(opaque))", "named(name(opaque))");
+    check_path("named-callable(path(incomplete\\,", "named-callable(path(incomplete\\,");
+}
+
+machine fill_owner(
+    identity: @mutable [u8],
+    prefix: @[u8],
+    suffix: @[u8],
+    cursor: u64
+)
+    requires cursor <= identity.length, suffix.length <= identity.length
+    terminates by identity.length - cursor {
+    transition cursor == identity.length {
+        true -> {},
+        false -> {
+            let suffix_start: u64 = identity.length - suffix.length;
+            identity[cursor] = match {
+                cursor < prefix.length -> prefix[cursor],
+                cursor >= suffix_start && cursor - suffix_start < suffix.length -> suffix[cursor - suffix_start],
+                _ -> 97u8
+            };
+            fill_owner(identity, prefix, suffix, cursor + 1)
+        }
+    }
+}
+
+public machine test_callable_display_path_preserves_long_owners()
+    satisfies DisplayAndPackageAppsTests::run
+    crashes? Trap {
+    let prefix: @[u8] = "named-callable(path(nominal\\(toolchain-owner\\,path\\(file.omg::nested-machine\\(owner\\(path\\(scope::";
+    let suffix: @[u8] = "#3\\)\\)\\,name\\(leaf\\)\\)\\)\\)),parameters())";
+    mutable identity: [u8; 768];
+    fill_owner(@mutable identity[..], prefix, suffix, 0);
+    mutable output: [u8; 768];
+    let path: |display|::DisplayResult = |display|::callable_display_path(@identity[..], @mutable output[..]);
+    let owner_end: u64 = 10 + identity.length - prefix.length - suffix.length;
+    require_true(path.ok && path.length == owner_end + 6 && path.length <= output.length);
+    require_true(bytes_equal(@output[0..10], "file.omg::", 0));
+    require_true(bytes_equal(@output[10..owner_end], @identity[prefix.length..identity.length - suffix.length], 0));
+    require_true(bytes_equal(@output[owner_end..path.length], "::leaf", 0));
+}
+
+public machine test_display_capacity()
+    satisfies DisplayAndPackageAppsTests::run
+    crashes? Trap {
+    mutable output: [u8; 9];
+    let identity: @[u8] = "named-callable(path(Task::run),parameters())";
+    let short: |display|::DisplayResult = |display|::callable_display_path(identity, @mutable output[0..8]);
+    require_true(!short.ok && short.length == 0);
+    let exact: |display|::DisplayResult = |display|::callable_display_path(identity, @mutable output[..]);
+    require_true(exact.ok && exact.length == 9 && bytes_equal(@output[..], "Task::run", 0));
+    let named: |display|::DisplayResult = |display|::display_type("named(name(u64))", @mutable output[0..3]);
+    require_true(named.ok && named.length == 3 && bytes_equal(@output[0..3], "u64", 0));
+    let primitive: |display|::DisplayResult = |display|::display_type("compiler-type(atom(u8))", @mutable output[0..2]);
+    require_true(primitive.ok && primitive.length == 2 && bytes_equal(@output[0..2], "u8", 0));
 }

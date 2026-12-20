@@ -136,6 +136,10 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/artifact/wire/codecs/structural/field_wire" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/artifact/wire/codecs/structural/type_wire" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/identities/applications/display_and_package_apps" })
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/source/analysis" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/source/complexity" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/source/rewrite" }));
