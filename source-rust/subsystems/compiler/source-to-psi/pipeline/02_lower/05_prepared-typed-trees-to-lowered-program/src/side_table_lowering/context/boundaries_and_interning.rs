@@ -711,6 +711,47 @@ impl<'a> SideTableContext<'a> {
         record_id
     }
 
+    pub(crate) fn intern_unborrowed_slice_record(
+        &mut self,
+        element: StructuralTypeId,
+        qualification: Qualification,
+    ) -> StructuralTypeId {
+        let multiplicity = self.element_multiplicity(element);
+        let shape = StorageShape::ElementView {
+            element,
+            qualification,
+            access: None,
+        };
+        if let Some((existing_id, _)) = self
+            .records
+            .iter()
+            .find(|(_, rec)| rec.shape == shape && rec.multiplicity == multiplicity)
+        {
+            return existing_id;
+        }
+        let record_id = self.records.push(RecordType {
+            multiplicity,
+            cleanup: None,
+            identity: format!(
+                "slice#elem#{}{}#None#{multiplicity:?}",
+                element.get(),
+                self.qualification_identity_suffix(qualification),
+            ),
+            shape,
+            requires: Vec::new(),
+            authored_layout: None,
+            has_erased_lifetimes: false,
+            erased: Vec::new(),
+        });
+        self.record_metadata.push(LoweredRecordMetadata {
+            owner: None,
+            field_names: Vec::new(),
+            case_names: Vec::new(),
+            case_field_names: CaseFieldNames::new(),
+        });
+        record_id
+    }
+
     pub(crate) fn intern_fixed_array_record(
         &mut self,
         element: StructuralTypeId,

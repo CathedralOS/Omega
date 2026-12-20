@@ -311,6 +311,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return Ok(operand);
         }
         if let language_core::cast_form::CastForm::Entry(entry) = cast.form
+            && entry.slice_element
+        {
+            return self.lower_slice_element_cast(
+                handle,
+                &cast,
+                entry,
+                domain_symbol,
+                operand,
+                source,
+            );
+        }
+        if let language_core::cast_form::CastForm::Entry(entry) = cast.form
             && let Some(ValueType::Scalar(scalar, mut qualification)) = operand.result
             && let Some(domain) = domain_symbol
             && let instances = self.context.scalar_nominal_with_ancestors(
@@ -492,7 +504,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 && let Some(access) = self.scope.borrowed_access(slot)
                 && !matches!(
                     self.context.records.get(carrier).map(|row| &row.shape),
-                    Some(StorageShape::Reference { .. })
+                    Some(
+                        StorageShape::Reference { .. }
+                            | StorageShape::ElementView { .. }
+                            | StorageShape::ByteSequence(_)
+                    )
                 )
             {
                 let backing = operand.result.ok_or_else(|| self.index_error())?;
@@ -1616,6 +1632,324 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             call_context: None,
             kind,
             result: effective_result,
+            source,
+        })
+    }
+
+    fn lower_slice_element_cast(
+        &mut self,
+        handle: ExpressionHandle,
+        cast: &syntax_trees::expression::TableCastExpression,
+        entry: language_core::cast_form::CastEntry,
+        domain_symbol: Option<symbol_resolved_trees::side_table::SymbolId>,
+        mut operand: Expression,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        use language_core::cast_form::CastEntryKind;
+
+        // Unwrap a mutable borrow around an already-mutable `CollectionView`/`CollectionSubslice`
+        // so `requalify` operates directly on the `ElementView` descriptor.
+        if let ExpressionKind::Borrow { place, .. } = operand.kind {
+            if let Some(ValueType::Record(view_id, _, _)) = place.result
+                && matches!(
+                    self.context.records.get(view_id).map(|row| &row.shape),
+                    Some(StorageShape::ElementView {
+                        access: Some(_),
+                        ..
+                    })
+                )
+            {
+                operand = *place;
+            } else {
+                return Err(crate::reject(
+                    self.machine_id,
+                    source,
+                    "slice-element domain cast requires a borrowed slice",
+                ));
+            }
+        }
+        let Some(ValueType::Record(view_record, whole_qual, regions)) = operand.result else {
+            return Err(crate::reject(
+                self.machine_id,
+                source,
+                "slice-element domain cast requires a borrowed slice",
+            ));
+        };
+        let Some((element, before_elem_qual, access)) = self
+            .context
+            .records
+            .get(view_record)
+            .and_then(|row| match row.shape {
+                StorageShape::ElementView {
+                    element,
+                    qualification,
+                    access,
+                } => Some((element, qualification, access)),
+                _ => None,
+            })
+        else {
+            return Err(crate::reject(
+                self.machine_id,
+                source,
+                "slice-element domain cast requires a borrowed slice",
+            ));
+        };
+        let path = self
+            .context
+            .syntax
+            .expressions
+            .identifier_path_members(cast.semantic_domain);
+        let raw = path
+            .iter()
+            .map(|part| part.as_str(self.context.syntax))
+            .collect::<Vec<_>>()
+            .join("::");
+        let elem_scalar = self
+            .context
+            .records
+            .get(element)
+            .and_then(|row| match row.shape {
+                StorageShape::PrimitiveScalar { scalar_type, .. } => Some(scalar_type),
+                _ => None,
+            });
+        let elem_carrier = match elem_scalar {
+            Some(scalar) => ValueType::plain(scalar),
+            None => ValueType::record(element),
+        };
+        let resolved_symbol = domain_symbol
+            .or_else(|| {
+                self.context
+                    .dense_index
+                    .expression_slot(handle)
+                    .and_then(|slot| self.context.typed.carrier_domain(slot))
+                    .and_then(symbol_resolved_trees::side_table::SymbolId::new)
+            })
+            .or_else(|| {
+                let def = super::super::access::carrier_domain(self.context, elem_carrier, &raw)
+                    .or_else(|| self.context.domain_definition_by_name(&raw))?;
+                super::super::access::domain_symbol(self.context, def)
+                    .and_then(symbol_resolved_trees::side_table::SymbolId::new)
+            });
+        let definition = resolved_symbol
+            .and_then(|symbol| self.context.item_for_symbol(symbol.raw()))
+            .and_then(|item| match self.context.syntax.items.item(item) {
+                syntax_trees::item::Item::Domain(domain) => Some(domain),
+                _ => None,
+            })
+            .or_else(|| super::super::access::carrier_domain(self.context, elem_carrier, &raw))
+            .or_else(|| self.context.domain_definition_by_name(&raw));
+        let Some(definition) = definition else {
+            return Err(crate::reject(
+                self.machine_id,
+                source,
+                format!("undeclared domain `{raw}` in slice-element cast"),
+            ));
+        };
+        if definition.cleanup_selection.is_some() && entry.kind == CastEntryKind::Remove {
+            return Err(crate::reject(
+                self.machine_id,
+                source,
+                "cannot remove a cleanup domain from a slice element",
+            ));
+        }
+
+        let mut elem_qual = before_elem_qual;
+
+        // Resolve the exact element domain instance(s) on the element carrier.
+        let mut instances: Vec<crate::body::DomainInstance> = Vec::new();
+        let routed = super::super::access::application_for_definition(
+            self.context,
+            self.machine_id,
+            definition,
+            Some(elem_carrier),
+            entry.kind != CastEntryKind::Remove,
+            cast.semantic_domain_arguments,
+            self.spec_type_args,
+        )?;
+        if !routed.is_empty() {
+            instances.extend(routed.members());
+        } else if let Some(scalar) = elem_scalar {
+            if let Some(symbol) = resolved_symbol {
+                let nominal = self.context.scalar_nominal_with_ancestors(
+                    self.machine_id,
+                    scalar,
+                    symbol,
+                    cast.semantic_domain_arguments,
+                )?;
+                if !nominal.is_empty() {
+                    instances.extend(nominal);
+                }
+            }
+            if instances.is_empty() {
+                if let Some(app) = self.cast_application(cast, scalar) {
+                    instances.push(app.instance);
+                } else if !definition.facts.is_empty()
+                    && definition.access_policy.is_none()
+                    && definition.alias.is_none()
+                    && definition.cleanup_selection.is_none()
+                    && let Some(symbol) =
+                        super::super::access::domain_symbol(self.context, definition)
+                    && self
+                        .context
+                        .domain_target_matches_scalar(definition, symbol, scalar)
+                    && let Some(arguments) = self
+                        .context
+                        .literal_arguments(cast.semantic_domain_arguments)
+                {
+                    let clauses = super::super::contracts::lower_domain_entry_clauses(
+                        self.context,
+                        self.machine_id,
+                        self.spec_type_args,
+                        definition,
+                        scalar,
+                        Vec::new(),
+                    )?;
+                    if !clauses.is_empty() {
+                        let declaration =
+                            symbols::SymbolHandle::from_arena_index(symbol.saturating_sub(1));
+                        let name = super::super::contracts::format_domain_qualified_name(
+                            self.context.syntax,
+                            definition,
+                        );
+                        let instance = if let Some(existing) =
+                            self.context.scalar_applications.iter().find(|app| {
+                                app.instance.declaration == declaration
+                                    && app.name == name
+                                    && app.arguments == arguments
+                                    && app.carrier == scalar
+                            }) {
+                            existing.instance
+                        } else {
+                            let ordinal = u32::try_from(self.context.scalar_applications.len() + 1)
+                                .map_err(|_| super::super::access::unsupported(self.machine_id))?;
+                            let instance = crate::body::DomainInstance {
+                                declaration,
+                                identity: semantic_vocabulary::SemanticDomainId(ordinal),
+                            };
+                            self.context.scalar_applications.push(
+                                crate::qualifications::ScalarApplication {
+                                    borrowed_carriers: Vec::new(),
+                                    instance,
+                                    name,
+                                    arguments,
+                                    carrier: scalar,
+                                    clauses,
+                                },
+                            );
+                            instance
+                        };
+                        instances.push(instance);
+                    }
+                }
+            }
+        } else if let Some(symbol) = resolved_symbol
+            && let Some(instance) = self.context.nominal_instance(
+                self.machine_id,
+                element,
+                symbol,
+                cast.semantic_domain_arguments,
+                self.spec_type_args,
+            )?
+        {
+            instances.push(instance);
+        }
+
+        if instances.is_empty() {
+            return Err(crate::reject(
+                self.machine_id,
+                source,
+                format!("unsupported slice-element domain cast `{raw}`"),
+            ));
+        }
+
+        match entry.kind {
+            CastEntryKind::Keep => {
+                if !instances
+                    .iter()
+                    .all(|&instance| elem_qual.domains.contains(instance))
+                {
+                    return Err(crate::reject(
+                        self.machine_id,
+                        source,
+                        "slice-element keep must match an active element domain",
+                    ));
+                }
+                return Ok(operand);
+            }
+            CastEntryKind::Remove => {
+                for instance in instances {
+                    elem_qual.domains = elem_qual.domains.without(instance).ok_or_else(|| {
+                        crate::reject(
+                            self.machine_id,
+                            source,
+                            "slice-element removal must match an active element domain",
+                        )
+                    })?;
+                }
+            }
+            CastEntryKind::Add => {
+                let leaf = *instances.last().expect("non-empty instances");
+                for &ancestor in &instances[..instances.len() - 1] {
+                    if !elem_qual.domains.contains(ancestor) {
+                        elem_qual.domains = elem_qual.domains.with(ancestor).ok_or_else(|| {
+                            crate::reject(
+                                self.machine_id,
+                                source,
+                                "invalid slice-element domain addition",
+                            )
+                        })?;
+                    }
+                }
+                elem_qual.domains = elem_qual.domains.with(leaf).ok_or_else(|| {
+                    crate::reject(
+                        self.machine_id,
+                        source,
+                        "invalid slice-element domain addition",
+                    )
+                })?;
+            }
+        }
+
+        let slot_borrow_access = if access.is_none()
+            && let ExpressionKind::Slot(slot) = operand.kind
+        {
+            self.scope.borrowed_access(slot)
+        } else {
+            None
+        };
+        if let Some(ref_access) = slot_borrow_access {
+            let structural_access = crate::lower::places::borrowed_access(ref_access);
+            let before_view = self.context.intern_collection_view_record(
+                element,
+                before_elem_qual,
+                structural_access,
+            );
+            operand = Expression {
+                call_context: None,
+                kind: ExpressionKind::CollectionView {
+                    base: Box::new(operand),
+                    access: ref_access,
+                    element,
+                    contract: None,
+                },
+                result: Some(ValueType::Record(before_view, whole_qual, regions)),
+                source,
+            };
+        }
+        let effective_access =
+            access.or_else(|| slot_borrow_access.map(crate::lower::places::borrowed_access));
+        let new_view = if let Some(structural_access) = effective_access {
+            self.context
+                .intern_collection_view_record(element, elem_qual, structural_access)
+        } else {
+            self.context
+                .intern_unborrowed_slice_record(element, elem_qual)
+        };
+
+        Ok(Expression {
+            call_context: None,
+            kind: ExpressionKind::Requalify(Box::new(operand)),
+            result: Some(ValueType::Record(new_view, whole_qual, regions)),
             source,
         })
     }
