@@ -179,3 +179,19 @@ fn requirement_path_keeps_long_names_and_uses_only_immediate_fields() {
         assert!(matches!(requirement_path(raw), std::borrow::Cow::Borrowed(value) if value == raw));
     }
 }
+
+#[test]
+fn requirement_path_unwraps_side_table_nominal_owner_and_ordinal() {
+    let unescaped = "side_table::nominal(package-owner(32:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef),path(main.omg::release::entry))#1501";
+    assert_eq!(requirement_path(unescaped), "main.omg::release::entry");
+    let wrapped = format!(
+        "named-callable(path(side_table::nominal\\({OWNER}\\,path\\(main.omg::release::entry\\)\\)#1501),parameters())"
+    );
+    assert_eq!(requirement_path(&wrapped), "main.omg::release::entry");
+    let prefixed = "machine side_table::nominal(package-owner(32:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef),path(main.omg::release::entry))#1501";
+    assert_eq!(requirement_path(prefixed), "main.omg::release::entry");
+    let no_ordinal = "side_table::nominal(toolchain-owner,path(main.omg::release::entry))";
+    assert_eq!(requirement_path(no_ordinal), "main.omg::release::entry");
+    let malformed = "side_table::nominal(toolchain-owner";
+    assert_eq!(requirement_path(malformed), malformed);
+}

@@ -2,22 +2,43 @@
 
 use std::borrow::Cow;
 
-pub fn callable_display_path(identity: &str) -> Cow<'_, str> {
-    const HEAD: &str = "named-callable(path(";
-    let Some(start) = identity.find(HEAD).map(|index| index + HEAD.len()) else {
-        return Cow::Borrowed(identity);
+fn unwrap_nominal_path(path: &str) -> Option<String> {
+    let without_kind = path.strip_prefix("machine ").unwrap_or(path);
+    let candidate = without_kind
+        .strip_prefix("side_table::")
+        .unwrap_or(without_kind);
+    let nominal = match candidate.rsplit_once('#') {
+        Some((prefix, digits))
+            if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            prefix
+        }
+        _ => candidate,
     };
-    let Some((path, _)) = atom_payload(&identity[start..]) else {
-        return Cow::Borrowed(identity);
-    };
-    let authored = parse_call(&path)
+    parse_call(nominal)
         .filter(|(tag, _)| *tag == "nominal")
         .and_then(|(_, body)| {
             top_level_parts(body)
                 .find_map(|part| parse_call(part).filter(|(tag, _)| *tag == "path"))
                 .map(|(_, authored)| unwrap_nested_machine(unescape_atom(authored)))
-        });
-    authored.map_or(path, Cow::Owned)
+        })
+}
+
+pub fn callable_display_path(identity: &str) -> Cow<'_, str> {
+    const HEAD: &str = "named-callable(path(";
+    if let Some(start) = identity.find(HEAD).map(|index| index + HEAD.len()) {
+        let Some((path, _)) = atom_payload(&identity[start..]) else {
+            return Cow::Borrowed(identity);
+        };
+        return unwrap_nominal_path(&path).map_or(path, Cow::Owned);
+    }
+    let bare = identity.strip_prefix("machine ").unwrap_or(identity);
+    if bare.starts_with("side_table::")
+        && let Some(authored) = unwrap_nominal_path(bare)
+    {
+        return Cow::Owned(authored);
+    }
+    Cow::Borrowed(identity)
 }
 
 /// Format a canonical type identity (`named(name(u64))`,
