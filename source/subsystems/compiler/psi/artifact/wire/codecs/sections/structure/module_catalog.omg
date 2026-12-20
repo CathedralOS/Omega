@@ -200,7 +200,7 @@ public data SemanticModuleResult [copy] {
 }
 
 // Execution indexes one zero-initialization shape per decoded type.
-public const MAX_STRUCTURAL_TYPES: u64 = 512;
+public const MAX_STRUCTURAL_TYPES: u64 = 768;
 
 public data ModuleCatalogTables {
     scalar_invariants: [|proof_crash|::InvariantSpan; 512];
@@ -210,7 +210,7 @@ public data ModuleCatalogTables {
     proof_callable_associations: |prelude|::CallableAssociations;
     path_scratch: [|paths|::CanonicalStructuralSegment; 256];
     param_types_scratch: [u32; 256];
-    service_schema_identities: [|schema_wire|::ByteSpan; 256];
+    service_schema_identities: [|schema_wire|::ByteSpan; 512];
     structural_types: [|structural|::StructuralRow; MAX_STRUCTURAL_TYPES];
     structural_referents: [|service_reach|::StructuralReferentRow; 256];
     structural_domains: [|domains|::StructuralDomainRow; 256];
@@ -229,10 +229,10 @@ public data ModuleCatalogTables {
     calling_signatures: [|access_calling|::CallingSignatureRow; 512];
     calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; 512];
     calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; 256];
-    service_schemas: [|provider_schema|::ServiceSchemaRow; 128];
+    service_schemas: [|provider_schema|::ServiceSchemaRow; 256];
     program_entry_contracts: [|provider_schema|::ProgramEntryContractRow; 64];
-    provider_selections: [|provider_schema|::ProviderSelectionRow; 256];
-    provider_exports: [|provider_schema|::ProviderExportRow; 256];
+    provider_selections: [|provider_schema|::ProviderSelectionRow; 512];
+    provider_exports: [|provider_schema|::ProviderExportRow; 512];
     opaque_representations: [|provider_schema|::OpaqueRepresentationRow; 256];
     unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; 512];
     external_providers: [|provider_schema|::ExternalProviderRow; 512];

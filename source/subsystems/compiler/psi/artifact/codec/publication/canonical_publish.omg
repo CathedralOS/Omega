@@ -59,33 +59,33 @@ public const CANONICAL_MAX_PARAMS: u64 = 1024u64;
 // The system Build lowers over 9,000 instructions across 54+ machines with
 // 1,033+ Build selections passing two scalar arguments each (> 2,048).
 // Reserve headroom for the full multi-platform system Build module.
-public const CANONICAL_MAX_OPS: u64 = 16384u64;
+public const CANONICAL_MAX_OPS: u64 = 49152u64;
 // Build manifests carry far fewer host call sites than Product instruction streams.
 public const BUILD_MAX_CALL_SITES: u64 = 16384u64;
-public const CANONICAL_MAX_ARGS: u64 = 4096u64;
+public const CANONICAL_MAX_ARGS: u64 = 8192u64;
 // The system Build declares closed locator types across all hosted import
 // width triples. Their coordinates, fields and cases share this pool with
 // the hosted schemas, boundary names and policy names.
-public const CANONICAL_MAX_NAMES: u64 = 524288u64;
+public const CANONICAL_MAX_NAMES: u64 = 786432u64;
 const CANONICAL_MAX_TYPE_NAME_BYTES: u64 = 16384u64;
-public const CANONICAL_MAX_IDENTITIES: u64 = 1024u64;
-public const CANONICAL_MAX_ID_TEXT: u64 = 262144u64;
+public const CANONICAL_MAX_IDENTITIES: u64 = 2048u64;
+public const CANONICAL_MAX_ID_TEXT: u64 = 524288u64;
 // Reserve 2.5 MiB for the encoded semantic section of the full system Build.
-public const CANONICAL_MAX_SEMANTIC_BYTES: u64 = 2621440u64;
-public const CANONICAL_MAX_META_BYTES: u64 = 16384u64;
-public const CANONICAL_MAX_PUB_BYTES: u64 = 98304u64;
+public const CANONICAL_MAX_SEMANTIC_BYTES: u64 = 4194304u64;
+public const CANONICAL_MAX_META_BYTES: u64 = 32768u64;
+public const CANONICAL_MAX_PUB_BYTES: u64 = 196608u64;
 public const CANONICAL_MAX_EVIDENCE_SEALS: u64 = 256u64;
 public const CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES: u64 = 65536u64;
-public const CANONICAL_MAX_EVIDENCE_BYTES: u64 = 81920u64;
+public const CANONICAL_MAX_EVIDENCE_BYTES: u64 = 163840u64;
 public const CANONICAL_MAX_CONTRACT_REQUIRES: u64 = 256u64;
 public const CANONICAL_MAX_CONTRACT_ENSURES: u64 = 256u64;
 // The system Build uses 125 distinct import width triples. Each needs
 // two sum declarations, seven cases and thirteen fields, plus shared
 // byte arrays and the remaining program types.
-public const CANONICAL_MAX_STRUCTURAL_TYPES: u64 = 512u64;
-public const CANONICAL_MAX_STRUCTURAL_FIELDS: u64 = 2048u64;
+public const CANONICAL_MAX_STRUCTURAL_TYPES: u64 = 768u64;
+public const CANONICAL_MAX_STRUCTURAL_FIELDS: u64 = 3072u64;
 public const CANONICAL_MAX_RECORD_FIELDS: u64 = 128u64;
-public const CANONICAL_MAX_STRUCTURAL_CASES: u64 = 1024u64;
+public const CANONICAL_MAX_STRUCTURAL_CASES: u64 = 1536u64;
 public const CANONICAL_MAX_STRUCTURAL_REFERENTS: u64 = 32u64;
 public const CANONICAL_MAX_STRUCTURAL_DOMAINS: u64 = 32u64;
 public const CANONICAL_MAX_DOMAIN_PREREQS: u64 = 64u64;
@@ -96,12 +96,12 @@ public const CANONICAL_MAX_ROOT_REACH: u64 = 32u64;
 // The system Build has 125 distinct import width triples. A closed
 // native commit declares an activation, a target and an owned locator.
 // Reserve the formal spans for every declaration independently of calls.
-public const CANONICAL_MAX_BOUNDARY_MACHINES: u64 = 384u64;
-public const CANONICAL_MAX_BOUNDARY_PARAM_ORDER: u64 = 1152u64;
-public const CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS: u64 = 384u64;
-public const CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS: u64 = 768u64;
+public const CANONICAL_MAX_BOUNDARY_MACHINES: u64 = 512u64;
+public const CANONICAL_MAX_BOUNDARY_PARAM_ORDER: u64 = 1536u64;
+public const CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS: u64 = 512u64;
+public const CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS: u64 = 1024u64;
 public const CANONICAL_MAX_BOUNDARY_REQUIRES: u64 = 64u64;
-public const CANONICAL_MAX_BOUNDARY_SERVICE_IDS: u64 = 768u64;
+public const CANONICAL_MAX_BOUNDARY_SERVICE_IDS: u64 = 1024u64;
 public const CANONICAL_MAX_ROOT_REACH_DEPS: u64 = 32u64;
 public const CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS: u64 = 64u64;
 public const CANONICAL_MAX_MACHINE_SERVICE_IDS: u64 = 256u64;
@@ -117,19 +117,19 @@ public const CANONICAL_MAX_MACHINE_PARAM_ORDER: u64 = 1024u64;
 // locator and its wrapper. The string literals also occupy places.
 // A borrowed field copy needs a place and result too. It can
 // coexist with the literal, locator and import being constructed.
-public const CANONICAL_MAX_STRUCTURAL_PLACES: u64 = 8192u64;
+public const CANONICAL_MAX_STRUCTURAL_PLACES: u64 = 16384u64;
 public const CANONICAL_MAX_STRUCTURAL_PARAMS: u64 = 1024u64;
 // The system Build alone supplies over 20,000 locator bytes. Every
 // occurrence needs an operand, including repeated references to one value.
-public const CANONICAL_MAX_STRUCT_IDS: u64 = 32768u64;
+public const CANONICAL_MAX_STRUCT_IDS: u64 = 49152u64;
 // One module can select hundreds of native imports, each with
 // projected locator fields. Individual paths still have depth 16.
-public const CANONICAL_MAX_PATH_SEGS: u64 = 4096u64;
+public const CANONICAL_MAX_PATH_SEGS: u64 = 8192u64;
 public const CANONICAL_MAX_PATH_QUALS: u64 = 128u64;
 // Native locators borrow the plan during preparation and commit.
 // Their fields share the argument table with those calls. Each call
 // uses the same parameter budget as its mixed declaration.
-public const CANONICAL_MAX_STRUCT_ARGS: u64 = 8192u64;
+public const CANONICAL_MAX_STRUCT_ARGS: u64 = 16384u64;
 public const CANONICAL_MAX_RECORD_FIELD_INITS: u64 = 4096u64;
 public const CANONICAL_MAX_CLEANUP_ACTIONS: u64 = 128u64;
 // Each fixed array and each enclosing constructor produces its own place.
