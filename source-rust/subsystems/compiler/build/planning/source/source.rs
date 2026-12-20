@@ -648,7 +648,7 @@ pub fn finish_assembled_in_project(
         .build_stage_source()
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
     let interval = stage
-        .prepare_side_table_with_providers(&execution.interpreter_providers, &mut timings)
+        .prepare_side_table(&execution.interpreter_providers, &mut timings)
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
     preparations
         .file_imports
@@ -674,13 +674,9 @@ pub fn finish_assembled_in_project(
     } else {
         source_compiler::DeclarationUsageAdvisories::default()
     };
-    let entry_item = interval
-        .selected_machine_at(build_source.entry())
-        .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
     let judgment = interval
-        .judge_and_publish_with_providers_and_timings(
-            entry_item,
-            &execution.interpreter_providers,
+        .judge_and_publish(
+            source_compiler::BuildEntry::Selected,
             terminal_codec::TerminalPublication::Invocation,
             &mut timings,
         )
@@ -745,7 +741,7 @@ fn check_provisional_subject_via_side_tables_result(
     stage: source_compiler::BuildStageSource,
     timings: &mut CompileTimings,
 ) -> Result<source_compiler::DeclarationUsageAdvisories, Vec<Diagnostic>> {
-    let interval = stage.prepare_side_table(timings)?;
+    let interval = stage.prepare_side_table(&Default::default(), timings)?;
     let (_constants, usage) = interval.check_whole_subject_with_timings(timings)?;
     Ok(usage)
 }
@@ -1108,7 +1104,7 @@ machine build() -> u64 { PORT }
         let build_sources = stage.build_sources.clone();
         let entry_span = stage.entry;
         let interval = stage
-            .prepare_side_table(&mut timings)
+            .prepare_side_table(&Default::default(), &mut timings)
             .expect("prepare_side_table succeeds without TypedTrees");
         assert!(
             !interval.requires_provisional_subject_check(&build_sources, Some(entry_span)),
@@ -1126,21 +1122,29 @@ machine build() -> u64 { PORT }
 
         // 2. Compile end-to-end through Stages 02 -> 07 (Invocation publication) without TypedTrees.
         let compiled = standalone_build_stage(valid_build, "build")
-            .compile_side_table_with_timings(&mut timings)
-            .expect("compile_side_table_with_timings succeeds");
+            .prepare_side_table(&Default::default(), &mut timings)
+            .and_then(|interval| {
+                interval.judge_and_publish(
+                    source_compiler::BuildEntry::Selected,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut timings,
+                )
+            })
+            .expect("selected Build entry publishes");
         assert!(compiled.invocation.accepted.is_invocation());
         assert_eq!(compiled.invocation.rejoinable_constants.len(), 1);
         assert!(compiled.stats.resolved.symbol_count > 0);
         assert!(compiled.stats.lowered_psi.machine_count > 0);
 
-        // 3. Rejoin through build_recheck::rejoin_build_stage_via_side_tables without TypedTrees.
-        let rejoined = build_recheck::rejoin_build_stage_via_side_tables(
+        // 3. Rejoin through build_recheck::rejoin_build_stage without TypedTrees.
+        let rejoined = build_recheck::rejoin_build_stage(
             standalone_build_stage(valid_build, "build"),
             None,
             &retained,
+            &Default::default(),
             &mut timings,
         )
-        .expect("rejoin_build_stage_via_side_tables succeeds");
+        .expect("rejoin_build_stage succeeds");
         assert!(rejoined.invocation.accepted.is_invocation());
 
         // 4. Negative twin: unproved postcondition in build() must fail closed.
@@ -1149,7 +1153,12 @@ machine build() -> u64 ensures result == 1 { 2 }
 ";
         assert!(
             standalone_build_stage(invalid_build, "build")
-                .compile_side_table_with_timings(&mut timings)
+                .prepare_side_table(&Default::default(), &mut timings)
+                .and_then(|interval| interval.judge_and_publish(
+                    source_compiler::BuildEntry::Selected,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut timings
+                ))
                 .is_err(),
             "invalid Build postcondition must fail closed"
         );
@@ -1166,7 +1175,14 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
         let mut timings = CompileTimings::enabled();
         let judgment = stage
             .clone()
-            .compile_side_table_with_timings(&mut timings)
+            .prepare_side_table(&Default::default(), &mut timings)
+            .and_then(|interval| {
+                interval.judge_and_publish(
+                    source_compiler::BuildEntry::Selected,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut timings,
+                )
+            })
             .unwrap();
         let evaluated = crate::build_execution::run_self_contained(judgment)
             .expect("execute checked Build and retain its declaration for rejoin");
@@ -1183,10 +1199,11 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
             .expect("settled build retains selected declaration")
             .clone();
         let mut recheck_timings = CompileTimings::enabled();
-        let rejoined = build_recheck::rejoin_build_stage_via_side_tables(
+        let rejoined = build_recheck::rejoin_build_stage(
             stage,
             None,
             &declaration,
+            &Default::default(),
             &mut recheck_timings,
         )
         .expect("rejoin build stage via side tables without TypedTrees");
@@ -1216,7 +1233,14 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
 
         // 1. Invocation publication is admitted by `prepare_build_evaluation`.
         let valid_judgment = standalone_build_stage_with_prelude(valid_source, "build")
-            .compile_side_table_with_timings(&mut timings)
+            .prepare_side_table(&Default::default(), &mut timings)
+            .and_then(|interval| {
+                interval.judge_and_publish(
+                    source_compiler::BuildEntry::Selected,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut timings,
+                )
+            })
             .expect("compile valid build");
         assert!(valid_judgment.invocation.accepted.source_map().is_some());
         assert!(admit(valid_judgment));
@@ -1239,7 +1263,14 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
 }
 "#;
         let spoof_judgment = standalone_build_stage(spoof_source, "build")
-            .compile_side_table_with_timings(&mut timings)
+            .prepare_side_table(&Default::default(), &mut timings)
+            .and_then(|interval| {
+                interval.judge_and_publish(
+                    source_compiler::BuildEntry::Selected,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut timings,
+                )
+            })
             .expect("compile spoof build");
         assert!(
             !admit(spoof_judgment),
@@ -1248,17 +1279,11 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
 
         // 2. Portable publication fails closed (must be Invocation).
         let interval = standalone_build_stage_with_prelude(valid_source, "build")
-            .prepare_side_table(&mut timings)
+            .prepare_side_table(&Default::default(), &mut timings)
             .expect("prepare side-table interval");
-        let entry_item = interval
-            .machine_selection_entries()
-            .into_iter()
-            .next()
-            .expect("entry item")
-            .2;
         let portable = interval
-            .judge_and_publish_with_timings(
-                entry_item,
+            .judge_and_publish(
+                source_compiler::BuildEntry::Selected,
                 terminal_codec::TerminalPublication::Portable,
                 &mut timings,
             )
@@ -1290,7 +1315,14 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches ForeignHostO
 }
 "#;
         let unbound_judgment = standalone_build_stage(unbound_boundary_source, "build")
-            .compile_side_table_with_timings(&mut timings)
+            .prepare_side_table(&Default::default(), &mut timings)
+            .and_then(|interval| {
+                interval.judge_and_publish(
+                    source_compiler::BuildEntry::Selected,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut timings,
+                )
+            })
             .expect("compile build with foreign boundary trait");
         assert!(
             !admit(unbound_judgment),
@@ -1522,7 +1554,14 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
         );
         let mut timings = CompileTimings::default();
         let judgment = stage
-            .compile_side_table_with_timings(&mut timings)
+            .prepare_side_table(&Default::default(), &mut timings)
+            .and_then(|interval| {
+                interval.judge_and_publish(
+                    source_compiler::BuildEntry::Selected,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut timings,
+                )
+            })
             .expect("compile standalone build");
         let foreign_checkpoint =
             package_compilation::source_assembly::ImmutableSourceParseCheckpoint::prepare_in_project(
@@ -1590,7 +1629,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
         let stage = standalone_build_stage(build_with_const, "build");
         let (whole_constants, _usage) = stage
             .clone()
-            .prepare_side_table(&mut timings)
+            .prepare_side_table(&Default::default(), &mut timings)
             .expect("prepare side-table interval")
             .check_whole_subject_with_timings(&mut timings)
             .expect("whole-subject check admits valid helper + user const");
@@ -1599,7 +1638,14 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
         assert!(whole_constants[0].value.is_some());
 
         let judgment = stage
-            .compile_side_table_with_timings(&mut timings)
+            .prepare_side_table(&Default::default(), &mut timings)
+            .and_then(|interval| {
+                interval.judge_and_publish(
+                    source_compiler::BuildEntry::Selected,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut timings,
+                )
+            })
             .expect("compile side-table build with user const");
         assert_eq!(judgment.invocation.evaluated_constants.len(), 1);
         assert_eq!(
@@ -1643,8 +1689,8 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
 machine unused_invalid() { let bad: u8 = true; }
 machine build() -> u64 { 0u64 }
 "#;
-        let invalid_interval =
-            standalone_build_stage(invalid_subject, "build").prepare_side_table(&mut timings);
+        let invalid_interval = standalone_build_stage(invalid_subject, "build")
+            .prepare_side_table(&Default::default(), &mut timings);
         let whole_result = invalid_interval
             .and_then(|interval| interval.check_whole_subject_with_timings(&mut timings));
         assert!(

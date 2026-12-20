@@ -4,7 +4,7 @@
 // `prepare_side_table` resolves and types the stage (routing unavailable Build
 // imports through `imports::DeferredBuildImports`), `selected_machine_at` and
 // `rejoin_build_activation` pin the exact entry machine declaration, and
-// `judge_and_publish_with_timings` runs Stages 04–07 — dropping
+// `judge_and_publish` runs Stages 04–07 — dropping
 // `PreparedSideTable` and `TypedSyntaxProgram` at the Stage 05 translation
 // cliff before Stage 06 checking and Stage 07 publication.
 
@@ -49,9 +49,51 @@ pub struct BuildSourceCheck<'a> {
     pub check_entry_file: bool,
 }
 
-/// Zero-`TypedTrees` typed Build interval backed by frozen [`syntax_trees::SyntaxTrees`]
-/// and Stage 02–03 additive side-tables (`ResolvedSideTable`, `TypedSideTable`).
+/// Entry selection is resolved against the same syntax and symbols as the providers.
+pub enum BuildEntry<'a> {
+    Selected,
+    Retained {
+        subject: Option<PackageKeyIdentity>,
+        declaration: &'a source_admission::RetainedDeclaration,
+    },
+}
+
+use crate::compile_product::provider_declarations::SideTableProviderSelection;
+
+struct BuildProviders {
+    explicit: Vec<SideTableProviderSelection>,
+    defaults: Vec<SideTableProviderSelection>,
+}
+
+impl BuildProviders {
+    // Pruning deferred declarations can change symbol IDs. Rejoin against
+    // each actual resolution, retaining only the final interval's symbols.
+    fn resolve(
+        program: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+        files: &crate::source_inputs::SourceMap,
+        selections: &crate::InterpretedProviderSelections,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        let rejoin = |rows: &[_], defaults| {
+            crate::compile_product::provider_declarations::rejoin_in_scope_from_side_tables(
+                &program.ast,
+                &program.dense_index,
+                &program.resolved,
+                files,
+                rows,
+                source_provenance::DependencyScope::Build,
+                defaults,
+            )
+        };
+        Ok(Self {
+            explicit: rejoin(&selections.overrides, false)?,
+            defaults: rejoin(&selections.defaults, true)?,
+        })
+    }
+}
+
+/// Typed Build interval with its resolved interpreter provider declarations.
 pub struct SideTableBuildInterval {
+    providers: BuildProviders,
     pub(crate) program: symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     pub(crate) files: Arc<crate::source_inputs::SourceMap>,
     pub build_sources: Vec<SourceId>,
@@ -289,31 +331,11 @@ impl SideTableBuildInterval {
         }
     }
 
-    /// Run Stages `04 -> 05 -> 06 -> 07` on this side-table Build interval for
-    /// `entry_item`, dropping all frontend AST and side-table memory at the Stage 05
-    /// translation cliff and publishing an [`AcceptedTerminalSummary`] +
-    /// [`ProducedTerminalProgram`] without `TypedTrees`.
-    pub fn judge_and_publish_with_timings(
+    /// Select the Build entry and run Stages 04–07. The caller cannot change
+    /// provider selections or supply a machine handle from another interval.
+    pub fn judge_and_publish(
         self,
-        entry_item: syntax_trees::declarations::ItemHandle,
-        publication: terminal_codec::TerminalPublication,
-        timings: &mut CompileTimings,
-    ) -> Result<SideTableBuildJudgment, Vec<Diagnostic>> {
-        self.judge_and_publish_with_providers_and_timings(
-            entry_item,
-            &crate::InterpretedProviderSelections::default(),
-            publication,
-            timings,
-        )
-    }
-
-    /// Lower, check, and publish this Build interval with explicit interpreter
-    /// provider selections (overrides and package defaults) over additive
-    /// side-tables without `TypedTrees`.
-    pub fn judge_and_publish_with_providers_and_timings(
-        self,
-        entry_item: syntax_trees::declarations::ItemHandle,
-        providers: &crate::InterpretedProviderSelections,
+        entry: BuildEntry<'_>,
         publication: terminal_codec::TerminalPublication,
         timings: &mut CompileTimings,
     ) -> Result<SideTableBuildJudgment, Vec<Diagnostic>> {
@@ -325,6 +347,20 @@ impl SideTableBuildInterval {
         };
         use syntax_trees::item::Item;
 
+        let entry_item = match entry {
+            BuildEntry::Selected => self.selected_machine_at(self.entry)?,
+            BuildEntry::Retained {
+                subject,
+                declaration,
+            } => self
+                .rejoin_build_activation(subject, declaration)
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(DriverRefusalKind::BuildActivationInvalid),
+                    ]
+                })?,
+        };
         let (entry_name, entry_span, build_receiver_validation) =
             match self.program.ast.root_item(entry_item) {
                 Item::Machine(machine) => (
@@ -357,6 +393,7 @@ impl SideTableBuildInterval {
         let rejoinable_constants = self.rejoinable_const_declarations();
 
         let Self {
+            providers,
             program,
             files,
             build_sources: _,
@@ -442,38 +479,16 @@ impl SideTableBuildInterval {
         let mut prepared_provider_selections: Vec<
             prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection,
         > = Vec::new();
-        if !providers.is_empty() {
+        if !providers.explicit.is_empty() || !providers.defaults.is_empty() {
             use prepared_typed_trees_to_lowered_program::side_table_lowering::{
                 DeclaredBoundaryMethod, PreparedProviderSelection,
             };
             use semantic_vocabulary::source_selections::ProductTarget;
-            use source_provenance::DependencyScope;
-
             let interpreter_target = ProductTarget::Interpreter.canonical_name();
-            let explicit =
-                crate::compile_product::provider_declarations::rejoin_in_scope_from_side_tables(
-                    &program.ast,
-                    &program.dense_index,
-                    &program.resolved,
-                    files.as_ref(),
-                    &providers.overrides,
-                    DependencyScope::Build,
-                    false,
-                )?;
-            let defaults =
-                crate::compile_product::provider_declarations::rejoin_in_scope_from_side_tables(
-                    &program.ast,
-                    &program.dense_index,
-                    &program.resolved,
-                    files.as_ref(),
-                    &providers.defaults,
-                    DependencyScope::Build,
-                    true,
-                )?;
             let choices =
                 crate::compile_product::provider_choices::prepare_provider_choices_from_side_tables(
-                    &explicit,
-                    &defaults,
+                    &providers.explicit,
+                    &providers.defaults,
                     Some(interpreter_target),
                 )?;
             for selection in &choices.selections {
@@ -710,6 +725,7 @@ impl SideTableBuildInterval {
         };
 
         let Self {
+            providers: _,
             program,
             files,
             build_sources: _,
@@ -1648,27 +1664,8 @@ fn prune_unreachable_deferred_build_declarations(
         }
     }
     if !providers.is_empty() {
-        use source_provenance::DependencyScope;
-        let explicit =
-            crate::compile_product::provider_declarations::rejoin_in_scope_from_side_tables(
-                &program.ast,
-                &program.dense_index,
-                &program.resolved,
-                files,
-                &providers.overrides,
-                DependencyScope::Build,
-                false,
-            )?;
-        let defaults =
-            crate::compile_product::provider_declarations::rejoin_in_scope_from_side_tables(
-                &program.ast,
-                &program.dense_index,
-                &program.resolved,
-                files,
-                &providers.defaults,
-                DependencyScope::Build,
-                true,
-            )?;
+        let BuildProviders { explicit, defaults } =
+            BuildProviders::resolve(program, files, providers)?;
         for selection in explicit.iter().chain(defaults.iter()) {
             if let Some(target) = lookup_root(selection.provider.symbol.raw())
                 && !visited[target]
@@ -1846,16 +1843,6 @@ impl BuildStageSource {
     /// Stage 02–03 additive side-tables without constructing legacy `TypedTrees`.
     pub fn prepare_side_table(
         self,
-        timings: &mut CompileTimings,
-    ) -> Result<SideTableBuildInterval, Vec<Diagnostic>> {
-        self.prepare_side_table_with_providers(
-            &crate::InterpretedProviderSelections::default(),
-            timings,
-        )
-    }
-
-    pub fn prepare_side_table_with_providers(
-        self,
         providers: &crate::InterpretedProviderSelections,
         timings: &mut CompileTimings,
     ) -> Result<SideTableBuildInterval, Vec<Diagnostic>> {
@@ -1881,7 +1868,9 @@ impl BuildStageSource {
             deferred,
             timings,
         )?;
+        let providers = BuildProviders::resolve(&program, &files, providers)?;
         Ok(SideTableBuildInterval {
+            providers,
             program,
             files,
             build_sources,
@@ -1889,49 +1878,6 @@ impl BuildStageSource {
             build_file_aliases,
             imports,
         })
-    }
-
-    /// Compile, check, and publish this Build stage end-to-end through Stages
-    /// `02 -> 03 -> 04 -> 05 -> 06 -> 07` over additive side-tables without
-    /// constructing legacy `TypedTrees`.
-    pub fn compile_side_table_with_timings(
-        self,
-        timings: &mut CompileTimings,
-    ) -> Result<SideTableBuildJudgment, Vec<Diagnostic>> {
-        let entry_span = self.entry;
-        let interval = self.prepare_side_table(timings)?;
-        let entry_item = interval.selected_machine_at(entry_span)?;
-        interval.judge_and_publish_with_timings(
-            entry_item,
-            terminal_codec::TerminalPublication::Invocation,
-            timings,
-        )
-    }
-
-    /// Rejoin the selected Build entry over frozen `SyntaxTrees` + additive
-    /// side-tables without constructing legacy `TypedTrees`.
-    pub fn rejoin_build_entry_side_table(
-        self,
-        subject: Option<PackageKeyIdentity>,
-        declaration: &source_admission::RetainedDeclaration,
-        timings: &mut CompileTimings,
-    ) -> Result<
-        (
-            SideTableBuildInterval,
-            syntax_trees::declarations::ItemHandle,
-        ),
-        Vec<Diagnostic>,
-    > {
-        let interval = self.prepare_side_table(timings)?;
-        let entry = interval
-            .rejoin_build_activation(subject, declaration)
-            .map_err(|reason| {
-                vec![
-                    Diagnostic::error(reason)
-                        .with_refusal_kind(DriverRefusalKind::BuildActivationInvalid),
-                ]
-            })?;
-        Ok((interval, entry))
     }
 }
 
@@ -1988,7 +1934,9 @@ mod tests {
             source_text,
         );
         let mut timings = CompileTimings::default();
-        let anonymous_interval = anonymous_stage.prepare_side_table(&mut timings).unwrap();
+        let anonymous_interval = anonymous_stage
+            .prepare_side_table(&Default::default(), &mut timings)
+            .unwrap();
         let consts = anonymous_interval.rejoinable_const_declarations();
         assert_eq!(consts.len(), 1);
         assert_eq!(consts[0].0.path, PathBuf::from("package/build.omg"));
@@ -2020,8 +1968,11 @@ mod tests {
             SourceOrigin::User,
             source_text,
         );
-        let (owned_interval, rejoined_handle) = owned_stage
-            .rejoin_build_entry_side_table(Some(real_owner), &retained, &mut timings)
+        let owned_interval = owned_stage
+            .prepare_side_table(&Default::default(), &mut timings)
+            .unwrap();
+        let rejoined_handle = owned_interval
+            .rejoin_build_activation(Some(real_owner), &retained)
             .unwrap();
         assert!(matches!(
             owned_interval.program.ast.root_item(rejoined_handle),
@@ -2044,7 +1995,9 @@ mod tests {
             SourceOrigin::Toolchain,
             default_text,
         );
-        let default_interval = default_stage.prepare_side_table(&mut timings).unwrap();
+        let default_interval = default_stage
+            .prepare_side_table(&Default::default(), &mut timings)
+            .unwrap();
         let default_entry = default_interval.program.ast.roots.items[0];
         let default_retained = default_interval
             .retain_machine_declaration(default_entry)
@@ -2100,7 +2053,9 @@ mod tests {
             SourceOrigin::User,
             "machine build() -> u64 { 0u64 }\n",
         );
-        let entry_only = entry_only_stage.prepare_side_table(&mut timings).unwrap();
+        let entry_only = entry_only_stage
+            .prepare_side_table(&Default::default(), &mut timings)
+            .unwrap();
         let entry_source_span = source_text::SourceSpan::new(source_id, entry_span);
         assert!(
             !entry_only.requires_provisional_subject_check(&[source_id], Some(entry_source_span))
@@ -2119,7 +2074,7 @@ mod tests {
             "machine helper() -> u64 { 1u64 }\nmachine build() -> u64 { helper() }\n",
         );
         let extra_machine = extra_machine_stage
-            .prepare_side_table(&mut timings)
+            .prepare_side_table(&Default::default(), &mut timings)
             .unwrap();
         assert!(extra_machine.requires_provisional_subject_check(
             &[source_id],
@@ -2137,9 +2092,18 @@ mod tests {
             SourceOrigin::User,
             "const LIMIT: u64 = 42;\nmachine build() -> u64 reaches none { LIMIT }\n",
         );
-        let judged = stage.compile_side_table_with_timings(&mut timings).expect(
-            "Build stage should compile, judge, and publish Invocation Psi without TypedTrees",
-        );
+        let judged = stage
+            .prepare_side_table(&Default::default(), &mut timings)
+            .and_then(|interval| {
+                interval.judge_and_publish(
+                    crate::BuildEntry::Selected,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut timings,
+                )
+            })
+            .expect(
+                "Build stage should compile, judge, and publish Invocation Psi without TypedTrees",
+            );
         assert!(judged.invocation.accepted.is_invocation());
         assert!(judged.invocation.accepted.source_map().is_some());
         assert!(judged.invocation.accepted.entry().is_some());
@@ -2161,7 +2125,14 @@ mod tests {
         );
         missing.entry = source_text::SourceSpan::new(source_id, Span::new(0, 1));
         let refusal = missing
-            .compile_side_table_with_timings(&mut timings)
+            .prepare_side_table(&Default::default(), &mut timings)
+            .and_then(|interval| {
+                interval.judge_and_publish(
+                    crate::BuildEntry::Selected,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut timings,
+                )
+            })
             .err()
             .expect("missing entry");
         assert!(
@@ -2179,7 +2150,14 @@ mod tests {
             "machine build(x: u64) -> u64 ensures result > 100 reaches none { x }\n",
         );
         let refusal = bad_stage
-            .compile_side_table_with_timings(&mut timings)
+            .prepare_side_table(&Default::default(), &mut timings)
+            .and_then(|interval| {
+                interval.judge_and_publish(
+                    crate::BuildEntry::Selected,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut timings,
+                )
+            })
             .err()
             .expect("unproved Build postcondition must fail closed");
         assert!(!refusal.is_empty());
@@ -2257,7 +2235,14 @@ machine build(builder: @mutable BuildPlan) {
     fn side_table_build_stage_retains_only_installed_request_sites() {
         let mut timings = CompileTimings::default();
         let installed = request_stage(true)
-            .compile_side_table_with_timings(&mut timings)
+            .prepare_side_table(&Default::default(), &mut timings)
+            .and_then(|interval| {
+                interval.judge_and_publish(
+                    crate::BuildEntry::Selected,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut timings,
+                )
+            })
             .expect("installed requests compile");
         let produced = &installed.invocation.produced;
         let calls = produced
@@ -2292,7 +2277,16 @@ machine build(builder: @mutable BuildPlan) {
             SourceOrigin::User,
             "machine build() -> u64 reaches none { 42u64 }\n",
         );
-        let other = other.compile_side_table_with_timings(&mut timings).unwrap();
+        let other = other
+            .prepare_side_table(&Default::default(), &mut timings)
+            .and_then(|interval| {
+                interval.judge_and_publish(
+                    crate::BuildEntry::Selected,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut timings,
+                )
+            })
+            .unwrap();
         assert!(
             produced
                 .build_requests()
@@ -2301,7 +2295,14 @@ machine build(builder: @mutable BuildPlan) {
         );
 
         let imitation = request_stage(false)
-            .compile_side_table_with_timings(&mut timings)
+            .prepare_side_table(&Default::default(), &mut timings)
+            .and_then(|interval| {
+                interval.judge_and_publish(
+                    crate::BuildEntry::Selected,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut timings,
+                )
+            })
             .expect("the same ordinary boundary can compile without Build authority");
         let user = &imitation.invocation.produced;
         assert!(
@@ -2390,7 +2391,14 @@ machine build(builder: @mutable Build) {
             entry,
         };
         let judgment = stage
-            .compile_side_table_with_timings(&mut CompileTimings::default())
+            .prepare_side_table(&Default::default(), &mut CompileTimings::default())
+            .and_then(|interval| {
+                interval.judge_and_publish(
+                    crate::BuildEntry::Selected,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut CompileTimings::default(),
+                )
+            })
             .expect("Build::bind fixture compiles cleanly via additive side tables");
         assert!(judgment.invocation.accepted.is_invocation());
         let module = judgment.invocation.produced.view().module();
@@ -2501,7 +2509,15 @@ machine build(builder: @mutable Build) {
                     Span::new(widened_offset, widened_offset + 5),
                 ),
             };
-            widened_stage.compile_side_table_with_timings(&mut CompileTimings::default())
+            widened_stage
+                .prepare_side_table(&Default::default(), &mut CompileTimings::default())
+                .and_then(|interval| {
+                    interval.judge_and_publish(
+                        crate::BuildEntry::Selected,
+                        terminal_codec::TerminalPublication::Invocation,
+                        &mut CompileTimings::default(),
+                    )
+                })
         };
         let targeted_representation =
             widened_build.replace("::Word>(builder)", "::Word>(builder, linux_x86_64)");
@@ -2581,7 +2597,12 @@ machine build(builder: @mutable Build) {
         };
         assert!(
             bogus_stage
-                .compile_side_table_with_timings(&mut CompileTimings::default())
+                .prepare_side_table(&Default::default(), &mut CompileTimings::default())
+                .and_then(|interval| interval.judge_and_publish(
+                    crate::BuildEntry::Selected,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut CompileTimings::default()
+                ))
                 .is_err(),
             "unknown Build::* operation must fail closed"
         );
@@ -3130,7 +3151,14 @@ machine build(builder: @mutable Build) {
                 .to_string_lossy()
                 .replace('\\', "/");
             let outcome = stage
-                .compile_side_table_with_timings(&mut CompileTimings::default())
+                .prepare_side_table(&Default::default(), &mut CompileTimings::default())
+                .and_then(|interval| {
+                    interval.judge_and_publish(
+                        crate::BuildEntry::Selected,
+                        terminal_codec::TerminalPublication::Invocation,
+                        &mut CompileTimings::default(),
+                    )
+                })
                 .map(|_| ());
             if print_diag && let Err(ref diagnostics) = outcome {
                 for diag in diagnostics {

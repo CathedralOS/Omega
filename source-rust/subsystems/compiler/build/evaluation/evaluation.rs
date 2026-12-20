@@ -687,7 +687,14 @@ public data BuildPlan<'storage> {
         };
         let mut timings = CompileTimings::default();
         stage
-            .compile_side_table_with_timings(&mut timings)
+            .prepare_side_table(&Default::default(), &mut timings)
+            .and_then(|interval| {
+                interval.judge_and_publish(
+                    source_compiler::BuildEntry::Selected,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut timings,
+                )
+            })
             .expect("compile BuildStageSource via side tables without TypedTrees")
     }
 
@@ -872,7 +879,14 @@ machine build(builder: @mutable BuildPlan) {
         };
         let mut timings = CompileTimings::default();
         let judgment = stage
-            .compile_side_table_with_timings(&mut timings)
+            .prepare_side_table(&Default::default(), &mut timings)
+            .and_then(|interval| {
+                interval.judge_and_publish(
+                    source_compiler::BuildEntry::Selected,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut timings,
+                )
+            })
             .expect("compile Build::bind sample via additive side tables without TypedTrees");
         let evaluated =
             run_self_contained(judgment).expect("execute compiled Build::bind invocation");
@@ -972,7 +986,14 @@ machine build(builder: @mutable BuildPlan) {
         };
         let mut timings = CompileTimings::default();
         let judgment = stage
-            .compile_side_table_with_timings(&mut timings)
+            .prepare_side_table(&Default::default(), &mut timings)
+            .and_then(|interval| {
+                interval.judge_and_publish(
+                    source_compiler::BuildEntry::Selected,
+                    terminal_codec::TerminalPublication::Invocation,
+                    &mut timings,
+                )
+            })
             .expect("compile Build::bind sample via additive side tables");
         let evaluated =
             run_self_contained(judgment).expect("execute compiled Build::bind invocation");
