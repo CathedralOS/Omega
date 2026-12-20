@@ -1,14 +1,11 @@
 // 1:1 Omega port of:
 // `source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/calling_policy_plans/policy_signature.rs`
 //
-// Covers:
-// 1. Calling-policy signature capacity validation & fixed-capacity canonical row encoding
-//    (`check_policy_signature_capacities`, `encode_calling_policy_signature_summary`).
-// 2. `validate_calling_policy_result`: dispatch-only semantic formal resolution,
-//    `NativeCallProjection` wire-parameter counting, per-parameter target-function-pointer
-//    vs semantic ABI shape validation, result ABI shape validation, and nominal callback
-//    binder/demand materialization completeness checks.
+// Check Build value capacities at encoding and validate returned ABI shapes,
+// dispatch, callback binders and complete callback destinations.
 
+use {backend_calling_conventions}/plans/plan_identity.omg as pi;
+use {backend_calling_conventions}/plans/callback_materializations.omg as cm;
 use signatures/boundary_signatures.omg as bs;
 use signatures/build_time_decoding.omg as btd;
 
@@ -33,6 +30,7 @@ public const PS_ERR_RESULT_SHAPE_MISMATCH: u8 = 17u8;
 public const PS_ERR_OMITTED_CALLBACK_BINDER: u8 = 18u8;
 public const PS_ERR_OMITTED_CALLBACK_DEMAND: u8 = 19u8;
 public const PS_ERR_UNKNOWN_CALLBACK_BINDER: u8 = 20u8;
+public const PS_ERR_INVALID_CALLBACK_PLAN: u8 = 21u8;
 
 public data PolicySignatureCounts [copy] {
     storage_valid: bool;
@@ -44,31 +42,6 @@ public data PolicySignatureCounts [copy] {
     callback_demand_count: u64;
     has_result: bool;
     result_root: u16;
-}
-
-public data CallbackBinderRow [copy] {
-    binder_id: u64;
-    requirement_id: u64;
-}
-
-public data CallbackDemandRow [copy] {
-    dest_kind: u8;
-    dest_parameter_id: u64;
-    dest_layout_id: u64;
-    dest_steps_len: u64;
-    dest_step0: u64;
-    dest_step1: u64;
-    requirement_id: u64;
-}
-
-public data CallbackMatRow [copy] {
-    binder_id: u64;
-    dest_kind: u8;
-    dest_parameter_id: u64;
-    dest_layout_id: u64;
-    dest_steps_len: u64;
-    dest_step0: u64;
-    dest_step1: u64;
 }
 
 public data NativeParamSpecRow [copy] {
@@ -88,7 +61,6 @@ public data PolicyValidationOutcome [copy] {
     has_dispatch_only: bool;
     dispatch_only_ordinal: u32;
     passed_parameter_count: u64;
-    used_callback_validator: bool;
 }
 
 // ---------------------------------------------------------------------------
@@ -96,24 +68,27 @@ public data PolicyValidationOutcome [copy] {
 // ---------------------------------------------------------------------------
 
 machine check_demand_step_caps(
-    demands: @[CallbackDemandRow],
+    demands: @[|cm|::NativeCallbackDemand],
     idx: u64
 ) -> bool
     requires idx <= demands.length
     terminates by demands.length - idx {
-    match idx < demands.length {
-        false -> true,
-        true ->
-            match demands[idx].dest_kind == |btd|::TARGET_KIND_FIELD && demands[idx].dest_steps_len > |btd|::CALLBACK_FIELD_PATH_CAPACITY {
+    transition {
+        idx == demands.length -> true,
+        _ -> {
+            let place: |cm|::NativePlaceRef = demands[idx].destination;
+            let steps: |pi|::SliceRange = place.field_path;
+            match place.place_kind == |pi|::NATIVE_PLACE_FIELD && (steps.start > steps.end || steps.end - steps.start > |btd|::CALLBACK_FIELD_PATH_CAPACITY) {
                 true -> false,
-                false -> check_demand_step_caps(demands, idx + 1u64)
+                false -> check_demand_step_caps(demands, idx + 1)
             }
+        }
     }
 }
 
 public machine check_policy_signature_capacities(
     counts: PolicySignatureCounts,
-    demands: @[CallbackDemandRow]
+    demands: @[|cm|::NativeCallbackDemand]
 ) -> u8 {
     match {
         !counts.storage_valid -> PS_ERR_STALE_STORAGE,
@@ -296,121 +271,6 @@ machine validate_passed_param_shapes(
     }
 }
 
-machine mat_matches_demand_dest(
-    m: CallbackMatRow,
-    d: CallbackDemandRow
-) -> bool {
-    m.dest_kind == d.dest_kind && m.dest_parameter_id == d.dest_parameter_id && (m.dest_kind == |btd|::TARGET_KIND_PARAMETER || (m.dest_layout_id == d.dest_layout_id
-        && m.dest_steps_len == d.dest_steps_len && m.dest_step0 == d.dest_step0 && m.dest_step1 == d.dest_step1))
-}
-
-machine find_binder_requirement(
-    binders: @[CallbackBinderRow],
-    idx: u64,
-    binder_id: u64
-) -> u64
-    requires idx <= binders.length
-    terminates by binders.length - idx {
-    match idx < binders.length {
-        false -> 0u64,
-        true ->
-            match binders[idx].binder_id == binder_id {
-                true -> binders[idx].requirement_id,
-                false -> find_binder_requirement(binders, idx + 1u64, binder_id)
-            }
-    }
-}
-
-machine binder_is_materialized(
-    mats: @[CallbackMatRow],
-    idx: u64,
-    binder_id: u64
-) -> bool
-    requires idx <= mats.length
-    terminates by mats.length - idx {
-    match idx < mats.length {
-        false -> false,
-        true ->
-            match mats[idx].binder_id == binder_id {
-                true -> true,
-                false -> binder_is_materialized(mats, idx + 1u64, binder_id)
-            }
-    }
-}
-
-machine all_nominal_binders_materialized(
-    binders: @[CallbackBinderRow],
-    idx: u64,
-    mats: @[CallbackMatRow]
-) -> bool
-    requires idx <= binders.length
-    terminates by binders.length - idx {
-    match idx < binders.length {
-        false -> true,
-        true ->
-            match binder_is_materialized(mats, 0u64, binders[idx].binder_id) {
-                false -> false,
-                true -> all_nominal_binders_materialized(binders, idx + 1u64, mats)
-            }
-    }
-}
-
-machine demand_is_satisfied(
-    d: CallbackDemandRow,
-    binders: @[CallbackBinderRow],
-    mats: @[CallbackMatRow],
-    idx: u64
-) -> bool
-    requires idx <= mats.length
-    terminates by mats.length - idx {
-    match idx < mats.length {
-        false -> false,
-        true -> {
-            let m: CallbackMatRow = mats[idx];
-            let req: u64 = find_binder_requirement(binders, 0u64, m.binder_id);
-            match req != 0u64 && req == d.requirement_id && mat_matches_demand_dest(m, d) {
-                true -> true,
-                false -> demand_is_satisfied(d, binders, mats, idx + 1u64)
-            }
-        }
-    }
-}
-
-machine all_demands_satisfied(
-    demands: @[CallbackDemandRow],
-    idx: u64,
-    binders: @[CallbackBinderRow],
-    mats: @[CallbackMatRow]
-) -> bool
-    requires idx <= demands.length
-    terminates by demands.length - idx {
-    match idx < demands.length {
-        false -> true,
-        true ->
-            match demand_is_satisfied(demands[idx], binders, mats, 0u64) {
-                false -> false,
-                true -> all_demands_satisfied(demands, idx + 1u64, binders, mats)
-            }
-    }
-}
-
-machine all_mats_reference_declared_binder(
-    mats: @[CallbackMatRow],
-    idx: u64,
-    binders: @[CallbackBinderRow]
-) -> bool
-    requires idx <= mats.length
-    terminates by mats.length - idx {
-    match idx < mats.length {
-        false -> true,
-        true ->
-            match find_binder_requirement(binders, 0u64, mats[idx].binder_id) != 0u64 {
-                false -> false,
-                true -> all_mats_reference_declared_binder(mats, idx + 1u64, binders)
-            }
-    }
-}
-
 machine ps_err(
     code: u8
 ) -> PolicyValidationOutcome {
@@ -418,14 +278,10 @@ machine ps_err(
         status: code,
         has_dispatch_only: false,
         dispatch_only_ordinal: 0u32,
-        passed_parameter_count: 0u64,
-        used_callback_validator: false
+        passed_parameter_count: 0u64
     }
 }
 
-// Validates a calling policy result over caller-owned `geom_scratch` and
-// `seen_formals_scratch` slices (lifting the legacy 32-parameter and 64-formal
-// stack-array limits).
 public machine validate_calling_policy_result_into(
     plan_result_tag: u8,
     rejection_reason_nonempty: bool,
@@ -440,9 +296,10 @@ public machine validate_calling_policy_result_into(
     plan_params: @[PlanAbiShapeRow],
     plan_has_result: bool,
     plan_result_abi: PlanAbiShapeRow,
-    callback_binders: @[CallbackBinderRow],
-    callback_demands: @[CallbackDemandRow],
-    plan_callback_mats: @[CallbackMatRow],
+    callback_binders: @[|cm|::CallbackBinderRequirement],
+    callback_demands: @[|cm|::NativeCallbackDemand],
+    plan_callback_mats: @[|pi|::CallbackMatRef],
+    callback_slots: @[u64],
     geom_scratch: @mutable [|bs|::NativeParamGeometryRow],
     seen_formals_scratch: @mutable [bool]
 ) -> PolicyValidationOutcome {
@@ -501,32 +358,24 @@ public machine validate_calling_policy_result_into(
                                                             match !res_ok {
                                                                 true -> ps_err(PS_ERR_RESULT_SHAPE_MISMATCH),
                                                                 false -> {
-                                                                    let needs_cb: bool = callback_demands.length > 0u64 || callback_binders.length > 0u64;
-                                                                    match !needs_cb {
-                                                                        true ->
+                                                                    let status: u8 = |cm|::validate_callback_materializations(
+                                                                        plan_callback_mats,
+                                                                        callback_binders,
+                                                                        callback_demands,
+                                                                        callback_slots
+                                                                    );
+                                                                    match {
+                                                                        status == |cm|::CB_ERR_UNKNOWN_BINDER -> ps_err(PS_ERR_UNKNOWN_CALLBACK_BINDER),
+                                                                        status == |cm|::CB_ERR_OMITTED_BINDER -> ps_err(PS_ERR_OMITTED_CALLBACK_BINDER),
+                                                                        status == |cm|::CB_ERR_UNSATISFIED_DEMAND || status == |cm|::CB_ERR_UNDECLARED_DEMAND ->
+                                                                            ps_err(PS_ERR_OMITTED_CALLBACK_DEMAND),
+                                                                        status != |cm|::CB_OK -> ps_err(PS_ERR_INVALID_CALLBACK_PLAN),
+                                                                        _ ->
                                                                             PolicyValidationOutcome {
                                                                                 status: PS_OK,
                                                                                 has_dispatch_only: has_dispatch_id,
                                                                                 dispatch_only_ordinal: disp.formal_ordinal,
-                                                                                passed_parameter_count: passed,
-                                                                                used_callback_validator: false
-                                                                            },
-                                                                        false ->
-                                                                            match {
-                                                                                !all_mats_reference_declared_binder(plan_callback_mats, 0u64, callback_binders) ->
-                                                                                    ps_err(PS_ERR_UNKNOWN_CALLBACK_BINDER),
-                                                                                !all_nominal_binders_materialized(callback_binders, 0u64, plan_callback_mats) ->
-                                                                                    ps_err(PS_ERR_OMITTED_CALLBACK_BINDER),
-                                                                                !all_demands_satisfied(callback_demands, 0u64, callback_binders, plan_callback_mats) ->
-                                                                                    ps_err(PS_ERR_OMITTED_CALLBACK_DEMAND),
-                                                                                _ ->
-                                                                                    PolicyValidationOutcome {
-                                                                                        status: PS_OK,
-                                                                                        has_dispatch_only: has_dispatch_id,
-                                                                                        dispatch_only_ordinal: disp.formal_ordinal,
-                                                                                        passed_parameter_count: passed,
-                                                                                        used_callback_validator: true
-                                                                                    }
+                                                                                passed_parameter_count: passed
                                                                             }
                                                                     }
                                                                 }
@@ -543,47 +392,4 @@ public machine validate_calling_policy_result_into(
                 }
             }
     }
-}
-
-// Legacy fixed-capacity facade delegating to `validate_calling_policy_result_into`.
-public machine validate_calling_policy_result(
-    plan_result_tag: u8,
-    rejection_reason_nonempty: bool,
-    storage_valid: bool,
-    semantic_parameter_count: u64,
-    sig_has_result: bool,
-    sig_result_root: u16,
-    shapes: @[|bs|::BoundaryShapeNode],
-    native_params: @[NativeParamSpecRow],
-    has_dispatch_id: bool,
-    dispatch_id: u64,
-    plan_params: @[PlanAbiShapeRow],
-    plan_has_result: bool,
-    plan_result_abi: PlanAbiShapeRow,
-    callback_binders: @[CallbackBinderRow],
-    callback_demands: @[CallbackDemandRow],
-    plan_callback_mats: @[CallbackMatRow]
-) -> PolicyValidationOutcome {
-    mutable geom_buf: [|bs|::NativeParamGeometryRow; 32];
-    mutable seen_formals: [bool; 64];
-    validate_calling_policy_result_into(
-        plan_result_tag,
-        rejection_reason_nonempty,
-        storage_valid,
-        semantic_parameter_count,
-        sig_has_result,
-        sig_result_root,
-        shapes,
-        native_params,
-        has_dispatch_id,
-        dispatch_id,
-        plan_params,
-        plan_has_result,
-        plan_result_abi,
-        callback_binders,
-        callback_demands,
-        plan_callback_mats,
-        @mutable geom_buf[..],
-        @mutable seen_formals[..]
-    )
 }
