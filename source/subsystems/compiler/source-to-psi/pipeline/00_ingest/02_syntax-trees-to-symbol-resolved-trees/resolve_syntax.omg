@@ -2071,6 +2071,15 @@ machine resolve_static_argument(
                             let members: @[|ids|::Identifier] = @tables.expressions.path_members[start..end];
                             let symbol: u32 = |declarations|::static_argument_symbol(source, tables, members, owner, resolved);
                             resolved.static_syms[index - 1] = symbol;
+                            match symbol != SYMBOL_NONE && (symbol as u64) <= MAX_SYMBOLS {
+                                true ->
+                                    match resolved.symbol_kind[(symbol - 1) as u64] {
+                                        |rside|::KIND_CONFORMANCE -> request_implementation(resolved, symbol),
+                                        |rside|::KIND_MACHINE -> request_body(resolved, symbol, false, BodyDemand::Reference),
+                                        _ -> {}
+                                    },
+                                false -> {}
+                            };
                             enqueue_rows(stack, arguments, tables.expressions.static_count, WORK_STATIC_ARGUMENT, owner, resolved);
                         }
                     }
@@ -4754,6 +4763,7 @@ machine drain_worklist(
                                 match const_val != SYMBOL_NONE {
                                     true -> {
                                         resolved.type_syms[slot] = const_val;
+                                        request_implementation(resolved, const_val);
                                     },
                                     false -> {
                                         let namespace: u32 = match {

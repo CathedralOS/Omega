@@ -4620,6 +4620,7 @@ public machine test_provider_publication_pairs_the_applied_option_with_its_activ
         1,
         3,
         5,
+        false,
         result,
         |results|::Shape { source: |typed_table|::TYPE_U64, .. },
         @bufs.workspace.val_remap[..],
@@ -4653,6 +4654,7 @@ public machine test_provider_publication_pairs_the_applied_option_with_its_activ
         3,
         3,
         8,
+        false,
         |scalar_body|::ScalarValue { .. },
         |results|::Shape { source: |typed_table|::TYPE_UNIT, .. },
         @bufs.workspace.val_remap[..],
@@ -4846,6 +4848,7 @@ public machine test_native_binding_keeps_the_closed_locator_and_its_activation()
         1,
         3,
         5,
+        false,
         result,
         |results|::Shape { source: |typed_table|::TYPE_U64, .. },
         @bufs.workspace.val_remap[..],
@@ -4864,6 +4867,7 @@ public machine test_native_binding_keeps_the_closed_locator_and_its_activation()
         4,
         3,
         8,
+        false,
         |scalar_body|::ScalarValue { .. },
         |results|::Shape { source: |typed_table|::TYPE_UNIT, .. },
         @bufs.workspace.val_remap[..],
@@ -4910,6 +4914,7 @@ public machine test_native_binding_keeps_the_closed_locator_and_its_activation()
         4,
         3,
         9,
+        false,
         |scalar_body|::ScalarValue { .. },
         |results|::Shape { source: |typed_table|::TYPE_UNIT, .. },
         @bufs.workspace.val_remap[..],
@@ -5565,6 +5570,8 @@ public machine test_process_exit_primitive_and_requirement_publication_and_refus
     require_ok(owner > 0 && (owner as u64) <= resolved.symbol_is_boundary_trait.length);
     resolved.symbol_is_boundary_trait[(owner - 1) as u64] = true;
     resolved.process_exit_service = owner;
+    program.reach.counts[0] = 1;
+    program.reach.symbols[0] = owner as u64;
 
     let primitive: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "ProcessExitPrimitive");
     require_ok(primitive > 0 && (primitive as u64) <= typed.boundary_owner.length && (primitive as u64) <= typed.sym_types.length);
@@ -5577,11 +5584,19 @@ public machine test_process_exit_primitive_and_requirement_publication_and_refus
     typed.sym_types[(primitive - 1) as u64] = sig;
     let prim_app: u32 = |typed_table|::retain_boundary_application(@mutable typed, primitive, 0, 0, sig, 0, 0);
     let req_app: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "exit_process", first, |typed_table|::TYPE_UNIT);
-    let code_arg: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CONST_INT, |typed_table|::TYPE_I32, 0, 0, 10);
-    require_ok(prim_app > 0 && req_app > 0 && code_arg > 0 && |lowered_ir|::append_arg(@mutable program, code_arg));
-    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_BOUNDARY_CALL, |typed_table|::TYPE_UNIT, prim_app, 0, 1);
-    require_ok(|lowered_ir|::append_arg(@mutable program, code_arg));
-    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_BOUNDARY_CALL, |typed_table|::TYPE_UNIT, req_app, 1, 1);
+    let flag: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CONST_BOOL, |typed_table|::TYPE_BOOL, 0, 0, 1);
+    let prim_block: u32 = |lowered_ir|::append_block(@mutable program);
+    let req_block: u32 = |lowered_ir|::append_block(@mutable program);
+    |lowered_ir|::set_block_terminator(@mutable program, 1, |lowered_ir|::TERM_BRANCH, flag, 0, prim_block, req_block);
+    let prim_code: u32 = |lowered_ir|::append_inst(@mutable program, prim_block, |lowered_ir|::OP_CONST_INT, |typed_table|::TYPE_I32, 0, 0, 10);
+    require_ok(prim_app > 0 && req_app > 0 && prim_code > 0 && |lowered_ir|::append_arg(@mutable program, prim_code));
+    _ = |lowered_ir|::append_inst(@mutable program, prim_block, |lowered_ir|::OP_BOUNDARY_CALL, |typed_table|::TYPE_UNIT, prim_app, 0, 1);
+    |lowered_ir|::set_block_terminator(@mutable program, prim_block, |lowered_ir|::TERM_RETURN, 0, 0, 0, 0);
+    let req_code: u32 = |lowered_ir|::append_inst(@mutable program, req_block, |lowered_ir|::OP_CONST_INT, |typed_table|::TYPE_I32, 0, 0, 20);
+    require_ok(req_code > 0 && |lowered_ir|::append_arg(@mutable program, req_code));
+    _ = |lowered_ir|::append_inst(@mutable program, req_block, |lowered_ir|::OP_BOUNDARY_CALL, |typed_table|::TYPE_UNIT, req_app, 1, 1);
+    |lowered_ir|::set_block_terminator(@mutable program, req_block, |lowered_ir|::TERM_RETURN, 0, 0, 0, 0);
+    program.machines[0].block_count = 3;
 
     mutable verdict: |checked_verdict|::CheckedProgramVerdict;
     |checked_verdict|::init_checked_verdict(@mutable verdict);
@@ -5596,13 +5611,16 @@ public machine test_process_exit_primitive_and_requirement_publication_and_refus
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
     );
-    require_ok(publication.result.ok && bufs.workspace.input.boundary_machine_count == 2);
+    require_ok(publication.result.ok && bufs.workspace.input.boundary_machine_count == 2 && bufs.workspace.input.external_exit_count == 2);
     let prim_spec: |canonical_publish|::PublishedBoundaryMachineSpec = bufs.workspace.input.boundary_machines[0];
     let req_spec: |canonical_publish|::PublishedBoundaryMachineSpec = bufs.workspace.input.boundary_machines[1];
     require_ok(prim_spec.kind == |calling|::BOUNDARY_REQUIREMENT_MACHINE && prim_spec.completion == |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT
-        && !prim_spec.has_owning_service && prim_spec.owning_service == 0 && prim_spec.fixed_reach_count == 1 && prim_spec.service_ceiling_count == 1);
-    require_ok(req_spec.kind == |calling|::BOUNDARY_REQUIREMENT_TRAIT && req_spec.completion == |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT && req_spec.has_owning_service
-        && req_spec.owning_service == 1);
+        && prim_spec.unconditional_termination && !prim_spec.has_owning_service && prim_spec.owning_service == 0 && prim_spec.fixed_reach_count == 1
+        && prim_spec.service_ceiling_count == 1);
+    require_ok(req_spec.kind == |calling|::BOUNDARY_REQUIREMENT_TRAIT && req_spec.completion == |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT && req_spec.unconditional_termination
+        && req_spec.has_owning_service && req_spec.owning_service == 1);
+    require_ok(bufs.workspace.input.external_exits[0].boundary_id == 1 && bufs.workspace.input.external_exits[0].kind == |canonical_publish|::EXTERNAL_COMPLETION_PROCESS_EXIT
+        && bufs.workspace.input.external_exits[1].boundary_id == 2 && bufs.workspace.input.external_exits[1].kind == |canonical_publish|::EXTERNAL_COMPLETION_PROCESS_EXIT);
 
     // Negative control: unauthenticated standalone boundary machine refuses fail-closed.
     resolved.process_exit_primitive = |resolved_table|::SYMBOL_NONE;
@@ -5776,9 +5794,21 @@ public machine test_boundary_calls_reuse_the_declared_signature()
     require_ok(bufs.workspace.input.args[2] == bufs.workspace.input.ops[3].result.id && bufs.workspace.input.args[3] == bufs.workspace.input.ops[4].result.id);
 
     let member: u64 = typed.boundary_applications[0].symbol as u64;
-    require_ok(member > 0 && member <= typed.waiting.length);
+    let caller_sym: u64 = program.machines[0].sym_id as u64;
+    require_ok(member > 0 && member <= typed.waiting.length && caller_sym > 0 && caller_sym <= typed.waiting.length);
     typed.waiting[member - 1].block_modality = |semantics|::MODALITY_MAY;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    typed.waiting[caller_sym - 1].block_modality = |semantics|::MODALITY_MAY;
+    let blocking_ok: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(blocking_ok.ok && bufs.workspace.input.machines[0].may_block && bufs.workspace.input.boundary_machines[0].source.may_block);
+    typed.waiting[caller_sym - 1].block_modality = |semantics|::MODALITY_NEVER;
     typed.waiting[member - 1].block_modality = |semantics|::MODALITY_NEVER;
     program.insts[3].imm_u64 = 0;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);

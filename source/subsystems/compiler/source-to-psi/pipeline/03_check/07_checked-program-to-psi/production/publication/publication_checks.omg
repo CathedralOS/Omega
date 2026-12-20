@@ -152,7 +152,7 @@ machine all_boundaries_discharged(
     let bodies: u64 = workspace.input.candidate_count;
     let native: u64 = workspace.published_native_binding_count;
     count <= workspace.input.boundary_machines.length && bodies <= workspace.input.candidates.length && native <= workspace.published_native_bindings.length
-        && bodies +| native == count && workspace.input.machine_count <= workspace.input.machines.length && walk(workspace, count, 0, 0, 0)
+        && workspace.input.machine_count <= workspace.input.machines.length && walk(workspace, count, 0, 0, 0)
 
     machine walk(
         workspace: @|publisher|::CanonicalPsiPublishWorkspace,
@@ -174,6 +174,8 @@ machine all_boundaries_discharged(
             },
             native < workspace.published_native_binding_count && native < workspace.published_native_bindings.length && workspace.published_native_bindings[native].boundary_id == index + 1 ->
                 walk(workspace, count, index + 1, body, native + 1),
+            index < workspace.input.boundary_machines.length && |boundary_calls|::is_host_process_exit_primitive(workspace.input.boundary_machines[index]) ->
+                walk(workspace, count, index + 1, body, native),
             _ -> false
         }
     }

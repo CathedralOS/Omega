@@ -31,7 +31,11 @@ public machine describe(
     map: @mutable |storage|::TypeMap,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> Shape {
-    let carrier: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, ty);
+    let uninhabited: bool = |storage|::is_uninhabited(typed, program, ty);
+    let carrier: |scalar|::ScalarType = match uninhabited {
+        true -> |scalar|::unit_result_type(),
+        false -> |storage|::scalar_type_for_type_id(typed, ty)
+    };
     let plain: Shape = Shape { source: ty, carrier: carrier, .. };
     let target: u32 = |types|::type_data_a(@typed.pool, ty);
     let key: u64 = (ty as u64) -| 1;
@@ -91,7 +95,7 @@ public machine describe(
                 }
             }
         },
-        !|projection|::owned_call_type(@typed.pool, ty) -> plain,
+        uninhabited || !|projection|::owned_call_type(@typed.pool, ty) -> plain,
         _ -> {
             let declared: |storage|::Declaration = |storage|::declare(resolved, typed, program, ty, false, map, input);
             let storage_id: u64 = match declared {

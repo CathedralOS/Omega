@@ -2954,7 +2954,13 @@ machine finish_lower_expr(
                                                             }
                                                         },
                                                         _ -> {
-                                                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL, span_start, span_end, 0u32);
+                                                            |lpir|::record_refusal(
+                                                                program,
+                                                                |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL,
+                                                                span_start,
+                                                                span_end,
+                                                                resolved.expr_syms[slot]
+                                                            );
                                                             |lpir|::VALUE_NONE
                                                         }
                                                     }

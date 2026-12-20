@@ -8,6 +8,7 @@ data MachineBlockState [copy] {
     direct_calls: u64;
     pending_views: u64;
     entry_block: bool;
+    caller_may_block: bool;
     forwarded_return: u32;
     machine_id: u64;
     next_obligation_id: u64;
@@ -22,6 +23,8 @@ data MachineBlockState [copy] {
     next_value_id: u64;
     next_edge_id: u64;
     crash_mask: u8;
+    exit_boundary_id: u64;
+    exit_arg_val: u64;
 }
 
 machine record_progress(
@@ -75,6 +78,8 @@ machine block_state_after_exit(
     mutable next: MachineBlockState = state;
     next.next_edge_id = next_edge_id;
     next.crash_mask = crash_mask;
+    next.exit_boundary_id = 0u64;
+    next.exit_arg_val = 0u64;
     next
 }
 

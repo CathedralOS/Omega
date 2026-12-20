@@ -335,7 +335,13 @@ machine emit_element_view(
                                                                 @mutable workspace.input
                                                             )
                                                     };
-                                                    |suffix|::view_subslice(
+                                                    let subslice_guard_index: u32 = match bounded {
+                                                        true -> inst.imm_u64 as u32,
+                                                        false -> inst.arg_b
+                                                    };
+                                                    let guarded_subslice: bool = guard.collection == inst.arg_a && guard.index == subslice_guard_index
+                                                        && subslice_guard_index != 0u32;
+                                                    |suffix|::view_subslice_guarded(
                                                         @mutable workspace.input,
                                                         work_state.machine_id,
                                                         next.next_op_id,
@@ -349,7 +355,8 @@ machine emit_element_view(
                                                         measured.id,
                                                         fact,
                                                         end_fact,
-                                                        extent
+                                                        extent,
+                                                        guarded_subslice
                                                     )
                                                 }
                                             };

@@ -139,37 +139,73 @@ public machine declare(
     }
 }
 
+machine find_existing(
+    input: @|codec|::CanonicalPublishInput,
+    element: u64,
+    index: u64
+) -> u64
+    requires index <= input.structural_type_count && input.structural_type_count <= input.structural_types.length
+    terminates by input.structural_type_count - index {
+    let wanted_tag: u8 = match element == 0 {
+        true -> |wire|::TAG_BYTE_SEQUENCE,
+        false -> |wire|::TAG_ELEMENT_VIEW
+    };
+    transition index == input.structural_type_count {
+        true -> 0,
+        false -> {
+            let row: |codec|::PublishedStructuralTypeSpec = input.structural_types[index];
+            let matches: bool = row.shape_tag == wanted_tag && row.target_type == element && row.has_target_access && row.target_access == |declaration|::ACCESS_SHARED_BORROW
+                && row.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED;
+            transition matches {
+                true -> row.id,
+                false -> find_existing(input, element, index + 1)
+            }
+        }
+    }
+}
+
 machine append(
     input: @mutable |codec|::CanonicalPublishInput,
     element: u64,
     name: @[u8]
 ) -> u64 {
     let slot: u64 = input.structural_type_count;
-    transition slot < input.structural_types.length {
+    transition slot <= input.structural_types.length {
         false -> 0,
         true -> {
-            let start: u64 = |codec|::push_name_bytes(input, name);
-            transition start < |codec|::CANONICAL_MAX_NAMES {
-                false -> 0,
-                true -> {
-                    input.structural_types[slot] = |codec|::PublishedStructuralTypeSpec {
-                        id: slot + 1,
-                        name_start: start,
-                        name_len: name.length,
-                        shape_tag: match element == 0 {
-                            true -> |wire|::TAG_BYTE_SEQUENCE,
-                            false -> |wire|::TAG_ELEMENT_VIEW
-                        },
-                        target_type: element,
-                        target_access: |declaration|::ACCESS_SHARED_BORROW,
-                        has_target_access: true,
-                        multiplicity: |declaration|::MULTIPLICITY_UNRESTRICTED,
-                        no_code_affine_cleanup: true,
-                        descriptor_cleanup: true,
-                        ..
-                    };
-                    input.structural_type_count = slot + 1;
-                    slot + 1
+            let existing: u64 = find_existing(input, element, 0);
+            transition existing != 0 {
+                true -> existing,
+                false -> {
+                    transition slot < input.structural_types.length {
+                        false -> 0,
+                        true -> {
+                            let start: u64 = |codec|::push_name_bytes(input, name);
+                            transition start < |codec|::CANONICAL_MAX_NAMES {
+                                false -> 0,
+                                true -> {
+                                    input.structural_types[slot] = |codec|::PublishedStructuralTypeSpec {
+                                        id: slot + 1,
+                                        name_start: start,
+                                        name_len: name.length,
+                                        shape_tag: match element == 0 {
+                                            true -> |wire|::TAG_BYTE_SEQUENCE,
+                                            false -> |wire|::TAG_ELEMENT_VIEW
+                                        },
+                                        target_type: element,
+                                        target_access: |declaration|::ACCESS_SHARED_BORROW,
+                                        has_target_access: true,
+                                        multiplicity: |declaration|::MULTIPLICITY_UNRESTRICTED,
+                                        no_code_affine_cleanup: true,
+                                        descriptor_cleanup: true,
+                                        ..
+                                    };
+                                    input.structural_type_count = slot + 1;
+                                    slot + 1
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

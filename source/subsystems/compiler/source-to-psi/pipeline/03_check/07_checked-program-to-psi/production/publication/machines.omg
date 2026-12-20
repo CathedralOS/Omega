@@ -5,6 +5,7 @@ use production/publication/scalar_operations.omg;
 use production/publication/place_uses.omg;
 use production/publication/crash_routes.omg;
 use production/publication/blocks.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg as bits;
 use production/machines/machine_order.omg;
 use production/stored_views.omg as views;
@@ -61,9 +62,12 @@ machine translate_program(
                 true -> |publisher|::CANONICAL_PUB_INVALID_OPERAND,
                 false -> translate_machines(resolved, typed, verdict, program, custody, numbering, 0, count, @mutable calls[..], workspace)
             };
+            let bcount: u64 = workspace.input.boundary_machine_count;
             transition {
                 status != |publisher|::CANONICAL_PUB_OK -> status,
-                !|call_arguments|::bind_requirements(@mutable workspace.input, @calls[..count]) -> |publisher|::CANONICAL_PUB_INVALID_OPERAND,
+                bcount > workspace.boundaries.applications.length -> |publisher|::CANONICAL_PUB_CAPACITY,
+                !|call_arguments|::bind_requirements_with_boundaries(program, typed, numbering, @workspace.boundaries.applications[..bcount], @mutable workspace.input, @calls[..count]) ->
+                    |publisher|::CANONICAL_PUB_INVALID_OPERAND,
                 _ -> |publisher|::CANONICAL_PUB_OK
             }
         }
@@ -216,11 +220,17 @@ machine translate_machines(
                                                         true -> 0,
                                                         false -> scalars +| 1
                                                     };
+                                                    let machine_sym_slot: u64 = (lowered_machine.sym_id as u64) -| 1u64;
+                                                    let machine_may_block: bool = lowered_machine.sym_id != 0u32 && machine_sym_slot < typed.waiting.length
+                                                        && |semantics|::modality_is_possible(typed.waiting[machine_sym_slot].block_modality);
                                                     let initial_state: |block_state|::MachineBlockState = |block_state|::MachineBlockState {
                                                         numbering: numbering,
                                                         direct_calls: 0,
                                                         pending_views: 0,
                                                         entry_block: local_entry_block == 1,
+                                                        caller_may_block: machine_may_block,
+                                                        exit_boundary_id: 0u64,
+                                                        exit_arg_val: 0u64,
                                                         forwarded_return: 0,
                                                         machine_id: machine_id,
                                                         next_obligation_id: |scalar_contracts|::first_body_obligation(
@@ -316,6 +326,7 @@ machine translate_machines(
                                                             workspace.input.machines[destination] = |canonical_publish|::PublishedMachineSpec {
                                                                 package_key: |storage|::declaration_key(name_result, custody.package_key),
                                                                 nested: name_result.nested,
+                                                                may_block: machine_may_block,
                                                                 declared_must_crash: routes.guaranteed,
                                                                 derived_termination: program.progress[machine_slot].derive_termination && !program.progress[machine_slot].may_diverge,
                                                                 promises: |canonical_publish|::ScalarPromises {

@@ -191,6 +191,22 @@ machine provider_of(
     }
 }
 
+machine has_called_member(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    boundaries: @[u32],
+    member: u32,
+    remaining: u32
+) -> bool
+    terminates by remaining {
+    let slot: u64 = (member as u64) -| 1;
+    transition {
+        member == 0 -> false,
+        remaining == 0 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= boundaries.length -> false,
+        resolved.symbol_kind[slot] == |symbols|::KIND_STATE && boundaries[slot] != 0 -> true,
+        _ -> has_called_member(resolved, boundaries, |symbols|::next_sibling_symbol(resolved, member), remaining - 1)
+    }
+}
+
 machine members(
     program: @|ir|::LoweredProgram,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -206,8 +222,9 @@ machine members(
     let slot: u64 = (member as u64) -| 1;
     transition {
         member == 0 -> true,
-        remaining == 0 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= by_member.length -> false,
-        resolved.symbol_kind[slot] == |symbols|::KIND_STATE && (slot >= typed.boundary_owner.length || typed.boundary_owner[slot] != owner || provider_of(program, resolved, typed, member, by_member[slot]) != provider || !method(resolved, typed, member, owner, work)) ->
+        remaining == 0 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= by_member.length || slot >= work.boundaries.length ->
+            false,
+        resolved.symbol_kind[slot] == |symbols|::KIND_STATE && work.boundaries[slot] != 0 && (slot >= typed.boundary_owner.length || typed.boundary_owner[slot] != owner || provider_of(program, resolved, typed, member, by_member[slot]) != provider || !method(resolved, typed, member, owner, work)) ->
             false,
         _ -> members(program, resolved, typed, by_member, owner, provider, work, |symbols|::next_sibling_symbol(resolved, member), remaining - 1)
     }
@@ -228,6 +245,7 @@ machine publish_one(
     let slot: u64 = (provider as u64) -| 1;
     |surface|::reset(@mutable work.declaration);
     transition {
+        !has_called_member(resolved, @work.boundaries[..], |symbols|::first_child_symbol(resolved, owner), resolved.symbol_count) -> true,
         provider == 0 || slot >= resolved.symbol_kind.length || resolved.symbol_kind[slot] != |symbols|::KIND_CONFORMANCE -> false,
         !members(program, resolved, typed, by_member, owner, provider, work, |symbols|::first_child_symbol(resolved, owner), resolved.symbol_count) -> false,
         slot >= resolved.symbol_parent.length -> false,
