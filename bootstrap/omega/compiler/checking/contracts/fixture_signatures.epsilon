@@ -255,6 +255,7 @@ machine OmegaScalarCompiler::required_signature_parameter(@mutable self, source:
         transition kind {
             OmegaTypeReferenceKind::Named -> self.reference_carrier(source, node)
             OmegaTypeReferenceKind::Slice -> self.reference_carrier(source, node)
+            OmegaTypeReferenceKind::FixedArray -> self.retain_parameter_type(source, self.reference_carrier(source, node))
             OmegaTypeReferenceKind::Constrained -> byte_domain(self.reference_carrier(source, node))
             _ -> 0
         }
@@ -342,7 +343,7 @@ machine OmegaScalarCompiler::registration_fixture(@mutable self, source: @[u8], 
         }
     }
     machine compare(first: i32, offset: i32, wanted: i32) {
-        transition (wanted > 0) && (wanted == self.required_signature_parameter(source, first + offset, 1)) {
+        transition (wanted > 0) && (self.same_parameter_type(source, wanted, self.required_signature_parameter(source, first + offset, 1)) == 1) {
             true -> parameters(first, offset + 1)
             _ -> 0
         }
@@ -410,8 +411,8 @@ machine OmegaScalarCompiler::check_signature_arguments(@mutable self, source: @[
         transition actual > 0 { true -> known(row, wanted, actual) _ -> unsupported(row.name.start) }
     }
     machine known(row: OmegaMachineParameterSyntax, wanted: i32, actual: i32) {
-        transition wanted == actual {
-            true -> self.check_signature_arguments(source, required + 1, provided + 1, count - 1)
+        transition self.same_parameter_type(source, wanted, actual) {
+            1 -> self.check_signature_arguments(source, required + 1, provided + 1, count - 1)
             _ -> reject(row.name.start)
         }
     }

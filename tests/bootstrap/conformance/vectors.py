@@ -1033,7 +1033,19 @@ def ocreq_multifile_cases():
     trivial = b'public machine start()->u8 reaches none{42}'
     call = (b'use env.omg;public machine start()->u8 reaches none{'
             b'let count:u64=|env|::Reader::read("abc","d");transition count==0u64{true -> 42,_ -> 1}}')
+    fixed = b'public boundary trait Reader{machine read(buffer:@[u8;2])->u8 reaches none;}'
+    reader = b'public Local satisfies Reader{machine read(data:@[u8;2])->u8 reaches none{data[1]}}'
+    consume = (b'use env.omg;public machine start()->u8 reaches none{'
+               b'mutable pair:[u8;2]=[7,42];|env|::Reader::read(@pair)}')
     for label, interface, impl, run, expected in (
+        ("provider-array", fixed, reader, consume, 42),
+        ("provider-array-indexed", fixed, reader + b" " * 32768, consume, 42),
+        ("provider-array-exclusive", fixed.replace(b'@[', b'@mutable ['), reader.replace(b'@[', b'@mutable ['),
+         consume.replace(b'@pair', b'@mutable pair'), 42),
+        ("refuse-provider-array-length", fixed, reader.replace(b';2]', b';3]'), trivial, None),
+        ("refuse-provider-array-length-indexed", fixed, reader.replace(b';2]', b';3]') + b" " * 32768, trivial, None),
+        ("refuse-provider-array-access", fixed, reader.replace(b'@[', b'@mutable ['), trivial, None),
+        ("refuse-provider-array-element", fixed, reader.replace(b'[u8;', b'[u16;').replace(b'data[1]', b'42'), trivial, None),
         ("provider-length", slot, body, trivial, 42),
         ("provider-length-indexed", slot, body + b" " * 32768, trivial, 42),
         ("provider-length-shared", slot.replace(b'@mutable ', b'@'), body.replace(b'@mutable ', b'@'), call, 42),
