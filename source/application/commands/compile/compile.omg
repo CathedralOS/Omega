@@ -10,6 +10,7 @@ use arguments/build_inputs.omg as capture;
 use project_build/build_inputs.omg as inventory;
 use project_build/page_slabs.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {application_source_to_native}/application_image.omg as executable;
 use commands/compile/saved_psi.omg as saved;
 use {cli_options}/compile.omg;
 use {backend_target}/target_profile.omg as profile;
@@ -697,71 +698,120 @@ machine prepare_snapshot(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let host_id: u8 = |hosted|::HostTarget::profile();
-    let windows: bool = host_id == |profile|::PROFILE_WINDOWS_X64 || host_id == |profile|::PROFILE_WINDOWS_ARM64;
-    let parts: |project|::StagedEntry = |project|::staged_entry(entry, windows);
-    transition {
-        request.input.saved && !|saved|::check(artifact, ids, request.input, @mutable batch.project.emission) -> false,
-        parts.parent_end <= entry.length -> {
-            blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, request.mode, windows, @mutable batch.dirs);
-            transition batch.dirs.count > 0 && batch.dirs.count <= batch.dirs.rows.length {
-                false -> {
+    transition |page_slabs|::allocate_emission() {
+        |page_slabs|::EmissionAllocation::Failed -> {
+            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+            false
+        },
+        |page_slabs|::EmissionAllocation::Ready { storage as owned_emission } -> {
+            mutable emission: |run|::Run<|executable|::Workspace in |page_slabs|::EmissionSlabMemory, |executable|::Workspace> in |run|::Run::Live<|executable|::Workspace in |page_slabs|::EmissionSlabMemory, |executable|::Workspace> = move owned_emission;
+            let ok: bool = blocks? prepare_snapshot_with_emission(
+                artifact,
+                ids,
+                entry,
+                directory,
+                targets,
+                request,
+                inputs,
+                batch,
+                slabs,
+                |run|::Run::as_mut_slice::<|executable|::Workspace in |page_slabs|::EmissionSlabMemory, |executable|::Workspace>(@mutable emission)
+            );
+            |page_slabs|::release_emission(move emission);
+            ok
+        }
+    }
+}
+
+machine prepare_snapshot_with_emission(
+    artifact: @[u8],
+    ids: @mutable [|prefix|::IdentitySlot],
+    entry: @[u8],
+    directory: @[u8],
+    targets: |compile|::RequestedTargets,
+    request: |compile|::ProjectBuildRequest,
+    inputs: @|capture|::Inventory,
+    batch: @mutable BatchWorkspace,
+    slabs: @mutable |page_slabs|::ProjectSlabs,
+    emissions: @mutable [|executable|::Workspace]
+) -> bool
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition emissions.length > 0 {
+        false -> false,
+        true -> {
+            let emission: @mutable |executable|::Workspace = @mutable emissions[0];
+            let host_id: u8 = |hosted|::HostTarget::profile();
+            let windows: bool = host_id == |profile|::PROFILE_WINDOWS_X64 || host_id == |profile|::PROFILE_WINDOWS_ARM64;
+            let parts: |project|::StagedEntry = |project|::staged_entry(entry, windows);
+            transition {
+                request.input.saved && !|saved|::check(artifact, ids, request.input, emission) -> false,
+                parts.parent_end <= entry.length -> {
+                    blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, request.mode, windows, @mutable batch.dirs);
+                    transition batch.dirs.count > 0 && batch.dirs.count <= batch.dirs.rows.length {
+                        false -> {
+                            unavailable();
+                            false
+                        },
+                        true -> {
+                            let result: |staged|::Preparation = match batch.dirs.any_active && !request.input.saved {
+                                true -> blocks? |staged|::prepare(parts, entry, windows, @mutable batch.path[..]),
+                                false -> |staged|::Preparation::Unavailable
+                            };
+                            let rows: @mutable [|output|::Directory] = @mutable batch.dirs.rows[..batch.dirs.count];
+                            let admitted: |inventory|::Admission = blocks? |inventory|::admit(
+                                inputs,
+                                result,
+                                @mutable batch.path[..],
+                                match request.mode in |compile|::ProjectBuildModeKind::Check {
+                                    true -> |inventory|::Mode::Check,
+                                    false -> |inventory|::Mode::Build
+                                }
+                            );
+                            let ok: bool = match admitted {
+                                |inventory|::Admission::Selected { entry as selected } ->
+                                    blocks? compile_batch(
+                                        artifact,
+                                        ids,
+                                        rows,
+                                        batch.dirs.batch,
+                                        selected,
+                                        entry,
+                                        @batch.path[..],
+                                        request,
+                                        inputs,
+                                        @mutable batch.project,
+                                        emission,
+                                        slabs
+                                    ),
+                                |inventory|::Admission::Refused -> false
+                            };
+                            let reported: bool = match ok && request.report_arg_index != 0 {
+                                true ->
+                                    blocks? |report|::write(
+                                        request.report_arg_index,
+                                        entry,
+                                        @rows[..],
+                                        @batch.project.portable.manifest[..],
+                                        request.floor_only,
+                                        request.verify,
+                                        windows
+                                    ),
+                                false -> ok
+                            };
+                            blocks? |output|::release(@rows[..], 0);
+                            reported
+                        }
+                    }
+                },
+                _ -> {
                     unavailable();
                     false
-                },
-                true -> {
-                    let result: |staged|::Preparation = match batch.dirs.any_active && !request.input.saved {
-                        true -> blocks? |staged|::prepare(parts, entry, windows, @mutable batch.path[..]),
-                        false -> |staged|::Preparation::Unavailable
-                    };
-                    let rows: @mutable [|output|::Directory] = @mutable batch.dirs.rows[..batch.dirs.count];
-                    let admitted: |inventory|::Admission = blocks? |inventory|::admit(
-                        inputs,
-                        result,
-                        @mutable batch.path[..],
-                        match request.mode in |compile|::ProjectBuildModeKind::Check {
-                            true -> |inventory|::Mode::Check,
-                            false -> |inventory|::Mode::Build
-                        }
-                    );
-                    let ok: bool = match admitted {
-                        |inventory|::Admission::Selected { entry as selected } ->
-                            blocks? compile_batch(
-                                artifact,
-                                ids,
-                                rows,
-                                batch.dirs.batch,
-                                selected,
-                                entry,
-                                @batch.path[..],
-                                request,
-                                inputs,
-                                @mutable batch.project,
-                                slabs
-                            ),
-                        |inventory|::Admission::Refused -> false
-                    };
-                    let reported: bool = match ok && request.report_arg_index != 0 {
-                        true ->
-                            blocks? |report|::write(
-                                request.report_arg_index,
-                                entry,
-                                @rows[..],
-                                @batch.project.portable.manifest[..],
-                                request.floor_only,
-                                request.verify,
-                                windows
-                            ),
-                        false -> ok
-                    };
-                    blocks? |output|::release(@rows[..], 0);
-                    reported
                 }
             }
-        },
-        _ -> {
-            unavailable();
-            false
         }
     }
 }
@@ -777,6 +827,7 @@ machine compile_batch(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
+    emission: @mutable |executable|::Workspace,
     slabs: @mutable |page_slabs|::ProjectSlabs
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -809,6 +860,7 @@ machine compile_batch(
                         inputs,
                         project,
                         |run|::Run::as_mut_slice::<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace>(@mutable stage06),
+                        emission,
                         slabs
                     );
                     |page_slabs|::release_stage06(move stage06);
@@ -831,6 +883,7 @@ machine compile_batch_with_workspaces(
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
     workspaces: @mutable [|frontend|::Stage06Workspace],
+    emission: @mutable |executable|::Workspace,
     slabs: @mutable |page_slabs|::ProjectSlabs
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -876,6 +929,7 @@ machine compile_batch_with_workspaces(
                 inputs,
                 project,
                 workspace,
+                emission,
                 slabs,
                 @mutable failed[..],
                 0,
@@ -960,6 +1014,7 @@ machine plan_targets(
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
     workspace: @mutable |frontend|::Stage06Workspace,
+    emission: @mutable |executable|::Workspace,
     slabs: @mutable |page_slabs|::ProjectSlabs,
     failed: @mutable [bool],
     index: u64,
@@ -990,7 +1045,7 @@ machine plan_targets(
                     report_preparation(@rows[index], |staged|::Preparation::Unavailable, entry, path, request.verbose);
                     false
                 },
-                request.input.saved -> blocks? |build|::compile_saved(project, workspace, @rows[index], batch, artifact, ids, request.input.identity),
+                request.input.saved -> blocks? |build|::compile_saved(project, workspace, emission, @rows[index], batch, artifact, ids, request.input.identity),
                 _ ->
                     match result {
                         |staged|::Preparation::Ready { root_end, name_start, end } ->
@@ -999,6 +1054,7 @@ machine plan_targets(
                                     blocks? |build|::plan_target(
                                         project,
                                         workspace,
+                                        emission,
                                         slabs,
                                         entry,
                                         @path[..root_end],
@@ -1055,6 +1111,7 @@ machine plan_targets(
                         inputs,
                         project,
                         workspace,
+                        emission,
                         slabs,
                         failed,
                         index + 1,
@@ -1073,6 +1130,7 @@ machine plan_targets(
                         inputs,
                         project,
                         workspace,
+                        emission,
                         slabs,
                         failed,
                         index + 1,

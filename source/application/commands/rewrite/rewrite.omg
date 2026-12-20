@@ -49,7 +49,6 @@ data RewriteWorkspace {
     child: |project|::ChildWorkspace;
     build_inputs: |build_sources|::Workspace;
     roots: |planner|::EntryDeclarations;
-    frontend_workspace: |frontend|::Stage06Workspace;
     publication_workspace: |frontend|::ApplicationPublicationWorkspace;
     runtime: |activation|::InterpreterWorkspace;
     artifact_bytes: [u8; 8388608];
@@ -179,7 +178,8 @@ machine analyze_and_apply_checked_rewrite(
     prefix: @[u8],
     source_bytes: @[u8],
     request: |args|::RewriteRequest,
-    ws: @mutable RewriteWorkspace
+    ws: @mutable RewriteWorkspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> i32
     reaches |vmem|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
@@ -188,7 +188,7 @@ machine analyze_and_apply_checked_rewrite(
     crashes? Abort {
     let checked: @|frontend|::Stage06Workspace = match use_bound {
         true -> @ws.bound.checked,
-        false -> @ws.frontend_workspace
+        false -> frontend_workspace
     };
     match |src|::validate_rewrite_target_path(display_path) == |rw_txn|::TXN_OK {
         false -> {
@@ -224,7 +224,7 @@ machine analyze_and_apply_checked_rewrite(
                                 @ws.edit_table.edits[..edit_count],
                                 @ws.updated_bytes[..written_length],
                                 @mutable ws.build_inputs,
-                                @mutable ws.frontend_workspace
+                                frontend_workspace
                             )
                     }
                 }
@@ -276,7 +276,8 @@ machine recheck_and_finish(
 machine execute_rewrite_in_workspace(
     inventory: @|capture|::Inventory,
     request: |args|::RewriteRequest,
-    ws: @mutable RewriteWorkspace
+    ws: @mutable RewriteWorkspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> i32
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
@@ -347,7 +348,7 @@ machine execute_rewrite_in_workspace(
                                                                                     command,
                                                                                     display_path,
                                                                                     source,
-                                                                                    @mutable ws.frontend_workspace.parsed,
+                                                                                    @mutable frontend_workspace.parsed,
                                                                                     @mutable ws.roots
                                                                                 ) {
                                                                                 true -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
@@ -381,7 +382,8 @@ machine execute_rewrite_in_workspace(
                                                                                                 inventory,
                                                                                                 target,
                                                                                                 request,
-                                                                                                ws
+                                                                                                ws,
+                                                                                                frontend_workspace
                                                                                             ),
                                                                                         _ ->
                                                                                             blocks? check_and_rewrite_with_slabs(
@@ -391,7 +393,8 @@ machine execute_rewrite_in_workspace(
                                                                                                 source,
                                                                                                 inventory,
                                                                                                 request,
-                                                                                                ws
+                                                                                                ws,
+                                                                                                frontend_workspace
                                                                                             )
                                                                                     }
                                                                                 }
@@ -438,6 +441,26 @@ machine execute_rewrite_in_workspace(
     }
 }
 
+machine run_rewrite_with_workspaces(
+    inventory: @|capture|::Inventory,
+    request: |args|::RewriteRequest,
+    ws: @mutable RewriteWorkspace,
+    workspaces: @mutable [|frontend|::Stage06Workspace]
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition workspaces.length > 0u64 {
+        false -> {
+            |err|::ErrorConsole::write_line("omega: rewrite workspace initialization failed");
+            |cmd_policies|::REWRITE_FAILURE_EXIT
+        },
+        true -> blocks? execute_rewrite_in_workspace(inventory, request, ws, @mutable workspaces[0u64])
+    }
+}
+
 machine run_rewrite_in_slots(
     inventory: @|capture|::Inventory,
     request: |args|::RewriteRequest,
@@ -453,7 +476,25 @@ machine run_rewrite_in_slots(
             |err|::ErrorConsole::write_line("omega: rewrite workspace initialization failed");
             |cmd_policies|::REWRITE_FAILURE_EXIT
         },
-        true -> blocks? execute_rewrite_in_workspace(inventory, request, @mutable slots[0u64])
+        true -> {
+            transition |page_slabs|::allocate_stage06() {
+                |page_slabs|::Stage06Allocation::Failed -> {
+                    |err|::ErrorConsole::write_line("omega: cannot allocate rewrite workspace");
+                    |cmd_policies|::REWRITE_FAILURE_EXIT
+                },
+                |page_slabs|::Stage06Allocation::Ready { storage as owned_stage06 } -> {
+                    mutable stage06: |run|::Run<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> in |run|::Run::Live<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> = move owned_stage06;
+                    let code: i32 = blocks? run_rewrite_with_workspaces(
+                        inventory,
+                        request,
+                        @mutable slots[0u64],
+                        |run|::Run::as_mut_slice::<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace>(@mutable stage06)
+                    );
+                    |page_slabs|::release_stage06(move stage06);
+                    code
+                }
+            }
+        }
     }
 }
 
@@ -540,7 +581,8 @@ machine build_and_rewrite_with_slabs(
     inventory: @|capture|::Inventory,
     target: u8,
     request: |args|::RewriteRequest,
-    ws: @mutable RewriteWorkspace
+    ws: @mutable RewriteWorkspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> i32
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
@@ -564,6 +606,7 @@ machine build_and_rewrite_with_slabs(
                 target,
                 request,
                 ws,
+                frontend_workspace,
                 @mutable slabs
             );
             |page_slabs|::release_project(move slabs);
@@ -585,6 +628,7 @@ machine build_and_rewrite_inner(
     target: u8,
     request: |args|::RewriteRequest,
     ws: @mutable RewriteWorkspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectSlabs
 ) -> i32
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
@@ -596,7 +640,7 @@ machine build_and_rewrite_inner(
             command,
             display_path,
             source,
-            @ws.frontend_workspace.parsed,
+            @frontend_workspace.parsed,
             logical_path,
             prefix,
             inventory,
@@ -612,7 +656,7 @@ machine build_and_rewrite_inner(
                 inventory,
                 @mutable ws.build_inputs,
                 @mutable slabs.root,
-                @mutable ws.frontend_workspace,
+                frontend_workspace,
                 @mutable ws.publication_workspace,
                 @mutable ws.artifact_bytes[..],
                 @mutable ws.runtime,
@@ -632,7 +676,7 @@ machine build_and_rewrite_inner(
                 build_res,
                 @ws.build_inputs,
                 @slabs.root,
-                @ws.frontend_workspace.parsed,
+                @frontend_workspace.parsed,
                 @mutable ws.runtime,
                 @ws.publication_workspace,
                 inventory,
@@ -647,7 +691,7 @@ machine build_and_rewrite_inner(
             );
             transition ready {
                 false -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
-                true -> blocks? analyze_and_apply_checked_rewrite(inventory, true, display_path, logical_path, prefix, source, request, ws)
+                true -> blocks? analyze_and_apply_checked_rewrite(inventory, true, display_path, logical_path, prefix, source, request, ws, frontend_workspace)
             }
         }
     }
@@ -660,7 +704,8 @@ machine check_and_rewrite_with_slabs(
     source: @[u8],
     inventory: @|capture|::Inventory,
     request: |args|::RewriteRequest,
-    ws: @mutable RewriteWorkspace
+    ws: @mutable RewriteWorkspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> i32
     reaches |vmem|::OsPageMemory + |process|::StandardError + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
@@ -679,15 +724,16 @@ machine check_and_rewrite_with_slabs(
                 inventory,
                 @mutable ws.build_inputs,
                 @mutable slabs,
-                @mutable ws.frontend_workspace
+                frontend_workspace
             );
             |page_slabs|::release(move slabs);
             transition !|project|::accepted(check) {
                 true -> {
-                    report_check_refusal(check, display_path, @ws.frontend_workspace, request.verbose);
+                    report_check_refusal(check, display_path, frontend_workspace, request.verbose);
                     |cmd_policies|::rewrite_compiler_failure_exit(1i32)
                 },
-                false -> blocks? analyze_and_apply_checked_rewrite(inventory, false, display_path, logical_path, prefix, source, request, ws)
+                false ->
+                    blocks? analyze_and_apply_checked_rewrite(inventory, false, display_path, logical_path, prefix, source, request, ws, frontend_workspace)
             }
         }
     }

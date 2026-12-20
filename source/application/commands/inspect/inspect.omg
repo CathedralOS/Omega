@@ -524,7 +524,6 @@ data SourceInspectScratch {
     child: |project|::ChildWorkspace;
     build_inputs: |build_sources|::Workspace;
     roots: |planner|::EntryDeclarations;
-    frontend_workspace: |frontend|::Stage06Workspace;
     publication_workspace: |frontend|::ApplicationPublicationWorkspace;
     runtime: |activation|::InterpreterWorkspace;
     artifact_bytes: [u8; SOURCE_ARTIFACT_BUF_BYTES];
@@ -634,6 +633,7 @@ machine inspect_build_with_slabs(
     machine_name: @[u8],
     request: |invocation|::InspectSourceRequest,
     scratch: @mutable SourceInspectScratch,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectSlabs
 ) -> bool
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
@@ -645,7 +645,7 @@ machine inspect_build_with_slabs(
             command,
             display_path,
             source,
-            @scratch.frontend_workspace.parsed,
+            @frontend_workspace.parsed,
             logical_path,
             prefix,
             inventory,
@@ -661,7 +661,7 @@ machine inspect_build_with_slabs(
                 inventory,
                 @mutable scratch.build_inputs,
                 @mutable slabs.root,
-                @mutable scratch.frontend_workspace,
+                frontend_workspace,
                 @mutable scratch.publication_workspace,
                 @mutable scratch.artifact_bytes[..],
                 @mutable scratch.runtime,
@@ -681,7 +681,7 @@ machine inspect_build_with_slabs(
                 outcome,
                 @scratch.build_inputs,
                 @slabs.root,
-                @scratch.frontend_workspace.parsed,
+                @frontend_workspace.parsed,
                 @mutable scratch.runtime,
                 @scratch.publication_workspace,
                 inventory,
@@ -788,7 +788,8 @@ machine compile_and_inspect_source(
     target: u8,
     machine_name: @[u8],
     request: |invocation|::InspectSourceRequest,
-    scratch: @mutable SourceInspectScratch
+    scratch: @mutable SourceInspectScratch,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> bool
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
@@ -797,7 +798,7 @@ machine compile_and_inspect_source(
     crashes? Abort {
     let command: |project|::SourceCommand = |project|::SourceCommand::Build { verbose: request.verbose };
     |bound|::begin(@mutable scratch.bound);
-    transition !|project|::parse_source(command, display_path, source, @mutable scratch.frontend_workspace.parsed, @mutable scratch.roots) {
+    transition !|project|::parse_source(command, display_path, source, @mutable frontend_workspace.parsed, @mutable scratch.roots) {
         true -> false,
         false -> {
             mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
@@ -835,6 +836,7 @@ machine compile_and_inspect_source(
                                 machine_name,
                                 request,
                                 scratch,
+                                frontend_workspace,
                                 @mutable slabs
                             );
                             |page_slabs|::release_project(move slabs);
@@ -855,12 +857,12 @@ machine compile_and_inspect_source(
                                 inventory,
                                 @mutable scratch.build_inputs,
                                 @mutable slabs,
-                                @mutable scratch.frontend_workspace
+                                frontend_workspace
                             );
                             |page_slabs|::release(move slabs);
                             transition {
                                 !|project|::accepted(check) -> {
-                                    report_check_refusal(check, display_path, @scratch.frontend_workspace, request.verbose);
+                                    report_check_refusal(check, display_path, frontend_workspace, request.verbose);
                                     false
                                 },
                                 (|hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_X64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_ARM64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_WINDOWS_X64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_WINDOWS_ARM64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_MACOS_X64 || |hosted|::HostTarget::profile() == |targets|::PROFILE_MACOS_ARM64) && !blocks? |source_owner|::direct(executable, @scratch.build_inputs, @mutable scratch.children, @mutable scratch.owner, @mutable custody.package_key) -> {
@@ -872,7 +874,7 @@ machine compile_and_inspect_source(
                                 },
                                 _ ->
                                     blocks? publish_and_inspect_checked(
-                                        @scratch.frontend_workspace,
+                                        frontend_workspace,
                                         @custody,
                                         machine_name,
                                         request,
@@ -889,10 +891,11 @@ machine compile_and_inspect_source(
     }
 }
 
-machine inspect_source_in_slots(
+machine inspect_source_with_workspaces(
     inventory: @|capture|::Inventory,
     request: |invocation|::InspectSourceRequest,
-    slots: @mutable [SourceInspectScratch]
+    scratch: @mutable SourceInspectScratch,
+    workspaces: @mutable [|frontend|::Stage06Workspace]
 ) -> bool
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
@@ -900,9 +903,10 @@ machine inspect_source_in_slots(
     crashes? Trap
     crashes? Abort {
     let target: u8 = |target_option|::resolve(request.has_target, request.target_arg_index, request.verbose);
-    transition target == |targets|::PROFILE_NONE || slots.length == 0u64 {
+    transition target == |targets|::PROFILE_NONE || workspaces.length == 0u64 {
         true -> false,
         false -> {
+            let frontend_workspace: @mutable |frontend|::Stage06Workspace = @mutable workspaces[0u64];
             mutable root_path_buf: [u8; 4096];
             mutable machine_name_buf: [u8; 4096];
             match |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, @mutable root_path_buf[..]) {
@@ -960,7 +964,8 @@ machine inspect_source_in_slots(
                                                                                 target,
                                                                                 machine_name,
                                                                                 request,
-                                                                                @mutable slots[0u64]
+                                                                                scratch,
+                                                                                frontend_workspace
                                                                             ),
                                                                         false -> {
                                                                             |diagnostics|::report_error("invalid source length", request.verbose);
@@ -1001,6 +1006,40 @@ machine inspect_source_in_slots(
                 _ -> {
                     |diagnostics|::report_error("could not read source path argument", request.verbose);
                     false
+                }
+            }
+        }
+    }
+}
+
+machine inspect_source_in_slots(
+    inventory: @|capture|::Inventory,
+    request: |invocation|::InspectSourceRequest,
+    slots: @mutable [SourceInspectScratch]
+) -> bool
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition slots.length == 0u64 {
+        true -> false,
+        false -> {
+            transition |page_slabs|::allocate_stage06() {
+                |page_slabs|::Stage06Allocation::Failed -> {
+                    |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
+                    false
+                },
+                |page_slabs|::Stage06Allocation::Ready { storage as owned_stage06 } -> {
+                    mutable stage06: |run|::Run<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> in |run|::Run::Live<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> = move owned_stage06;
+                    let ok: bool = blocks? inspect_source_with_workspaces(
+                        inventory,
+                        request,
+                        @mutable slots[0u64],
+                        |run|::Run::as_mut_slice::<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace>(@mutable stage06)
+                    );
+                    |page_slabs|::release_stage06(move stage06);
+                    ok
                 }
             }
         }

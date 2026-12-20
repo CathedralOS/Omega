@@ -11,6 +11,7 @@ use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as res
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {application_source_to_native}/application_image.omg as executable;
 
 public domain<T> T::ParsedSlabMemory;
 public domain<T> T::ResolvedSlabMemory;
@@ -18,6 +19,7 @@ public domain<T> T::TypedSlabMemory;
 public domain<T> T::PreparedSlabMemory;
 public domain<T> T::Stage03SlabMemory;
 public domain<T> T::Stage06SlabMemory;
+public domain<T> T::EmissionSlabMemory;
 
 public const DEFAULT_PAGE_CAPACITY: u64 = 64u64;
 public const HOSTED_PAGE_CAPACITY: u64 = 384u64;
@@ -733,6 +735,58 @@ public machine allocate_stage06(
                                     Stage06Allocation::Failed
                                 },
                                 false -> Stage06Allocation::Ready { storage: move storage }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- executable::Workspace slab ---------------------------------------------
+
+public data EmissionAllocation {
+    case Ready(storage: |run|::Run<|executable|::Workspace in EmissionSlabMemory, |executable|::Workspace> in |run|::Run::Live<|executable|::Workspace in EmissionSlabMemory, |executable|::Workspace>);
+    case Failed;
+}
+
+public machine release_emission(
+    storage: |run|::Run<|executable|::Workspace in EmissionSlabMemory, |executable|::Workspace> in |run|::Run::Live<|executable|::Workspace in EmissionSlabMemory, |executable|::Workspace>
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|executable|::Workspace in EmissionSlabMemory, |executable|::Workspace>(move storage);
+    |vm|::VirtualMemoryHost::deallocate(move retired);
+}
+
+public machine allocate_emission(
+) -> EmissionAllocation
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let size: u64 = size_of::<|executable|::Workspace>();
+    let rounded: u64 = |vm|::page_round_up_4k(size);
+    transition size == 0 || rounded < size || rounded == 0 {
+        true -> EmissionAllocation::Failed,
+        false -> {
+            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
+                |vm|::VirtualMemoryResult::Failed { code as _ } -> EmissionAllocation::Failed,
+                |vm|::VirtualMemoryResult::Ok { extent } -> {
+                    transition extent.length == 0 || extent.length < size {
+                        true -> {
+                            |vm|::VirtualMemoryHost::deallocate(move extent);
+                            EmissionAllocation::Failed
+                        },
+                        false -> {
+                            let storage: |run|::Run<|executable|::Workspace in EmissionSlabMemory, |executable|::Workspace> in |run|::Run::Live<|executable|::Workspace in EmissionSlabMemory, |executable|::Workspace> = |run|::Run::initialize_zeroed::<|executable|::Workspace in EmissionSlabMemory, |executable|::Workspace>(move extent);
+                            transition storage.count < 1 {
+                                true -> {
+                                    release_emission(move storage);
+                                    EmissionAllocation::Failed
+                                },
+                                false -> EmissionAllocation::Ready { storage: move storage }
                             }
                         }
                     }

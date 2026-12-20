@@ -124,7 +124,6 @@ public data Project {
     execution: |activation|::InterpreterWorkspace;
     build_inputs: |build_sources|::Workspace;
     source_check: SourceCheck;
-    emission: |executable|::Workspace;
     portable: |executable|::SharedPsi;
     roots: |planner|::EntryDeclarations;
 }
@@ -5361,6 +5360,7 @@ machine build_registered_test_groups(
 public machine plan_target(
     project: @mutable Project,
     workspace: @mutable |frontend|::Stage06Workspace,
+    emission: @mutable |executable|::Workspace,
     slabs: @mutable |page_slabs|::ProjectSlabs,
     display_path: @[u8],
     root: @[u8],
@@ -5406,8 +5406,8 @@ public machine plan_target(
                 @mutable project.build_inputs,
                 @mutable slabs.root,
                 workspace,
-                @mutable project.emission.publication,
-                @mutable project.emission.artifact[..],
+                @mutable emission.publication,
+                @mutable emission.artifact[..],
                 @mutable project.execution,
                 SourceCommand::Build { verbose: request.verbose },
                 display_path,
@@ -5429,8 +5429,8 @@ public machine plan_target(
                                 root,
                                 @manifest_path[..manifest_path.length - logical_path.length],
                                 inventory,
-                                @project.emission.artifact[..],
-                                @project.emission.publication,
+                                @emission.artifact[..],
+                                @emission.publication,
                                 @workspace.parsed.roots,
                                 @project.build_inputs,
                                 @slabs.root,
@@ -5491,7 +5491,7 @@ public machine plan_target(
                         @project.build_inputs,
                         workspace,
                         @mutable project.execution,
-                        @mutable project.emission,
+                        emission,
                         directory,
                         inventory,
                         prefix,
@@ -5530,7 +5530,7 @@ public machine plan_target(
                                         @slabs.root,
                                         @workspace.parsed,
                                         @mutable project.execution,
-                                        @project.emission.publication,
+                                        @emission.publication,
                                         inventory,
                                         prefix,
                                         directory.target,
@@ -5549,6 +5549,7 @@ public machine plan_target(
                                             let published: bool = blocks? emit_source(
                                                 project,
                                                 workspace,
+                                                emission,
                                                 directory,
                                                 bound_slot,
                                                 request.mode in |compile|::ProjectBuildModeKind::EmitPsi
@@ -5583,7 +5584,7 @@ public machine plan_target(
                         @slabs.root,
                         @workspace.parsed,
                         @mutable project.execution,
-                        @project.emission.publication,
+                        @emission.publication,
                         inventory,
                         prefix,
                         directory.target,
@@ -5604,7 +5605,7 @@ public machine plan_target(
                                             project.bound.slot,
                                             |bound|::name(@project.bound),
                                             project.bound.machine_id,
-                                            @mutable project.emission
+                                            emission
                                         ) {
                                         true -> true,
                                         false -> failure("omega: Psi semantic verification failed")
@@ -5614,7 +5615,7 @@ public machine plan_target(
                         },
                         _ -> {
                             let bound_slot: |targets|::EntrySlotInfo = project.bound.slot;
-                            blocks? emit_source(project, workspace, directory, bound_slot, request.mode in |compile|::ProjectBuildModeKind::EmitPsi)
+                            blocks? emit_source(project, workspace, emission, directory, bound_slot, request.mode in |compile|::ProjectBuildModeKind::EmitPsi)
                         }
                     }
                 }
@@ -5630,7 +5631,7 @@ public machine plan_target(
             transition {
                 check_error.length != 0 -> report_standalone_failure(project, workspace, manifest_path, prefix, request.verbose, check_error),
                 slot.exists && !|executable|::check_default_application(workspace, slot) -> failure("omega: unsupported program entry contract"),
-                slot.exists && request.verify && !|executable|::verify_checked_default_application(workspace, slot, @mutable project.emission) ->
+                slot.exists && request.verify && !|executable|::verify_checked_default_application(workspace, slot, emission) ->
                     failure("omega: Psi semantic verification failed"),
                 _ -> true
             }
@@ -5646,7 +5647,14 @@ public machine plan_target(
             transition check_error.length != 0 {
                 true -> report_standalone_failure(project, workspace, manifest_path, prefix, request.verbose, check_error),
                 false -> {
-                    let published: bool = blocks? emit_source(project, workspace, directory, slot, request.mode in |compile|::ProjectBuildModeKind::EmitPsi);
+                    let published: bool = blocks? emit_source(
+                        project,
+                        workspace,
+                        emission,
+                        directory,
+                        slot,
+                        request.mode in |compile|::ProjectBuildModeKind::EmitPsi
+                    );
                     match published && request.compare_tests {
                         true -> report_empty_comparison(directory.target),
                         false -> {}
@@ -5661,6 +5669,7 @@ public machine plan_target(
 machine emit_source(
     project: @mutable Project,
     workspace: @|frontend|::Stage06Workspace,
+    emission: @mutable |executable|::Workspace,
     directory: @|output|::Directory,
     slot: |targets|::EntrySlotInfo,
     portable: bool
@@ -5673,12 +5682,12 @@ machine emit_source(
     transition portable {
         true -> {
             mutable unused: [u8; 1];
-            let product: |executable|::Outcome = emit_application(project, workspace, slot, true, @mutable unused[..0]);
-            blocks? publish_product(product, project, directory, false, false, "")
+            let product: |executable|::Outcome = emit_application(project, workspace, emission, slot, true, @mutable unused[..0]);
+            blocks? publish_product(product, project, emission, directory, false, false, "")
         },
         false -> {
             mutable none: [|semantic|::IdentitySlot; 1];
-            blocks? emit_native(project, workspace, directory, slot, "", @mutable none[..0], false, false, 65536)
+            blocks? emit_native(project, workspace, emission, directory, slot, "", @mutable none[..0], false, false, 65536)
         }
     }
 }
@@ -5686,6 +5695,7 @@ machine emit_source(
 machine emit_application(
     project: @mutable Project,
     workspace: @|frontend|::Stage06Workspace,
+    emission: @mutable |executable|::Workspace,
     slot: |targets|::EntrySlotInfo,
     portable: bool,
     image: @mutable [u8]
@@ -5699,16 +5709,17 @@ machine emit_application(
                 |bound|::name(@project.bound),
                 project.bound.machine_id,
                 portable,
-                @mutable project.emission,
+                emission,
                 image
             ),
-        false -> |executable|::emit_default_application(workspace, slot, portable, @mutable project.emission, image)
+        false -> |executable|::emit_default_application(workspace, slot, portable, emission, image)
     }
 }
 
 public machine compile_saved(
     project: @mutable Project,
     workspace: @|frontend|::Stage06Workspace,
+    emission: @mutable |executable|::Workspace,
     directory: @|output|::Directory,
     batch: bool,
     artifact: @[u8],
@@ -5724,13 +5735,26 @@ public machine compile_saved(
     transition {
         !|facade|::admit_saved_psi_target(directory.target, true) -> failure("omega: target entry mismatch"),
         artifact.length == 0 -> failure("error: missing trusted Psi artifact"),
-        _ -> blocks? emit_native(project, workspace, directory, |targets|::profile_program_entry_slot(directory.target), artifact, ids, true, batch, 65536)
+        _ ->
+            blocks? emit_native(
+                project,
+                workspace,
+                emission,
+                directory,
+                |targets|::profile_program_entry_slot(directory.target),
+                artifact,
+                ids,
+                true,
+                batch,
+                65536
+            )
     }
 }
 
 machine emit_attempt(
     project: @mutable Project,
     workspace: @|frontend|::Stage06Workspace,
+    emission: @mutable |executable|::Workspace,
     directory: @|output|::Directory,
     slot: |targets|::EntrySlotInfo,
     artifact: @[u8],
@@ -5741,8 +5765,8 @@ machine emit_attempt(
     terminates?
     crashes? Trap {
     transition {
-        !from_saved -> emit_application(project, workspace, slot, false, image),
-        artifact.length > 0 -> |executable|::emit_saved_with_slots(artifact, project.portable.manifest, directory.target, ids, @mutable project.emission, image),
+        !from_saved -> emit_application(project, workspace, emission, slot, false, image),
+        artifact.length > 0 -> |executable|::emit_saved_with_slots(artifact, project.portable.manifest, directory.target, ids, emission, image),
         _ -> |executable|::Outcome::PublicationFailed
     }
 }
@@ -5763,6 +5787,7 @@ machine next_image_size(
 machine emit_native(
     project: @mutable Project,
     workspace: @|frontend|::Stage06Workspace,
+    emission: @mutable |executable|::Workspace,
     directory: @|output|::Directory,
     slot: |targets|::EntrySlotInfo,
     artifact: @[u8],
@@ -5783,6 +5808,7 @@ machine emit_native(
             let product: |executable|::Outcome = emit_attempt(
                 project,
                 workspace,
+                emission,
                 directory,
                 slot,
                 artifact,
@@ -5794,12 +5820,13 @@ machine emit_native(
             transition next_size != 0 {
                 true -> {
                     |input|::release(move buffer);
-                    blocks? emit_native(project, workspace, directory, slot, artifact, ids, from_saved, batch, next_size)
+                    blocks? emit_native(project, workspace, emission, directory, slot, artifact, ids, from_saved, batch, next_size)
                 },
                 false -> {
                     let ok: bool = blocks? publish_product(
                         product,
                         project,
+                        emission,
                         directory,
                         from_saved,
                         batch,
@@ -5816,6 +5843,7 @@ machine emit_native(
 machine publish_product(
     product: |executable|::Outcome,
     project: @mutable Project,
+    emission: @|executable|::Workspace,
     directory: @|output|::Directory,
     from_saved: bool,
     batch: bool,
@@ -5857,7 +5885,7 @@ machine publish_product(
         },
         |executable|::Outcome::IdentityMismatch -> failure("omega: target output does not match the published program"),
         |executable|::Outcome::Portable { length, manifest } -> {
-            transition |executable|::retain_portable(@mutable project.portable, @project.emission, length, manifest) {
+            transition |executable|::retain_portable(@mutable project.portable, emission, length, manifest) {
                 true -> true,
                 false -> failure("omega: invalid portable artifact length")
             }

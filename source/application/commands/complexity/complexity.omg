@@ -83,7 +83,6 @@ data ComplexityWorkspace {
     child: |project|::ChildWorkspace;
     build_inputs: |build_sources|::Workspace;
     roots: |planner|::EntryDeclarations;
-    frontend_workspace: |frontend|::Stage06Workspace;
     publication_workspace: |frontend|::ApplicationPublicationWorkspace;
     runtime: |activation|::InterpreterWorkspace;
     artifact_bytes: [u8; 8388608];
@@ -582,12 +581,13 @@ machine analyze_checked_workspace(
     request: |args|::ComplexityRequest,
     effective_limit: u64,
     write_baseline: bool,
-    ws: @mutable ComplexityWorkspace
+    ws: @mutable ComplexityWorkspace,
+    frontend_workspace: @|frontend|::Stage06Workspace
 ) -> SingleAnalysisOutcome
     reaches |process|::ProcessArguments + |process|::StandardError {
     let checked_ref: @|frontend|::Stage06Workspace = match use_bound {
         true -> @ws.bound.checked,
-        false -> @ws.frontend_workspace
+        false -> frontend_workspace
     };
     let publication: AnalysisPublication = publish_for_analysis(checked_ref, target, request, @mutable ws.publication_workspace, @mutable ws.artifact_bytes[..]);
     transition publication {
@@ -753,7 +753,8 @@ machine build_and_analyze_with_slabs(
     request: |args|::ComplexityRequest,
     effective_limit: u64,
     write_baseline: bool,
-    ws: @mutable ComplexityWorkspace
+    ws: @mutable ComplexityWorkspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> SingleAnalysisOutcome
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
@@ -779,6 +780,7 @@ machine build_and_analyze_with_slabs(
                 effective_limit,
                 write_baseline,
                 ws,
+                frontend_workspace,
                 @mutable slabs
             );
             |page_slabs|::release_project(move slabs);
@@ -802,6 +804,7 @@ machine build_and_analyze_inner(
     effective_limit: u64,
     write_baseline: bool,
     ws: @mutable ComplexityWorkspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectSlabs
 ) -> SingleAnalysisOutcome
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
@@ -813,7 +816,7 @@ machine build_and_analyze_inner(
             command,
             display_path,
             source,
-            @ws.frontend_workspace.parsed,
+            @frontend_workspace.parsed,
             logical_path,
             prefix,
             inventory,
@@ -829,7 +832,7 @@ machine build_and_analyze_inner(
                 inventory,
                 @mutable ws.build_inputs,
                 @mutable slabs.root,
-                @mutable ws.frontend_workspace,
+                frontend_workspace,
                 @mutable ws.publication_workspace,
                 @mutable ws.artifact_bytes[..],
                 @mutable ws.runtime,
@@ -849,7 +852,7 @@ machine build_and_analyze_inner(
                 build_res,
                 @ws.build_inputs,
                 @slabs.root,
-                @ws.frontend_workspace.parsed,
+                @frontend_workspace.parsed,
                 @mutable ws.runtime,
                 @ws.publication_workspace,
                 inventory,
@@ -864,7 +867,7 @@ machine build_and_analyze_inner(
             );
             transition ready {
                 false -> fail_analysis(),
-                true -> analyze_checked_workspace(true, target, request, effective_limit, write_baseline, ws)
+                true -> analyze_checked_workspace(true, target, request, effective_limit, write_baseline, ws, frontend_workspace)
             }
         }
     }
@@ -880,7 +883,8 @@ machine check_product_and_analyze_with_slabs(
     request: |args|::ComplexityRequest,
     effective_limit: u64,
     write_baseline: bool,
-    ws: @mutable ComplexityWorkspace
+    ws: @mutable ComplexityWorkspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> SingleAnalysisOutcome
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
@@ -899,15 +903,15 @@ machine check_product_and_analyze_with_slabs(
                 inventory,
                 @mutable ws.build_inputs,
                 @mutable slabs,
-                @mutable ws.frontend_workspace
+                frontend_workspace
             );
             |page_slabs|::release(move slabs);
             transition !|project|::accepted(check) {
                 true -> {
-                    report_check_refusal(check, display_path, @ws.frontend_workspace, request.verbose);
+                    report_check_refusal(check, display_path, frontend_workspace, request.verbose);
                     fail_analysis()
                 },
-                false -> analyze_checked_workspace(false, target, request, effective_limit, write_baseline, ws)
+                false -> analyze_checked_workspace(false, target, request, effective_limit, write_baseline, ws, frontend_workspace)
             }
         }
     }
@@ -920,7 +924,8 @@ machine compile_and_analyze_path(
     request: |args|::ComplexityRequest,
     effective_limit: u64,
     write_baseline: bool,
-    ws: @mutable ComplexityWorkspace
+    ws: @mutable ComplexityWorkspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> SingleAnalysisOutcome
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
@@ -955,13 +960,7 @@ machine compile_and_analyze_path(
                                             let prefix: @[u8] = @resolved_path[..name_start];
                                             let root: @[u8] = @resolved_path[..root_end];
                                             let source: @[u8] = @storage[..length];
-                                            match !|project|::parse_source(
-                                                    command,
-                                                    display_path,
-                                                    source,
-                                                    @mutable ws.frontend_workspace.parsed,
-                                                    @mutable ws.roots
-                                                ) {
+                                            match !|project|::parse_source(command, display_path, source, @mutable frontend_workspace.parsed, @mutable ws.roots) {
                                                 true -> fail_analysis(),
                                                 false -> {
                                                     mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
@@ -992,7 +991,8 @@ machine compile_and_analyze_path(
                                                                 request,
                                                                 effective_limit,
                                                                 write_baseline,
-                                                                ws
+                                                                ws,
+                                                                frontend_workspace
                                                             ),
                                                         _ ->
                                                             blocks? check_product_and_analyze_with_slabs(
@@ -1005,7 +1005,8 @@ machine compile_and_analyze_path(
                                                                 request,
                                                                 effective_limit,
                                                                 write_baseline,
-                                                                ws
+                                                                ws,
+                                                                frontend_workspace
                                                             )
                                                     }
                                                 }
@@ -1137,7 +1138,8 @@ machine pack_measurement_identity(
 machine execute_complexity_in_workspace(
     inventory: @|capture|::Inventory,
     request: |args|::ComplexityRequest,
-    ws: @mutable ComplexityWorkspace
+    ws: @mutable ComplexityWorkspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> i32
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
@@ -1178,7 +1180,8 @@ machine execute_complexity_in_workspace(
                                                 request,
                                                 preflight.effective_limit,
                                                 false,
-                                                ws
+                                                ws,
+                                                frontend_workspace
                                             );
                                             transition current.rendered.ok && current.rendered.written_length <= REPORT_TEXT_CAPACITY {
                                                 false -> 1i32,
@@ -1213,7 +1216,8 @@ machine execute_complexity_in_workspace(
                                                 request,
                                                 preflight.effective_limit,
                                                 true,
-                                                ws
+                                                ws,
+                                                frontend_workspace
                                             );
                                             transition !baseline.rendered.ok || baseline.rendered.written_length > REPORT_TEXT_CAPACITY {
                                                 true -> 1i32,
@@ -1233,7 +1237,8 @@ machine execute_complexity_in_workspace(
                                                                         request,
                                                                         preflight.effective_limit,
                                                                         false,
-                                                                        ws
+                                                                        ws,
+                                                                        frontend_workspace
                                                                     );
                                                                     transition !current.rendered.ok || current.rendered.written_length > REPORT_TEXT_CAPACITY {
                                                                         true -> 1i32,
@@ -1499,6 +1504,26 @@ machine execute_complexity_in_workspace(
     }
 }
 
+machine run_complexity_with_workspaces(
+    inventory: @|capture|::Inventory,
+    request: |args|::ComplexityRequest,
+    ws: @mutable ComplexityWorkspace,
+    workspaces: @mutable [|frontend|::Stage06Workspace]
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition workspaces.length > 0u64 {
+        false -> {
+            |err|::ErrorConsole::write_line("omega: complexity workspace initialization failed");
+            1i32
+        },
+        true -> blocks? execute_complexity_in_workspace(inventory, request, ws, @mutable workspaces[0u64])
+    }
+}
+
 machine run_complexity_in_slots(
     inventory: @|capture|::Inventory,
     request: |args|::ComplexityRequest,
@@ -1514,7 +1539,25 @@ machine run_complexity_in_slots(
             |err|::ErrorConsole::write_line("omega: complexity workspace initialization failed");
             1i32
         },
-        true -> blocks? execute_complexity_in_workspace(inventory, request, @mutable slots[0u64])
+        true -> {
+            transition |page_slabs|::allocate_stage06() {
+                |page_slabs|::Stage06Allocation::Failed -> {
+                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed for complexity workspace");
+                    1i32
+                },
+                |page_slabs|::Stage06Allocation::Ready { storage as owned_stage06 } -> {
+                    mutable stage06: |run|::Run<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> in |run|::Run::Live<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> = move owned_stage06;
+                    let code: i32 = blocks? run_complexity_with_workspaces(
+                        inventory,
+                        request,
+                        @mutable slots[0u64],
+                        |run|::Run::as_mut_slice::<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace>(@mutable stage06)
+                    );
+                    |page_slabs|::release_stage06(move stage06);
+                    code
+                }
+            }
+        }
     }
 }
 
