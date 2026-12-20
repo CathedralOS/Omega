@@ -35,6 +35,7 @@ use source_compiler::compile_product::source_targets::SourceTarget;
 use source_compiler::compile_product::{
     NativeBindingInputs, PackageNativeBindings, ProductPolicyInputs, ProductSourceInputs,
 };
+use source_compiler::{CheckedDeployment, CheckedDeployments};
 use source_declarations::declaration_selection::{
     DescribedProductEntry, ProductEntryBinding, RootBindingSelection,
 };
@@ -61,53 +62,31 @@ pub struct ProductStage<'a> {
 /// Shared source publication and the Build that supplied its target rows.
 pub struct PublishedProduct<'a> {
     stage: ProductStage<'a>,
-    publications: Vec<PolicyPublication>, // One entry per `(address_model, cpu_feature_policies)` partition.
-}
-
-struct PolicyPublication {
-    targets: Vec<&'static str>,
-    unavailable: Vec<(String, Vec<Diagnostic>)>,
-    source: DeploymentPublication,
-}
-
-#[derive(Clone)]
-struct DeploymentPublication {
-    compiled: Arc<compiler::SideTableCompiledProduct>,
-    subject: Option<semantic_vocabulary::PackageKeyIdentity>,
+    publications: Vec<CheckedDeployments>, // One entry per `(address_model, cpu_feature_policies)` partition.
 }
 
 fn published_target(
-    publications: &[PolicyPublication],
+    publications: &[CheckedDeployments],
     profile: TargetProfile,
-) -> Result<DeploymentPublication, Vec<Diagnostic>> {
+) -> Result<CheckedDeployment, Vec<Diagnostic>> {
     let name = profile.target_name();
     let publication = publications
         .iter()
-        .find(|row| row.targets.contains(&name))
+        .find(|row| row.contains(name))
         .ok_or_else(|| {
             vec![
                 Diagnostic::error(format!("no source publication for deployment `{name}`"))
                     .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
             ]
         })?;
-    publication.for_target(profile)
-}
-
-impl PolicyPublication {
-    fn for_target(&self, profile: TargetProfile) -> Result<DeploymentPublication, Vec<Diagnostic>> {
-        let name = profile.target_name();
-        if let Some((_, errors)) = self.unavailable.iter().find(|(target, _)| target == name) {
-            return Err(errors.clone());
-        }
-        Ok(self.source.clone())
-    }
+    publication.for_target(name)
 }
 
 /// The source-issued provider demand for one target, kept with its originating Build.
 pub struct PublishedDeployment<'a> {
     stage: Arc<ProductStage<'a>>, // Shared across deployments issued from one `PublishedProduct::into_deployments`.
     profile: TargetProfile,
-    publication: Result<DeploymentPublication, Vec<Diagnostic>>,
+    publication: Result<CheckedDeployment, Vec<Diagnostic>>,
 }
 
 impl<'a> PublishedDeployment<'a> {
@@ -342,7 +321,7 @@ impl<'a> ProductStage<'a> {
         for targets in partitions {
             let publication =
                 self.compile_partition(&targets, &targets, Some(declaration_usage), timings)?;
-            advisories.extend(publication.source.compiled.advisories.iter().cloned());
+            advisories.extend(publication.compiled().advisories.iter().cloned());
             publications.push(publication);
         }
         Ok(PublishedProduct {
@@ -401,36 +380,11 @@ impl<'a> ProductStage<'a> {
         realization: &[&str],
         usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
         timings: &mut source_compiler::CompileTimings,
-    ) -> Result<PolicyPublication, Vec<Diagnostic>> {
+    ) -> Result<CheckedDeployments, Vec<Diagnostic>> {
         let mut source = self.source();
         source.product.calling_targets = calling;
         source.product.realization_targets = realization;
-        let mut targets = source.product.deployment_targets();
-        let source = StageSource {
-            parsed: source.parsed,
-            product: source_compiler::compile_product::ProductSourceInputs {
-                calling_targets: &targets.calling,
-                realization_targets: &targets.realization,
-                ..source.product
-            },
-        };
-        let compiled = compiler::compile_product_via_side_tables(&source, None, usage, timings)?;
-        // The compiler already settled demanded layouts for each target scope.
-        // A default on an unrequested row need not be the provider selected
-        // for constant evaluation on this deployment.
-        for &name in &targets.calling {
-            if let Err(errors) = compiled.admit_dependency_uses(&source, &[name]) {
-                targets.unavailable.push((name.to_owned(), errors));
-            }
-        }
-        Ok(PolicyPublication {
-            targets: calling.to_vec(),
-            unavailable: targets.unavailable,
-            source: DeploymentPublication {
-                compiled: Arc::new(compiled),
-                subject: source.product.subject,
-            },
-        })
+        source.compile_deployments(usage, timings)
     }
 
     pub(crate) fn published_side_table_program(
