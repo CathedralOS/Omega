@@ -28,6 +28,49 @@ class FixedPointTests(unittest.TestCase):
         with patch.object(sys, "path", sys.path.copy()):
             spec.loader.exec_module(cls.gate)
 
+    def test_fixed_point_evaluator_accounts_for_whole_customer_input(self):
+        with patch.object(sys, "platform", "linux"), patch.object(self.gate.platform, "machine", return_value="x86_64"):
+            self.assertEqual(self.gate.fixed_point_evaluator(128 << 20), "interpreted")
+            self.assertEqual(self.gate.fixed_point_evaluator((128 << 20) + 1), "linux-live")
+            self.assertEqual(self.gate.fixed_point_evaluator(192 << 20), "linux-live")
+            with self.assertRaisesRegex(SystemExit, "192 MiB"):
+                self.gate.fixed_point_evaluator((192 << 20) + 1)
+        with patch.object(sys, "platform", "darwin"):
+            self.assertEqual(self.gate.fixed_point_evaluator(128 << 20), "interpreted")
+            with self.assertRaisesRegex(SystemExit, "Linux x86-64"):
+                self.gate.fixed_point_evaluator((128 << 20) + 1)
+
+    def test_deployment_preserves_customer_frame_and_requires_clean_execution(self):
+        receipt = b"checked receipt"
+        frame = struct.pack("<I", 3) + b"D!!" + b"sealed request"
+        observation = b"guest observation"
+
+        def stage(command, payload, limit, label, timed_out):
+            self.assertEqual(limit, 45)
+            if "--application" in command:
+                self.assertEqual(command[command.index("--application") + 1].read_bytes(), receipt)
+                self.assertIn("--full-input", command)
+            if Path(command[0]).name == "deployed":
+                self.assertEqual(payload, frame)
+                return 0, observation, b""
+            self.assertEqual(payload, b"")
+            return 0, b"", b""
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(self.gate, "run", side_effect=stage) as steps:
+                self.assertEqual(self.gate.evaluate_deployment(directory, receipt, frame, 45), observation)
+                self.assertEqual(steps.call_count, 4)
+                self.assertIn("--live-pairs", steps.call_args_list[0].args[0])
+            for bad in [(253, b"", b""), (0, observation, b"diagnostic")]:
+                with patch.object(self.gate, "run", side_effect=[(0, b"", b"")] * 3 + [bad]):
+                    with self.assertRaisesRegex(SystemExit, "Deployment evaluator failure"):
+                        self.gate.evaluate_deployment(directory, receipt, frame, 45)
+            with patch.object(self.gate, "run", return_value=(1, b"", b"error")) as failed:
+                with self.assertRaisesRegex(SystemExit, "Cold Linux Gamma compiler failed"):
+                    self.gate.evaluate_deployment(directory, receipt, frame, 45)
+                self.assertEqual(failed.call_count, 1)
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
     def test_request_requires_exact_alpha_invocation_commitment_and_pin(self):
         request = self.gate.ocreq_request(b"source", b"main.omg")
         with tempfile.TemporaryDirectory() as scratch:

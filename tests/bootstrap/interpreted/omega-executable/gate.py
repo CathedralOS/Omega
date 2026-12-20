@@ -33,6 +33,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import signal
 import struct
@@ -73,7 +74,47 @@ def fixed_point_request(path, expected_digest):
     return request
 
 
-def verify_fixed_point(directory, request, omega0, customer, limit):
+# The profile-2 receipt counts the customer length word, customer and stdin.
+# The interpreted Gamma host also has room for the receipt at this boundary.
+def fixed_point_evaluator(input_bytes):
+    if input_bytes <= 128 << 20:
+        return "interpreted"
+    if input_bytes > 192 << 20:
+        raise SystemExit("Epsilon customer and request exceed the 192 MiB deployment input limit")
+    if sys.platform != "linux" or platform.machine() != "x86_64":
+        raise SystemExit("Fixed-point inputs over 128 MiB require the Linux x86-64 deployment evaluator")
+    return "linux-live"
+
+
+def evaluate_deployment(directory, receipt, payload, limit):
+    """Publish the verified Epsilon receipt using the cold Linux input profile."""
+    bootstrap = Path(__file__).resolve().parents[2]
+    independent = bootstrap / "independent"
+    with tempfile.TemporaryDirectory(dir=directory) as scratch:
+        work = Path(scratch)
+        source = work / "receipt.gamma"
+        source.write_bytes(receipt)
+        cold, image, evaluator = work / "cold", work / "image", work / "evaluator"
+        steps = (
+            ("Cold Linux Gamma compiler", [bootstrap / "linux_x86_64/bootstrap", "--live-pairs",
+                                           bootstrap.parents[1], cold]),
+            ("Linux deployment compiler", [sys.executable, independent / "native/linux_image_compiler.py",
+                                           cold, image]),
+            ("Epsilon execution receipt", [sys.executable, independent / "epsilon/deployment_compiler.py",
+                                           image, evaluator, "--application", source, "--full-input"]),
+        )
+        for label, command in steps:
+            code, output, errors = run(command, b"", limit, label, "no compiler judgment")
+            if code or errors:
+                raise SystemExit(f"{label} failed ({code}), {output[-160:]!r}, {errors[-320:]!r}")
+        code, output, errors = run([evaluator / "deployed"], payload, limit,
+                                   "Omega source to Alpha tape (Linux deployment)", "no compiler judgment")
+        if code or errors:
+            raise SystemExit(f"Deployment evaluator failure {code}, {output[:40].hex()}, {errors[:120]!r}")
+        return output
+
+
+def verify_fixed_point(directory, request, omega0, customer, limit, evaluator="interpreted"):
     """Publish both generations together only after omega reproduces itself."""
     destination = directory / "fixed-point"
     if not omega0 or omega0.startswith(b"\xffOCOUT"):
@@ -110,7 +151,7 @@ def verify_fixed_point(directory, request, omega0, customer, limit):
         manifest = {
             "profile": "OCREQ V1 alpha_bootstrap construction fixed point",
             "alpha_seed": os.environ["ALPHA_SEED"], "alpha_seed_sha256": os.environ["ALPHA_SEED_SHA256"],
-            "customer": record(customer), "rebuild_timeout_seconds": limit,
+            "evaluator": evaluator, "customer": record(customer), "rebuild_timeout_seconds": limit,
             "artifacts": {name: record(data) for name, data in artifacts.items()},
             "omega_rebuild": record(rebuilt),
             "assumptions": "Caller selects the compiler subject. execute.sh stamps the audited host Alpha seed.",
@@ -236,6 +277,7 @@ def main():
               f"{len(customer)}-byte customer, {len(sealed_input)}-byte sealed "
               f"input)", flush=True)
         return
+    evaluator = fixed_point_evaluator(4 + len(customer) + len(sealed_input)) if fixed else "interpreted"
     receipt_limit = env_seconds("OMEGA_EXECUTABLE_RECEIPT_SECONDS", "1800")
     # The receipt depends only on the pinned delta compiler and request, so the
     # controls matrix may share one reconstruction through an optional cache;
@@ -252,9 +294,12 @@ def main():
     require_receipt_identity(receipt)
     if receipt_cache and not Path(receipt_cache).exists():
         Path(receipt_cache).write_bytes(receipt)
-    observation = evaluate(directory, receipt,
-                           struct.pack("<I", len(customer)) + customer + sealed_input,
-                           limit, "Omega source to Alpha tape", "no compiler judgment")
+    payload = struct.pack("<I", len(customer)) + customer + sealed_input
+    if evaluator == "linux-live":
+        observation = evaluate_deployment(directory, receipt, payload, limit)
+    else:
+        observation = evaluate(directory, receipt, payload, limit, "Omega source to Alpha tape", "no compiler judgment")
+    del payload
     if controls:
         expected_tape = bytes.fromhex("13 0b00000000000000 00 00 01 00 2a00000000000000 14")
         if observation != b"\x00\x00\x00\x00\x00C" + expected_tape:
@@ -285,7 +330,7 @@ def main():
     if not tape:
         raise SystemExit("Successful compilation emitted no tape")
     if fixed:
-        verify_fixed_point(directory, sealed_input, tape, customer, limit)
+        verify_fixed_point(directory, sealed_input, tape, customer, limit, evaluator)
         return
     temporary = directory / "program.tape.pending"
     temporary.write_bytes(tape)
