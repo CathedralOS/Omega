@@ -448,6 +448,61 @@ machine validate_inputs_loop(
     }
 }
 
+machine check_return(
+    op_idx: u64,
+    row: QuotientOperationRow,
+    call: |origins|::ProducingOp,
+    public_params: @[|origins|::StructuralParam],
+    public_ops: @[|origins|::ProducingOp],
+    sbparams: @[|origins|::BlockStructuralParam],
+    vbparams: @[|origins|::BlockScalarParam],
+    edges: @[|origins|::ForwardedEdgeArg],
+    term: BlockTerminatorRow,
+    representations: @[QuotientRepresentationRow],
+    adaptations: @[QuotientAdaptationRow],
+    slots: @mutable [|origins|::OriginSlot]
+) -> ValidationOutcome {
+    transition {
+        term.tag == 0 -> outcome_valid(),
+        term.tag == 1 && !term.returned_claims_empty -> outcome_rejected(20),
+        term.tag == 1 -> {
+            let subject: |origins|::Subject = |origins|::Subject { id: term.source_place, .. };
+            let source: |origins|::MaybeU64 = |origins|::origin(public_params, public_ops, sbparams, vbparams, edges, subject, slots);
+            transition {
+                !source.present -> outcome_rejected(21),
+                row.result_relation.kind == 0 -> {
+                    let lu: UniqueLookup = find_result_adaptation_loop(adaptations, op_idx, 0, 0, 0);
+                    transition lu.count == 1 && lu.index < adaptations.length {
+                        false -> outcome_rejected(22),
+                        true -> {
+                            let adapt: QuotientAdaptationRow = adaptations[lu.index];
+                            match adapt.representation_idx < representations.length && representations[adapt.representation_idx].formation == row.result_relation.formation
+                                    && adapt.machine_id == row.public_machine && adapt.result_place == source.value && call.has_structural_result
+                                    && call.result_place == adapt.source_place {
+                                true -> outcome_valid(),
+                                false -> outcome_rejected(22)
+                            }
+                        }
+                    }
+                },
+                row.result_relation.public_type == row.result_relation.representative_type && call.has_structural_result && call.result_place == source.value ->
+                    outcome_valid(),
+                _ -> outcome_rejected(23)
+            }
+        },
+        term.tag == 2 -> {
+            let subject: |origins|::Subject = |origins|::Subject { scalar: true, id: term.return_value };
+            let source: |origins|::MaybeU64 = |origins|::origin(public_params, public_ops, sbparams, vbparams, edges, subject, slots);
+            match row.result_relation.kind == 1 && row.result_relation.public_type == row.result_relation.representative_type && source.present
+                    && call.has_scalar_result && call.result_value == source.value && row.public_result_scalar_type == row.rep_result_scalar_type {
+                true -> outcome_valid(),
+                false -> outcome_rejected(24)
+            }
+        },
+        _ -> outcome_rejected(25)
+    }
+}
+
 machine validate_returns_loop(
     op_idx: u64,
     row: QuotientOperationRow,
@@ -460,22 +515,37 @@ machine validate_returns_loop(
     public_terms: @[BlockTerminatorRow],
     representations: @[QuotientRepresentationRow],
     adaptations: @[QuotientAdaptationRow],
+    slots: @mutable [|origins|::OriginSlot],
     idx: u64,
     saw_return: bool
 ) -> ValidationOutcome
     requires idx <= public_terms.length
     terminates by public_terms.length - idx {
-    transition (idx >= public_terms.length) {
-        true -> {
-            transition (saw_return) {
+    transition {
+        idx == public_terms.length ->
+            match saw_return {
                 true -> outcome_valid(),
-                false -> outcome_rejected(26u64)
-            }
-        },
-        false -> {
+                false -> outcome_rejected(26)
+            },
+        _ -> {
             let term: BlockTerminatorRow = public_terms[idx];
-            transition (term.tag) {
-                0u64 ->
+            let check: ValidationOutcome = check_return(
+                op_idx,
+                row,
+                call,
+                public_params,
+                public_ops,
+                sbparams,
+                vbparams,
+                edges,
+                term,
+                representations,
+                adaptations,
+                slots
+            );
+            transition check.ok {
+                false -> check,
+                true ->
                     validate_returns_loop(
                         op_idx,
                         row,
@@ -488,120 +558,9 @@ machine validate_returns_loop(
                         public_terms,
                         representations,
                         adaptations,
-                        idx + 1u64,
-                        saw_return
-                    ),
-                3u64 -> outcome_rejected(25u64),
-                1u64 -> {
-                    transition (term.returned_claims_empty) {
-                        false -> outcome_rejected(20u64),
-                        true -> {
-                            let orig: |origins|::MaybeU64 = |origins|::whole_origin(public_params, public_ops, sbparams, edges, term.source_place);
-                            transition (orig.present) {
-                                false -> outcome_rejected(21u64),
-                                true -> {
-                                    transition (row.result_relation.kind == 0u64) {
-                                        true -> {
-                                            let lu: UniqueLookup = find_result_adaptation_loop(adaptations, op_idx, 0u64, 0u64, 0u64);
-                                            transition (lu.count == 1u64 && lu.index < adaptations.length) {
-                                                false -> outcome_rejected(22u64),
-                                                true -> {
-                                                    let adapt: QuotientAdaptationRow = adaptations[lu.index];
-                                                    let form_ok: bool = adapt.representation_idx < representations.length && representations[adapt.representation_idx].formation == row.result_relation.formation;
-                                                    transition (adapt.machine_id == row.public_machine && adapt.result_place == orig.value && call.has_structural_result
-                                                            && call.result_place == adapt.source_place && form_ok) {
-                                                        false -> outcome_rejected(22u64),
-                                                        true ->
-                                                            validate_returns_loop(
-                                                                op_idx,
-                                                                row,
-                                                                call,
-                                                                public_params,
-                                                                public_ops,
-                                                                sbparams,
-                                                                vbparams,
-                                                                edges,
-                                                                public_terms,
-                                                                representations,
-                                                                adaptations,
-                                                                idx + 1u64,
-                                                                true
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        false -> {
-                                            transition (row.result_relation.public_type == row.result_relation.representative_type && call.has_structural_result
-                                                    && call.result_place == orig.value) {
-                                                false -> outcome_rejected(23u64),
-                                                true ->
-                                                    validate_returns_loop(
-                                                        op_idx,
-                                                        row,
-                                                        call,
-                                                        public_params,
-                                                        public_ops,
-                                                        sbparams,
-                                                        vbparams,
-                                                        edges,
-                                                        public_terms,
-                                                        representations,
-                                                        adaptations,
-                                                        idx + 1u64,
-                                                        true
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                2u64 -> {
-                    transition (row.result_relation.kind == 1u64) {
-                        false -> outcome_rejected(24u64),
-                        true -> {
-                            let sorig: |origins|::MaybeU64 = |origins|::scalar_origin(public_params, public_ops, sbparams, vbparams, edges, term.return_value);
-                            transition (row.result_relation.public_type == row.result_relation.representative_type && sorig.present && call.has_scalar_result
-                                    && call.result_value == sorig.value && row.public_result_scalar_type == row.rep_result_scalar_type) {
-                                false -> outcome_rejected(24u64),
-                                true ->
-                                    validate_returns_loop(
-                                        op_idx,
-                                        row,
-                                        call,
-                                        public_params,
-                                        public_ops,
-                                        sbparams,
-                                        vbparams,
-                                        edges,
-                                        public_terms,
-                                        representations,
-                                        adaptations,
-                                        idx + 1u64,
-                                        true
-                                    )
-                            }
-                        }
-                    }
-                },
-                _ ->
-                    validate_returns_loop(
-                        op_idx,
-                        row,
-                        call,
-                        public_params,
-                        public_ops,
-                        sbparams,
-                        vbparams,
-                        edges,
-                        public_terms,
-                        representations,
-                        adaptations,
-                        idx + 1u64,
-                        saw_return
+                        slots,
+                        idx + 1,
+                        saw_return || term.tag != 0
                     )
             }
         }
@@ -621,7 +580,8 @@ public machine validate_quotient_operation(
     call_args: @[CallStructuralArg],
     input_relations: @[PositionalRelation],
     representations: @[QuotientRepresentationRow],
-    adaptations: @[QuotientAdaptationRow]
+    adaptations: @[QuotientAdaptationRow],
+    slots: @mutable [|origins|::OriginSlot]
 ) -> ValidationOutcome {
     let call_opt: |origins|::MaybeU64 = find_op_by_id_loop(public_ops, row.call_op_id, 0u64);
     transition (call_opt.present && call_opt.value < public_ops.length) {
@@ -667,6 +627,7 @@ public machine validate_quotient_operation(
                                                 public_terms,
                                                 representations,
                                                 adaptations,
+                                                slots,
                                                 0u64,
                                                 false
                                             )

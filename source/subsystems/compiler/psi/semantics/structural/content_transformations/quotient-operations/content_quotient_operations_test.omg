@@ -1,6 +1,5 @@
 use quotient_origins.omg as origins;
 use quotient_operations_and_catalog.omg as qops;
-use quotient_operations_entrypoints.omg as ep;
 
 public trait ContentQuotientOperationsTests {
     machine run()
@@ -129,13 +128,38 @@ public machine test_whole_and_scalar_origins_through_cfg_and_copies()
         path_empty: true
     };
 
-    let w_ok: |origins|::MaybeU64 = |origins|::whole_origin(@params[..], @ops[..], @sbparams[..], @edges[..], 4u64);
+    mutable slots: [|origins|::OriginSlot; 16];
+    let w_ok: |origins|::MaybeU64 = |origins|::origin(
+        @params[..],
+        @ops[..],
+        @sbparams[..],
+        @vbparams[..],
+        @edges[..],
+        |origins|::Subject { scalar: false, id: 4 },
+        @mutable slots[..]
+    );
     assert_true(w_ok.present && w_ok.value == 1u64);
 
-    let w_cyc: |origins|::MaybeU64 = |origins|::whole_origin(@params[..], @ops[..], @sbparams[..], @edges[..], 6u64);
+    let w_cyc: |origins|::MaybeU64 = |origins|::origin(
+        @params[..],
+        @ops[..],
+        @sbparams[..],
+        @vbparams[..],
+        @edges[..],
+        |origins|::Subject { scalar: false, id: 6 },
+        @mutable slots[..]
+    );
     assert_true(!w_cyc.present);
 
-    let s_ok: |origins|::MaybeU64 = |origins|::scalar_origin(@params[..], @ops[..], @sbparams[..], @vbparams[..], @edges[..], 102u64);
+    let s_ok: |origins|::MaybeU64 = |origins|::origin(
+        @params[..],
+        @ops[..],
+        @sbparams[..],
+        @vbparams[..],
+        @edges[..],
+        |origins|::Subject { scalar: true, id: 102 },
+        @mutable slots[..]
+    );
     assert_true(s_ok.present && s_ok.value == 100u64);
 
     mutable bad_edges: [|origins|::ForwardedEdgeArg; 2];
@@ -153,7 +177,15 @@ public machine test_whole_and_scalar_origins_through_cfg_and_copies()
         actual_id: 999u64,
         path_empty: true
     };
-    let s_bad: |origins|::MaybeU64 = |origins|::scalar_origin(@params[..], @ops[..], @sbparams[..], @vbparams[..], @bad_edges[..], 102u64);
+    let s_bad: |origins|::MaybeU64 = |origins|::origin(
+        @params[..],
+        @ops[..],
+        @sbparams[..],
+        @vbparams[..],
+        @bad_edges[..],
+        |origins|::Subject { scalar: true, id: 102 },
+        @mutable slots[..]
+    );
     assert_true(!s_bad.present);
 }
 
@@ -327,6 +359,21 @@ public machine test_quotient_copy_adaptation_licenses()
     assert_true(!m_bad.present);
 }
 
+machine forward_return(
+    copies: @mutable [|origins|::ProducingOp],
+    place: u64
+)
+    requires place <= 30
+    terminates by 30 - place {
+    transition place < 30 && copies.length > 0 {
+        false -> {},
+        true -> {
+            copies[0] = mk_op(place + 20, 2, true, place + 1, 200, true, true, false, 0, 0, place, 0, true, 0, place, 0);
+            forward_return(@mutable copies[1..], place + 1)
+        }
+    }
+}
+
 public machine test_validate_quotient_operation_and_catalog()
     satisfies ContentQuotientOperationsTests::run
     crashes? Trap {
@@ -369,11 +416,12 @@ public machine test_validate_quotient_operation_and_catalog()
         formation: 77u64
     };
 
-    mutable pub_ops: [|origins|::ProducingOp; 3];
+    mutable pub_ops: [|origins|::ProducingOp; 27];
     pub_ops[0u64] = mk_op(11u64, 1u64, true, 4u64, 100u64, true, true, false, 0u64, 0u64, 1u64, 0u64, true, 0u64, 1u64, 0u64);
     pub_ops[1u64] = mk_op(12u64, 5u64, true, 5u64, 100u64, true, true, false, 0u64, 0u64, 0u64, 0u64, true, 50u64, 4u64, 2u64);
     pub_ops[2u64] = mk_op(13u64, 1u64, true, 6u64, 200u64, true, true, false, 0u64, 0u64, 5u64, 0u64, true, 0u64, 5u64, 0u64);
 
+    forward_return(@mutable pub_ops[3..], 6);
     mutable sbparams: [|origins|::BlockStructuralParam; 1];
     sbparams[0u64] = |origins|::BlockStructuralParam {
         block_id: 99u64,
@@ -395,10 +443,10 @@ public machine test_validate_quotient_operation_and_catalog()
     mutable terms: [|qops|::BlockTerminatorRow; 1];
     terms[0u64] = |qops|::BlockTerminatorRow {
         tag: 1u64,
-        source_place: 6u64,
+        source_place: 30u64,
         return_value: 0u64,
         returned_claims_empty: true,
-        uses_place_a: 6u64,
+        uses_place_a: 30u64,
         uses_place_b: 0u64
     };
 
@@ -462,6 +510,7 @@ public machine test_validate_quotient_operation_and_catalog()
         license_position: 0u64
     };
 
+    mutable slots: [|origins|::OriginSlot; 25];
     let ok_res: |qops|::ValidationOutcome = |qops|::validate_quotient_operation(
         0u64,
         row,
@@ -475,7 +524,8 @@ public machine test_validate_quotient_operation_and_catalog()
         @call_args[..],
         @input_rels[..],
         @reps[..],
-        @adapts[..]
+        @adapts[..],
+        @mutable slots[..]
     );
     assert_true(ok_res.ok);
 
@@ -502,7 +552,8 @@ public machine test_validate_quotient_operation_and_catalog()
         @call_args[..],
         @input_rels[..],
         @reps[..],
-        @adapts[..]
+        @adapts[..],
+        @mutable slots[..]
     );
     assert_true((!esc_res.ok) && esc_res.code == 18u64);
 
@@ -518,18 +569,15 @@ public machine test_validate_quotient_operation_and_catalog()
     assert_true(!|qops|::adaptation_source_is_clean(@pub_params[..], @pub_ops[..], 999u64));
 }
 
-public machine test_quotient_operations_entrypoints_wiring()
+public machine test_empty_quotient_catalog()
     satisfies ContentQuotientOperationsTests::run
     crashes? Trap {
-    let empty_set: |origins|::ActiveSet = |ep|::quotient_empty_active_set();
-    assert_true(!|ep|::quotient_active_contains(empty_set, 1u64));
-
     let no_ops: [|qops|::QuotientOperationRow; 0] = [];
-    assert_true(!|ep|::quotient_has_duplicate_call_correspondence(@no_ops[..]));
+    assert_true(!|qops|::has_duplicate_quotient_call_correspondence(@no_ops[..]));
 
     let no_params: [|origins|::StructuralParam; 0] = [];
     let no_prod: [|origins|::ProducingOp; 0] = [];
-    assert_true(!|ep|::quotient_adaptation_source_is_clean(@no_params[..], @no_prod[..], 1u64));
+    assert_true(!|qops|::adaptation_source_is_clean(@no_params[..], @no_prod[..], 1u64));
 }
 
 machine populate_deep_copy_chain_step(
@@ -600,7 +648,7 @@ machine populate_deep_scalar_forward_chain_step(
     }
 }
 
-public machine test_quotient_origins_unbounded_scratch_past_caps()
+public machine test_deep_mixed_origins_and_scratch_reuse()
     satisfies ContentQuotientOperationsTests::run
     crashes? Trap {
     let params: [|origins|::StructuralParam; 0] = [];
@@ -621,84 +669,32 @@ public machine test_quotient_origins_unbounded_scratch_past_caps()
     mutable edges: [|origins|::ForwardedEdgeArg; 24];
     populate_deep_scalar_forward_chain_step(@mutable vbparams[..], @mutable edges[..], 0u64, 24u64);
 
-    mutable whole_work: [|origins|::OriginWorkItem; 64];
-    mutable whole_active: [u64; 32];
-    mutable whole_done: [u64; 32];
-    mutable scalar_work: [|origins|::OriginWorkItem; 64];
-    mutable scalar_active: [u64; 32];
-    mutable scalar_done: [u64; 32];
+    // 25 places and 26 scalar IDs, including the scalar used to establish the local.
+    mutable slots: [|origins|::OriginSlot; 51];
+    let place: |origins|::Subject = |origins|::Subject { id: 124, .. };
+    let value: |origins|::Subject = |origins|::Subject { id: 524, scalar: true };
+    let whole: |origins|::MaybeU64 = |origins|::origin(@params[..], @ops[..], @sbparams[..], @vbparams[..], @edges[..], place, @mutable slots[..25]);
+    assert_true(whole.present && whole.value == 100);
+    let short: |origins|::MaybeU64 = |origins|::origin(@params[..], @ops[..], @sbparams[..], @vbparams[..], @edges[..], value, @mutable slots[..50]);
+    assert_true(!short.present);
+    let scalar: |origins|::MaybeU64 = |origins|::origin(@params[..], @ops[..], @sbparams[..], @vbparams[..], @edges[..], value, @mutable slots[..]);
+    assert_true(scalar.present && scalar.value == 42);
+    let empty: |origins|::MaybeU64 = |origins|::origin(@params[..], @ops[..], @sbparams[..], @vbparams[..], @edges[..], place, @mutable slots[..0]);
+    assert_true(!empty.present);
 
-    // 1. Legacy 16-node whole_origin fails closed on the 24-deep chain; unbounded scratch resolves place 100.
-    let legacy_whole: |origins|::MaybeU64 = |ep|::quotient_whole_origin(@params[..], @ops[..], @sbparams[..], @edges[..], 124u64);
-    assert_true(!legacy_whole.present);
-    let wide_whole: |origins|::MaybeU64 = |ep|::quotient_whole_origin_with_scratch(
-        @params[..],
-        @ops[..],
-        @sbparams[..],
-        @edges[..],
-        124u64,
-        @mutable whole_work[..],
-        @mutable whole_active[..],
-        @mutable whole_done[..]
-    );
-    assert_true(wide_whole.present && wide_whole.value == 100u64);
+    // Scalar 124 and place 124 coexist on this path.
+    ops[0].source_value = 124;
+    ops[26].result_value = 124;
+    let shared_id: |origins|::MaybeU64 = |origins|::origin(@params[..], @ops[..], @sbparams[..], @vbparams[..], @edges[..], value, @mutable slots[..]);
+    assert_true(shared_id.present && shared_id.value == 124);
+    ops[0].source_value = 500;
+    let scalar_cycle: |origins|::MaybeU64 = |origins|::origin(@params[..], @ops[..], @sbparams[..], @vbparams[..], @edges[..], value, @mutable slots[..]);
+    assert_true(!scalar_cycle.present);
 
-    // 2. Legacy scalar_origin fails closed on the 24-deep scalar + 24-deep structural chain; unbounded scratch resolves 42.
-    let legacy_scalar: |origins|::MaybeU64 = |ep|::quotient_scalar_origin(@params[..], @ops[..], @sbparams[..], @vbparams[..], @edges[..], 524u64);
-    assert_true(!legacy_scalar.present);
-    let wide_scalar: |origins|::MaybeU64 = |ep|::quotient_scalar_origin_with_scratch(
-        @params[..],
-        @ops[..],
-        @sbparams[..],
-        @vbparams[..],
-        @edges[..],
-        524u64,
-        @mutable scalar_work[..],
-        @mutable scalar_active[..],
-        @mutable scalar_done[..],
-        @mutable whole_work[..],
-        @mutable whole_active[..],
-        @mutable whole_done[..]
-    );
-    assert_true(wide_scalar.present && wide_scalar.value == 42u64);
-
-    // 3. Undersized scratch fails closed cleanly.
-    mutable empty_work: [|origins|::OriginWorkItem; 0];
-    mutable small_active: [u64; 10];
-    let bad_work: |origins|::MaybeU64 = |ep|::quotient_whole_origin_with_scratch(
-        @params[..],
-        @ops[..],
-        @sbparams[..],
-        @edges[..],
-        124u64,
-        @mutable empty_work[..],
-        @mutable whole_active[..],
-        @mutable whole_done[..]
-    );
-    assert_true(!bad_work.present);
-    let bad_active: |origins|::MaybeU64 = |ep|::quotient_whole_origin_with_scratch(
-        @params[..],
-        @ops[..],
-        @sbparams[..],
-        @edges[..],
-        124u64,
-        @mutable whole_work[..],
-        @mutable small_active[..],
-        @mutable whole_done[..]
-    );
-    assert_true(!bad_active.present);
-
-    // 4. Closing a 24-node structural cycle (100 -> 124) is rejected via active cycle detection.
+    // Close the structural cycle and query it through both roots.
     ops[0u64] = mk_op(1u64, 1u64, true, 100u64, 100u64, true, true, false, 0u64, 0u64, 124u64, 0u64, true, 0u64, 124u64, 0u64);
-    let cyc_whole: |origins|::MaybeU64 = |ep|::quotient_whole_origin_with_scratch(
-        @params[..],
-        @ops[..],
-        @sbparams[..],
-        @edges[..],
-        124u64,
-        @mutable whole_work[..],
-        @mutable whole_active[..],
-        @mutable whole_done[..]
-    );
-    assert_true(!cyc_whole.present);
+    let cycle: |origins|::MaybeU64 = |origins|::origin(@params[..], @ops[..], @sbparams[..], @vbparams[..], @edges[..], place, @mutable slots[..]);
+    assert_true(!cycle.present);
+    let read_cycle: |origins|::MaybeU64 = |origins|::origin(@params[..], @ops[..], @sbparams[..], @vbparams[..], @edges[..], value, @mutable slots[..]);
+    assert_true(!read_cycle.present);
 }
