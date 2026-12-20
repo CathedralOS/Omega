@@ -151,3 +151,204 @@ fn standalone_psi_preserves_the_field_identity_and_respects_fixed_storage() {
     assert!(analyze(&module).findings.is_empty());
     assert!(Layouts::new(&module, TargetProfile::Wasm32Wasi).is_err());
 }
+
+#[test]
+fn constraints_handle_sparse_unsorted_ids_and_out_of_range_identities_without_panicking() {
+    use terminal_psi::TerminalIdentityIndex;
+
+    let mut module = Psi::declarations();
+    let mut identities = module.identities.into_builder();
+    let outer_id_text = identities.intern("Outer");
+    let inner_id_text = identities.intern("Inner");
+    let unconstrained_text = identities.intern("Free");
+    module.identities = identities.build();
+
+    let outer_type = StructuralTypeId::new(100).unwrap();
+    let inner_type = StructuralTypeId::new(5).unwrap();
+    let free_type = StructuralTypeId::new(50).unwrap();
+    let bad_identity = TerminalIdentityIndex(9999);
+
+    let make_record = |id, decl_id, fields, storage| StructuralTypeDeclaration {
+        id,
+        identity: decl_id,
+        declaration_identity: decl_id,
+        shape: StructuralTypeShape::Record { fields, storage },
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        quotient_carrier: None,
+        scalar_restriction: None,
+        requires: Vec::new(),
+    };
+
+    // Unsorted and sparse structural type IDs: 100 (Authored) -> 5 (Packed), plus 50 (Packed)
+    // and 200 (Authored with an out-of-range declaration_identity).
+    let outer_field = StructuralFieldDeclaration {
+        id: StructuralFieldId::new(1).unwrap(),
+        identity: inner_id_text,
+        declaration_identity: inner_id_text,
+        relevance: BindingRelevance::Relevant,
+        field_type: StructuralFieldType::Structural(inner_type),
+        inline_carrier: None,
+        storage: None,
+    };
+    module.types.structural_types.push(make_record(
+        outer_type,
+        outer_id_text,
+        vec![outer_field],
+        StructuralRecordStorage::Authored(AuthoredRecordStorage {
+            byte_size: 8,
+            byte_alignment: 8,
+        }),
+    ));
+    module.types.structural_types.push(make_record(
+        inner_type,
+        inner_id_text,
+        Vec::new(),
+        StructuralRecordStorage::Packed,
+    ));
+    module.types.structural_types.push(make_record(
+        free_type,
+        unconstrained_text,
+        Vec::new(),
+        StructuralRecordStorage::Packed,
+    ));
+    module.types.structural_types.push(make_record(
+        StructuralTypeId::new(200).unwrap(),
+        bad_identity,
+        Vec::new(),
+        StructuralRecordStorage::Authored(AuthoredRecordStorage {
+            byte_size: 4,
+            byte_alignment: 4,
+        }),
+    ));
+
+    let mut peak = 0;
+    let constrained = constraints::declarations(&module, &mut peak);
+    assert!(constrained[outer_id_text.0 as usize]);
+    assert!(constrained[inner_id_text.0 as usize]);
+    assert!(!constrained[unconstrained_text.0 as usize]);
+}
+
+#[test]
+fn findings_fail_closed_on_out_of_range_declaration_identity_and_padding_checks_arithmetic() {
+    use terminal_psi::TerminalIdentityIndex;
+
+    let mut module = Psi::declarations();
+    let mut identities = module.identities.into_builder();
+    let field_name_id = identities.intern("field");
+    module.identities = identities.build();
+
+    let fields = [64, 8, 64, 8, 64, 8]
+        .into_iter()
+        .enumerate()
+        .map(|(index, bits)| StructuralFieldDeclaration {
+            id: StructuralFieldId::new(index as u64 + 1).unwrap(),
+            identity: field_name_id,
+            declaration_identity: field_name_id,
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Scalar(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, bits).unwrap(),
+            )),
+            inline_carrier: None,
+            storage: None,
+        })
+        .collect();
+    module
+        .types
+        .structural_types
+        .push(StructuralTypeDeclaration {
+            id: StructuralTypeId::new(1).unwrap(),
+            identity: TerminalIdentityIndex(9999),
+            declaration_identity: TerminalIdentityIndex(9999),
+            shape: StructuralTypeShape::Record {
+                fields,
+                storage: StructuralRecordStorage::Packed,
+            },
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            quotient_carrier: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        });
+
+    // Out-of-range declaration_identity must fail closed (no finding, no panic).
+    let report =
+        super::super::analyze(&module, TargetProfile::LinuxX64, &(), Config::default()).unwrap();
+    assert!(report.findings.is_empty());
+
+    // Overflowing storage sum in `padding` must return None without panicking.
+    let overflow_fields = [
+        Placement {
+            id: StructuralFieldId::new(1).unwrap(),
+            ordinal: 0,
+            offset: 0,
+            size: u32::MAX,
+            alignment: 1,
+        },
+        Placement {
+            id: StructuralFieldId::new(2).unwrap(),
+            ordinal: 1,
+            offset: 0,
+            size: 1,
+            alignment: 1,
+        },
+    ];
+    let dummy_record = Record {
+        declaration: &module.types.structural_types[0],
+        size: u32::MAX,
+        alignment: 1,
+        fields: 0..2,
+    };
+    assert!(
+        padding(
+            &dummy_record,
+            &overflow_fields,
+            &Config::default(),
+            &mut 0,
+            |_| "f".into(),
+        )
+        .is_none()
+    );
+
+    // Inconsistent record size smaller than last.offset + last.size must return None without panicking.
+    let inconsistent_fields = [
+        Placement {
+            id: StructuralFieldId::new(1).unwrap(),
+            ordinal: 0,
+            offset: 0,
+            size: 1,
+            alignment: 1,
+        },
+        Placement {
+            id: StructuralFieldId::new(2).unwrap(),
+            ordinal: 1,
+            offset: 24,
+            size: 8,
+            alignment: 8,
+        },
+    ];
+    let undersized_record = Record {
+        declaration: &module.types.structural_types[0],
+        size: 24,
+        alignment: 8,
+        fields: 0..2,
+    };
+    assert!(
+        padding(
+            &undersized_record,
+            &inconsistent_fields,
+            &Config::default(),
+            &mut 0,
+            |_| "f".into(),
+        )
+        .is_none()
+    );
+}

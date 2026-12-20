@@ -92,21 +92,27 @@ pub(super) fn declarations(module: &Psi, peak: &mut usize) -> Vec<bool> {
     }
 
     let mut constrained = vec![false; module.identities.entries().len()];
-    let first = module
-        .types
-        .structural_types
-        .first()
-        .map_or(0, |record| record.id.get());
-    let mut visited = vec![false; module.types.structural_types.len()];
+    let declarations = &module.types.structural_types;
+    let first = declarations.first().map_or(0, |record| record.id.get());
+    let mut visited = vec![false; declarations.len()];
     while let Some(owner) = pending.pop() {
-        let Some(declaration) = module.structural_type(owner) else {
+        let Some(slot) = owner
+            .get()
+            .checked_sub(first)
+            .and_then(|offset| usize::try_from(offset).ok())
+            .filter(|&index| declarations.get(index).is_some_and(|decl| decl.id == owner))
+            .or_else(|| declarations.iter().position(|decl| decl.id == owner))
+        else {
             continue;
         };
-        if std::mem::replace(&mut visited[(owner.get() - first) as usize], true) {
+        if std::mem::replace(&mut visited[slot], true) {
             continue;
         }
-        if !declaration.declaration_identity.is_absent() {
-            constrained[declaration.declaration_identity.0 as usize] = true;
+        let declaration = &declarations[slot];
+        if !declaration.declaration_identity.is_absent()
+            && let Some(marked) = constrained.get_mut(declaration.declaration_identity.0 as usize)
+        {
+            *marked = true;
         }
         match &declaration.shape {
             StructuralTypeShape::Reference { referent, .. } => pending.push(*referent),
