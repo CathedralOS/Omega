@@ -26,15 +26,6 @@ use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::side_table::TypedSideTable;
 
-/// One closed `data` declaration reflected from additive side-tables for fixed-layout planning.
-pub struct SideTableLayoutDemand {
-    pub symbol_id: u32,
-    pub data_name: String,
-    pub schema: LayoutSchema,
-    pub field_names: Vec<String>, // Parallel to `schema.fields` after canonical ordering.
-    pub schema_argument: BuildTimeValue,
-}
-
 /// Validated layout entry of one field from a returned layout plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableFieldLayoutEntry {
@@ -52,55 +43,6 @@ pub struct SideTableEvaluatedLayout {
     pub is_overlay: bool,
     pub overlay_members: Vec<(u32, u64)>,
     pub tagged: Option<PreparedTaggedLayout>,
-}
-
-/// Discovers and reflects closed top-level `data` declarations directly from
-/// additive side-tables, producing complete [`LayoutSchema`] and `BuildTimeValue`
-/// `Schema` arguments without reading `TypedTrees`.
-pub fn discover_fixed_layouts_from_side_tables(
-    context: &SideTableContext<'_>,
-    target: &LayoutTargetFacts,
-) -> Result<Vec<SideTableLayoutDemand>, Vec<Diagnostic>> {
-    let mut demands = Vec::new();
-    for &item_handle in &context.syntax.roots.items {
-        let Item::Data(data) = context.syntax.items.item(item_handle) else {
-            continue;
-        };
-        if !data.type_parameters.is_empty() || data.quotient.is_some() {
-            continue;
-        }
-        let Some(symbol) = context
-            .resolved
-            .item_symbol(context.dense_index, item_handle)
-        else {
-            continue;
-        };
-        let (layout_schema, field_names) =
-            reflect_data_layout_schema_from_side_tables(context, item_handle, target).map_err(
-                |reason| {
-                    vec![
-                        Diagnostic::error(reason)
-                            .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
-                    ]
-                },
-            )?;
-        let schema_argument =
-            build_schema_argument_from_side_tables(&layout_schema).map_err(|reason| {
-                vec![
-                    Diagnostic::error(reason)
-                        .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
-                ]
-            })?;
-        demands.push(SideTableLayoutDemand {
-            symbol_id: symbol.raw(),
-            data_name: data.name.as_str(context.syntax).to_owned(),
-            schema: layout_schema,
-            field_names,
-            schema_argument,
-        });
-    }
-    demands.sort_unstable_by_key(|demand| demand.symbol_id);
-    Ok(demands)
 }
 
 /// Reflects, executes, and validates fixed-layout policies for the specified

@@ -5,7 +5,7 @@ use checked_program_to_psi::publish_checked_program;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use lowered_program_to_checked_program::{ProofWorkPolicy, judge_publication};
 use optimization::PsiOptimizationSelections;
-use prepared_source::side_table::{PreparedCallTarget, SpecId};
+use prepared_source::side_table::SpecId;
 use prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection;
 use prepared_typed_trees_to_lowered_program::{
     SideTableLoweringInput, lower_from_side_tables_entry_only,
@@ -25,15 +25,6 @@ use terminal_interpreter::{
 use super::execution::pure_terminal_invocation_account;
 use crate::compile_time_invocations::BuildTimeValue;
 use crate::compile_time_invocations::side_table::SideTableContext;
-
-/// One closed compile-time call planned directly from [`prepared_source::side_table::PreparedSideTable`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SideTablePlannedInvocation {
-    pub caller_spec: SpecId,
-    pub caller_symbol_id: u32,
-    pub local_expression_index: u32,
-    pub target: PreparedCallTarget,
-}
 
 /// Source-free lowered Terminal Psi wrapper for Stage 06 checking of side-table invocations.
 struct SideTableInvocationCompilation {
@@ -69,27 +60,6 @@ impl CompilationForPublication for SideTableInvocationCompilation {
     fn into_program_and_source(self) -> (TerminalCompilation, Self::Source) {
         (self.program, ())
     }
-}
-
-/// Collects all closed call sites across every prepared specialization in
-/// `context.prepared` without touching `TypedTrees`.
-pub fn plan_calls_from_side_tables(
-    context: &SideTableContext<'_>,
-) -> Vec<SideTablePlannedInvocation> {
-    let mut planned = Vec::with_capacity(context.prepared.closed_calls.len());
-    for entry in &context.prepared.closed_calls {
-        let caller_symbol_id = context
-            .prepared
-            .specialization(entry.caller_spec)
-            .map_or(0, |spec| spec.declaration_symbol_id);
-        planned.push(SideTablePlannedInvocation {
-            caller_spec: entry.caller_spec,
-            caller_symbol_id,
-            local_expression_index: entry.local_expression_index,
-            target: entry.target,
-        });
-    }
-    planned
 }
 
 /// Lowers one prepared compile-time entry specialization directly to canonical
