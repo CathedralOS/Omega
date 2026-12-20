@@ -285,7 +285,7 @@ machine parse_decl_line_at(
         true -> true,
         false -> library [line_start - 1u64] == 10u8
     };
-    $next_cursor = line_start +| 1u64;
+    $next_cursor = line_start;
     transition at_line_start {
         false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move decl_records },
         true -> {
@@ -377,13 +377,13 @@ machine parse_all_declarations(
     transition cursor >= library.length {
         true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move decl_records },
         false -> {
-            mutable next_pos: u64 = cursor + 1u64;
+            mutable next_pos: u64 = cursor;
             match parse_decl_line_at(library, cursor, move decl_records, @mutable next_pos) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as updated_decls } -> {
-                    let advance_from: u64 = match next_pos > cursor && next_pos <= library.length {
+                    let advance_from: u64 = match next_pos >= cursor && next_pos <= library.length {
                         true -> next_pos,
-                        false -> cursor + 1u64
+                        false -> cursor
                     };
                     transition |byte_buffer|::bytes_find_from(library, "\n", advance_from) {
                         |byte_buffer|::FindOutcome::Missing -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move updated_decls },

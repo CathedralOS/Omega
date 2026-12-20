@@ -718,7 +718,6 @@ machine verify_provenance_and_collisions(
     let main_body: @[u8] = "machine main() -> u8 { 42 }";
     let local_body: @[u8] = "malformed";
 
-    // Build reusable library row buffer and root row buffer first? Build cleanly per test.
     let single_anon_ok: bool = blocks? check_single_anon_cases(request_exe, main_body, local_body, 0u64);
     let bad_path_ok: bool = match single_anon_ok {
         false -> false,
@@ -764,9 +763,9 @@ machine verify_provenance_and_collisions(
         crashes? Abort {
         // Precalculate sizes:
         // anon prefix (kind=2, build=2) = 72 bytes. local prefix (kind=2, build=1) = 40 bytes.
-        // main row = 4 + 12 + 4 + 27 = 47 bytes. local row = 4 + 13 + 4 + 9 = 30 bytes.
-        // root row len = 72 + 4 + 4 + 47 = 127 bytes.
-        let main_row_bytes: u64 = 47u64;
+        // main row = 4 + 12 + 4 + 4 + 27 = 51 bytes. local row = 4 + 13 + 4 + 4 + 9 = 34 bytes.
+        // root row len = 72 + 4 + 4 + 51 = 131 bytes.
+        let main_row_bytes: u64 = 51u64;
         let anon_prefix_bytes: u64 = 72u64;
         let root_len: u64 = anon_prefix_bytes + 8u64 + main_row_bytes;
         transition case_index {
@@ -1211,10 +1210,10 @@ machine verify_provenance_and_collisions(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        // Compute exact byte sizes of library row (200), root row (127), edge_a (17), edge_b (17)
+        // Compute exact byte sizes of library row (204), root row (131), edge_a (17), edge_b (17)
         // dynamically via ByteBuffer measurements so coordinates match vectors.py lines 488-513!
         let lib_len: u64 = measure_named_lib_len("lib", "rev", main_body);
-        let root_len: u64 = 127u64;
+        let root_len: u64 = 131u64;
         let edge_a_len: u64 = 17u64;
         let start: u64 = 20u64 +| lib_len +| root_len +| 4u64;
 
@@ -2304,14 +2303,8 @@ machine verify_phase3_lineage_vectors(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let role1: u32 = match connected {
-                true -> 1u32,
-                false -> 2u32
-            };
-            let role2: u32 = match connected {
-                true -> 2u32,
-                false -> 1u32
-            };
+            let role1: u32 = 1u32;
+            let role2: u32 = 2u32;
             let root_pkg: u32 = match connected {
                 true -> 1u32,
                 false -> 0u32

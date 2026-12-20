@@ -214,11 +214,12 @@ The next test builds the Delta compiler and Epsilon evaluator natively, and
 optionally runs the bootstrap Omega compiler on its fixture:
 
 ```sh
-python3 tests/bootstrap/independent/native/successor_test.py --omega
+omega build --build-dir build/successor-cli tests/bootstrap/independent/native/successor_test/cli/build.omg
+build/successor-cli/omega-program --omega
 
 # Explicitly reuse the retained source-constructed native compiler after
 # checking its source and ELF identities against the construction report.
-python3 tests/bootstrap/independent/native/successor_test.py --reuse-constructed --omega
+build/successor-cli/omega-program --reuse-constructed --omega
 ```
 
 By default this repeats the cold build. `--reuse-constructed` verifies that the
@@ -265,7 +266,7 @@ the run did not finish. `--seconds` bounds native Gamma compilation and the
 optional Omega run; smaller checks keep 60-second timeouts.
 
 The next compiler's source encoder now emits Delta byte literals instead of
-packed numeric text templates. Run its tests with `successor_test.py --literals`
+packed numeric text templates. Build `tests/bootstrap/independent/native/successor_test/cli/build.omg` with `omega build --build-dir build/successor-cli tests/bootstrap/independent/native/successor_test/cli/build.omg` and run its tests with `build/successor-cli/omega-program --literals`
 (optionally with `--omega`). The encoder reads existing semantic name/input
 records and is used by the scalar lowering below. Its generated Delta function
 compiles to native code and runs using only shared semantic types—no Epsilon
@@ -366,7 +367,7 @@ ordinary hosted CLI's optimized self-build have their own inputs and checks.
 
 ## Checked Epsilon compilation
 
-`successor_test.py --compile-epsilon --literals --omega` builds a Delta-written
+`omega build --build-dir build/successor-cli tests/bootstrap/independent/native/successor_test/cli/build.omg && build/successor-cli/omega-program --compile-epsilon --literals --omega` builds a Delta-written
 Epsilon compiler using the source-built native tools, then compiles and runs
 the unchanged production `source-to-tokens/byte_classes.epsilon` with its
 `OmegaNumericBase` declaration. The generated binary contains direct functions
@@ -537,7 +538,7 @@ compiler advanced from the diagnostic parameter of `OmegaLexScan::reject` (byte
 64,899) to byte 66,755, where `set_keyword` passes a constructed
 `OmegaTokenKind::Keyword` to `emit`.
 
-`python3 tests/bootstrap/independent/native/successor_test.py --reuse-constructed --compile-epsilon`
+`omega build --build-dir build/successor-cli tests/bootstrap/independent/native/successor_test/cli/build.omg && build/successor-cli/omega-program --reuse-constructed --compile-epsilon`
 tests this using verified native predecessors: passing a record as the first
 argument, mutating it in a later argument, and verifying the original value
 after a state transfer, plus running the lexer methods with valid and invalid
@@ -666,7 +667,7 @@ length). A later Alpha backend fits both in the seed, and the gate now requires
 both tapes to run and match native outputs.
 [Public lexer on Alpha](compiled-alpha.md#run-the-public-omega-lexer-on-alpha)
 
-Run `python3 tests/bootstrap/independent/native/successor_test.py --compile-epsilon`
+Run `omega build --build-dir build/successor-cli tests/bootstrap/independent/native/successor_test/cli/build.omg && build/successor-cli/omega-program --compile-epsilon`
 from the repository root on Linux x86-64 (pass `--reuse-constructed` to reuse
 the verified Gamma binary). Outputs, inputs, images, tapes, and `result.json`
 go to `build/independent-successors/compiled-epsilon/`.

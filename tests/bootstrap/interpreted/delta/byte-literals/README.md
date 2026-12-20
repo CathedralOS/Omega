@@ -10,7 +10,7 @@ bootstrap compiler customer has been compiled.
 Run from the repository root on Linux x86-64:
 
 ```sh
-python3 tests/bootstrap/independent/native/successor_test.py --literals --omega
+omega build --build-dir build/successor-cli tests/bootstrap/independent/native/successor_test/cli/build.omg && build/successor-cli/omega-program --literals --omega
 ```
 
 `--reuse-constructed` explicitly reuses the existing source-constructed native

@@ -142,6 +142,14 @@ public machine strip_trailing_cr(
     }
 }
 
+machine is_ignorable_manifest_line(
+    line: @[u8]
+) -> bool
+    reaches none {
+    let trimmed_start: u64 = skip_ws(line, 0u64);
+    trimmed_start >= line.length || line[trimmed_start] == 35u8
+}
+
 public machine parse_manifest_row(
     line: @[u8]
 ) -> ManifestRow
@@ -375,7 +383,7 @@ public machine pack_manifest(
                     false -> m_slice.length
                 };
                 let line: @[u8] = strip_trailing_cr(@m_slice[cursor..end_pos]);
-                match line.length == 0u64 {
+                match is_ignorable_manifest_line(line) {
                     true -> blocks? step_rows(repo_root, manifest_dir, m_slice, next_cursor, move output, move path_buf, move scratch),
                     false -> {
                         let row: ManifestRow = parse_manifest_row(line);
@@ -771,7 +779,7 @@ public machine compose(
                         false -> manifest.length
                     };
                     let line: @[u8] = strip_trailing_cr(@manifest[cursor..end_pos]);
-                    match line.length == 0u64 {
+                    match is_ignorable_manifest_line(line) {
                         true -> step_verify(manifest, next_cursor, packed, offset),
                         false -> {
                             let row: ManifestRow = parse_manifest_row(line);
@@ -1071,7 +1079,7 @@ public machine compose(
                     false -> manifest.length
                 };
                 let line: @[u8] = strip_trailing_cr(@manifest[man_cursor..end_pos]);
-                match line.length == 0u64 {
+                match is_ignorable_manifest_line(line) {
                     true ->
                         blocks? find_in_manifest(
                             repo_root,

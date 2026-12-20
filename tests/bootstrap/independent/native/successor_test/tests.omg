@@ -1,0 +1,130 @@
+// Pure unit tests for `native_successor_test` (`omega run --tests`).
+
+use options.omg as options_mod;
+use report.omg as report_mod;
+use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
+
+public trait SuccessorTestUnitTests {
+    machine run()
+        terminates?
+        reaches none
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_option_parsing_valid_and_invalid()
+    satisfies SuccessorTestUnitTests::run
+    terminates?
+    reaches none
+    crashes? Trap {
+    let default_tokens: [@[u8]; 0] = [];
+    let default_opts: |options_mod|::ParsedTokenSummary = |options_mod|::parse_successor_token_summary(@default_tokens[..]);
+    require_true(default_opts.valid);
+    require_true(!default_opts.show_help);
+    require_true(!default_opts.reuse_constructed);
+    require_true(!default_opts.has_seed_compiler);
+    require_true(default_opts.timeout_seconds == 0u64);
+    require_true(!default_opts.run_omega);
+    require_true(!default_opts.run_literals);
+
+    let full_tokens: [@[u8]; 11] = [
+        "--reuse-constructed",
+        "--seed-compiler",
+        "/tmp/seed.exe",
+        "--seconds",
+        "120",
+        "--omega",
+        "--omega-control",
+        "--omega-utf8",
+        "--literals",
+        "--compile-epsilon",
+        "--compile-omega"
+    ];
+    let full_opts: |options_mod|::ParsedTokenSummary = |options_mod|::parse_successor_token_summary(@full_tokens[..]);
+    require_true(full_opts.valid);
+    require_true(full_opts.reuse_constructed);
+    require_true(full_opts.has_seed_compiler);
+    require_true(full_opts.seed_token_index == 2u64);
+    require_true(|bytes_mod|::bytes_equal(full_tokens[2], "/tmp/seed.exe"));
+    require_true(full_opts.timeout_seconds == 120u64);
+    require_true(full_opts.run_omega);
+    require_true(full_opts.run_omega_control);
+    require_true(full_opts.run_omega_utf8);
+    require_true(full_opts.run_literals);
+    require_true(full_opts.run_compile_epsilon);
+    require_true(full_opts.run_compile_omega);
+
+    let help_tokens: [@[u8]; 1] = ["--help"];
+    let help_opts: |options_mod|::ParsedTokenSummary = |options_mod|::parse_successor_token_summary(@help_tokens[..]);
+    require_true(help_opts.valid && help_opts.show_help && help_opts.exit_code == 0i32);
+
+    let bad_flag_tokens: [@[u8]; 1] = ["--bad-flag"];
+    let bad_flag_opts: |options_mod|::ParsedTokenSummary = |options_mod|::parse_successor_token_summary(@bad_flag_tokens[..]);
+    require_true(!bad_flag_opts.valid && bad_flag_opts.exit_code == 2i32);
+
+    let short_bad_tokens: [@[u8]; 1] = ["-z"];
+    let short_bad_opts: |options_mod|::ParsedTokenSummary = |options_mod|::parse_successor_token_summary(@short_bad_tokens[..]);
+    require_true(!short_bad_opts.valid && short_bad_opts.exit_code == 2i32);
+
+    let zero_seconds_tokens: [@[u8]; 2] = ["--seconds", "0"];
+    let zero_seconds_opts: |options_mod|::ParsedTokenSummary = |options_mod|::parse_successor_token_summary(@zero_seconds_tokens[..]);
+    require_true(!zero_seconds_opts.valid && zero_seconds_opts.exit_code == 2i32);
+
+    let missing_seed_tokens: [@[u8]; 1] = ["--seed-compiler"];
+    let missing_seed_opts: |options_mod|::ParsedTokenSummary = |options_mod|::parse_successor_token_summary(@missing_seed_tokens[..]);
+    require_true(!missing_seed_opts.valid && missing_seed_opts.exit_code == 2i32);
+
+    let positional_tokens: [@[u8]; 1] = ["extra"];
+    let positional_opts: |options_mod|::ParsedTokenSummary = |options_mod|::parse_successor_token_summary(@positional_tokens[..]);
+    require_true(!positional_opts.valid && positional_opts.exit_code == 2i32);
+}
+
+public machine test_utc_timestamp_formatting()
+    satisfies SuccessorTestUnitTests::run
+    terminates?
+    reaches none
+    crashes? Trap {
+    let epoch_ts: [u8; 32] = |report_mod|::format_utc_iso_bytes(0u64, 0u64);
+    require_true(|bytes_mod|::bytes_equal(@epoch_ts[..], "1970-01-01T00:00:00.000000+00:00"));
+
+    let leap_ts: [u8; 32] = |report_mod|::format_utc_iso_bytes(1709251199u64, 12345u64);
+    require_true(|bytes_mod|::bytes_equal(@leap_ts[..], "2024-02-29T23:59:59.012345+00:00"));
+
+    let modern_ts: [u8; 32] = |report_mod|::format_utc_iso_bytes(1797780600u64, 42u64);
+    require_true(|bytes_mod|::bytes_equal(@modern_ts[..], "2026-12-20T15:30:00.000042+00:00"));
+}
+
+public machine test_json_verification_and_identity()
+    satisfies SuccessorTestUnitTests::run
+    terminates?
+    reaches none
+    crashes? Trap {
+    let sample_subject: @[u8] = "abc";
+    let slot: |report_mod|::IdentitySlot = |report_mod|::identity_slot_from_bytes(sample_subject);
+    require_true(slot.present && slot.byte_count == 3u64);
+    require_true(|bytes_mod|::bytes_equal(@slot.sha256_hex[..], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+
+    let compact_json: @[u8] = "{\"nested\":{\"mode\":\"fake\"},\"mode\":\"reference\",\"compiler_source\":{\"bytes\":3,\"sha256\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"}}";
+    require_true(|report_mod|::verify_json_string_property(compact_json, "mode", "reference", false, ""));
+    require_true(!|report_mod|::verify_json_string_property(compact_json, "mode", "seed-compiler", false, ""));
+    require_true(|report_mod|::verify_json_identity_property(compact_json, "compiler_source", sample_subject));
+    require_true(!|report_mod|::verify_json_identity_property(compact_json, "compiler_source", "abcd"));
+
+    let nested_only_json: @[u8] = "{\"nested\":{\"mode\":\"reference\"}}";
+    require_true(!|report_mod|::verify_json_string_property(nested_only_json, "mode", "reference", false, ""));
+
+    let indented_json: @[u8] = "{\n  \"mode\" : \"seed-compiler\",\n  \"compiler_source\" : {\n    \"sha256\" : \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\",\n    \"bytes\" : 3\n  }\n}\n";
+    require_true(|report_mod|::verify_json_string_property(indented_json, "mode", "reference", true, "seed-compiler"));
+    require_true(|report_mod|::verify_json_identity_property(indented_json, "compiler_source", sample_subject));
+}

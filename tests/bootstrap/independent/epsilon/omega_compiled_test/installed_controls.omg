@@ -1423,6 +1423,7 @@ public machine run_installed_controls(
                         },
                         true -> {
                             let eval_out: |runner_mod|::ControlEvalOutcome = blocks? run_installed_steps(
+                                repo_root,
                                 work_dir,
                                 scratch_root,
                                 evaluator_exe,
@@ -1444,6 +1445,7 @@ public machine run_installed_controls(
 }
 
 machine run_installed_steps(
+    repo_root: @[u8],
     work_dir: @[u8],
     scratch_root: @[u8],
     evaluator_exe: @[u8],
@@ -1537,6 +1539,7 @@ machine run_installed_steps(
                                                                                 },
                                                                                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as sys_pe_buf } -> {
                                                                                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? run_all_five_with_buffers(
+                                                                                        repo_root,
                                                                                         work_dir,
                                                                                         scratch_root,
                                                                                         evaluator_exe,
@@ -1572,6 +1575,7 @@ machine run_installed_steps(
 }
 
 machine run_all_five_with_buffers(
+    repo_root: @[u8],
     work_dir: @[u8],
     scratch_root: @[u8],
     evaluator_exe: @[u8],
@@ -1623,6 +1627,7 @@ machine run_all_five_with_buffers(
                                     let im_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@image_buf.run);
                                     let im_limit: u64 = |bytes_mod|::min_u64(image_buf.length, im_raw.length);
                                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? execute_deployment_rounds(
+                                        repo_root,
                                         work_dir,
                                         scratch_root,
                                         evaluator_exe,
@@ -1682,6 +1687,7 @@ machine run_all_five_with_buffers(
 }
 
 machine execute_deployment_rounds(
+    repo_root: @[u8],
     work_dir: @[u8],
     scratch_root: @[u8],
     evaluator_exe: @[u8],
@@ -1714,6 +1720,7 @@ machine execute_deployment_rounds(
     let effect_prog: @[u8] = "use {omega}/language/core/process/process_exit.omg as slot;public machine entry_start() reaches |slot|::ProcessExit {|slot|::ProcessExit::exit_process(-257i32);}";
 
     let round1: |runner_mod|::ControlEvalOutcome = blocks? run_first_four_with_driver(
+        repo_root,
         work_dir,
         evaluator_exe,
         evaluator_delta,
@@ -1742,6 +1749,7 @@ machine execute_deployment_rounds(
         |runner_mod|::ControlEvalOutcome::Ok { reports_json as mid_json } -> {
             let _: @[u8] = scratch_root;
             blocks? run_single_installed_round(
+                repo_root,
                 work_dir,
                 evaluator_exe,
                 evaluator_delta,
@@ -1770,6 +1778,7 @@ machine execute_deployment_rounds(
 }
 
 machine run_first_four_with_driver(
+    repo_root: @[u8],
     work_dir: @[u8],
     evaluator_exe: @[u8],
     evaluator_delta: @[u8],
@@ -1837,6 +1846,7 @@ machine run_first_four_with_driver(
                                                 },
                                                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as sys_row_buf } -> {
                                                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? run_with_driver_ready(
+                                                        repo_root,
                                                         work_dir,
                                                         evaluator_exe,
                                                         evaluator_delta,
@@ -1911,6 +1921,7 @@ machine run_first_four_with_driver(
 }
 
 machine run_with_driver_ready(
+    repo_root: @[u8],
     work_dir: @[u8],
     evaluator_exe: @[u8],
     evaluator_delta: @[u8],
@@ -1948,6 +1959,7 @@ machine run_with_driver_ready(
         true -> {
             let record: [u8; 36] = deployment_record(sys_row);
             blocks? run_with_catalog(
+                repo_root,
                 work_dir,
                 evaluator_exe,
                 evaluator_delta,
@@ -1979,6 +1991,7 @@ machine run_with_driver_ready(
 }
 
 machine run_with_catalog(
+    repo_root: @[u8],
     work_dir: @[u8],
     evaluator_exe: @[u8],
     evaluator_delta: @[u8],
@@ -2020,6 +2033,7 @@ machine run_with_catalog(
                 },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as drv_buf } -> {
                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? run_four_cases_with_drv(
+                        repo_root,
                         work_dir,
                         evaluator_exe,
                         evaluator_delta,
@@ -2053,6 +2067,7 @@ machine run_with_catalog(
 }
 
 machine run_four_cases_with_drv(
+    repo_root: @[u8],
     work_dir: @[u8],
     evaluator_exe: @[u8],
     evaluator_delta: @[u8],
@@ -2087,6 +2102,7 @@ machine run_four_cases_with_drv(
     let drv_slice: @[u8] = @drv_raw[0..|bytes_mod|::min_u64(drv_buf.length, drv_raw.length)];
 
     let r0: |runner_mod|::ControlEvalOutcome = blocks? run_one_captured_case(
+        repo_root,
         work_dir,
         evaluator_exe,
         evaluator_delta,
@@ -2110,6 +2126,7 @@ machine run_four_cases_with_drv(
         |runner_mod|::ControlEvalOutcome::Failed { reports_json as kept } -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move kept },
         |runner_mod|::ControlEvalOutcome::Ok { reports_json as j1 } ->
             match blocks? run_one_captured_case(
+                    repo_root,
                     work_dir,
                     evaluator_exe,
                     evaluator_delta,
@@ -2132,6 +2149,7 @@ machine run_four_cases_with_drv(
                 |runner_mod|::ControlEvalOutcome::Failed { reports_json as kept } -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move kept },
                 |runner_mod|::ControlEvalOutcome::Ok { reports_json as j2 } ->
                     match blocks? run_one_captured_case(
+                            repo_root,
                             work_dir,
                             evaluator_exe,
                             evaluator_delta,
@@ -2206,6 +2224,7 @@ machine run_four_cases_with_drv(
                                                                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as sys_row2_buf } -> {
                                                                             let sr2_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@sys_row2_buf.run);
                                                                             let outcome: |runner_mod|::ControlEvalOutcome = blocks? run_one_captured_case(
+                                                                                repo_root,
                                                                                 work_dir,
                                                                                 evaluator_exe,
                                                                                 evaluator_delta,
@@ -2278,6 +2297,7 @@ machine run_four_cases_with_drv(
 }
 
 machine run_single_installed_round(
+    repo_root: @[u8],
     work_dir: @[u8],
     evaluator_exe: @[u8],
     evaluator_delta: @[u8],
@@ -2356,6 +2376,7 @@ machine run_single_installed_round(
                                                 },
                                                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as sys_row_buf } -> {
                                                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? finish_single_round(
+                                                        repo_root,
                                                         work_dir,
                                                         evaluator_exe,
                                                         evaluator_delta,
@@ -2404,6 +2425,7 @@ machine run_single_installed_round(
     }
 
     machine finish_single_round(
+        repo_root: @[u8],
         work_dir: @[u8],
         evaluator_exe: @[u8],
         evaluator_delta: @[u8],
@@ -2435,6 +2457,7 @@ machine run_single_installed_round(
             true -> {
                 let record: [u8; 36] = deployment_record(sys_row);
                 blocks? run_single_with_cat(
+                    repo_root,
                     work_dir,
                     evaluator_exe,
                     evaluator_delta,
@@ -2460,6 +2483,7 @@ machine run_single_installed_round(
     }
 
     machine run_single_with_cat(
+        repo_root: @[u8],
         work_dir: @[u8],
         evaluator_exe: @[u8],
         evaluator_delta: @[u8],
@@ -2496,6 +2520,7 @@ machine run_single_installed_round(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as drv_buf } -> {
                         let d_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@drv_buf.run);
                         let outcome: |runner_mod|::ControlEvalOutcome = blocks? run_one_captured_case(
+                            repo_root,
                             work_dir,
                             evaluator_exe,
                             evaluator_delta,
@@ -2524,6 +2549,7 @@ machine run_single_installed_round(
 }
 
 machine run_one_captured_case(
+    repo_root: @[u8],
     work_dir: @[u8],
     evaluator_exe: @[u8],
     evaluator_delta: @[u8],
@@ -2560,6 +2586,7 @@ machine run_one_captured_case(
                     let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@req_buf.run);
                     let r_limit: u64 = |bytes_mod|::min_u64(req_buf.length, r_raw.length);
                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? submit_captured_to_evaluator(
+                        repo_root,
                         work_dir,
                         evaluator_exe,
                         evaluator_delta,
@@ -2581,6 +2608,7 @@ machine run_one_captured_case(
     }
 
     machine submit_captured_to_evaluator(
+        repo_root: @[u8],
         work_dir: @[u8],
         evaluator_exe: @[u8],
         evaluator_delta: @[u8],
@@ -2660,7 +2688,7 @@ machine run_one_captured_case(
                                                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as eval_payload } -> {
                                                                         let ep_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@eval_payload.run);
                                                                         let outcome: |runner_mod|::ControlEvalOutcome = blocks? |runner_mod|::evaluate_control_case(
-                                                                            work_dir,
+                                                                            repo_root,
                                                                             work_dir,
                                                                             label,
                                                                             evaluator_exe,

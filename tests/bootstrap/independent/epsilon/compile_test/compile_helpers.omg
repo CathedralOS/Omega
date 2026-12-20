@@ -157,13 +157,53 @@ public machine read_repo_file(
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_buffer } -> {
-                        let full_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@full_buffer.run);
-                        let full_limit: u64 = |byte_buffer|::min_u64(full_buffer.length, full_raw.length);
-                        let read_outcome: |byte_buffer|::BufferGrowOutcome = blocks? |byte_buffer|::read_file_exact(@full_raw[0..full_limit], move output);
+                        let full_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@full_buffer.run);
+                        let full_limit: u64 = |byte_buffer|::min_u64(full_buffer.length, full_bytes.length);
+                        let append_outcome: |byte_buffer|::BufferGrowOutcome = blocks? append_file_exact(@full_bytes[0..full_limit], move output);
                         |byte_buffer|::buffer_close(move full_buffer);
-                        read_outcome
+                        append_outcome
                     }
                 }
+        }
+    }
+
+    machine append_file_exact(
+        path: @[u8],
+        output: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_buffer|::buffer_open(4096u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as scratch_init } -> blocks? append_from_scratch(path, move scratch_init, move output)
+        }
+    }
+
+    machine append_from_scratch(
+        path: @[u8],
+        scratch_init: |byte_buffer|::ByteBuffer,
+        output: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? |byte_buffer|::read_file_exact(path, move scratch_init) {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |byte_buffer|::buffer_close(move kept);
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+            },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as loaded_buffer } -> {
+                let loaded_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@loaded_buffer.run);
+                let loaded_limit: u64 = |byte_buffer|::min_u64(loaded_buffer.length, loaded_bytes.length);
+                let pushed: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, @loaded_bytes[0..loaded_limit]);
+                |byte_buffer|::buffer_close(move loaded_buffer);
+                pushed
+            }
         }
     }
 }

@@ -856,31 +856,57 @@ machine verify_lexer_diagnostic(
                         |byte_buffer|::buffer_close(move kept);
                         false
                     },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as r1 } ->
-                        match |byte_buffer|::buffer_push_slice(move r1, word_slice) {
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as reference_tail } ->
+                        match |byte_buffer|::buffer_push_slice(move reference_tail, word_slice) {
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                 |byte_buffer|::buffer_close(move kept);
                                 false
                             },
-                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as ref_buf } -> {
-                                let exit_42: [u8; 5] = [0u8, 42u8, 0u8, 0u8, 0u8];
-                                let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ref_buf.run);
-                                let r_limit: u64 = |byte_buffer|::min_u64(ref_buf.length, r_raw.length);
-                                let checked: bool = blocks? check_diag_case(
-                                    work_dir,
-                                    diag_exe,
-                                    evaluator_exe,
-                                    closure,
-                                    diag_source,
-                                    word_slice,
-                                    @r_raw[0..r_limit],
-                                    @exit_42[..],
-                                    kw_bytes,
-                                    case_span
-                                );
-                                |byte_buffer|::buffer_close(move ref_buf);
-                                checked
-                            }
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as reference_buffer } ->
+                                match |byte_buffer|::buffer_open(32u64) {
+                                    |byte_buffer|::BufferOpenOutcome::Failed -> {
+                                        |byte_buffer|::buffer_close(move reference_buffer);
+                                        false
+                                    },
+                                    |byte_buffer|::BufferOpenOutcome::Ok { buffer as obs_init } ->
+                                        match |byte_buffer|::buffer_push_slice(move obs_init, kw_bytes) {
+                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                |byte_buffer|::buffer_close(move kept);
+                                                |byte_buffer|::buffer_close(move reference_buffer);
+                                                false
+                                            },
+                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as observation_tail } ->
+                                                match |byte_buffer|::buffer_push_slice(move observation_tail, case_span) {
+                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                        |byte_buffer|::buffer_close(move kept);
+                                                        |byte_buffer|::buffer_close(move reference_buffer);
+                                                        false
+                                                    },
+                                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as observation_buffer } -> {
+                                                        let exit_42: [u8; 5] = [0u8, 42u8, 0u8, 0u8, 0u8];
+                                                        let reference_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@reference_buffer.run);
+                                                        let reference_limit: u64 = |byte_buffer|::min_u64(reference_buffer.length, reference_bytes.length);
+                                                        let observation_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@observation_buffer.run);
+                                                        let observation_limit: u64 = |byte_buffer|::min_u64(observation_buffer.length, observation_bytes.length);
+                                                        let checked: bool = blocks? check_diag_case(
+                                                            work_dir,
+                                                            diag_exe,
+                                                            evaluator_exe,
+                                                            closure,
+                                                            diag_source,
+                                                            word_slice,
+                                                            @reference_bytes[0..reference_limit],
+                                                            @exit_42[..],
+                                                            kw_bytes,
+                                                            @observation_bytes[0..observation_limit]
+                                                        );
+                                                        |byte_buffer|::buffer_close(move observation_buffer);
+                                                        |byte_buffer|::buffer_close(move reference_buffer);
+                                                        checked
+                                                    }
+                                                }
+                                        }
+                                }
                         }
                 }
         }
@@ -1095,7 +1121,7 @@ machine verify_lexer_diagnostic(
                                                                     closure,
                                                                     diag_source,
                                                                     invalid_slice,
-                                                                    replacement,
+                                                                    site_in_orig,
                                                                     site_in_orig,
                                                                     reason_code,
                                                                     reference_name

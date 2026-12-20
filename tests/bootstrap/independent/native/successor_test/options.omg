@@ -1,0 +1,1183 @@
+// CLI option parsing for `native_successor_test` (`tests/bootstrap/independent/native/successor_test.py`).
+// Supports dynamic argument collection (`InsufficientStorage` growth, zero arg-count caps)
+// and pure slice-based token parsing for unit testing (`omega run --tests`).
+
+use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public data SuccessorOptions [linear] {
+    valid: bool;
+    show_help: bool;
+    exit_code: i32;
+    reuse_constructed: bool;
+    has_seed_compiler: bool;
+    seed_compiler_path: |bytes_mod|::ByteBuffer;
+    timeout_seconds: u64;
+    run_omega: bool;
+    run_omega_control: bool;
+    run_omega_utf8: bool;
+    run_literals: bool;
+    run_compile_epsilon: bool;
+    run_compile_omega: bool;
+    error_message: |bytes_mod|::ByteBuffer;
+}
+
+public machine close_successor_options(
+    options: SuccessorOptions
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let {
+        valid as _,
+        show_help as _,
+        exit_code as _,
+        reuse_constructed as _,
+        has_seed_compiler as _,
+        seed_compiler_path,
+        timeout_seconds as _,
+        run_omega as _,
+        run_omega_control as _,
+        run_omega_utf8 as _,
+        run_literals as _,
+        run_compile_epsilon as _,
+        run_compile_omega as _,
+        error_message
+    } = move options;
+    |bytes_mod|::buffer_close(move seed_compiler_path);
+    |bytes_mod|::buffer_close(move error_message);
+}
+
+public machine usage_text(
+) -> @[u8]
+    reaches none {
+    "usage: successor_test [--reuse-constructed] [--seed-compiler <path>] [--seconds <N>] [--omega] [--omega-control] [--omega-utf8] [--literals] [--compile-epsilon] [--compile-omega]"
+}
+
+machine open_buffer_or_trap(
+    initial_capacity: u64
+) -> |bytes_mod|::ByteBuffer
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |bytes_mod|::buffer_open(initial_capacity) {
+        |bytes_mod|::BufferOpenOutcome::Ok { buffer } -> move buffer,
+        |bytes_mod|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine invalid_options(
+    seed_buffer: |bytes_mod|::ByteBuffer,
+    error_buffer: |bytes_mod|::ByteBuffer,
+    message: @[u8]
+) -> SuccessorOptions
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable mutable_error: |bytes_mod|::ByteBuffer = move error_buffer;
+    |bytes_mod|::buffer_clear(@mutable mutable_error);
+    let final_error: |bytes_mod|::ByteBuffer = match |bytes_mod|::buffer_push_slice(move mutable_error, message) {
+        |bytes_mod|::BufferGrowOutcome::Ok { buffer as filled } -> move filled,
+        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+    };
+    SuccessorOptions {
+        valid: false,
+        show_help: false,
+        exit_code: 2i32,
+        reuse_constructed: false,
+        has_seed_compiler: false,
+        seed_compiler_path: move seed_buffer,
+        timeout_seconds: 0u64,
+        run_omega: false,
+        run_omega_control: false,
+        run_omega_utf8: false,
+        run_literals: false,
+        run_compile_epsilon: false,
+        run_compile_omega: false,
+        error_message: move final_error
+    }
+}
+
+machine help_options(
+    seed_buffer: |bytes_mod|::ByteBuffer,
+    error_buffer: |bytes_mod|::ByteBuffer
+) -> SuccessorOptions
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    SuccessorOptions {
+        valid: true,
+        show_help: true,
+        exit_code: 0i32,
+        reuse_constructed: false,
+        has_seed_compiler: false,
+        seed_compiler_path: move seed_buffer,
+        timeout_seconds: 0u64,
+        run_omega: false,
+        run_omega_control: false,
+        run_omega_utf8: false,
+        run_literals: false,
+        run_compile_epsilon: false,
+        run_compile_omega: false,
+        error_message: move error_buffer
+    }
+}
+
+public data ParsedTokenSummary [copy] {
+    valid: bool;
+    show_help: bool;
+    exit_code: i32;
+    reuse_constructed: bool;
+    has_seed_compiler: bool;
+    seed_token_index: u64;
+    timeout_seconds: u64;
+    run_omega: bool;
+    run_omega_control: bool;
+    run_omega_utf8: bool;
+    run_literals: bool;
+    run_compile_epsilon: bool;
+    run_compile_omega: bool;
+}
+
+public machine parse_successor_token_summary(
+    tokens: @[@[u8]]
+) -> ParsedTokenSummary
+    terminates?
+    reaches none {
+    step_summary(tokens, 0u64, false, false, 0u64, 0u64, false, false, false, false, false, false)
+
+    machine invalid_summary(
+    ) -> ParsedTokenSummary
+        reaches none {
+        ParsedTokenSummary {
+            valid: false,
+            show_help: false,
+            exit_code: 2i32,
+            reuse_constructed: false,
+            has_seed_compiler: false,
+            seed_token_index: 0u64,
+            timeout_seconds: 0u64,
+            run_omega: false,
+            run_omega_control: false,
+            run_omega_utf8: false,
+            run_literals: false,
+            run_compile_epsilon: false,
+            run_compile_omega: false
+        }
+    }
+
+    machine help_summary(
+    ) -> ParsedTokenSummary
+        reaches none {
+        ParsedTokenSummary {
+            valid: true,
+            show_help: true,
+            exit_code: 0i32,
+            reuse_constructed: false,
+            has_seed_compiler: false,
+            seed_token_index: 0u64,
+            timeout_seconds: 0u64,
+            run_omega: false,
+            run_omega_control: false,
+            run_omega_utf8: false,
+            run_literals: false,
+            run_compile_epsilon: false,
+            run_compile_omega: false
+        }
+    }
+
+    machine step_summary(
+        tokens: @[@[u8]],
+        token_index: u64,
+        reuse_constructed: bool,
+        has_seed_compiler: bool,
+        seed_token_index: u64,
+        timeout_seconds: u64,
+        run_omega: bool,
+        run_omega_control: bool,
+        run_omega_utf8: bool,
+        run_literals: bool,
+        run_compile_epsilon: bool,
+        run_compile_omega: bool
+    ) -> ParsedTokenSummary
+        requires token_index <= tokens.length
+        terminates by tokens.length - token_index
+        reaches none {
+        transition token_index >= tokens.length {
+            true ->
+                ParsedTokenSummary {
+                    valid: true,
+                    show_help: false,
+                    exit_code: 0i32,
+                    reuse_constructed: reuse_constructed,
+                    has_seed_compiler: has_seed_compiler,
+                    seed_token_index: seed_token_index,
+                    timeout_seconds: timeout_seconds,
+                    run_omega: run_omega,
+                    run_omega_control: run_omega_control,
+                    run_omega_utf8: run_omega_utf8,
+                    run_literals: run_literals,
+                    run_compile_epsilon: run_compile_epsilon,
+                    run_compile_omega: run_compile_omega
+                },
+            false -> {
+                let token: @[u8] = tokens[token_index];
+                match |bytes_mod|::bytes_equal(token, "--help") || |bytes_mod|::bytes_equal(token, "-h") {
+                    true -> help_summary(),
+                    false ->
+                        match |bytes_mod|::bytes_equal(token, "--reuse-constructed") {
+                            true ->
+                                step_summary(
+                                    tokens,
+                                    token_index + 1u64,
+                                    true,
+                                    has_seed_compiler,
+                                    seed_token_index,
+                                    timeout_seconds,
+                                    run_omega,
+                                    run_omega_control,
+                                    run_omega_utf8,
+                                    run_literals,
+                                    run_compile_epsilon,
+                                    run_compile_omega
+                                ),
+                            false ->
+                                match |bytes_mod|::bytes_equal(token, "--omega") {
+                                    true ->
+                                        step_summary(
+                                            tokens,
+                                            token_index + 1u64,
+                                            reuse_constructed,
+                                            has_seed_compiler,
+                                            seed_token_index,
+                                            timeout_seconds,
+                                            true,
+                                            run_omega_control,
+                                            run_omega_utf8,
+                                            run_literals,
+                                            run_compile_epsilon,
+                                            run_compile_omega
+                                        ),
+                                    false ->
+                                        match |bytes_mod|::bytes_equal(token, "--omega-control") {
+                                            true ->
+                                                step_summary(
+                                                    tokens,
+                                                    token_index + 1u64,
+                                                    reuse_constructed,
+                                                    has_seed_compiler,
+                                                    seed_token_index,
+                                                    timeout_seconds,
+                                                    run_omega,
+                                                    true,
+                                                    run_omega_utf8,
+                                                    run_literals,
+                                                    run_compile_epsilon,
+                                                    run_compile_omega
+                                                ),
+                                            false ->
+                                                match |bytes_mod|::bytes_equal(token, "--omega-utf8") {
+                                                    true ->
+                                                        step_summary(
+                                                            tokens,
+                                                            token_index + 1u64,
+                                                            reuse_constructed,
+                                                            has_seed_compiler,
+                                                            seed_token_index,
+                                                            timeout_seconds,
+                                                            run_omega,
+                                                            run_omega_control,
+                                                            true,
+                                                            run_literals,
+                                                            run_compile_epsilon,
+                                                            run_compile_omega
+                                                        ),
+                                                    false ->
+                                                        match |bytes_mod|::bytes_equal(token, "--literals") {
+                                                            true ->
+                                                                step_summary(
+                                                                    tokens,
+                                                                    token_index + 1u64,
+                                                                    reuse_constructed,
+                                                                    has_seed_compiler,
+                                                                    seed_token_index,
+                                                                    timeout_seconds,
+                                                                    run_omega,
+                                                                    run_omega_control,
+                                                                    run_omega_utf8,
+                                                                    true,
+                                                                    run_compile_epsilon,
+                                                                    run_compile_omega
+                                                                ),
+                                                            false ->
+                                                                match |bytes_mod|::bytes_equal(token, "--compile-epsilon") {
+                                                                    true ->
+                                                                        step_summary(
+                                                                            tokens,
+                                                                            token_index + 1u64,
+                                                                            reuse_constructed,
+                                                                            has_seed_compiler,
+                                                                            seed_token_index,
+                                                                            timeout_seconds,
+                                                                            run_omega,
+                                                                            run_omega_control,
+                                                                            run_omega_utf8,
+                                                                            run_literals,
+                                                                            true,
+                                                                            run_compile_omega
+                                                                        ),
+                                                                    false ->
+                                                                        match |bytes_mod|::bytes_equal(token, "--compile-omega") {
+                                                                            true ->
+                                                                                step_summary(
+                                                                                    tokens,
+                                                                                    token_index + 1u64,
+                                                                                    reuse_constructed,
+                                                                                    has_seed_compiler,
+                                                                                    seed_token_index,
+                                                                                    timeout_seconds,
+                                                                                    run_omega,
+                                                                                    run_omega_control,
+                                                                                    run_omega_utf8,
+                                                                                    run_literals,
+                                                                                    run_compile_epsilon,
+                                                                                    true
+                                                                                ),
+                                                                            false ->
+                                                                                step_summary_value(
+                                                                                    tokens,
+                                                                                    token_index,
+                                                                                    reuse_constructed,
+                                                                                    has_seed_compiler,
+                                                                                    seed_token_index,
+                                                                                    timeout_seconds,
+                                                                                    run_omega,
+                                                                                    run_omega_control,
+                                                                                    run_omega_utf8,
+                                                                                    run_literals,
+                                                                                    run_compile_epsilon,
+                                                                                    run_compile_omega
+                                                                                )
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine step_summary_value(
+        tokens: @[@[u8]],
+        token_index: u64,
+        reuse_constructed: bool,
+        has_seed_compiler: bool,
+        seed_token_index: u64,
+        timeout_seconds: u64,
+        run_omega: bool,
+        run_omega_control: bool,
+        run_omega_utf8: bool,
+        run_literals: bool,
+        run_compile_epsilon: bool,
+        run_compile_omega: bool
+    ) -> ParsedTokenSummary
+        requires token_index < tokens.length
+        terminates by tokens.length - token_index
+        reaches none {
+        let token: @[u8] = tokens[token_index];
+        let next_index: u64 = token_index + 1u64;
+        match |bytes_mod|::bytes_equal(token, "--seed-compiler") {
+            true ->
+                match next_index < tokens.length {
+                    false -> invalid_summary(),
+                    true ->
+                        match tokens[next_index].length == 0u64 {
+                            true -> invalid_summary(),
+                            false ->
+                                step_summary(
+                                    tokens,
+                                    token_index + 2u64,
+                                    reuse_constructed,
+                                    true,
+                                    next_index,
+                                    timeout_seconds,
+                                    run_omega,
+                                    run_omega_control,
+                                    run_omega_utf8,
+                                    run_literals,
+                                    run_compile_epsilon,
+                                    run_compile_omega
+                                )
+                        }
+                },
+            false ->
+                match |bytes_mod|::bytes_equal(token, "--seconds") {
+                    true ->
+                        match next_index < tokens.length {
+                            false -> invalid_summary(),
+                            true ->
+                                match |bytes_mod|::parse_u64_decimal(tokens[next_index]) {
+                                    |bytes_mod|::ParseU64Outcome::Invalid -> invalid_summary(),
+                                    |bytes_mod|::ParseU64Outcome::Ok { value as parsed_seconds } ->
+                                        match parsed_seconds == 0u64 {
+                                            true -> invalid_summary(),
+                                            false ->
+                                                step_summary(
+                                                    tokens,
+                                                    token_index + 2u64,
+                                                    reuse_constructed,
+                                                    has_seed_compiler,
+                                                    seed_token_index,
+                                                    parsed_seconds,
+                                                    run_omega,
+                                                    run_omega_control,
+                                                    run_omega_utf8,
+                                                    run_literals,
+                                                    run_compile_epsilon,
+                                                    run_compile_omega
+                                                )
+                                        }
+                                }
+                        },
+                    false -> invalid_summary()
+                }
+        }
+    }
+}
+
+public machine parse_successor_tokens(
+    tokens: @[@[u8]]
+) -> SuccessorOptions
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let seed_init: |bytes_mod|::ByteBuffer = open_buffer_or_trap(4096u64);
+    let err_init: |bytes_mod|::ByteBuffer = open_buffer_or_trap(4096u64);
+    step_token(tokens, 0u64, false, false, move seed_init, 0u64, false, false, false, false, false, false, move err_init)
+
+    machine step_token(
+        tokens: @[@[u8]],
+        token_index: u64,
+        reuse_constructed: bool,
+        has_seed_compiler: bool,
+        seed_buffer: |bytes_mod|::ByteBuffer,
+        timeout_seconds: u64,
+        run_omega: bool,
+        run_omega_control: bool,
+        run_omega_utf8: bool,
+        run_literals: bool,
+        run_compile_epsilon: bool,
+        run_compile_omega: bool,
+        error_buffer: |bytes_mod|::ByteBuffer
+    ) -> SuccessorOptions
+        requires token_index <= tokens.length
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition token_index >= tokens.length {
+            true ->
+                SuccessorOptions {
+                    valid: true,
+                    show_help: false,
+                    exit_code: 0i32,
+                    reuse_constructed: reuse_constructed,
+                    has_seed_compiler: has_seed_compiler,
+                    seed_compiler_path: move seed_buffer,
+                    timeout_seconds: timeout_seconds,
+                    run_omega: run_omega,
+                    run_omega_control: run_omega_control,
+                    run_omega_utf8: run_omega_utf8,
+                    run_literals: run_literals,
+                    run_compile_epsilon: run_compile_epsilon,
+                    run_compile_omega: run_compile_omega,
+                    error_message: move error_buffer
+                },
+            false -> {
+                let token: @[u8] = tokens[token_index];
+                match |bytes_mod|::bytes_equal(token, "--help") || |bytes_mod|::bytes_equal(token, "-h") {
+                    true -> help_options(move seed_buffer, move error_buffer),
+                    false ->
+                        match |bytes_mod|::bytes_equal(token, "--reuse-constructed") {
+                            true ->
+                                step_token(
+                                    tokens,
+                                    token_index + 1u64,
+                                    true,
+                                    has_seed_compiler,
+                                    move seed_buffer,
+                                    timeout_seconds,
+                                    run_omega,
+                                    run_omega_control,
+                                    run_omega_utf8,
+                                    run_literals,
+                                    run_compile_epsilon,
+                                    run_compile_omega,
+                                    move error_buffer
+                                ),
+                            false ->
+                                match |bytes_mod|::bytes_equal(token, "--omega") {
+                                    true ->
+                                        step_token(
+                                            tokens,
+                                            token_index + 1u64,
+                                            reuse_constructed,
+                                            has_seed_compiler,
+                                            move seed_buffer,
+                                            timeout_seconds,
+                                            true,
+                                            run_omega_control,
+                                            run_omega_utf8,
+                                            run_literals,
+                                            run_compile_epsilon,
+                                            run_compile_omega,
+                                            move error_buffer
+                                        ),
+                                    false ->
+                                        match |bytes_mod|::bytes_equal(token, "--omega-control") {
+                                            true ->
+                                                step_token(
+                                                    tokens,
+                                                    token_index + 1u64,
+                                                    reuse_constructed,
+                                                    has_seed_compiler,
+                                                    move seed_buffer,
+                                                    timeout_seconds,
+                                                    run_omega,
+                                                    true,
+                                                    run_omega_utf8,
+                                                    run_literals,
+                                                    run_compile_epsilon,
+                                                    run_compile_omega,
+                                                    move error_buffer
+                                                ),
+                                            false ->
+                                                match |bytes_mod|::bytes_equal(token, "--omega-utf8") {
+                                                    true ->
+                                                        step_token(
+                                                            tokens,
+                                                            token_index + 1u64,
+                                                            reuse_constructed,
+                                                            has_seed_compiler,
+                                                            move seed_buffer,
+                                                            timeout_seconds,
+                                                            run_omega,
+                                                            run_omega_control,
+                                                            true,
+                                                            run_literals,
+                                                            run_compile_epsilon,
+                                                            run_compile_omega,
+                                                            move error_buffer
+                                                        ),
+                                                    false ->
+                                                        step_remaining_flags(
+                                                            tokens,
+                                                            token_index,
+                                                            token,
+                                                            reuse_constructed,
+                                                            has_seed_compiler,
+                                                            move seed_buffer,
+                                                            timeout_seconds,
+                                                            run_omega,
+                                                            run_omega_control,
+                                                            run_omega_utf8,
+                                                            run_literals,
+                                                            run_compile_epsilon,
+                                                            run_compile_omega,
+                                                            move error_buffer
+                                                        )
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine step_remaining_flags(
+        tokens: @[@[u8]],
+        token_index: u64,
+        token: @[u8],
+        reuse_constructed: bool,
+        has_seed_compiler: bool,
+        seed_buffer: |bytes_mod|::ByteBuffer,
+        timeout_seconds: u64,
+        run_omega: bool,
+        run_omega_control: bool,
+        run_omega_utf8: bool,
+        run_literals: bool,
+        run_compile_epsilon: bool,
+        run_compile_omega: bool,
+        error_buffer: |bytes_mod|::ByteBuffer
+    ) -> SuccessorOptions
+        requires token_index < tokens.length
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |bytes_mod|::bytes_equal(token, "--literals") {
+            true ->
+                step_token(
+                    tokens,
+                    token_index + 1u64,
+                    reuse_constructed,
+                    has_seed_compiler,
+                    move seed_buffer,
+                    timeout_seconds,
+                    run_omega,
+                    run_omega_control,
+                    run_omega_utf8,
+                    true,
+                    run_compile_epsilon,
+                    run_compile_omega,
+                    move error_buffer
+                ),
+            false ->
+                match |bytes_mod|::bytes_equal(token, "--compile-epsilon") {
+                    true ->
+                        step_token(
+                            tokens,
+                            token_index + 1u64,
+                            reuse_constructed,
+                            has_seed_compiler,
+                            move seed_buffer,
+                            timeout_seconds,
+                            run_omega,
+                            run_omega_control,
+                            run_omega_utf8,
+                            run_literals,
+                            true,
+                            run_compile_omega,
+                            move error_buffer
+                        ),
+                    false ->
+                        match |bytes_mod|::bytes_equal(token, "--compile-omega") {
+                            true ->
+                                step_token(
+                                    tokens,
+                                    token_index + 1u64,
+                                    reuse_constructed,
+                                    has_seed_compiler,
+                                    move seed_buffer,
+                                    timeout_seconds,
+                                    run_omega,
+                                    run_omega_control,
+                                    run_omega_utf8,
+                                    run_literals,
+                                    run_compile_epsilon,
+                                    true,
+                                    move error_buffer
+                                ),
+                            false ->
+                                step_value_flags(
+                                    tokens,
+                                    token_index,
+                                    token,
+                                    reuse_constructed,
+                                    has_seed_compiler,
+                                    move seed_buffer,
+                                    timeout_seconds,
+                                    run_omega,
+                                    run_omega_control,
+                                    run_omega_utf8,
+                                    run_literals,
+                                    run_compile_epsilon,
+                                    run_compile_omega,
+                                    move error_buffer
+                                )
+                        }
+                }
+        }
+    }
+
+    machine step_value_flags(
+        tokens: @[@[u8]],
+        token_index: u64,
+        token: @[u8],
+        reuse_constructed: bool,
+        has_seed_compiler: bool,
+        seed_buffer: |bytes_mod|::ByteBuffer,
+        timeout_seconds: u64,
+        run_omega: bool,
+        run_omega_control: bool,
+        run_omega_utf8: bool,
+        run_literals: bool,
+        run_compile_epsilon: bool,
+        run_compile_omega: bool,
+        error_buffer: |bytes_mod|::ByteBuffer
+    ) -> SuccessorOptions
+        requires token_index < tokens.length
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let next_index: u64 = token_index + 1u64;
+        match |bytes_mod|::bytes_equal(token, "--seed-compiler") {
+            true ->
+                match next_index < tokens.length {
+                    false -> invalid_options(move seed_buffer, move error_buffer, "missing --seed-compiler path"),
+                    true -> {
+                        let path_token: @[u8] = tokens[next_index];
+                        transition path_token.length == 0u64 {
+                            true -> invalid_options(move seed_buffer, move error_buffer, "empty --seed-compiler path"),
+                            false -> {
+                                mutable active_seed: |bytes_mod|::ByteBuffer = move seed_buffer;
+                                |bytes_mod|::buffer_clear(@mutable active_seed);
+                                match |bytes_mod|::buffer_push_slice(move active_seed, path_token) {
+                                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                        invalid_options(move kept, move error_buffer, "failed to store --seed-compiler path"),
+                                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready_seed } ->
+                                        step_token(
+                                            tokens,
+                                            token_index + 2u64,
+                                            reuse_constructed,
+                                            true,
+                                            move ready_seed,
+                                            timeout_seconds,
+                                            run_omega,
+                                            run_omega_control,
+                                            run_omega_utf8,
+                                            run_literals,
+                                            run_compile_epsilon,
+                                            run_compile_omega,
+                                            move error_buffer
+                                        )
+                                }
+                            }
+                        }
+                    }
+                },
+            false ->
+                match |bytes_mod|::bytes_equal(token, "--seconds") {
+                    true ->
+                        match next_index < tokens.length {
+                            false -> invalid_options(move seed_buffer, move error_buffer, "missing --seconds value"),
+                            true -> {
+                                let seconds_token: @[u8] = tokens[next_index];
+                                match |bytes_mod|::parse_u64_decimal(seconds_token) {
+                                    |bytes_mod|::ParseU64Outcome::Invalid -> invalid_options(move seed_buffer, move error_buffer, "--seconds must be positive"),
+                                    |bytes_mod|::ParseU64Outcome::Ok { value as parsed_seconds } ->
+                                        match parsed_seconds == 0u64 {
+                                            true -> invalid_options(move seed_buffer, move error_buffer, "--seconds must be positive"),
+                                            false ->
+                                                step_token(
+                                                    tokens,
+                                                    token_index + 2u64,
+                                                    reuse_constructed,
+                                                    has_seed_compiler,
+                                                    move seed_buffer,
+                                                    parsed_seconds,
+                                                    run_omega,
+                                                    run_omega_control,
+                                                    run_omega_utf8,
+                                                    run_literals,
+                                                    run_compile_epsilon,
+                                                    run_compile_omega,
+                                                    move error_buffer
+                                                )
+                                        }
+                                }
+                            }
+                        },
+                    false -> invalid_options(move seed_buffer, move error_buffer, "unrecognized argument")
+                }
+        }
+    }
+}
+
+public machine parse_successor_process_arguments(
+) -> SuccessorOptions
+    terminates?
+    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+    crashes? Trap
+    crashes? Abort {
+    match |bytes_mod|::arg_list_collect() {
+        |bytes_mod|::ArgListOutcome::Failed -> invalid_options(open_buffer_or_trap(4096u64), open_buffer_or_trap(4096u64), "failed to read arguments"),
+        |bytes_mod|::ArgListOutcome::Ok { list as arguments } -> {
+            let options: SuccessorOptions = parse_from_arg_list(@arguments);
+            |bytes_mod|::arg_list_close(move arguments);
+            options
+        }
+    }
+
+    machine parse_from_arg_list(
+        arguments: @|bytes_mod|::ArgList
+    ) -> SuccessorOptions
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let arena_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@arguments.arena.run);
+        let seed_init: |bytes_mod|::ByteBuffer = open_buffer_or_trap(4096u64);
+        let err_init: |bytes_mod|::ByteBuffer = open_buffer_or_trap(4096u64);
+        step_arg(arguments, arena_bytes, 0u64, false, false, move seed_init, 0u64, false, false, false, false, false, false, move err_init)
+    }
+
+    machine read_token_slice<'arena>(
+        arguments: @|bytes_mod|::ArgList,
+        arena_bytes: @'arena [u8],
+        argument_index: u64
+    ) -> @'arena [u8] {
+        let span: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(arguments, argument_index);
+        transition span.valid && span.start <= arena_bytes.length && span.length <= arena_bytes.length - span.start {
+            true -> (@arena_bytes[span.start..span.start + span.length]),
+            false -> (@arena_bytes[0..0])
+        }
+    }
+
+    machine step_arg(
+        arguments: @|bytes_mod|::ArgList,
+        arena_bytes: @[u8],
+        argument_index: u64,
+        reuse_constructed: bool,
+        has_seed_compiler: bool,
+        seed_buffer: |bytes_mod|::ByteBuffer,
+        timeout_seconds: u64,
+        run_omega: bool,
+        run_omega_control: bool,
+        run_omega_utf8: bool,
+        run_literals: bool,
+        run_compile_epsilon: bool,
+        run_compile_omega: bool,
+        error_buffer: |bytes_mod|::ByteBuffer
+    ) -> SuccessorOptions
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition argument_index >= arguments.count {
+            true ->
+                SuccessorOptions {
+                    valid: true,
+                    show_help: false,
+                    exit_code: 0i32,
+                    reuse_constructed: reuse_constructed,
+                    has_seed_compiler: has_seed_compiler,
+                    seed_compiler_path: move seed_buffer,
+                    timeout_seconds: timeout_seconds,
+                    run_omega: run_omega,
+                    run_omega_control: run_omega_control,
+                    run_omega_utf8: run_omega_utf8,
+                    run_literals: run_literals,
+                    run_compile_epsilon: run_compile_epsilon,
+                    run_compile_omega: run_compile_omega,
+                    error_message: move error_buffer
+                },
+            false -> {
+                let token: @[u8] = read_token_slice(arguments, arena_bytes, argument_index);
+                transition token.length == 0u64 {
+                    true -> invalid_options(move seed_buffer, move error_buffer, "empty argument"),
+                    false ->
+                        match |bytes_mod|::bytes_equal(token, "--help") || |bytes_mod|::bytes_equal(token, "-h") {
+                            true -> help_options(move seed_buffer, move error_buffer),
+                            false ->
+                                match |bytes_mod|::bytes_equal(token, "--reuse-constructed") {
+                                    true ->
+                                        step_arg(
+                                            arguments,
+                                            arena_bytes,
+                                            argument_index + 1u64,
+                                            true,
+                                            has_seed_compiler,
+                                            move seed_buffer,
+                                            timeout_seconds,
+                                            run_omega,
+                                            run_omega_control,
+                                            run_omega_utf8,
+                                            run_literals,
+                                            run_compile_epsilon,
+                                            run_compile_omega,
+                                            move error_buffer
+                                        ),
+                                    false ->
+                                        match |bytes_mod|::bytes_equal(token, "--omega") {
+                                            true ->
+                                                step_arg(
+                                                    arguments,
+                                                    arena_bytes,
+                                                    argument_index + 1u64,
+                                                    reuse_constructed,
+                                                    has_seed_compiler,
+                                                    move seed_buffer,
+                                                    timeout_seconds,
+                                                    true,
+                                                    run_omega_control,
+                                                    run_omega_utf8,
+                                                    run_literals,
+                                                    run_compile_epsilon,
+                                                    run_compile_omega,
+                                                    move error_buffer
+                                                ),
+                                            false ->
+                                                match |bytes_mod|::bytes_equal(token, "--omega-control") {
+                                                    true ->
+                                                        step_arg(
+                                                            arguments,
+                                                            arena_bytes,
+                                                            argument_index + 1u64,
+                                                            reuse_constructed,
+                                                            has_seed_compiler,
+                                                            move seed_buffer,
+                                                            timeout_seconds,
+                                                            run_omega,
+                                                            true,
+                                                            run_omega_utf8,
+                                                            run_literals,
+                                                            run_compile_epsilon,
+                                                            run_compile_omega,
+                                                            move error_buffer
+                                                        ),
+                                                    false ->
+                                                        step_arg_more(
+                                                            arguments,
+                                                            arena_bytes,
+                                                            argument_index,
+                                                            token,
+                                                            reuse_constructed,
+                                                            has_seed_compiler,
+                                                            move seed_buffer,
+                                                            timeout_seconds,
+                                                            run_omega,
+                                                            run_omega_control,
+                                                            run_omega_utf8,
+                                                            run_literals,
+                                                            run_compile_epsilon,
+                                                            run_compile_omega,
+                                                            move error_buffer
+                                                        )
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine step_arg_more(
+        arguments: @|bytes_mod|::ArgList,
+        arena_bytes: @[u8],
+        argument_index: u64,
+        token: @[u8],
+        reuse_constructed: bool,
+        has_seed_compiler: bool,
+        seed_buffer: |bytes_mod|::ByteBuffer,
+        timeout_seconds: u64,
+        run_omega: bool,
+        run_omega_control: bool,
+        run_omega_utf8: bool,
+        run_literals: bool,
+        run_compile_epsilon: bool,
+        run_compile_omega: bool,
+        error_buffer: |bytes_mod|::ByteBuffer
+    ) -> SuccessorOptions
+        requires argument_index < arguments.count
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |bytes_mod|::bytes_equal(token, "--omega-utf8") {
+            true ->
+                step_arg(
+                    arguments,
+                    arena_bytes,
+                    argument_index + 1u64,
+                    reuse_constructed,
+                    has_seed_compiler,
+                    move seed_buffer,
+                    timeout_seconds,
+                    run_omega,
+                    run_omega_control,
+                    true,
+                    run_literals,
+                    run_compile_epsilon,
+                    run_compile_omega,
+                    move error_buffer
+                ),
+            false ->
+                match |bytes_mod|::bytes_equal(token, "--literals") {
+                    true ->
+                        step_arg(
+                            arguments,
+                            arena_bytes,
+                            argument_index + 1u64,
+                            reuse_constructed,
+                            has_seed_compiler,
+                            move seed_buffer,
+                            timeout_seconds,
+                            run_omega,
+                            run_omega_control,
+                            run_omega_utf8,
+                            true,
+                            run_compile_epsilon,
+                            run_compile_omega,
+                            move error_buffer
+                        ),
+                    false ->
+                        match |bytes_mod|::bytes_equal(token, "--compile-epsilon") {
+                            true ->
+                                step_arg(
+                                    arguments,
+                                    arena_bytes,
+                                    argument_index + 1u64,
+                                    reuse_constructed,
+                                    has_seed_compiler,
+                                    move seed_buffer,
+                                    timeout_seconds,
+                                    run_omega,
+                                    run_omega_control,
+                                    run_omega_utf8,
+                                    run_literals,
+                                    true,
+                                    run_compile_omega,
+                                    move error_buffer
+                                ),
+                            false ->
+                                match |bytes_mod|::bytes_equal(token, "--compile-omega") {
+                                    true ->
+                                        step_arg(
+                                            arguments,
+                                            arena_bytes,
+                                            argument_index + 1u64,
+                                            reuse_constructed,
+                                            has_seed_compiler,
+                                            move seed_buffer,
+                                            timeout_seconds,
+                                            run_omega,
+                                            run_omega_control,
+                                            run_omega_utf8,
+                                            run_literals,
+                                            run_compile_epsilon,
+                                            true,
+                                            move error_buffer
+                                        ),
+                                    false ->
+                                        step_arg_value(
+                                            arguments,
+                                            arena_bytes,
+                                            argument_index,
+                                            token,
+                                            reuse_constructed,
+                                            has_seed_compiler,
+                                            move seed_buffer,
+                                            timeout_seconds,
+                                            run_omega,
+                                            run_omega_control,
+                                            run_omega_utf8,
+                                            run_literals,
+                                            run_compile_epsilon,
+                                            run_compile_omega,
+                                            move error_buffer
+                                        )
+                                }
+                        }
+                }
+        }
+    }
+
+    machine step_arg_value(
+        arguments: @|bytes_mod|::ArgList,
+        arena_bytes: @[u8],
+        argument_index: u64,
+        token: @[u8],
+        reuse_constructed: bool,
+        has_seed_compiler: bool,
+        seed_buffer: |bytes_mod|::ByteBuffer,
+        timeout_seconds: u64,
+        run_omega: bool,
+        run_omega_control: bool,
+        run_omega_utf8: bool,
+        run_literals: bool,
+        run_compile_epsilon: bool,
+        run_compile_omega: bool,
+        error_buffer: |bytes_mod|::ByteBuffer
+    ) -> SuccessorOptions
+        requires argument_index < arguments.count
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let next_index: u64 = argument_index +| 1u64;
+        match |bytes_mod|::bytes_equal(token, "--seed-compiler") {
+            true ->
+                match next_index < arguments.count {
+                    false -> invalid_options(move seed_buffer, move error_buffer, "missing --seed-compiler path"),
+                    true -> {
+                        let path_token: @[u8] = read_token_slice(arguments, arena_bytes, next_index);
+                        transition path_token.length == 0u64 {
+                            true -> invalid_options(move seed_buffer, move error_buffer, "empty --seed-compiler path"),
+                            false -> {
+                                mutable active_seed: |bytes_mod|::ByteBuffer = move seed_buffer;
+                                |bytes_mod|::buffer_clear(@mutable active_seed);
+                                match |bytes_mod|::buffer_push_slice(move active_seed, path_token) {
+                                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                        invalid_options(move kept, move error_buffer, "failed to store --seed-compiler path"),
+                                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready_seed } ->
+                                        step_arg(
+                                            arguments,
+                                            arena_bytes,
+                                            argument_index +| 2u64,
+                                            reuse_constructed,
+                                            true,
+                                            move ready_seed,
+                                            timeout_seconds,
+                                            run_omega,
+                                            run_omega_control,
+                                            run_omega_utf8,
+                                            run_literals,
+                                            run_compile_epsilon,
+                                            run_compile_omega,
+                                            move error_buffer
+                                        )
+                                }
+                            }
+                        }
+                    }
+                },
+            false ->
+                match |bytes_mod|::bytes_equal(token, "--seconds") {
+                    true ->
+                        match next_index < arguments.count {
+                            false -> invalid_options(move seed_buffer, move error_buffer, "missing --seconds value"),
+                            true -> {
+                                let seconds_token: @[u8] = read_token_slice(arguments, arena_bytes, next_index);
+                                match |bytes_mod|::parse_u64_decimal(seconds_token) {
+                                    |bytes_mod|::ParseU64Outcome::Invalid -> invalid_options(move seed_buffer, move error_buffer, "--seconds must be positive"),
+                                    |bytes_mod|::ParseU64Outcome::Ok { value as parsed_seconds } ->
+                                        match parsed_seconds == 0u64 {
+                                            true -> invalid_options(move seed_buffer, move error_buffer, "--seconds must be positive"),
+                                            false ->
+                                                step_arg(
+                                                    arguments,
+                                                    arena_bytes,
+                                                    argument_index +| 2u64,
+                                                    reuse_constructed,
+                                                    has_seed_compiler,
+                                                    move seed_buffer,
+                                                    parsed_seconds,
+                                                    run_omega,
+                                                    run_omega_control,
+                                                    run_omega_utf8,
+                                                    run_literals,
+                                                    run_compile_epsilon,
+                                                    run_compile_omega,
+                                                    move error_buffer
+                                                )
+                                        }
+                                }
+                            }
+                        },
+                    false -> invalid_options(move seed_buffer, move error_buffer, "unrecognized argument")
+                }
+        }
+    }
+}

@@ -492,19 +492,19 @@ public machine observe_alpha_tape(
             3u8 -> {
                 let destination_reg: u8 = read_byte_mem(@mem, pc +| 1u64);
                 let source_reg: u8 = read_byte_mem(@mem, pc +| 2u64);
-                regs[destination_reg as u64] = regs[destination_reg as u64] +| regs[source_reg as u64];
+                regs[destination_reg as u64] = regs[destination_reg as u64] +% regs[source_reg as u64];
                 run_loop(move mem, regs, sp, pc +| 3u64, stdin_bytes, ipos, move out_buf)
             },
             4u8 -> {
                 let destination_reg: u8 = read_byte_mem(@mem, pc +| 1u64);
                 let source_reg: u8 = read_byte_mem(@mem, pc +| 2u64);
-                regs[destination_reg as u64] = regs[destination_reg as u64] -| regs[source_reg as u64];
+                regs[destination_reg as u64] = regs[destination_reg as u64] -% regs[source_reg as u64];
                 run_loop(move mem, regs, sp, pc +| 3u64, stdin_bytes, ipos, move out_buf)
             },
             5u8 -> {
                 let destination_reg: u8 = read_byte_mem(@mem, pc +| 1u64);
                 let source_reg: u8 = read_byte_mem(@mem, pc +| 2u64);
-                regs[destination_reg as u64] = regs[destination_reg as u64] *| regs[source_reg as u64];
+                regs[destination_reg as u64] = regs[destination_reg as u64] *% regs[source_reg as u64];
                 run_loop(move mem, regs, sp, pc +| 3u64, stdin_bytes, ipos, move out_buf)
             },
             6u8 -> exec_div_mod(move mem, regs, sp, pc, true, stdin_bytes, ipos, move out_buf),
@@ -685,7 +685,7 @@ public machine observe_alpha_tape(
             },
             19u8 -> {
                 let target: u64 = read_u64_mem(@mem, pc +| 1u64);
-                let next_sp: u64 = sp -| 8u64;
+                let next_sp: u64 = sp -% 8u64;
                 match check_addr_range(next_sp, 8u64) {
                     false -> {
                         sparse_close(move mem);
@@ -727,7 +727,7 @@ public machine observe_alpha_tape(
                     },
                     true -> {
                         let target: u64 = read_u64_mem(@mem, sp);
-                        run_loop(move mem, regs, sp +| 8u64, target, stdin_bytes, ipos, move out_buf)
+                        run_loop(move mem, regs, sp +% 8u64, target, stdin_bytes, ipos, move out_buf)
                     }
                 },
             _ -> {
