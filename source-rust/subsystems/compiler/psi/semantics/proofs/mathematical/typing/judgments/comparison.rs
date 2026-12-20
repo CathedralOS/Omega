@@ -108,6 +108,22 @@ pub(super) enum TypeTail {
         functions: Terms,
         scrutinees: Terms,
     },
+    IdentityElim {
+        motives: Terms,
+        bases: Terms,
+        endpoints: Terms,
+        proofs: Terms,
+        ty: TermHandle,
+        fixed: Terms,
+        proof_type: TermHandle,
+    },
+    BoxElim {
+        motives: Terms,
+        bodies: Terms,
+        scrutinees: Terms,
+        payload: TermHandle,
+        box_type: TermHandle,
+    },
 }
 
 pub(super) enum Elimination {
@@ -117,16 +133,16 @@ pub(super) enum Elimination {
         one: Terms,
         scrutinees: Terms,
     },
-    Identity {
+    IdentityBases {
         motive: TermHandle,
         bases: Terms,
-        endpoints: Terms,
-        proofs: Terms,
+        ty: TermHandle,
+        fixed: TermHandle,
     },
-    Box {
+    BoxBodies {
         motive: TermHandle,
         bodies: Terms,
-        scrutinees: Terms,
+        payload: TermHandle,
     },
 }
 
@@ -174,16 +190,38 @@ pub(super) struct CaseZeroWork<'a> {
     retained: Retention<'a>,
 }
 
-pub(super) struct IdentityProofTypeWork<'a> {
-    motive: TermHandle,
+pub(super) struct IdentityLeftProofTypeWork<'a> {
+    motives: Terms,
     bases: Terms,
     endpoints: Terms,
     proofs: Terms,
     retained: Retention<'a>,
 }
 
+pub(super) struct IdentityRightProofTypeWork<'a> {
+    motives: Terms,
+    bases: Terms,
+    endpoints: Terms,
+    proofs: Terms,
+    left_ty: TermHandle,
+    left_fixed: TermHandle,
+    proof_type: TermHandle,
+    retained: Retention<'a>,
+}
+
+pub(super) struct IdentityFixedWork<'a> {
+    motives: Terms,
+    bases: Terms,
+    endpoints: Terms,
+    proofs: Terms,
+    ty: TermHandle,
+    fixed: TermHandle,
+    proof_type: TermHandle,
+    retained: Retention<'a>,
+}
+
 pub(super) struct IdentityEndpointsWork<'a> {
-    motive: TermHandle,
+    motives: Terms,
     bases: Terms,
     proofs: Terms,
     ty: TermHandle,
@@ -193,7 +231,7 @@ pub(super) struct IdentityEndpointsWork<'a> {
 }
 
 pub(super) struct IdentityProofsWork<'a> {
-    motive: TermHandle,
+    motives: Terms,
     bases: Terms,
     ty: TermHandle,
     fixed: TermHandle,
@@ -214,15 +252,24 @@ pub(super) struct SquashScrutineesWork<'a> {
     retained: Retention<'a>,
 }
 
-pub(super) struct BoxTypeWork<'a> {
-    motive: TermHandle,
+pub(super) struct BoxLeftScrutineeTypeWork<'a> {
+    motives: Terms,
     bodies: Terms,
     scrutinees: Terms,
     retained: Retention<'a>,
 }
 
+pub(super) struct BoxRightScrutineeTypeWork<'a> {
+    motives: Terms,
+    bodies: Terms,
+    scrutinees: Terms,
+    left_payload: TermHandle,
+    box_type: TermHandle,
+    retained: Retention<'a>,
+}
+
 pub(super) struct BoxScrutineesWork<'a> {
-    motive: TermHandle,
+    motives: Terms,
     bodies: Terms,
     payload: TermHandle,
     retained: Retention<'a>,
@@ -260,12 +307,15 @@ pub(super) enum Work<'a> {
     MotivesCompared(Box<MotivesComparedWork<'a>>),
     CaseScrutinees(Box<CaseScrutineesWork<'a>>),
     CaseZero(Box<CaseZeroWork<'a>>),
-    IdentityProofType(Box<IdentityProofTypeWork<'a>>),
+    IdentityLeftProofType(Box<IdentityLeftProofTypeWork<'a>>),
+    IdentityRightProofType(Box<IdentityRightProofTypeWork<'a>>),
+    IdentityFixed(Box<IdentityFixedWork<'a>>),
     IdentityEndpoints(Box<IdentityEndpointsWork<'a>>),
     IdentityProofs(Box<IdentityProofsWork<'a>>),
     SquashType(Box<SquashTypeWork<'a>>),
     SquashScrutinees(Box<SquashScrutineesWork<'a>>),
-    BoxType(Box<BoxTypeWork<'a>>),
+    BoxLeftScrutineeType(Box<BoxLeftScrutineeTypeWork<'a>>),
+    BoxRightScrutineeType(Box<BoxRightScrutineeTypeWork<'a>>),
     BoxScrutinees(Box<BoxScrutineesWork<'a>>),
 }
 
@@ -753,15 +803,15 @@ fn enter_heads<'a>(
                 endpoint: re,
                 proof: rp,
             },
-        ) => motives(
-            terms(lm, rm),
-            Elimination::Identity {
-                motive: lm,
+        ) => infer(
+            lp,
+            Work::IdentityLeftProofType(Box::new(IdentityLeftProofTypeWork {
+                motives: terms(lm, rm),
                 bases: terms(lb, rb),
                 endpoints: terms(le, re),
                 proofs: terms(lp, rp),
-            },
-            retained,
+                retained,
+            })),
         ),
         (&Term::Squash { ty: left }, &Term::Squash { ty: right })
         | (&Term::Box { ty: left }, &Term::Box { ty: right }) => {
@@ -830,14 +880,14 @@ fn enter_heads<'a>(
                 body: rb,
                 scrutinee: rs,
             },
-        ) => motives(
-            terms(lm, rm),
-            Elimination::Box {
-                motive: lm,
+        ) => infer(
+            ls,
+            Work::BoxLeftScrutineeType(Box::new(BoxLeftScrutineeTypeWork {
+                motives: terms(lm, rm),
                 bodies: terms(lb, rb),
                 scrutinees: terms(ls, rs),
-            },
-            retained,
+                retained,
+            })),
         ),
         (&Term::Pair { first, second }, _) => {
             let ty = head(arena, context, shared_type, budget, retained)?;
@@ -1065,6 +1115,42 @@ impl<'a> Work<'a> {
                             retained,
                         })),
                     ),
+                    TypeTail::IdentityElim {
+                        motives,
+                        bases,
+                        endpoints,
+                        proofs,
+                        ty,
+                        fixed,
+                        proof_type,
+                    } => compare(
+                        fixed.at(ty, retained),
+                        Some(Self::IdentityFixed(Box::new(IdentityFixedWork {
+                            motives,
+                            bases,
+                            endpoints,
+                            proofs,
+                            ty,
+                            fixed: fixed.left,
+                            proof_type,
+                            retained,
+                        }))),
+                    ),
+                    TypeTail::BoxElim {
+                        motives,
+                        bodies,
+                        scrutinees,
+                        payload,
+                        box_type,
+                    } => compare(
+                        scrutinees.at(box_type, retained),
+                        Some(Self::BoxScrutinees(Box::new(BoxScrutineesWork {
+                            motives,
+                            bodies,
+                            payload,
+                            retained,
+                        }))),
+                    ),
                 }
             }
             Self::BinderCodomainSort {
@@ -1116,9 +1202,11 @@ impl<'a> Work<'a> {
                     } else if functions.left == functions.right {
                         compare(arguments.at(domain, retained), None)
                     } else {
+                        // Compare functions first so arguments are compared at `domain`
+                        // only after both function heads agree on their function type.
                         compare(
-                            arguments.at(domain, retained),
-                            Some(Self::ThenCompare(functions.at(function_type, retained))),
+                            functions.at(function_type, retained),
+                            Some(Self::ThenCompare(arguments.at(domain, retained))),
                         )
                     }
                 } else {
@@ -1170,34 +1258,31 @@ impl<'a> Work<'a> {
                             }))),
                         )
                     }
-                    Elimination::Identity {
+                    Elimination::IdentityBases {
                         motive,
                         bases,
-                        endpoints,
-                        proofs,
-                    } => infer(
-                        proofs.left,
-                        Self::IdentityProofType(Box::new(IdentityProofTypeWork {
-                            motive,
-                            bases,
-                            endpoints,
-                            proofs,
-                            retained,
-                        })),
-                    ),
-                    Elimination::Box {
+                        ty,
+                        fixed,
+                    } => {
+                        let refl = arena.insert(Term::Refl { ty, value: fixed });
+                        let fixed = arena.insert(Term::Apply {
+                            function: motive,
+                            argument: fixed,
+                        });
+                        let shared = arena.insert(Term::Apply {
+                            function: fixed,
+                            argument: refl,
+                        });
+                        compare(bases.at(shared, retained), None)
+                    }
+                    Elimination::BoxBodies {
                         motive,
                         bodies,
-                        scrutinees,
-                    } => infer(
-                        scrutinees.left,
-                        Self::BoxType(Box::new(BoxTypeWork {
-                            motive,
-                            bodies,
-                            scrutinees,
-                            retained,
-                        })),
-                    ),
+                        payload,
+                    } => {
+                        let shared = box_body_type(arena, payload, motive);
+                        compare(bodies.at(shared, retained), None)
+                    }
                 }
             }
             Self::CaseScrutinees(work) => {
@@ -1240,9 +1325,9 @@ impl<'a> Work<'a> {
                 });
                 compare(one.at(shared, retained), None)
             }
-            Self::IdentityProofType(work) => {
-                let IdentityProofTypeWork {
-                    motive,
+            Self::IdentityLeftProofType(work) => {
+                let IdentityLeftProofTypeWork {
+                    motives,
                     bases,
                     endpoints,
                     proofs,
@@ -1250,28 +1335,94 @@ impl<'a> Work<'a> {
                 } = *work;
                 let proof_type = head(arena, context, value.require_inferred(), budget, retained)?;
                 if let Term::Id {
-                    ty, left: fixed, ..
+                    ty: left_ty,
+                    left: left_fixed,
+                    ..
                 } = *arena.node(proof_type)
                 {
-                    compare(
-                        endpoints.at(ty, retained),
-                        Some(Self::IdentityEndpoints(Box::new(IdentityEndpointsWork {
-                            motive,
+                    infer(
+                        proofs.right,
+                        Self::IdentityRightProofType(Box::new(IdentityRightProofTypeWork {
+                            motives,
                             bases,
+                            endpoints,
                             proofs,
-                            ty,
-                            fixed,
+                            left_ty,
+                            left_fixed,
                             proof_type,
                             retained,
-                        }))),
+                        })),
                     )
                 } else {
                     Step::Complete(false)
                 }
             }
+            Self::IdentityRightProofType(work) => {
+                let IdentityRightProofTypeWork {
+                    motives,
+                    bases,
+                    endpoints,
+                    proofs,
+                    left_ty,
+                    left_fixed,
+                    proof_type,
+                    retained,
+                } = *work;
+                let right_proof_type =
+                    head(arena, context, value.require_inferred(), budget, retained)?;
+                if let Term::Id {
+                    ty: right_ty,
+                    left: right_fixed,
+                    ..
+                } = *arena.node(right_proof_type)
+                {
+                    type_comparison(
+                        terms(left_ty, right_ty),
+                        TypeTail::IdentityElim {
+                            motives,
+                            bases,
+                            endpoints,
+                            proofs,
+                            ty: left_ty,
+                            fixed: terms(left_fixed, right_fixed),
+                            proof_type,
+                        },
+                        retained,
+                    )
+                } else {
+                    Step::Complete(false)
+                }
+            }
+            Self::IdentityFixed(work) => {
+                let IdentityFixedWork {
+                    motives,
+                    bases,
+                    endpoints,
+                    proofs,
+                    ty,
+                    fixed,
+                    proof_type,
+                    retained,
+                } = *work;
+                if !value.require_converted() {
+                    return Ok(Step::Complete(false));
+                }
+                compare(
+                    endpoints.at(ty, retained),
+                    Some(Self::IdentityEndpoints(Box::new(IdentityEndpointsWork {
+                        motives,
+                        bases,
+                        proofs,
+                        ty,
+                        fixed,
+                        proof_type,
+                        retained,
+                    }))),
+                )
+            }
             Self::IdentityEndpoints(work) => {
                 let IdentityEndpointsWork {
-                    motive,
+                    motives,
                     bases,
                     proofs,
                     ty,
@@ -1285,7 +1436,7 @@ impl<'a> Work<'a> {
                 compare(
                     proofs.at(proof_type, retained),
                     Some(Self::IdentityProofs(Box::new(IdentityProofsWork {
-                        motive,
+                        motives,
                         bases,
                         ty,
                         fixed,
@@ -1295,7 +1446,7 @@ impl<'a> Work<'a> {
             }
             Self::IdentityProofs(work) => {
                 let IdentityProofsWork {
-                    motive,
+                    motives: motive_terms,
                     bases,
                     ty,
                     fixed,
@@ -1304,16 +1455,16 @@ impl<'a> Work<'a> {
                 if !value.require_converted() {
                     return Ok(Step::Complete(false));
                 }
-                let refl = arena.insert(Term::Refl { ty, value: fixed });
-                let fixed = arena.insert(Term::Apply {
-                    function: motive,
-                    argument: fixed,
-                });
-                let shared = arena.insert(Term::Apply {
-                    function: fixed,
-                    argument: refl,
-                });
-                compare(bases.at(shared, retained), None)
+                motives(
+                    motive_terms,
+                    Elimination::IdentityBases {
+                        motive: motive_terms.left,
+                        bases,
+                        ty,
+                        fixed,
+                    },
+                    retained,
+                )
             }
             Self::SquashType(work) => {
                 let SquashTypeWork {
@@ -1354,23 +1505,52 @@ impl<'a> Work<'a> {
                 });
                 compare(functions.at(shared, retained), None)
             }
-            Self::BoxType(work) => {
-                let BoxTypeWork {
-                    motive,
+            Self::BoxLeftScrutineeType(work) => {
+                let BoxLeftScrutineeTypeWork {
+                    motives,
                     bodies,
                     scrutinees,
                     retained,
                 } = *work;
-                let inferred = head(arena, context, value.require_inferred(), budget, retained)?;
-                if let Term::Box { ty: payload } = *arena.node(inferred) {
-                    compare(
-                        scrutinees.at(inferred, retained),
-                        Some(Self::BoxScrutinees(Box::new(BoxScrutineesWork {
-                            motive,
+                let box_type = head(arena, context, value.require_inferred(), budget, retained)?;
+                if let Term::Box { ty: left_payload } = *arena.node(box_type) {
+                    infer(
+                        scrutinees.right,
+                        Self::BoxRightScrutineeType(Box::new(BoxRightScrutineeTypeWork {
+                            motives,
                             bodies,
-                            payload,
+                            scrutinees,
+                            left_payload,
+                            box_type,
                             retained,
-                        }))),
+                        })),
+                    )
+                } else {
+                    Step::Complete(false)
+                }
+            }
+            Self::BoxRightScrutineeType(work) => {
+                let BoxRightScrutineeTypeWork {
+                    motives,
+                    bodies,
+                    scrutinees,
+                    left_payload,
+                    box_type,
+                    retained,
+                } = *work;
+                let right_box_type =
+                    head(arena, context, value.require_inferred(), budget, retained)?;
+                if let Term::Box { ty: right_payload } = *arena.node(right_box_type) {
+                    type_comparison(
+                        terms(left_payload, right_payload),
+                        TypeTail::BoxElim {
+                            motives,
+                            bodies,
+                            scrutinees,
+                            payload: left_payload,
+                            box_type,
+                        },
+                        retained,
                     )
                 } else {
                     Step::Complete(false)
@@ -1378,7 +1558,7 @@ impl<'a> Work<'a> {
             }
             Self::BoxScrutinees(work) => {
                 let BoxScrutineesWork {
-                    motive,
+                    motives: motive_terms,
                     bodies,
                     payload,
                     retained,
@@ -1386,8 +1566,15 @@ impl<'a> Work<'a> {
                 if !value.require_converted() {
                     return Ok(Step::Complete(false));
                 }
-                let shared = box_body_type(arena, payload, motive);
-                compare(bodies.at(shared, retained), None)
+                motives(
+                    motive_terms,
+                    Elimination::BoxBodies {
+                        motive: motive_terms.left,
+                        bodies,
+                        payload,
+                    },
+                    retained,
+                )
             }
         })
     }

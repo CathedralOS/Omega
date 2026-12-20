@@ -187,18 +187,30 @@ pub(crate) fn check_inductive_block(
 ) -> Result<usize, SignatureCheckError> {
     let nm = num_mutual as usize;
     let nc = num_constructors as usize;
-    let block_len = 2 * nm + nc;
-    if nm == 0 || position + block_len > declarations.len() {
+    let Some(block_len) = nm.checked_mul(2).and_then(|two_nm| two_nm.checked_add(nc)) else {
+        return Err(SignatureCheckError {
+            declaration: position,
+            error: CoreError::InvalidInductiveDeclaration,
+        });
+    };
+    let Some(block_end) = position.checked_add(block_len) else {
+        return Err(SignatureCheckError {
+            declaration: position,
+            error: CoreError::InvalidInductiveDeclaration,
+        });
+    };
+    if nm == 0 || block_end > declarations.len() || u32::try_from(block_end).is_err() {
         return Err(SignatureCheckError {
             declaration: position,
             error: CoreError::InvalidInductiveDeclaration,
         });
     }
-    let base = u32::try_from(position).map_err(|_| SignatureCheckError {
-        declaration: position,
-        error: CoreError::InvalidInductiveDeclaration,
-    })?;
+    let base = position as u32;
     let level_arity = declarations[position].level_arity;
+    let rec_level_arity = level_arity.checked_add(1).ok_or(SignatureCheckError {
+        declaration: position,
+        error: CoreError::LevelOverflow,
+    })?;
     let np = num_params as usize;
 
     // 1. Validate all `M` inductive type formers `I_0 .. I_{M-1}` in the preceding signature.
@@ -484,7 +496,7 @@ pub(crate) fn check_inductive_block(
                 inductive: base + m as u32,
             })
             || rec_decl.body.is_some()
-            || rec_decl.level_arity != level_arity + 1
+            || rec_decl.level_arity != rec_level_arity
         {
             return Err(SignatureCheckError {
                 declaration: rec_pos,
