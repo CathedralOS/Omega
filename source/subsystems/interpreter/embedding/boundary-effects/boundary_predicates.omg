@@ -673,39 +673,41 @@ machine evaluate_single_proposition_node(
                                                                                     || node.float_comparison_kind > FCMP_GE {
                                                                                 true -> TRUTH_UNKNOWN,
                                                                                 false -> {
-                                                                                    let left_nan: bool = !node.left_is_literal && bound_float_meaning(
-                                                                                        node.left_value_id,
-                                                                                        node.float_format,
-                                                                                        bound_entries,
-                                                                                        bound_count
-                                                                                    ) == FLOAT_MEANING_NAN;
-                                                                                    let right_nan: bool = !node.right_is_literal && bound_float_meaning(
-                                                                                        node.right_value_id,
-                                                                                        node.float_format,
-                                                                                        bound_entries,
-                                                                                        bound_count
-                                                                                    ) == FLOAT_MEANING_NAN;
-                                                                                    match left_nan || right_nan {
-                                                                                        true ->
-                                                                                            match node.float_comparison_kind == FCMP_NEQ {
-                                                                                                true -> TRUTH_TRUE,
-                                                                                                false -> TRUTH_FALSE
-                                                                                            },
+                                                                                    let left_valid: bool = match node.left_is_literal {
+                                                                                        true -> node.left_literal_format == node.float_format,
+                                                                                        false ->
+                                                                                            node.left_value_id > 0u64 && node.left_value_id <= bound_count
+                                                                                                && (!bound_entries[node.left_value_id - 1u64].is_undetermined_nan
+                                                                                                || bound_entries[node.left_value_id - 1u64].nan_format == node.float_format)
+                                                                                    };
+                                                                                    let right_valid: bool = match node.right_is_literal {
+                                                                                        true -> node.right_literal_format == node.float_format,
+                                                                                        false ->
+                                                                                            node.right_value_id > 0u64 && node.right_value_id <= bound_count
+                                                                                                && (!bound_entries[node.right_value_id - 1u64].is_undetermined_nan
+                                                                                                || bound_entries[node.right_value_id - 1u64].nan_format == node.float_format)
+                                                                                    };
+                                                                                    match !left_valid || !right_valid {
+                                                                                        true -> TRUTH_UNKNOWN,
                                                                                         false -> {
-                                                                                            let left_fmt_ok: bool = match node.left_is_literal {
-                                                                                                true -> node.left_literal_format == node.float_format,
-                                                                                                false ->
-                                                                                                    node.left_value_id > 0u64 && node.left_value_id <= bound_count
-                                                                                                        && !bound_entries[node.left_value_id - 1u64].is_undetermined_nan
-                                                                                            };
-                                                                                            let right_fmt_ok: bool = match node.right_is_literal {
-                                                                                                true -> node.right_literal_format == node.float_format,
-                                                                                                false ->
-                                                                                                    node.right_value_id > 0u64 && node.right_value_id <= bound_count
-                                                                                                        && !bound_entries[node.right_value_id - 1u64].is_undetermined_nan
-                                                                                            };
-                                                                                            match !left_fmt_ok || !right_fmt_ok {
-                                                                                                true -> TRUTH_UNKNOWN,
+                                                                                            let left_nan: bool = !node.left_is_literal && bound_float_meaning(
+                                                                                                node.left_value_id,
+                                                                                                node.float_format,
+                                                                                                bound_entries,
+                                                                                                bound_count
+                                                                                            ) == FLOAT_MEANING_NAN;
+                                                                                            let right_nan: bool = !node.right_is_literal && bound_float_meaning(
+                                                                                                node.right_value_id,
+                                                                                                node.float_format,
+                                                                                                bound_entries,
+                                                                                                bound_count
+                                                                                            ) == FLOAT_MEANING_NAN;
+                                                                                            match left_nan || right_nan {
+                                                                                                true ->
+                                                                                                    match node.float_comparison_kind == FCMP_NEQ {
+                                                                                                        true -> TRUTH_TRUE,
+                                                                                                        false -> TRUTH_FALSE
+                                                                                                    },
                                                                                                 false -> {
                                                                                                     let left_bits: u64 = match node.left_is_literal {
                                                                                                         true -> node.left_literal_bits,
@@ -899,6 +901,140 @@ public machine evaluate_closed_proposition(
     }
 }
 
+data SubgraphSweepOutcome [copy] {
+    valid: bool;
+    marked_new: bool;
+}
+
+machine sweep_proposition_subgraph_loop(
+    nodes: @[PropositionNode],
+    node_count: u64,
+    marks: @mutable [u8],
+    scan_index: u64,
+    marked_new: bool
+) -> SubgraphSweepOutcome
+    requires node_count <= nodes.length
+    requires node_count <= marks.length
+    requires scan_index <= node_count
+    terminates by node_count - scan_index {
+    match scan_index == node_count {
+        true -> SubgraphSweepOutcome { valid: true, marked_new: marked_new },
+        false ->
+            match marks[scan_index] != 1u8 {
+                true -> sweep_proposition_subgraph_loop(nodes, node_count, marks, scan_index + 1u64, marked_new),
+                false -> {
+                    let node: PropositionNode = nodes[scan_index];
+                    match !node.valid_in_context || node.kind > PROP_BYTE_SEQUENCE_PREDICATE {
+                        true -> SubgraphSweepOutcome { valid: false, marked_new: false },
+                        false -> {
+                            marks[scan_index] = 2u8;
+                            match node.kind == PROP_NEGATION {
+                                true ->
+                                    match node.first_child >= node_count {
+                                        true -> SubgraphSweepOutcome { valid: false, marked_new: false },
+                                        false -> {
+                                            let child_new: bool = marks[node.first_child] == 0u8;
+                                            match child_new {
+                                                true -> {
+                                                    marks[node.first_child] = 1u8;
+                                                },
+                                                false -> {}
+                                            };
+                                            sweep_proposition_subgraph_loop(nodes, node_count, marks, scan_index + 1u64, marked_new || child_new)
+                                        }
+                                    },
+                                false ->
+                                    match node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION || node.kind == PROP_IMPLICATION {
+                                        true ->
+                                            match node.first_child >= node_count || node.second_child >= node_count {
+                                                true -> SubgraphSweepOutcome { valid: false, marked_new: false },
+                                                false -> {
+                                                    let first_new: bool = marks[node.first_child] == 0u8;
+                                                    match first_new {
+                                                        true -> {
+                                                            marks[node.first_child] = 1u8;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    let second_new: bool = marks[node.second_child] == 0u8;
+                                                    match second_new {
+                                                        true -> {
+                                                            marks[node.second_child] = 1u8;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    sweep_proposition_subgraph_loop(
+                                                        nodes,
+                                                        node_count,
+                                                        marks,
+                                                        scan_index + 1u64,
+                                                        marked_new || first_new || second_new
+                                                    )
+                                                }
+                                            },
+                                        false -> sweep_proposition_subgraph_loop(nodes, node_count, marks, scan_index + 1u64, marked_new)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine validate_proposition_subgraph_passes(
+    nodes: @[PropositionNode],
+    node_count: u64,
+    marks: @mutable [u8],
+    passes_left: u64
+) -> bool
+    requires node_count <= nodes.length
+    requires node_count <= marks.length
+    terminates by passes_left {
+    match passes_left == 0u64 {
+        true -> true,
+        false -> {
+            let swept: SubgraphSweepOutcome = sweep_proposition_subgraph_loop(nodes, node_count, marks, 0u64, false);
+            match !swept.valid {
+                true -> false,
+                false ->
+                    match !swept.marked_new {
+                        true -> true,
+                        false -> validate_proposition_subgraph_passes(nodes, node_count, marks, passes_left - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine validate_proposition_subgraph_with_scratch(
+    nodes: @[PropositionNode],
+    root_index: u64,
+    marks: @mutable [u8]
+) -> bool {
+    match root_index >= nodes.length || nodes.length > marks.length {
+        true -> false,
+        false -> {
+            clear_truth_table_loop(marks, nodes.length, 0u64);
+            marks[root_index] = 1u8;
+            validate_proposition_subgraph_passes(nodes, nodes.length, marks, nodes.length)
+        }
+    }
+}
+
+machine validate_proposition_subgraph_fixed(
+    nodes: @[PropositionNode],
+    root_index: u64
+) -> bool {
+    match root_index >= nodes.length || nodes.length > 64u64 {
+        true -> false,
+        false -> {
+            mutable marks: [u8; 64];
+            validate_proposition_subgraph_with_scratch(nodes, root_index, @mutable marks[..])
+        }
+    }
+}
+
 // Unbounded scratch-backed version of `validate_input_requirements` (no 64-node DAG cap).
 public machine validate_input_requirements_with_scratch(
     requirement_roots: @[u64],
@@ -978,7 +1114,7 @@ public machine validate_input_requirements_with_scratch(
                 match node_index >= prop_nodes.length {
                     true -> PRED_ERR_MALFORMED,
                     false ->
-                        match !prop_nodes[node_index].valid_in_context {
+                        match !validate_proposition_subgraph_with_scratch(prop_nodes, node_index, truths) {
                             true -> PRED_ERR_MALFORMED,
                             false -> {
                                 let no_aggregate: ReturnedAggregateObservation = ReturnedAggregateObservation {
@@ -1039,23 +1175,28 @@ public machine validate_input_requirements(
                 false ->
                     match !within_resource_limit {
                         true -> PRED_ERR_RESOURCE_LIMIT,
-                        false -> {
-                            let binding_outcome: ScalarBindingsOutcome = validate_scalar_bindings(
-                                parameter_type_tags,
-                                parameter_count,
-                                arguments,
-                                argument_count,
-                                bound_scratch
-                            );
-                            match binding_outcome.status != PRED_STATUS_OK {
-                                true -> binding_outcome.status,
-                                false ->
-                                    match binding_outcome.bound_count > bound_scratch.length {
-                                        true -> PRED_ERR_MALFORMED,
-                                        false -> check_clauses(requirement_roots, requirement_count, 0u64, nodes, bound_scratch, binding_outcome.bound_count)
+                        false ->
+                            match nodes.length > 64u64 {
+                                true -> PRED_ERR_MALFORMED,
+                                false -> {
+                                    let binding_outcome: ScalarBindingsOutcome = validate_scalar_bindings(
+                                        parameter_type_tags,
+                                        parameter_count,
+                                        arguments,
+                                        argument_count,
+                                        bound_scratch
+                                    );
+                                    match binding_outcome.status != PRED_STATUS_OK {
+                                        true -> binding_outcome.status,
+                                        false ->
+                                            match binding_outcome.bound_count > bound_scratch.length {
+                                                true -> PRED_ERR_MALFORMED,
+                                                false ->
+                                                    check_clauses(requirement_roots, requirement_count, 0u64, nodes, bound_scratch, binding_outcome.bound_count)
+                                            }
                                     }
+                                }
                             }
-                        }
                     }
             }
         }
@@ -1079,7 +1220,7 @@ public machine validate_input_requirements(
                 match node_index >= prop_nodes.length {
                     true -> PRED_ERR_MALFORMED,
                     false ->
-                        match !prop_nodes[node_index].valid_in_context {
+                        match !validate_proposition_subgraph_fixed(prop_nodes, node_index) {
                             true -> PRED_ERR_MALFORMED,
                             false -> {
                                 let no_aggregate: ReturnedAggregateObservation = ReturnedAggregateObservation {
@@ -1232,7 +1373,7 @@ public machine validate_output_guarantees_with_scratch(
                 match node_index >= prop_nodes.length {
                     true -> PRED_ERR_MALFORMED,
                     false ->
-                        match !prop_nodes[node_index].valid_in_context {
+                        match !validate_proposition_subgraph_with_scratch(prop_nodes, node_index, truths) {
                             true -> PRED_ERR_MALFORMED,
                             false -> {
                                 let truth: u8 = evaluate_closed_proposition_with_scratch(
@@ -1316,50 +1457,54 @@ public machine validate_output_guarantees(
                                 false ->
                                     match !within_resource_limit {
                                         true -> PRED_ERR_RESOURCE_LIMIT,
-                                        false -> {
-                                            let binding_outcome: ScalarBindingsOutcome = validate_scalar_bindings(
-                                                parameter_type_tags,
-                                                parameter_count,
-                                                arguments,
-                                                argument_count,
-                                                bound_scratch
-                                            );
-                                            match binding_outcome.status != PRED_STATUS_OK {
-                                                true -> binding_outcome.status,
+                                        false ->
+                                            match nodes.length > 64u64 {
+                                                true -> PRED_ERR_MALFORMED,
                                                 false -> {
-                                                    let result_bind_status: u8 = match has_scalar_result_contract {
-                                                        true ->
-                                                            match binding_outcome.bound_count >= bound_scratch.length {
-                                                                true -> PRED_ERR_MALFORMED,
-                                                                false -> bind_scalar_value(returned_scalar, bound_scratch, binding_outcome.bound_count)
-                                                            },
-                                                        false -> PRED_STATUS_OK
-                                                    };
-                                                    match result_bind_status != PRED_STATUS_OK {
-                                                        true -> result_bind_status,
+                                                    let binding_outcome: ScalarBindingsOutcome = validate_scalar_bindings(
+                                                        parameter_type_tags,
+                                                        parameter_count,
+                                                        arguments,
+                                                        argument_count,
+                                                        bound_scratch
+                                                    );
+                                                    match binding_outcome.status != PRED_STATUS_OK {
+                                                        true -> binding_outcome.status,
                                                         false -> {
-                                                            let total_bound: u64 = match has_scalar_result_contract && binding_outcome.bound_count < bound_scratch.length {
-                                                                true -> binding_outcome.bound_count + 1u64,
-                                                                false -> binding_outcome.bound_count
+                                                            let result_bind_status: u8 = match has_scalar_result_contract {
+                                                                true ->
+                                                                    match binding_outcome.bound_count >= bound_scratch.length {
+                                                                        true -> PRED_ERR_MALFORMED,
+                                                                        false -> bind_scalar_value(returned_scalar, bound_scratch, binding_outcome.bound_count)
+                                                                    },
+                                                                false -> PRED_STATUS_OK
                                                             };
-                                                            match total_bound > bound_scratch.length {
-                                                                true -> PRED_ERR_MALFORMED,
-                                                                false ->
-                                                                    check_guarantees(
-                                                                        guarantee_roots,
-                                                                        guarantee_count,
-                                                                        0u64,
-                                                                        nodes,
-                                                                        bound_scratch,
-                                                                        total_bound,
-                                                                        returned_aggregate
-                                                                    )
+                                                            match result_bind_status != PRED_STATUS_OK {
+                                                                true -> result_bind_status,
+                                                                false -> {
+                                                                    let total_bound: u64 = match has_scalar_result_contract && binding_outcome.bound_count < bound_scratch.length {
+                                                                        true -> binding_outcome.bound_count + 1u64,
+                                                                        false -> binding_outcome.bound_count
+                                                                    };
+                                                                    match total_bound > bound_scratch.length {
+                                                                        true -> PRED_ERR_MALFORMED,
+                                                                        false ->
+                                                                            check_guarantees(
+                                                                                guarantee_roots,
+                                                                                guarantee_count,
+                                                                                0u64,
+                                                                                nodes,
+                                                                                bound_scratch,
+                                                                                total_bound,
+                                                                                returned_aggregate
+                                                                            )
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
                                                 }
                                             }
-                                        }
                                     }
                             }
                         }
@@ -1388,7 +1533,7 @@ public machine validate_output_guarantees(
                 match node_index >= prop_nodes.length {
                     true -> PRED_ERR_MALFORMED,
                     false ->
-                        match !prop_nodes[node_index].valid_in_context {
+                        match !validate_proposition_subgraph_fixed(prop_nodes, node_index) {
                             true -> PRED_ERR_MALFORMED,
                             false -> {
                                 let truth: u8 = evaluate_closed_proposition(prop_nodes, node_index, 64u64, bound_entries, bound_count, aggregate_observation);

@@ -2839,3 +2839,319 @@ public machine test_boundary_results_buffers_loans_storage_and_processor_hardeni
     require_true(!|pss|::processor_state_runtime_cpu_supports(@bad_env, 99u8, 1u64).known);
     require_true(!|pss|::processor_state_cpu_supports(@bad_env, 1u64, 0u64, 99u8, 1u64).known);
 }
+
+public machine test_predicate_subgraph_float_operands_custody_and_processor_target_hardening()
+    satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    crashes? Trap {
+    // 1. PROP_IEEE_FLOAT_COMPARE validates the sibling operand even when the other is UndeterminedNaN.
+    let nan_f32: |bp|::BoundScalarEntry = |bp|::BoundScalarEntry {
+        is_undetermined_nan: true,
+        nan_format: |bp|::FLOAT_FORMAT_BINARY32,
+        type_tag: 10u64,
+        raw_bits: 0u64
+    };
+    let bound_nan: [|bp|::BoundScalarEntry; 1] = [nan_f32];
+    let no_agg: |bp|::ReturnedAggregateObservation = zero_value::<|bp|::ReturnedAggregateObservation>();
+    // Left is UndeterminedNaN(f32), right is literal of WRONG format (f64) -> TRUTH_UNKNOWN (not TRUTH_TRUE for FCMP_NEQ).
+    let nan_vs_bad_fmt: |bp|::PropositionNode = |bp|::PropositionNode {
+        kind: |bp|::PROP_IEEE_FLOAT_COMPARE,
+        valid_in_context: true,
+        first_child: 0u64,
+        second_child: 0u64,
+        left_value_id: 1u64,
+        right_value_id: 0u64,
+        left_is_literal: false,
+        right_is_literal: true,
+        left_literal_format: 0u8,
+        right_literal_format: |bp|::FLOAT_FORMAT_BINARY64,
+        left_literal_bits: 0u64,
+        right_literal_bits: 0u64,
+        float_comparison_kind: |bp|::FCMP_NEQ,
+        float_format: |bp|::FLOAT_FORMAT_BINARY32,
+        subject_root_place: 0u64,
+        expected_case_id: 0u64,
+        byte_predicate_holds: false
+    };
+    // Left is UndeterminedNaN(f32), right is out-of-bounds value_id 99 -> TRUTH_UNKNOWN.
+    let nan_vs_oob_id: |bp|::PropositionNode = |bp|::PropositionNode {
+        kind: |bp|::PROP_IEEE_FLOAT_COMPARE,
+        valid_in_context: true,
+        first_child: 0u64,
+        second_child: 0u64,
+        left_value_id: 1u64,
+        right_value_id: 99u64,
+        left_is_literal: false,
+        right_is_literal: false,
+        left_literal_format: 0u8,
+        right_literal_format: 0u8,
+        left_literal_bits: 0u64,
+        right_literal_bits: 0u64,
+        float_comparison_kind: |bp|::FCMP_NEQ,
+        float_format: |bp|::FLOAT_FORMAT_BINARY32,
+        subject_root_place: 0u64,
+        expected_case_id: 0u64,
+        byte_predicate_holds: false
+    };
+    // Positive twin: Left is UndeterminedNaN(f32), right is valid literal f32 -> FCMP_NEQ is TRUTH_TRUE.
+    let nan_vs_valid_f32: |bp|::PropositionNode = |bp|::PropositionNode {
+        kind: |bp|::PROP_IEEE_FLOAT_COMPARE,
+        valid_in_context: true,
+        first_child: 0u64,
+        second_child: 0u64,
+        left_value_id: 1u64,
+        right_value_id: 0u64,
+        left_is_literal: false,
+        right_is_literal: true,
+        left_literal_format: 0u8,
+        right_literal_format: |bp|::FLOAT_FORMAT_BINARY32,
+        left_literal_bits: 0u64,
+        right_literal_bits: 0u64,
+        float_comparison_kind: |bp|::FCMP_NEQ,
+        float_format: |bp|::FLOAT_FORMAT_BINARY32,
+        subject_root_place: 0u64,
+        expected_case_id: 0u64,
+        byte_predicate_holds: false
+    };
+    let cmp_nodes: [|bp|::PropositionNode; 3] = [nan_vs_bad_fmt, nan_vs_oob_id, nan_vs_valid_f32];
+    require_true(|bp|::evaluate_closed_proposition(@cmp_nodes[..], 0u64, 4u64, @bound_nan[..], 1u64, no_agg) == |bp|::TRUTH_UNKNOWN);
+    require_true(|bp|::evaluate_closed_proposition(@cmp_nodes[..], 1u64, 4u64, @bound_nan[..], 1u64, no_agg) == |bp|::TRUTH_UNKNOWN);
+    require_true(|bp|::evaluate_closed_proposition(@cmp_nodes[..], 2u64, 4u64, @bound_nan[..], 1u64, no_agg) == |bp|::TRUTH_TRUE);
+
+    // 2. Subgraph validation rejects invalid_in_context and dangling child nodes even under DISJUNCTION(TRUE, bad).
+    mutable truth_node: |bp|::PropositionNode = zero_value::<|bp|::PropositionNode>();
+    truth_node.kind = |bp|::PROP_TRUTH;
+    truth_node.valid_in_context = true;
+    mutable bad_child: |bp|::PropositionNode = truth_node;
+    bad_child.valid_in_context = false;
+    mutable disj_bad_child: |bp|::PropositionNode = truth_node;
+    disj_bad_child.kind = |bp|::PROP_DISJUNCTION;
+    disj_bad_child.first_child = 0u64;
+    disj_bad_child.second_child = 1u64;
+    mutable disj_dangling: |bp|::PropositionNode = truth_node;
+    disj_dangling.kind = |bp|::PROP_DISJUNCTION;
+    disj_dangling.first_child = 0u64;
+    disj_dangling.second_child = 99u64;
+    mutable disj_valid: |bp|::PropositionNode = truth_node;
+    disj_valid.kind = |bp|::PROP_DISJUNCTION;
+    disj_valid.first_child = 0u64;
+    disj_valid.second_child = 0u64;
+    let sub_nodes: [|bp|::PropositionNode; 5] = [
+        truth_node,
+        bad_child,
+        disj_bad_child,
+        disj_dangling,
+        disj_valid
+    ];
+    let empty_tags: [u64; 0] = [];
+    let empty_args: [|bp|::ScalarArgumentSummary; 0] = [];
+    mutable bound_scratch: [|bp|::BoundScalarEntry; 1];
+    mutable truth_scratch: [u8; 8];
+    let root_bad_child: [u64; 1] = [2u64];
+    let root_dangling: [u64; 1] = [3u64];
+    let root_valid: [u64; 1] = [4u64];
+    require_true(|bp|::validate_input_requirements(
+        @root_bad_child[..],
+        1u64,
+        true,
+        @empty_tags[..],
+        0u64,
+        @empty_args[..],
+        0u64,
+        @mutable bound_scratch[..],
+        @sub_nodes[..]
+    ) == |bp|::PRED_ERR_MALFORMED);
+    require_true(|bp|::validate_input_requirements(
+        @root_dangling[..],
+        1u64,
+        true,
+        @empty_tags[..],
+        0u64,
+        @empty_args[..],
+        0u64,
+        @mutable bound_scratch[..],
+        @sub_nodes[..]
+    ) == |bp|::PRED_ERR_MALFORMED);
+    require_true(|bp|::validate_input_requirements(
+        @root_valid[..],
+        1u64,
+        true,
+        @empty_tags[..],
+        0u64,
+        @empty_args[..],
+        0u64,
+        @mutable bound_scratch[..],
+        @sub_nodes[..]
+    ) == |bp|::PRED_STATUS_OK);
+    require_true(|bp|::validate_input_requirements_with_scratch(
+        @root_bad_child[..],
+        1u64,
+        true,
+        @empty_tags[..],
+        0u64,
+        @empty_args[..],
+        0u64,
+        @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
+        @sub_nodes[..]
+    ) == |bp|::PRED_ERR_MALFORMED);
+    let dummy_scalar: |bp|::ScalarArgumentSummary = zero_value::<|bp|::ScalarArgumentSummary>();
+    require_true(|bp|::validate_output_guarantees(
+        @root_bad_child[..],
+        1u64,
+        true,
+        @empty_tags[..],
+        0u64,
+        @empty_args[..],
+        0u64,
+        false,
+        0u64,
+        |bp|::EFFECT_RESULT_UNIT,
+        dummy_scalar,
+        no_agg,
+        @mutable bound_scratch[..],
+        @sub_nodes[..]
+    ) == |bp|::PRED_ERR_MALFORMED);
+    require_true(|bp|::validate_output_guarantees_with_scratch(
+        @root_dangling[..],
+        1u64,
+        true,
+        @empty_tags[..],
+        0u64,
+        @empty_args[..],
+        0u64,
+        false,
+        0u64,
+        |bp|::EFFECT_RESULT_UNIT,
+        dummy_scalar,
+        no_agg,
+        @mutable bound_scratch[..],
+        @mutable truth_scratch[..],
+        @sub_nodes[..]
+    ) == |bp|::PRED_ERR_MALFORMED);
+
+    // 3. boundary_results: overflowing and cyclic literal arrays require custody; commit rejects already-bound and live-affine places.
+    let overflow_and_cyclic_types: [|br|::StructuralTypeEntry; 4] = [
+        // 0: [2^40; [2^40; u8]] outer (overflows u64)
+        |br|::StructuralTypeEntry {
+            shape_kind: |br|::SHAPE_FIXED_ARRAY_LITERAL,
+            element_type_index: 1u64,
+            literal_array_length: 1099511627776u64,
+            reference_access: |br|::ACCESS_NONE,
+            field_start_index: 0u64,
+            field_count: 0u64
+        },
+        // 1: [2^40; u8] inner
+        |br|::StructuralTypeEntry {
+            shape_kind: |br|::SHAPE_FIXED_ARRAY_LITERAL,
+            element_type_index: 2u64,
+            literal_array_length: 1099511627776u64,
+            reference_access: |br|::ACCESS_NONE,
+            field_start_index: 0u64,
+            field_count: 0u64
+        },
+        // 2: PrimitiveScalar
+        |br|::StructuralTypeEntry {
+            shape_kind: |br|::SHAPE_PRIMITIVE_SCALAR,
+            element_type_index: 0u64,
+            literal_array_length: 0u64,
+            reference_access: |br|::ACCESS_NONE,
+            field_start_index: 0u64,
+            field_count: 0u64
+        },
+        // 3: self-cyclic FixedArrayLiteral
+        |br|::StructuralTypeEntry {
+            shape_kind: |br|::SHAPE_FIXED_ARRAY_LITERAL,
+            element_type_index: 3u64,
+            literal_array_length: 4u64,
+            reference_access: |br|::ACCESS_NONE,
+            field_start_index: 0u64,
+            field_count: 0u64
+        }
+    ];
+    let empty_fields: [|br|::StructuralFieldEntry; 0] = [];
+    mutable pending: [u64; 8];
+    mutable visited: [bool; 8];
+    require_true(!|br|::is_literal_scalar_array(@overflow_and_cyclic_types[..], 0u64));
+    require_true(|br|::requires_materialized_host_custody(
+        @overflow_and_cyclic_types[..],
+        @empty_fields[..],
+        0u64,
+        @mutable pending[..],
+        @mutable visited[..],
+        16u64
+    ));
+    require_true(|br|::requires_materialized_host_custody(
+        @overflow_and_cyclic_types[..],
+        @empty_fields[..],
+        3u64,
+        @mutable pending[..],
+        @mutable visited[..],
+        16u64
+    ));
+
+    mutable opaque_facts: |br|::StructuralResultFacts = zero_value::<|br|::StructuralResultFacts>();
+    opaque_facts.structural_type_index = 2u64;
+    opaque_facts.multiplicity = |br|::MULTIPLICITY_UNRESTRICTED;
+    let commit_opaque: |br|::BoundaryResultCommitRequest = |br|::BoundaryResultCommitRequest {
+        operation_result_kind: |br|::OPERATION_RESULT_STRUCTURAL,
+        expected_result_kind: |br|::OPERATION_RESULT_STRUCTURAL,
+        effect_result_kind: |br|::EFFECT_RESULT_STRUCTURAL,
+        scalar_type_matches_expected: false,
+        scalar_value_type_matches_expected: false,
+        structural_type_matches_expected: true,
+        multiplicity_matches_expected: true,
+        qualifications_match_expected: true,
+        expected_qualifications_empty: true,
+        expected_projected_qualifications_empty: true,
+        returned_structural_type_matches: true,
+        returned_qualifications_match: true,
+        returned_path_is_empty: true
+    };
+    require_true(|br|::validate_commit_host_boundary_result(
+        @overflow_and_cyclic_types[..],
+        @empty_fields[..],
+        opaque_facts,
+        commit_opaque,
+        @mutable pending[..],
+        @mutable visited[..],
+        16u64
+    ) == |br|::RESULT_OK);
+    opaque_facts.place_already_bound = true;
+    require_true(|br|::validate_commit_host_boundary_result(
+        @overflow_and_cyclic_types[..],
+        @empty_fields[..],
+        opaque_facts,
+        commit_opaque,
+        @mutable pending[..],
+        @mutable visited[..],
+        16u64
+    ) == |br|::RESULT_ERR_MALFORMED);
+    opaque_facts.place_already_bound = false;
+    opaque_facts.place_in_live_affine_frontier = true;
+    require_true(|br|::validate_commit_host_boundary_result(
+        @overflow_and_cyclic_types[..],
+        @empty_fields[..],
+        opaque_facts,
+        commit_opaque,
+        @mutable pending[..],
+        @mutable visited[..],
+        16u64
+    ) == |br|::RESULT_ERR_MALFORMED);
+
+    // 4. processor_state_and_supplies: MSR/port read/write enforce x86_64 target even on forged state.
+    mutable forged_arm: |pss|::ProcessorStateEnvironment = |pss|::processor_state_aarch64();
+    forged_arm.has_msrs = true;
+    forged_arm.msr_count = 1u64;
+    forged_arm.model_specific_registers[0u64] = |pss|::SortedRegisterEntry { register_key: 16u32, register_value: 42u64 };
+    forged_arm.has_port_inputs = true;
+    forged_arm.port_input_count = 1u64;
+    forged_arm.port_inputs[0u64] = |pss|::SortedRegisterEntry { register_key: 100u32, register_value: 7u64 };
+    require_true(!|pss|::processor_state_model_specific_register(@forged_arm, 16u32).found);
+    require_true(!|pss|::processor_state_write_model_specific_register(@mutable forged_arm, 16u32, 99u64));
+    require_true(!|pss|::processor_state_read_port_input(@forged_arm, 100u16).found);
+    // Positive twin on x86_64 succeeds.
+    forged_arm.target = |pss|::TARGET_X86_64;
+    require_true(|pss|::processor_state_model_specific_register(@forged_arm, 16u32).found);
+    require_true(|pss|::processor_state_write_model_specific_register(@mutable forged_arm, 16u32, 99u64));
+    require_true(|pss|::processor_state_read_port_input(@forged_arm, 100u16).found);
+}

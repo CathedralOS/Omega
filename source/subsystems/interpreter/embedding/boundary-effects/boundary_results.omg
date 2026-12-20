@@ -192,6 +192,57 @@ public machine is_literal_scalar_array(
     }
 }
 
+// Fail-closed custody check for literal fixed-array chains: returns true if the
+// chain terminates in a PrimitiveScalar, overflows u64 element count, cycles, or
+// references an out-of-bounds element type.
+machine walk_literal_array_custody(
+    type_table: @[StructuralTypeEntry],
+    current_type_index: u64,
+    accumulated_count: u64,
+    saw_empty_dimension: bool,
+    saw_array_dimension: bool,
+    remaining_steps: u64
+) -> bool
+    terminates by remaining_steps {
+    match remaining_steps == 0u64 || current_type_index >= type_table.length {
+        true -> true,
+        false -> {
+            let entry: StructuralTypeEntry = type_table[current_type_index];
+            match entry.shape_kind == SHAPE_FIXED_ARRAY_LITERAL {
+                true -> {
+                    let next_empty: bool = saw_empty_dimension || entry.literal_array_length == 0u64;
+                    let product: u128 = (accumulated_count as u128) * (entry.literal_array_length as u128);
+                    match !next_empty && product >(U64_MAXIMUM as u128) {
+                        true -> true,
+                        false -> {
+                            let next_count: u64 = match next_empty {
+                                true -> 0u64,
+                                false -> product as u64
+                            };
+                            walk_literal_array_custody(type_table, entry.element_type_index, next_count, next_empty, true, remaining_steps - 1u64)
+                        }
+                    }
+                },
+                false -> entry.shape_kind == SHAPE_PRIMITIVE_SCALAR && saw_array_dimension
+            }
+        }
+    }
+}
+
+machine literal_array_requires_custody(
+    type_table: @[StructuralTypeEntry],
+    root_type_index: u64
+) -> bool {
+    match root_type_index >= type_table.length {
+        true -> true,
+        false ->
+            match type_table[root_type_index].shape_kind == SHAPE_FIXED_ARRAY_LITERAL {
+                false -> false,
+                true -> walk_literal_array_custody(type_table, root_type_index, 1u64, false, false, type_table.length)
+            }
+    }
+}
+
 machine shape_immediately_requires_custody(
     shape_kind: u32
 ) -> bool {
@@ -273,7 +324,7 @@ machine drain_custody_stack(
                                 false -> {
                                     visited_flags[current_type_index] = true;
                                     let entry: StructuralTypeEntry = type_table[current_type_index];
-                                    match shape_immediately_requires_custody(entry.shape_kind) || is_literal_scalar_array(type_table, current_type_index) {
+                                    match shape_immediately_requires_custody(entry.shape_kind) || literal_array_requires_custody(type_table, current_type_index) {
                                         true -> true,
                                         false -> {
                                             let pushed_stack_length: u64 = match entry.shape_kind == SHAPE_FIXED_ARRAY_LITERAL || entry.shape_kind == SHAPE_FIXED_ARRAY_APPLICATION
@@ -349,7 +400,7 @@ public machine requires_materialized_host_custody(
         true -> true,
         false -> {
             let root_entry: StructuralTypeEntry = type_table[root_type_index];
-            match shape_immediately_requires_custody(root_entry.shape_kind) || is_literal_scalar_array(type_table, root_type_index) {
+            match shape_immediately_requires_custody(root_entry.shape_kind) || literal_array_requires_custody(type_table, root_type_index) {
                 true -> true,
                 false -> {
                     let root_is_container: bool = root_entry.shape_kind == SHAPE_FIXED_ARRAY_LITERAL || root_entry.shape_kind == SHAPE_FIXED_ARRAY_APPLICATION
@@ -612,7 +663,8 @@ public machine validate_commit_host_boundary_result(
                         true -> RESULT_OK,
                         false ->
                             match request.operation_result_kind == OPERATION_RESULT_STRUCTURAL && request.expected_result_kind == OPERATION_RESULT_STRUCTURAL
-                                    && request.structural_type_matches_expected && request.multiplicity_matches_expected && facts.multiplicity <= MULTIPLICITY_LINEAR {
+                                    && request.structural_type_matches_expected && request.multiplicity_matches_expected && facts.multiplicity <= MULTIPLICITY_LINEAR
+                                    && !facts.place_already_bound && !facts.place_in_live_affine_frontier {
                                 false -> RESULT_ERR_MALFORMED,
                                 true ->
                                     match request.effect_result_kind == EFFECT_RESULT_BYTE_SEQUENCE {
