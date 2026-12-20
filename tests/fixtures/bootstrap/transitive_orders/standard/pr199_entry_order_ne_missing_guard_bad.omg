@@ -1,0 +1,24 @@
+data Sig [copy] { v: u64; }
+data Span [copy] { v: u64; }
+machine pack_one(sig: @Sig, out_params: @mutable [u64], base: u64) -> Span
+    requires out_params.length >= 4u64 && base <= out_params.length - 4u64 {
+    out_params[base] = sig.v;
+    Span { v: base }
+}
+machine pack_no_ne(
+    sig: @Sig,
+    machine_count: u64,
+    out_params: @mutable [u64],
+    idx: u64
+) -> Span
+    requires machine_count <= 4u64
+    requires out_params.length >= 16u64
+    requires idx <= machine_count {
+    pack_one(sig, out_params, idx * 4u64)
+}
+public machine main() -> u8 {
+    let sig: Sig = Sig { v: 42u64 };
+    mutable params: [u64; 16];
+    let sp: Span = pack_no_ne(@sig, 4u64, @mutable params[..], 0u64);
+    match sp.v == 0u64 { true -> 42u8, _ -> 1u8 }
+}
