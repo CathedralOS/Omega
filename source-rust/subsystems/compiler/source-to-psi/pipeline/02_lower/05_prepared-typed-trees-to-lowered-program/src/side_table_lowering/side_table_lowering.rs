@@ -1833,7 +1833,8 @@ fn attach_prepared_providers(
                         })
                         .map(move |member| {
                             let resolved_boundary = member.boundary_id.or(boundary);
-                            let requirement_name = if !sel.subject_type_args.is_empty()
+                            let requirement_name = if (!sel.subject_type_args.is_empty()
+                                || member.boundary_id.is_some())
                                 && let Some(bid) = resolved_boundary
                                 && let Some((_, id_text)) = boundary_identity_strings
                                     .iter()
