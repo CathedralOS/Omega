@@ -167,8 +167,8 @@ machine emit_array_access(
             transition {
                 extent == 0 || inst.type_id == |typed_table|::TYPE_NONE || |typed_table|::type_kind(@typed.pool, collection) != |typed_table|::TY_KIND_ARRAY ->
                     invalid,
-                |typed_table|::type_data_a(@typed.pool, collection) != inst.type_id -> invalid,
-                !structural_element && !|storage|::scalar_referent(typed, inst.type_id) -> invalid,
+                |typed_table|::runtime_carrier(typed, |typed_table|::type_data_a(@typed.pool, collection)) != inst.type_id -> invalid,
+                !structural_element && !|storage|::scalar_field(typed, inst.type_id) -> invalid,
                 selector == 0 || !|value_bindings|::is_local_integer(ty) || (fixed && index.imm_u64 >= extent) -> invalid,
                 index.op == |lowered_ir|::OP_CONST_INTEGER128 && (index.arg_a != 0 || index.arg_b != 0) -> invalid,
                 !fixed && !|canonical_publish|::canonical_push_runtime_index_seal_with_facts(@mutable workspace.input, state.machine_id, state.next_obligation_id, selector, ty, extent, fact) ->

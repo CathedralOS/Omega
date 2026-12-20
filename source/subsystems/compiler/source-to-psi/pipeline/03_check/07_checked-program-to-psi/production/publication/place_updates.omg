@@ -41,7 +41,7 @@ machine can_zero_fixed_array(
                     let element_kind: u8 = |typed_table|::type_kind(@typed.pool, element);
                     let element_owner: u32 = |typed_table|::type_data_a(@typed.pool, element);
                     transition {
-                        |storage|::scalar_referent(typed, element) -> true,
+                        |storage|::scalar_field(typed, |typed_table|::runtime_carrier(typed, element)) -> true,
                         value == 0u64 -> false,
                         element_kind == |typed_table|::TY_KIND_DATA -> |lowered_ir|::can_zero_record(program, element_owner),
                         element_kind == |typed_table|::TY_KIND_GENERIC_INSTANCE -> |lowered_ir|::can_zero_application(program, element_owner, element),
@@ -65,7 +65,10 @@ machine emit_replacement(
 ) -> |block_state|::MachineBlockState
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let inst: |lowered_ir|::LoweredInst = program.insts[slot];
-    let scalar: bool = (inst.op == |lowered_ir|::OP_INDEX_WRITE || inst.op == |lowered_ir|::OP_FIELD_WRITE) && !|projection|::nominal(@typed.pool, inst.type_id);
+    let scalar: bool = (inst.op == |lowered_ir|::OP_INDEX_WRITE || inst.op == |lowered_ir|::OP_FIELD_WRITE) && !|projection|::owned_call_type(
+        @typed.pool,
+        inst.type_id
+    );
     let replacement: u64 = match scalar {
         true -> |place_uses|::element_value(typed, program, workspace, slot, inst),
         false -> |place_uses|::replacement_place(program, workspace, slot, inst)
