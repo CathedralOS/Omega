@@ -6,6 +6,37 @@ use platform_custody::temporary_directory::TemporaryDirectory;
 use std::fs;
 
 #[test]
+fn private_effectful_providers_are_checked_without_publishing_inactive_methods() {
+    let project = TemporaryDirectory::create("private-provider-effects", false).unwrap();
+    let fixture = super::support::repository_root()
+        .join("source-rust/application/tests/fixtures/packages/pass/private_provider_effects");
+    for file in ["build.omg", "main.omg"] {
+        fs::copy(fixture.join(file), project.path().join(file)).unwrap();
+    }
+    for (target, selected, inactive) in [
+        ("linux_x86_64", "LinuxReading", "MacReading"),
+        ("macos_arm64", "MacReading", "LinuxReading"),
+    ] {
+        let output = project::omega(
+            project.path(),
+            &["packages", "audit", "--offline", "--target", target],
+        );
+        let report = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{report}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            report.contains(&format!("main.omg::{selected}::read")),
+            "{report}"
+        );
+        assert!(!report.contains(inactive), "{report}");
+    }
+}
+
+#[test]
 fn review_retains_the_provider_already_checked_for_each_target() {
     let project = TemporaryDirectory::create("review-selected-provider", false).unwrap();
     fs::write(

@@ -122,9 +122,8 @@ impl PackagePolicyProviderBinding {
     }
 }
 
-// Foreign locator byte strings must be non-empty and NUL-free because PE, ELF,
-// and Mach-O symbol tables are C-string delimited; Wasm imports additionally
-// require valid UTF-8 module and export names.
+// Required names must be non-empty and NUL-free. An empty ELF version
+// selects ordinary lookup. Wasm module and export names also require UTF-8.
 fn validate_locator(
     locator: &PackageReviewForeignLocator,
     target: TargetProfile,
@@ -145,7 +144,7 @@ fn validate_locator(
             matches!(target, TargetProfile::LinuxArm64 | TargetProfile::LinuxX64)
                 && valid(object)
                 && valid(symbol)
-                && valid(version)
+                && !version.contains(&0)
         }
         PackageReviewForeignLocator::MachODylibSymbol {
             install_name,
@@ -190,5 +189,36 @@ pub(super) fn matches_owner(
         (PackageReviewNominalOwner::Package(actual), Some(expected)) => actual == expected,
         (PackageReviewNominalOwner::ToolchainSource(_), None) => true,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn elf_review_preserves_global_and_versioned_lookup() {
+        let locator = |object: &[u8], symbol: &[u8], version: &[u8]| {
+            PackageReviewForeignLocator::ElfVersioned {
+                object: object.to_vec(),
+                symbol: symbol.to_vec(),
+                version: version.to_vec(),
+            }
+        };
+        let global = locator(b"libX11.so.6", b"XOpenDisplay", b"");
+        let pinned = locator(b"libX11.so.6", b"XOpenDisplay", b"VERSION_1");
+        assert_ne!(global, pinned);
+        for target in [TargetProfile::LinuxX64, TargetProfile::LinuxArm64] {
+            assert_eq!(validate_locator(&global, target), Ok(()));
+            assert_eq!(validate_locator(&pinned, target), Ok(()));
+            for invalid in [
+                locator(b"", b"symbol", b""),
+                locator(b"object", b"", b""),
+                locator(b"object", b"symbol", b"bad\0version"),
+            ] {
+                assert!(validate_locator(&invalid, target).is_err());
+            }
+        }
+        assert!(validate_locator(&global, TargetProfile::MacosArm64).is_err());
     }
 }

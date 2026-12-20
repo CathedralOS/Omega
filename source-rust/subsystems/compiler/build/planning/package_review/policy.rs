@@ -15,10 +15,9 @@ use target::TargetProfile;
 
 fn reachable_from_retained(
     module: &terminal_psi::TerminalModule,
-    retained: &[semantic_vocabulary::MachineId],
+    mut pending: Vec<semantic_vocabulary::MachineId>,
 ) -> Vec<semantic_vocabulary::MachineId> {
-    let mut visited = Vec::with_capacity(retained.len());
-    let mut pending: Vec<semantic_vocabulary::MachineId> = retained.to_vec();
+    let mut visited = Vec::with_capacity(pending.len());
     let provider_candidates = &module.interfaces.provider_candidates;
     while let Some(machine_id) = pending.pop() {
         if visited.contains(&machine_id) {
@@ -162,7 +161,14 @@ fn check_internal_helper(
             .any(|candidate| candidate.candidate == instance);
     let has_effects = has_ambient_effects || (writes_nonempty && exposed_indirectly);
     if has_effects && !reachable_from_retained.contains(&instance) {
-        return Err(missing());
+        let name = body
+            .declaration
+            .as_ref()
+            .and_then(|declaration| module.identities.text(declaration.machine.identity()))
+            .ok_or_else(missing)?;
+        return Err(unavailable(format!(
+            "a caller for effectful private indexed helper `{name}`"
+        )));
     }
     Ok(())
 }
@@ -211,6 +217,10 @@ pub(super) fn project(
     )> = Vec::new();
     let mut generic_public_entries = Vec::new();
     let mut deferred_helpers = Vec::new();
+    let mut effect_roots = Vec::new();
+    let target_product = semantic_vocabulary::source_selections::ProductTarget::from_canonical_name(
+        target.target_name(),
+    );
     let mut public_data = Vec::new();
     let mut public_domains = Vec::new();
     let mut public_traits = Vec::new();
@@ -370,24 +380,22 @@ pub(super) fn project(
                                 && matches!(ast.root_item(item_handle), Item::Trait(def) if def.is_boundary)
                         })
                     });
-                let selected_target =
-                    semantic_vocabulary::source_selections::ProductTarget::from_canonical_name(
-                        target.target_name(),
-                    );
-                let selected_for_target = checked
+                let mut selected_for_review = false;
+                let mut selected_for_target = false;
+                for selection in checked
                     .prepared
                     .providers
                     .iter()
                     .chain(checked.prepared.default_providers.iter())
-                    .any(|selection| {
-                        selection.provider.symbol == symbol
-                            && (selection.target.is_none()
-                                || selected_target
-                                    .is_some_and(|selected| selection.target == Some(selected)))
-                    });
+                    .filter(|selection| selection.provider.symbol == symbol)
+                {
+                    selected_for_review = true;
+                    selected_for_target |=
+                        selection.target.is_none() || selection.target == target_product;
+                }
                 let mut retained_members = Vec::new();
                 if witness.type_parameters.is_empty()
-                    && (!implements_boundary_trait || selected_for_target)
+                    && (!implements_boundary_trait || selected_for_review)
                 {
                     for (member_index, member) in ast
                         .items
@@ -406,6 +414,13 @@ pub(super) fn project(
                             .iter()
                             .filter_map(|&(idx, id)| (idx == member_index).then_some(id));
                         if let (Some(instance), None) = (matches.next(), matches.next()) {
+                            // An admitted provider on another target is a root
+                            // for checking helper effects. Its methods remain
+                            // deferred and never enter this target's callable list.
+                            if implements_boundary_trait && !selected_for_target {
+                                effect_roots.push(instance);
+                                continue;
+                            }
                             let mut member_identity = identity.clone();
                             member_identity.path.push_str("::");
                             member_identity.path.push_str(member.name.as_str(ast));
@@ -655,7 +670,8 @@ pub(super) fn project(
         &[],
         None,
     )?);
-    let reachable = reachable_from_retained(module, &retained);
+    effect_roots.extend_from_slice(&retained);
+    let reachable = reachable_from_retained(module, effect_roots);
     let mut checked_helpers = Vec::with_capacity(deferred_helpers.len());
     for instance in deferred_helpers {
         check_internal_helper(module, instance, &reviewed_services, &reachable)?;
@@ -811,9 +827,6 @@ pub(super) fn project(
                             })
                         }))
         });
-    let target_product = semantic_vocabulary::source_selections::ProductTarget::from_canonical_name(
-        target.target_name(),
-    );
     let target_policy_native_count = policy
         .native_bindings
         .iter()
@@ -1024,6 +1037,90 @@ pub(super) fn project(
         )?;
         Ok::<_, String>((program, reachable, called_internally))
     });
+    // Non-deployed declarations remain in the package inventory. They may
+    // account for a source call only when Build checked that exact boundary
+    // exclusively for other targets and its entire service reach is reviewed.
+    // Never add them to the selected plans or executable supply counts.
+    let mut inventoried_boundaries = provided_boundaries.clone();
+    for &boundary in &reached_boundaries {
+        if provided_boundaries.binary_search(&boundary).is_ok() {
+            continue;
+        }
+        let inactive_native =
+            checked.declared_only_for_other_targets(target.target_name(), boundary);
+        if !inactive_native
+            && !has_reviewed_other_target_provider(
+                module,
+                boundary,
+                target.target_name(),
+                &is_reviewed_machine,
+            )
+        {
+            continue;
+        }
+        let header = module
+            .boundary_machine(boundary)
+            .ok_or_else(|| unavailable("the retained native boundary"))?;
+        let owner = header
+            .owning_service
+            .ok_or_else(|| unavailable("the retained native service"))?;
+        if header.declaration.is_none()
+            || (inactive_native && module.boundary_calling_abi(boundary).is_err())
+            || !header.published_synchronous_entries.is_empty()
+            || !std::iter::once(owner)
+                .chain(header.fixed_service_reach.iter().copied())
+                .chain(header.published_service_ceiling.iter().copied())
+                .all(|id| reviewed_services.iter().any(|service| service.id == id))
+        {
+            return Err(unavailable(
+                "the retained native declaration and service reach",
+            ));
+        }
+        inventoried_boundaries.push(boundary);
+    }
+    inventoried_boundaries.sort_unstable();
+    inventoried_boundaries.dedup();
+    // Psi inventory admission has matched each registration to a unique
+    // binder and proved body. Require both ends in this policy, and the
+    // exact target binder for every deployed registrar.
+    let callbacks_covered = module
+        .interfaces
+        .callback_applications
+        .iter()
+        .all(|application| {
+            let Some(registrar) = module.machine(application.registrar_machine) else {
+                return false;
+            };
+            let Some(operation) = registrar
+                .operations()
+                .find(|operation| operation.id == application.registrar)
+            else {
+                return false;
+            };
+            let terminal_psi::OperationKind::BoundaryCall { boundary, .. } = operation.kind else {
+                return false;
+            };
+            if !is_reviewed_machine(registrar.id)
+                || !module.machines.iter().any(|body| {
+                    body.declaration.as_ref() == Some(&application.body)
+                        && is_reviewed_machine(body.id)
+                })
+                || inventoried_boundaries.binary_search(&boundary).is_err()
+            {
+                return false;
+            }
+            if checked.declared_only_for_other_targets(target.target_name(), boundary) {
+                return true;
+            }
+            projected_native
+                .callback_slots
+                .iter()
+                .any(|(registrar, ordinal, requirement)| {
+                    *registrar == boundary
+                        && *ordinal == application.static_machine_ordinal
+                        && *requirement == application.requirement
+                })
+        });
     // Fail closed on any inventory category that this side-table policy projection
     // does not yet emit into `PackagePolicyBaseline`, so nothing silently drops out.
     let unsupported = [
@@ -1093,7 +1190,7 @@ pub(super) fn project(
             "installed interrupt registrations",
         ),
         (
-            !module.interfaces.callback_applications.is_empty(),
+            !callbacks_covered,
             "callback applications",
         ),
         (
@@ -1108,7 +1205,7 @@ pub(super) fn project(
                     matches!(
                         operation,
                         terminal_psi::UnoptimizedBehaviorOperation::BoundaryInvocation { boundary, .. }
-                            if !reviewed_boundary(module, *boundary, &provided_boundaries, &reviewed_services, &private_service_ids)
+                            if !reviewed_boundary(module, *boundary, &inventoried_boundaries, &reviewed_services, &private_service_ids)
                     )
                 })
             }) || module.machines.iter().any(|body| {
@@ -1161,11 +1258,11 @@ pub(super) fn project(
                                     })
                                 });
                         }
-                        unreviewed_reach(module, operation.kind.external_reach(), &provided_boundaries, &reviewed_services, &private_service_ids)
+                        unreviewed_reach(module, operation.kind.external_reach(), &inventoried_boundaries, &reviewed_services, &private_service_ids)
                     }) || unreviewed_reach(
                         module,
                         block.terminator.external_reach().map(|(_, reach)| reach),
-                        &provided_boundaries,
+                        &inventoried_boundaries,
                         &reviewed_services,
                         &private_service_ids,
                     )
@@ -1841,6 +1938,49 @@ fn unreviewed_reach(
         Some(terminal_psi::ExternalReach::ComputedCall) => true,
         _ => false,
     }
+}
+
+fn has_reviewed_other_target_provider(
+    module: &terminal_psi::TerminalModule,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+    target: &str,
+    reviewed: &impl Fn(semantic_vocabulary::MachineId) -> bool,
+) -> bool {
+    let Some(service) = module
+        .boundary_machine(boundary)
+        .and_then(|header| header.owning_service)
+        .and_then(|owner| module.service(owner))
+    else {
+        return false;
+    };
+    let mut found = false;
+    for selection in &module.interfaces.provider_selections {
+        if selection.schema_application != service.identity {
+            continue;
+        }
+        if selection.target == target || selection.target.is_empty() {
+            return false;
+        }
+        let mut proofs = module
+            .interfaces
+            .provider_candidates
+            .iter()
+            .filter(|candidate| {
+                candidate.boundary == boundary
+                    && candidate.provider_identity == selection.provider_identity
+                    && candidate.provider_declaration.identity() == selection.provider_declaration
+                    && candidate.receiving_application == selection.schema_application
+                    && candidate.source_candidate_package_identity == selection.provider_package
+            });
+        let (Some(proof), None) = (proofs.next(), proofs.next()) else {
+            return false;
+        };
+        if !reviewed(proof.candidate) {
+            return false;
+        }
+        found = true;
+    }
+    found
 }
 
 fn reviewed_boundary(

@@ -1,0 +1,9 @@
+public boundary trait Reading {
+    machine read() -> u64 blocks? reaches none;
+}
+LinuxReading satisfies Reading {
+    machine read() -> u64 blocks? reaches none { 1u64 }
+}
+MacReading satisfies Reading {
+    machine read() -> u64 blocks? reaches none { 2u64 }
+}

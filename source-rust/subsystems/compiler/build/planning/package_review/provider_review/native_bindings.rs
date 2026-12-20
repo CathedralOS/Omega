@@ -35,6 +35,7 @@ pub(in crate::planning::package_review) struct ProjectedNativeBindings {
     pub bindings: Vec<PackagePolicyNativeBinding>,
     pub representation_demands: Vec<PackagePolicyRepresentationDemand>,
     pub covered_boundaries: Vec<BoundaryMachineId>,
+    pub callback_slots: Vec<(BoundaryMachineId, u32, String)>,
     pub covered_unused_generic_count: usize,
 }
 
@@ -205,6 +206,7 @@ pub(in crate::planning::package_review) fn project(
             bindings: Vec::new(),
             representation_demands: Vec::new(),
             covered_boundaries: Vec::new(),
+            callback_slots: Vec::new(),
             covered_unused_generic_count: 0,
         });
     }
@@ -213,6 +215,7 @@ pub(in crate::planning::package_review) fn project(
     let mut projected_bindings = Vec::with_capacity(reviewed_bindings.rows.len());
     let mut representation_demands = Vec::new();
     let mut covered_boundaries = Vec::with_capacity(reviewed_bindings.rows.len());
+    let mut callback_slots = Vec::new();
     let mut matched_calling = vec![false; calling_applications.len()];
 
     for row in &reviewed_bindings.rows {
@@ -308,7 +311,23 @@ pub(in crate::planning::package_review) fn project(
                 producer_from_materialization(&row.materialization, build_identity, package)?;
             let projected_binding = evaluated_provider_binding(&row.binding, producer, target)?;
 
-            let application = if calling_plan.abi.operands.is_empty() {
+            // Registration binds the body at the operation. A registrar with
+            // only callback slots can share a single unspecialized ABI.
+            for slot in calling_app
+                .signature
+                .callback_bindings
+                .span(calling_app.signature.callback_binding_rows)
+                .ok_or_else(incomplete)?
+            {
+                callback_slots.push((
+                    row.boundary,
+                    slot.static_machine_ordinal,
+                    slot.requirement_identity.clone(),
+                ));
+            }
+            let application = if calling_plan.abi.operands.is_empty()
+                && boundary_decl.source.specialization.is_none()
+            {
                 PackagePolicyNativeApplication::Concrete(None)
             } else {
                 let closed = if calling_plan.callbacks.binders.is_empty() {
@@ -366,6 +385,7 @@ pub(in crate::planning::package_review) fn project(
         bindings: projected_bindings,
         representation_demands,
         covered_boundaries,
+        callback_slots,
         covered_unused_generic_count,
     })
 }
@@ -623,110 +643,135 @@ fn build_native_service_method_and_calling(
         .type_parameters(signature.type_parameters)
         .iter()
         .enumerate()
-        .map(|(static_ordinal, param)| match &param.kind {
-            TypeParameterKind::Type => Ok(PackagePolicyTypeParameter {
-                kind: PackagePolicyTypeParameterKind::Type,
+        .map(|(static_ordinal, param)| {
+            let (owner_trait_sym, method_ordinal, trait_arguments) = match &param.kind {
+                TypeParameterKind::Type => {
+                    return Ok(PackagePolicyTypeParameter {
+                        kind: PackagePolicyTypeParameterKind::Type,
+                        bounds: PackageReviewDataProperties {
+                            multiplicity: param.bounds.multiplicity,
+                        },
+                    });
+                }
+                TypeParameterKind::Const { type_reference } => {
+                    // A const path can resolve to a nominal machine requirement.
+                    // Its static-machine ordinal must agree with callback lowering.
+                    if let Some((owner, ordinal)) = syntax
+                        .resolved
+                        .type_symbol(&syntax.dense_index, *type_reference)
+                        .and_then(|symbol| syntax.resolved.trait_method(symbol))
+                    {
+                        if !matches!(
+                            ast.type_references.type_reference(*type_reference),
+                            TypeReferenceNode::Named(_)
+                        ) {
+                            return Err(incomplete());
+                        }
+                        (owner, ordinal, &[][..])
+                    } else {
+                        let canonical =
+                            callables::declared_type(declarations, files, *type_reference, None)?;
+                        return Ok(PackagePolicyTypeParameter {
+                            kind: PackagePolicyTypeParameterKind::Const(
+                                PackageReviewTypeIdentity { canonical },
+                            ),
+                            bounds: PackageReviewDataProperties {
+                                multiplicity: param.bounds.multiplicity,
+                            },
+                        });
+                    }
+                }
+                TypeParameterKind::Machine {
+                    contract:
+                        Some(syntax_trees::item::MachineParameterContract::Nominal {
+                            trait_arguments,
+                            ..
+                        }),
+                } => {
+                    let param_sym = syntax
+                        .resolved
+                        .parameter_symbol(param.name.source_span())
+                        .ok_or_else(incomplete)?;
+                    let req_sym = syntax
+                        .resolved
+                        .nominal_contracts
+                        .iter()
+                        .find_map(|&(p, r)| (p == param_sym).then_some(r))
+                        .ok_or_else(incomplete)?;
+                    let (owner_trait_sym, method_ordinal) = syntax
+                        .resolved
+                        .trait_method(req_sym)
+                        .ok_or_else(incomplete)?;
+                    (
+                        owner_trait_sym,
+                        method_ordinal,
+                        ast.type_references.type_reference_handles(*trait_arguments),
+                    )
+                }
+                TypeParameterKind::Implementation
+                | TypeParameterKind::Value { .. }
+                | TypeParameterKind::Proof { .. }
+                | TypeParameterKind::Machine { .. }
+                | TypeParameterKind::Proposition { .. }
+                | TypeParameterKind::SomeType => return Err(incomplete()),
+            };
+            let mut cb_trait_matches = ast.root_item_handles().iter().copied().filter(|&h| {
+                syntax.resolved.item_symbol(&syntax.dense_index, h) == Some(owner_trait_sym)
+            });
+            let (Some(cb_trait_handle), None) = (cb_trait_matches.next(), cb_trait_matches.next())
+            else {
+                return Err(incomplete());
+            };
+            let Item::Trait(cb_trait) = ast.root_item(cb_trait_handle) else {
+                return Err(incomplete());
+            };
+            let cb_file = files
+                .file_at(cb_trait.name.source_span())
+                .filter(|f| files.source_is_selected(f.source_id))
+                .ok_or_else(incomplete)?;
+            let cb_trait_path = format!(
+                "{}::{}",
+                cb_file.logical_filename().map_err(unavailable)?,
+                cb_trait.name.as_str(ast)
+            );
+            let cb_trait_identity = nominal_identity_from_parts(
+                cb_file,
+                &cb_trait_path,
+                files.toolchain_source_identities().map_err(unavailable)?,
+            )?;
+            let cb_sig_handle = ast
+                .items
+                .state_signatures(cb_trait.machines)
+                .get(method_ordinal as usize)
+                .copied()
+                .ok_or_else(incomplete)?;
+            let cb_sig = ast.items.state_signature(cb_sig_handle);
+            let mut cb_req_identity = cb_trait_identity.clone();
+            cb_req_identity.path.push_str("::");
+            cb_req_identity.path.push_str(cb_sig.name.as_str(ast));
+            let mut projected_args = Vec::new();
+            for &arg in trait_arguments {
+                projected_args.push(PackageReviewTypeIdentity {
+                    canonical: callables::declared_type(declarations, files, arg, None)?,
+                });
+            }
+            machine_param_requirements.push((
+                static_ordinal as u32,
+                param.name.as_str(ast).to_owned(),
+                cb_req_identity.clone(),
+            ));
+            Ok(PackagePolicyTypeParameter {
+                kind: PackagePolicyTypeParameterKind::Machine(
+                    PackagePolicyMachineParameterContract::Nominal {
+                        trait_identity: cb_trait_identity,
+                        requirement_identity: cb_req_identity,
+                        trait_arguments: projected_args,
+                    },
+                ),
                 bounds: PackageReviewDataProperties {
                     multiplicity: param.bounds.multiplicity,
                 },
-            }),
-            TypeParameterKind::Const { type_reference } => {
-                let canonical =
-                    callables::declared_type(declarations, files, *type_reference, None)?;
-                Ok(PackagePolicyTypeParameter {
-                    kind: PackagePolicyTypeParameterKind::Const(PackageReviewTypeIdentity {
-                        canonical,
-                    }),
-                    bounds: PackageReviewDataProperties {
-                        multiplicity: param.bounds.multiplicity,
-                    },
-                })
-            }
-            TypeParameterKind::Machine {
-                contract:
-                    Some(syntax_trees::item::MachineParameterContract::Nominal {
-                        trait_arguments, ..
-                    }),
-            } => {
-                let param_sym = syntax
-                    .resolved
-                    .parameter_symbol(param.name.source_span())
-                    .ok_or_else(incomplete)?;
-                let req_sym = syntax
-                    .resolved
-                    .nominal_contracts
-                    .iter()
-                    .find_map(|&(p, r)| (p == param_sym).then_some(r))
-                    .ok_or_else(incomplete)?;
-                let (owner_trait_sym, method_ordinal) = syntax
-                    .resolved
-                    .trait_method(req_sym)
-                    .ok_or_else(incomplete)?;
-                let mut cb_trait_matches = ast.root_item_handles().iter().copied().filter(|&h| {
-                    syntax.resolved.item_symbol(&syntax.dense_index, h) == Some(owner_trait_sym)
-                });
-                let (Some(cb_trait_handle), None) =
-                    (cb_trait_matches.next(), cb_trait_matches.next())
-                else {
-                    return Err(incomplete());
-                };
-                let Item::Trait(cb_trait) = ast.root_item(cb_trait_handle) else {
-                    return Err(incomplete());
-                };
-                let cb_file = files
-                    .file_at(cb_trait.name.source_span())
-                    .filter(|f| files.source_is_selected(f.source_id))
-                    .ok_or_else(incomplete)?;
-                let cb_trait_path = format!(
-                    "{}::{}",
-                    cb_file.logical_filename().map_err(unavailable)?,
-                    cb_trait.name.as_str(ast)
-                );
-                let cb_trait_identity = nominal_identity_from_parts(
-                    cb_file,
-                    &cb_trait_path,
-                    files.toolchain_source_identities().map_err(unavailable)?,
-                )?;
-                let cb_sig_handle = ast
-                    .items
-                    .state_signatures(cb_trait.machines)
-                    .get(method_ordinal as usize)
-                    .copied()
-                    .ok_or_else(incomplete)?;
-                let cb_sig = ast.items.state_signature(cb_sig_handle);
-                let mut cb_req_identity = cb_trait_identity.clone();
-                cb_req_identity.path.push_str("::");
-                cb_req_identity.path.push_str(cb_sig.name.as_str(ast));
-                let mut projected_args = Vec::new();
-                for &arg in ast.type_references.type_reference_handles(*trait_arguments) {
-                    projected_args.push(PackageReviewTypeIdentity {
-                        canonical: callables::declared_type(declarations, files, arg, None)?,
-                    });
-                }
-                machine_param_requirements.push((
-                    static_ordinal as u32,
-                    param.name.as_str(ast).to_owned(),
-                    cb_req_identity.clone(),
-                ));
-                Ok(PackagePolicyTypeParameter {
-                    kind: PackagePolicyTypeParameterKind::Machine(
-                        PackagePolicyMachineParameterContract::Nominal {
-                            trait_identity: cb_trait_identity,
-                            requirement_identity: cb_req_identity,
-                            trait_arguments: projected_args,
-                        },
-                    ),
-                    bounds: PackageReviewDataProperties {
-                        multiplicity: param.bounds.multiplicity,
-                    },
-                })
-            }
-            TypeParameterKind::Implementation
-            | TypeParameterKind::Value { .. }
-            | TypeParameterKind::Proof { .. }
-            | TypeParameterKind::Machine { .. }
-            | TypeParameterKind::Proposition { .. }
-            | TypeParameterKind::SomeType => Err(incomplete()),
+            })
         })
         .collect::<Result<Vec<_>, _>>()?;
 

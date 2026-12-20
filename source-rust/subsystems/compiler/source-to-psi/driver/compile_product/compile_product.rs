@@ -235,6 +235,9 @@ pub struct SideTableCompiledProduct {
 /// Review keeps the prepared declaration inventory and the same accepted
 /// Product used to seal target-specific demand. No second source pass runs.
 pub struct ReviewedProduct {
+    // Checked declarations retained for package inventory only. These rows
+    // cannot materialize a native binding for the selected deployment.
+    other_target_declarations: Vec<semantic_vocabulary::BoundaryMachineId>,
     pub prepared: SideTablePreparedProduct,
     pub psi: crate::PublishedPsi,
     pub summary: Arc<checked_program_to_psi::AcceptedTerminalSummary>,
@@ -243,6 +246,17 @@ pub struct ReviewedProduct {
 }
 
 impl ReviewedProduct {
+    pub fn declared_only_for_other_targets(
+        &self,
+        target: &str,
+        boundary: semantic_vocabulary::BoundaryMachineId,
+    ) -> bool {
+        matches!(self.completed.deployments.as_slice(), [selected] if selected == target)
+            && self
+                .other_target_declarations
+                .binary_search(&boundary)
+                .is_ok()
+    }
     pub fn ready_for_portable_source(&self, source: &crate::StageSource<'_>) -> bool {
         portable_source(&self.psi, self.unsafe_services(), source)
     }
@@ -414,7 +428,21 @@ pub fn compile_product_for_review(
             "package review requires a named source subject",
         )]
     })?;
+    let mut other_target_declarations = Vec::new();
     if let [target] = completed.deployments.as_slice() {
+        let mut active = Vec::new();
+        for row in &completed.native_supplies {
+            let selection = &row.supply.selection;
+            if selection.target.canonical_name() == target {
+                active.extend_from_slice(&row.boundaries);
+            } else if selection.supplier_package == subject {
+                other_target_declarations.extend_from_slice(&row.boundaries);
+            }
+        }
+        active.sort_unstable();
+        other_target_declarations.sort_unstable();
+        other_target_declarations.dedup();
+        other_target_declarations.retain(|boundary| active.binary_search(boundary).is_err());
         completed.retain_package_review_bindings(subject, &target.clone())?;
     }
     let summary = completed.summary.clone().ok_or_else(|| {
@@ -424,6 +452,7 @@ pub fn compile_product_for_review(
     })?;
     Ok((
         ReviewedProduct {
+            other_target_declarations,
             subject,
             prepared,
             psi,

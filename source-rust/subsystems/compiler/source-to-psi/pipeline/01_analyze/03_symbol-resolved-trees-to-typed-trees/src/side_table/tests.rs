@@ -1534,6 +1534,33 @@ fn domain_arithmetic_keeps_the_selected_operator_result() {
 }
 
 #[test]
+fn destructured_fields_retain_their_declared_domain() {
+    for (qualification, valid) in [("in Item::Live", true), ("", false)] {
+        let source = format!(
+            "data Item {{ count: u64; }}
+             domain Item::Live;
+             data Input {{ item: Item {qualification}; }}
+             data Output {{ item: Item in Item::Live; }}
+             machine transfer(input: Input) -> Output {{
+                 let {{ item }} = move input;
+                 Output {{ item: item }}
+             }}"
+        );
+        let typed = parse_resolve_and_type(&source);
+        assert!(typed.resolved.is_ok(), "{:?}", typed.resolved.refusals());
+        assert_eq!(typed.is_ok(), valid, "{:?}", typed.refusals());
+        if !valid {
+            assert!(
+                typed
+                    .refusals()
+                    .iter()
+                    .any(|refusal| refusal.kind == TypeRefusalKind::DomainConstraint)
+            );
+        }
+    }
+}
+
+#[test]
 fn scalar_bindings_require_the_selected_domain_at_each_write() {
     for (body, valid) in [
         ("let x: u64 in Small = 4u64;", false),
