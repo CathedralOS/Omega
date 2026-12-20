@@ -1162,3 +1162,45 @@ public machine test_boundary_route_declaration_identity_for_access_grants_twins(
     // state identity, preventing mismatched reader/writer grants from aliasing issuance.
     assert_true(!|entry|::route_eq(issuance_route, fallback_route));
 }
+
+// #24028: Synchronize `BoundaryRequirement` establishment routes on boundary identity
+// rewrite and preserve structured `named-callable(...)` keys.
+public machine test_rewrite_boundary_requirement_identity_and_native_keys()
+    satisfies Stage05QualificationsTests::run
+    crashes? Trap {
+    mutable routes: [|r|::EstablishmentRouteRow; 3] = [
+        |r|::EstablishmentRouteRow {
+            kind: |r|::ROUTE_KIND_BOUNDARY_REQUIREMENT,
+            declaration_id: 700u64,
+            callable_identity_id: 10u64,
+            original_ordinal: 0u64
+        },
+        |r|::EstablishmentRouteRow {
+            kind: |r|::ROUTE_KIND_EXACT_MACHINE,
+            declaration_id: 700u64,
+            callable_identity_id: 10u64,
+            original_ordinal: 1u64
+        },
+        |r|::EstablishmentRouteRow {
+            kind: |r|::ROUTE_KIND_BOUNDARY_REQUIREMENT,
+            declaration_id: 701u64,
+            callable_identity_id: 20u64,
+            original_ordinal: 2u64
+        }
+    ];
+    // Positive twin: matching `BoundaryRequirement` route is updated; exact-machine and unrelated routes remain intact.
+    let updated: u64 = |r|::rewrite_boundary_requirement_identity(@mutable routes[..], 3u64, 10u64, 99u64);
+    assert_eq_u64(updated, 1u64);
+    assert_eq_u64(routes[0u64].callable_identity_id, 99u64);
+    assert_eq_u64(routes[1u64].callable_identity_id, 10u64);
+    assert_eq_u64(routes[2u64].callable_identity_id, 20u64);
+
+    // No-op twin: equal previous and updated identities rewrite zero rows.
+    assert_eq_u64(|r|::rewrite_boundary_requirement_identity(@mutable routes[..], 3u64, 99u64, 99u64), 0u64);
+
+    // Structured `named-callable(...)` preservation twins.
+    assert_true(|r|::should_rewrite_ordinary_native_callable(false, false, false));
+    assert_true(|r|::should_rewrite_ordinary_native_callable(false, true, true));
+    assert_true(!|r|::should_rewrite_ordinary_native_callable(false, false, true));
+    assert_true(!|r|::should_rewrite_ordinary_native_callable(true, true, false));
+}

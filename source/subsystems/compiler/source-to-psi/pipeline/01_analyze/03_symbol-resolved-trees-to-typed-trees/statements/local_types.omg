@@ -730,3 +730,52 @@ public machine classify_proposition_target_table(
             }
     }
 }
+
+// --- #23958 & #24028 Record pattern validation and destructured field domain preservation ---
+
+public const PATTERN_OK: u32 = 0u32;
+public const PATTERN_ERR_NON_RECORD_OR_SUM: u32 = 1u32;
+public const PATTERN_ERR_HEAD_MISMATCH: u32 = 2u32;
+public const PATTERN_ERR_POSITIONAL_ARITY: u32 = 3u32;
+public const PATTERN_ERR_BORROW_LIFETIME: u32 = 4u32;
+
+public data RecordPatternHeaderInput [copy] {
+    subject_is_record: bool;
+    subject_is_sum: bool;
+    has_explicit_case_head: bool;
+    pattern_head_symbol: u64;
+    subject_owner_symbol: u64;
+    is_positional: bool;
+    pattern_field_count: u64;
+    declared_field_count: u64;
+    subject_is_borrowed: bool;
+    declared_lifetime_count: u64;
+    supplied_lifetime_count: u64;
+}
+
+// Mirrors `#23958` Stage 03 `statements.rs`: validate positional arity,
+// sum/non-record subjects, distinct record heads, and borrowed pattern lifetimes.
+public machine validate_record_pattern_header(
+    input: RecordPatternHeaderInput
+) -> u32 {
+    match {
+        !input.subject_is_record -> PATTERN_ERR_NON_RECORD_OR_SUM,
+        input.subject_is_sum && !input.has_explicit_case_head -> PATTERN_ERR_NON_RECORD_OR_SUM,
+        input.pattern_head_symbol != 0u64 && input.pattern_head_symbol != input.subject_owner_symbol -> PATTERN_ERR_HEAD_MISMATCH,
+        input.is_positional && input.pattern_field_count != input.declared_field_count -> PATTERN_ERR_POSITIONAL_ARITY,
+        input.subject_is_borrowed && input.supplied_lifetime_count != 0u64 && input.supplied_lifetime_count != input.declared_lifetime_count ->
+            PATTERN_ERR_BORROW_LIFETIME,
+        _ -> PATTERN_OK
+    }
+}
+
+// Mirrors `#24028` Stage 03 `statements.rs::bind_pattern_fields`:
+// record valid `field_type_ref` into `state_binding_type_refs` for non-variant
+// data record field bindings so declared field domains survive destructuring.
+public machine should_record_destructured_field_type_ref(
+    has_variant_name: bool,
+    is_bind_action: bool,
+    field_type_ref_valid: bool
+) -> bool {
+    !has_variant_name && is_bind_action && field_type_ref_valid
+}
