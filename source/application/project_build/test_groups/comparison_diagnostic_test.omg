@@ -1,0 +1,111 @@
+use {omega_source_text}/source_text.omg as text;
+use comparison_diagnostic.omg as problem;
+use {build_registered_tests_observations}/result_assessment.omg as ra;
+use {build_registered_tests_observations}/plan_and_wasm.omg as pw;
+use {build_registered_tests_observations}/file_observations.omg as fo;
+
+public trait ComparisonDiagnosticTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine verify(
+    reason: |problem|::Failure,
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    mutable buffer: [u8; 256];
+    let length: u64 = |problem|::write(reason, @mutable buffer[..]);
+    let actual: |text|::SourceByteRange = |text|::SourceByteRange { start: 0, end: length };
+    let wanted: |text|::SourceByteRange = |text|::SourceByteRange { start: 0, end: expected.length };
+    transition |text|::source_bytes_eq(@buffer[..], actual, expected, wanted) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine check_streams(
+    psi_stdout: @[u8],
+    psi_stderr: @[u8],
+    native_stdout: @[u8],
+    native_stderr: @[u8],
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    let psi: |ra|::PsiTermination = |ra|::PsiTermination { kind: |ra|::PSI_TERM_RETURNED, .. };
+    let native: |ra|::NativeTermination = |ra|::NativeTermination {
+        target_profile: |pw|::TARGET_PROFILE_LINUX_X64,
+        status: |ra|::ProcessExitObservation { kind: |ra|::EXIT_OBS_EXITED, code_or_signal: 0i32 },
+        can_exit: false
+    };
+    let files: [|fo|::ObservedFileEntry; 0] = [];
+    let cmp: |ra|::CompareObservationsResult = |ra|::compare_observations(
+        psi,
+        psi_stdout,
+        psi_stderr,
+        "",
+        @files[..],
+        native,
+        native_stdout,
+        native_stderr,
+        "",
+        @files[..],
+        |pw|::TARGET_PROFILE_LINUX_X64,
+        true
+    );
+    let assessed: |ra|::AssessmentOutcome = |ra|::assess_registered_test(
+        |ra|::ENGINE_OK,
+        true,
+        |ra|::ENGINE_OK,
+        |pw|::EXECUTION_MODE_COMPARE,
+        true,
+        cmp.verdict
+    );
+    verify(|problem|::from_verdict(assessed, cmp), expected)
+}
+
+public machine test_stdout_takes_precedence()
+    satisfies ComparisonDiagnosticTests::run
+    crashes? Trap
+{
+    check_streams("abx", "z", "abc", "y", "native/Psi comparison differs at stdout byte 2")
+}
+
+public machine test_stderr_zero()
+    satisfies ComparisonDiagnosticTests::run
+    crashes? Trap
+{
+    check_streams("a", "b", "a", "", "native/Psi comparison differs at stderr byte 0")
+}
+
+public machine test_stderr_prefix()
+    satisfies ComparisonDiagnosticTests::run
+    crashes? Trap
+{
+    check_streams("a", "0123456789abc", "a", "0123456789ab", "native/Psi comparison differs at stderr byte 12")
+}
+
+public machine test_utf8_offsets_count_bytes()
+    satisfies ComparisonDiagnosticTests::run
+    crashes? Trap
+{
+    check_streams("éa", "", "éb", "", "native/Psi comparison differs at stdout byte 2")
+}
+
+public machine test_last_byte_in_installed_allowance()
+    satisfies ComparisonDiagnosticTests::run
+    crashes? Trap
+{
+    verify(|problem|::Failure::StdoutDiffers { offset: 4194303 }, "native/Psi comparison differs at stdout byte 4194303")
+}
+
+public machine test_termination_has_no_offset()
+    satisfies ComparisonDiagnosticTests::run
+    crashes? Trap
+{
+    verify(|problem|::Failure::TerminationDiffers, "native/Psi comparison differs in termination")
+}

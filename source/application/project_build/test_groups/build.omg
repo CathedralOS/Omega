@@ -1,3 +1,4 @@
+use comparison_diagnostic_test.omg as comparison;
 use counts_test.omg as counts;
 use {omega}/build/dependency.omg;
 use admission_test.omg as tests;
@@ -68,6 +69,8 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/checked-program" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/planning/registered-tests" }));
+    _ = builder.tests.group::<|comparison|::ComparisonDiagnosticTests::run>();
     _ = builder.tests.group::<|tests|::RegistrationTests::run>();
     _ = builder.tests.group::<|counts|::GroupCountsTests::run>();
 }
