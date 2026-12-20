@@ -1,0 +1,21 @@
+data Counts [copy] {
+    int_count: u64;
+}
+machine bad_clobber(counts: @mutable Counts) -> u8 {
+    counts.int_count = 999u64;
+    0u8
+}
+machine bad_outer(arr: @mutable [u64], counts: @mutable Counts, y: u8) -> u8
+    requires counts.int_count <= arr.length
+    ensures counts.int_count <= arr.length {
+    match y != 0u8 {
+        true -> y,
+        _ -> bad_clobber(counts)
+    }
+}
+public machine main() -> u8 {
+    mutable arr: [u64; 2] = [0u64, 0u64];
+    mutable c: Counts = Counts { int_count: 0u64 };
+    let _r: u8 = bad_outer(@mutable arr[..], @mutable c, 0u8);
+    42u8
+}

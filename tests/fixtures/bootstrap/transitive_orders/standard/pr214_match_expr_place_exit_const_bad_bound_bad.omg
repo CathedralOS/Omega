@@ -1,0 +1,27 @@
+data Out [copy] {
+    place_count: u64;
+}
+machine append_loose(out: @mutable Out) -> u8
+    requires out.place_count <= 65u64
+    ensures out.place_count <= 65u64 {
+    match out.place_count < 65u64 {
+        true -> {
+            out.place_count = out.place_count + 1u64;
+            0u8
+        },
+        _ -> 1u8
+    }
+}
+machine bad_bound(out: @mutable Out, flag: bool) -> u8
+    requires out.place_count <= 64u64
+    ensures out.place_count <= 64u64 {
+    match flag {
+        true -> 0u8,
+        _ -> append_loose(out)
+    }
+}
+public machine main() -> u8 {
+    mutable o: Out = Out { place_count: 64u64 };
+    let _r: u8 = bad_bound(@mutable o, false);
+    42u8
+}

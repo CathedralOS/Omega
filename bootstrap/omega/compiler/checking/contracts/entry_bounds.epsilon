@@ -3354,6 +3354,80 @@ machine OmegaScalarCompiler::prove_record_field_scalar_order(
     }
 }
 
+// Prove (root, offset, field) <=/< slot.length from the latest dominating
+// assignment to that exact 64-bit unsigned field before statement before,
+// requiring no intervening aliasing writes or call effects. Fails closed across MatchEnd.
+machine OmegaScalarCompiler::prove_assigned_place_slice_order(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    root: i32, offset: i32, field: i32, slot: i32, strict: i32
+) -> i32 {
+    let first_stmt: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement;
+    transition (before > 0) && (root >= 0) && (offset >= 0) && (field >= 0) && (slot >= 0) {
+        true -> step(first_stmt, before - 1)
+        _ -> 0
+    }
+    machine step(base: i32, cursor: i32) {
+        transition cursor >= 0 {
+            true -> inspect(base, cursor, self.parser.statements[base + cursor])
+            _ -> 0
+        }
+    }
+    machine inspect(base: i32, cursor: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::LocalData -> step(base, cursor - 1)
+            OmegaStatementKind::Call -> step(base, cursor - 1)
+            OmegaStatementKind::UnitExpression -> step(base, cursor - 1)
+            OmegaStatementKind::Discard -> step(base, cursor - 1)
+            OmegaStatementKind::MatchTest -> step(base, cursor - 1)
+            OmegaStatementKind::MatchOtherwise -> skip_sibling_arm(base, row.item_index - base)
+            OmegaStatementKind::Assembly -> check_asm(base, cursor, self.parser.expressions[row.item_index].payload2)
+            OmegaStatementKind::Assignment -> check_assign(base, cursor, self.parser.assignment_statements[row.item_index])
+            _ -> 0
+        }
+    }
+    machine skip_sibling_arm(base: i32, test_off: i32) {
+        transition test_off >= 0 {
+            true -> step(base, test_off - 1)
+            _ -> 0
+        }
+    }
+    machine check_asm(base: i32, cursor: i32, target: i32) {
+        transition (self.place_roots[target] != root) ||
+            (self.place_offsets[target] + self.place_extent[target] <= offset) ||
+            (offset + 8 <= self.place_offsets[target]) {
+            true -> step(base, cursor - 1)
+            _ -> 0
+        }
+    }
+    machine check_assign(base: i32, cursor: i32, row: OmegaAssignmentStatementSyntax) {
+        let target: i32 = row.target;
+        transition (self.place_roots[target] != root) ||
+            (self.place_offsets[target] + self.place_extent[target] <= offset) ||
+            (offset + 8 <= self.place_offsets[target]) {
+            true -> step(base, cursor - 1)
+            _ -> exact_match(cursor, row, target)
+        }
+    }
+    machine exact_match(cursor: i32, row: OmegaAssignmentStatementSyntax, target: i32) {
+        transition (self.place_roots[target] == root) && (self.place_offsets[target] == offset) &&
+            (self.place_fields[target] == field) && (self.place_extent[target] == 8) &&
+            (self.place_types[target] == 64) &&
+            (self.call_effects.preserves_range_since(state_index, cursor + 1, before, root, offset, 8) == 1) {
+            true -> check_rhs(cursor, row.value)
+            _ -> 0
+        }
+    }
+    machine check_rhs(cursor: i32, value: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first: i32 = self.first_operand_fact;
+        let count: i32 = self.operand_fact_count;
+        self.expire_volatile_facts(state_index);
+        let ok: i32 = self.prove_index_at_length(source, state_index, cursor, value, slot, -1, 0, strict);
+        self.restore_branch_scope(outer, first, count);
+        return ok;
+    }
+}
+
 machine OmegaScalarCompiler::prove_record_field_slice_order(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     argument: i32, bound: OmegaEntryBound, other: i32, guard: i32, truth: i32, strict: i32
@@ -3437,6 +3511,8 @@ machine OmegaScalarCompiler::prove_record_field_slice_order(
             ((strict == 0) &&
              (self.prove_place_bound(source, state_index, before, arg_root, arg_offset,
                  bound.field, 64, 0, 0, guard, truth) == 1)) ||
+            (self.prove_assigned_place_slice_order(source, state_index, before,
+                arg_root, arg_offset, bound.field, slot, strict) == 1) ||
             ((guard >= 0) &&
              (self.guard_implies(OmegaGuardGoal::PlaceOrder(arg_root, arg_offset, bound.field, slot, 8, -1, strict), guard, truth) == 1)) ||
             (self.statement_arm_place_pair_goal(state_index, before, arg_root, arg_offset, bound.field, 64,

@@ -1,0 +1,29 @@
+data Counts [copy] {
+    int_count: u64;
+}
+machine insert_into(arr: @mutable [u64], counts: @mutable Counts, val: u64) -> u8
+    requires counts.int_count <= arr.length
+    ensures counts.int_count <= arr.length {
+    match counts.int_count < arr.length {
+        true -> {
+            arr[counts.int_count] = val;
+            counts.int_count = counts.int_count + 1u64;
+            0u8
+        },
+        _ -> 1u8
+    }
+}
+machine outer(arr: @mutable [u64], counts: @mutable Counts, y: u8, val: u64) -> u8
+    requires counts.int_count <= arr.length
+    ensures counts.int_count <= arr.length {
+    match y != 0u8 {
+        true -> y,
+        _ -> insert_into(arr, counts, val)
+    }
+}
+public machine main() -> u8 {
+    mutable arr: [u64; 2] = [0u64, 0u64];
+    mutable c: Counts = Counts { int_count: 0u64 };
+    let st: u8 = outer(@mutable arr[..], @mutable c, 0u8, 42u64);
+    match (st == 0u8) && (c.int_count == 1u64) && (arr[0u64] == 42u64) { true -> 42u8, false -> 1u8 }
+}

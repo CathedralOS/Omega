@@ -1,0 +1,23 @@
+data Out [copy] {
+    place_count: u64;
+}
+machine err_code(x: u64) -> u8 {
+    match x == 0u64 { true -> 2u8, false -> 3u8 }
+}
+machine clobber_out(out: @mutable Out) -> u8 {
+    out.place_count = 999u64;
+    1u8
+}
+machine bad_subarg(out: @mutable Out, flag: bool) -> u8
+    requires out.place_count <= 64u64
+    ensures out.place_count <= 64u64 {
+    match flag {
+        true -> err_code(clobber_out(out) as u64),
+        _ -> 0u8
+    }
+}
+public machine main() -> u8 {
+    mutable o: Out = Out { place_count: 0u64 };
+    let _r: u8 = bad_subarg(@mutable o, true);
+    42u8
+}

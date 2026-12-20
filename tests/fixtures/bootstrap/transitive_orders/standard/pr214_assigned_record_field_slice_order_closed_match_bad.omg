@@ -1,0 +1,20 @@
+data ScratchCounts [copy] {
+    origin_count: u64;
+}
+machine step_le(counts: @mutable ScratchCounts, out: @mutable [u64]) -> u64
+    requires counts.origin_count <= out.length {
+    counts.origin_count
+}
+machine bad_closed(counts: @mutable ScratchCounts, out: @mutable [u64], flag: bool) -> u64 {
+    match flag {
+        true -> { counts.origin_count = 0u64; },
+        false -> {}
+    };
+    step_le(counts, out)
+}
+public machine main() -> u8 {
+    mutable c: ScratchCounts = ScratchCounts { origin_count: 9u64 };
+    mutable o: [u64; 1] = [0u64];
+    let _r: u64 = bad_closed(@mutable c, @mutable o[..], false);
+    42u8
+}
