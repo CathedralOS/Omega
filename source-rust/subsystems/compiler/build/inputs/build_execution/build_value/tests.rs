@@ -88,6 +88,7 @@ fn unspecified_requires_one_named_u16_value() {
         assert!(returned_case("subsystem", "Unspecified", vec![word(number)]).is_err());
     }
     assert!(returned_case("subsystem", "Unknown", vec![]).is_err());
+    assert!(returned_case("subsystem", "Other::Gui", vec![]).is_err());
 }
 
 #[test]
@@ -113,6 +114,7 @@ fn deployment_claims_require_payload_free_cases() {
     }
     assert!(returned_case(setting, "Baseline", vec![word(1)]).is_err());
     assert!(returned_case(setting, "Avx10", vec![]).is_err());
+    assert!(returned_case(setting, "Other::Baseline", vec![]).is_err());
 }
 
 #[test]

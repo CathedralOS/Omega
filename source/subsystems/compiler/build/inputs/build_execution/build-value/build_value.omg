@@ -2,7 +2,7 @@
 //
 // Directory map:
 // - `configuration.omg` — build value configuration decoding
-// - `cpu_features.omg`  — target CPU feature deployment claims
+// - `cpu_features.omg`  — per-target CPU policy rows
 // - `optimization.omg`  — optimization setting decoding
 
 use configuration.omg;
@@ -16,11 +16,9 @@ public machine decode_x86_deployment_claim(
     |configuration|::decode_x86_deployment_claim(variant, has_payload)
 }
 
-public machine strip_case_qualifier(
-    variant: @[u8]
-) -> u64
-    ensures result <= variant.length {
-    |cpu_features|::strip_case_qualifier(variant)
+public machine initial_cpu_feature_profile_count(
+) -> u64 {
+    |cpu_features|::initial_cpu_feature_profile_count()
 }
 
 public machine initial_optimization_slots(

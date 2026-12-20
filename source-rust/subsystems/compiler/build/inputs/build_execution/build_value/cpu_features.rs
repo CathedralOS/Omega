@@ -126,11 +126,15 @@ mod tests {
     }
 
     fn setting(feature: &str, policy: &str) -> BuildTimeValue {
+        setting_case("Set", feature, unit(policy))
+    }
+
+    fn setting_case(tag: &str, feature: &str, policy: BuildTimeValue) -> BuildTimeValue {
         BuildTimeValue::Case {
-            variant: "Set".to_owned(),
+            variant: tag.to_owned(),
             payload: vec![
                 ("feature".to_owned(), unit(feature)),
-                ("policy".to_owned(), unit(policy)),
+                ("policy".to_owned(), policy),
             ],
         }
     }
@@ -146,16 +150,26 @@ mod tests {
     }
 
     #[test]
-    fn foreign_policy_name_cannot_select_a_build_policy() {
+    fn returned_feature_cases_require_exact_names() {
         let baseline = target_profile_baseline_features(TargetProfile::LinuxX64).unwrap();
         assert!(
             extract_setting(&setting("Avx2", "Runtime"), baseline)
                 .unwrap()
                 .is_some()
         );
-        let value = setting("Avx2", "Other::Runtime");
-        assert!(extract_setting(&value, baseline).is_err());
         assert!(extract_setting(&unit("Other::Unset"), baseline).is_err());
+        let foreign_setting = setting_case("Other::Set", "Avx2", unit("Runtime"));
+        assert!(extract_setting(&foreign_setting, baseline).is_err());
+        assert!(extract_setting(&setting("Other::Avx2", "Runtime"), baseline).is_err());
+        assert!(extract_setting(&setting("Avx2", "Other::Runtime"), baseline).is_err());
+    }
+
+    #[test]
+    fn invalid_feature_precedes_malformed_policy() {
+        let baseline = target_profile_baseline_features(TargetProfile::LinuxX64).unwrap();
+        let malformed = setting_case("Set", "Neon", setting("Avx2", "Runtime"));
+        let error = extract_setting(&malformed, baseline).unwrap_err();
+        assert!(error.contains("CPU feature `Neon` is invalid"), "{error}");
     }
 
     #[test]
@@ -215,6 +229,14 @@ mod tests {
             policies.policy(CpuFeature::X86_64(X86TargetFeature::Bmi1)),
             Some(CpuFeaturePolicy::Disabled)
         );
+    }
+
+    #[test]
+    fn rejected_cpu_feature_row_discards_partial_overrides() {
+        for second in [setting("Avx", "Unknown"), setting("Avx2", "Runtime")] {
+            let value = rows(&[("linux_x86_64", vec![setting("Avx2", "Runtime"), second])]);
+            assert!(extract(&value, X86DeploymentClaim::Baseline).is_err());
+        }
     }
 
     #[test]
