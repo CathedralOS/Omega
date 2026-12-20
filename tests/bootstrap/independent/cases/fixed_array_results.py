@@ -841,6 +841,69 @@ cond_entry_slice_floor_call_too_large_bad = cond_entry_slice_floor_ok.replace(
     "ensures result <= 5u64",
 )
 
+result_param_diff_clamp_ok = """
+const PAGE_CAP: u64 = 4u64;
+machine clamp_len(raw: u64) -> u64
+    ensures result <= PAGE_CAP
+{
+    match raw <= PAGE_CAP { true -> raw, _ -> PAGE_CAP }
+}
+machine clamp_span(raw: u64, base: u64, slice_len: u64) -> u64
+    requires base <= slice_len
+    ensures result <= PAGE_CAP && result <= slice_len - base
+{
+    let clamped: u64 = clamp_len(raw);
+    let rem: u64 = slice_len - base;
+    match clamped <= rem {
+        true -> clamped,
+        _ -> rem
+    }
+}
+machine sum_span(entries: @[u64], base: u64, span: u64, i: u64, acc: u64) -> u64
+    requires i <= span && base <= entries.length && span <= entries.length - base
+    terminates by span - i
+{
+    transition i < span {
+        true -> sum_span(entries, base, span, i + 1u64, acc +| entries[base + i]),
+        _ -> acc
+    }
+}
+machine run_sum(entries: @[u64], base: u64) -> u64
+    requires base <= entries.length
+{
+    let span: u64 = clamp_span(10u64, base, entries.length);
+    sum_span(entries, base, span, 0u64, 0u64)
+}
+machine main() -> u8 {
+    let entries: [u64; 5] = [1u64, 2u64, 10u64, 12u64, 20u64];
+    let total: u64 = run_sum(@entries[..], 2u64);
+    match total == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+result_param_diff_missing_req_bad = result_param_diff_clamp_ok.replace(
+    "requires base <= slice_len\n    ",
+    "",
+)
+result_param_diff_strict_bad = result_param_diff_clamp_ok.replace(
+    "ensures result <= PAGE_CAP && result <= slice_len - base",
+    "ensures result <= PAGE_CAP && result < slice_len - base",
+)
+result_param_diff_swapped_bad = result_param_diff_clamp_ok.replace(
+    "let rem: u64 = slice_len - base;",
+    "let rem: u64 = base;",
+)
+result_param_diff_wrong_arg_bad = result_param_diff_clamp_ok.replace(
+    "sum_span(entries, base, span, 0u64, 0u64)",
+    "match base < entries.length { true -> sum_span(entries, base + 1u64, span, 0u64, 0u64), _ -> 0u64 }",
+)
+result_param_diff_unclamped_arm_bad = result_param_diff_clamp_ok.replace(
+    "true -> clamped,\n        _ -> rem",
+    "true -> clamped,\n        _ -> clamped",
+)
+
 if __name__ == "__main__":
     # Cross the source-size threshold and the pooled expression capacity.
     # The caller and the provider then each have their own syntax-row numbers.
@@ -867,6 +930,7 @@ if __name__ == "__main__":
         ("equation-increment-shift-rec", equation_inc_shift_ok, 42),
         ("signed-neg-add-pos", signed_neg_add_pos_ok, 42),
         ("cond-entry-slice-floor-exit", cond_entry_slice_floor_ok, 42),
+        ("result-param-diff-clamp", result_param_diff_clamp_ok, 42),
     ], [
         ("wrong-extent", (caller, provider.replace("[u8; 2]", "[u8; 3]").replace("[value, 7]", "[value, 7, 7]")), 1),
         ("wrong-element", (caller, provider.replace("u8", "u32")), 1),
@@ -917,4 +981,9 @@ if __name__ == "__main__":
         ("cond-entry-slice-floor-wrong-flag", cond_entry_slice_floor_wrong_flag_bad, 2),
         ("cond-entry-slice-floor-strict", cond_entry_slice_floor_strict_bad, 2),
         ("cond-entry-slice-floor-call-too-large", cond_entry_slice_floor_call_too_large_bad, 2),
+        ("result-param-diff-missing-req", result_param_diff_missing_req_bad, 2),
+        ("result-param-diff-strict", result_param_diff_strict_bad, 2),
+        ("result-param-diff-swapped", result_param_diff_swapped_bad, 2),
+        ("result-param-diff-wrong-arg", result_param_diff_wrong_arg_bad, 2),
+        ("result-param-diff-unclamped-arm", result_param_diff_unclamped_arm_bad, 2),
     ])
