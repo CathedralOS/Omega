@@ -671,8 +671,9 @@ pub(super) fn lower_integer_math_term(
     expr_handle: ExpressionHandle,
 ) -> Checked<IntegerMathTerm> {
     if is_address_bound_expr(context, expr_handle) {
+        let address_bits = u32::from(context.target.address_type.bits().unwrap_or(64));
         return Ok(IntegerMathTerm::literal(IntegerValue::Unsigned(
-            1_u128 << 64,
+            1_u128 << address_bits,
         )));
     }
     let node = context.syntax.expressions.expression(expr_handle).clone();
