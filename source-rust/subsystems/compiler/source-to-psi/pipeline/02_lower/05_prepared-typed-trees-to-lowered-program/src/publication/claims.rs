@@ -2,6 +2,8 @@
 // completion compositions after storage lowering; Stage 06 reconstructs and
 // checks them independently.
 
+use crate::{MachineNames, MachineSources};
+use arena::IdTable;
 use semantic_vocabulary::{MachineId, StructuralTypeId};
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
 use terminal_psi::{
@@ -474,15 +476,26 @@ fn install_claims_plan(
     Ok(changed)
 }
 
+pub(crate) struct ClaimOrigins<'a> {
+    pub(crate) sources: &'a IdTable<MachineId, MachineSources>,
+    pub(crate) names: &'a IdTable<MachineId, MachineNames>,
+}
+
 fn preparation_error(
     machine: MachineId,
     error: terminal_semantics::plain_affine::Error,
+    origins: Option<&ClaimOrigins<'_>>,
 ) -> Refusal {
     let refusal = crate::lower::machine_order::WalkRefusal::new(&error);
     Refusal {
         reason: refusal.reason,
         site: terminal_check_tables::RefusalSite::Machine(machine, refusal.concerns),
-        source_span: None,
+        source_span: origins.and_then(|origins| {
+            refusal
+                .origin(origins.sources.get(machine))
+                .and_then(|origin| origin.span())
+                .or_else(|| origins.names.get(machine)?.declared)
+        }),
         detail: format!("preparing logical claim transport: {}", refusal.detail),
         obligation: None,
     }
@@ -739,6 +752,7 @@ fn machine_needs_claim_walk(
 
 pub(crate) fn publish(
     diagnostic: MachineId,
+    origins: ClaimOrigins<'_>,
     module: &mut TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
@@ -775,7 +789,7 @@ pub(crate) fn publish(
                 contract,
                 &module.types.structural_types,
             )
-            .map_err(|error| preparation_error(machine, error))?;
+            .map_err(|error| preparation_error(machine, error, None))?;
             validated_catalogues = true;
         }
         terminal_semantics::content_transformations::entry_claims::publish_declared_entry_contents(
@@ -796,7 +810,7 @@ pub(crate) fn publish(
         &mut module.execution.callables.contracts,
         &module.types.structural_types,
     )
-    .map_err(|error| preparation_error(diagnostic, error))?;
+    .map_err(|error| preparation_error(diagnostic, error, None))?;
     // Each machine's claim rows come from its own ownership walk over the
     // module; the walks run on the invocation's workers (`plan_then_apply`).
     // A walk reads only this machine and its transitive callees/cleanups,
@@ -871,7 +885,7 @@ pub(crate) fn publish(
                         Some(plan) => install_claims_plan(machine, plan),
                         None => Ok(false),
                     })
-                    .map_err(|error| preparation_error(machine.id, error))
+                    .map_err(|error| preparation_error(machine.id, error, Some(&origins)))
             },
         )?;
     }
@@ -932,6 +946,51 @@ mod tests {
 
     fn id<T: NumericId>(raw: u64) -> T {
         T::new(raw).unwrap()
+    }
+
+    #[test]
+    fn claim_refusals_locate_the_walk_before_falling_back_to_its_declaration() {
+        use crate::{SourceOrigin, Unpositioned};
+        use source_text::{SourceId, SourceSpan, Span};
+        use terminal_semantics::plain_affine::{Error, Site};
+
+        let source = SourceId(2);
+        let declared = SourceSpan::new(source, Span::new(1, 8));
+        let branch = SourceSpan::new(source, Span::new(10, 15));
+        let call = SourceSpan::new(source, Span::new(30, 34));
+        let mut body = MachineSources::default();
+        let edge = body.edges.push(SourceOrigin::Authored(branch).into());
+        let operation = body.operations.push(SourceOrigin::Authored(call).into());
+        let synthetic = body
+            .edges
+            .push(SourceOrigin::Unpositioned(Unpositioned::SpanAbsent).into());
+        let mut sources = IdTable::default();
+        let machine = sources.push(body);
+        let mut names = IdTable::default();
+        names.push(MachineNames {
+            declared: Some(declared),
+            ..Default::default()
+        });
+        let origins = ClaimOrigins {
+            sources: &sources,
+            names: &names,
+        };
+
+        for (site, expected) in [
+            (Some(Site::Edge(edge)), branch),
+            (Some(Site::Operation(operation)), call),
+            (Some(Site::Edge(synthetic)), declared),
+            (None, declared),
+        ] {
+            let error = || Error::Unsupported {
+                detail: "claim disagreement",
+                site,
+            };
+            let refusal = preparation_error(machine, error(), Some(&origins));
+            assert_eq!(refusal.source_span, Some(expected));
+            // Module contracts use a diagnostic id which need not own the contract.
+            assert_eq!(preparation_error(machine, error(), None).source_span, None);
+        }
     }
 
     fn unit_machine(machine_id: u64, ops: Vec<Operation>) -> TerminalMachine {

@@ -251,6 +251,7 @@ fn finish_storage_inner(
     }
     publication::claims::publish(
         diagnostic,
+        publication::claims::ClaimOrigins { sources, names },
         module,
         &elaboration.nominal_calls,
         carried,
