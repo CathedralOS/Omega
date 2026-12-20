@@ -173,12 +173,17 @@ fn check_rust_toolchain(root: &Path) -> CheckEntry {
 }
 
 fn check_rust_link_probe(root: &Path) -> CheckEntry {
+    static NEXT_PROBE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let sequence = NEXT_PROBE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let scratch = std::env::temp_dir().join(format!("omega-doctor-{}-{stamp}", std::process::id()));
-    if fs::create_dir_all(&scratch).is_err() {
+    let scratch = std::env::temp_dir().join(format!(
+        "omega-doctor-{}-{stamp}-{sequence}",
+        std::process::id()
+    ));
+    if fs::create_dir(&scratch).is_err() {
         return check(
             "rust-link",
             "fail",

@@ -74,11 +74,13 @@ fn write(root: &Path, interval: &WorkInterval) -> Result<(), String> {
     let path = directory(root)?.join(FILE);
     let bytes = serde_json::to_vec(interval)
         .map_err(|error| format!("cannot encode work interval: {error}"))?;
+    static NEXT_TEMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let sequence = NEXT_TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|error| format!("cannot read work interval clock: {error}"))?
         .as_nanos();
-    let temporary = path.with_extension(format!("tmp-{}-{unique}", std::process::id()));
+    let temporary = path.with_extension(format!("tmp-{}-{unique}-{sequence}", std::process::id()));
     fs::write(&temporary, bytes)
         .map_err(|error| format!("cannot record work interval {}: {error}", path.display()))?;
     if let Err(error) = fs::rename(&temporary, &path) {
