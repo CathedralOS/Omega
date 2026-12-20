@@ -1,3 +1,4 @@
+use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg as rf;
 use record_plans.omg as retain;
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg as records;
 use {compiler_compile_time_fixed_layouts_schema}/schema.omg as checked_schema;
@@ -517,20 +518,71 @@ public machine test_wide_fragment_coverage_and_physical_order()
     }
 }
 
+data RecordInput {
+    application: |records|::Application;
+    target: |records|::Target;
+    header: |fv|::ReturnedRecordHeader;
+    entries: [|fv|::ReturnedRecordEntry; 64];
+    fields: [|checked_schema|::CheckedSchemaField; 2];
+    positions: [u32; 2];
+    declarations: [|rf|::ReflectedTypeRow; 2];
+    retired: [u64; 1];
+}
+
+machine try_plan(
+    plans: @mutable |records|::Plans,
+    input: @RecordInput,
+    dynamic: bool,
+    length: u64,
+    spans: @mutable [|ov|::FieldBits]
+) -> |retain|::Outcome
+    requires length <= 64 {
+    |retain|::validate_and_retain(
+        plans,
+        input.application,
+        input.target,
+        input.header,
+        dynamic,
+        @input.entries[..length],
+        @input.fields[..],
+        @input.positions[..],
+        @input.declarations[..],
+        @input.retired[..],
+        spans
+    )
+}
+
+public machine test_representation_bits_follow_the_target()
+    satisfies CompileTimeFixedLayoutsValidationTests::run
+    crashes? Trap {
+    mutable target: |rf|::LayoutTargetFacts = |rf|::LayoutTargetFacts { pointer_size: 4, .. };
+    let address: |rf|::ReflectedTypeRow = |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_ADDR, .. };
+    require_true(|rf|::representation_bits(address, target) == 32);
+    target.pointer_size = 8;
+    require_true(|rf|::representation_bits(address, target) == 64);
+    target.pointer_size = 18446744073709551615u64;
+    require_true(|rf|::representation_bits(address, target) == 0);
+    require_true(|rf|::representation_bits(|rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, value_bits: 3,.. }, target) == 3);
+    require_true(|rf|::representation_bits(|rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_F32,.. }, target) == 32);
+    require_true(|rf|::representation_bits(|rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_F64,.. }, target) == 64);
+    require_true(|rf|::representation_bits(|rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_FIXED_ARRAY, value_bits: 8,.. }, target) == 0);
+}
+
 public machine test_retain_checked_record_plan()
     satisfies CompileTimeFixedLayoutsValidationTests::run
     crashes? Trap {
     // The numbered Boolean precedes the byte in the schema, but the
     // declaration has the byte first. The caller supplies dirty scratch.
     mutable plans: |records|::Plans;
-    let application: |records|::Application = |records|::Application {
+    mutable input: RecordInput;
+    input.application = |records|::Application {
         record_type: 12,
         schema_type: 11,
         record_name: 5,
         policy_name: 6,
         plan_name: 7
     };
-    mutable target: |records|::Target = |records|::Target {
+    input.target = |records|::Target {
         name: 8,
         pointer_size: 8,
         pointer_alignment: 8,
@@ -538,9 +590,9 @@ public machine test_retain_checked_record_plan()
         case_tag_alignment: 4,
         little_endian: true
     };
-    mutable positions: [u32; 2] = [1, 0];
-    mutable fields: [|checked_schema|::CheckedSchemaField; 2];
-    fields[0] = |checked_schema|::CheckedSchemaField {
+    input.positions[0] = 1;
+    input.positions[1] = 0;
+    input.fields[0] = |checked_schema|::CheckedSchemaField {
         key: 21,
         has_identity: true,
         identity: 2,
@@ -549,7 +601,7 @@ public machine test_retain_checked_record_plan()
         layout_source: |checked_schema|::LAYOUT_SOURCE_SCALAR,
         ..
     };
-    fields[1] = |checked_schema|::CheckedSchemaField {
+    input.fields[1] = |checked_schema|::CheckedSchemaField {
         key: 34,
         has_identity: true,
         identity: 3,
@@ -558,56 +610,61 @@ public machine test_retain_checked_record_plan()
         layout_source: |checked_schema|::LAYOUT_SOURCE_SCALAR,
         ..
     };
-    let schema: [|fv|::RecordSchemaField; 2] = [
-        |fv|::record_schema_field(21, 1, 1, true, 1),
-        |fv|::record_schema_field(34, 1, 1, true, 8)
-    ];
-    let header: |fv|::ReturnedRecordHeader = |fv|::ReturnedRecordHeader { size: 2, align: 1, entry_count: 2 };
-    let entries: [|fv|::ReturnedRecordEntry; 2] = [
-        |fv|::returned_record_at(34, 0),
-        |fv|::returned_record_bits(21, 1, 8, 7, 0, 1)
-    ];
-    mutable retired: [u64; 1];
-    retired[0] = 1;
-    mutable index: [|fv|::KeyIndex; 2];
-    mutable grouped: [bool; 2];
-    mutable groups: [u64; 2];
-    mutable placements: [|fv|::FieldEntryRow; 3];
+    input.declarations[0] = |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, value_bits: 8, .. };
+    input.declarations[1] = |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_BOOL, value_bits: 1, .. };
+    input.header = |fv|::ReturnedRecordHeader { size: 2, align: 1, entry_count: 2 };
+    input.entries[0] = |fv|::returned_record_at(34, 0);
+    input.entries[1] = |fv|::returned_record_bits(21, 1, 8, 7, 0, 1);
+    input.entries[2] = |fv|::returned_record_at(99, 10);
+    input.retired[0] = 1;
     mutable spans: [|ov|::FieldBits; 2];
-    mutable offsets: [u64; 2];
-    mutable keys: [u64; 2];
-    mutable overlays: [u64; 2];
-    placements[2].entry.key = 99;
-    let checked: |fv|::RecordPlanOutcome = |fv|::validate_record_plan_slice(
-        header,
-        @entries[..],
-        @schema[..],
-        true,
-        @mutable index[..],
-        @mutable grouped[..],
-        @mutable groups[..],
-        @mutable placements[..],
-        @mutable spans[..],
-        @mutable offsets[..],
-        @mutable keys[..],
-        @mutable overlays[..]
-    );
-    require_true(checked.error == |fv|::VAL_ERR_NONE);
-    require_true(|retain|::retain(@mutable plans, application, target, header, checked, @fields[..], @positions[..], @retired[..], @placements[..]) == |retain|::OK);
+    mutable result: |retain|::Outcome = try_plan(@mutable plans, @input, false, 64, @mutable spans[..]);
+    require_true(result.status == |retain|::OK && result.error == |fv|::VAL_ERR_NONE);
     require_true(plans.count == 1 && plans.field_count == 2 && plans.placement_count == 2);
     require_true(plans.declaration_order[0] == 1 && plans.declaration_order[1] == 0);
-    require_true(|retain|::retain(@mutable plans, application, target, header, checked, @fields[..], @positions[..], @retired[..], @placements[..]) == |retain|::INVALID);
-    target.name = 9;
-    positions[1] = 1;
-    require_true(|retain|::retain(@mutable plans, application, target, header, checked, @fields[..], @positions[..], @retired[..], @placements[..]) == |retain|::INVALID);
-    positions[1] = 0;
-    require_true(|retain|::retain(@mutable plans, application, target, header, checked, @fields[..], @positions[..], @retired[..], @placements[..1]) == |retain|::INVALID);
+    result = try_plan(@mutable plans, @input, false, 64, @mutable spans[..]);
+    require_true(result.status == |retain|::INVALID);
+    input.target.name = 9;
+    input.positions[1] = 1;
+    result = try_plan(@mutable plans, @input, false, 64, @mutable spans[..]);
+    require_true(result.status == |retain|::INVALID);
+    input.positions[1] = 0;
+    result = try_plan(@mutable plans, @input, false, 64, @mutable spans[..1]);
+    require_true(result.status == |retain|::FULL);
+    require_true(result.error == |fv|::VAL_ERR_CAPACITY);
+    result = try_plan(@mutable plans, @input, true, 64, @mutable spans[..]);
+    require_true(result.status == |retain|::INVALID);
+    require_true(result.error == |fv|::VAL_ERR_DYNAMIC_SIZE);
+    result = try_plan(@mutable plans, @input, false, 2, @mutable spans[..]);
+    require_true(result.status == |retain|::INVALID);
+    require_true(result.error == |fv|::VAL_ERR_ENTRY_ARRAY_LEN);
+    // One byte of storage is insufficient evidence of a one-bit value.
+    input.declarations[1].value_bits = 8;
+    result = try_plan(@mutable plans, @input, false, 64, @mutable spans[..]);
+    require_true(result.status == |retain|::INVALID);
+    require_true(result.error == |fv|::VAL_ERR_INCOMPLETE_FRAGMENTS && result.first_key == 21);
+    input.declarations[1].value_bits = 4294967297;
+    result = try_plan(@mutable plans, @input, false, 64, @mutable spans[..]);
+    require_true(result.status == |retain|::INVALID);
+    input.declarations[1].value_bits = 1;
+    input.fields[0].size = 2;
+    result = try_plan(@mutable plans, @input, false, 64, @mutable spans[..]);
+    require_true(result.status == |retain|::INVALID);
+    input.fields[0].size = 1;
+    // The same bit overlaps the direct byte only on the big-endian input.target.
+    input.entries[1] = |fv|::returned_record_bits(21, 0, 16, 15, 0, 1);
+    input.target.little_endian = false;
+    result = try_plan(@mutable plans, @input, false, 64, @mutable spans[..]);
+    require_true(result.status == |retain|::INVALID);
+    require_true(result.error == |fv|::VAL_ERR_CONFLICTING_FIELDS);
     require_true(plans.count == 1 && plans.field_count == 2 && plans.placement_count == 2 && plans.retired_count == 1);
-    require_true(|retain|::retain(@mutable plans, application, target, header, checked, @fields[..], @positions[..], @retired[..], @placements[..]) == |retain|::OK);
+    input.target.little_endian = true;
+    result = try_plan(@mutable plans, @input, false, 64, @mutable spans[..]);
+    require_true(result.status == |retain|::OK);
     require_true(plans.entries[1].first_field == 2 && plans.fields[2].first_placement == 2 && plans.entries[1].first_retired == 1);
-    placements[0].entry.destination_lsb = 3;
-    fields[0].key = 88;
-    retired[0] = 7;
+    input.entries[1].destination_lsb = 3;
+    input.fields[0].key = 88;
+    input.retired[0] = 7;
     require_true(plans.fields[0].key == 21 && plans.retired[0] == 1 && plans.entries[0].target.name == 8);
     require_true(
         match plans.placements[0] {

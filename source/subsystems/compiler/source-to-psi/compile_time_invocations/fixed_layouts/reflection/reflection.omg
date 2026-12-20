@@ -914,7 +914,23 @@ machine array_layout(
     |geom|::derive_array_layout_properties(summary, count)
 }
 
-machine leaf_type_geometry(
+// Fragment coverage uses the declared number of bits. Integer and
+// Boolean field geometry may include padding. Zero denotes a type
+// without a numeric fragment representation.
+public machine representation_bits(
+    row: ReflectedTypeRow,
+    target: LayoutTargetFacts
+) -> u64 {
+    transition {
+        row.kind == TYPE_KIND_PRIMITIVE_BOOL || row.kind == TYPE_KIND_PRIMITIVE_INT -> layout_width(row.value_bits) as u64,
+        row.kind == TYPE_KIND_PRIMITIVE_F32 -> 32,
+        row.kind == TYPE_KIND_PRIMITIVE_F64 -> 64,
+        row.kind == TYPE_KIND_PRIMITIVE_ADDR && target.pointer_size <= 18446744073709551615u64 / 8 -> target.pointer_size * 8,
+        _ -> 0
+    }
+}
+
+public machine leaf_type_geometry(
     row: ReflectedTypeRow,
     target: LayoutTargetFacts
 ) -> FieldGeometryOutcome {
