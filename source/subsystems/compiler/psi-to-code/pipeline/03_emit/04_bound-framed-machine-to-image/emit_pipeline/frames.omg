@@ -452,8 +452,7 @@ machine emit_x86_adjust_rsp(
     text_store: @mutable [u8],
     is_add: bool,
     byte_count: u64,
-    text_len: u64,
-    workspace: @mutable |pipeline|::EmitScratch
+    text_len: u64
 ) -> u64 {
     match byte_count == 0u64 || text_len > |text|::REL32_SPAN {
         true -> text_len,
@@ -485,10 +484,65 @@ machine emit_x86_adjust_rsp(
     }
 }
 
+// Walk the committed extent in target-sized steps. PUSHes have already
+// consumed part of the first step. Large frames touch even the final tail.
+machine grow_frame(
+    text: @mutable [u8],
+    arch: u8,
+    extent: u64,
+    interval: u64,
+    pushed: u64,
+    pos: u64
+) -> u64 {
+    step(text, arch, extent, interval, pushed, pos, extent > interval)
+
+    machine step(
+        out: @mutable [u8],
+        target: u8,
+        remaining: u64,
+        granule: u64,
+        saved: u64,
+        cursor: u64,
+        probe: bool
+    ) -> u64
+        terminates by remaining {
+        let chunk: u64 = match remaining < granule {
+            true -> remaining,
+            false -> granule
+        };
+        transition {
+            cursor > |text|::REL32_SPAN || saved > chunk || chunk > remaining || chunk > |bound_ir|::MAX_FRAME_BYTES -> |text|::INVALID_OFFSET,
+            remaining == 0 -> cursor,
+            chunk == 0 -> |text|::INVALID_OFFSET,
+            _ -> {
+                let delta: u64 = chunk - saved;
+                let x86: bool = target == |bound_ir|::BOUND_ARCH_X86_64;
+                let adjusted: u64 = match x86 {
+                    true -> emit_x86_adjust_rsp(out, false, delta, cursor),
+                    false -> arm64_adjust_sp(out, false, delta as u16, cursor)
+                };
+                transition !probe || adjusted > |text|::REL32_SPAN {
+                    true -> adjusted,
+                    false -> {
+                        // CMP byte [rsp], 0 or LDR XZR, [SP]. Neither consumes a scratch register.
+                        let touch: u32 = match x86 {
+                            true -> 0x00243c80,
+                            false -> 0xf94003ff
+                        };
+                        let next: u64 = |text|::append_u32_le_text(touch, adjusted, out);
+                        step(out, target, remaining - chunk, granule, 0, next, probe)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine emit_function_prologue(
     text_store: @mutable [u8],
     target_arch: u8,
     frame_bytes: u64,
+    probe_interval: u64,
     spill_slot_count: u64,
     has_calls: bool,
     callee_saved_mask: u32,
@@ -516,10 +570,8 @@ machine emit_function_prologue(
                     let x86_push_pop: bool = target_arch == |bound_ir|::BOUND_ARCH_X86_64 && saved_count > 0u64 && total_slots >= saved_count;
                     match {
                         x86_push_pop -> {
-                            // Push callee-saved regs (1-2B each) and subtract only the remaining frame bytes (elided when 0).
                             let after_push: u64 = emit_x86_push_callee_saved(text_store, callee_saved_mask, 0u64, text_len, workspace);
-                            let remaining_bytes: u64 = (total_slots - saved_count) << 3u64;
-                            emit_x86_adjust_rsp(text_store, false, remaining_bytes, after_push, workspace)
+                            grow_frame(text_store, target_arch, frame_bytes, probe_interval, saved_count << 3u64, after_push)
                         },
                         arm64_single_pre -> {
                             // Fold `SUB SP, SP, #frame_bytes` + `STR reg, [SP, #off]` into `STR reg, [SP, #-frame_bytes]!`.
@@ -586,36 +638,9 @@ machine emit_function_prologue(
                             }
                         },
                         _ -> {
-                            let after_sub_and_lr: u64 = match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
-                                true ->
-                                    match frame_bytes <= 127u64 {
-                                        true -> {
-                                            // SUB RSP, imm8 (48 83 EC imm8)
-                                            let seq: [u8; 4] = [72u8, 131u8, 236u8, (frame_bytes & 255u64) as u8];
-                                            |text|::append_text_slice(@seq[..], 4u64, text_len, text_store)
-                                        },
-                                        false -> {
-                                            // SUB RSP, imm32 (48 81 EC imm32)
-                                            let imm32: u32 = (frame_bytes & 4294967295u64) as u32;
-                                            let seq: [u8; 7] = [
-                                                72u8,
-                                                129u8,
-                                                236u8,
-                                                (imm32 & 255u32) as u8,
-                                                ((imm32 >> 8u32) & 255u32) as u8,
-                                                ((imm32 >> 16u32) & 255u32) as u8,
-                                                ((imm32 >> 24u32) & 255u32) as u8
-                                            ];
-                                            |text|::append_text_slice(@seq[..], 7u64, text_len, text_store)
-                                        }
-                                    },
-                                false -> {
-                                    // SUB SP, SP, #frame_bytes (LR x30 is paired with the first callee-saved register below).
-                                    arm64_adjust_sp(text_store, false, frame_bytes as u16, text_len)
-                                }
-                            };
-                            match (callee_saved_mask == 0u32 && !include_lr) || after_sub_and_lr > |text|::REL32_SPAN {
-                                true -> after_sub_and_lr,
+                            let after_growth: u64 = grow_frame(text_store, target_arch, frame_bytes, probe_interval, 0, text_len);
+                            match (callee_saved_mask == 0u32 && !include_lr) || after_growth > |text|::REL32_SPAN {
+                                true -> after_growth,
                                 false ->
                                     match total_slots == 0u64 {
                                         true -> |text|::INVALID_OFFSET,
@@ -631,7 +656,7 @@ machine emit_function_prologue(
                                                 0u64,
                                                 limit,
                                                 include_lr,
-                                                after_sub_and_lr,
+                                                after_growth,
                                                 workspace
                                             )
                                         }
@@ -677,7 +702,7 @@ machine emit_function_epilogue(
                         x86_push_pop -> {
                             // Add back remaining frame bytes (elided when 0), then pop callee-saved regs in reverse order.
                             let remaining_bytes: u64 = (total_slots - saved_count) << 3u64;
-                            let after_add: u64 = emit_x86_adjust_rsp(text_store, true, remaining_bytes, text_len, workspace);
+                            let after_add: u64 = emit_x86_adjust_rsp(text_store, true, remaining_bytes, text_len);
                             emit_x86_pop_callee_saved(text_store, callee_saved_mask, 16u64, after_add, workspace)
                         },
                         arm64_single_post -> {
