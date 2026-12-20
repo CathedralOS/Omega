@@ -221,7 +221,7 @@ public machine rr_read_result_u64_u32(
                             let val: |rd|::ReadU64Res = |rd|::rr_read_u64(r, bytes);
                             ReadResultU64U32Res {
                                 status: val.status,
-                                is_ok: true,
+                                is_ok: val.status.code == |lim|::REC_OK,
                                 ok_value: val.value,
                                 err_value: 0u32
                             }
@@ -282,7 +282,10 @@ public machine rr_read_range_u64(
         false -> ReadRangeU64Res { status: s.status, start: 0u64, end: 0u64 },
         true -> {
             let e: |rd|::ReadU64Res = |rd|::rr_read_u64(r, bytes);
-            ReadRangeU64Res { status: e.status, start: s.value, end: e.value }
+            match e.status.code == |lim|::REC_OK {
+                true -> ReadRangeU64Res { status: e.status, start: s.value, end: e.value },
+                false -> ReadRangeU64Res { status: e.status, start: 0u64, end: 0u64 }
+            }
         }
     }
 }

@@ -367,6 +367,18 @@ public machine test_values_codecs_and_canonical_order(
     require_true(os.status.code == |lim|::REC_OK && os.end >= os.start && os.end - os.start == 5u64);
     require_true(|rd|::rr_finish(@bufs.reader, @bufs.buf[0..56]).code == |lim|::REC_OK);
 
+    // Truncated Result::Ok and Range::end payloads must zero all output fields on error.
+    let trunc_ok_result: [u8; 5] = [0u8, 1u8, 2u8, 3u8, 4u8];
+    require_true(|rd|::rr_init(@mutable bufs.reader, 5u64, limits).code == |lim|::REC_OK);
+    let bad_ok_res: |val|::ReadResultU64U32Res = |val|::rr_read_result_u64_u32(@mutable bufs.reader, @trunc_ok_result[..]);
+    require_true(bad_ok_res.status.code == |lim|::REC_ERR_TRUNCATED && !bad_ok_res.is_ok && bad_ok_res.ok_value == 0u64 && bad_ok_res.err_value == 0u32);
+    require_true(bufs.reader.remaining_depth == limits.depth);
+
+    let trunc_range_end: [u8; 12] = [10u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 2u8, 3u8, 4u8];
+    require_true(|rd|::rr_init(@mutable bufs.reader, 12u64, limits).code == |lim|::REC_OK);
+    let bad_range_res: |val|::ReadRangeU64Res = |val|::rr_read_range_u64(@mutable bufs.reader, @trunc_range_end[..]);
+    require_true(bad_range_res.status.code == |lim|::REC_ERR_TRUNCATED && bad_range_res.start == 0u64 && bad_range_res.end == 0u64);
+
     // Reject foreign OsString tag (`1u8`) and enforce symmetric depth framing on write and read.
     let foreign_os: [u8; 2] = [1u8, 0u8];
     require_true(|rd|::rr_init(@mutable bufs.reader, 2u64, limits).code == |lim|::REC_OK);
@@ -835,6 +847,19 @@ public machine test_shared_values_flat_table_rehash_and_reset(
     tiny_pow2[0u64] = |wr|::SharedKeyEntry { type_tag: 1u64, ptr_id: 2u64, len: 3u64, identity: 999u64 };
     require_true(!|entrypoints|::rw_shared_table_rehash(@slots32[..], @mutable tiny_pow2[..]));
     require_true(tiny_pow2[0u64].identity == 999u64);
+    // Rehash into a power-of-two target that fits raw count (12 <= 16) but exceeds the 70% load cap
+    // (12*10 > 16*7) must fail atomically without zeroing sentinel slots, while 11 entries fit (11*10 <= 16*7).
+    mutable hdr_load: |wr|::RecordWriterHeader;
+    |wr|::rw_init_header(@mutable hdr_load, lims);
+    mutable slots_src32: [|wr|::SharedKeyEntry; 32];
+    |entrypoints|::rw_shared_table_clear(@mutable hdr_load, @mutable slots_src32[..]);
+    insert_range(@mutable hdr_load, @mutable slots_src32[..], 0u64, 11u64);
+    require_true(|entrypoints|::rw_shared_table_rehash(@slots_src32[..], @mutable tiny_pow2[..]));
+    let twelfth: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(@mutable hdr_load, @mutable slots_src32[..], 77u64, 1011u64, 8u64);
+    require_true(twelfth.status.code == |lim|::REC_OK && twelfth.first && twelfth.identity == 12u64);
+    tiny_pow2[0u64] = |wr|::SharedKeyEntry { type_tag: 1u64, ptr_id: 2u64, len: 3u64, identity: 777u64 };
+    require_true(!|entrypoints|::rw_shared_table_rehash(@slots_src32[..], @mutable tiny_pow2[..]));
+    require_true(tiny_pow2[0u64].identity == 777u64);
 
     // 5. Non-canonical overlong LEB128 varints (2-byte, 3-byte, and 10-byte ending in 0x00) fail closed.
     let ov_2_zero: [u8; 2] = [128u8, 0u8];
