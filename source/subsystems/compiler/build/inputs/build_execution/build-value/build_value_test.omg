@@ -75,11 +75,51 @@ public machine test_cpu_features_preserves_legacy_presets()
     require_true(|cfp|::target_cpu_feature_policy(win_row.policies, fma) == |cfp|::CPU_POLICY_GUARANTEED);
     require_true(|cfp|::target_cpu_feature_policy(win_row.policies, pclmul) == |cfp|::CPU_POLICY_RUNTIME);
 
-    // Schema counts match x86 (19), aarch64 (5), and wasm (0).
+    // Only profiles with a CPU policy schema receive slots.
     require_true(|cf|::initial_cpu_feature_slot_count(|tp|::PROFILE_LINUX_X64) == |xf|::X86_FEATURE_COUNT);
     require_true(|cf|::initial_cpu_feature_slot_count(|tp|::PROFILE_MACOS_ARM64) == |af|::AARCH64_FEATURE_COUNT);
     require_true(|cf|::initial_cpu_feature_slot_count(|tp|::PROFILE_WASM32_WASI) == 0u64);
     require_true(|cf|::initial_cpu_feature_profile_count() == 7u64);
+}
+
+public machine test_full_x86_feature_row_keeps_bmi_policies_independent()
+    satisfies BuildValueTests::run
+    crashes? Trap {
+    mutable settings: [|cf|::DecodedCpuFeatureSetting; 21];
+    fill_settings(@mutable settings[..], 0);
+    require_true(|cf|::initial_cpu_feature_slot_count(|tp|::PROFILE_LINUX_X64) == settings.length);
+    let row: |cf|::ExtractedCpuFeatureRow = |cf|::extract_cpu_feature_row("linux_x86_64", |ns|::X86_CLAIM_BASELINE, @settings[..]);
+    require_true(row.status == |cf|::CPU_EXTRACT_OK && row.override_count == settings.length);
+    require_true(|cfp|::target_cpu_feature_policy(row.policies, |cfp|::cpu_feature_x86(|xf|::X86_FEAT_BMI2)) == |cfp|::CPU_POLICY_GUARANTEED);
+    require_true(|cfp|::target_cpu_feature_policy(row.policies, |cfp|::cpu_feature_x86(|xf|::X86_FEAT_BMI1)) == |cfp|::CPU_POLICY_DISABLED);
+
+    machine fill_settings(
+        settings: @mutable [|cf|::DecodedCpuFeatureSetting],
+        feature_index: u64
+    )
+        requires feature_index <= settings.length
+        terminates by settings.length - feature_index {
+        transition {
+            feature_index >= settings.length || feature_index >= |xf|::X86_FEATURE_COUNT -> {},
+            _ -> {
+                let tag: u8 = |xf|::X86_ALL_FEATURES[feature_index];
+                let policy: @[u8] = match tag == |xf|::X86_FEAT_BMI1 {
+                    true -> "Disabled",
+                    false -> "Guaranteed"
+                };
+                settings[feature_index] = |cf|::decode_cpu_feature_setting(
+                    |cfp|::CPU_ARCH_X86_64,
+                    "Set",
+                    2,
+                    |xf|::x86_feature_source_case(tag),
+                    false,
+                    policy,
+                    false
+                );
+                fill_settings(settings, feature_index + 1)
+            }
+        }
+    }
 }
 
 public machine test_cpu_features_refuses_mismatch_and_contradiction()

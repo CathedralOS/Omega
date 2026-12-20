@@ -457,7 +457,7 @@ public machine check_packed_primitive_missing_x86(
     let req: SimdTargetFeatureRequirement = packed_primitive_features(prim_index);
     transition req.valid {
         true -> |xf|::x86_set_missing_for(available, req.x86_64),
-        _ -> |xf|::X86FeatureSet { bits: 524287u32 }
+        _ -> |xf|::X86FeatureSet { bits: |xf|::X86_SET_ALL_BITS }
     }
 }
 

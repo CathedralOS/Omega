@@ -21,8 +21,8 @@ public const CPU_EXTRACT_ERR_CONFLICT: u8 = 8u8;
 public const CPU_EXTRACT_ERR_CAPACITY: u8 = 9u8;
 public const CPU_EXTRACT_ERR_UNKNOWN_PRESET: u8 = 10u8;
 
-// Maximum CPU feature overrides in a single target profile row (19 x86 / 5 aarch64).
-public const MAX_CPU_FEATURE_OVERRIDES: u64 = 19u64;
+// The largest supported profile has one setting per x86 feature.
+public const MAX_CPU_FEATURE_OVERRIDES: u64 = |xf|::X86_FEATURE_COUNT;
 
 public data DecodedCpuFeatureSetting [copy] {
     status: u8;
@@ -35,7 +35,7 @@ public data ExtractedCpuFeatureRow [copy] {
     profile: u8;
     has_overrides: bool;
     override_count: u64;
-    overrides: [|cfp|::CpuFeatureOverride; 19];
+    overrides: [|cfp|::CpuFeatureOverride; MAX_CPU_FEATURE_OVERRIDES];
     policies: |cfp|::TargetCpuFeaturePolicies;
     conflict_feature: |cfp|::CpuFeature;
 }
@@ -44,8 +44,7 @@ public data ExtractedCpuFeatureRow [copy] {
 public machine strip_case_qualifier(
     variant: @[u8]
 ) -> u64
-    ensures result <= variant.length
-{
+    ensures result <= variant.length {
     scan(variant, 0u64, 0u64, false)
 
     machine scan(
@@ -56,8 +55,7 @@ public machine strip_case_qualifier(
     ) -> u64
         requires idx <= bytes.length && tail_start <= idx
         ensures result <= bytes.length
-        terminates by bytes.length - idx
-    {
+        terminates by bytes.length - idx {
         transition idx < bytes.length {
             true -> {
                 let next_idx: u64 = idx + 1u64;
@@ -100,8 +98,7 @@ public machine initial_cpu_feature_profile_count(
         count: u64
     ) -> u64
         requires idx <= 15u64 && count <= idx
-        terminates by 15u64 - idx
-    {
+        terminates by 15u64 - idx {
         transition idx < 15u64 {
             true -> {
                 let profile: u8 = |tp|::PROFILE_ALL_ORDER[idx];
@@ -266,8 +263,7 @@ public machine extract_cpu_feature_row(
         count: u64
     )
         requires idx <= settings.length && count <= MAX_CPU_FEATURE_OVERRIDES
-        terminates by settings.length - idx
-    {
+        terminates by settings.length - idx {
         transition idx < settings.length {
             true -> {
                 let item: DecodedCpuFeatureSetting = settings[idx];

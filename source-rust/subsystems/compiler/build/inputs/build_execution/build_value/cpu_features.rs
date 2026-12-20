@@ -188,6 +188,36 @@ mod tests {
     }
 
     #[test]
+    fn full_x86_feature_row_keeps_bmi_policies_independent() {
+        let settings = X86TargetFeature::ALL
+            .into_iter()
+            .map(|feature| {
+                let policy = if feature == X86TargetFeature::Bmi1 {
+                    "Disabled"
+                } else {
+                    "Guaranteed"
+                };
+                setting(feature.source_case(), policy)
+            })
+            .collect();
+        let value = rows(&[("linux_x86_64", settings)]);
+        let decoded = extract(&value, X86DeploymentClaim::Baseline).unwrap();
+        let [row] = decoded.as_slice() else {
+            panic!("expected a single x86 feature row");
+        };
+        assert_eq!(row.features.len(), X86TargetFeature::ALL.len());
+        let policies = row.policies(X86DeploymentClaim::Baseline).unwrap().unwrap();
+        assert_eq!(
+            policies.policy(CpuFeature::X86_64(X86TargetFeature::Bmi2)),
+            Some(CpuFeaturePolicy::Guaranteed)
+        );
+        assert_eq!(
+            policies.policy(CpuFeature::X86_64(X86TargetFeature::Bmi1)),
+            Some(CpuFeaturePolicy::Disabled)
+        );
+    }
+
+    #[test]
     fn build_refuses_an_architecture_mismatch_and_a_contradiction() {
         let wrong_architecture = rows(&[("linux_arm64", vec![setting("Avx2", "Runtime")])]);
         assert!(

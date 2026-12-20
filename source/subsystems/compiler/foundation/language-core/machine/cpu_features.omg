@@ -12,9 +12,10 @@ public const CPU_POLICY_RUNTIME: u8 = 0u8;
 public const CPU_POLICY_GUARANTEED: u8 = 1u8;
 public const CPU_POLICY_DISABLED: u8 = 2u8;
 
-// --- X86TargetFeature (exact `X86TargetFeature::ALL` order, 0..=18) ---------
+// --- X86TargetFeature (exact `X86TargetFeature::ALL` order) ---------
 
-public const X86_FEATURE_COUNT: u64 = 19u64;
+public const X86_FEATURE_COUNT: u64 = 21u64;
+public const X86_ALL_BITS: u32 = (1u32 << (X86_FEATURE_COUNT as u32)) - 1u32;
 
 public const X86_FEATURE_SSE2: u8 = 0u8;
 public const X86_FEATURE_SSE3: u8 = 1u8;
@@ -35,6 +36,34 @@ public const X86_FEATURE_AES_NI: u8 = 15u8;
 public const X86_FEATURE_SHA_NI: u8 = 16u8;
 public const X86_FEATURE_CMPXCHG16B: u8 = 17u8;
 public const X86_FEATURE_AVX512_VNNI: u8 = 18u8;
+public const X86_FEATURE_BMI2: u8 = 19u8;
+public const X86_FEATURE_BMI1: u8 = 20u8;
+
+// Source cases use zero-based ordinals. Target masks and wire values use
+// one-based tags, with the original Avx and Fma tags kept at 1 and 2.
+public const X86_FEATURE_TAGS: [u8; X86_FEATURE_COUNT] = [
+    3u8,
+    4u8,
+    5u8,
+    6u8,
+    7u8,
+    1u8,
+    8u8,
+    2u8,
+    9u8,
+    10u8,
+    11u8,
+    12u8,
+    13u8,
+    14u8,
+    15u8,
+    16u8,
+    17u8,
+    18u8,
+    19u8,
+    20u8,
+    21u8
+];
 
 // --- Aarch64TargetFeature (exact `Aarch64TargetFeature::ALL` order, 0..=4) --
 
@@ -183,6 +212,8 @@ public machine x86_feature_source_case(
         16u8 -> "ShaNi",
         17u8 -> "CompareExchange16Bytes",
         18u8 -> "Avx512Vnni",
+        19u8 -> "Bmi2",
+        20u8 -> "Bmi1",
         _ -> ""
     }
 }
@@ -211,36 +242,20 @@ public machine x86_feature_name(
         16u8 -> "sha_ni",
         17u8 -> "cmpxchg16b",
         18u8 -> "avx512_vnni",
+        19u8 -> "bmi2",
+        20u8 -> "bmi1",
         _ -> ""
     }
 }
 
-// Preserves legacy scalar-FMA digest tags (`Avx = 1`, `Fma3 = 2`).
 public machine x86_feature_tag(
     feature: u8
 ) -> u8
     reaches none {
-    match feature {
-        5u8 -> 1u8,
-        7u8 -> 2u8,
-        0u8 -> 3u8,
-        1u8 -> 4u8,
-        2u8 -> 5u8,
-        3u8 -> 6u8,
-        4u8 -> 7u8,
-        6u8 -> 8u8,
-        8u8 -> 9u8,
-        9u8 -> 10u8,
-        10u8 -> 11u8,
-        11u8 -> 12u8,
-        12u8 -> 13u8,
-        13u8 -> 14u8,
-        14u8 -> 15u8,
-        15u8 -> 16u8,
-        16u8 -> 17u8,
-        17u8 -> 18u8,
-        18u8 -> 19u8,
-        _ -> 0u8
+    let ordinal: u64 = feature as u64;
+    transition ordinal < X86_FEATURE_COUNT {
+        true -> X86_FEATURE_TAGS[ordinal],
+        false -> 0u8
     }
 }
 
@@ -248,38 +263,42 @@ public machine x86_feature_bit(
     feature: u8
 ) -> u32
     reaches none {
-    let feature_tag: u8 = x86_feature_tag(feature);
-    transition feature_tag >= 1u8 && feature_tag <= 19u8 {
-        true -> (1u32 << ((feature_tag - 1u8) as u32)),
-        _ -> 0u32
+    x86_tag_bit(x86_feature_tag(feature))
+}
+
+public machine x86_tag_bit(
+    tag: u8
+) -> u32
+    reaches none {
+    transition tag >= 1u8 && tag <= (X86_FEATURE_COUNT as u8) {
+        true -> 1u32 << ((tag - 1u8) as u32),
+        false -> 0u32
     }
 }
+
+// Only the first eight cases differ from declaration order.
+const X86_LEGACY_ORDINALS: [u8; 8] = [
+    X86_FEATURE_AVX,
+    X86_FEATURE_FMA3,
+    X86_FEATURE_SSE2,
+    X86_FEATURE_SSE3,
+    X86_FEATURE_SSSE3,
+    X86_FEATURE_SSE4_1,
+    X86_FEATURE_SSE4_2,
+    X86_FEATURE_AVX2
+];
 
 public machine x86_feature_from_tag(
     tag: u8
 ) -> CpuFeatureCodeResult
     reaches none {
-    match tag {
-        1u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX },
-        2u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_FMA3 },
-        3u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE2 },
-        4u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE3 },
-        5u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSSE3 },
-        6u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE4_1 },
-        7u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE4_2 },
-        8u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX2 },
-        9u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_PCLMULQDQ },
-        10u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512F },
-        11u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512BW },
-        12u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512DQ },
-        13u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512VL },
-        14u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_F16C },
-        15u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX_VNNI },
-        16u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AES_NI },
-        17u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SHA_NI },
-        18u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_CMPXCHG16B },
-        19u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512_VNNI },
-        _ -> CpuFeatureCodeResult { found: false, feature: 0u8 }
+    transition {
+        tag == 0u8 || tag >(X86_FEATURE_COUNT as u8) -> CpuFeatureCodeResult { .. },
+        tag > 8u8 -> CpuFeatureCodeResult { found: true, feature: tag - 1u8 },
+        _ -> CpuFeatureCodeResult {
+                found: true,
+                feature: X86_LEGACY_ORDINALS[(tag as u64) - 1u64]
+            }
     }
 }
 
@@ -287,55 +306,37 @@ public machine x86_feature_from_source_case(
     source_case_name: @[u8]
 ) -> CpuFeatureCodeResult
     reaches none {
-    transition {
-        bytes_equal(source_case_name, "Sse2") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE2 },
-        bytes_equal(source_case_name, "Sse3") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE3 },
-        bytes_equal(source_case_name, "Ssse3") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSSE3 },
-        bytes_equal(source_case_name, "Sse4_1") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE4_1 },
-        bytes_equal(source_case_name, "Sse4_2") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE4_2 },
-        bytes_equal(source_case_name, "Avx") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX },
-        bytes_equal(source_case_name, "Avx2") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX2 },
-        bytes_equal(source_case_name, "Fma") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_FMA3 },
-        bytes_equal(source_case_name, "Pclmulqdq") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_PCLMULQDQ },
-        bytes_equal(source_case_name, "Avx512f") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512F },
-        bytes_equal(source_case_name, "Avx512bw") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512BW },
-        bytes_equal(source_case_name, "Avx512dq") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512DQ },
-        bytes_equal(source_case_name, "Avx512vl") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512VL },
-        bytes_equal(source_case_name, "F16c") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_F16C },
-        bytes_equal(source_case_name, "AvxVnni") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX_VNNI },
-        bytes_equal(source_case_name, "AesNi") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AES_NI },
-        bytes_equal(source_case_name, "ShaNi") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SHA_NI },
-        bytes_equal(source_case_name, "CompareExchange16Bytes") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_CMPXCHG16B },
-        bytes_equal(source_case_name, "Avx512Vnni") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512_VNNI },
-        _ -> CpuFeatureCodeResult { found: false, feature: 0u8 }
-    }
+    lookup_x86_feature(source_case_name, true, 0)
 }
 
 public machine x86_feature_from_name(
     feature_name: @[u8]
 ) -> CpuFeatureCodeResult
     reaches none {
-    transition {
-        bytes_equal(feature_name, "sse2") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE2 },
-        bytes_equal(feature_name, "sse3") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE3 },
-        bytes_equal(feature_name, "ssse3") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSSE3 },
-        bytes_equal(feature_name, "sse4_1") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE4_1 },
-        bytes_equal(feature_name, "sse4_2") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE4_2 },
-        bytes_equal(feature_name, "avx") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX },
-        bytes_equal(feature_name, "avx2") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX2 },
-        bytes_equal(feature_name, "fma3") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_FMA3 },
-        bytes_equal(feature_name, "pclmulqdq") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_PCLMULQDQ },
-        bytes_equal(feature_name, "avx512f") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512F },
-        bytes_equal(feature_name, "avx512bw") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512BW },
-        bytes_equal(feature_name, "avx512dq") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512DQ },
-        bytes_equal(feature_name, "avx512vl") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512VL },
-        bytes_equal(feature_name, "f16c") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_F16C },
-        bytes_equal(feature_name, "avx_vnni") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX_VNNI },
-        bytes_equal(feature_name, "aes_ni") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AES_NI },
-        bytes_equal(feature_name, "sha_ni") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SHA_NI },
-        bytes_equal(feature_name, "cmpxchg16b") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_CMPXCHG16B },
-        bytes_equal(feature_name, "avx512_vnni") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX512_VNNI },
-        _ -> CpuFeatureCodeResult { found: false, feature: 0u8 }
+    lookup_x86_feature(feature_name, false, 0)
+}
+
+machine lookup_x86_feature(
+    spelling: @[u8],
+    source_case: bool,
+    ordinal: u64
+) -> CpuFeatureCodeResult
+    requires ordinal <= X86_FEATURE_COUNT
+    reaches none
+    terminates by X86_FEATURE_COUNT - ordinal {
+    transition ordinal < X86_FEATURE_COUNT {
+        false -> CpuFeatureCodeResult { .. },
+        true -> {
+            let feature: u8 = ordinal as u8;
+            let candidate: @[u8] = match source_case {
+                true -> x86_feature_source_case(feature),
+                false -> x86_feature_name(feature)
+            };
+            transition bytes_equal(spelling, candidate) {
+                true -> CpuFeatureCodeResult { found: true, feature: feature },
+                false -> lookup_x86_feature(spelling, source_case, ordinal + 1)
+            }
+        }
     }
 }
 
