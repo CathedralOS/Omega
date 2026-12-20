@@ -808,6 +808,72 @@ def ocreq_phase3_lineage_cases():
     yield "bad-package-name", req_bad_name, offsets_bn[0] + len(_owner(1, 2)) + 4, None
 
 
+def _ocreq_service_cases(ws_lineage):
+    # Two suppliers publish the same service name. Authenticate the alias
+    # and source file before applying the grant to its registered edge.
+    def service_package(name):
+        member = b"src/" + name
+        build = (b'machine build(builder:@mutable BuildPlan){'
+                 b'builder.product=BuildProduct::Package{name:"' + name + b'"};}')
+        return dict(name=name, role=1, build=1, member=member, lineage_payload=ws_lineage(member), snapshots=[
+            (2, b"build.omg", (0, build)),
+            (2, b"mod.omg", (0, b"public boundary trait Audit {} public boundary trait Admin: Audit {} "
+                                b"public machine answer()->u8 reaches Audit {42}")),
+        ])
+
+    def register(name, granted):
+        return (b'let ' + name + b':DependencyDescription=|dependency|::from_source('
+                b'Source::Path{location:"../' + name + b'"});'
+                b'_ = |dependency|::add(builder, ' + name
+                + (b', @allowed[..]' if granted else b'') + b');')
+
+    def allowance(service):
+        return b"let allowed:[BoundaryServiceReference;1]=[Build::service::<" + service + b">(builder)];"
+
+    for label, service, granted, onward_grant, expected in (
+        ("service-grant", b"|one|::Audit", b"left", None, 42),
+        ("service-grant-child", b"|one|::Admin", b"left", None, 42),
+        ("refuse-grant-other-edge", b"|one|::Audit", b"right", None, None),
+        ("refuse-grant-other-owner", b"|two|::Audit", b"left", None, None),
+        ("refuse-grant-unregistered", b"|one|::Audit", b"", None, None),
+        ("refuse-grant-missing", b"|one|::Absent", b"left", None, None),
+        ("service-grant-transitive", b"|two|::Audit", b"left", True, 42),
+        ("refuse-grant-transitive", b"|two|::Audit", b"left", False, None),
+    ):
+        left, right = service_package(b"left"), service_package(b"right")
+        main = b"use {left}/mod.omg; public machine start()->u8 reaches |mod|::Audit { |mod|::answer() }"
+        transitive = onward_grant is not None
+        if transitive:
+            # The application names right's Audit directly but calls through
+            # left. Both crossed edges must grant that same service.
+            main = b"use {right}/mod.omg as leaf; " + main.replace(b"|mod|::Audit", b"|leaf|::Audit")
+            middle = (b"use {omega}/build/dependency.omg; use {right}/mod.omg as leaf; "
+                      b"machine build(builder:@mutable BuildPlan){"
+                      b'builder.product=BuildProduct::Package{name:"left"};'
+                      + allowance(b"|leaf|::Audit") + register(b"right", onward_grant) + b"}")
+            helper = (b"use {right}/mod.omg as leaf; public machine answer()->u8 "
+                      b"reaches |leaf|::Audit { |leaf|::answer() }")
+            left["snapshots"] = [(2, b"build.omg", (0, middle)), (2, b"mod.omg", (0, helper))]
+        build = (b"use {omega}/build/dependency.omg; use run.omg; "
+                 b"use {left}/mod.omg as one; use {right}/mod.omg as two; "
+                 b"machine build(builder:@mutable BuildPlan){"
+                 b'builder.product=BuildProduct::Application{name:"app"};'
+                 b"Build::bind(builder,alpha_bootstrap::ProgramEntry,|run|::start);"
+                 + allowance(service))
+        # Deliberately register in reverse wire order.
+        for name in (b"right", b"left"):
+            build += register(name, granted == name)
+        app = dict(name=b"app", role=2, build=1, member=b"src/app", lineage_payload=ws_lineage(b"src/app"),
+                   snapshots=[(2, b"build.omg", (0, build + b"}")), (2, b"run.omg", (0, main))])
+        ordered = sorted([app, left, right], key=lambda row: blake3_package_key(row["name"], row["lineage_payload"]))
+        root = ordered.index(app)
+        edges = [(root, 1, row["name"], ordered.index(row)) for row in (left, right)]
+        if transitive:
+            edges.append((ordered.index(left), 1, b"right", ordered.index(right)))
+        request, _ = ocreq_multi_package_request(ordered, sorted(edges), root)
+        yield label, request, expected
+
+
 def ocreq_multifile_cases():
     """Shared multi-file and cross-package OCREQ V1 vectors for Omega D.
 
@@ -1094,6 +1160,8 @@ def ocreq_multifile_cases():
             app["snapshots"][1] = (2, b"product.omg", (0, build.replace(b"../lib", b"../bad")))
             invalid, _ = ocreq_multi_package_request(ordered, [(root, scope, alias, 1 - root)], root)
             yield "refuse-local-build-staged-path", invalid, None
+
+    yield from _ocreq_service_cases(ws_lineage)
 
     # Validate the same group as a supplier and as the application.
     # The checks file is only imported by the Build in both requests.
