@@ -1,6 +1,8 @@
 """Check mixed route handoffs and the distinction between observations and refusals."""
 import argparse
+import importlib.util
 import json
+import os
 from hashlib import sha256
 from itertools import product
 from pathlib import Path
@@ -15,6 +17,75 @@ from compiled import add_invocation_budget, execute, omega_storage_program, refe
 from independent.epsilon.composition import linked_program
 from independent.epsilon.enum_test import byte_class_case, byte_class_wrong_base_case
 from route import MODES, ROOT, Program, Route, check_observation, execute_route, observation_kind, prior_invocations
+
+
+class FixedPointTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        path = ROOT / "tests/bootstrap/interpreted/omega-executable/gate.py"
+        spec = importlib.util.spec_from_file_location("omega_executable_gate", path)
+        cls.gate = importlib.util.module_from_spec(spec)
+        with patch.object(sys, "path", sys.path.copy()):
+            spec.loader.exec_module(cls.gate)
+
+    def test_request_requires_exact_alpha_invocation_commitment_and_pin(self):
+        request = self.gate.ocreq_request(b"source", b"main.omg")
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "compiler.ocreq"
+            path.write_bytes(request)
+            self.assertEqual(self.gate.fixed_point_request(path, sha256(request).hexdigest()), request)
+            with self.assertRaises(SystemExit):
+                self.gate.fixed_point_request(path, "0" * 64)
+            for malformed in (request[:15], bytes(131073), request + b"extra", request.replace(b"source", b"change"),
+                              request.replace(b"alpha_bootstrap", b"wrong_bootstrap")):
+                path.write_bytes(malformed)
+                with self.assertRaises(SystemExit):
+                    self.gate.fixed_point_request(path, sha256(malformed).hexdigest())
+
+    @patch.dict(os.environ, ALPHA_SEED="seed", ALPHA_SEED_SHA256="a" * 64)
+    def test_fixed_point_executes_each_generation_and_publishes_together(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            directory = Path(scratch)
+            bundle = directory / "fixed-point"
+            invocations = []
+
+            def execute_generation(command, payload, limit, label, timeout_message):
+                self.assertFalse(bundle.exists())
+                tape = (Path(command[-1]) / "program.tape").read_bytes()
+                invocations.append((tape, payload, limit))
+                return 0, b"omega", b""
+
+            with patch.object(self.gate, "run", side_effect=execute_generation):
+                self.gate.verify_fixed_point(directory, b"request", b"omega0", b"customer", 20)
+                with self.assertRaises(SystemExit):
+                    self.gate.verify_fixed_point(directory, b"other", b"other", b"customer", 20)
+            self.assertEqual(invocations, [(b"omega0", b"request", 20), (b"omega", b"request", 20)])
+            manifest = json.loads((bundle / "manifest.json").read_text())
+            self.assertEqual(manifest["alpha_seed_sha256"], "a" * 64)
+            for name, data in (("omega0_compiler_bytecode.tape", b"omega0"),
+                               ("omega_compiler_bytecode.tape", b"omega"), ("compiler.ocreq", b"request")):
+                self.assertEqual((bundle / name).read_bytes(), data)
+                self.assertEqual(manifest["artifacts"][name], {"bytes": len(data), "sha256": sha256(data).hexdigest()})
+            self.assertEqual(manifest["omega_rebuild"], manifest["artifacts"]["omega_compiler_bytecode.tape"])
+
+    def test_refusal_is_never_executed_as_the_first_compiler(self):
+        with tempfile.TemporaryDirectory() as scratch, patch.object(self.gate, "run") as execute:
+            for tape in (b"", b"\xffOCOUT\x01\x00"):
+                with self.assertRaises(SystemExit):
+                    self.gate.verify_fixed_point(Path(scratch), b"request", tape, b"customer", 20)
+            execute.assert_not_called()
+
+    def test_failed_generation_or_difference_publishes_nothing(self):
+        success = (0, b"omega", b"")
+        failures = [(1, b"omega", b""), (0, b"", b""), (0, b"omega", b"error"),
+                    (0, b"\xffOCOUT", b""), SystemExit("timeout")]
+        for results in ([[failure] for failure in failures] +
+                        [[success, failure] for failure in failures + [(0, b"different", b"")]]):
+            with self.subTest(results=results), tempfile.TemporaryDirectory() as scratch:
+                directory = Path(scratch)
+                with patch.object(self.gate, "run", side_effect=results), self.assertRaises(SystemExit):
+                    self.gate.verify_fixed_point(directory, b"request", b"omega0", b"customer", 20)
+                self.assertEqual(list(directory.iterdir()), [])
 
 
 class RouteTests(unittest.TestCase):

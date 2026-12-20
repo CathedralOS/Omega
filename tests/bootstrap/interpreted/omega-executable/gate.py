@@ -31,12 +31,14 @@ ENTRY_IDENTITIES = {
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import signal
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -45,13 +47,80 @@ from gate_lib import (env_seconds, evaluate, require_identity,  # noqa: E402
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "conformance"))
-from vectors import ocreq_request
+from vectors import _ocreq, ocreq_request
+
+
+def fixed_point_request(path, expected_digest):
+    # The bound main_ocreq.epsilon entry retains at most 131072 bytes.
+    with path.open("rb") as stream:
+        request = stream.read(131072 + 1)
+    if len(request) > 131072:
+        raise SystemExit("Compiler request exceeds main_ocreq.epsilon capacity (131072 bytes)")
+    if hashlib.sha256(request).hexdigest() != expected_digest:
+        raise SystemExit("Compiler request SHA-256 differs from the supplied pin")
+    if len(request) < 16:
+        raise SystemExit("Truncated compiler request")
+    subject_size = struct.unpack_from("<I", request, 8)[0]
+    # Reframe the exact subject to check the product, target, empty admissions,
+    # lengths and BLAKE3 commitment. D owns subject admission.
+    if request != _ocreq(request[16:16 + subject_size]):
+        raise SystemExit("Expected canonical Alpha OCREQ V1 request")
+    return request
+
+
+def verify_fixed_point(directory, request, omega0, customer, limit):
+    """Publish both generations together only after omega reproduces itself."""
+    destination = directory / "fixed-point"
+    if not omega0 or omega0.startswith(b"\xffOCOUT"):
+        raise SystemExit("D did not emit an Alpha compiler tape")
+    if destination.exists():
+        raise SystemExit(f"Use a fresh build directory to preserve {destination}")
+
+    def record(data):
+        return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+    with tempfile.TemporaryDirectory(dir=directory) as scratch:
+        work = Path(scratch)
+
+        def rebuild(name, tape):
+            (work / "program.tape").write_bytes(tape)
+            code, output, errors = run(
+                ["sh", str(Path(__file__).with_name("execute.sh")), str(work)],
+                request, limit, name, "compiler rebuild did not finish")
+            if code or errors or not output or output.startswith(b"\xffOCOUT"):
+                raise SystemExit(f"{name} rebuild failed: status {code}, "
+                                 f"stdout {output[:40].hex()}, stderr {errors[:120]!r}")
+            return output
+
+        omega = rebuild("omega0", omega0)
+        rebuilt = rebuild("omega", omega)
+        if rebuilt != omega:
+            raise SystemExit(f"Omega fixed point differs: {record(omega)} vs {record(rebuilt)}")
+        bundle = work / "verified"
+        bundle.mkdir()
+        artifacts = {"compiler.ocreq": request, "omega0_compiler_bytecode.tape": omega0,
+                     "omega_compiler_bytecode.tape": omega}
+        for name, data in artifacts.items():
+            (bundle / name).write_bytes(data)
+        manifest = {
+            "profile": "OCREQ V1 alpha_bootstrap construction fixed point",
+            "alpha_seed": os.environ["ALPHA_SEED"], "alpha_seed_sha256": os.environ["ALPHA_SEED_SHA256"],
+            "customer": record(customer), "rebuild_timeout_seconds": limit,
+            "artifacts": {name: record(data) for name, data in artifacts.items()},
+            "omega_rebuild": record(rebuilt),
+            "assumptions": "Caller selects the compiler subject. execute.sh stamps the audited host Alpha seed.",
+        }
+        (bundle / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        bundle.rename(destination)
+    print(f"PASS: omega reproduced its tape for the pinned request in {destination}")
 
 
 def main():
     arguments = argparse.ArgumentParser()
     arguments.add_argument("directory", type=Path)
     arguments.add_argument("adapter", type=Path)
+    arguments.add_argument("--fixed-point-request", type=Path, metavar="OCREQ")
+    arguments.add_argument("--request-sha256")
     arguments.add_argument("--source", type=Path)
     arguments.add_argument("--expect", type=int)
     arguments.add_argument("--expect-compile", type=int, choices=range(5), default=0)
@@ -88,7 +157,17 @@ def main():
         arguments.error("the OCREQ request route does not drive the diagnostic controls")
     if options.diagnostic and controls:
         arguments.error("the diagnostic adapter does not drive the controls")
-    source = b"" if controls else (options.source or gate / "program.omg").read_bytes()
+    fixed = options.fixed_point_request
+    if (fixed is None) != (options.request_sha256 is None):
+        arguments.error("--fixed-point-request and --request-sha256 must be supplied together")
+    if fixed and (controls or options.diagnostic or options.source or options.expect is not None
+                  or options.expect_compile or options.identity):
+        arguments.error("fixed-point verification requires the executing OCREQ compiler route")
+    if fixed and not (os.environ.get("ALPHA_SEED") and os.environ.get("ALPHA_SEED_SHA256")):
+        arguments.error("run fixed-point verification through run.sh with the audited seed")
+    if fixed and (directory / "fixed-point").exists():
+        arguments.error("use a fresh OMEGA_EXECUTABLE_BUILD_DIR for fixed-point verification")
+    source = b"" if controls or fixed else (options.source or gate / "program.omg").read_bytes()
     limit = env_seconds("OMEGA_EXECUTABLE_OBSERVATION_SECONDS", "14400")
     adapter = options.adapter.read_bytes()
     require_identity("execution adapter", adapter, 2150,
@@ -128,18 +207,20 @@ def main():
                      entry_size, entry_sha256)
     customer = compiler + entry
     print(f"Compiler customer: {len(customer)} bytes, sha256 {hashlib.sha256(customer).hexdigest()}", flush=True)
-    print(f"Omega source: {len(source)} bytes, sha256 {hashlib.sha256(source).hexdigest()}", flush=True)
-    # The gate's entry is the real compiler request route: an OCREQ V1 frame
+    # By default the gate assembles an OCREQ V1 frame
     # whose subject carries one application package snapshotting the source
     # file, and whose invocation selects the alpha_bootstrap_tape product on
-    # the alpha_bootstrap profile with the SHA-256 subject commitment bound.
+    # the alpha_bootstrap profile with the BLAKE3 subject commitment bound.
     # --ocreq is the explicit spelling of that default route; --diagnostic
     # keeps the raw-source adapter lane for refusal coverage.
     request_route = options.ocreq or not (controls or options.diagnostic)
     if request_route:
-        snapshot_path = Path(options.source).name.encode() if options.source \
-            else b"program.omg"
-        sealed_input = ocreq_request(source, snapshot_path)
+        if fixed:
+            sealed_input = fixed_point_request(fixed, options.request_sha256)
+        else:
+            print(f"Omega source: {len(source)} bytes, sha256 {hashlib.sha256(source).hexdigest()}", flush=True)
+            snapshot_path = options.source.name.encode() if options.source else b"program.omg"
+            sealed_input = ocreq_request(source, snapshot_path)
         print(f"OCREQ request: {len(sealed_input)} bytes, "
               f"sha256 {hashlib.sha256(sealed_input).hexdigest()}", flush=True)
     else:
@@ -204,6 +285,9 @@ def main():
     tape = observation[5:]
     if not tape:
         raise SystemExit("Successful compilation emitted no tape")
+    if fixed:
+        verify_fixed_point(directory, sealed_input, tape, customer, limit)
+        return
     temporary = directory / "program.tape.pending"
     temporary.write_bytes(tape)
     os.replace(temporary, directory / "program.tape")

@@ -6,11 +6,11 @@ OCREQ V1 request: one application package containing
 [program.omg](../../conformance/omega/program.omg) as a single `.omg` file,
 empty edges, the `alpha_bootstrap_tape` product on the `alpha_bootstrap` profile,
 and a BLAKE3 subject commitment. [main_ocreq.epsilon](../../conformance/omega/main_ocreq.epsilon)
-runs the compiler's `OmegaRequestStructure::check` validation, extracts the root
-package's single `.omg` file, compiles it, and outputs the unwrapped tape on
-`Complete` or a single OCOUT V1 frame on failure. Only `alpha_bootstrap_tape`
-with a single-file default-build application and no dependencies is supported; otherwise valid requests fail
-with `malformed_request` at the first unsupported offset. The target's
+runs the compiler's `OmegaRequestStructure::check` validation, collects the selected
+sources, compiles them, and outputs the unwrapped tape on
+`Complete` or a single OCOUT V1 frame on failure. The adapter supports default-build
+applications with a single file or a multi-file root containing `main.omg`,
+plus default-build dependencies reached through Product edges. The target's
 ProgramEntry rule fixes the entry machine name to `main`, so the route—not an
 adapter—selects the entry. The emitted tape halts Alpha with `main`'s return
 value, expected to be [42](../../conformance/omega/expected.txt).
@@ -244,3 +244,34 @@ refusal requires an exact error and no tape. Coverage via a wildcard or literal
 cases test case comparisons on the product's enum declarations. Four run the
 complete `static_integer_is_valid` machine from a separate source unit on an
 exact unsuffixed integer, an inexact integer, missing digits, and a suffix.
+
+## Check a compiler fixed point
+
+The default gate runs the emitted program with empty input. For a compiler,
+supply a reviewed OCREQ V1 file and its independently recorded SHA-256.
+Choose a fresh build directory and leave the receipt cache unset for a cold run.
+
+```sh
+OMEGA_EXECUTABLE_BUILD_DIR="$PWD/build/omega-self-build" \
+  timeout 48000 sh tests/bootstrap/interpreted/omega-executable/run.sh \
+  --fixed-point-request "$compiler_request" --request-sha256 "$request_sha256" < /dev/null
+```
+
+The gate checks the Alpha invocation and subject commitment, then passes
+the same request bytes to D, the resulting `omega0`, and its successor
+`omega`. Each successor runs on the audited host seed. Both must exit zero
+with empty stderr and a nonempty tape. Only when `omega` reproduces its own
+bytes does the gate publish `fixed-point/` with `compiler.ocreq`,
+`omega0_compiler_bytecode.tape`, `omega_compiler_bytecode.tape`, and
+`manifest.json`. A previous bundle prevents a rerun in that directory.
+
+This check measures reproducibility for the supplied subject. The caller
+must establish that the subject is the intended compiler closure. The
+[closed-set packet](../../independent/WHOLE_REQUEST.md) is a different
+format. The current [D entry](../../conformance/omega/main_ocreq.epsilon)
+accepts at most 131072 bytes and selects default Builds and `main`.
+The [Alpha entry](../../../../source/application/execution/alpha_entry/alpha_entry.omg)
+stages 65536 request bytes and 64 files. The full compiler requires authored
+Builds, `entry_start`, and larger inputs. Product admission, shared product
+tests and blank-host reconstruction remain open in
+[TASKS_BOOTSTRAP.md](../../../../TASKS_BOOTSTRAP.md).
