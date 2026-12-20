@@ -255,72 +255,46 @@ fn substitute_type_bounded(
                     .unwrap_or(type_id)
             }
         }
-        TypeKind::Tuple => {
-            let raw_elements: Vec<u32> = pool
-                .arguments_slice(row.data_first, row.data_second)
-                .to_vec();
-            let mut changed = false;
-            let mut substituted = Vec::with_capacity(raw_elements.len());
-            for raw in raw_elements {
-                let elem = TypeId::new(raw).unwrap_or(TypeId::UNIT);
-                let next = substitute_type_bounded(pool, elem, bindings, depth + 1);
-                if next != elem {
-                    changed = true;
-                }
-                substituted.push(next);
-            }
-            if changed {
-                pool.intern_tuple(&substituted)
-            } else {
-                type_id
-            }
-        }
         TypeKind::GenericInstance => {
-            let raw_args: Vec<u32> = pool
-                .arguments_slice(row.data_second, row.data_third)
-                .to_vec();
-            let mut changed = false;
-            let mut substituted = Vec::with_capacity(raw_args.len());
-            for raw in raw_args {
-                if let Some(arg) = TypeId::new(raw) {
-                    let next = substitute_type_bounded(pool, arg, bindings, depth + 1);
-                    if next != arg {
-                        changed = true;
-                    }
-                    substituted.push(next.raw());
-                } else {
-                    substituted.push(raw);
-                }
-            }
-            if changed {
-                pool.intern_generic_instance(row.data_first, &substituted)
-            } else {
-                type_id
+            let arguments = substitute_arguments(
+                pool,
+                row.data_second,
+                row.data_third,
+                bindings,
+                depth,
+                std::convert::identity,
+            );
+            match arguments {
+                Some(arguments) => pool.intern_generic_instance(row.data_first, &arguments),
+                None => type_id,
             }
         }
-        TypeKind::Machine => {
-            let raw_params: Vec<u32> = pool
-                .arguments_slice(row.data_first, row.data_second)
-                .to_vec();
-            let mut changed = false;
-            let mut substituted_params = Vec::with_capacity(raw_params.len());
-            for raw in raw_params {
-                let param = TypeId::new(raw).unwrap_or(TypeId::UNIT);
-                let next = substitute_type_bounded(pool, param, bindings, depth + 1);
-                if next != param {
-                    changed = true;
-                }
-                substituted_params.push(next);
+        TypeKind::Tuple | TypeKind::Machine => {
+            let parameters = substitute_arguments(
+                pool,
+                row.data_first,
+                row.data_second,
+                bindings,
+                depth,
+                |raw| TypeId::new(raw).unwrap_or(TypeId::UNIT),
+            );
+            if row.kind == TypeKind::Tuple {
+                return match parameters {
+                    Some(elements) => pool.intern_tuple(&elements),
+                    None => type_id,
+                };
             }
-            let ret = TypeId::new(row.data_third).unwrap_or(TypeId::UNIT);
-            let substituted_ret = substitute_type_bounded(pool, ret, bindings, depth + 1);
-            if substituted_ret != ret {
-                changed = true;
-            }
-            if changed {
-                pool.intern_machine(&substituted_params, substituted_ret)
-            } else {
-                type_id
+            let result = TypeId::new(row.data_third).unwrap_or(TypeId::UNIT);
+            let applied = substitute_type_bounded(pool, result, bindings, depth + 1);
+            match parameters {
+                Some(parameters) => pool.intern_machine(&parameters, applied),
+                None if applied == result => type_id,
+                None => pool.intern(
+                    TypeKind::Machine,
+                    row.data_first,
+                    row.data_second,
+                    applied.raw(),
+                ),
             }
         }
         TypeKind::Unit
@@ -336,6 +310,39 @@ fn substitute_type_bounded(
         | TypeKind::PolicyInteger
         | TypeKind::ConstInteger => type_id,
     }
+}
+
+/// A child may grow the pool while it is being substituted. Keep offsets
+/// across recursive calls and copy the span only on the first replacement.
+/// Generic arguments keep raw slots, while tuple and machine entries use TypeId.
+fn substitute_arguments<T>(
+    pool: &mut TypePool,
+    start: u32,
+    count: u32,
+    bindings: &[(u32, TypeId)],
+    depth: usize,
+    decode: impl Fn(u32) -> T,
+) -> Option<Vec<T>> {
+    let mut replacements = None;
+    let length = pool.arguments_slice(start, count).len();
+    for position in 0..length {
+        let raw = pool.arguments[start as usize + position];
+        let Some(argument) = TypeId::new(raw) else {
+            continue;
+        };
+        let applied = substitute_type_bounded(pool, argument, bindings, depth + 1);
+        if applied != argument {
+            let slots = replacements.get_or_insert_with(|| {
+                pool.arguments_slice(start, count)
+                    .iter()
+                    .copied()
+                    .map(&decode)
+                    .collect::<Vec<_>>()
+            });
+            slots[position] = decode(applied.raw());
+        }
+    }
+    replacements
 }
 
 /// Infers generic parameter bindings for `owner_symbol` by structurally matching `formal`
