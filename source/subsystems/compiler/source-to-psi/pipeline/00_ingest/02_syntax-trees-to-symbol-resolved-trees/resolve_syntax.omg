@@ -2356,6 +2356,13 @@ machine request_body(
     public_only: bool,
     demand: BodyDemand
 ) {
+    let member: u64 = symbol as u64;
+    match !(demand in BodyDemand::Reference) && member > 0 && member <= MAX_SYMBOLS && resolved.symbol_kind[member - 1] == |rside|::KIND_STATE {
+        true -> {
+            resolved.invoked_requirements[member - 1] = true;
+        },
+        false -> {}
+    };
     transition {
         !|rside|::uses_body_demand(resolved) || symbol == 0 || (symbol as u64) > MAX_SYMBOLS -> {},
         |rside|::overloaded(resolved, symbol) -> {

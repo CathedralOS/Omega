@@ -728,7 +728,7 @@ machine uses_requirement(
     transition {
         member == 0 || member > resolved.symbol_count || remaining == 0 || slot >= |symbols|::MAX_SYMBOLS -> false,
         resolved.symbol_parent[slot] != subject -> false,
-        resolved.symbol_kind[slot] == |symbols|::KIND_STATE && resolved.expression_references[slot] -> true,
+        resolved.symbol_kind[slot] == |symbols|::KIND_STATE && resolved.invoked_requirements[slot] -> true,
         _ -> uses_requirement(resolved, subject, |symbols|::next_sibling_symbol(resolved, member), remaining - 1)
     }
 }
