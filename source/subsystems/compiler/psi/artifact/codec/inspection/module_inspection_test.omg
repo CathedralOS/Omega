@@ -1,5 +1,5 @@
 // End-to-end positive and negative-twin tests for `module_inspection.omg`:
-// 1. Non-scalar populated v4 and v3 modules (structural types, referents,
+// 1. Non-scalar populated published and unpublished v4 modules (structural types, referents,
 //    domains, service parent graph, root reach, service schema, program entry
 //    contract, matching publication metadata, declaration contracts, machines,
 //    tail disposals) plus all fail-closed structural/envelope/opt refusals.
@@ -904,9 +904,9 @@ public machine test_module_inspection_non_scalar_populated(
         }
     };
 
-    // Positive: same semantic payload wrapped in v3 unpublished envelope -> matching fingerprint and counts.
-    let v3_len: u64 = wrap_artifact(bufs, sem_len, false, false, false, no_seals_evidence());
-    match inspect_default(bufs, v3_len) {
+    // Positive: same semantic payload wrapped in v4 unpublished envelope -> matching fingerprint and counts.
+    let unpublished_len: u64 = wrap_artifact(bufs, sem_len, false, false, false, no_seals_evidence());
+    match inspect_default(bufs, unpublished_len) {
         |mi|::ModuleInspection::Module { summary } -> {
             require_ok(summary.sections.marker == |env|::ARTIFACT_FORMAT_MARKER);
             require_ok(!summary.sections.has_publication && !summary.sections.has_debug);

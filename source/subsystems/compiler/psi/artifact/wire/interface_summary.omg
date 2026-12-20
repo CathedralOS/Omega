@@ -1,5 +1,5 @@
 // Modular `.psi` Section 6 interface summaries (`PSISUM\0\0`), aligned machine
-// summary tables (`PSIALN\0\0`), and modular container directory framing
+// summary tables (`PSIALN\0\0`), and modular container framing
 // (`PSIMOD\0\0`) for O(summary size) cross-package loading.
 //
 // Implements Mark 3 M20 (`wiki/drafts/designs/mark3/25_m20_100m_loc_self_hosting.md` §3
@@ -98,11 +98,11 @@ public const TYPE_KIND_SLICE: u8 = 7u8;
 public const TYPE_KIND_NAMED: u8 = 8u8;
 public const TYPE_KIND_GENERIC_PARAM: u8 = 9u8;
 
-// Modular `.psi` container directory constants (for O(1) Section 6 seeking).
+// Modular `.psi` container constants (for O(1) Section 6 seeking).
 public const MODULAR_PSI_MAGIC: [u8; 8] = [80u8, 83u8, 73u8, 77u8, 79u8, 68u8, 0u8, 0u8];
 public const MODULAR_PSI_FORMAT_MARKER: u16 = 1u16;
-public const MODULAR_PSI_HEADER_BYTES: u64 = 12u64;
-public const MODULAR_PSI_ENTRY_BYTES: u64 = 18u64;
+public const MODULAR_PSI_HEADER_BYTES: u64 = 19u64;
+const SUMMARY_PRESENT: u8 = 1u8;
 public const SECTION_ID_MACHINE_BODIES: u8 = 5u8;
 public const SECTION_ID_INTERFACE_SUMMARY: u8 = 6u8;
 
@@ -1306,11 +1306,11 @@ public machine encoded_modular_psi_container_len(
     body_section_len: u64,
     summary_section_len: u64
 ) -> u64 {
-    let dir_bytes: u64 = MODULAR_PSI_HEADER_BYTES + 2u64 * MODULAR_PSI_ENTRY_BYTES;
-    match body_section_len > |loading|::U64_MAX - dir_bytes {
+    let framing_bytes: u64 = MODULAR_PSI_HEADER_BYTES + 8u64;
+    match body_section_len > |loading|::U64_MAX - framing_bytes {
         true -> |loading|::U64_MAX,
         _ -> {
-            let after_body: u64 = dir_bytes + body_section_len;
+            let after_body: u64 = framing_bytes + body_section_len;
             match summary_section_len > |loading|::U64_MAX - after_body {
                 true -> |loading|::U64_MAX,
                 _ -> after_body + summary_section_len
@@ -1319,109 +1319,83 @@ public machine encoded_modular_psi_container_len(
     }
 }
 
-// Frames Section 5 (machine bodies) and Section 6 (interface summary) into a
-// modular `.psi` container with an O(1)-seekable section directory.
+// PSIMOD stores the required summary first, followed by the opaque semantic module.
 public machine encode_modular_psi_container(
     body_section_bytes: @[u8],
     summary_section_bytes: @[u8],
     out: @mutable [u8]
 ) -> |cb|::WriteResult {
     let total_len: u64 = encoded_modular_psi_container_len(body_section_bytes.length, summary_section_bytes.length);
-    let body_offset: u64 = MODULAR_PSI_HEADER_BYTES + 2u64 * MODULAR_PSI_ENTRY_BYTES;
-    match total_len > out.length || total_len == |loading|::U64_MAX || body_section_bytes.length > |loading|::U64_MAX - body_offset {
-        true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
+    transition {
+        total_len > out.length || total_len == |loading|::U64_MAX -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
         _ -> {
-            let summary_offset: u64 = body_offset + body_section_bytes.length;
-            let w0: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @MODULAR_PSI_MAGIC[..]);
-            let w1: |cb|::WriteResult = |cb|::write_u16(out, 8u64, MODULAR_PSI_FORMAT_MARKER);
-            let w2: |cb|::WriteResult = |cb|::write_u16(out, 10u64, 2u16);
-            // Entry 0: Section 5 (machine bodies).
-            let e0_0: |cb|::WriteResult = |cb|::write_byte(out, 12u64, SECTION_ID_MACHINE_BODIES);
-            let e0_1: |cb|::WriteResult = |cb|::write_byte(out, 13u64, 0u8);
-            let e0_2: |cb|::WriteResult = |cb|::write_u64(out, 14u64, body_offset);
-            let e0_3: |cb|::WriteResult = |cb|::write_u64(out, 22u64, body_section_bytes.length);
-            // Entry 1: Section 6 (interface summary).
-            let e1_0: |cb|::WriteResult = |cb|::write_byte(out, 30u64, SECTION_ID_INTERFACE_SUMMARY);
-            let e1_1: |cb|::WriteResult = |cb|::write_byte(out, 31u64, 0u8);
-            let e1_2: |cb|::WriteResult = |cb|::write_u64(out, 32u64, summary_offset);
-            let e1_3: |cb|::WriteResult = |cb|::write_u64(out, 40u64, summary_section_bytes.length);
-            let wb: |cb|::WriteResult = |cb|::write_bytes(out, body_offset, body_section_bytes);
-            let ws: |cb|::WriteResult = |cb|::write_bytes(out, summary_offset, summary_section_bytes);
-            match w0.ok && w1.ok && w2.ok && e0_0.ok && e0_1.ok && e0_2.ok && e0_3.ok && e1_0.ok && e1_1.ok && e1_2.ok && e1_3.ok && wb.ok && ws.ok {
-                true -> |cb|::WriteResult { ok: true, next_pos: total_len },
-                _ -> |cb|::WriteResult { ok: false, next_pos: 0u64 }
+            let magic: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @MODULAR_PSI_MAGIC[..]);
+            let marker: |cb|::WriteResult = |cb|::write_u16(out, magic.next_pos, MODULAR_PSI_FORMAT_MARKER);
+            let presence: |cb|::WriteResult = |cb|::write_byte(out, marker.next_pos, SUMMARY_PRESENT);
+            let summary_length: |cb|::WriteResult = |cb|::write_u64(out, presence.next_pos, summary_section_bytes.length);
+            let summary: |cb|::WriteResult = |cb|::write_bytes(out, summary_length.next_pos, summary_section_bytes);
+            let module_length: |cb|::WriteResult = |cb|::write_u64(out, summary.next_pos, body_section_bytes.length);
+            let body: |cb|::WriteResult = |cb|::write_bytes(out, module_length.next_pos, body_section_bytes);
+            match magic.ok && marker.ok && presence.ok && summary_length.ok && summary.ok && module_length.ok && body.ok {
+                true -> body,
+                false -> |cb|::WriteResult { ok: false, next_pos: 0u64 }
             }
         }
     }
 }
 
-// Locates a section span in O(section_count) by reading only the container directory.
-// Never reads or touches Section 5 machine body bytes.
+machine section_error(
+    status: u8
+) -> SectionSpanResult {
+    SectionSpanResult { status: status, offset: 0u64, length: 0u64 }
+}
+
+// Validate both length fields even for a summary-only request. The module stays opaque.
 public machine locate_section_in_container(
     container_bytes: @[u8],
     target_section_id: u8
 ) -> SectionSpanResult {
     transition {
-        container_bytes.length < 8u64 -> SectionSpanResult { status: SUMMARY_ERR_TRUNCATED, offset: 0u64, length: 0u64 },
-        !magic_matches(container_bytes, @MODULAR_PSI_MAGIC[..]) -> SectionSpanResult {
-                status: SUMMARY_ERR_INVALID_MAGIC,
-                offset: 0u64,
-                length: 0u64
-            },
-        container_bytes.length < MODULAR_PSI_HEADER_BYTES -> SectionSpanResult { status: SUMMARY_ERR_TRUNCATED, offset: 0u64, length: 0u64 },
+        !magic_matches(container_bytes, @MODULAR_PSI_MAGIC[..]) -> section_error(SUMMARY_ERR_INVALID_MAGIC),
+        container_bytes.length < 10u64 -> section_error(SUMMARY_ERR_TRUNCATED),
+        |cb|::u16_from_le_bytes(container_bytes[8], container_bytes[9]) != MODULAR_PSI_FORMAT_MARKER -> section_error(SUMMARY_ERR_UNSUPPORTED_FORMAT),
+        container_bytes.length < 11u64 -> section_error(SUMMARY_ERR_TRUNCATED),
+        container_bytes[10] != SUMMARY_PRESENT -> section_error(SUMMARY_ERR_INVALID_RECORD),
+        container_bytes.length < MODULAR_PSI_HEADER_BYTES -> section_error(SUMMARY_ERR_TRUNCATED),
         _ -> {
-            let format_marker: u16 = |cb|::u16_from_le_bytes(container_bytes[8], container_bytes[9]);
-            let section_count: u64 = |cb|::u16_from_le_bytes(container_bytes[10], container_bytes[11]) as u64;
-            let dir_end: u64 = MODULAR_PSI_HEADER_BYTES + section_count * MODULAR_PSI_ENTRY_BYTES;
+            let summary_length: u64 = read_u64_at(container_bytes, 11u64);
             transition {
-                format_marker != MODULAR_PSI_FORMAT_MARKER -> SectionSpanResult {
-                        status: SUMMARY_ERR_UNSUPPORTED_FORMAT,
-                        offset: 0u64,
-                        length: 0u64
-                    },
-                container_bytes.length < dir_end -> SectionSpanResult { status: SUMMARY_ERR_TRUNCATED, offset: 0u64, length: 0u64 },
-                _ -> scan_entries(container_bytes, target_section_id, section_count, 0u64)
-            }
-        }
-    }
-
-    machine scan_entries(
-        container_bytes: @[u8],
-        target_section_id: u8,
-        section_count: u64,
-        entry_index: u64
-    ) -> SectionSpanResult
-        requires section_count <= 65535u64
-        requires MODULAR_PSI_HEADER_BYTES + section_count * MODULAR_PSI_ENTRY_BYTES <= container_bytes.length
-        requires entry_index <= section_count
-        terminates by section_count - entry_index {
-        transition entry_index < section_count {
-            true -> {
-                let entry_offset: u64 = MODULAR_PSI_HEADER_BYTES + entry_index * MODULAR_PSI_ENTRY_BYTES;
-                transition entry_offset <= container_bytes.length && MODULAR_PSI_ENTRY_BYTES <= container_bytes.length - entry_offset {
-                    true -> {
-                        let row: @[u8] = @container_bytes[entry_offset..(entry_offset + MODULAR_PSI_ENTRY_BYTES)];
-                        let section_id: u8 = row[0];
-                        match section_id == target_section_id {
-                            true -> {
-                                let span_offset: u64 = |cb|::u64_from_le_bytes(row[2], row[3], row[4], row[5], row[6], row[7], row[8], row[9]);
-                                let span_length: u64 = |cb|::u64_from_le_bytes(row[10], row[11], row[12], row[13], row[14], row[15], row[16], row[17]);
-                                match span_offset <= container_bytes.length && span_length <= container_bytes.length - span_offset {
-                                    true -> SectionSpanResult { status: SUMMARY_OK, offset: span_offset, length: span_length },
-                                    _ -> SectionSpanResult { status: SUMMARY_ERR_TRUNCATED, offset: 0u64, length: 0u64 }
-                                }
-                            },
-                            _ -> scan_entries(container_bytes, target_section_id, section_count, entry_index + 1u64)
+                summary_length > container_bytes.length - MODULAR_PSI_HEADER_BYTES -> section_error(SUMMARY_ERR_TRUNCATED),
+                _ -> {
+                    let summary_end: u64 = MODULAR_PSI_HEADER_BYTES + summary_length;
+                    transition {
+                        !magic_matches(@container_bytes[MODULAR_PSI_HEADER_BYTES..summary_end], @INTERFACE_SUMMARY_MAGIC[..]) ->
+                            section_error(SUMMARY_ERR_INVALID_MAGIC),
+                        summary_end > |loading|::U64_MAX - 8u64 || container_bytes.length - summary_end < 8u64 -> section_error(SUMMARY_ERR_TRUNCATED),
+                        _ -> {
+                            let module_length: u64 = read_u64_at(container_bytes, summary_end);
+                            let module_start: u64 = summary_end + 8u64;
+                            transition {
+                                module_length > container_bytes.length - module_start -> section_error(SUMMARY_ERR_TRUNCATED),
+                                module_length < container_bytes.length - module_start -> section_error(SUMMARY_ERR_TRAILING_BYTES),
+                                target_section_id == SECTION_ID_INTERFACE_SUMMARY ->
+                                    SectionSpanResult {
+                                        status: SUMMARY_OK,
+                                        offset: MODULAR_PSI_HEADER_BYTES,
+                                        length: summary_length
+                                    },
+                                target_section_id == SECTION_ID_MACHINE_BODIES ->
+                                    SectionSpanResult {
+                                        status: SUMMARY_OK,
+                                        offset: module_start,
+                                        length: module_length
+                                    },
+                                _ -> section_error(SUMMARY_ERR_SECTION_MISSING)
+                            }
                         }
-                    },
-                    _ -> SectionSpanResult { status: SUMMARY_ERR_TRUNCATED, offset: 0u64, length: 0u64 }
+                    }
                 }
-            },
-            _ -> SectionSpanResult {
-                    status: SUMMARY_ERR_SECTION_MISSING,
-                    offset: 0u64,
-                    length: 0u64
-                }
+            }
         }
     }
 }
@@ -1437,7 +1411,14 @@ public machine load_psi_interface_summary(
     out_decls: @mutable [PublicDeclSummary],
     out_types: @mutable [PublicTypeSummary]
 ) -> InterfaceSummaryDecodeResult {
-    let span: SectionSpanResult = locate_section_in_container(container_bytes, SECTION_ID_INTERFACE_SUMMARY);
+    let span: SectionSpanResult = match magic_matches(container_bytes, @INTERFACE_SUMMARY_MAGIC[..]) {
+        true -> SectionSpanResult {
+                status: SUMMARY_OK,
+                offset: 0u64,
+                length: container_bytes.length
+            },
+        false -> locate_section_in_container(container_bytes, SECTION_ID_INTERFACE_SUMMARY)
+    };
     transition {
         span.status != SUMMARY_OK -> decode_err(span.status),
         span.offset > container_bytes.length || span.length > container_bytes.length - span.offset -> decode_err(SUMMARY_ERR_TRUNCATED),

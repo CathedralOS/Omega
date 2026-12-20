@@ -124,7 +124,7 @@ machine slices_eq(
     }
 }
 
-public machine test_envelope_v3_v4_and_limits(
+public machine test_envelope_publication_and_limits(
     bufs: @mutable CodecTestBufs
 )
     satisfies CodecTests::run
@@ -137,28 +137,39 @@ public machine test_envelope_v3_v4_and_limits(
     let empty_arr: [u8; 1] = [0u8];
     let empty_sl: @[u8] = @empty_arr[0u64..0u64];
 
-    // v3 bare without debug
-    let expected_v3_len: u64 = |env|::envelope_encoded_len(19u64, 7u64, false, 0u64, false, 0u64);
-    let e_v3: |env|::EnvelopeEncodeResult = |env|::envelope_encode(@sem_arr[..], @opt_arr[..], false, empty_sl, false, empty_sl, @mutable bufs.buf_a[..]);
-    require_ok(e_v3.status == |env|::ENV_OK);
-    require_ok(e_v3.written == expected_v3_len && e_v3.written <= 512u64);
-    require_ok(bufs.buf_a[0u64] == 80u8 && bufs.buf_a[5u64] == 84u8 && bufs.buf_a[8u64] == 3u8 && bufs.buf_a[9u64] == 0u8);
+    // Marker 4 always carries the publication length, even without debug or publication.
+    let expected_bare_len: u64 = |env|::envelope_encoded_len(19u64, 7u64, false, 0u64, false, 0u64);
+    let bare_encoded: |env|::EnvelopeEncodeResult = |env|::envelope_encode(
+        @sem_arr[..],
+        @opt_arr[..],
+        false,
+        empty_sl,
+        false,
+        empty_sl,
+        @mutable bufs.buf_a[..]
+    );
+    require_ok(bare_encoded.status == |env|::ENV_OK);
+    require_ok(bare_encoded.written == expected_bare_len && bare_encoded.written <= 512u64);
+    require_ok(bufs.buf_a[0u64] == 80u8 && bufs.buf_a[5u64] == 84u8 && bufs.buf_a[8u64] == 4u8 && bufs.buf_a[9u64] == 0u8);
 
-    let v3_len: u64 = match e_v3.written <= 512u64 {
-        true -> e_v3.written,
+    let bare_len: u64 = match bare_encoded.written <= 512u64 {
+        true -> bare_encoded.written,
         _ -> 0u64
     };
-    let d_v3: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_a[0u64..v3_len], |cm|::default_load_limits());
-    require_ok(d_v3.status == |env|::ENV_OK);
-    require_ok(d_v3.slices.marker == |env|::ARTIFACT_FORMAT_MARKER);
-    require_ok(!d_v3.slices.has_debug && !d_v3.slices.has_publication);
-    require_ok(d_v3.slices.semantic_len == 19u64);
-    require_ok(d_v3.slices.optimization_len == 7u64);
-    require_ok(d_v3.account.used == 14u64);
-    require_ok(d_v3.slices.semantic_start <= v3_len && d_v3.slices.semantic_len <= v3_len - d_v3.slices.semantic_start && slices_eq(
-        @bufs.buf_a[d_v3.slices.semantic_start..d_v3.slices.semantic_start + d_v3.slices.semantic_len],
-        @sem_arr[..]
-    ));
+    let bare_decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_a[0u64..bare_len], |cm|::default_load_limits());
+    require_ok(bare_decoded.status == |env|::ENV_OK);
+    require_ok(bare_decoded.slices.marker == |env|::ARTIFACT_FORMAT_MARKER);
+    require_ok(!bare_decoded.slices.has_debug && !bare_decoded.slices.has_publication);
+    require_ok(bare_len == 61u64 && bare_decoded.slices.semantic_start == 35u64 && bare_decoded.slices.publication_len == 0u64);
+    bufs.buf_a[8u64] = 3u8;
+    let retired: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_a[0u64..bare_len], |cm|::default_load_limits());
+    require_ok(retired.status == |env|::ENV_UNSUPPORTED_FORMAT_MARKER && retired.unsupported_marker == 3u16);
+    bufs.buf_a[8u64] = 4u8;
+    require_ok(bare_decoded.slices.semantic_len == 19u64);
+    require_ok(bare_decoded.slices.optimization_len == 7u64);
+    require_ok(bare_decoded.account.used == 14u64);
+    require_ok(bare_decoded.slices.semantic_start <= bare_len && bare_decoded.slices.semantic_len <= bare_len - bare_decoded.slices.semantic_start
+        && slices_eq(@bufs.buf_a[bare_decoded.slices.semantic_start..bare_decoded.slices.semantic_start + bare_decoded.slices.semantic_len], @sem_arr[..]));
 
     // v4 published with debug + metadata + evidence
     let pub_enc: |env|::EnvelopeEncodeResult = |env|::encode_publication_section(@meta_arr[..], true, @ev_arr[..], @mutable bufs.pub_buf[..]);
@@ -236,17 +247,17 @@ public machine test_envelope_v3_v4_and_limits(
 
     // Invalid debug tag (byte offset 8 + 2 + 8 + 8 = 26)
     bufs.buf_a[26u64] = 2u8;
-    let r_dbg: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_a[0u64..v3_len], |cm|::default_load_limits());
+    let r_dbg: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_a[0u64..bare_len], |cm|::default_load_limits());
     require_ok(r_dbg.status == |env|::ENV_INVALID_DEBUG_TAG && r_dbg.invalid_debug_tag == 2u8);
 
     // Unsupported format marker (byte offset 8)
     bufs.buf_a[8u64] = 5u8;
-    let r_ver: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_a[0u64..v3_len], |cm|::default_load_limits());
+    let r_ver: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_a[0u64..bare_len], |cm|::default_load_limits());
     require_ok(r_ver.status == |env|::ENV_UNSUPPORTED_FORMAT_MARKER && r_ver.unsupported_marker == 5u16);
 
     // Invalid magic
     bufs.buf_a[0u64] = 88u8;
-    let r_magic: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_a[0u64..v3_len], |cm|::default_load_limits());
+    let r_magic: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_a[0u64..bare_len], |cm|::default_load_limits());
     require_ok(r_magic.status == |env|::ENV_INVALID_MAGIC);
 }
 
