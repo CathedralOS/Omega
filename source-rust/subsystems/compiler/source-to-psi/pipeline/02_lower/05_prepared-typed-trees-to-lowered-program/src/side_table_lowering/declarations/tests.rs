@@ -1325,3 +1325,26 @@ fn user_declarations_named_like_builtin_atomics_stay_distinct() {
         "user type alias AtomicI64 must expand to u64"
     );
 }
+
+#[test]
+fn sized_booleans_cannot_lose_their_width_in_scalar_lowering() {
+    use super::super::context::SideTableContext;
+
+    let syntax = SyntaxTrees::new(SourceId(1));
+    let dense = syntax.dense_index();
+    let resolved = ResolvedSideTable::from_dense_index(&dense);
+    let mut typed = TypedSideTable::from_counts(TypedSideTableCounts::default());
+    let flags = [1, 8, 24, u64::MAX].map(|width| typed.type_pool.intern_boolean(width).unwrap());
+    let prepared = PreparedSideTable::new();
+    let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let machine = MachineId::new(1).unwrap();
+    assert!(
+        context
+            .lower_type(machine, TypeId::BOOL, &[])
+            .unwrap()
+            .is_some()
+    );
+    for flag in flags {
+        assert!(context.lower_type(machine, flag, &[]).is_err());
+    }
+}

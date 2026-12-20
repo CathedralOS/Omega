@@ -5150,3 +5150,52 @@ fn boundary_slot_view_consts_inherited_calls_and_runtime_record_refusal_twins() 
         refused.typing_diagnostics()
     );
 }
+
+#[test]
+fn closed_boolean_spellings_share_a_width_but_not_the_truth_row() {
+    use syntax_trees::types::TypeReferenceNode;
+
+    for width in [1, 8, 257, 1u64 << 32, u64::MAX] {
+        let source = format!("machine keep(flag: bool<{width}>) -> bool{width} {{ flag }}");
+        let program = parse_resolve_and_type(&source);
+        assert!(
+            program.is_ok(),
+            "{source}: {:?}",
+            program.typing_diagnostics()
+        );
+        let mut types = program
+            .ast
+            .type_references
+            .iter_type_references()
+            .filter(|(_, node)| {
+                matches!(
+                    node,
+                    TypeReferenceNode::Named(_) | TypeReferenceNode::Generic { .. }
+                )
+            })
+            .map(|(handle, _)| program.type_reference_type(handle).unwrap());
+        let flag = types.next().unwrap();
+        assert_eq!(types.next(), Some(flag));
+        assert_ne!(flag, TypeId::BOOL);
+        assert_ne!(flag, TypeId::U8);
+        assert_eq!(
+            program.typed.type_pool.row(flag).unwrap().boolean_width(),
+            Some(width)
+        );
+    }
+}
+
+#[test]
+fn closed_boolean_mismatches_name_both_carriers() {
+    for wrong in ["bool1", "u8", "bool4294967304"] {
+        let source = format!("machine keep(flag: {wrong}) -> bool<8> {{ flag }}");
+        let program = parse_resolve_and_type(&source);
+        let diagnostics = program.typing_diagnostics();
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains("bool8") && d.message.contains(wrong)),
+            "{source}: {diagnostics:?}"
+        );
+    }
+}
