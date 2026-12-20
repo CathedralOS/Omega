@@ -1801,7 +1801,11 @@ impl<'input> SideTableTyper<'input> {
     }
 
     fn overload_result_domain(&self, symbol: SymbolId) -> Option<SymbolId> {
-        let machine = self.find_machine_for_symbol(symbol)?;
+        // A call inside a declaration can precede signature registration.
+        let machine = self
+            .registered_machine(symbol)
+            .map(|entry| entry.declaration)
+            .or_else(|| self.find_machine_for_symbol(symbol))?;
         let &entry = self.ast.items.state_handles(machine.states).first()?;
         self.binding_domain(self.ast.items.state(entry).return_type)
     }

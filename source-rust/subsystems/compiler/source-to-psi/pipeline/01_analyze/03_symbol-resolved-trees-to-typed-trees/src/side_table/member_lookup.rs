@@ -807,6 +807,14 @@ impl<'input> SideTableTyper<'input> {
         saved_depth
     }
 
+    pub(super) fn registered_machine(
+        &self,
+        symbol: SymbolId,
+    ) -> Option<&RegisteredMachine<'input>> {
+        let &index = self.top_level_machine_by_symbol.get(symbol.raw())?;
+        self.top_level_machines.get(index)
+    }
+
     fn installed_machine(&self, kind: IntrinsicDeclaration) -> Option<(SymbolId, TypeId)> {
         let mut matching = self
             .resolved
@@ -817,9 +825,7 @@ impl<'input> SideTableTyper<'input> {
         if matching.next().is_some() {
             return None;
         }
-        let &machine_index = self.top_level_machine_by_symbol.get(symbol.raw())?;
-        let (_, _, _, signature) = self.top_level_machines[machine_index];
-        Some((symbol, signature))
+        Some((symbol, self.registered_machine(symbol)?.signature))
     }
 
     pub(super) fn type_build_facet_method_call(
@@ -928,10 +934,10 @@ impl<'input> SideTableTyper<'input> {
         target: SymbolId,
         expected: ReflectionDeclaration,
     ) -> Option<TypeId> {
-        let &machine_index = self.top_level_machine_by_symbol.get(target.raw())?;
-        let (source_id, _, _, signature) = &self.top_level_machines[machine_index];
+        let machine = self.registered_machine(target)?;
+        let source_id = machine.declaration.name.source_span().source_id;
         let pool = &self.typed.type_pool;
-        let signature = pool.row(*signature)?;
+        let signature = pool.row(machine.signature)?;
         if signature.kind != TypeKind::Machine
             || signature.data_second != 1
             || pool.arguments_slice(signature.data_first, signature.data_second)
@@ -944,7 +950,7 @@ impl<'input> SideTableTyper<'input> {
         let owner = record.data_first;
         let entry = CoreVocabularyCatalog::declaration(CoreVocabulary::Reflection(expected))?;
         (matches!(record.kind, TypeKind::Data | TypeKind::GenericInstance)
-            && self.data_sources.get(owner) == Some(source_id)
+            && self.data_sources.get(owner) == Some(&source_id)
             && self.owner_lifetime_counts.get(owner) == Some(&1)
             && self.data_names.get(owner) == Some(&entry.declaration))
         .then_some(result)
@@ -988,8 +994,8 @@ impl<'input> SideTableTyper<'input> {
             .get(source_id.0 as u32, machine_name)
             .or_else(|| self.top_level_machine_by_name.get(0, machine_name))
             .copied()?;
-        let (_, _, sym, sig) = self.top_level_machines[index];
-        Some((sym, sig))
+        let machine = &self.top_level_machines[index];
+        Some((machine.symbol, machine.signature))
     }
 
     #[inline]

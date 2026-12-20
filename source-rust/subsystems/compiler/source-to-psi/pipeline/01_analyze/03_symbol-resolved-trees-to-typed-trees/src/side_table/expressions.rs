@@ -2733,10 +2733,8 @@ impl<'input> SideTableTyper<'input> {
                             .any(|(machine, _, _, _, _)| *machine == sym)
                     {
                         let machine_name = self
-                            .top_level_machine_by_symbol
-                            .get(sym.raw())
-                            .and_then(|&index| self.top_level_machines.get(index))
-                            .map(|(_, name, _, _)| *name)
+                            .registered_machine(sym)
+                            .map(|machine| machine.declaration.name.as_str(self.ast))
                             .unwrap_or("machine");
                         self.record_diagnostic(
                             TypeRefusalKind::ContractMismatch,
