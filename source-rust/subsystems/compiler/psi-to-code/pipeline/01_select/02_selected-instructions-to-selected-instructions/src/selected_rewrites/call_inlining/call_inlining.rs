@@ -438,13 +438,16 @@ const MAX_INLINED_CALLEE_LOCAL_BYTES: u64 = 8192;
 // the shared callee frame instead of relying on later coloring across copies.
 const MAX_REPEATED_INLINE_LOCAL_BYTES: u64 = 512;
 const MAX_CALLER_LOCAL_BYTES_AFTER_INLINE: u64 = 32768;
-// Multi-callsite callees carrying constant byte-literal tables can duplicate large cold
-// scalar helpers across dozens of call sites if allowed the full 1536-instruction budget.
-// Cap multi-callsite byte-literal inlining by total code growth while giving SIMD helpers
-// (which avoid sret/YMM-spill call overhead) the full small-leaf size window.
-const MULTI_CALLSITE_BYTE_LITERAL_SIMD_INSTRUCTIONS: usize = 128;
-const MULTI_CALLSITE_BYTE_LITERAL_SIMD_BLOCKS: usize = 8;
-const MULTI_CALLSITE_BYTE_LITERAL_SIMD_MAX_GROWTH: usize = 2048;
+// Bound speculative promotion and the unpromoted bodies copied into callers.
+// These are work limits, independent of the estimated final code size.
+const MAX_PROMOTION_INPUT_INSTRUCTIONS: usize = 4096;
+const MAX_PROMOTION_INPUT_LOCAL_BYTES: u64 = 32768;
+const MAX_RAW_CALLER_INSTRUCTIONS: usize = 65536;
+const MAX_RAW_CALLER_LOCAL_BYTES: u64 = 65536;
+// Baseline wrappers and packed literal leaves share the same site and total
+// growth limits. Scalar literal helpers retain their tighter budgets.
+const SIMD_LEAF_INSTRUCTIONS: usize = 128;
+const SIMD_LEAF_MAX_GROWTH: usize = 2048;
 const MULTI_CALLSITE_BYTE_LITERAL_SCALAR_INSTRUCTIONS: usize = 48;
 const MULTI_CALLSITE_BYTE_LITERAL_SCALAR_BLOCKS: usize = 4;
 const MULTI_CALLSITE_BYTE_LITERAL_SCALAR_MAX_GROWTH: usize = 1024;
@@ -525,9 +528,7 @@ pub(crate) fn inline_and_simplify(
     environment: &ValidatedTargetRegisterEnvironment,
     has_assembly_return: impl Fn(MachineId) -> bool,
 ) -> Result<InlineOutcome, StructuralRewriteError> {
-    baseline_simd::inline_with_policy(functions, environment, has_assembly_return, true, |_, _| {
-        true
-    })
+    baseline_simd::inline_with_policy(functions, environment, has_assembly_return, true)
 }
 
 pub(super) fn validate_load64_row(
@@ -852,16 +853,31 @@ pub(super) fn try_inline_call_site(
     next_call_site: &mut u32,
     env: &InlineEnv<'_>,
 ) -> Result<bool, StructuralRewriteError> {
-    Ok(try_inline_call_site_with_record(
+    let mut growth = CallerGrowth {
+        next_call_site: *next_call_site,
+        ..Default::default()
+    };
+    let result = try_inline_call_site_with_record(
         caller,
         callee,
         caller_block_idx,
         site,
         &CalleeCost::new(callee_call_count),
-        next_call_site,
+        &mut growth,
         env,
-    )?
-    .is_some())
+    )?;
+    *next_call_site = growth.next_call_site;
+    Ok(result.is_some())
+}
+
+// The caller still contains unpromoted copies until the traversal finishes.
+// Carry forward only the estimated savings of accepted sites. Charge all
+// argument transfers, joins and other caller-side expansion at actual size.
+#[derive(Default)]
+pub(super) struct CallerGrowth {
+    next_call_site: u32,
+    saved_instructions: usize,
+    saved_local_bytes: u64,
 }
 
 pub(super) fn try_inline_call_site_with_record(
@@ -870,18 +886,12 @@ pub(super) fn try_inline_call_site_with_record(
     caller_block_idx: usize,
     site: CallSitePosition,
     cost: &CalleeCost,
-    next_call_site: &mut u32,
+    growth: &mut CallerGrowth,
     env: &InlineEnv<'_>,
 ) -> Result<Option<InlinedCalleeRecord>, StructuralRewriteError> {
-    let Some(plan) = check_inline_eligibility(
-        caller,
-        callee,
-        caller_block_idx,
-        site,
-        cost,
-        *next_call_site,
-        env,
-    ) else {
+    let Some(plan) =
+        check_inline_eligibility(caller, callee, caller_block_idx, site, cost, growth, env)
+    else {
         return Ok(None);
     };
     let record = plan.legalized_record;
@@ -896,7 +906,7 @@ pub(super) fn try_inline_call_site_with_record(
         None
     };
 
-    *next_call_site += 1;
+    growth.next_call_site += 1;
     apply_inline(caller, callee, caller_block_idx, site, plan, env)?;
     #[cfg(any(test, feature = "dag-bytes"))]
     if let Some(witness) = witness {
@@ -908,8 +918,7 @@ pub(super) fn try_inline_call_site_with_record(
 }
 
 fn packed_cost_fits(cost: usize, sites: usize) -> bool {
-    cost <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_INSTRUCTIONS
-        && cost.saturating_mul(sites.max(1)) <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_MAX_GROWTH
+    cost <= SIMD_LEAF_INSTRUCTIONS && cost.saturating_mul(sites.max(1)) <= SIMD_LEAF_MAX_GROWTH
 }
 
 // Straight-line SIMD wrappers can carry many copies between nested
@@ -917,7 +926,7 @@ fn packed_cost_fits(cost: usize, sites: usize) -> bool {
 // but keep at least half the original cost even for a copy-only body.
 fn packed_literal_fits(callee: &SelectedFunction, instructions: usize, sites: usize) -> bool {
     let fits = |cost| packed_cost_fits(cost, sites);
-    if callee.blocks.len() > MULTI_CALLSITE_BYTE_LITERAL_SIMD_BLOCKS {
+    if callee.blocks.len() > SMALL_LEAF_CALLEE_BLOCKS {
         return false;
     }
     if fits(instructions) {
@@ -951,61 +960,111 @@ fn packed_literal_fits(callee: &SelectedFunction, instructions: usize, sites: us
     // Promotion can also remove local addresses and zero initializers for
     // temporary vectors. Limit this extra credit to small bodies and never
     // discount more setup than copies or more than one sixth of the body.
-    instructions <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_INSTRUCTIONS
+    instructions <= SIMD_LEAF_INSTRUCTIONS
         && fits(cost.saturating_sub(setup.min(copies).min(instructions / 6)))
 }
 
-// The bottom-up traversal finishes a nonrecursive callee before considering
-// any of its callers. All sites therefore see the same selected body.
+fn local_bytes(function: &SelectedFunction) -> u64 {
+    function
+        .local_storage_slots
+        .iter()
+        .fold(0u64, |bytes, slot| {
+            bytes.saturating_add(u64::from(slot.byte_size))
+        })
+}
+
+#[derive(Clone, Copy)]
+struct InlineFootprint {
+    raw_instructions: usize,
+    raw_local_bytes: u64,
+    instructions: usize,
+    local_bytes: u64,
+    large_local_bytes: u64,
+    packed: bool,
+    has_byte_literal: bool,
+    fits_simd_budget: bool,
+}
+
+// Bottom-up traversal finishes each nonrecursive callee before visiting its
+// callers. Cache both successful measurements and refusals for this traversal.
 #[derive(Clone)]
 pub(super) struct CalleeCost {
     sites: usize,
-    packed_decision: std::cell::OnceCell<bool>,
+    estimate: std::cell::OnceCell<Option<InlineFootprint>>,
 }
 
 impl CalleeCost {
     pub(super) fn new(sites: usize) -> Self {
         Self {
             sites,
-            packed_decision: std::cell::OnceCell::new(),
+            estimate: std::cell::OnceCell::new(),
         }
     }
 
-    fn packed_leaf_fits(
+    fn footprint(
         &self,
         callee: &SelectedFunction,
-        instructions: usize,
         environment: &ValidatedTargetRegisterEnvironment,
-    ) -> bool {
-        *self.packed_decision.get_or_init(|| {
-            if packed_literal_fits(callee, instructions, self.sites) {
-                return true;
+    ) -> Option<InlineFootprint> {
+        *self.estimate.get_or_init(|| {
+            use crate::selected_rewrites::vector_promotion::{
+                function_has_packed_op, promote_packed_functions,
+            };
+
+            if callee.blocks.len() > MAX_INLINED_CALLEE_BLOCKS {
+                return None;
             }
-            // A vector temporary can still have frame addresses, zero
-            // initialization and load/store pairs. Only price straight-line
-            // leaves with vector-sized homes this way. Bound the raw cost of
-            // extra copies even when the caller prevents promotion.
-            if callee.blocks.len() != 1
-                || callee.local_storage_slots.is_empty()
-                || callee
+            let raw_instructions = total_instructions(callee);
+            if raw_instructions > MAX_PROMOTION_INPUT_INSTRUCTIONS {
+                return None;
+            }
+            let raw_local_bytes = local_bytes(callee);
+            if raw_local_bytes > MAX_PROMOTION_INPUT_LOCAL_BYTES {
+                return None;
+            }
+            let packed = function_has_packed_op(callee);
+            let mut promoted;
+            let body = if packed
+                && callee.calls.is_empty()
+                && callee.blocks.len() <= SMALL_LEAF_CALLEE_BLOCKS
+                && callee
                     .local_storage_slots
                     .iter()
-                    .any(|slot| !matches!(slot.byte_size, 16 | 32 | 64))
-                || instructions.saturating_mul(self.sites.saturating_sub(1))
-                    > MULTI_CALLSITE_BYTE_LITERAL_SIMD_MAX_GROWTH
+                    .any(|slot| matches!(slot.byte_size, 16 | 32 | 64))
             {
-                return false;
+                // Only price the clone. Actual promotion rechecks escapes with
+                // the caller's argument bindings after the original is copied.
+                promoted = callee.clone();
+                promote_packed_functions(std::slice::from_mut(&mut promoted), None, environment)
+                    .ok()?;
+                &promoted
+            } else {
+                callee
+            };
+            let instructions = total_instructions(body);
+            if instructions > MAX_INLINED_CALLEE_INSTRUCTIONS {
+                return None;
             }
-            // Inline the original instructions so promotion rechecks escapes
-            // with the caller's argument bindings.
-            let mut body = callee.clone();
-            crate::selected_rewrites::vector_promotion::promote_packed_functions(
-                std::slice::from_mut(&mut body),
-                None,
-                environment,
-            )
-            .is_ok()
-                && packed_cost_fits(total_instructions(&body), self.sites)
+            Some(InlineFootprint {
+                raw_instructions,
+                raw_local_bytes,
+                instructions,
+                local_bytes: local_bytes(body),
+                large_local_bytes: body
+                    .local_storage_slots
+                    .iter()
+                    .filter(|slot| slot.byte_size > 64)
+                    .map(|slot| u64::from(slot.byte_size))
+                    .sum(),
+                packed,
+                has_byte_literal: callee_has_byte_literal(callee),
+                fits_simd_budget: if packed {
+                    packed_literal_fits(body, instructions, self.sites)
+                } else {
+                    body.blocks.len() <= SMALL_LEAF_CALLEE_BLOCKS
+                        && packed_cost_fits(instructions, self.sites)
+                },
+            })
         })
     }
 }
@@ -1164,56 +1223,38 @@ fn check_inline_eligibility(
     caller_block_idx: usize,
     site: CallSitePosition,
     cost: &CalleeCost,
-    call_site_id: u32,
+    growth: &mut CallerGrowth,
     env: &InlineEnv<'_>,
 ) -> Option<InlinedPlan> {
+    let call_site_id = growth.next_call_site;
     let callee_call_count = cost.sites;
-    if !callee.normalized_foreign_calls.is_empty()
-        || !callee.boundary_settlements.is_empty()
-        || callee.blocks.len() > MAX_INLINED_CALLEE_BLOCKS
-    {
+    if !callee.normalized_foreign_calls.is_empty() || !callee.boundary_settlements.is_empty() {
         return None;
     }
-    let callee_inst_count = total_instructions(callee);
+    let footprint = cost.footprint(callee, env.environment)?;
+    let callee_inst_count = footprint.raw_instructions;
     let is_small_leaf = callee.calls.is_empty()
-        && callee_inst_count <= SMALL_LEAF_CALLEE_INSTRUCTIONS
+        && footprint.instructions <= SMALL_LEAF_CALLEE_INSTRUCTIONS
         && callee.blocks.len() <= SMALL_LEAF_CALLEE_BLOCKS;
     let caller_inst_limit = if is_small_leaf {
         MAX_CALLER_INSTRUCTIONS_AFTER_SMALL_LEAF_INLINE
     } else {
         MAX_CALLER_INSTRUCTIONS_AFTER_INLINE
     };
-    if callee_inst_count > MAX_INLINED_CALLEE_INSTRUCTIONS
-        || total_instructions(caller) + callee_inst_count > caller_inst_limit
+    let raw_caller_instructions = total_instructions(caller);
+    let raw_caller_local_bytes = local_bytes(caller);
+    let caller_instructions = raw_caller_instructions.saturating_sub(growth.saved_instructions);
+    let caller_local_bytes = raw_caller_local_bytes.saturating_sub(growth.saved_local_bytes);
+    let raw_slot_budget = MAX_RAW_CALLER_LOCAL_BYTES
+        .checked_sub(raw_caller_local_bytes)?
+        .checked_sub(footprint.raw_local_bytes)?;
+    if caller_instructions.checked_add(footprint.instructions)? > caller_inst_limit
+        || raw_caller_instructions.checked_add(callee_inst_count)? > MAX_RAW_CALLER_INSTRUCTIONS
+        || (callee_call_count > 1 && footprint.large_local_bytes > MAX_REPEATED_INLINE_LOCAL_BYTES)
     {
         return None;
     }
-    let callee_local_bytes: u64 = callee
-        .local_storage_slots
-        .iter()
-        .fold(0u64, |acc, s| acc.saturating_add(u64::from(s.byte_size)));
-    let caller_local_bytes: u64 = caller
-        .local_storage_slots
-        .iter()
-        .fold(0u64, |acc, s| acc.saturating_add(u64::from(s.byte_size)));
-    // Repeated calls clone private aggregate homes at every site. Keep large
-    // aggregate buffers (> 64 bytes) and non-packed scalar callees bounded to
-    // MAX_REPEATED_INLINE_LOCAL_BYTES, while allowing register-sized (<= 64 B)
-    // SIMD temporaries in packed-vector callees that SelectedPackedVectorPromotion
-    // promotes out of stack storage.
-    let callee_large_local_bytes: u64 = callee
-        .local_storage_slots
-        .iter()
-        .filter(|slot| slot.byte_size > 64)
-        .fold(0u64, |acc, slot| {
-            acc.saturating_add(u64::from(slot.byte_size))
-        });
-    if callee_call_count > 1 && callee_large_local_bytes > MAX_REPEATED_INLINE_LOCAL_BYTES {
-        return None;
-    }
-    let site_limit = if callee_call_count > 1
-        && !crate::selected_rewrites::vector_promotion::function_has_packed_op(callee)
-    {
+    let site_limit = if callee_call_count > 1 && !footprint.packed {
         MAX_REPEATED_INLINE_LOCAL_BYTES
     } else {
         MAX_INLINED_CALLEE_LOCAL_BYTES
@@ -1221,20 +1262,23 @@ fn check_inline_eligibility(
     let new_slot_budget = MAX_CALLER_LOCAL_BYTES_AFTER_INLINE
         .checked_sub(caller_local_bytes)?
         .min(site_limit)
-        .checked_sub(callee_local_bytes)?;
-    if callee_has_byte_literal(callee) {
-        let total_growth = callee_inst_count.saturating_mul(callee_call_count.max(1));
+        .checked_sub(footprint.local_bytes)?
+        .min(raw_slot_budget);
+    if footprint.has_byte_literal {
         let allowed = callee.calls.is_empty()
-            && if crate::selected_rewrites::vector_promotion::function_has_packed_op(callee) {
-                cost.packed_leaf_fits(callee, callee_inst_count, env.environment)
+            && if footprint.packed {
+                footprint.fits_simd_budget
             } else {
+                let total_growth = footprint
+                    .instructions
+                    .saturating_mul(callee_call_count.max(1));
                 (callee_inst_count <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_INSTRUCTIONS
                     && callee.blocks.len() <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_BLOCKS
                     && total_growth <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_MAX_GROWTH)
                     || (callee.local_storage_slots.is_empty()
                         && callee_inst_count <= LOOP_CALLSITE_BYTE_LITERAL_LEAF_INSTRUCTIONS
                         && callee.blocks.len() <= LOOP_CALLSITE_BYTE_LITERAL_LEAF_BLOCKS
-                        && total_instructions(caller) + callee_inst_count
+                        && caller_instructions + callee_inst_count
                             <= LOOP_CALLSITE_BYTE_LITERAL_MAX_CALLER_INSTRUCTIONS
                         && block_is_in_caller_loop(caller, caller_block_idx))
             };
@@ -1680,7 +1724,7 @@ fn check_inline_eligibility(
             || (block_in_cycle[b_idx]
                 && (callee_inst_count > SMALL_LEAF_CALLEE_INSTRUCTIONS
                     || callee.blocks.len() > SMALL_LEAF_CALLEE_BLOCKS
-                    || crate::selected_rewrites::vector_promotion::function_has_packed_op(callee)))
+                    || footprint.packed))
         {
             return None;
         }
@@ -1954,6 +1998,10 @@ fn check_inline_eligibility(
             remaining.checked_sub(u64::from(slot.byte_size))
         })?;
 
+    growth.saved_instructions += callee_inst_count.saturating_sub(footprint.instructions);
+    growth.saved_local_bytes += footprint
+        .raw_local_bytes
+        .saturating_sub(footprint.local_bytes);
     Some(InlinedPlan {
         call_op,
         legalized_record,

@@ -23,8 +23,6 @@ use selected_instructions::{
 use semantic_vocabulary::MachineId;
 use std::sync::Arc;
 
-const BASELINE_SIMD_LEAF_INSTRUCTIONS: usize = 128;
-const BASELINE_SIMD_LEAF_BLOCKS: usize = 8;
 const TINY_SIMD_HELPER_INSTRUCTIONS: usize = 24;
 const TINY_SIMD_HELPER_BLOCKS: usize = 2;
 
@@ -265,7 +263,6 @@ pub(super) fn inline_with_policy(
     environment: &ValidatedTargetRegisterEnvironment,
     has_assembly_return: impl Fn(MachineId) -> bool,
     explicit_inlining: bool,
-    callee_eligible: impl Fn(&SelectedFunction, &SelectedFunction) -> bool,
 ) -> Result<InlineOutcome, StructuralRewriteError> {
     if functions.is_empty() {
         return Ok(InlineOutcome {
@@ -284,6 +281,9 @@ pub(super) fn inline_with_policy(
     // Inlining never changes any function's `machine`, so one index serves all lookups.
     let machines = MachineIndex::new(functions);
     let (order, in_cycle, costs) = compute_bottom_up_order(functions, &machines);
+    let callee_eligible = |caller: &SelectedFunction, callee: &SelectedFunction, index: usize| {
+        explicit_inlining || is_baseline_simd_candidate(caller, callee, &costs[index], environment)
+    };
     let mut inlined = if explicit_inlining {
         vec![false; functions.len()]
     } else {
@@ -296,7 +296,7 @@ pub(super) fn inline_with_policy(
         if !functions[caller_idx].normalized_foreign_calls.is_empty() {
             continue;
         }
-        let mut next_call_site: u32 = functions[caller_idx]
+        let next_call_site: u32 = functions[caller_idx]
             .local_storage_slots
             .iter()
             .filter_map(|slot| match slot.id {
@@ -318,6 +318,10 @@ pub(super) fn inline_with_policy(
             })
             .max()
             .unwrap_or(0);
+        let mut growth = super::CallerGrowth {
+            next_call_site,
+            ..Default::default()
+        };
         let mut caller_inlined_any = false;
         let mut block_idx = 0;
         while block_idx < functions[caller_idx].blocks.len() {
@@ -340,7 +344,7 @@ pub(super) fn inline_with_policy(
                     continue;
                 }
                 let (caller, callee) = borrow_caller_and_callee(functions, caller_idx, callee_idx);
-                if !callee_eligible(caller, callee) {
+                if !callee_eligible(caller, callee, callee_idx) {
                     continue;
                 }
                 if let Some(record) = try_inline_call_site_with_record(
@@ -349,7 +353,7 @@ pub(super) fn inline_with_policy(
                     block_idx,
                     CallSitePosition::Body(inst_pos),
                     &costs[callee_idx],
-                    &mut next_call_site,
+                    &mut growth,
                     &env,
                 )? {
                     inlined_any = true;
@@ -373,14 +377,14 @@ pub(super) fn inline_with_policy(
                 && !has_assembly_return(callee_machine)
             {
                 let (caller, callee) = borrow_caller_and_callee(functions, caller_idx, callee_idx);
-                if callee_eligible(caller, callee)
+                if callee_eligible(caller, callee, callee_idx)
                     && let Some(record) = try_inline_call_site_with_record(
                         caller,
                         callee,
                         block_idx,
                         CallSitePosition::TailCall,
                         &costs[callee_idx],
-                        &mut next_call_site,
+                        &mut growth,
                         &env,
                     )?
                 {
@@ -438,14 +442,13 @@ pub(super) fn inline_with_policy(
     })
 }
 
-fn function_has_packed_or_asm(function: &SelectedFunction) -> bool {
-    function_has_packed_op(function)
-        || function.blocks.iter().any(|block| {
-            block
-                .instructions
-                .iter()
-                .any(|inst| matches!(inst.kind, SelectedInstructionKind::RegisterAccess { .. }))
-        })
+fn function_has_asm(function: &SelectedFunction) -> bool {
+    function.blocks.iter().any(|block| {
+        block
+            .instructions
+            .iter()
+            .any(|inst| matches!(inst.kind, SelectedInstructionKind::RegisterAccess { .. }))
+    })
 }
 
 fn function_has_vector_carrier(function: &SelectedFunction) -> bool {
@@ -460,25 +463,29 @@ fn function_has_vector_carrier(function: &SelectedFunction) -> bool {
         })
 }
 
-fn is_baseline_simd_candidate(caller: &SelectedFunction, callee: &SelectedFunction) -> bool {
+fn is_baseline_simd_candidate(
+    caller: &SelectedFunction,
+    callee: &SelectedFunction,
+    cost: &super::CalleeCost,
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> bool {
     if !callee.calls.is_empty()
         || !callee.normalized_foreign_calls.is_empty()
         || !callee.boundary_settlements.is_empty()
     {
         return false;
     }
-    let callee_insts = total_instructions(callee);
-    if callee_insts > BASELINE_SIMD_LEAF_INSTRUCTIONS
-        || callee.blocks.len() > BASELINE_SIMD_LEAF_BLOCKS
-    {
+    let Some(footprint) = cost.footprint(callee, environment) else {
         return false;
+    };
+    if footprint.packed || function_has_asm(callee) || function_has_vector_carrier(callee) {
+        return footprint.fits_simd_budget;
     }
-    if function_has_packed_or_asm(callee) || function_has_vector_carrier(callee) {
-        return true;
-    }
-    callee_insts <= TINY_SIMD_HELPER_INSTRUCTIONS
+    footprint.instructions <= TINY_SIMD_HELPER_INSTRUCTIONS
         && callee.blocks.len() <= TINY_SIMD_HELPER_BLOCKS
-        && (function_has_packed_or_asm(caller) || function_has_vector_carrier(caller))
+        && (function_has_packed_op(caller)
+            || function_has_asm(caller)
+            || function_has_vector_carrier(caller))
 }
 
 /// Normalizes packed SIMD wrappers and 128-bit vector carriers when either
@@ -525,7 +532,6 @@ pub(crate) fn normalize_baseline_simd(
                 })
             },
             false,
-            is_baseline_simd_candidate,
         )?;
         inlined_callees = outcome.inlined_callees;
     }
