@@ -1252,16 +1252,22 @@ machine read_request_stream(
                 true -> 65536u64,
                 false -> remaining
             };
-            let step: |fs|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable buffer[filled..filled + chunk]);
-            match step {
-                |fs|::IoResult::Error { kind as _ } -> RequestReadOutcome { ok: false, truncated: false, bytes_read: filled },
-                |fs|::IoResult::Ok { count } -> {
-                    transition count == 0u64 {
-                        true -> RequestReadOutcome { ok: true, truncated: false, bytes_read: filled },
-                        false -> {
-                            transition count > 0u64 && count <= chunk && count <= remaining {
-                                false -> RequestReadOutcome { ok: false, truncated: false, bytes_read: filled },
-                                true -> blocks? read_request_stream(buffer, filled + count, remaining - count)
+            let end: u64 = filled +| chunk;
+            transition filled <= end && end <= buffer.length {
+                false -> RequestReadOutcome { ok: false, truncated: false, bytes_read: filled },
+                true -> {
+                    let step: |fs|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable buffer[filled..end]);
+                    match step {
+                        |fs|::IoResult::Error { kind as _ } -> RequestReadOutcome { ok: false, truncated: false, bytes_read: filled },
+                        |fs|::IoResult::Ok { count } -> {
+                            transition count == 0u64 {
+                                true -> RequestReadOutcome { ok: true, truncated: false, bytes_read: filled },
+                                false -> {
+                                    transition count > 0u64 && count <= chunk && count <= remaining {
+                                        false -> RequestReadOutcome { ok: false, truncated: false, bytes_read: filled },
+                                        true -> blocks? read_request_stream(buffer, filled + count, remaining - count)
+                                    }
+                                }
                             }
                         }
                     }
