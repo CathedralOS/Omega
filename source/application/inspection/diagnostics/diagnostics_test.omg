@@ -109,6 +109,16 @@ public machine test_terminal_summary_classifications()
     assert_true(!|id|::type_shape_is_byte_sequence(|id|::TypeShapeSummaryKind::ElementView));
 }
 
+public machine test_only_complete_publications_supply_artifact_bytes()
+    satisfies InspectionAndDiagnosticsTests::run
+    crashes? Trap {
+    assert_true(|entrypoints|::published_length(true, 16, 32) == 16);
+    assert_true(|entrypoints|::published_length(true, 32, 32) == 32);
+    assert_true(|entrypoints|::published_length(false, 16, 32) == 0);
+    assert_true(|entrypoints|::published_length(true, 0, 32) == 0);
+    assert_true(|entrypoints|::published_length(true, 33, 32) == 0);
+}
+
 public machine test_inspection_bounds_and_safe_diagnostic_formatting_twins()
     satisfies InspectionAndDiagnosticsTests::run
     crashes? Trap {

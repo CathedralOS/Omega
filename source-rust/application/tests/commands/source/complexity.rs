@@ -131,6 +131,43 @@ fn inspection_and_analysis_share_the_publication_boundary() {
 }
 
 #[test]
+fn a_source_refusal_never_produces_a_partial_complexity_comparison() {
+    let scratch = TemporaryDirectory::create("complexity-refusal", false).unwrap();
+    let accepted = scratch.path().join("accepted.omg");
+    let refused = scratch.path().join("refused.omg");
+    fs::write(&accepted, "machine retained() -> i32 { 42 }").unwrap();
+    fs::write(&refused, "machine retained() -> i32 { absent() }").unwrap();
+    let invoke = |arguments: &[&str], roots: &[&Path]| {
+        Command::new(env!("CARGO_BIN_EXE_omega"))
+            .args(arguments)
+            .args(roots)
+            .args(["--machine", "retained"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let inspection = invoke(&["psi", "inspect"], &[&refused]);
+    assert_eq!(inspection.status.code(), Some(1), "{inspection:?}");
+    assert!(!inspection.stderr.is_empty());
+    assert!(invoke(&["psi", "inspect"], &[&accepted]).status.success());
+    for result in [
+        invoke(&["source", "complexity"], &[&refused]),
+        invoke(
+            &["source", "complexity", "--compare"],
+            &[&refused, &accepted],
+        ),
+        invoke(
+            &["source", "complexity", "--compare"],
+            &[&accepted, &refused],
+        ),
+    ] {
+        assert_eq!(result.status, inspection.status);
+        assert_eq!(result.stderr, inspection.stderr);
+        assert!(result.stdout.is_empty(), "{result:?}");
+    }
+}
+
+#[test]
 fn unknowns_stay_unknown_and_budgets_are_opt_in() {
     let wait = inspect("waiting");
     assert!(
