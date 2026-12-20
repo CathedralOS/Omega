@@ -249,7 +249,7 @@ public data GroupRunResult [copy] {
     case AdmissionRefused(status: u8);
     case DiscoveryFailed;
     case UnsupportedGroup(group: u64);
-    case Completed(admitted_groups: u64, totals: |counts|::Totals, last_failure: |engine|::RunEvent, last_failed_group: u64, last_failed_symbol: u32);
+    case Completed(admitted_groups: u64, totals: |counts|::Totals, last_failure: |engine|::RunEvent, last_failed_symbol: u32);
 }
 
 public data DiscoveryOutcome [copy] {
@@ -389,7 +389,6 @@ public machine execute_page_groups(
                         0,
                         |counts|::Totals { .. },
                         |engine|::RunEvent::CompleteUnit,
-                        0,
                         0
                     )
             }
@@ -417,7 +416,6 @@ machine run_groups_loop(
     group_index: u64,
     totals: |counts|::Totals,
     last_failure: |engine|::RunEvent,
-    last_failed_group: u64,
     last_failed_symbol: u32
 ) -> GroupRunResult
     requires group_index <= rows.length && rows.length <= totals.unmatched.length
@@ -429,7 +427,6 @@ machine run_groups_loop(
                 admitted_groups: rows.length,
                 totals: totals,
                 last_failure: last_failure,
-                last_failed_group: last_failed_group,
                 last_failed_symbol: last_failed_symbol
             },
         group_index >= session.groups.rows.length || group_index >= selected.length -> GroupRunResult::UnsupportedGroup { group: group_index },
@@ -454,7 +451,6 @@ machine run_groups_loop(
                 group_index + 1,
                 |counts|::skip(totals),
                 last_failure,
-                last_failed_group,
                 last_failed_symbol
             ),
         rows[group_index].event_ordinal != group_index || rows[group_index].adapter_symbol_id != 0 || rows[group_index].closed_requirement_symbol_id != 0 || session.groups.rows[group_index].private_filesystem || rows[group_index].requirement_symbol_id > 4294967295 ->
@@ -488,10 +484,6 @@ machine run_groups_loop(
                 true -> step.last_failure,
                 false -> last_failure
             };
-            let next_failed_group: u64 = match step.failed > 0 {
-                true -> group_index,
-                false -> last_failed_group
-            };
             let next_failed_symbol: u32 = match step.failed > 0 {
                 true -> step.last_failed_symbol,
                 false -> last_failed_symbol
@@ -516,7 +508,6 @@ machine run_groups_loop(
                 group_index + 1,
                 |counts|::completed(totals, group_index, step.executed, step.failed),
                 next_failure,
-                next_failed_group,
                 next_failed_symbol
             )
         }

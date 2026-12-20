@@ -748,7 +748,9 @@ machine OmegaScalarCompiler::decode_entry_predicate(
             (self.parameter_types[right_slot] == pkind) &&
             ((pkind == 32) || (pkind == 64)) &&
             (self.resolve_exit_const_word(source, state_index, const_expr, pkind) == 1) &&
-            (self.literal_high == 0) && (self.literal_value >= 1) && (self.literal_value <= 1048576) {
+            (self.literal_high == 0) &&
+            (((pkind == 64) && (self.literal_value != 0)) ||
+             ((pkind == 32) && (self.literal_value >= 1) && (self.literal_value <= 1048576))) {
             true -> binary_right_mul_retain(left_slot, right_slot, 0, self.literal_value)
             _ -> binary_right_mul_slice(row, left_slot, param_expr, const_expr, retry, pkind)
         }
@@ -758,7 +760,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         let slice_slot: i32 = self.slice_length_cell(source, state_index, 0, param_expr);
         transition (pkind == 64) && (slice_slot >= 0) && (slice_slot != left_slot) &&
             (self.resolve_exit_const_word(source, state_index, const_expr, 64) == 1) &&
-            (self.literal_high == 0) && (self.literal_value >= 1) && (self.literal_value <= 1048576) {
+            (self.literal_high == 0) && (self.literal_value != 0) {
             true -> binary_right_mul_retain(left_slot, slice_slot, 8, self.literal_value)
             _ -> binary_right_mul_retry(row, left_slot, param_expr, const_expr, retry)
         }
@@ -5211,6 +5213,21 @@ machine OmegaScalarCompiler::literal_set_subset(
     }
 }
 
+// Unsigned 32-bit comparison `a <= b` over raw 32-bit limbs (allowing u32::MAX scales).
+machine omega_u32_scale_le(a: i32, b: i32) -> i32 {
+    return (a == b) || ((a >= 0) && (b < 0)) || (((a >= 0) == (b >= 0)) && (a < b));
+}
+
+machine OmegaScalarCompiler::prove_below_u32_scale(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    expr: i32, scale: i32, guard: i32, truth: i32
+) -> i32 {
+    transition scale >= 0 {
+        true -> self.prove_bound(source, state_index, before, expr, 0, scale, guard, truth)
+        _ -> self.prove_word_ceiling(source, state_index, before, expr, scale, 0, guard, truth)
+    }
+}
+
 machine OmegaScalarCompiler::entry_scaled_order_holds(
     @mutable self, source: @[u8], state_index: i32, before: i32,
     left_expr: i32, right_expr: i32, req_scale: i32
@@ -5246,7 +5263,7 @@ machine OmegaScalarCompiler::entry_scaled_order_holds(
     machine match_scaled(lcell: i32, rcell: i32, index: i32, row: OmegaEntryBound, s2: i32) {
         transition (row.root == lcell) && (row.offset == 0) && (row.field < 0) &&
             (row.right == rcell) && (row.right_offset == 0) && (row.right_field < 0) &&
-            (s2 <= req_scale) {
+            (omega_u32_scale_le(s2, req_scale) == 1) {
             true -> 1
             _ -> scan(lcell, rcell, index + 1)
         }
@@ -5293,7 +5310,7 @@ machine OmegaScalarCompiler::entry_scaled_slice_order_holds(
     machine match_scaled(lcell: i32, index: i32, row: OmegaEntryBound, s2: i32) {
         transition (row.root == lcell) && (row.offset == 0) && (row.field < 0) &&
             (row.right == slice_slot) && (row.right_offset == 8) && (row.right_field < 0) &&
-            (s2 <= req_scale) {
+            (omega_u32_scale_le(s2, req_scale) == 1) {
             true -> 1
             _ -> scan(lcell, index + 1)
         }
@@ -5313,15 +5330,16 @@ machine OmegaScalarCompiler::prove_scaled_slice_order(
 ) -> i32 {
     let llit: i32 = self.interval_literal(left_arg);
     let known: i32 = self.known_slice_length(source, right_arg);
-    transition (scale >= 1) && (depth > 0) {
+    transition (scale != 0) && (depth > 0) {
         true -> quick(llit, known)
         _ -> 0
     }
     machine quick(llit: i32, known: i32) {
         transition (llit == 0) ||
-            ((llit >= 0) && (known >= 0) && (known <= 2147483647 / scale) && (llit <= known * scale)) ||
-            ((known >= 0) && (known <= 2147483647 / scale) &&
-             (self.prove_bound(source, state_index, before, left_arg, 0, known * scale, guard, truth) == 1)) {
+            ((scale >= 1) && (llit >= 0) && (known >= 0) && (known <= 2147483647 / scale) && (llit <= known * scale)) ||
+            ((scale >= 1) && (known >= 0) && (known <= 2147483647 / scale) &&
+             (self.prove_bound(source, state_index, before, left_arg, 0, known * scale, guard, truth) == 1)) ||
+            ((scale < 0) && (known >= 1) && (self.prove_below_u32_scale(source, state_index, before, left_arg, scale, guard, truth) == 1)) {
             true -> 1
             _ -> forwarded()
         }
@@ -5349,7 +5367,7 @@ machine OmegaScalarCompiler::prove_scaled_slice_order(
     }
     machine slot_fallback(r_slot: i32) {
         return (self.prove_index_at_length(source, state_index, before, left_arg, r_slot, guard, truth, 0) == 1) ||
-            ((self.prove_bound(source, state_index, before, left_arg, 0, scale, guard, truth) == 1) &&
+            ((self.prove_below_u32_scale(source, state_index, before, left_arg, scale, guard, truth) == 1) &&
              (self.prove_place_bound(source, state_index, before, r_slot, 8, -1, 64, 1, -1, guard, truth) == 1));
     }
     machine sub_op(row: OmegaBinaryExpressionSyntax) {
@@ -5365,12 +5383,12 @@ machine OmegaScalarCompiler::prove_scaled_slice_order(
     machine mul_op(r_slot: i32, row: OmegaBinaryExpressionSyntax) {
         let rlit: i32 = self.interval_literal(row.right);
         let llit: i32 = self.interval_literal(row.left);
-        return ((rlit >= 0) && (rlit <= scale) && (self.slice_length_operand(row.left, r_slot) == 1)) ||
-            ((llit >= 0) && (llit <= scale) && (self.slice_length_operand(row.right, r_slot) == 1));
+        return ((rlit >= 0) && (omega_u32_scale_le(rlit, scale) == 1) && (self.slice_length_operand(row.left, r_slot) == 1)) ||
+            ((llit >= 0) && (omega_u32_scale_le(llit, scale) == 1) && (self.slice_length_operand(row.right, r_slot) == 1));
     }
     machine shl_op(r_slot: i32, row: OmegaBinaryExpressionSyntax) {
         let sh: i32 = self.interval_literal(row.right);
-        return (sh >= 0) && (sh <= 20) && ((1 << sh) <= scale) && (self.slice_length_operand(row.left, r_slot) == 1);
+        return (sh >= 0) && (sh <= 20) && (omega_u32_scale_le(1 << sh, scale) == 1) && (self.slice_length_operand(row.left, r_slot) == 1);
     }
     machine match_left(row: OmegaExpressionSyntax) {
         transition (row.payload1 >= 0) &&
@@ -5399,11 +5417,11 @@ machine OmegaScalarCompiler::prove_scaled_order(
 ) -> i32 {
     let llit: i32 = self.interval_literal(left_arg);
     let rlit: i32 = self.interval_literal(right_arg);
-    transition (scale >= 1) &&
+    transition (scale != 0) &&
         ((llit == 0) ||
-         ((llit >= 0) && (rlit >= 0) && (rlit <= 2147483647 / scale) && (llit <= rlit * scale)) ||
+         ((scale >= 1) && (llit >= 0) && (rlit >= 0) && (rlit <= 2147483647 / scale) && (llit <= rlit * scale)) ||
          (self.entry_scaled_order_holds(source, state_index, before, left_arg, right_arg, scale) == 1) ||
-         ((self.prove_bound(source, state_index, before, left_arg, 0, scale, guard, truth) == 1) &&
+         ((self.prove_below_u32_scale(source, state_index, before, left_arg, scale, guard, truth) == 1) &&
           (self.prove_bound(source, state_index, before, right_arg, 1, -1, guard, truth) == 1))) {
         true -> 1
         _ -> step_check(self.shifted_order_base(right_arg))
@@ -5456,9 +5474,9 @@ machine OmegaScalarCompiler::prove_scaled_order(
     }
     machine add_check(r_base: i32, row: OmegaBinaryExpressionSyntax) {
         return ((self.entry_scaled_order_holds(source, state_index, before, row.left, r_base, scale) == 1) &&
-                (self.prove_bound(source, state_index, before, row.right, 0, scale, guard, truth) == 1)) ||
+                (self.prove_below_u32_scale(source, state_index, before, row.right, scale, guard, truth) == 1)) ||
                ((self.entry_scaled_order_holds(source, state_index, before, row.right, r_base, scale) == 1) &&
-                (self.prove_bound(source, state_index, before, row.left, 0, scale, guard, truth) == 1));
+                (self.prove_below_u32_scale(source, state_index, before, row.left, scale, guard, truth) == 1));
     }
 }
 

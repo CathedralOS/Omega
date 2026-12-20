@@ -3,6 +3,7 @@ Support submodule of `boundary` that indexes `build.omg` package roots under
 `source/subsystems/`, validates direct registrations, cycles, and nested-root
 overlaps, and checks cross-subsystem dependency grants.
 */
+mod composition;
 mod contracts;
 
 use super::{SOURCE_PACKAGE_DIRS, source_graph::Module, source_pipeline, under};
@@ -280,57 +281,18 @@ impl Packages<'_> {
         // Only an assembling package can import its registered children.
         // Its grants do not extend to other packages inside that directory.
         let owner = self.owner(file).map(|index| self.0[index].directory);
-        let composition = match owner {
-            Some(
-                root @ ("source/subsystems/compiler/psi"
-                | "source/subsystems/compiler/psi/semantics"
-                | "source/subsystems/compiler/psi/semantics/proofs"
-                | "source/subsystems/package-manager"
-                | "source/subsystems/source"),
-            ) => under(dependency, &[root]),
-            Some(
-                "source/subsystems/compiler/psi/artifact/wire"
-                | "source/subsystems/compiler/psi/artifact/codec",
-            ) => dependency.starts_with("source/subsystems/compiler/psi/artifact/wire/"),
-            // The trust-boundary verifier composes canonical Psi packages under compiler/psi.
-            Some("source/subsystems/compiler/psi/verify") => {
-                dependency.starts_with("source/subsystems/compiler/psi/")
-            }
-            // Canonical Psi semantics verifiers compose leaf subpackages under compiler/psi/semantics
-            // without pulling back the enclosing psi/semantics umbrella.
-            Some(
-                "source/subsystems/compiler/psi/semantics/verifiers/callables_packages_and_content_verifier"
-                | "source/subsystems/compiler/psi/semantics/verifiers/dataflow_and_cells_verifier"
-                | "source/subsystems/compiler/psi/semantics/verifiers/ownership_and_sync_verifier",
-            ) => {
-                dependency != "source/subsystems/compiler/psi/semantics"
-                    && under(dependency, &["source/subsystems/compiler/psi/semantics"])
-            }
-            // The execution entry consumes saved Psi, never the writer's private publication records.
-            Some(root @ "source/subsystems/interpreter") => {
-                under(dependency, &[root])
-                    || matches!(
-                        dependency,
-                        "source/subsystems/compiler/psi/artifact/codec"
-                            | "source/subsystems/compiler/psi/artifact/wire"
-                            | "source/subsystems/compiler/psi/artifact/declaration-encoding"
-                            | "source/subsystems/compiler/psi/artifact/wire/codecs/structural/field_wire"
-                            | "source/subsystems/compiler/psi/artifact/wire/codecs/structural/type_wire"
-                    )
-            }
-            // Assemble directly registered children within one subsystem.
-            // Resolve the parent through Build roots, not a path prefix. A
-            // more specific subsystem contract still governs restricted leaves.
-            Some(root)
-                if under(
+        let composition = owner.is_some_and(|root| {
+            composition::permits(root, dependency).unwrap_or_else(|| {
+                // Assemble directly registered children within one subsystem.
+                // Resolve the parent through Build roots, not a path prefix. A
+                // more specific subsystem contract still governs restricted leaves.
+                under(
                     root,
                     &[
                         "source/subsystems/compiler/psi/semantics",
                         "source/subsystems/package-manager",
                     ],
-                ) =>
-            {
-                self.index(dependency).is_some()
+                ) && self.index(dependency).is_some()
                     && self
                         .owner(dependency)
                         .is_some_and(|parent| self.0[parent].directory == root)
@@ -346,27 +308,8 @@ impl Packages<'_> {
                                 )
                             })
                     })
-            }
-            // The interpreter facade composes canonical interpreter subpackages without pulling
-            // back the enclosing interpreter umbrella or any compiler/source subsystem.
-            Some("source/subsystems/interpreter/facade") => {
-                dependency != "source/subsystems/interpreter"
-                    && under(dependency, &["source/subsystems/interpreter"])
-            }
-            // The native driver consumes saved Psi artifacts alongside its canonical backend packages.
-            Some(
-                "source/subsystems/compiler/psi-to-code"
-                | "source/subsystems/compiler/psi-to-code/driver/alpha_native_pipeline"
-                | "source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline"
-                | "source/subsystems/compiler/psi-to-code/driver/psiart_to_admitted_input"
-                | "source/subsystems/compiler/psi-to-code/driver/saved_psi_to_native",
-            ) => matches!(
-                dependency,
-                "source/subsystems/compiler/psi/artifact/codec"
-                    | "source/subsystems/compiler/psi/artifact/wire"
-            ),
-            _ => false,
-        };
+            })
+        });
         composition
             || owner
                 .is_some_and(|consumer| contracts::permits(consumer, dependency, file, imported))

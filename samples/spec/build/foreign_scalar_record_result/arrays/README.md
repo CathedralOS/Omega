@@ -46,7 +46,7 @@ signed pairs and all their guards. The self-test checks actual division, copied
 contents after the later call, every guard byte, and wrong-word and wrong-guard
 negative controls.
 
-[fixture/prepare.py](fixture/prepare.py) follows the existing portable fixture
+`tools/spec_fixture_prepare/build.omg` builds the matching-host C fixture
 workflow, building and exercising a matching-host shared library while recording
 commands and exact hashes. Linux uses `libomega_arraydiv_fixture.so` with
 `ARRAYDIV_1.0`; macOS uses `libomega_arraydiv_fixture.dylib`; Windows uses

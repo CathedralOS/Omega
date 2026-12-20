@@ -1011,9 +1011,18 @@ public machine save_binding(
     binding.fact_syms = resolved.fact_syms;
 }
 
-// Record uses before switching expression pages. The symbol index is
-// shared by the whole selection, including later import targets.
-machine record_header_references(
+// Save uses with each page, including bodies resumed after the initial
+// pass. Symbol identities are shared across pages, expression slots are not.
+machine save_resolved_page(
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    binding: @mutable ResolvedPage,
+    expressions: u64
+) {
+    record_expression_references(resolved, expressions);
+    save_binding(resolved, binding);
+}
+
+machine record_expression_references(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     remaining: u64
 )
@@ -1023,13 +1032,13 @@ machine record_header_references(
         true -> {
             let index: u64 = remaining - 1;
             let symbol: u64 = resolved.expr_syms[index] as u64;
-            match symbol > 0 && symbol <= resolved.header_references.length {
+            match symbol > 0 && symbol <= resolved.expression_references.length {
                 true -> {
-                    resolved.header_references[symbol - 1] = true;
+                    resolved.expression_references[symbol - 1] = true;
                 },
                 false -> {}
             };
-            record_header_references(resolved, index)
+            record_expression_references(resolved, index)
         }
     }
 }
@@ -1105,11 +1114,7 @@ machine visit_page(
                 resolved
             );
             resolved.active_module = |rside|::ROOT_SYMBOL;
-            match headers_only {
-                true -> record_header_references(resolved, roots.tables.expressions.count),
-                false -> {}
-            };
-            save_binding(resolved, binding);
+            save_resolved_page(resolved, binding, roots.tables.expressions.count);
             let empty: ResolvedPage = ResolvedPage { .. };
             load_binding(@empty, resolved);
             resolved.active_module = |rside|::ROOT_SYMBOL;
@@ -1356,7 +1361,7 @@ machine resolve_imports(
                             true -> {
                                 load_binding(@bindings[index], resolved);
                                 resume(@bytes[start..end], @pages[index].parsed.roots, @bindings[index].root_syms[..], resolved, 0);
-                                save_binding(resolved, @mutable bindings[index]);
+                                save_resolved_page(resolved, @mutable bindings[index], pages[index].parsed.roots.tables.expressions.count);
                                 resolved.active_module = |rside|::ROOT_SYMBOL;
                             },
                             false -> {}

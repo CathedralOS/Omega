@@ -45680,6 +45680,282 @@ public machine main() -> u8 { 42u8 }
         ],
     )
 
+
+def high_lit_floor_offset_chain_disj_split_and_wide_scaled_pr198_cases():
+    """Live Alpha positive and exact-offset fail-closed negative cases for Batch 6:
+    1. Unsigned `Literal` values `2^31..2^32-1` in `prove_bound::literal`.
+    2. Transitive `OffsetOrder` + `SliceExtent` chaining (`raw_end - 1 <= idx <= methods.length <= out.length - 1`).
+    3. Disjunction-arm split in `prove_index_at_length` (with negated-conjunction modus tollens).
+    4. Full 32-bit unsigned `ScaledOrder` scales up to `4294967295u64`.
+    """
+    high_lit_ok = rb"""
+machine postorder_weight(state: u8) -> u64
+    ensures result >= 1u64
+{
+    match state == 2u8 {
+        true -> 1u64,
+        false ->
+            match state == 1u8 {
+                true -> 2147483647u64,
+                false -> 4294967293u64
+            }
+    }
+}
+
+public machine main() -> u8 {
+    let a: u64 = postorder_weight(0u8);
+    let b: u64 = postorder_weight(1u8);
+    let c: u64 = postorder_weight(2u8);
+    match a == 4294967293u64 && b == 2147483647u64 && c == 1u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    signed_neg_bad = rb"""
+machine bad_signed() -> i32
+    ensures result >= 1
+{
+    -3
+}
+
+public machine main() -> u8 { let _v: i32 = bad_signed(); 42u8 }
+"""
+
+    high_lit_max_bad = rb"""
+machine bad_max() -> u64
+    ensures result <= 100u64
+{
+    4294967293u64
+}
+
+public machine main() -> u8 { let _v: u64 = bad_max(); 42u8 }
+"""
+
+    offset_chain_ok = rb"""
+data RawResult {
+    raw_end: u64;
+}
+
+machine write_and_return(
+    methods: @[u64],
+    method_index: u64,
+    out_owners: @mutable [u64],
+    raw_end: u64
+) -> RawResult
+    requires out_owners.length >= 1u64
+    requires methods.length <= out_owners.length - 1u64
+    requires method_index <= methods.length
+    requires raw_end >= 1u64 && raw_end - 1u64 <= method_index
+    ensures result.raw_end >= 1u64 && result.raw_end <= out_owners.length
+{
+    transition method_index < methods.length {
+        true -> {
+            out_owners[raw_end] = methods[method_index];
+            RawResult { raw_end: raw_end }
+        },
+        false -> RawResult { raw_end: raw_end }
+    }
+}
+
+public machine main() -> u8 {
+    let methods: [u64; 2] = [42u64, 7u64];
+    mutable out: [u64; 3] = [0u64, 0u64, 0u64];
+    let r: RawResult = write_and_return(@methods[..], 0u64, @mutable out[..], 1u64);
+    match r.raw_end == 1u64 && out[1u64] == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    offset_chain_strict_bad = rb"""
+machine bad_strict_index(
+    methods: @[u64],
+    method_index: u64,
+    out_owners: @mutable [u64],
+    raw_end: u64
+)
+    requires out_owners.length >= 1u64
+    requires methods.length <= out_owners.length - 1u64
+    requires method_index <= methods.length
+    requires raw_end >= 1u64 && raw_end - 1u64 <= method_index
+{
+    out_owners[raw_end] = 1u64;
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    disj_split_ok = rb"""
+machine merge_step(
+    left: @[u64],
+    right: @[u64],
+    dst: @mutable [u64],
+    li: u64,
+    ri: u64,
+    count: u64
+) -> u64
+    requires li <= left.length && ri <= right.length
+{
+    transition {
+        li == left.length && ri == right.length -> count,
+        ri == right.length || (li < left.length && left[li] <= right[ri]) -> {
+            match count < dst.length {
+                true -> {
+                    dst[count] = left[li];
+                },
+                false -> {}
+            };
+            left[li]
+        },
+        _ -> right[ri]
+    }
+}
+
+public machine main() -> u8 {
+    let a: [u64; 2] = [20u64, 22u64];
+    let b: [u64; 1] = [99u64];
+    mutable dst: [u64; 2] = [0u64, 0u64];
+    let v1: u64 = merge_step(@a[..], @b[..], @mutable dst[..], 0u64, 1u64, 0u64);
+    let v2: u64 = merge_step(@a[..], @b[..], @mutable dst[..], 1u64, 0u64, 1u64);
+    match v1 == 20u64 && v2 == 22u64 && dst[0u64] == 20u64 && dst[1u64] == 22u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    disj_split_weak_right_bad = rb"""
+machine bad_weak_right(left: @[u64], right: @[u64], li: u64, ri: u64) -> u64
+    requires li <= left.length && ri <= right.length
+{
+    transition {
+        li == left.length && ri == right.length -> 0u64,
+        ri == right.length || li <= left.length -> left[li],
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    disj_split_no_arm1_bad = rb"""
+machine bad_no_arm1(left: @[u64], right: @[u64], li: u64, ri: u64) -> u64
+    requires li <= left.length && ri <= right.length
+{
+    transition {
+        ri == right.length || li < left.length -> left[li],
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    wide_scaled_ok = rb"""
+machine formal_positions(
+    widths: @[u32],
+    count: u64,
+    index: u64,
+    start: u64,
+    out_ends: @mutable [u64]
+) -> u64
+    requires count <= widths.length
+    requires count <= out_ends.length
+    requires count <= 4294967295u64
+    requires index <= count
+    requires start <= index * 4294967295u64
+    terminates by count - index
+{
+    transition index == count {
+        true -> start,
+        false -> {
+            let w: u64 = widths[index] as u64;
+            let end: u64 = start + w;
+            out_ends[index] = end;
+            formal_positions(widths, count, index + 1u64, end, out_ends)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let widths: [u32; 2] = [20u32, 22u32];
+    mutable ends: [u64; 2] = [0u64, 0u64];
+    let total: u64 = formal_positions(@widths[..], 2u64, 0u64, 0u64, @mutable ends[..]);
+    match total == 42u64 && ends[0u64] == 20u64 && ends[1u64] == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    wide_scaled_overstep_bad = rb"""
+machine formal_step(count: u64, index: u64, start: u64) -> u64
+    requires count <= 4294967295u64
+    requires index <= count
+    requires start <= index * 4294967295u64
+    terminates by count - index
+{
+    transition index == count {
+        true -> start,
+        false -> formal_step(count, index + 1u64, start + 4294967296u64)
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    wide_scaled_tighter_callee_bad = rb"""
+machine need_small_scale(index: u64, start: u64) -> u64
+    requires index <= 1000u64
+    requires start <= index * 100u64
+{
+    start
+}
+
+machine caller_wide_scale(index: u64, start: u64) -> u64
+    requires index <= 1000u64
+    requires start <= index * 4294967295u64
+{
+    need_small_scale(index, start)
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    p1 = encode([("app", 0)], [], [(0, high_lit_ok)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, offset_chain_ok)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, disj_split_ok)], 0, b"main", paths=["main.omg"])[0]
+    p4 = encode([("app", 0)], [], [(0, wide_scaled_ok)], 0, b"main", paths=["main.omg"])[0]
+
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, signed_neg_bad)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, high_lit_max_bad)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, offset_chain_strict_bad)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, disj_split_weak_right_bad)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, disj_split_no_arm1_bad)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, wide_scaled_overstep_bad)], 0, b"main", paths=["main.omg"])
+    n7, _, _, n7r = encode([("app", 0)], [], [(0, wide_scaled_tighter_callee_bad)], 0, b"main", paths=["main.omg"])
+
+    return (
+        [
+            ("unsigned-high-literal-floor-pr198", p1, 42),
+            ("transitive-offset-order-slice-extent-pr198", p2, 42),
+            ("disjunction-split-negated-conj-index-pr198", p3, 42),
+            ("wide-u32-scaled-order-step-pr198", p4, 42),
+        ],
+        [
+            ("signed-negative-literal-floor-refused-pr198", n1, (2, n1r[0][1] + signed_neg_bad.index(b"ensures result >= 1"))),
+            ("unsigned-high-literal-bounded-max-refused-pr198", n2, (2, n2r[0][1] + high_lit_max_bad.index(b"ensures result <= 100u64"))),
+            ("transitive-offset-order-strict-when-eq-refused-pr198", n3, (2, n3r[0][1] + offset_chain_strict_bad.index(b"out_owners[raw_end]"))),
+            ("disjunction-split-weak-right-refused-pr198", n4, (2, n4r[0][1] + disj_split_weak_right_bad.index(b"left[li]"))),
+            ("disjunction-split-missing-arm1-refused-pr198", n5, (2, n5r[0][1] + disj_split_no_arm1_bad.index(b"left[li]"))),
+            ("wide-u32-scaled-order-overstep-refused-pr198", n6, (2, n6r[0][1] + wide_scaled_overstep_bad.rindex(b"formal_step(count"))),
+            ("wide-u32-scaled-order-tighter-callee-refused-pr198", n7, (2, n7r[0][1] + wide_scaled_tighter_callee_bad.rindex(b"need_small_scale(index"))),
+        ],
+    )
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -46283,6 +46559,9 @@ if __name__ == "__main__":
     b5_pr197_pos, b5_pr197_neg = byte_obs_fmt_match_min_affine_store_and_array_tail_pr197_cases()
     programs.extend(b5_pr197_pos)
     refusals.extend(b5_pr197_neg)
+    b6_pr198_pos, b6_pr198_neg = high_lit_floor_offset_chain_disj_split_and_wide_scaled_pr198_cases()
+    programs.extend(b6_pr198_pos)
+    refusals.extend(b6_pr198_neg)
     run_cases(__doc__, programs, refusals)
 
 

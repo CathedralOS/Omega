@@ -55,7 +55,7 @@ The self-test also invokes the whole-record verifier and confirms that changing
 one copied remainder makes it return false. Both exported functions use the
 same ordinary nested C layout and exact library binding.
 
-[fixture/prepare.py](fixture/prepare.py) follows the existing portable C fixture
+`tools/spec_fixture_prepare/build.omg` builds the matching-host C fixture
 workflow: it builds a matching-host shared library and self-test, executes the
 self-test, and records the exact commands and file hashes. Linux exports the
 exact `NESTDIV_1.0` version; macOS uses its declared install name; Windows

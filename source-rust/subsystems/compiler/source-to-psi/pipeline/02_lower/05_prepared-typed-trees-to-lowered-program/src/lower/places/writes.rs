@@ -204,7 +204,11 @@ impl<'a> Lowering<'a> {
         // Retain the evaluated selector on the store itself: forwarding the
         // element as a new mutable loan would require it to be occupied even
         // when this store repairs a hole left by MoveStructuralField.
-        let direct_element = matches!(expected, ValueType::Record(..))
+        // Omitted fields require an immediate constructor-to-store transfer.
+        // Capture that element first so its bounds are checked on the edge,
+        // leaving no length measurement between construction and replacement.
+        let direct_element = !value.mutable_omission()
+            && matches!(expected, ValueType::Record(..))
             && self.root_loan_access(root) == Some(StructuralAccess::MutableBorrow)
             && matches!(steps.as_slice(), [Step::Index { owner, fixed: None, .. }]
                 if matches!(self.record_type(*owner)?.shape, StorageShape::ElementView { .. }));

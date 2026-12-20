@@ -592,6 +592,30 @@ public machine test_transition_values_and_fallbacks()
     expect_arm(finish_arm(2u64, @mutable pending[1u64..], handle(0u32)), 0u32, 0u32);
 }
 
+public machine test_indexed_target_reuses_scratch_without_a_stale_collection()
+    satisfies Stage01StatementsAndTransitionsTests::run
+    crashes? Trap {
+    mutable table: |values|::ExpressionTable;
+    table.nodes[0] = |values|::ExpressionNode::Name { .. };
+    table.nodes[1] = |values|::ExpressionNode::Name { .. };
+    table.nodes[2] = |values|::ExpressionNode::Indexed {
+        expression: |values|::TableIndexedExpression { collection: handle(1), index: handle(2) }
+    };
+    table.count = 3;
+    mutable stack: [|compound|::Frame; 2];
+    // A previous traversal left a collection in the root frame. Descent
+    // must clear it before ascent decides whether to copy the index.
+    stack[0].collection = handle(2);
+    assert_true(|compound|::copy_target_with_scratch(@mutable table, handle(3), @mutable stack[..]) in |compound|::CopyResult::Copied);
+    assert_true(table.count == 6);
+    match table.nodes[5] {
+        |values|::ExpressionNode::Indexed { expression } -> {
+            assert_true(expression.collection.arena_index == 4 && expression.index.arena_index == 5);
+        },
+        _ -> assert_true(false)
+    }
+}
+
 public machine test_target_copy_rejects_stale_cyclic_and_new_handles()
     satisfies Stage01StatementsAndTransitionsTests::run
     crashes? Trap {

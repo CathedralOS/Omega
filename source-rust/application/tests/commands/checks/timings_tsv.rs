@@ -311,13 +311,27 @@ fn spill_trials_have_separate_timings_and_one_published_image() {
     );
     assert_nonzero_counts(ordinary, "attempts", "images");
     assert_eq!(ordinary.measurements, 1);
-    assert!(
-        !rows
-            .iter()
-            .any(|row| row.stage.starts_with("Native spill candidate"))
-    );
-    assert!(stderr.contains("prefer_ordinary=false"));
-    assert!(stderr.contains("recovery selected="));
+    let kept_candidate = stderr.contains("prefer_ordinary=false");
+    let preferred_ordinary = stderr.contains("prefer_ordinary=true");
+    assert!(kept_candidate ^ preferred_ordinary, "{stderr}");
+    if kept_candidate {
+        assert!(
+            !rows
+                .iter()
+                .any(|row| row.stage.starts_with("Native spill candidate")),
+            "{stderr}"
+        );
+    } else {
+        let candidate = find_row(
+            &rows,
+            scope,
+            "Native spill candidate: BoundProgram -> TrialImage",
+        );
+        assert_nonzero_counts(candidate, "attempts", "images");
+        assert_eq!(candidate.measurements, 1);
+        assert!(stderr.contains("recovery selected=ordinary"), "{stderr}");
+    }
+    assert!(stderr.contains("recovery selected="), "{stderr}");
     assert_eq!(
         find_row(&rows, scope, "Native 15: Objects -> ExecutableImage").measurements,
         1

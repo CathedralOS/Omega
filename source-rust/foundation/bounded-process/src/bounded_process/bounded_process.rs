@@ -125,9 +125,8 @@ fn capture_child_inner(
     truncate: bool,
 ) -> Result<BoundedProcessTruncatedOutput, BoundedProcessRunError> {
     validate_limits(limits)?;
-    let deadline = started.checked_add(limits.timeout).unwrap_or(started);
     let cleanup_reserve = limits.cleanup_timeout.min(limits.timeout / 4);
-    let execution_deadline = deadline.checked_sub(cleanup_reserve).unwrap_or(started);
+    let execution_budget = limits.timeout.saturating_sub(cleanup_reserve);
     let input_is_piped = !matches!(&input, BoundedProcessInput::Null);
     let stdout = child.take_stdout().expect("bounded stdout was piped");
     let stderr = child.take_stderr().expect("bounded stderr was piped");
@@ -190,7 +189,7 @@ fn capture_child_inner(
     let mut stderr: Option<(Vec<u8>, bool)> = None;
     let mut input_complete = !input_is_piped;
     loop {
-        if Instant::now() >= deadline {
+        if started.elapsed() >= limits.timeout {
             return fail!(BoundedProcessRunError::TimedOut {
                 timeout: limits.timeout,
             });
@@ -233,15 +232,15 @@ fn capture_child_inner(
             });
         }
 
-        let now = Instant::now();
-        if now >= execution_deadline {
+        let elapsed = started.elapsed();
+        if elapsed >= execution_budget {
             return fail!(BoundedProcessRunError::TimedOut {
                 timeout: limits.timeout,
             });
         }
         let wait = limits
             .poll_interval
-            .min(execution_deadline.saturating_duration_since(now));
+            .min(execution_budget.saturating_sub(elapsed));
         match receiver.recv_timeout(wait) {
             Ok(WorkerResult::Stream(capture)) => {
                 let captured = match capture.result {
@@ -438,7 +437,6 @@ fn terminate_before(
     // must not shrink reaping to a few milliseconds and mask a clean timeout.
     let started = Instant::now();
     let cleanup_budget = limits.cleanup_timeout;
-    let cleanup_deadline = started.checked_add(cleanup_budget).unwrap_or(started);
     loop {
         match child.terminate() {
             Ok(()) => break,
@@ -447,8 +445,8 @@ fn terminate_before(
                 // `EPERM` while `try_wait` still sees it running; retry until
                 // it reaches zombie state, gets reaped, and descendants can be
                 // signalled.
-                let now = Instant::now();
-                if now >= cleanup_deadline {
+                let elapsed = started.elapsed();
+                if elapsed >= cleanup_budget {
                     return Err(BoundedProcessRunError::Cleanup(format!(
                         "could not terminate the process container: {error}"
                     )));
@@ -456,7 +454,7 @@ fn terminate_before(
                 std::thread::sleep(
                     limits
                         .poll_interval
-                        .min(cleanup_deadline.saturating_duration_since(now)),
+                        .min(cleanup_budget.saturating_sub(elapsed)),
                 );
             }
             Err(error) => {
@@ -476,8 +474,8 @@ fn terminate_before(
                 )));
             }
         }
-        let now = Instant::now();
-        if now >= cleanup_deadline {
+        let elapsed = started.elapsed();
+        if elapsed >= cleanup_budget {
             return Err(BoundedProcessRunError::Cleanup(format!(
                 "could not reap the terminated process container within {} milliseconds",
                 cleanup_budget.as_millis()
@@ -486,7 +484,7 @@ fn terminate_before(
         std::thread::sleep(
             limits
                 .poll_interval
-                .min(cleanup_deadline.saturating_duration_since(now)),
+                .min(cleanup_budget.saturating_sub(elapsed)),
         );
     }
 }
