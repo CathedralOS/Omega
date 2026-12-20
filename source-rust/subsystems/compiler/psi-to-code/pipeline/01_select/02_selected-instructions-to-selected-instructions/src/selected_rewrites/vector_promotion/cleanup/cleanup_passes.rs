@@ -1296,6 +1296,308 @@ pub(super) fn split_x86_tbl_u8x16(
     changed
 }
 
+/// On x86-64, `PackedMulHighRoundScaleI16x{8,16}Reg` emits a 5-instruction
+/// sequence (`vpmulhrsw` + 4-insn `-32768 * -32768 -> +32767` saturation fixup)
+/// that clobbers `xmm0..3` / `ymm0..3`. Because `(-32768, -32768)` is the ONLY
+/// input pair where `vpmulhrsw` differs from saturating Q15 `sqrdmulh`, elide
+/// the 4-instruction fixup and clobbers whenever either operand is proven to
+/// contain no `i16::MIN` (`-32768`) lane.
+pub(super) fn elide_x86_mul_high_round_scale_clamp(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    publication: Option<&target_vocabulary::NativePublicationFacts>,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+) -> bool {
+    if environment.physical().model().architecture != target::Architecture::X86_64 {
+        return false;
+    }
+    let has_target = function.blocks.iter().any(|block| {
+        block.instructions.iter().any(|inst| {
+            matches!(
+                inst.kind,
+                SelectedInstructionKind::PackedMulHighRoundScaleI16x8Reg
+                    | SelectedInstructionKind::PackedMulHighRoundScaleI16x16Reg
+            )
+        })
+    });
+    if !has_target {
+        return false;
+    }
+    let raw_128 = keys
+        .for_semantic(
+            selected_instructions::MachineSemanticKind::PackedMulHighRoundScaleI16x8RawReg,
+        )
+        .and_then(|key| environment.constraint(key).map(|row| (key, row)));
+    let raw_256 = keys
+        .for_semantic(
+            selected_instructions::MachineSemanticKind::PackedMulHighRoundScaleI16x16RawReg,
+        )
+        .and_then(|key| environment.constraint(key).map(|row| (key, row)));
+    if raw_128.is_none() && raw_256.is_none() {
+        return false;
+    }
+
+    let mut const_gpr: StampMap<u64> = StampMap::new();
+    let mut literal_ptrs: StampMap<(&[u8], usize)> = StampMap::new();
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            match inst.kind {
+                SelectedInstructionKind::ImageAddress { reference } if inst.operands.len() == 1 => {
+                    let dst = inst.operands[0].virtual_register;
+                    if !is_multi_def(dst)
+                        && let Some(facts) = publication
+                        && let Some(bytes) = published_literal(facts, function.machine, reference)
+                    {
+                        literal_ptrs.insert(dst.0, (bytes, 0));
+                    }
+                }
+                SelectedInstructionKind::MaterializeI64 { value } if inst.operands.len() == 1 => {
+                    let dst = inst.operands[0].virtual_register;
+                    if !is_multi_def(dst) {
+                        let bits = match value {
+                            semantic_vocabulary::IntegerValue::Signed(signed_value) => {
+                                signed_value as u64
+                            }
+                            semantic_vocabulary::IntegerValue::Unsigned(unsigned_value) => {
+                                unsigned_value as u64
+                            }
+                        };
+                        const_gpr.insert(dst.0, bits);
+                    }
+                }
+                SelectedInstructionKind::WrappingAddI64Immediate { offset }
+                    if inst.operands.len() == 2 =>
+                {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if !is_multi_def(dst)
+                        && let Some(&(bytes, base_offset)) = literal_ptrs.get(src.0)
+                        && let Ok(delta) = usize::try_from(offset)
+                        && let Some(new_offset) = base_offset.checked_add(delta)
+                        && new_offset <= bytes.len()
+                    {
+                        literal_ptrs.insert(dst.0, (bytes, new_offset));
+                    }
+                }
+                SelectedInstructionKind::ExactAddI64Immediate { immediate, .. }
+                    if inst.operands.len() == 2 =>
+                {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    let delta = match immediate {
+                        semantic_vocabulary::IntegerValue::Signed(value) => {
+                            usize::try_from(value).ok()
+                        }
+                        semantic_vocabulary::IntegerValue::Unsigned(value) => {
+                            usize::try_from(value).ok()
+                        }
+                    };
+                    if !is_multi_def(dst)
+                        && let Some(&(bytes, base_offset)) = literal_ptrs.get(src.0)
+                        && let Some(delta) = delta
+                        && let Some(new_offset) = base_offset.checked_add(delta)
+                        && new_offset <= bytes.len()
+                    {
+                        literal_ptrs.insert(dst.0, (bytes, new_offset));
+                    }
+                }
+                SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if !is_multi_def(dst) {
+                        if let Some(&bits) = const_gpr.get(src.0) {
+                            const_gpr.insert(dst.0, bits);
+                        }
+                        if let Some(&lit) = literal_ptrs.get(src.0) {
+                            literal_ptrs.insert(dst.0, lit);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let slice_has_no_i16_min = |bytes: &[u8], offset: usize, width: usize| -> bool {
+        let Some(end) = offset.checked_add(width) else {
+            return false;
+        };
+        let Some(slice) = bytes.get(offset..end) else {
+            return false;
+        };
+        slice
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .all(|&lane| i16::from_le_bytes(lane) != i16::MIN)
+    };
+
+    let mut no_i16_min_vregs = StampSet::new();
+    let mut progress = true;
+    while progress {
+        progress = false;
+        for block in &function.blocks {
+            for inst in &block.instructions {
+                #[allow(clippy::wildcard_enum_match_arm)]
+                let maybe_safe_dst = match inst.kind {
+                    SelectedInstructionKind::PackedMaterializeZero
+                    | SelectedInstructionKind::PackedMaterializeZero256
+                        if inst.operands.len() == 1 =>
+                    {
+                        Some(inst.operands[0].virtual_register)
+                    }
+                    SelectedInstructionKind::PackedBroadcastGpr { lane_bytes, .. }
+                    | SelectedInstructionKind::PackedBroadcastGpr256 { lane_bytes }
+                        if inst.operands.len() == 2 =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        let safe = match lane_bytes {
+                            // Repeated byte `0xbb` forms `0xbbbb`, never `0x8000`.
+                            1 => true,
+                            2 => const_gpr
+                                .get(src.0)
+                                .is_some_and(|&bits| (bits as u16) != 0x8000),
+                            _ => false,
+                        };
+                        safe.then_some(dst)
+                    }
+                    SelectedInstructionKind::PackedLoad128 { byte_offset }
+                    | SelectedInstructionKind::PackedBroadcastLoad128To256 { byte_offset }
+                        if inst.operands.len() == 2 =>
+                    {
+                        let ptr = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        let safe = literal_ptrs.get(ptr.0).is_some_and(|&(bytes, base)| {
+                            usize::try_from(byte_offset)
+                                .ok()
+                                .and_then(|off| base.checked_add(off))
+                                .is_some_and(|off| slice_has_no_i16_min(bytes, off, 16))
+                        });
+                        safe.then_some(dst)
+                    }
+                    SelectedInstructionKind::PackedLoad256 { byte_offset }
+                        if inst.operands.len() == 2 =>
+                    {
+                        let ptr = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        let safe = literal_ptrs.get(ptr.0).is_some_and(|&(bytes, base)| {
+                            usize::try_from(byte_offset)
+                                .ok()
+                                .and_then(|off| base.checked_add(off))
+                                .is_some_and(|off| slice_has_no_i16_min(bytes, off, 32))
+                        });
+                        safe.then_some(dst)
+                    }
+                    SelectedInstructionKind::PackedBroadcastLoad64To256 { byte_offset }
+                        if inst.operands.len() == 2 =>
+                    {
+                        let ptr = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        let safe = literal_ptrs.get(ptr.0).is_some_and(|&(bytes, base)| {
+                            usize::try_from(byte_offset)
+                                .ok()
+                                .and_then(|off| base.checked_add(off))
+                                .is_some_and(|off| slice_has_no_i16_min(bytes, off, 8))
+                        });
+                        safe.then_some(dst)
+                    }
+                    SelectedInstructionKind::PackedCopy128Reg
+                    | SelectedInstructionKind::PackedCopy256Reg
+                    | SelectedInstructionKind::PackedExtractLow128Of256Reg
+                    | SelectedInstructionKind::PackedExtractHigh128Of256Reg
+                        if inst.operands.len() == 2 =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        no_i16_min_vregs.contains(src.0).then_some(dst)
+                    }
+                    SelectedInstructionKind::PackedInsertHigh128Of256Reg
+                        if inst.operands.len() == 3 =>
+                    {
+                        let low = inst.operands[0].virtual_register;
+                        let high = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        (no_i16_min_vregs.contains(low.0) && no_i16_min_vregs.contains(high.0))
+                            .then_some(dst)
+                    }
+                    _ => None,
+                };
+                if let Some(dst) = maybe_safe_dst
+                    && !is_multi_def(dst)
+                    && !no_i16_min_vregs.contains(dst.0)
+                {
+                    no_i16_min_vregs.insert(dst.0);
+                    progress = true;
+                }
+            }
+        }
+    }
+
+    let mut changed = false;
+    for block in &mut function.blocks {
+        for inst in &mut block.instructions {
+            #[allow(clippy::wildcard_enum_match_arm)]
+            let replacement = match inst.kind {
+                SelectedInstructionKind::PackedMulHighRoundScaleI16x8Reg
+                    if inst.operands.len() == 3 =>
+                {
+                    let lhs = inst.operands[0].virtual_register;
+                    let rhs = inst.operands[1].virtual_register;
+                    if no_i16_min_vregs.contains(lhs.0) || no_i16_min_vregs.contains(rhs.0) {
+                        raw_128.map(|(key, row)| {
+                            (
+                                SelectedInstructionKind::PackedMulHighRoundScaleI16x8RawReg,
+                                key,
+                                row,
+                            )
+                        })
+                    } else {
+                        None
+                    }
+                }
+                SelectedInstructionKind::PackedMulHighRoundScaleI16x16Reg
+                    if inst.operands.len() == 3 =>
+                {
+                    let lhs = inst.operands[0].virtual_register;
+                    let rhs = inst.operands[1].virtual_register;
+                    if no_i16_min_vregs.contains(lhs.0) || no_i16_min_vregs.contains(rhs.0) {
+                        raw_256.map(|(key, row)| {
+                            (
+                                SelectedInstructionKind::PackedMulHighRoundScaleI16x16RawReg,
+                                key,
+                                row,
+                            )
+                        })
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            if let Some((new_kind, new_key, new_row)) = replacement
+                && new_row.operands.len() == 3
+                && new_row.implicit_uses.is_empty()
+                && new_row.implicit_defs.is_empty()
+            {
+                let lhs = inst.operands[0].virtual_register;
+                let rhs = inst.operands[1].virtual_register;
+                let dst = inst.operands[2].virtual_register;
+                inst.kind = new_kind;
+                inst.constraint = new_key;
+                inst.operands = make_operands(new_row, &[lhs, rhs, dst]);
+                inst.implicit_uses = new_row.implicit_uses.clone();
+                inst.implicit_defs = new_row.implicit_defs.clone();
+                inst.clobbers = new_row.clobbers.clone();
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 #[derive(Clone, Copy)]
 enum SplitStore32Val {
     Gpr(VirtualRegisterId),

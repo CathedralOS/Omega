@@ -401,6 +401,7 @@ pub const fn packed_primitive_features(
         | P::BitAndNotI16x16
         | P::AbsDiffI16x16
         | P::ConcatPairI16x8ToI16x16
+        | P::ConcatPairI32x4ToI32x8
         | P::LowHalfF32x8
         | P::HighHalfF32x8
         | P::ConcatPairF32x4ToF32x8

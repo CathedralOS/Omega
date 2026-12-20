@@ -404,6 +404,7 @@ machine_semantic_kinds! {
     { fixed PackedCmpLeF64x2Reg },
     { fixed PackedMulHighI16x8Reg },
     { fixed PackedMulHighRoundScaleI16x8Reg },
+    { fixed PackedMulHighRoundScaleI16x8RawReg },
     { fixed PackedAddU64x2Reg },
     { fixed PackedSubU64x2Reg },
     { fixed PackedMaxI16x8Reg },
@@ -516,6 +517,7 @@ machine_semantic_kinds! {
     { fixed PackedMulI16x16Reg },
     { fixed PackedMulHighI16x16Reg },
     { fixed PackedMulHighRoundScaleI16x16Reg },
+    { fixed PackedMulHighRoundScaleI16x16RawReg },
     { fixed PackedMulAddBytesU8I8SatToI16x16Reg },
     { fixed PackedAlignRightBytesU8x32Reg },
     { fixed PackedPermute2x128I16x16Reg },
@@ -1145,6 +1147,7 @@ pub enum MachineAlternativeFamily {
     PackedCmpLeF64x2Reg,
     PackedMulHighI16x8Reg,
     PackedMulHighRoundScaleI16x8Reg,
+    PackedMulHighRoundScaleI16x8RawReg,
     PackedAddU64x2Reg,
     PackedSubU64x2Reg,
     PackedMaxI16x8Reg,
@@ -1269,6 +1272,7 @@ pub enum MachineAlternativeFamily {
     PackedMulI16x16Reg,
     PackedMulHighI16x16Reg,
     PackedMulHighRoundScaleI16x16Reg,
+    PackedMulHighRoundScaleI16x16RawReg,
     PackedMulAddBytesU8I8SatToI16x16Reg,
     PackedAlignRightBytesU8x32Reg,
     PackedPermute2x128I16x16Reg,
@@ -1912,6 +1916,9 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedMulHighRoundScaleI16x8Reg => {
                 Self::PackedMulHighRoundScaleI16x8Reg
             }
+            MachineSemanticKind::PackedMulHighRoundScaleI16x8RawReg => {
+                Self::PackedMulHighRoundScaleI16x8RawReg
+            }
             MachineSemanticKind::PackedAddU64x2Reg => Self::PackedAddU64x2Reg,
             MachineSemanticKind::PackedSubU64x2Reg => Self::PackedSubU64x2Reg,
             MachineSemanticKind::PackedMaxI16x8Reg => Self::PackedMaxI16x8Reg,
@@ -2087,6 +2094,9 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedMulHighI16x16Reg => Self::PackedMulHighI16x16Reg,
             MachineSemanticKind::PackedMulHighRoundScaleI16x16Reg => {
                 Self::PackedMulHighRoundScaleI16x16Reg
+            }
+            MachineSemanticKind::PackedMulHighRoundScaleI16x16RawReg => {
+                Self::PackedMulHighRoundScaleI16x16RawReg
             }
             MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x16Reg => {
                 Self::PackedMulAddBytesU8I8SatToI16x16Reg

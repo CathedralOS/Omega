@@ -9460,7 +9460,10 @@ fn portable_u8x32_align_right_and_i16x16_permute2x128_match_psi_and_native() {
     let source = r#"
 use {hardware}/simd/simd.omg as simd;
 use {hardware}/simd/u8x32.omg as u8x32;
+use {hardware}/simd/i16x8.omg as i16x8;
 use {hardware}/simd/i16x16.omg as i16x16;
+use {hardware}/simd/i32x4.omg as i32x4;
+use {hardware}/simd/i32x8.omg as i32x8;
 
 public machine main() crashes? Trap {
     // 1. u8x32::align_right_const (vpalignr_u8x32)
@@ -9545,7 +9548,40 @@ public machine main() crashes? Trap {
         && joined.values[16] == 200u8
         && joined.values[31] == 215u8;
 
-    transition ok_al0 && ok_al5 && ok_al15 && ok_perm && ok_u8x32_sat_and_halves {
+    // 4. i32x8::from_halves (vinserti128_i32x8 reg-to-reg) and
+    //    mul_high_round_scale (both safe constant != -32768 and -32768*-32768 clamp).
+    let lo_i32: |simd|::Lanes<i32, 4> = |i32x4|::load(@[10i32, -20i32, 30i32, -40i32]);
+    let hi_i32: |simd|::Lanes<i32, 4> = |i32x4|::load(@[50i32, -60i32, 70i32, -80i32]);
+    let joined_i32: |simd|::Lanes<i32, 8> = |i32x8|::from_halves(@lo_i32, @hi_i32);
+    let q15_const8: |simd|::Lanes<i16, 8> = |i16x8|::splat(16384i16);
+    let q15_in8: |simd|::Lanes<i16, 8> = |i16x8|::load(@[
+        -32768i16, 1000i16, -1000i16, 32767i16, 0i16, 2i16, -2i16, 4096i16
+    ]);
+    let q15_safe8: |simd|::Lanes<i16, 8> = |i16x8|::mul_high_round_scale(@q15_in8, @q15_const8);
+    let q15_min8: |simd|::Lanes<i16, 8> = |i16x8|::splat(-32768i16);
+    let q15_ovf8: |simd|::Lanes<i16, 8> = |i16x8|::mul_high_round_scale(@q15_min8, @q15_min8);
+    let q15_in16: |simd|::Lanes<i16, 16> = |i16x16|::from_halves(@q15_in8, @q15_min8);
+    let q15_const16: |simd|::Lanes<i16, 16> = |i16x16|::from_halves(@q15_const8, @q15_const8);
+    let q15_safe16: |simd|::Lanes<i16, 16> = |i16x16|::mul_high_round_scale(@q15_in16, @q15_const16);
+    let q15_min16: |simd|::Lanes<i16, 16> = |i16x16|::from_halves(@q15_min8, @q15_min8);
+    let q15_ovf16: |simd|::Lanes<i16, 16> = |i16x16|::mul_high_round_scale(@q15_min16, @q15_min16);
+    let ok_i32_and_q15: bool =
+        joined_i32.values[0] == 10i32
+        && joined_i32.values[3] == -40i32
+        && joined_i32.values[4] == 50i32
+        && joined_i32.values[7] == -80i32
+        && q15_safe8.values[0] == -16384i16
+        && q15_safe8.values[1] == 500i16
+        && q15_safe8.values[2] == -500i16
+        && q15_ovf8.values[0] == 32767i16
+        && q15_ovf8.values[7] == 32767i16
+        && q15_safe16.values[0] == -16384i16
+        && q15_safe16.values[1] == 500i16
+        && q15_safe16.values[8] == -16384i16
+        && q15_ovf16.values[0] == 32767i16
+        && q15_ovf16.values[15] == 32767i16;
+
+    transition ok_al0 && ok_al5 && ok_al15 && ok_perm && ok_u8x32_sat_and_halves && ok_i32_and_q15 {
         true -> {},
         false -> { crash Trap; }
     }

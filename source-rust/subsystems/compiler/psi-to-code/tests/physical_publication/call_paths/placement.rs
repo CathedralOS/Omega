@@ -309,6 +309,7 @@ impl Expected {
                 | Kind::PackedCmpLeF64x2Reg
                 | Kind::PackedMulHighI16x8Reg
                 | Kind::PackedMulHighRoundScaleI16x8Reg
+                | Kind::PackedMulHighRoundScaleI16x8RawReg
                 | Kind::PackedAddU64x2Reg
                 | Kind::PackedSubU64x2Reg
                 | Kind::PackedMaxI16x8Reg
@@ -430,6 +431,7 @@ impl Expected {
                 | Kind::PackedMulI16x16Reg
                 | Kind::PackedMulHighI16x16Reg
                 | Kind::PackedMulHighRoundScaleI16x16Reg
+                | Kind::PackedMulHighRoundScaleI16x16RawReg
                 | Kind::PackedMulAddBytesU8I8SatToI16x16Reg
                 | Kind::PackedAlignRightBytesU8x32Reg { .. }
                 | Kind::PackedPermute2x128I16x16Reg { .. }
@@ -1065,6 +1067,7 @@ impl Expected {
                 | Kind::PackedCmpLeF64x2Reg
                 | Kind::PackedMulHighI16x8Reg
                 | Kind::PackedMulHighRoundScaleI16x8Reg
+                | Kind::PackedMulHighRoundScaleI16x8RawReg
                 | Kind::PackedAddU64x2Reg
                 | Kind::PackedSubU64x2Reg
                 | Kind::PackedMaxI16x8Reg
@@ -1186,6 +1189,7 @@ impl Expected {
                 | Kind::PackedMulI16x16Reg
                 | Kind::PackedMulHighI16x16Reg
                 | Kind::PackedMulHighRoundScaleI16x16Reg
+                | Kind::PackedMulHighRoundScaleI16x16RawReg
                 | Kind::PackedMulAddBytesU8I8SatToI16x16Reg
                 | Kind::PackedAlignRightBytesU8x32Reg { .. }
                 | Kind::PackedPermute2x128I16x16Reg { .. }

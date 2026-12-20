@@ -427,6 +427,7 @@ impl SelectedInstructionKind {
             | Self::PackedCmpLeF64x2Reg
             | Self::PackedMulHighI16x8Reg
             | Self::PackedMulHighRoundScaleI16x8Reg
+            | Self::PackedMulHighRoundScaleI16x8RawReg
             | Self::PackedAddU64x2Reg
             | Self::PackedSubU64x2Reg
             | Self::PackedMaxI16x8Reg
@@ -543,6 +544,7 @@ impl SelectedInstructionKind {
             | Self::PackedMulI16x16Reg
             | Self::PackedMulHighI16x16Reg
             | Self::PackedMulHighRoundScaleI16x16Reg
+            | Self::PackedMulHighRoundScaleI16x16RawReg
             | Self::PackedMulAddBytesU8I8SatToI16x16Reg
             | Self::PackedAlignRightBytesU8x32Reg { .. }
             | Self::PackedPermute2x128I16x16Reg { .. }
@@ -1535,6 +1537,7 @@ impl SelectedInstructionKind {
             | Self::PackedCmpLeF64x2Reg
             | Self::PackedMulHighI16x8Reg
             | Self::PackedMulHighRoundScaleI16x8Reg
+            | Self::PackedMulHighRoundScaleI16x8RawReg
             | Self::PackedAddU64x2Reg
             | Self::PackedSubU64x2Reg
             | Self::PackedMaxI16x8Reg
@@ -1652,6 +1655,7 @@ impl SelectedInstructionKind {
             | Self::PackedMulI16x16Reg
             | Self::PackedMulHighI16x16Reg
             | Self::PackedMulHighRoundScaleI16x16Reg
+            | Self::PackedMulHighRoundScaleI16x16RawReg
             | Self::PackedMulAddBytesU8I8SatToI16x16Reg
             | Self::PackedAlignRightBytesU8x32Reg { .. }
             | Self::PackedPermute2x128I16x16Reg { .. }

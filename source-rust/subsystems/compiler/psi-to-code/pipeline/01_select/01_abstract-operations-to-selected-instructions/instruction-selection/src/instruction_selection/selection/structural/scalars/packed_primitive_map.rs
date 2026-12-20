@@ -206,6 +206,7 @@ pub(super) fn packed_instruction_primitive(
                 }
                 PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32 => P::ConcatPairU8x16ToU8x32,
                 PackedIntegerBinaryOperation::ConcatPairI16x8ToI16x16 => P::ConcatPairI16x8ToI16x16,
+                PackedIntegerBinaryOperation::ConcatPairI32x4ToI32x8 => P::ConcatPairI32x4ToI32x8,
                 PackedIntegerBinaryOperation::WrappingMulI16x16 => P::WrappingMulI16x16,
                 PackedIntegerBinaryOperation::MulHighI16x16 => P::MulHighI16x16,
                 PackedIntegerBinaryOperation::MulHighRoundScaleI16x16 => P::MulHighRoundScaleI16x16,
@@ -1202,6 +1203,7 @@ pub(super) fn packed_consumer_admits_vector(
                 | PackedIntegerBinaryOperation::BroadcastPairI16x4ToI16x16
                 | PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32
                 | PackedIntegerBinaryOperation::ConcatPairI16x8ToI16x16
+                | PackedIntegerBinaryOperation::ConcatPairI32x4ToI32x8
                 | PackedIntegerBinaryOperation::WrappingMulI16x16
                 | PackedIntegerBinaryOperation::MulHighI16x16
                 | PackedIntegerBinaryOperation::MulHighRoundScaleI16x16
