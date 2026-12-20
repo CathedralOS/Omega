@@ -285,7 +285,11 @@ Supply the printed SHA-256 and request path together. This mode encodes the
 captured files and authored Builds directly as OCREQ V1. The default
 [closed-set packet](../../independent/WHOLE_REQUEST.md) remains specific to
 its own constructor. The capture uses content-derived workspace identities
-and the explicit Product graph. It does not establish acquisition provenance
+and the explicit Product graph. The implicit core snapshot binds each
+package's core identity and supplies the default Build revision where needed.
+It has no owner row unless it participates in the graph. The receiver must
+verify those identities against the admitted toolchain before running Builds.
+This capture does not establish acquisition provenance
 or execute Builds. The optional Python `blake3` module speeds large commitments.
 
 [D](../../conformance/omega/main_ocreq.epsilon) and the

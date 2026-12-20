@@ -85,6 +85,25 @@ class FixedPointTests(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     self.gate.fixed_point_request(path, sha256(malformed).hexdigest())
 
+    def test_implicit_core_binds_default_without_adding_an_unreachable_owner(self):
+        from independent.construct import alpha_request
+        packages = [('app', 'app', 0), ('toolchain', 'library/core', 1)]
+        sources = [(0, 'main.omg', b'machine main()->u8{42}'), (1, 'types.omg', b'core types')]
+        builds = [(1, 'defaults/build.omg', b'core default')]
+        request = alpha_request(packages, [], sources, builds)
+        # A single named owner using the default Build, then core and default pins.
+        self.assertEqual(struct.unpack_from('<III', request, 16), (1, 1, 2))
+        self.assertEqual(request[60:92], sha256(b'core default').digest())
+        self.assertNotIn(b'core types', request)
+        self.assertNotIn(b'core default', request)
+        changed = alpha_request(packages, [], [sources[0], (1, 'types.omg', b'changed')], builds)
+        self.assertNotEqual(request[28:60], changed[28:60])
+        self.assertEqual(request[60:92], changed[60:92])
+        explicit = alpha_request(packages, [(0, 1, 'lib')], sources, builds)
+        self.assertEqual(struct.unpack_from('<I', explicit, 16), (2,))
+        self.assertIn(b'core types', explicit)
+        self.assertIn(b'core default', explicit)
+
     def test_alpha_capture_crosses_both_old_limits_and_preserves_builds(self):
         from independent.construct import alpha_request
         packages = [('application', 'app', 0), ('core', 'library/core', 1)]
