@@ -303,3 +303,19 @@ public machine test_block_bindings_unbounded_slices_and_scratch_72()
     assert_true(!|entry|::check_cleanup_exit_settled_slice(|bc|::EXIT_RETURN, 0u64, @empty_f[..], @arrived[..]));
     assert_true(|entry|::check_cleanup_exit_settled_slice(|bc|::EXIT_RETURN_STRUCTURAL, 42u64, @empty_f[..], @arrived[..]));
 }
+
+public machine test_block_bindings_hardening_unknown_access_multiplicity_and_exit_kind()
+    satisfies BlockBindingsTests::run
+    crashes? Trap {
+    // 1. arrival_memberships: reject unknown access tags & unknown multiplicity.
+    assert_true(!|am|::access_covers(99u64, 99u64));
+    assert_true(!|am|::access_covers(|am|::ACCESS_OWNED, 99u64));
+    assert_true(!|am|::borrowed_argument_source_check(false, |am|::ACCESS_OWNED, |am|::MULT_UNRESTRICTED, 99u64, false, false, 0u64));
+    assert_true(!|am|::borrowed_argument_source_check(false, |am|::ACCESS_OWNED, 99u64, |am|::ACCESS_SHARED, false, true, |am|::ACCESS_MUTABLE));
+    assert_true(!|am|::borrowed_argument_source_check(true, 99u64, |am|::MULT_UNRESTRICTED, 99u64, false, false, 0u64));
+
+    // 2. block_cleanup: reject unknown exit_kind even when frontier and claims are empty.
+    let empty_frontier: [|bc|::FrontierEntry; 0] = [];
+    let empty_claims: [|bc|::ClaimEntry; 0] = [];
+    assert_true(!|bc|::check_cleanup_exit_settled_slice(99u64, 0u64, @empty_frontier[..], @empty_claims[..]));
+}

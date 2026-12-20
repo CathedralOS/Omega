@@ -156,13 +156,18 @@ public machine access_covers(
     source_access: u64,
     requested: u64
 ) -> bool {
-    transition (source_access == requested) {
-        true -> true,
-        false -> {
-            transition (source_access == ACCESS_OWNED) {
+    transition (source_access <= ACCESS_WRITE_ONLY && requested <= ACCESS_WRITE_ONLY) {
+        false -> false,
+        true -> {
+            transition (source_access == requested) {
                 true -> true,
                 false -> {
-                    source_access == ACCESS_MUTABLE && (requested == ACCESS_SHARED || requested == ACCESS_WRITE_ONLY)
+                    transition (source_access == ACCESS_OWNED) {
+                        true -> true,
+                        false -> {
+                            source_access == ACCESS_MUTABLE && (requested == ACCESS_SHARED || requested == ACCESS_WRITE_ONLY)
+                        }
+                    }
                 }
             }
         }
@@ -195,7 +200,8 @@ public machine borrowed_argument_source_check(
     carrier_access_valid: bool,
     carrier_access: u64
 ) -> bool {
-    let block_ok: bool = check_block_source_ok(is_block_source, source_access, source_multiplicity, requested_access);
+    let tags_valid: bool = source_access <= ACCESS_WRITE_ONLY && requested_access <= ACCESS_WRITE_ONLY && source_multiplicity <= MULT_LINEAR;
+    let block_ok: bool = tags_valid && check_block_source_ok(is_block_source, source_access, source_multiplicity, requested_access);
     transition (!block_ok) {
         true -> false,
         false -> {

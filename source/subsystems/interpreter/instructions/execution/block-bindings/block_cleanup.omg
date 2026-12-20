@@ -331,6 +331,7 @@ public machine check_cleanup_exit_settled_slice(
 ) -> bool {
     let has_returned: bool = exit_kind == EXIT_RETURN_STRUCTURAL;
     transition {
+        exit_kind > EXIT_RETURN_STRUCTURAL -> false,
         exit_kind == EXIT_SUCCESSOR -> true,
         !has_returned && frontier.length != 0u64 -> false,
         unsettled_frontier_step(frontier, returned_place, 0u64) -> false,

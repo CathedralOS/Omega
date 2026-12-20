@@ -98,7 +98,7 @@ public machine execute_atomic_u64(
     once_payload_when_matched: u64,
     once_payload_when_unmatched: u64
 ) -> AtomicOutcome {
-    transition (access == ACCESS_WRITE_ONLY || !ordering_legal) {
+    transition (access > ACCESS_MUTABLE || !ordering_legal) {
         true -> AtomicOutcome {
                 status: ATOMIC_MALFORMED,
                 cell_value: cell,
@@ -191,23 +191,34 @@ machine dispatch_atomic_rmw_or_cas(
                 false -> {
                     transition (op == ATOMIC_CMPXCHG_ONCE) {
                         true -> {
-                            transition (cell == expected) {
-                                true ->
-                                    AtomicOutcome {
-                                        status: ATOMIC_OK,
-                                        cell_value: operand,
-                                        result_value: select_once_payload(once_payload_when_matched, cell, operand),
-                                        wrote_cell: true,
-                                        replaced: true
-                                    },
-                                false ->
-                                    AtomicOutcome {
-                                        status: ATOMIC_OK,
+                            transition (once_payload_when_matched > PAYLOAD_PROPOSED || once_payload_when_unmatched > PAYLOAD_PROPOSED) {
+                                true -> AtomicOutcome {
+                                        status: ATOMIC_MALFORMED,
                                         cell_value: cell,
-                                        result_value: select_once_payload(once_payload_when_unmatched, cell, operand),
+                                        result_value: 0u64,
                                         wrote_cell: false,
                                         replaced: false
+                                    },
+                                false -> {
+                                    transition (cell == expected) {
+                                        true ->
+                                            AtomicOutcome {
+                                                status: ATOMIC_OK,
+                                                cell_value: operand,
+                                                result_value: select_once_payload(once_payload_when_matched, cell, operand),
+                                                wrote_cell: true,
+                                                replaced: true
+                                            },
+                                        false ->
+                                            AtomicOutcome {
+                                                status: ATOMIC_OK,
+                                                cell_value: cell,
+                                                result_value: select_once_payload(once_payload_when_unmatched, cell, operand),
+                                                wrote_cell: false,
+                                                replaced: false
+                                            }
                                     }
+                                }
                             }
                         },
                         false -> AtomicOutcome {
