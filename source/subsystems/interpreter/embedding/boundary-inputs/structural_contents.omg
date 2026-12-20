@@ -955,13 +955,13 @@ public machine classify_contents_leaf_staging(
     inside_byte_array: bool
 ) -> LeafStageDispatch
     reaches none {
-    match value_kind == CONTENTS_VALUE_ELEMENTS {
+    match path_matches {
+        false -> LeafStageDispatch {
+                status: CONTENTS_ERR_PATH_MISMATCH,
+                action: STAGE_ACTION_NONE
+            },
         true ->
-            match path_matches {
-                false -> LeafStageDispatch {
-                        status: CONTENTS_ERR_PATH_MISMATCH,
-                        action: STAGE_ACTION_NONE
-                    },
+            match value_kind == CONTENTS_VALUE_ELEMENTS {
                 true ->
                     match leaf_kind == CONTENTS_LEAF_OPAQUE {
                         false -> LeafStageDispatch {
@@ -969,37 +969,30 @@ public machine classify_contents_leaf_staging(
                                 action: STAGE_ACTION_NONE
                             },
                         true -> LeafStageDispatch { status: CONTENTS_STATUS_OK, action: STAGE_ACTION_SEQUENCE }
-                    }
-            },
-        false ->
-            match value_kind == CONTENTS_VALUE_BYTES {
-                true ->
-                    match path_matches {
-                        false -> LeafStageDispatch {
-                                status: CONTENTS_ERR_PATH_MISMATCH,
-                                action: STAGE_ACTION_NONE
-                            },
+                    },
+                false ->
+                    match value_kind == CONTENTS_VALUE_BYTES {
                         true -> LeafStageDispatch {
                                 status: CONTENTS_STATUS_OK,
                                 action: STAGE_ACTION_IMMUTABLE_BYTES
-                            }
-                    },
-                false ->
-                    match leaf_kind == CONTENTS_LEAF_SCALAR && value_kind == CONTENTS_VALUE_SCALAR {
-                        true ->
-                            match inside_byte_array {
-                                true -> LeafStageDispatch {
-                                        status: CONTENTS_STATUS_OK,
-                                        action: STAGE_ACTION_DEFERRED_BYTE_ARRAY_ELEMENT
-                                    },
-                                false -> LeafStageDispatch { status: CONTENTS_STATUS_OK, action: STAGE_ACTION_SCALAR }
                             },
                         false ->
-                            match leaf_kind == CONTENTS_LEAF_CASE && value_kind == CONTENTS_VALUE_CASE {
-                                true -> LeafStageDispatch { status: CONTENTS_STATUS_OK, action: STAGE_ACTION_CASE },
-                                false -> LeafStageDispatch {
-                                        status: CONTENTS_ERR_INVALID_LEAF_OR_VALUE,
-                                        action: STAGE_ACTION_NONE
+                            match leaf_kind == CONTENTS_LEAF_SCALAR && value_kind == CONTENTS_VALUE_SCALAR {
+                                true ->
+                                    match inside_byte_array {
+                                        true -> LeafStageDispatch {
+                                                status: CONTENTS_STATUS_OK,
+                                                action: STAGE_ACTION_DEFERRED_BYTE_ARRAY_ELEMENT
+                                            },
+                                        false -> LeafStageDispatch { status: CONTENTS_STATUS_OK, action: STAGE_ACTION_SCALAR }
+                                    },
+                                false ->
+                                    match leaf_kind == CONTENTS_LEAF_CASE && value_kind == CONTENTS_VALUE_CASE {
+                                        true -> LeafStageDispatch { status: CONTENTS_STATUS_OK, action: STAGE_ACTION_CASE },
+                                        false -> LeafStageDispatch {
+                                                status: CONTENTS_ERR_INVALID_LEAF_OR_VALUE,
+                                                action: STAGE_ACTION_NONE
+                                            }
                                     }
                             }
                     }

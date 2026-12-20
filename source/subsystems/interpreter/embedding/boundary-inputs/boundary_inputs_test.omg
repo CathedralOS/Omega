@@ -3678,3 +3678,109 @@ public machine test_boundary_inputs_hardening_unknown_tags_atomicity_and_scratch
     require_true(!|sc|::verify_contents_paths_strictly_sorted(@overflow_len_span[..], 1u64, @one_seg[..]));
     require_true(|sc|::validate_immutable_sequence_contents_roster(true, true, true, false, false, true, true, 4u64, @overflow_len_span[..], 1u64, @one_seg[..]) == |sc|::CONTENTS_ERR_INCOMPLETE_IMMUTABLE_ROSTER);
 }
+
+public machine test_boundary_inputs_hardening_access_coverage_bounds_and_leaf_paths()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap {
+    // 1. original_residence: reject out-of-bounds source spans and out-of-bounds zero-length root entries.
+    let segs: [u32; 2] = [10u32, 20u32];
+    let roots_with_empty: [|orig|::OriginalStorageRootEntry; 2] = [
+        |orig|::OriginalStorageRootEntry {
+            opaque_identity: 99u64,
+            path_start_index: 5u64,
+            path_length: 0u64,
+            structural_type_id: 10u64,
+            namespace_id: 1u64,
+            allocation_id: 99u64
+        },
+        |orig|::OriginalStorageRootEntry {
+            opaque_identity: 99u64,
+            path_start_index: 0u64,
+            path_length: 0u64,
+            structural_type_id: 11u64,
+            namespace_id: 1u64,
+            allocation_id: 99u64
+        }
+    ];
+    let valid_root: |orig|::RootSelectionResult = |orig|::select_shortest_enclosing_original_root(@segs[..], @roots_with_empty[..], 2u64, 99u64, 0u64, 2u64);
+    require_true(valid_root.found && valid_root.selected_entry_index == 1u64 && valid_root.selected_path_length == 0u64);
+    // Out-of-bounds source start or length must not match an empty root entry.
+    require_true(!|orig|::select_shortest_enclosing_original_root(@segs[..], @roots_with_empty[..], 2u64, 99u64, 3u64, 0u64).found);
+    require_true(!|orig|::select_shortest_enclosing_original_root(@segs[..], @roots_with_empty[..], 2u64, 99u64, 1u64, 2u64).found);
+    // Only the out-of-bounds zero-length entry present -> must not match even a valid source.
+    require_true(!|orig|::select_shortest_enclosing_original_root(@segs[..], @roots_with_empty[..1u64], 1u64, 99u64, 0u64, 2u64).found);
+
+    // 2. reference_outputs_and_storage_buffers: OWNED covers valid borrow accesses, while endpoint/dependency/result require borrows.
+    require_true(|rosb|::ref_access_covers(|rosb|::REF_ACCESS_OWNED, |rosb|::REF_ACCESS_OWNED));
+    require_true(|rosb|::ref_access_covers(|rosb|::REF_ACCESS_OWNED, |rosb|::REF_ACCESS_SHARED_BORROW));
+    require_true(|rosb|::ref_access_covers(|rosb|::REF_ACCESS_OWNED, |rosb|::REF_ACCESS_MUTABLE_BORROW));
+    require_true(|rosb|::ref_access_covers(|rosb|::REF_ACCESS_OWNED, |rosb|::REF_ACCESS_WRITE_ONLY_BORROW));
+    require_true(!|rosb|::ref_access_covers(|rosb|::REF_ACCESS_OWNED, 99u8));
+    require_true(|rosb|::validate_storage_buffer_reference_selection(
+        |rosb|::STORAGE_BUFFER_STRUCTURAL,
+        |rosb|::REF_ACCESS_OWNED,
+        |rosb|::REF_ACCESS_SHARED_BORROW
+    ) == |rosb|::REF_STAGE_OK);
+    require_true(|rosb|::validate_storage_buffer_reference_selection(|rosb|::STORAGE_BUFFER_STRUCTURAL, |rosb|::REF_ACCESS_OWNED, |rosb|::REF_ACCESS_OWNED) == |rosb|::REF_STAGE_ERR_ACCESS_EXCEEDED);
+    // Owned selected source covering a borrowed reference output (stored reference inside owned parameter) -> OK.
+    require_true(|rosb|::validate_reference_output_endpoint_and_source_access(
+        true,
+        |rosb|::REF_ACCESS_SHARED_BORROW,
+        |rosb|::REF_ACCESS_SHARED_BORROW,
+        |rosb|::REF_ACCESS_MUTABLE_BORROW,
+        |rosb|::REF_ACCESS_SHARED_BORROW,
+        |rosb|::REF_ACCESS_OWNED
+    ) == |rosb|::REF_STAGE_OK);
+    // Reference output endpoint claiming OWNED access must be rejected.
+    require_true(|rosb|::validate_reference_output_endpoint_and_source_access(
+        true,
+        |rosb|::REF_ACCESS_OWNED,
+        |rosb|::REF_ACCESS_OWNED,
+        |rosb|::REF_ACCESS_MUTABLE_BORROW,
+        |rosb|::REF_ACCESS_OWNED,
+        |rosb|::REF_ACCESS_OWNED
+    ) == |rosb|::REF_STAGE_ERR_INVALID_ENDPOINT_OR_BINDING_ACCESS);
+    // Dependency with OWNED tip or OWNED expected_access must be rejected.
+    let owned_tip_caps: [|rosb|::CapturedReferenceEntry; 1] = [|rosb|::CapturedReferenceEntry { identity_token: 1u64, argument_index: 1u64, access: |rosb|::REF_ACCESS_MUTABLE_BORROW }];
+    let owned_tip_dep: [|rosb|::LifetimeDependencyEntry; 1] = [|rosb|::LifetimeDependencyEntry { argument_index: 1u64, expected_access: |rosb|::REF_ACCESS_SHARED_BORROW, is_stored_path: true, parameter_exists: true, parameter_access: |rosb|::REF_ACCESS_MUTABLE_BORROW, tip_is_reference: true, tip_access: |rosb|::REF_ACCESS_OWNED, projection_live: true, relative_prefix_matches_anchor: true }];
+    require_true(|rosb|::match_reference_output_dependencies(
+        @owned_tip_dep[..],
+        @owned_tip_caps[..],
+        1u64,
+        |rosb|::REF_ACCESS_SHARED_BORROW,
+        |rosb|::REF_ACCESS_MUTABLE_BORROW,
+        true
+    ) == |rosb|::REF_STAGE_ERR_INVALID_DEPENDENCY);
+    let owned_expected_dep: [|rosb|::LifetimeDependencyEntry; 1] = [|rosb|::LifetimeDependencyEntry { argument_index: 1u64, expected_access: |rosb|::REF_ACCESS_OWNED, is_stored_path: false, parameter_exists: true, parameter_access: |rosb|::REF_ACCESS_OWNED, tip_is_reference: false, tip_access: |rosb|::REF_ACCESS_OWNED, projection_live: true, relative_prefix_matches_anchor: false }];
+    require_true(|rosb|::match_reference_output_dependencies(
+        @owned_expected_dep[..],
+        @owned_tip_caps[..],
+        1u64,
+        |rosb|::REF_ACCESS_SHARED_BORROW,
+        |rosb|::REF_ACCESS_MUTABLE_BORROW,
+        false
+    ) == |rosb|::REF_STAGE_ERR_INVALID_DEPENDENCY);
+
+    // 3. scalar_fields_and_borrowed_completion: OWNED coverage parity + reject OWNED capture/result in reference result selection.
+    require_true(|sfbc|::reference_access_covers(|sfbc|::ACCESS_OWNED, |sfbc|::ACCESS_SHARED_BORROW));
+    require_true(|sfbc|::reference_access_covers(|sfbc|::ACCESS_OWNED, |sfbc|::ACCESS_MUTABLE_BORROW));
+    require_true(|sfbc|::reference_access_covers(|sfbc|::ACCESS_OWNED, |sfbc|::ACCESS_WRITE_ONLY_BORROW));
+    require_true(!|sfbc|::reference_access_covers(|sfbc|::ACCESS_OWNED, 99u8));
+    let owned_region: [|sfbc|::ReferenceResultRegion; 1] = [|sfbc|::ReferenceResultRegion { origin_is_parameter: true, origin_argument_index: 0u64, region_path_is_empty: true, access: |sfbc|::ACCESS_OWNED, source_prefix_matches: true }];
+    require_true(|sfbc|::validate_reference_result_selection(@owned_region[..], 1u64, 0u64, |sfbc|::ACCESS_OWNED, |sfbc|::ACCESS_OWNED, |sfbc|::ACCESS_OWNED) == |sfbc|::REF_RESULT_ACCESS_MISMATCH);
+    let shared_region: [|sfbc|::ReferenceResultRegion; 1] = [|sfbc|::ReferenceResultRegion { origin_is_parameter: true, origin_argument_index: 0u64, region_path_is_empty: true, access: |sfbc|::ACCESS_SHARED_BORROW, source_prefix_matches: true }];
+    require_true(|sfbc|::validate_reference_result_selection(
+        @shared_region[..],
+        1u64,
+        0u64,
+        |sfbc|::ACCESS_OWNED,
+        |sfbc|::ACCESS_SHARED_BORROW,
+        |sfbc|::ACCESS_SHARED_BORROW
+    ) == |sfbc|::REF_RESULT_ACCESS_MISMATCH);
+
+    // 4. structural_contents: classify_contents_leaf_staging must enforce path_matches on scalar and case leaves too.
+    require_true(|sc|::classify_contents_leaf_staging(|sc|::CONTENTS_LEAF_SCALAR, |sc|::CONTENTS_VALUE_SCALAR, false, false).status == |sc|::CONTENTS_ERR_PATH_MISMATCH);
+    require_true(|sc|::classify_contents_leaf_staging(|sc|::CONTENTS_LEAF_SCALAR, |sc|::CONTENTS_VALUE_SCALAR, false, true).status == |sc|::CONTENTS_ERR_PATH_MISMATCH);
+    require_true(|sc|::classify_contents_leaf_staging(|sc|::CONTENTS_LEAF_CASE, |sc|::CONTENTS_VALUE_CASE, false, false).status == |sc|::CONTENTS_ERR_PATH_MISMATCH);
+    require_true(|sc|::classify_contents_leaf_staging(|sc|::CONTENTS_LEAF_OPAQUE, |sc|::CONTENTS_VALUE_ELEMENTS, false, false).status == |sc|::CONTENTS_ERR_PATH_MISMATCH);
+}

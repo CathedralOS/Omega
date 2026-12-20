@@ -197,13 +197,9 @@ machine scan_enclosing_original_roots(
             },
         false -> {
             let entry: OriginalStorageRootEntry = roots[entry_index];
-            let matches_source: bool = entry.opaque_identity == source_opaque_identity && entry.path_length <= source_path_length && segments_match_prefix(
-                segments,
-                entry.path_start_index,
-                source_path_start_index,
-                0u64,
-                entry.path_length
-            );
+            let entry_in_bounds: bool = entry.path_start_index <= segments.length && entry.path_length <= segments.length - entry.path_start_index;
+            let matches_source: bool = entry_in_bounds && entry.opaque_identity == source_opaque_identity && entry.path_length <= source_path_length
+                && segments_match_prefix(segments, entry.path_start_index, source_path_start_index, 0u64, entry.path_length);
             let improves_best: bool = matches_source && (!best_found || entry.path_length < best_path_length);
             match improves_best {
                 true ->
@@ -245,7 +241,8 @@ public machine select_shortest_enclosing_original_root(
     source_path_start_index: u64,
     source_path_length: u64
 ) -> RootSelectionResult {
-    match root_count <= roots.length {
+    let source_in_bounds: bool = source_path_start_index <= segments.length && source_path_length <= segments.length - source_path_start_index;
+    match root_count <= roots.length && source_in_bounds {
         false -> RootSelectionResult {
                 found: false,
                 selected_entry_index: 0u64,
