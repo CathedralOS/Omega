@@ -282,7 +282,31 @@ fn returns_with_operations(
         .windows(2)
         .all(|pair| pair[0].id < pair[1].id);
     let mut sorted_block_positions: Option<Vec<(semantic_vocabulary::BlockId, usize)>> = None;
-    let mut position = |id: semantic_vocabulary::BlockId| {
+    if !blocks_sorted {
+        if machine.blocks.len() > 8 {
+            let mut entries: Vec<_> = machine
+                .blocks
+                .iter()
+                .enumerate()
+                .map(|(at, block)| (block.id, at))
+                .collect();
+            entries.sort_unstable_by_key(|(id, _)| *id);
+            if entries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return false;
+            }
+            sorted_block_positions = Some(entries);
+        } else {
+            for (index, left) in machine.blocks.iter().enumerate() {
+                if machine.blocks[index + 1..]
+                    .iter()
+                    .any(|right| right.id == left.id)
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    let position = |id: semantic_vocabulary::BlockId| {
         if blocks_sorted {
             if let Some(slot) = id
                 .get()
@@ -297,17 +321,7 @@ fn returns_with_operations(
                 .binary_search_by_key(&id, |block| block.id)
                 .ok();
         }
-        if machine.blocks.len() > 8 {
-            let entries = sorted_block_positions.get_or_insert_with(|| {
-                let mut entries: Vec<_> = machine
-                    .blocks
-                    .iter()
-                    .enumerate()
-                    .map(|(at, block)| (block.id, at))
-                    .collect();
-                entries.sort_unstable_by_key(|(id, _)| *id);
-                entries
-            });
+        if let Some(entries) = sorted_block_positions.as_ref() {
             entries
                 .binary_search_by_key(&id, |(entry_id, _)| *entry_id)
                 .ok()
@@ -342,14 +356,20 @@ fn returns_after_logical_calls(
     module: &TerminalModule,
     machine: &terminal_psi::TerminalMachine,
 ) -> bool {
-    if returns_without_running(machine) {
-        return true;
-    }
     if machine.attachment.is_some() {
         return false;
     }
+    if returns_without_running(machine) {
+        return true;
+    }
     let types = crate::MachineScalarIndex::new(machine);
     returns_with_operations(machine, |operation| {
+        if operation.static_reach_binding.is_some()
+            || operation.required_contract.is_some()
+            || operation.suspension_crossing.is_some()
+        {
+            return false;
+        }
         if let terminal_psi::OperationKind::CallUnit {
             callee,
             erased_arguments,
@@ -405,7 +425,9 @@ pub(crate) fn named_contract(
         .machine(named)
         .ok_or("named theorem application has no machine")?;
     let contract = &machine.contract;
-    let refusal = if !matches!(contract.result, terminal_psi::TerminalMachineResult::Unit) {
+    let refusal = if machine.attachment.is_some() {
+        Some("named theorem application names a provider-attached machine")
+    } else if !matches!(contract.result, terminal_psi::TerminalMachineResult::Unit) {
         Some("named theorem application names a machine with a result")
     } else if !contract.structural_parameters.is_empty()
         && !contract.erased_scalar_formals.is_empty()
@@ -511,6 +533,7 @@ pub fn application<'a>(
             &machine.contract.structural_parameters,
             *place,
         )
+        .filter(|declared| declared.access != terminal_psi::StructuralAccess::WriteOnlyBorrow)
         .map(|declared| declared.structural_type);
         let established = || {
             machine
@@ -1266,6 +1289,232 @@ mod premise_tests {
                 &proof,
             )
             .is_err()
+        );
+    }
+
+    fn unit_body(id: u64) -> TerminalMachine {
+        use semantic_vocabulary::{BlockId, ContractId, EdgeId};
+        let entry = BlockId::new(1).unwrap();
+        TerminalMachine {
+            assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+            id: MachineId::new(id).unwrap(),
+            attachment: None,
+            ranked_scc: None,
+            structural_places: Vec::new(),
+            call_formations: Vec::new(),
+            block_entry_claims: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry,
+            blocks: vec![terminal_psi::Block {
+                assembly_exit: None,
+                id: entry,
+                parameters: Vec::new(),
+                erased_scalar_formals: Vec::new(),
+                erased_proof_formals: Vec::new(),
+                structural_parameters: Vec::new(),
+                operations: Vec::new(),
+                terminator: Terminator::ReturnUnit {
+                    edge: EdgeId::new(1).unwrap(),
+                    cleanup_actions: Vec::new(),
+                },
+            }],
+            contract: terminal_psi::MachineContract::empty(ContractId::new(id).unwrap()),
+        }
+    }
+
+    #[test]
+    fn pure_theorem_body_checks_reject_attachments_dynamic_calls_and_duplicate_blocks() {
+        use semantic_vocabulary::{BlockId, ContractId, EdgeId, OperationId, SuspensionCrossingId};
+        use terminal_psi::{Block, Operation, OperationKind, OperationResult};
+
+        let lemma = unit_body(1);
+        let caller = unit_body(2);
+        let mut module = TerminalModule::declarations();
+        module.machines = vec![lemma.clone(), caller.clone()];
+
+        // Positive baseline: pure unattached machines pass both checks.
+        assert!(returns_after_logical_calls(&module, &lemma));
+        assert!(named_contract(&module, caller.id, lemma.id).is_ok());
+
+        // Provider-attached machine is refused by both returns_after_logical_calls and named_contract.
+        let mut attached = lemma.clone();
+        attached.attachment = Some(StructuralTypeId::new(1).unwrap());
+        module.machines[0] = attached.clone();
+        assert!(!returns_after_logical_calls(&module, &attached));
+        assert_eq!(
+            named_contract(&module, caller.id, attached.id),
+            Err("named theorem application names a provider-attached machine")
+        );
+        module.machines[0] = lemma;
+
+        // CallUnit inside a cited theorem cannot carry static_reach_binding, required_contract,
+        // or suspension_crossing.
+        let mut pure_call = unit_body(2);
+        pure_call.blocks[0].operations.push(Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::CallUnit {
+                callee: MachineId::new(1).unwrap(),
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                claim_transfers: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+            },
+        ));
+        assert!(returns_after_logical_calls(&module, &pure_call));
+
+        let mut with_reach = pure_call.clone();
+        with_reach.blocks[0].operations[0].static_reach_binding = Some(0);
+        assert!(!returns_after_logical_calls(&module, &with_reach));
+
+        let mut with_contract = pure_call.clone();
+        with_contract.blocks[0].operations[0].required_contract = Some(ContractId::new(1).unwrap());
+        assert!(!returns_after_logical_calls(&module, &with_contract));
+
+        let mut with_suspension = pure_call;
+        with_suspension.blocks[0].operations[0].suspension_crossing =
+            Some(SuspensionCrossingId::new(1).unwrap());
+        assert!(!returns_after_logical_calls(&module, &with_suspension));
+
+        // Duplicate block IDs in an unsorted block list fail the forward-DAG check.
+        let mut duplicate_blocks = unit_body(3);
+        let duplicate_id = BlockId::new(2).unwrap();
+        duplicate_blocks.blocks[0].terminator = Terminator::Jump {
+            edge: EdgeId::new(1).unwrap(),
+            target: duplicate_id,
+            arguments: Vec::new(),
+            erased_arguments: Vec::new(),
+            erased_proof_arguments: Vec::new(),
+            structural_arguments: Vec::new(),
+            cleanup_actions: Vec::new(),
+        };
+        duplicate_blocks.blocks.push(Block {
+            assembly_exit: None,
+            id: duplicate_id,
+            parameters: Vec::new(),
+            erased_scalar_formals: Vec::new(),
+            erased_proof_formals: Vec::new(),
+            structural_parameters: Vec::new(),
+            operations: Vec::new(),
+            terminator: Terminator::ReturnUnit {
+                edge: EdgeId::new(2).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        });
+        assert!(returns_after_logical_calls(&module, &duplicate_blocks));
+        duplicate_blocks.blocks.push(Block {
+            assembly_exit: None,
+            id: duplicate_id,
+            parameters: Vec::new(),
+            erased_scalar_formals: Vec::new(),
+            erased_proof_formals: Vec::new(),
+            structural_parameters: Vec::new(),
+            operations: Vec::new(),
+            terminator: Terminator::ReturnUnit {
+                edge: EdgeId::new(3).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        });
+        assert!(!returns_after_logical_calls(&module, &duplicate_blocks));
+    }
+
+    #[test]
+    fn theorem_application_rejects_write_only_borrow_sum_subject() {
+        use semantic_vocabulary::{BlockId, EdgeId};
+        use terminal_psi::{
+            Block, ErasedProofFormal, StructuralAccess, StructuralMultiplicity,
+            StructuralParameterDeclaration, TerminalIdentityIndex, TheoremParameter,
+        };
+
+        let sum_type = StructuralTypeId::new(1).unwrap();
+        let place = PlaceId::new(1).unwrap();
+        let successor = BlockId::new(2).unwrap();
+        let jump_edge = EdgeId::new(1).unwrap();
+
+        let mut owner = unit_body(1);
+        owner.contract.erased_proof_formals.push(ErasedProofFormal {
+            type_identity: TerminalIdentityIndex(1),
+            source: ProofFormalSource::GenericParameter(0),
+        });
+        owner
+            .contract
+            .structural_parameters
+            .push(StructuralParameterDeclaration {
+                position: 0,
+                place,
+                structural_type: sum_type,
+                access: StructuralAccess::SharedBorrow,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            });
+        owner.blocks[0].terminator = Terminator::Jump {
+            edge: jump_edge,
+            target: successor,
+            arguments: Vec::new(),
+            erased_arguments: Vec::new(),
+            erased_proof_arguments: Vec::new(),
+            structural_arguments: Vec::new(),
+            cleanup_actions: Vec::new(),
+        };
+        owner.blocks.push(Block {
+            assembly_exit: None,
+            id: successor,
+            parameters: Vec::new(),
+            erased_scalar_formals: Vec::new(),
+            erased_proof_formals: Vec::new(),
+            structural_parameters: Vec::new(),
+            operations: Vec::new(),
+            terminator: Terminator::ReturnUnit {
+                edge: EdgeId::new(2).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        });
+
+        let sum_contract = TheoremContract {
+            parameters: Vec::new(),
+            data_subjects: vec![terminal_psi::TheoremDataSubject {
+                place,
+                structural_type: sum_type,
+            }],
+            requires: Vec::new(),
+            ensures: vec![Proposition::Truth],
+            proof_parameters: Vec::new(),
+        };
+        let app = TheoremApplication {
+            machine: owner.id,
+            edge: jump_edge,
+            successor,
+            source: TheoremSource::Formal(0),
+            arguments: Vec::new(),
+            data_arguments: vec![place],
+            requirements: Vec::new(),
+            instantiation: Vec::new(),
+        };
+
+        let mut module = TerminalModule::declarations();
+        module.machines = vec![owner.clone()];
+        module.proofs.theorem_parameters.push(TheoremParameter {
+            machine: owner.id,
+            proof_position: 0,
+            contract: sum_contract,
+        });
+
+        // Positive case: SharedBorrow sum formal is accepted.
+        assert!(application(&module, &owner, &app).is_ok());
+
+        // Negative case: WriteOnlyBorrow sum formal is rejected as an uninitialized out-parameter.
+        owner.contract.structural_parameters[0].access = StructuralAccess::WriteOnlyBorrow;
+        module.machines[0] = owner.clone();
+        assert_eq!(
+            application(&module, &owner, &app),
+            Err("logical sum subject is not a sum formal of its machine or a sum it establishes")
         );
     }
 }
