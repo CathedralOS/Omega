@@ -117,6 +117,22 @@ machine refused(
     check(!stream.finished && stream.token_len == 0u64 && stream.decoded_len == 0u64 && stream.decoded_byte_len == 0u64);
 }
 
+public machine test_initial_byte_order_mark_preserves_file_offsets()
+    satisfies LexerTests::run
+    crashes? Trap
+{
+    mutable stream: |tokens_ir|::CompactTokenStream;
+    let marked: |lexer|::LexResult = |lexer|::lex_unit_reusing("\xEF\xBB\xBFlet", @mutable stream);
+    check(marked.status == |lexer|::OK && marked.span_end == 6 && stream.finished && stream.token_len == 1);
+    check(stream.kinds[0] == |tokens_ir|::compact_encode_keyword(|keywords|::KW_LET));
+    check(stream.starts[0] == 3 && stream.starts[1] == 6);
+    let empty: |lexer|::LexResult = |lexer|::lex_unit_reusing("\xEF\xBB\xBF", @mutable stream);
+    check(empty.status == |lexer|::OK && stream.finished && stream.token_len == 0 && stream.starts[0] == 3);
+    refused(@mutable stream, "\xEF\xBB\xBF\xEF\xBB\xBFlet", |lexer|::OUTSIDE_LEXICAL_PROFILE, 3, 6);
+    refused(@mutable stream, " \xEF\xBB\xBF", |lexer|::OUTSIDE_LEXICAL_PROFILE, 1, 4);
+    refused(@mutable stream, "\xEF\xBB\xBF\0", |lexer|::OUTSIDE_LEXICAL_PROFILE, 3, 4);
+}
+
 public machine test_refusal_spans_and_reuse()
     satisfies LexerTests::run
     crashes? Trap

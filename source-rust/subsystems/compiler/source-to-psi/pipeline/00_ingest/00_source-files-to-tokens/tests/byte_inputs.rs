@@ -93,17 +93,25 @@ fn every_ascii_byte_alone_is_one_token_or_is_refused_at_that_byte() {
     assert_eq!(refused, expected);
 }
 
-/// A byte order mark is not whitespace and a NUL is not a token. Each is
-/// refused where it stands, the mark at all three of its bytes, and the
-/// same text without it lexes.
+/// A single initial UTF-8 signature occupies three file bytes before the first token.
 #[test]
-fn a_byte_order_mark_and_a_nul_are_refused_at_their_own_bytes() {
+fn initial_byte_order_mark_preserves_token_and_refusal_offsets() {
+    let keyword = TokenKind::Keyword(tokens::KeywordKind::Let);
+    assert_eq!(extents("let"), [(keyword, 0, 3)]);
+    assert_eq!(extents("\u{feff}let"), [(keyword, 3, 6)]);
+    assert!(extents("\u{feff}").is_empty());
     assert_eq!(
-        refusal("\u{feff}let"),
-        (LexRefusalKind::OutsideLexicalProfile, 0, 3)
+        refusal("\u{feff}\u{feff}let"),
+        (LexRefusalKind::OutsideLexicalProfile, 3, 6)
     );
-    assert_eq!(extents("let").len(), 1);
+    assert_eq!(
+        refusal("\u{feff}\0"),
+        (LexRefusalKind::OutsideLexicalProfile, 3, 4)
+    );
+}
 
+#[test]
+fn nul_is_refused_at_its_own_byte() {
     assert_eq!(
         refusal("a\0b"),
         (LexRefusalKind::OutsideLexicalProfile, 1, 2)

@@ -304,8 +304,10 @@ fn backslash_runs_raw_prefixes_and_utf8_comments_straddling_64_byte_simd_boundar
 }
 
 #[test]
-fn utf8_bom_and_unicode_whitespace_are_rejected_outside_comments_and_literals() {
-    let rejected_chars = [
+fn only_one_initial_utf8_signature_precedes_the_ascii_syntax() {
+    assert_all_lexer_paths_agree("\u{feff}");
+    assert_all_lexer_paths_agree("\u{feff}\u{feff}");
+    let non_ascii_characters = [
         '\u{feff}', // UTF-8 BOM / ZWNBSP
         '\u{00a0}', // NBSP
         '\u{1680}', // Ogham space
@@ -321,9 +323,15 @@ fn utf8_bom_and_unicode_whitespace_are_rejected_outside_comments_and_literals() 
     let mut scratch = TokenScratch::default();
     for pad in [0usize, 1, 62, 63, 64] {
         let prefix = " ".repeat(pad);
-        for &character in &rejected_chars {
+        for &character in &non_ascii_characters {
             let source = format!("{prefix}{character}machine main() {{}}");
             assert_all_lexer_paths_agree(&source);
+            if pad == 0 && character == '\u{feff}' {
+                let stream = lex_unit_reusing(&source, &mut scratch).unwrap();
+                assert_eq!(stream.span(0), Span::new(3, 10));
+                stream.recycle(&mut scratch);
+                continue;
+            }
             let error = lex_unit_reusing(&source, &mut scratch).expect_err(&format!(
                 "expected rejection for {character:?} at pad={pad}"
             ));
