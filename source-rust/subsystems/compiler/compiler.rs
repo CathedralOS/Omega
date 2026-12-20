@@ -1590,6 +1590,21 @@ public machine start() { }
                 DependencyScope::Product,
             )
             .clone();
+        let installed_root = std::path::PathBuf::from("toolchain/linux_x86_64");
+        let relative_source = "entry.omg";
+        let manifest_identity = "linux_x86_64";
+        let schema = "public boundary trait EntryBoundary { machine run() reaches none; }";
+        let entry_file = files
+            .add_checked_instance(
+                installed_root.join(relative_source),
+                schema,
+                installed_root.clone(),
+                None,
+                SourceOrigin::ToolchainContract,
+                SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .source_id;
         let source_map = Arc::new(files);
 
         let mut build_span = ProductEntryBinding {
@@ -1632,12 +1647,27 @@ public machine start() { }
             implementation: RootBindingSelection::AuthoredPath("main".to_owned()),
             source_span: build_span,
         }];
-        let targets = linux_targets();
+        let mut targets = linux_targets();
+        targets[0].boundary_schema = Some("linux_x86_64::EntryBoundary");
+        targets[0].entry_contract = Some(
+            source_compiler::compile_product::source_targets::SourceEntryContract {
+                manifest_identity,
+                relative_source,
+                installed_root,
+                package_owner: None,
+                source_digest: source_provenance::entry_contract_digest(
+                    manifest_identity,
+                    relative_source,
+                    schema.as_bytes(),
+                ),
+            },
+        );
 
         let parsed = ParsedStageSources::parse(
             Arc::clone(&source_map),
             vec![
                 core_file.source_id,
+                entry_file,
                 build_file.source_id,
                 product_file.source_id,
             ],
