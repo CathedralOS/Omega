@@ -2013,3 +2013,6 @@ pr323_inline_param_sum_field_bad	refuse	2	0	ensures result.size <= 2000u64 {
 frame-split	exit	42
 frame-full	refuse	2	0	public machine main() -> u8 {
 frame-index	refuse	1	0	machine use_other(first: @Scratch) -> u64 {
+pr324_call_proj_field_ceiling_ok	exit	42
+pr324_call_proj_field_ceiling_bad	refuse	2	0	ensures result <= 2048u64 {
+pr324_call_proj_other_field_bad	refuse	2	0	ensures result <= 4096u64 {
