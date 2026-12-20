@@ -1,0 +1,87 @@
+data StampState [copy] {
+    dense_len: u64;
+    overflow_occupied: u64;
+}
+
+data Acc [copy] {
+    undeclared: u64;
+    deferred: u64;
+}
+
+machine insert_into(
+    state: @mutable StampState,
+    stamps: @mutable [u32],
+    overflow: @mutable [u32],
+    id: u32
+) -> bool
+    requires state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length
+    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length {
+    let idx: u64 = id as u64;
+    match idx < stamps.length {
+        true -> {
+            stamps[idx] = id;
+            match idx >= state.dense_len {
+                true -> { state.dense_len = idx + 1u64; true },
+                false -> true
+            }
+        },
+        false -> false
+    }
+}
+
+machine maybe_insert_into(
+    enabled: bool,
+    state: @mutable StampState,
+    stamps: @mutable [u32],
+    overflow: @mutable [u32],
+    id: u32
+)
+    requires state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length
+    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length {
+    match enabled {
+        true -> {
+            _ = insert_into(state, stamps, overflow, id);
+        },
+        false -> {}
+    }
+}
+
+machine mark_acc(acc: @mutable Acc) {
+    match acc.undeclared < 1000u64 {
+        true -> { acc.undeclared = acc.undeclared + 1u64; },
+        false -> {}
+    }
+}
+
+machine note_acc(acc: @mutable Acc) {
+    match acc.deferred < 1000u64 {
+        true -> { acc.deferred = acc.deferred + 1u64; },
+        false -> {}
+    }
+}
+machine bad_slice(
+    flag: bool,
+    def_state: @mutable StampState,
+    def_stamps: @mutable [u32],
+    def_overflow: @mutable [u32],
+    id: u32,
+    rem: u64
+)
+    requires def_state.dense_len <= def_stamps.length && def_state.overflow_occupied <= def_overflow.length &&
+        def_stamps.length < 100u64
+    ensures def_state.dense_len <= def_stamps.length && def_state.overflow_occupied <= def_overflow.length
+    terminates by rem {
+    transition rem > 0u64 {
+        false -> {},
+        true -> {
+            maybe_insert_into(flag, def_state, def_stamps, def_overflow, id);
+            match flag {
+                true -> { def_state.dense_len = 100u64; },
+                false -> {}
+            };
+            bad_slice(flag, def_state, def_stamps, def_overflow, id, rem - 1u64)
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }
