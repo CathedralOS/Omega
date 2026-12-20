@@ -1,4 +1,4 @@
-// Single-register carrier normalization policy for integer widens, exact casts, and representation views.
+// Select the result instruction for integer widens, exact casts, and representation views.
 
 use legalized_operations::LegalizedScalarInstructionKind;
 
@@ -7,10 +7,18 @@ pub(crate) fn normalization(
     scalar: semantic_vocabulary::ClosedScalarType,
 ) -> Option<selected_instructions::SelectedInstructionKind> {
     if let LegalizedScalarInstructionKind::ScalarRepresentationView { source_type, .. } = kind {
-        terminal_semantics::ScalarRepresentationViewPair::classify(
+        let pair = terminal_semantics::ScalarRepresentationViewPair::classify(
             source_type.as_checking(),
             scalar.as_checking(),
         )?;
+        if matches!(
+            pair,
+            terminal_semantics::ScalarRepresentationViewPair::ByteBoolean { .. }
+        ) {
+            return Some(
+                selected_instructions::SelectedInstructionKind::MaterializeBooleanNotEqual,
+            );
+        }
         return Some(register_form_normalization(scalar));
     }
     let target = scalar.as_integer()?;

@@ -497,6 +497,57 @@ public machine test_ieee_float_compare_and_integer_conversion_lowering()
     assert_true(|bl|::emit_integer_conversion(@mutable st, @mutable insts[..], @mutable defs[..], @mutable pending_ops[..], @alias_states[..], bad_widen).status == |bl|::BVC_ERR_UNSUPPORTED_SHAPE);
 }
 
+machine check_byte_truth(
+    signed: bool
+)
+    crashes? Trap {
+    let byte: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: signed, bits: 8u64 };
+    let boolean: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_BOOL, signed: false, bits: 1u64 };
+    mutable st: |bl|::BvcEmitState = |bl|::BvcEmitState { next_vreg: 8u32, def_len: 1u64, keys: mk_bvc_keys(), .. };
+    mutable insts: [|bl|::BvcInst; 2];
+    mutable defs: [|bl|::BvcScalarDef; 2];
+    defs[0u64] = |bl|::BvcScalarDef { value: 1u64, vreg: 7u32, scalar_type: byte, .. };
+    mutable pending: [u64; 1];
+    // Even with alias permission, the byte register is not a truth value.
+    let aliases: [u8; 1] = [255u8];
+    let view: |bl|::IntegerConversionSpec = |bl|::IntegerConversionSpec {
+        operation: 17u64,
+        conversion_kind: |aps|::CONV_REP_VIEW,
+        operand_value: 1u64,
+        source_type: byte,
+        has_row_result: true,
+        result_value: 2u64,
+        result_def_site: 3u32,
+        result_type: boolean,
+        work_count: 0u64
+    };
+    let result: |bl|::BvcVregRes = |bl|::emit_integer_conversion(@mutable st, @mutable insts[..], @mutable defs[..], @mutable pending[..], @aliases[..], view);
+    assert_true(result.status == |bl|::BVC_OK && !result.aliased && result.vreg != 7u32 && st.inst_len == 2u64 && st.pending_op_len == 0u64);
+    match insts[0].kind {
+        |bl|::BvcInstKind::CompareI64Zero -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match insts[1].kind {
+        |bl|::BvcInstKind::MaterializeBoolean -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(insts[0].operation == view.operation && insts[1].operation == view.operation);
+    assert_true(insts[0].constraint_key == st.keys.compare_i64_zero && insts[0].operand_count == 1u8 && insts[0].op0 == 7u32);
+    assert_true(insts[1].constraint_key == st.keys.materialize_boolean && insts[1].op0 == result.vreg && insts[1].aux_u64 == |bvc|::MAT_NE && insts[1].sub_kind == |bvc|::MAT_NE as u8);
+    assert_true(st.def_len == 2u64 && defs[1].vreg == result.vreg && defs[1].value == 2u64 && |bl|::scalar_desc_eq(defs[1].scalar_type, boolean));
+}
+
+public machine test_byte_views_materialize_nonzero_truth()
+    satisfies BooleanValueAndConversionTests::run
+    crashes? Trap {
+    check_byte_truth(false);
+    check_byte_truth(true);
+}
+
 public machine test_wired_all_boolean_value_and_conversion_entrypoints()
     satisfies BooleanValueAndConversionTests::run
     crashes? Trap {

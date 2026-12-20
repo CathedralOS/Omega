@@ -1063,7 +1063,7 @@ pub(crate) fn select_function(
                     LegalizedScalarInstructionKind::IntegerWiden { .. }
                     | LegalizedScalarInstructionKind::IntegerExactCast { .. }
                     | LegalizedScalarInstructionKind::ScalarRepresentationView { .. } => {
-                        integer_conversion::emit(source, operation, &mut builder, function)?
+                        integer_conversion::emit(operation, &mut builder, function)?
                     }
                     LegalizedScalarInstructionKind::Constant(_)
                         if ieee_float_arithmetic::try_emit_immediate_constant(

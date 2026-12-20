@@ -47,7 +47,9 @@ public machine test_conversion_and_float_result_policies()
 
     // Representation views re-extend at same width.
     assert_true(|aps|::conversion_normalization(|aps|::CONV_REP_VIEW, t_bool, t_i8) == |aps|::NORM_SEXT_I8);
-    assert_true(|aps|::conversion_normalization(|aps|::CONV_REP_VIEW, t_i8, t_bool) == |aps|::NORM_ZEXT_U8);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_REP_VIEW, t_i8, t_bool) == |aps|::NORM_BYTE_NONZERO);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_REP_VIEW, t_u8, t_bool) == |aps|::NORM_BYTE_NONZERO);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_REP_VIEW, t_i16, t_bool) == |aps|::NORM_NONE);
     assert_true(|aps|::conversion_normalization(|aps|::CONV_REP_VIEW, t_f32, t_i32) == |aps|::NORM_SEXT_I32);
     assert_true(|aps|::conversion_normalization(|aps|::CONV_REP_VIEW, t_i32, t_f32) == |aps|::NORM_ZEXT_U32);
     assert_true(|aps|::conversion_normalization(|aps|::CONV_REP_VIEW, t_u8, t_i32) == |aps|::NORM_NONE);

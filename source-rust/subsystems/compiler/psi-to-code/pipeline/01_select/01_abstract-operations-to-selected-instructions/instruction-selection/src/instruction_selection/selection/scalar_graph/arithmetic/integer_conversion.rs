@@ -310,7 +310,6 @@ impl ConversionAliasPlan {
 }
 
 pub(crate) fn emit(
-    _source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     operation: &LegalizedScalarInstruction,
     builder: &mut Builder<'_>,
     function: usize,
@@ -348,6 +347,24 @@ pub(crate) fn emit(
     }
     let normalization = super::conversion_policy::normalization(&operation.kind, scalar_type)
         .ok_or_else(invalid)?;
+    // Both signed and unsigned bytes are already extended to word registers.
+    // Comparing that word with zero tests the byte without changing its bits.
+    if normalization == selected_instructions::SelectedInstructionKind::MaterializeBooleanNotEqual {
+        builder.emit(
+            selected_instructions::SelectedInstructionKind::CompareI64Zero,
+            constraints.keys.compare_i64_zero,
+            &[input],
+            operation_provenance(operation, vec![*operand, result.value]),
+        )?;
+        let output = builder.register(result.value, result.definition_site, scalar_type)?;
+        builder.emit(
+            normalization,
+            constraints.keys.materialize_boolean,
+            &[output],
+            super::super::value_provenance(result.value),
+        )?;
+        return Ok(output);
+    }
     if normalization == selected_instructions::SelectedInstructionKind::CopyI64
         && builder.conversion_alias_plan.can_alias(result.value)
     {
@@ -389,6 +406,71 @@ mod tests {
         OperationId, ValueId,
     };
     use target::NativeTarget;
+
+    #[test]
+    fn byte_views_materialize_nonzero_truth() {
+        use crate::instruction_selection::selection::structural::access_lifecycles::tests::{
+            execute, targets, with_builder,
+        };
+        use selected_instructions::SelectedInstructionKind;
+
+        let operand = ValueId::new(1).unwrap();
+        let value = ValueId::new(2).unwrap();
+        for target in targets() {
+            for sign in [IntegerSign::Unsigned, IntegerSign::Signed] {
+                let source_type =
+                    ClosedScalarType::Integer(ClosedIntegerType::new(sign, 8).unwrap());
+                with_builder(target, |builder, row| {
+                    let site = ValueDefinitionSite::FunctionParameter(0);
+                    let input = builder.register(operand, site, source_type).unwrap();
+                    builder
+                        .definitions
+                        .push((operand, input, site, source_type));
+                    builder.conversion_alias_plan.states = vec![u8::MAX];
+                    assert!(builder.conversion_alias_plan.can_alias(value));
+                    let operation = LegalizedScalarInstruction {
+                        kind: Kind::ScalarRepresentationView {
+                            operand,
+                            source_type,
+                        },
+                        result: Some(LegalizedValueDefinition {
+                            value,
+                            definition_site: ValueDefinitionSite::Node {
+                                block: BlockId::new(1).unwrap(),
+                                node: 0,
+                            },
+                            scalar_type: ClosedScalarType::Boolean,
+                        }),
+                        ..row.clone()
+                    };
+                    let output = super::emit(&operation, builder, 0).unwrap();
+                    assert_ne!(input, output);
+                    let instructions = &builder.instructions;
+                    assert_eq!(instructions.len(), 2);
+                    assert_eq!(
+                        instructions[0].kind,
+                        SelectedInstructionKind::CompareI64Zero
+                    );
+                    assert_eq!(
+                        instructions[1].kind,
+                        SelectedInstructionKind::MaterializeBooleanNotEqual
+                    );
+                    let mut registers = vec![0; builder.registers.len() + 1];
+                    for bits in u8::MIN..=u8::MAX {
+                        let word = match sign {
+                            IntegerSign::Unsigned => u64::from(bits),
+                            IntegerSign::Signed => i64::from(bits as i8) as u64,
+                        };
+                        registers[input.0 as usize] = word;
+                        registers[output.0 as usize] = u64::MAX;
+                        execute(instructions, &mut registers, &mut []);
+                        assert_eq!(registers[output.0 as usize], u64::from(bits != 0));
+                        assert_eq!(registers[input.0 as usize], word);
+                    }
+                });
+            }
+        }
+    }
 
     #[test]
     fn packed_alias_rejections_preserve_adjacent_permissions() {

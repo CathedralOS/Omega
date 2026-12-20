@@ -249,6 +249,9 @@ pub(crate) fn execute_with_frame(
             SelectedInstructionKind::MaterializeBooleanEqual => {
                 (0, u64::from(compared.0 == compared.1))
             }
+            SelectedInstructionKind::MaterializeBooleanNotEqual => {
+                (0, u64::from(compared.0 != compared.1))
+            }
             SelectedInstructionKind::MaterializeBooleanU64LessOrEqual => {
                 (0, u64::from(compared.0 <= compared.1))
             }
