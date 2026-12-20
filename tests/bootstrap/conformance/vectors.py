@@ -1079,8 +1079,13 @@ def ocreq_multifile_cases():
     # Validate the same group as a supplier and as the application.
     # The checks file is only imported by the Build in both requests.
     group = b"_ = builder.tests.group::<|checks|::Checks::run>();"
+    adapted = group.replace(b"run>", b"run, |checks|::setup>")
+    fixture = (b"public data Buffer { value:u8; } public data Action = machine(buf:@mutable Buffer); "
+               b"public machine setup<const Test:Action>() { mutable buf:Buffer; Test(@mutable buf); }")
     for label, declaration, registration, expected in (
         ("local-build-dep-group", b"run() crashes? Trap", group, 42),
+        ("local-build-dep-group-fixture", b"run(buf:@mutable Buffer)", adapted, 42),
+        ("refuse-local-build-dep-group-fixture", b"run(buf:@mutable u8)", adapted, None),
         ("refuse-local-build-dep-group-missing", b"other()", group, None),
         ("refuse-local-build-dep-group-duplicate", b"run()", group * 2, None),
         ("refuse-local-build-dep-group-parameter", b"run(value:u8)", group, None),
@@ -1091,6 +1096,8 @@ def ocreq_multifile_cases():
         build = (b"use checks.omg; machine build(builder: @mutable BuildPlan) {"
                  b'builder.product = BuildProduct::Package { name: "pkg" };' + registration + b"}")
         checks = b"public trait Checks { machine " + declaration + b"; }"
+        if registration == adapted:
+            checks += fixture
         request, _ = ocreq_multi_package_request(
             [
                 {

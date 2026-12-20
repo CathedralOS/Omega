@@ -260,6 +260,31 @@ def deployments():
             expected = b'\0' + struct.pack('<II', 2 if failure == b'trait' else 1, arena.rindex(failure))
         yield 'test-group-supplier-' + name, wire, roots, expected
 
+    # A test-only adapter stays inert. Resolve its static callback and
+    # compare the actual declaration identities, argument modes and effects.
+    contract = (b'public data Buffer { value:u8; } public data Other { value:u8; } '
+                b'public trait Checks { machine exercise(buf:@mutable Buffer) crashes? Trap; } ')
+    callback = b'public data Action = machine(buf:@mutable Buffer) crashes? Trap; '
+    adapter = (b'public machine setup<const Test: Action>() crashes? Trap { '
+               b'mutable buf:Buffer; Test(@mutable buf); }')
+    operation = register_group.replace(b'exercise>', b'exercise, |checks|::setup>')
+    for name, alias, setup, supported in [
+        ('local', callback, adapter, True),
+        ('type', callback.replace(b'Buffer', b'Other'), adapter, False),
+        ('mode', callback.replace(b'@mutable ', b'@'), adapter, False),
+        ('effect', callback.replace(b' crashes? Trap', b''), adapter, False),
+        ('ceiling', callback, adapter.replace(b' crashes? Trap', b''), False),
+        ('unbound', callback, adapter.replace(b'<const Test: Action>', b''), False),
+        ('noncallable', b'public data Action = u8; ', adapter, False),
+        ('ordinary-argument', callback, adapter.replace(b'>()', b'>(extra:u8)'), False),
+    ]:
+        declaration = contract + alias + setup
+        wire, roots, _ = with_extra([(1, declaration)], ['checks.omg'],
+                                    left_build_uses=b'use checks.omg;', left_build_body=operation)
+        arena = wire[-int.from_bytes(wire[32:36], 'little'):]
+        expected = 42 if supported else b'\0' + struct.pack('<II', 2, arena.rindex(b'trait'))
+        yield 'test-group-supplier-fixture-' + name, wire, roots, expected
+
     # Importing a supplier file does not demand every declaration. Calling
     # its satisfying machine does, and must still check the reach ceiling.
     limited = checked_trait.replace(b'();', b'() reaches none;')

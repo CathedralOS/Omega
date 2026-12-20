@@ -28,6 +28,8 @@ class OcreqMultifileTests(unittest.TestCase):
                 "local-build-path",
                 "local-build-dep-group",
                 "local-build-app-group",
+                "local-build-dep-group-fixture",
+                "local-build-app-group-fixture",
             ],
         )
         self.assertGreaterEqual(len(refusals), 9)
