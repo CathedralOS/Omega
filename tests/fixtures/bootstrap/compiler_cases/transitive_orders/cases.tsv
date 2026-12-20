@@ -35,3 +35,8 @@ tuple-case-match-if-guard-nonexhaustive	refuse	1	0	match (a, b)
 case-match-if-guard-nonbool	refuse	1	0	machine bad
 case-match-if-guard-oob-fallback	refuse	2	0	buf[idx]
 case-match-wildcard-if-before-named	exit	42
+guard-call-strict	exit	42
+guard-call-inclusive	exit	42
+guard-call-end	refuse	2	0	bytes[region.offset + position]
+guard-call-wrong-field	refuse	2	0	bytes[region.offset + position]
+guard-call-stale	refuse	2	0	bytes[region.offset + position]
