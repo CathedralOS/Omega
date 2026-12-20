@@ -204,6 +204,85 @@ machine main() -> u8 {
     match push_sibling(@mutable t, false) == 1u64 { true -> 42u8, _ -> 1u8 }
 }
 """
+guard_arith_monotone_ok = """
+data Span [copy] { start: u64; end: u64; }
+machine need_strict(a: u64, b: u64) -> u64 requires a < b { b - a }
+machine trailing_sub(span: Span, byte_count: u64) -> u64 {
+    match span.start < span.end && byte_count < span.end - span.start {
+        true -> need_strict(byte_count, span.end),
+        _ -> 0u64
+    }
+}
+machine local_avail(span: Span, byte_count: u64) -> u64 {
+    match span.start <= span.end {
+        false -> 0u64,
+        true -> {
+            let avail: u64 = span.end - span.start;
+            match byte_count <= avail {
+                true -> span.end - byte_count,
+                _ -> 0u64
+            }
+        }
+    }
+}
+machine add_monotone(a: u64, b: u64, c: u64) -> u64 {
+    match a < 1000u64 && b < 1000u64 && a + b < c {
+        true -> need_strict(a, c),
+        _ -> 0u64
+    }
+}
+machine main() -> u8 {
+    let s: Span = Span { start: 10u64, end: 50u64 };
+    let r1: u64 = trailing_sub(s, 8u64);
+    let r2: u64 = local_avail(s, 8u64);
+    let r3: u64 = add_monotone(8u64, 5u64, 50u64);
+    match r1 == 42u64 && r2 == 42u64 && r3 == 42u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+guard_arith_wrong_field_bad = guard_arith_monotone_ok.replace(
+    "true -> need_strict(byte_count, span.end),",
+    "true -> need_strict(byte_count, span.start),",
+)
+guard_arith_nonstrict_bad = """
+data Span [copy] { start: u64; end: u64; }
+machine need_strict(a: u64, b: u64) -> u64 requires a < b { b - a }
+machine bad_strict(span: Span, byte_count: u64) -> u64 {
+    match span.start <= span.end && byte_count <= span.end - span.start {
+        true -> need_strict(byte_count, span.end),
+        _ -> 0u64
+    }
+}
+machine main() -> u8 {
+    match bad_strict(Span { start: 0u64, end: 10u64 }, 10u64) == 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+guard_arith_wrapping_add_bad = """
+machine bad_wrap(a: u64, b: u64, c: u64) -> u64 {
+    match a +% b <= c {
+        true -> c - a,
+        _ -> 0u64
+    }
+}
+machine main() -> u8 {
+    match bad_wrap(10u64, 1u64, 12u64) == 2u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+guard_arith_mutated_bad = """
+data Span [copy] { start: u64; end: u64; }
+machine bad_mut(span: @mutable Span, byte_count: u64) -> u64 {
+    match span.start < span.end && byte_count < span.end - span.start {
+        true -> {
+            span.end = 0u64;
+            span.end - byte_count
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 {
+    mutable s: Span = Span { start: 10u64, end: 50u64 };
+    match bad_mut(@mutable s, 8u64) == 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
 
 if __name__ == "__main__":
     # Cross the source-size threshold and the pooled expression capacity.
@@ -220,6 +299,7 @@ if __name__ == "__main__":
         ("sum-sub-const-shifted-index", sum_sub_shifted_ok, 42),
         ("mixed-field-u8-sum-ceiling", mixed_u8_sum_ok, 42),
         ("assigned-place-double-increment", assigned_place_ok, 42),
+        ("guard-arith-monotone-order", guard_arith_monotone_ok, 42),
     ], [
         ("wrong-extent", (caller, provider.replace("[u8; 2]", "[u8; 3]").replace("[value, 7]", "[value, 7, 7]")), 1),
         ("wrong-element", (caller, provider.replace("u8", "u32")), 1),
@@ -232,4 +312,8 @@ if __name__ == "__main__":
         ("assigned-place-intervening-mutating-call", assigned_place_call_bad, 2),
         ("assigned-place-across-join", assigned_place_join_bad, 2),
         ("assigned-place-sibling-arm", assigned_place_sibling_bad, 2),
+        ("guard-arith-wrong-field", guard_arith_wrong_field_bad, 2),
+        ("guard-arith-nonstrict-for-strict", guard_arith_nonstrict_bad, 2),
+        ("guard-arith-wrapping-add", guard_arith_wrapping_add_bad, 2),
+        ("guard-arith-mutated-before-sub", guard_arith_mutated_bad, 2),
     ])
