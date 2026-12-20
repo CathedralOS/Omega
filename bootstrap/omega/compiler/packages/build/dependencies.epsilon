@@ -384,20 +384,13 @@ machine OmegaScalarCompiler::form_build_service(@mutable self, source: @[u8], st
         transition (row.package_root.start == row.package_root.end) ||
             (self.span_equals(source, row.package_root.start, row.package_root.end, "omega") == 1) {
             true -> checked()
-            _ -> supplied(owner, member, row, 0)
+            _ -> supplied(owner, member, row)
         }
     }
-    machine supplied(owner: i32, member: OmegaRelativeSpan, row: OmegaUseSyntax, index: i32) {
-        transition (self.build.has_preparing_scope == 1) && (index < self.parser.sources.package_count) {
-            true -> package(owner, member, row, index)
-            _ -> describe(owner, member, row)
-        }
-    }
-    machine package(owner: i32, member: OmegaRelativeSpan, row: OmegaUseSyntax, index: i32) {
-        transition (self.build.stage_inputs[index] == 1) &&
-            (self.parser.sources.equal_name(source, row.package_root, self.parser.sources.packages[index].name) == 1) {
+    machine supplied(owner: i32, member: OmegaRelativeSpan, row: OmegaUseSyntax) {
+        transition self.stage_supplier(source, row.package_root) >= 0 {
             true -> checked()
-            _ -> supplied(owner, member, row, index + 1)
+            _ -> describe(owner, member, row)
         }
     }
     machine checked() {
@@ -550,20 +543,46 @@ machine OmegaScalarCompiler::matches_build_source(@mutable self, source: @[u8], 
     }
 }
 
-// Registration order may differ from edge order. Consume the matching
-// registration once and keep its grants on the original Product edge.
-machine OmegaScalarCompiler::replay_build_edge(@mutable self, source: @[u8], roots: @[u8],
-    edge: i32, supplier: GroundSupplier) -> i32 {
+machine OmegaScalarCompiler::stage_supplier(@mutable self, source: @[u8], name: OmegaRelativeSpan) -> i32 {
     transition true { true -> find(0) }
     machine find(index: i32) {
-        transition index < self.build.registration_count { true -> candidate(index) _ -> 0 }
+        transition (self.build.has_preparing_scope == 1) && (index < self.parser.sources.package_count) {
+            true -> candidate(index)
+            _ -> -1
+        }
+    }
+    machine candidate(index: i32) {
+        transition (self.build.stage_inputs[index] == 1) &&
+            (self.parser.sources.equal_name(source, name, self.parser.sources.packages[index].name) == 1) {
+            true -> index
+            _ -> find(index + 1)
+        }
+    }
+}
+
+// Both purposes use the same physical selection. Each activation consumes
+// its own registrations, independently of the order of the request edges.
+machine OmegaScalarCompiler::find_build_registration(@mutable self, source: @[u8], roots: @[u8],
+    supplier: GroundSupplier) -> i32 {
+    transition true { true -> find(0) }
+    machine find(index: i32) {
+        transition index < self.build.registration_count { true -> candidate(index) _ -> -1 }
     }
     machine candidate(index: i32) {
         transition self.matches_build_source(source, roots, supplier, self.build.registrations[index]) {
-            1 -> self.install_build_grants(edge, index, self.build.ceilings[index],
-                self.dependency_reach.service_count, self.parser.sources.dependencies[edge].requester)
+            1 -> index
             _ -> find(index + 1)
         }
+    }
+}
+
+machine OmegaScalarCompiler::replay_build_edge(@mutable self, source: @[u8], roots: @[u8],
+    edge: i32, supplier: GroundSupplier) -> i32 {
+    let index: i32 = self.find_build_registration(source, roots, supplier);
+    transition index >= 0 {
+        true -> self.install_build_grants(edge, index, self.build.ceilings[index],
+            self.dependency_reach.service_count, self.parser.sources.dependencies[edge].requester)
+        _ -> 0
     }
 }
 

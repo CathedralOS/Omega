@@ -30,8 +30,14 @@ by name. A path cannot select that supplier. Each edge requires the
 supplier's default alias and exactly one registration. Service grants
 apply to their own Product edges. D checks the service declaration identity
 and each edge crossed by a reachable call, including intermediary calls.
-Local Builds with Build-purpose edges or provider selections still return
-Incomplete.
+
+A preparing application Build may supply a workspace or installed package
+to its successor. The successor imports that package through a Build-purpose
+edge. Each handoff replaces this set. D checks all supplied edges against
+executed registrations before compiling the Product. Using the same supplier
+in the Product requires a Product edge and another registration by the final
+Build. Preparing stages with service grants, staged suppliers and explicit
+provider selections still return Incomplete.
 
 Application and dependency Builds can register local Unit requirements.
 A parameterless requirement may use a forwarding adapter. Mutable fixture
@@ -208,7 +214,7 @@ never part of its source manifest.
 | Entry | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `main.epsilon` | 1,769 | `bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f` |
-| `main_ocreq.epsilon` | 17,851 | `f8d60eaf1434eb428b1e398e46ab08cd907d7380a8c6ae6f4c862d6c6e107509` |
+| `main_ocreq.epsilon` | 18,064 | `250c3f117354409f8747270a168a49884cfdba980393e783c66a7d60bacf8bd3` |
 | `controls.epsilon` | 3,561 | `34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8` |
 | `controls_b.epsilon` | 3,415 | `a203b581fa3ef00b269a260ba70f5a106451343646c11b2506a2becd986861e0` |
 | `controls_c.epsilon` | 2,856 | `4fa109fa4980fd28815ef66d112a2199f63b23a5c401f9c51e220389f84911a6` |
@@ -319,8 +325,8 @@ against a whole row, including the library identity, catalog directory,
 resolution fields, file flags and snapshot bytes. Only the matching
 `system` owner receives the system role. Other suppliers such as
 `hardware` remain ordinary packages. The catalog adds no bytes to the
-request or the core appendix. Build-purpose edges still stop before
-registration replay.
+request or the core appendix. Both Build and Product registrations use
+the same verified catalog.
 
 Up to 128 MiB in total, the gate uses the Gamma interpreter. Larger inputs
 up to 192 MiB use the Linux x86-64 deployment profile. The gate first

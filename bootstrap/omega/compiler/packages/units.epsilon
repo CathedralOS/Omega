@@ -1584,7 +1584,7 @@ machine OmegaScalarCompiler::load_ocreq_snapshot(
 
 // Walk one requester's validated OCREQ dependency edges in [first_edge..edge_end).
 // Product edges (scope == 1) populate OmegaSourceSet. Build-scoped edges
-// (scope == 2) are skipped because default-build Product sources cannot import them.
+// (scope == 2) are retained separately for the application handoffs.
 machine OmegaScalarCompiler::load_ocreq_edges(
     @mutable self, request: @[u8], first_edge: i32, edge_end: i32
 ) -> i32 {
@@ -1678,27 +1678,91 @@ machine OmegaScalarCompiler::request_workspace(@mutable self, request: @[u8],
     }
 }
 
-machine OmegaScalarCompiler::replay_request_edge(@mutable self, request: @[u8], edge: i32,
-    owner: OmegaRequestOwner, supplier: OmegaRequestOwner) -> i32 {
-    let row: OmegaSourceDependency = self.parser.sources.dependencies[edge];
+machine OmegaScalarCompiler::request_supplier(@mutable self, request: @[u8], row: OmegaSourceDependency,
+    owner: OmegaRequestOwner, supplier: OmegaRequestOwner) -> GroundSupplier {
     // Ground from_source registrations use the supplied package's default alias.
     transition self.parser.sources.equal_name(request, row.alias, self.parser.sources.packages[row.target].name) {
         1 -> resolve(row.requester, row.target)
-        _ -> 0
+        _ -> GroundSupplier::Unavailable
     }
     machine resolve(requester: i32, target: i32) {
         transition supplier.installed {
-            1 -> self.replay_build_edge(request, request, edge, GroundSupplier::Installed(target))
+            1 -> GroundSupplier::Installed(target)
             _ -> workspace(target, self.request_workspace(request, requester, owner),
                 self.request_workspace(request, target, supplier))
         }
     }
     machine workspace(target: i32, left: i32, right: i32) {
         transition (left >= 0) && (right >= 0) && (self.span_equals(request, left, left + 32, request[right..right + 32]) == 1) {
-            true -> self.replay_build_edge(request, request, edge,
-                self.locate_build_supplier(request, owner.member, supplier.member, target, 0))
+            true -> self.locate_build_supplier(request, owner.member, supplier.member, target, 0)
+            _ -> GroundSupplier::Unavailable
+        }
+    }
+}
+
+machine OmegaScalarCompiler::replay_request_edge(@mutable self, request: @[u8], edge: i32,
+    owner: OmegaRequestOwner, supplier: OmegaRequestOwner) -> i32 {
+    return self.replay_build_edge(request, request, edge,
+        self.request_supplier(request, self.parser.sources.dependencies[edge], owner, supplier));
+}
+
+// One request describes the union of Build-purpose edges. Each preparing
+// activation supplies only its own registrations to its immediate successor.
+// Product grants are installed separately after the final Build.
+machine OmegaScalarCompiler::prepare_request_inputs(@mutable self, request: @[u8], graph: OmegaRequestStructure) -> i32 {
+    transition self.build.service_count == 0 { true -> clear(0) _ -> 0 }
+    machine clear(package: i32) {
+        transition package < self.parser.sources.package_count {
+            true -> reset(package)
+            _ -> edge(0, self.build.registration_count)
+        }
+    }
+    machine reset(package: i32) {
+        self.build.stage_inputs[package] = 0;
+        transition true { true -> clear(package + 1) }
+    }
+    machine edge(index: i32, remaining: i32) {
+        transition index < graph.stage_count {
+            true -> candidate(index, remaining, graph.stage_edges[index])
+            _ -> remaining == 0
+        }
+    }
+    machine candidate(index: i32, remaining: i32, row: OmegaSourceDependency) {
+        transition self.build.has_preparing_scope {
+            0 -> first(index, remaining, row)
+            _ -> resolve(index, remaining, row)
+        }
+    }
+    machine first(index: i32, remaining: i32, row: OmegaSourceDependency) {
+        self.build.stage_edge_used[index] = 0;
+        transition true { true -> resolve(index, remaining, row) }
+    }
+    machine resolve(index: i32, remaining: i32, row: OmegaSourceDependency) {
+        transition row.requester == graph.root_package {
+            true -> match(index, remaining, row.target, self.request_supplier(request, row,
+                graph.owners[row.requester], graph.owners[row.target]))
             _ -> 0
         }
+    }
+    machine match(index: i32, remaining: i32, target: i32, supplier: GroundSupplier) {
+        let slot: i32 = self.find_build_registration(request, request, supplier);
+        transition slot >= 0 {
+            true -> unique(index, remaining, target, slot)
+            _ -> edge(index + 1, remaining)
+        }
+    }
+    machine unique(index: i32, remaining: i32, target: i32, slot: i32) {
+        transition (self.build.replayed[slot] == 0) && (self.build.stage_inputs[target] == 0) &&
+            (self.build.ceilings[slot].count == 0) {
+            true -> bind(index, remaining, target, slot)
+            _ -> 0
+        }
+    }
+    machine bind(index: i32, remaining: i32, target: i32, slot: i32) {
+        self.build.replayed[slot] = 1;
+        self.build.stage_inputs[target] = 1;
+        self.build.stage_edge_used[index] = 1;
+        transition true { true -> edge(index + 1, remaining - 1) }
     }
 }
 
@@ -1706,7 +1770,7 @@ machine OmegaScalarCompiler::replay_request_edge(@mutable self, request: @[u8], 
 // snapshot file. Remove each selected file from the Product inventory so
 // a cycle cannot select it again. Only the final Build binds the application.
 machine OmegaScalarCompiler::evaluate_request_build(
-    @mutable self, request: @[u8], pkg: i32, is_application: i32, target: i32
+    @mutable self, request: @[u8], graph: OmegaRequestStructure, pkg: i32, target: i32
 ) -> i32 {
     self.build.has_preparing_scope = 0;
     transition true { true -> stage(self.parser.sources.unit_count, self.parser.sources.request_builds[pkg]) }
@@ -1721,7 +1785,7 @@ machine OmegaScalarCompiler::evaluate_request_build(
         self.parser.sources.unit_count = config + 1;
         // Removing a successor file would renumber an already selected
         // default entry in another owner. Only applications may stage.
-        transition is_application {
+        transition pkg == graph.root_package {
             1 -> prepare(config, row)
             _ -> final_build(config, row.package)
         }
@@ -1729,13 +1793,24 @@ machine OmegaScalarCompiler::evaluate_request_build(
     machine prepare(config: i32, row: OmegaSourceUnit) {
         transition self.prepare_current_build(request, row.start, row.end, row.package) {
             1 -> prepared(config, row.package)
-            _ -> final_build(config, row.package)
+            _ -> supplied(config, row.package, 0)
+        }
+    }
+    machine supplied(config: i32, package: i32, index: i32) {
+        transition index < graph.stage_count {
+            true -> used(config, package, index)
+            _ -> final_build(config, package)
+        }
+    }
+    machine used(config: i32, package: i32, index: i32) {
+        transition (self.build.has_preparing_scope == 1) && (self.build.stage_edge_used[index] == 1) {
+            true -> supplied(config, package, index + 1)
+            _ -> 0
         }
     }
     machine prepared(config: i32, package: i32) {
         self.parser.sources.unit_count = config;
-        // Preparing stages cannot borrow Product registrations.
-        transition (self.build.registration_count == 0) && (self.build.service_count == 0) {
+        transition self.prepare_request_inputs(request, graph) {
             true -> successor(package, self.package_file(request, package, self.build.successor))
             _ -> 0
         }
@@ -1748,7 +1823,6 @@ machine OmegaScalarCompiler::evaluate_request_build(
     }
     machine advance(package: i32, unit: i32) {
         self.build.has_preparing_scope = 1;
-        self.build.stage_inputs[package] = 0;
         // Promotion shifts later Product ordinals. Neither their lexical
         // extents nor the file index may survive this change of inventory.
         self.construction.preflight_units = 0;
@@ -1757,7 +1831,7 @@ machine OmegaScalarCompiler::evaluate_request_build(
         transition true { true -> stage(self.parser.sources.unit_count, self.parser.sources.request_builds[package]) }
     }
     machine final_build(config: i32, package: i32) {
-        let ok: i32 = self.check_build_scope(request, config, is_application, target, OmegaBuildScope::RequestOwner(package));
+        let ok: i32 = self.check_build_scope(request, config, pkg == graph.root_package, target, OmegaBuildScope::RequestOwner(package));
         self.parser.sources.unit_count = config;
         transition (ok == 1) && (self.build.external_test_trait.end == 0) &&
             (self.build.group_provider_count == 0) &&
@@ -1783,7 +1857,7 @@ machine OmegaScalarCompiler::evaluate_request_build(
         }
     }
     machine product() {
-        transition is_application { 1 -> select() _ -> 1 }
+        transition pkg == graph.root_package { 1 -> select() _ -> 1 }
     }
     machine select() {
         self.entry_unit = self.parser.sources.unit_at(self.build.entry_definition.start);
