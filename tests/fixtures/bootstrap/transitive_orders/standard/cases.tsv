@@ -1628,3 +1628,15 @@ pr210_mutable_record_field_weak_guard_bad	refuse	2	0	entries[existing]
 pr210_noncopy_array_oob_index_bad	refuse	2	0	machine bad_oob
 pr210_noncopy_array_whole_element_read_bad	refuse	2	0	machine bad_copy_elem
 pr210_noncopy_array_noncopy_field_read_bad	refuse	2	0	encoded;
+pr211_sum_lhs_record_field_order_rank_ok	exit	42
+pr211_transition_arm_local_slice_read_mt_ok	exit	42
+pr211_multi_slice_diff_guard_second_slice_ok	exit	42
+pr211_sum_lhs_record_field_weak_zero_bad	refuse	2	0	bad_zero(declaration, idx + 1u64)
+pr211_sum_lhs_record_field_wrong_field_bad	refuse	2	0	bad_field(declaration, idx + 1u64)
+pr211_sum_lhs_record_field_no_guard_bad	refuse	2	0	bad_unguarded(declaration, idx + 1u64)
+pr211_transition_arm_local_slice_read_mt_mismatch_bad	refuse	2	0	bad_mismatch(source, position + 2u64, limit, depth - 1u64)
+pr211_transition_arm_local_slice_read_mt_missing_arm2_bad	refuse	2	0	bad_missing(source, position + 2u64, limit, depth - 1u64)
+pr211_transition_arm_local_slice_read_mt_wrong_val_bad	refuse	2	0	bad_wrong_val(source, position + 2u64, limit, depth - 1u64)
+pr211_multi_slice_diff_guard_missing_second_bad	refuse	2	0	b[p2] = 2u64;
+pr211_multi_slice_diff_guard_mutated_top_bad	refuse	2	0	b[p2] = 2u64;
+pr211_multi_slice_diff_guard_overshoot_bad	refuse	2	0	b[p2] = 2u64;

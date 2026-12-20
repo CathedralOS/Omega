@@ -3406,11 +3406,17 @@ machine OmegaScalarCompiler::expr_unchanged_walk(
 machine OmegaScalarCompiler::guard_diff_upper_in_expr(
     @mutable self, left: i32, right: i32, g: i32, t: i32, strict: i32, depth: i32
 ) -> i32 {
-    return self.guard_diff_upper_in_expr_root(left, right, g, t, g, t, strict, depth);
+    return self.guard_diff_upper_in_expr_root(left, right, g, t, g, t, strict, depth, -1);
+}
+
+machine OmegaScalarCompiler::guard_diff_upper_in_expr_for_slice(
+    @mutable self, left: i32, right: i32, g: i32, t: i32, strict: i32, depth: i32, target_slice: i32
+) -> i32 {
+    return self.guard_diff_upper_in_expr_root(left, right, g, t, g, t, strict, depth, target_slice);
 }
 
 machine OmegaScalarCompiler::guard_diff_upper_in_expr_root(
-    @mutable self, left: i32, right: i32, g: i32, t: i32, root_g: i32, root_t: i32, strict: i32, depth: i32
+    @mutable self, left: i32, right: i32, g: i32, t: i32, root_g: i32, root_t: i32, strict: i32, depth: i32, target_slice: i32
 ) -> i32 {
     transition (g >= 0) && (depth > 0) {
         true -> gkind()
@@ -3419,7 +3425,7 @@ machine OmegaScalarCompiler::guard_diff_upper_in_expr_root(
     machine gkind() {
         transition self.value_kinds[g] {
             OmegaCheckedValueKind::LogicalNot -> self.guard_diff_upper_in_expr_root(left, right,
-                self.parser.unary_expressions[self.parser.expressions[g].payload0].operand, 1 - t, root_g, root_t, strict, depth - 1)
+                self.parser.unary_expressions[self.parser.expressions[g].payload0].operand, 1 - t, root_g, root_t, strict, depth - 1, target_slice)
             OmegaCheckedValueKind::BooleanBinary -> gbin(
                 self.parser.binary_expressions[self.parser.expressions[g].payload0])
             OmegaCheckedValueKind::Place -> gplace(self.immutable_value_source(g))
@@ -3436,13 +3442,13 @@ machine OmegaScalarCompiler::guard_diff_upper_in_expr_root(
     }
     machine gmatch_pat_bool(subj: i32, want: i32) {
         let nt: i32 = (t == 1) == (want == 1);
-        return self.guard_diff_upper_in_expr_root(left, right, subj, nt, subj, nt, strict, depth - 1);
+        return self.guard_diff_upper_in_expr_root(left, right, subj, nt, subj, nt, strict, depth - 1, target_slice);
     }
     machine gplace(orig: i32) {
         transition (orig != g) && (self.cell_types[98304 + g] == 1) &&
             (self.value_states[orig] >= 0) && (self.value_states[orig] == self.value_states[g]) &&
             (self.pure_value(orig) == 1) && (self.stable_predicate(self.value_states[orig], orig) == 1) {
-            true -> self.guard_diff_upper_in_expr_root(left, right, orig, t, root_g, root_t, strict, depth - 1)
+            true -> self.guard_diff_upper_in_expr_root(left, right, orig, t, root_g, root_t, strict, depth - 1, target_slice)
             _ -> -1
         }
     }
@@ -3459,20 +3465,20 @@ machine OmegaScalarCompiler::guard_diff_upper_in_expr_root(
     }
     machine glogic_and(row: OmegaBinaryExpressionSyntax) {
         transition t == 1 {
-            true -> glogic_left(row, self.guard_diff_upper_in_expr_root(left, right, row.left, t, root_g, root_t, strict, depth - 1))
+            true -> glogic_left(row, self.guard_diff_upper_in_expr_root(left, right, row.left, t, root_g, root_t, strict, depth - 1, target_slice))
             _ -> -1
         }
     }
     machine glogic_or(row: OmegaBinaryExpressionSyntax) {
         transition t == 0 {
-            true -> glogic_left(row, self.guard_diff_upper_in_expr_root(left, right, row.left, t, root_g, root_t, strict, depth - 1))
+            true -> glogic_left(row, self.guard_diff_upper_in_expr_root(left, right, row.left, t, root_g, root_t, strict, depth - 1, target_slice))
             _ -> -1
         }
     }
     machine glogic_left(row: OmegaBinaryExpressionSyntax, found: i32) {
         transition found >= 0 {
             true -> found
-            _ -> self.guard_diff_upper_in_expr_root(left, right, row.right, t, root_g, root_t, strict, depth - 1)
+            _ -> self.guard_diff_upper_in_expr_root(left, right, row.right, t, root_g, root_t, strict, depth - 1, target_slice)
         }
     }
     machine gcmp_dir(low: i32, high: i32, cmp_strict: i32) {
@@ -3542,7 +3548,8 @@ machine OmegaScalarCompiler::guard_diff_upper_in_expr_root(
     machine gcmp_match(small: i32, srow: OmegaBinaryExpressionSyntax) {
         transition (((self.same_unsigned_or_place(small, right) == 1) && (self.same_unsigned_or_place(srow.right, left) == 1)) ||
             ((self.same_unsigned_or_place(small, left) == 1) && (self.same_unsigned_or_place(srow.right, right) == 1))) &&
-            (omega_unsigned_width(self.cell_types[98304 + srow.left]) > 0) {
+            (omega_unsigned_width(self.cell_types[98304 + srow.left]) > 0) &&
+            ((target_slice < 0) || (self.slice_length_operand(srow.left, target_slice) == 1)) {
             true -> srow.left
             _ -> -1
         }
@@ -3742,10 +3749,17 @@ machine OmegaScalarCompiler::guard_diff_upper_operand(
     @mutable self, state: i32, before: i32, left: i32, right: i32,
     guard: i32, truth: i32, strict: i32, try_enclosing: i32
 ) -> i32 {
+    return self.guard_diff_upper_operand_for_slice(state, before, left, right, -1, guard, truth, strict, try_enclosing);
+}
+
+machine OmegaScalarCompiler::guard_diff_upper_operand_for_slice(
+    @mutable self, state: i32, before: i32, left: i32, right: i32, target_slice: i32,
+    guard: i32, truth: i32, strict: i32, try_enclosing: i32
+) -> i32 {
     let uleft: i32 = self.unwrap_unchanged_local_place(state, before, left);
     let uright: i32 = self.unwrap_unchanged_local_place(state, before, right);
     transition guard >= 0 {
-        true -> try_active(self.guard_diff_upper_in_expr(left, right, guard, truth, strict, 8), uleft, uright)
+        true -> try_active(self.guard_diff_upper_in_expr_for_slice(left, right, guard, truth, strict, 8, target_slice), uleft, uright)
         _ -> enclosing(uleft, uright)
     }
     machine try_active(found: i32, ul: i32, ur: i32) {
@@ -3756,7 +3770,7 @@ machine OmegaScalarCompiler::guard_diff_upper_operand(
     }
     machine try_active_unwrapped(ul: i32, ur: i32) {
         transition (ul != left) || (ur != right) {
-            true -> try_active_unwrapped_check(self.guard_diff_upper_in_expr(ul, ur, guard, truth, strict, 8), ul, ur)
+            true -> try_active_unwrapped_check(self.guard_diff_upper_in_expr_for_slice(ul, ur, guard, truth, strict, 8, target_slice), ul, ur)
             _ -> enclosing(ul, ur)
         }
     }
@@ -3780,7 +3794,7 @@ machine OmegaScalarCompiler::guard_diff_upper_operand(
     }
     machine op_fact_row(idx: i32, row: OmegaBranchFact, ul: i32, ur: i32) {
         transition (row.condition >= 0) && (self.pure_value(row.condition) == 1) {
-            true -> op_fact_try(idx, row, self.guard_diff_upper_in_expr(left, right, row.condition, row.truth, strict, 8), ul, ur)
+            true -> op_fact_try(idx, row, self.guard_diff_upper_in_expr_for_slice(left, right, row.condition, row.truth, strict, 8, target_slice), ul, ur)
             _ -> op_fact_loop(idx, ul, ur)
         }
     }
@@ -3792,7 +3806,7 @@ machine OmegaScalarCompiler::guard_diff_upper_operand(
     }
     machine op_fact_unwrapped(idx: i32, row: OmegaBranchFact, ul: i32, ur: i32) {
         transition (ul != left) || (ur != right) {
-            true -> op_fact_unwrapped_check(idx, self.guard_diff_upper_in_expr(ul, ur, row.condition, row.truth, strict, 8), ul, ur)
+            true -> op_fact_unwrapped_check(idx, self.guard_diff_upper_in_expr_for_slice(ul, ur, row.condition, row.truth, strict, 8, target_slice), ul, ur)
             _ -> op_fact_loop(idx, ul, ur)
         }
     }
@@ -3819,7 +3833,7 @@ machine OmegaScalarCompiler::guard_diff_upper_operand(
         let cond: i32 = self.parser.statements[test].item_index;
         transition (cond >= 0) && (self.pure_value(cond) == 1) {
             true -> enc_try(base, test, ctruth, cond,
-                self.guard_diff_upper_in_unchanged(state, test - base, before, left, right, cond, ctruth, strict, 8), ul, ur)
+                self.guard_diff_upper_in_unchanged_for_slice(state, test - base, before, left, right, cond, ctruth, strict, 8, target_slice), ul, ur)
             _ -> enc_next(base, self.enclosing_match_edges[test], ul, ur)
         }
     }
@@ -3832,7 +3846,7 @@ machine OmegaScalarCompiler::guard_diff_upper_operand(
     machine enc_try_unwrapped(base: i32, test: i32, ctruth: i32, cond: i32, ul: i32, ur: i32) {
         transition (ul != left) || (ur != right) {
             true -> enc_try_unwrapped_check(base, test,
-                self.guard_diff_upper_in_unchanged(state, test - base, before, ul, ur, cond, ctruth, strict, 8), ul, ur)
+                self.guard_diff_upper_in_unchanged_for_slice(state, test - base, before, ul, ur, cond, ctruth, strict, 8, target_slice), ul, ur)
             _ -> enc_next(base, self.enclosing_match_edges[test], ul, ur)
         }
     }
@@ -3847,9 +3861,9 @@ machine OmegaScalarCompiler::guard_diff_upper_operand(
 // Search a pure enclosing match predicate for a difference-bound conjunct
 // whose own referenced places are unchanged between from_before and before,
 // even when sibling conjuncts were invalidated by intervening disjoint writes.
-machine OmegaScalarCompiler::guard_diff_upper_in_unchanged(
+machine OmegaScalarCompiler::guard_diff_upper_in_unchanged_for_slice(
     @mutable self, state: i32, from_before: i32, before: i32,
-    left: i32, right: i32, g: i32, t: i32, strict: i32, depth: i32
+    left: i32, right: i32, g: i32, t: i32, strict: i32, depth: i32, target_slice: i32
 ) -> i32 {
     transition (g >= 0) && (depth > 0) {
         true -> check_whole()
@@ -3857,15 +3871,15 @@ machine OmegaScalarCompiler::guard_diff_upper_in_unchanged(
     }
     machine check_whole() {
         transition self.expr_unchanged_between(state, from_before, before, g) {
-            1 -> self.guard_diff_upper_in_expr(left, right, g, t, strict, depth)
+            1 -> self.guard_diff_upper_in_expr_for_slice(left, right, g, t, strict, depth, target_slice)
             _ -> split_kind()
         }
     }
     machine split_kind() {
         transition self.value_kinds[g] {
-            OmegaCheckedValueKind::LogicalNot -> self.guard_diff_upper_in_unchanged(
+            OmegaCheckedValueKind::LogicalNot -> self.guard_diff_upper_in_unchanged_for_slice(
                 state, from_before, before, left, right,
-                self.parser.unary_expressions[self.parser.expressions[g].payload0].operand, 1 - t, strict, depth - 1)
+                self.parser.unary_expressions[self.parser.expressions[g].payload0].operand, 1 - t, strict, depth - 1, target_slice)
             OmegaCheckedValueKind::BooleanBinary -> split_bin(
                 self.parser.binary_expressions[self.parser.expressions[g].payload0])
             OmegaCheckedValueKind::MatchPatternTest -> split_pat(self.parser.expressions[g])
@@ -3881,8 +3895,8 @@ machine OmegaScalarCompiler::guard_diff_upper_in_unchanged(
     }
     machine split_pat_bool(subj: i32, want: i32) {
         transition (t == 1) == (want == 1) {
-            true -> self.guard_diff_upper_in_unchanged(state, from_before, before, left, right, subj, 1, strict, depth - 1)
-            _ -> self.guard_diff_upper_in_unchanged(state, from_before, before, left, right, subj, 0, strict, depth - 1)
+            true -> self.guard_diff_upper_in_unchanged_for_slice(state, from_before, before, left, right, subj, 1, strict, depth - 1, target_slice)
+            _ -> self.guard_diff_upper_in_unchanged_for_slice(state, from_before, before, left, right, subj, 0, strict, depth - 1, target_slice)
         }
     }
     machine split_bin(row: OmegaBinaryExpressionSyntax) {
@@ -3894,23 +3908,23 @@ machine OmegaScalarCompiler::guard_diff_upper_in_unchanged(
     }
     machine split_and(row: OmegaBinaryExpressionSyntax) {
         transition t == 1 {
-            true -> split_left(row, self.guard_diff_upper_in_unchanged(
-                state, from_before, before, left, right, row.left, 1, strict, depth - 1))
+            true -> split_left(row, self.guard_diff_upper_in_unchanged_for_slice(
+                state, from_before, before, left, right, row.left, 1, strict, depth - 1, target_slice))
             _ -> -1
         }
     }
     machine split_or(row: OmegaBinaryExpressionSyntax) {
         transition t == 0 {
-            true -> split_left(row, self.guard_diff_upper_in_unchanged(
-                state, from_before, before, left, right, row.left, 0, strict, depth - 1))
+            true -> split_left(row, self.guard_diff_upper_in_unchanged_for_slice(
+                state, from_before, before, left, right, row.left, 0, strict, depth - 1, target_slice))
             _ -> -1
         }
     }
     machine split_left(row: OmegaBinaryExpressionSyntax, found: i32) {
         transition found >= 0 {
             true -> found
-            _ -> self.guard_diff_upper_in_unchanged(
-                state, from_before, before, left, right, row.right, t, strict, depth - 1)
+            _ -> self.guard_diff_upper_in_unchanged_for_slice(
+                state, from_before, before, left, right, row.right, t, strict, depth - 1, target_slice)
         }
     }
 }
