@@ -40,6 +40,32 @@ public const INSTALLED_KILL_GRACE_SECS: u64 = 5u64;
 public const INSTALLED_POLL_MILLIS: u64 = 10u64;
 public const INSTALLED_COMBINED_OUTPUT_BYTES: u64 = 8388608u64; // 8 MiB
 
+// Match bounded_process.rs. A live child must leave time to terminate
+// and reap it. A completed observation can use the full outer budget.
+public data CaptureWindow [copy] {
+    case Executing;
+    case Cleanup;
+    case Expired;
+}
+
+public machine capture_window(
+    start: u64,
+    now: u64,
+    ticks_per_second: u64
+) -> CaptureWindow {
+    transition {
+        ticks_per_second == 0 || now < start -> CaptureWindow::Expired,
+        _ -> {
+            let seconds: u64 = (now - start) / ticks_per_second;
+            transition {
+                seconds >= INSTALLED_TIMEOUT_SECS -> CaptureWindow::Expired,
+                seconds >= INSTALLED_TIMEOUT_SECS - INSTALLED_KILL_GRACE_SECS -> CaptureWindow::Cleanup,
+                _ -> CaptureWindow::Executing
+            }
+        }
+    }
+}
+
 public data ProcessExitObservation [copy] {
     kind: u8;
     value: i32;

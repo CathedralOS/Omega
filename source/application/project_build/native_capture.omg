@@ -1,10 +1,12 @@
 // Own the child until exit or timeout. Probe each single-reader pipe before
 // reading so a full stderr pipe cannot strand a child with stdout still open.
 use {build_planning}/observations.omg as limits;
+use {omega}/language/core/process/program_launch.omg as launch;
 use {system}/console_process/console_process.omg as cp;
 use {system}/time/time_host.omg;
 
 public data Result [copy] {
+    case SpawnFailed;
     case Incomplete;
     case Observed(status: |cp|::ExitStatus, stdout_length: u64, stderr_length: u64);
 }
@@ -16,11 +18,37 @@ data Progress [copy] {
 
 data Deadline [copy] {
     start: u64;
-    duration: u64;
+    frequency: u64;
 }
 
-public machine collect(
+// Start the budget here so callers cannot reset it after a slow spawn.
+public machine run(
+    executable: @[u8],
+    working_directory: @[u8],
+    stdout: @mutable [u8],
+    stderr: @mutable [u8]
+) -> Result
+    reaches |launch|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates? {
+    let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
+        stdin: |cp|::StreamMode::Null,
+        stdout: |cp|::StreamMode::Pipe,
+        stderr: |cp|::StreamMode::Pipe
+    };
+    let deadline: Deadline = Deadline {
+        start: |time_host|::TimeHost::monotonic_ticks(),
+        frequency: |time_host|::TimeHost::monotonic_ticks_per_second()
+    };
+    transition blocks? |cp|::ConsoleProcessService::spawn_empty(executable, working_directory, stdio) {
+        |cp|::SpawnOutcome::Error { .. } -> Result::SpawnFailed,
+        |cp|::SpawnOutcome::Ok { child } -> blocks? collect(move child, deadline, stdout, stderr)
+    }
+}
+
+machine collect(
     child: |cp|::SpawnedChild,
+    deadline: Deadline,
     stdout: @mutable [u8],
     stderr: @mutable [u8]
 ) -> Result
@@ -34,11 +62,6 @@ public machine collect(
         stderr as err_pipe
     } = move child;
     _ = |cp|::ConsoleProcessService::close_writer(move input);
-    let frequency: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
-    let deadline: Deadline = Deadline {
-        start: |time_host|::TimeHost::monotonic_ticks(),
-        duration: frequency *| (|limits|::INSTALLED_TIMEOUT_SECS - |limits|::INSTALLED_KILL_GRACE_SECS)
-    };
     let result: Result = blocks? poll(move running, @out_pipe, @err_pipe, stdout, stderr, 0, 0, deadline);
     _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
     _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
@@ -65,10 +88,11 @@ machine poll(
     let out: Progress = blocks? drain(out_pipe, stdout, out_len);
     let err: Progress = blocks? drain(err_pipe, stderr, err_len);
     let complete: bool = out.ok && err.ok;
+    let window: |limits|::CaptureWindow = |limits|::capture_window(deadline.start, |time_host|::TimeHost::monotonic_ticks(), deadline.frequency);
     transition state {
         |cp|::WaitPollOutcome::Error { .. } -> Result::Incomplete,
         |cp|::WaitPollOutcome::Exited { status } ->
-            match complete {
+            match complete && !(window in |limits|::CaptureWindow::Expired) {
                 true -> Result::Observed {
                         status: status,
                         stdout_length: out.length,
@@ -77,9 +101,8 @@ machine poll(
                 false -> Result::Incomplete
             },
         |cp|::WaitPollOutcome::Running { child as live } -> {
-            let now: u64 = |time_host|::TimeHost::monotonic_ticks();
             transition {
-                !complete || now < deadline.start || now - deadline.start >= deadline.duration -> {
+                !complete || !(window in |limits|::CaptureWindow::Executing) -> {
                     _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
                     Result::Incomplete
                 },
