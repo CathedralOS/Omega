@@ -185,7 +185,10 @@ pub(super) fn findings(
     for record in layouts.records.iter().flatten() {
         let declaration = record.declaration;
         if declaration.declaration_identity.is_absent()
-            || constrained[declaration.declaration_identity.0 as usize]
+            || constrained
+                .get(declaration.declaration_identity.0 as usize)
+                .copied()
+                .unwrap_or(true)
         {
             continue;
         }
@@ -216,7 +219,9 @@ fn padding(
 ) -> Option<Padding> {
     let size = record.size;
     let alignment = record.alignment;
-    let storage: u32 = fields.iter().map(|field| field.size).sum();
+    let storage = fields
+        .iter()
+        .try_fold(0_u32, |total, field| total.checked_add(field.size))?;
     let meets_threshold = |candidate: u32| {
         let savings = size.saturating_sub(candidate);
         savings > 0
@@ -235,12 +240,14 @@ fn padding(
         return None;
     }
     let last = fields.last()?;
-    let trailing = size - (last.offset + last.size);
+    let end = last.offset.checked_add(last.size)?;
+    let trailing = size.checked_sub(end)?;
+    let interior = size.checked_sub(storage)?.checked_sub(trailing)?;
     Some(Padding {
         size,
         alignment,
         storage,
-        interior: size - storage - trailing,
+        interior,
         trailing,
         alternative,
         fields: fields
