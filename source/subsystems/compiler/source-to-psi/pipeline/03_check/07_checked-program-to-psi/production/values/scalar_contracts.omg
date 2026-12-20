@@ -1,3 +1,4 @@
+use production/machines/machine_order.omg;
 // Translate Stage 05/06 scalar parameter entry ranges, parameter comparisons,
 // and checked result bounds into canonical wire `MachineContract::requires`
 // and `ensures` propositions (PR #19732).
@@ -482,14 +483,24 @@ machine interval_has_positive_lower_bound(
 }
 
 machine op_in_codec_guarantee_fragment(
+    program: @|ir|::LoweredProgram,
+    numbering: |machine_order|::Numbering,
     input: @|codec|::CanonicalPublishInput,
     op: |scalar|::ScalarOperation,
     positive_lower: bool
 ) -> bool {
     transition {
-        // The codec checks forward calls against the complete machine
-        // table and rejects circular evidence before applying any bound.
-        op.kind == |scalar|::SCALAR_CALL -> op.callee > input.machine_count +| 1 || |codec|::callee_has_wire_ensures(input, op.callee),
+        // A forward call can supply interval evidence only if its own
+        // edges are representable. The codec still checks the entire
+        // call graph and rejects circular or unsatisfied evidence.
+        op.kind == |scalar|::SCALAR_CALL -> {
+            let callee: u64 = |machine_order|::original(numbering, op.callee);
+            transition {
+                op.callee <= input.machine_count +| 1 -> |codec|::callee_has_wire_ensures(input, op.callee),
+                callee == 0 || callee > program.machine_count as u64 || callee > program.machines.length -> false,
+                _ -> interval_edges(program, callee - 1)
+            }
+        },
         op.kind == |codec|::OP_STRUCTURAL_DISPATCH -> {
             transition op.constant < input.struct_op_count && op.constant < input.struct_ops.length {
                 false -> false,
@@ -521,6 +532,8 @@ machine op_in_codec_guarantee_fragment(
 }
 
 machine block_ops_in_codec_guarantee_fragment(
+    program: @|ir|::LoweredProgram,
+    numbering: |machine_order|::Numbering,
     input: @|codec|::CanonicalPublishInput,
     first_op: u64,
     op_count: u64,
@@ -533,8 +546,8 @@ machine block_ops_in_codec_guarantee_fragment(
     transition {
         offset == op_count -> true,
         slot >= input.op_count || slot >= input.ops.length -> false,
-        op_in_codec_guarantee_fragment(input, input.ops[slot], positive_lower) ->
-            block_ops_in_codec_guarantee_fragment(input, first_op, op_count, offset + 1u64, positive_lower),
+        op_in_codec_guarantee_fragment(program, numbering, input, input.ops[slot], positive_lower) ->
+            block_ops_in_codec_guarantee_fragment(program, numbering, input, first_op, op_count, offset + 1u64, positive_lower),
         _ -> false
     }
 }
@@ -548,6 +561,7 @@ data ReturnSources [copy] {
 }
 
 machine return_sources(
+    numbering: |machine_order|::Numbering,
     program: @|ir|::LoweredProgram,
     verdict: @|checked|::CheckedProgramVerdict,
     start: u64,
@@ -574,6 +588,8 @@ machine return_sources(
             };
             let returns: bool = row.exit in |scalar|::ScalarExit::Return;
             let intervals: bool = sources.intervals && row.param_count == 0 && (returns || row.exit in |scalar|::ScalarExit::Conditional) && block_ops_in_codec_guarantee_fragment(
+                program,
+                numbering,
                 input,
                 row.first_op,
                 row.op_count,
@@ -581,6 +597,7 @@ machine return_sources(
                 positive_lower
             );
             return_sources(
+                numbering,
                 program,
                 verdict,
                 start,
@@ -799,6 +816,7 @@ machine emit_unsigned_relation(
 }
 
 public machine emit(
+    numbering: |machine_order|::Numbering,
     program: @|ir|::LoweredProgram,
     verdict: @|checked|::CheckedProgramVerdict,
     machine_slot: u64,
@@ -849,12 +867,12 @@ public machine emit(
                     let integer_result: bool = declared_result_id != 0u64 && is_integer_carrier(return_scalar_type);
                     // The scalar wire has no ranking hypothesis or disjunctive
                     // entry guards to use when checking an individual edge.
-                    let edge_facts: bool = machine_slot < program.progress.length && program.progress[machine_slot].rank_local == 0 && (program.guard_count == 0
-                        || (|ir|::guard_index_ready(program) && |ir|::first_guard_for_machine(program, (machine_slot + 1) as u32) == 0));
+                    let edge_facts: bool = interval_edges(program, machine_slot);
                     let sources: ReturnSources = match declared_mask == 0 && integer_result && block_ext_count == 0 && machine_slot < program.machines.length
                             && block_count == program.machines[machine_slot].block_count as u64 {
                         true ->
                             return_sources(
+                                numbering,
                                 program,
                                 verdict,
                                 program.machines[machine_slot].block_start as u64,
@@ -940,4 +958,12 @@ public machine emit(
             }
         }
     }
+}
+
+machine interval_edges(
+    program: @|ir|::LoweredProgram,
+    machine_slot: u64
+) -> bool {
+    machine_slot < program.progress.length && program.progress[machine_slot].rank_local == 0 && (program.guard_count == 0 || (|ir|::guard_index_ready(program)
+        && |ir|::first_guard_for_machine(program, (machine_slot + 1) as u32) == 0))
 }

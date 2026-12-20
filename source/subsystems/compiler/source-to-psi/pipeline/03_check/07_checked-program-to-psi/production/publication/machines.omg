@@ -240,6 +240,7 @@ machine translate_machines(
                                                         false -> |scalar_contracts|::EmittedContract { .. },
                                                         true ->
                                                             |scalar_contracts|::emit(
+                                                                numbering,
                                                                 program,
                                                                 verdict,
                                                                 machine_slot,

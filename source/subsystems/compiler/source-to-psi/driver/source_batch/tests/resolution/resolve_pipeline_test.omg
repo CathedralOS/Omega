@@ -4768,3 +4768,17 @@ public machine test_array_field_replacement()
     let wrong_extent: @[u8] = "data Row [copy] { values: [i32; 2]; } data State { row: Row; } machine main() { mutable state: State; state.row.values = [2i32, 3i32, 4i32]; }";
     require_ok(|envelope|::parse_through_check_text(wrong_extent, @mutable workspace) in |envelope|::ParseThroughCheckResult::TypeRefused);
 }
+
+public machine test_ranked_forward_result()
+    satisfies ProjectedArrayTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let source: @[u8] = "machine bounded(input: i32) -> i32 requires input >= 0 ensures result >= 0 { transition { _ -> step(input, 2) } machine step(value: i32, remaining: u64) -> i32 requires value >= 0 terminates by remaining ensures result >= 0 { transition remaining == 0 { true -> (value), _ -> step(value, remaining - 1) } } } machine main() { let answer: i32 = bounded(4); }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0);
+    let invalid: @[u8] = "machine bounded(input: i32) -> i32 requires input >= 0 ensures result >= 0 { transition { _ -> step(input, 2) } machine step(value: i32, remaining: u64) -> i32 requires value >= 0 terminates by remaining ensures result >= 0 { transition remaining == 0 { true -> (-1i32), _ -> step(value, remaining - 1) } } } machine main() { let answer: i32 = bounded(4); }";
+    require_ok(|envelope|::parse_through_check_text(invalid, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+}
