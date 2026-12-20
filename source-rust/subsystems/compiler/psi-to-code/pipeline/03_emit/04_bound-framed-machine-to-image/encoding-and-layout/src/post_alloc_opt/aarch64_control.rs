@@ -190,6 +190,10 @@ pub(super) fn guard(block: &Block) -> Option<(u32, &Conditional)> {
         || compare.image_address_fixup.is_some()
         || compare.normalized_foreign_call_fixup.is_some()
         || compare.alternative.family.is_external_effect_barrier()
+        || branch.internal_machine_fixup.is_some()
+        || branch.image_address_fixup.is_some()
+        || branch.normalized_foreign_call_fixup.is_some()
+        || branch.alternative.family.is_external_effect_barrier()
         || matches!(
             condition.predicate,
             Predicate::BranchIfNonZeroI64V1 | Predicate::BranchIfZeroI64V1
@@ -239,7 +243,7 @@ fn thread_repeated_tests(blocks: &mut [Block], successors: &SuccessorGraph) -> b
         else {
             continue;
         };
-        if blocks[target].instructions.len() != 2 {
+        if target == source || blocks[target].instructions.len() != 2 {
             continue;
         }
         let Some((repeated, test)) = guard(&blocks[target]) else {
@@ -247,11 +251,15 @@ fn thread_repeated_tests(blocks: &mut [Block], successors: &SuccessorGraph) -> b
         };
         if comparison == repeated {
             if condition.predicate == test.predicate {
-                redirects.push((source, test.when_taken_block));
+                if test.when_taken_block != condition.when_taken_block {
+                    redirects.push((source, test.when_taken_block));
+                }
                 continue;
             }
             if condition.predicate == invert_predicate(test.predicate) {
-                redirects.push((source, test.when_fallthrough_block));
+                if test.when_fallthrough_block != condition.when_taken_block {
+                    redirects.push((source, test.when_fallthrough_block));
+                }
                 continue;
             }
         }
@@ -288,6 +296,7 @@ fn thread_repeated_tests(blocks: &mut [Block], successors: &SuccessorGraph) -> b
         if blocks
             .get(target + 1)
             .is_some_and(|next| next.block == test.when_fallthrough_block)
+            && test.when_fallthrough_block != condition.when_taken_block
             && flags_unused(blocks, successors, target + 1)
         {
             redirects.push((source, test.when_fallthrough_block));
@@ -407,6 +416,11 @@ pub(super) fn rotate_loop_tests(
             || latch.internal_machine_fixup.is_some()
             || latch.image_address_fixup.is_some()
             || latch.normalized_foreign_call_fixup.is_some()
+            || latch.alternative.family.is_external_effect_barrier()
+            || test.internal_machine_fixup.is_some()
+            || test.image_address_fixup.is_some()
+            || test.normalized_foreign_call_fixup.is_some()
+            || test.alternative.family.is_external_effect_barrier()
         {
             continue;
         }
@@ -512,5 +526,110 @@ mod tests {
         ]);
         let succ = build_successors(&with_barrier).unwrap();
         assert!(!flags_unused(&with_barrier.blocks, &succ, 0));
+    }
+
+    #[test]
+    fn guard_and_thread_repeated_tests_reject_barriers_and_self_loops() {
+        use super::{guard, thread_repeated_tests};
+        use machine_code::{
+            FunctionFragmentBranchEvidence as Branch,
+            FunctionFragmentConditionalBranchEvidence as Conditional,
+            FunctionFragmentConditionalBranchPredicate as Predicate,
+        };
+        use selected_instructions::MachineEncodedEffects;
+
+        let cmp_x0_10 = 0xf100_281fu32; // cmp x0, #10
+        let b_eq = 0x5400_0000u32; // b.eq #0
+        let make_guard_block = |id: u32, taken: u32, fall: u32, branch_barrier: bool| {
+            let mut branch_row =
+                make_row(id * 2 + 1, 4, b_eq.to_le_bytes().to_vec(), Control::None);
+            if branch_barrier {
+                branch_row.alternative = MachineAlternativeKey {
+                    family: MachineAlternativeFamily::HostedWriteByteI32,
+                    variant: 0,
+                };
+            }
+            branch_row.branch = Some(Box::new(Branch::Conditional(Conditional {
+                predicate: Predicate::ZeroV1,
+                source_block: SelectedBlockId(id),
+                when_taken_edge: EdgeId::new(1),
+                when_taken_block: SelectedBlockId(taken),
+                when_taken_offset: 0,
+                when_fallthrough_edge: EdgeId::new(2),
+                when_fallthrough_block: SelectedBlockId(fall),
+                when_fallthrough_offset: 0,
+                byte_displacement: 0,
+                decoded_register_reads: Vec::new(),
+                decoded_effects: MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new()),
+            })));
+            Block {
+                block: SelectedBlockId(id),
+                offset: 0,
+                byte_count: 8,
+                instructions: vec![
+                    make_row(id * 2, 0, cmp_x0_10.to_le_bytes().to_vec(), Control::None),
+                    branch_row,
+                ],
+            }
+        };
+
+        // Branch carrying an external-effect barrier must be rejected by `guard`.
+        assert!(guard(&make_guard_block(0, 1, 1, false)).is_some());
+        assert!(guard(&make_guard_block(0, 1, 1, true)).is_none());
+
+        // Self-loop guard (`B0 -> B0` on taken) must not report a no-op redirect.
+        let mut self_loop = FunctionFragment {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            byte_count: 0,
+            bytes: Vec::new(),
+            blocks: vec![
+                make_guard_block(0, 0, 1, false),
+                Block {
+                    block: SelectedBlockId(1),
+                    offset: 0,
+                    byte_count: 4,
+                    instructions: vec![make_row(
+                        10,
+                        0,
+                        0xd65f_03c0u32.to_le_bytes().to_vec(),
+                        Control::Return {
+                            psi_return_edge: EdgeId::new(3).unwrap(),
+                        },
+                    )],
+                },
+            ],
+        };
+        let succ = build_successors(&self_loop).unwrap();
+        assert!(!thread_repeated_tests(&mut self_loop.blocks, &succ));
+
+        // Threading into a self-loop target (`B0 -> B1`, `B1 -> B1`) must not report a no-op redirect.
+        let mut into_self_loop = FunctionFragment {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            byte_count: 0,
+            bytes: Vec::new(),
+            blocks: vec![
+                make_guard_block(0, 1, 2, false),
+                make_guard_block(1, 1, 2, false),
+                Block {
+                    block: SelectedBlockId(2),
+                    offset: 0,
+                    byte_count: 4,
+                    instructions: vec![make_row(
+                        10,
+                        0,
+                        0xd65f_03c0u32.to_le_bytes().to_vec(),
+                        Control::Return {
+                            psi_return_edge: EdgeId::new(3).unwrap(),
+                        },
+                    )],
+                },
+            ],
+        };
+        let succ = build_successors(&into_self_loop).unwrap();
+        assert!(!thread_repeated_tests(&mut into_self_loop.blocks, &succ));
     }
 }
