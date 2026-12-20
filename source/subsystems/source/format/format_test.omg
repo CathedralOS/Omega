@@ -3,7 +3,9 @@
 // plus negative lex/UTF-8 and verification-gate controls.
 
 use format/format.omg as fmt;
+use format/printer_emit.omg as pe;
 use format/rules.omg as rl;
+use format/scan.omg as sc;
 use format/stream.omg as st;
 
 public data FormatTestBufs {
@@ -389,4 +391,60 @@ public machine fmt_preserves_order_for_inline_block_before_line_or_leading_comme
     // 4. End-of-file same-line block comment followed by same-line `//` comment.
     let eof_same_line: @[u8] = "machine f() -> u64 { 1u64 } /* eof block */ // eof line\n";
     require_true(check_format_exact(bufs, eof_same_line, expected_eof));
+}
+
+public machine fmt_hardened_outbuf_overflow_numeric_lex_and_delim_bounds(
+    bufs: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap {
+    let rules: |rl|::FormatRules = |rl|::default_rules();
+
+    // 1. Once overflowed, push_newline / start_line / ensure_blank_line must not mutate len, line_start, or bytes.
+    mutable overflowed_bytes: [u8; 4] = [97u8, 32u8, 32u8, 170u8];
+    mutable overflowed_buf: |pe|::OutBuf = |pe|::OutBuf { len: 3u64, line_start: 1u64, overflow: true };
+    |pe|::push_newline(@mutable overflowed_bytes[..], @mutable overflowed_buf);
+    |pe|::start_line(@mutable overflowed_bytes[..], @mutable overflowed_buf, 2u64);
+    |pe|::ensure_blank_line(rules, @mutable overflowed_bytes[..], @mutable overflowed_buf);
+    require_true(overflowed_buf.overflow && overflowed_buf.len == 3u64 && overflowed_buf.line_start == 1u64 && overflowed_bytes[0] == 97u8 && overflowed_bytes[1] == 32u8
+        && overflowed_bytes[2] == 32u8 && overflowed_bytes[3] == 170u8);
+
+    // 2. Out-of-bounds OutBuf.len must latch overflow instead of clamping and trimming a trailing space.
+    mutable oob_bytes: [u8; 4] = [97u8, 98u8, 99u8, 32u8];
+    mutable oob_buf: |pe|::OutBuf = |pe|::OutBuf { len: 5u64, line_start: 2u64, overflow: false };
+    |pe|::push_newline(@mutable oob_bytes[..], @mutable oob_buf);
+    require_true(oob_buf.overflow && oob_buf.len == 5u64 && oob_buf.line_start == 2u64 && oob_bytes[3] == 32u8);
+
+    // 3. Full buffer with no trailing spaces overflows cleanly without updating line_start.
+    mutable full_bytes: [u8; 2] = [97u8, 98u8];
+    mutable full_buf: |pe|::OutBuf = |pe|::OutBuf { len: 2u64, line_start: 0u64, overflow: false };
+    |pe|::push_newline(@mutable full_bytes[..], @mutable full_buf);
+    require_true(full_buf.overflow && full_buf.len == 2u64 && full_buf.line_start == 0u64 && full_bytes[0] == 97u8 && full_bytes[1] == 98u8);
+
+    // 4. ensure_blank_line leaves line_start untouched if the second newline overflows.
+    mutable blank_bytes: [u8; 2] = [97u8, 10u8];
+    mutable blank_buf: |pe|::OutBuf = |pe|::OutBuf { len: 2u64, line_start: 0u64, overflow: false };
+    |pe|::ensure_blank_line(rules, @mutable blank_bytes[..], @mutable blank_buf);
+    require_true(blank_buf.overflow && blank_buf.len == 2u64 && blank_buf.line_start == 0u64 && blank_bytes[1] == 10u8);
+
+    // 5. Malformed numeric literals (empty radix digits or empty exponent) fail closed with FMT_ERR_LEX.
+    let bad_hex: @[u8] = "machine f() -> u64 { 0x }\n";
+    let bad_bin: @[u8] = "machine f() -> u64 { 0b }\n";
+    let bad_oct: @[u8] = "machine f() -> u64 { 0o }\n";
+    let bad_exp: @[u8] = "machine f() -> f64 { 1e }\n";
+    let bad_exp_sign: @[u8] = "machine f() -> f64 { 1e+ }\n";
+    let r_hex: |fmt|::FormatResult = |fmt|::format_text(bad_hex, @mutable bufs.ws, @mutable bufs.out1[..]);
+    let r_bin: |fmt|::FormatResult = |fmt|::format_text(bad_bin, @mutable bufs.ws, @mutable bufs.out1[..]);
+    let r_oct: |fmt|::FormatResult = |fmt|::format_text(bad_oct, @mutable bufs.ws, @mutable bufs.out1[..]);
+    let r_exp: |fmt|::FormatResult = |fmt|::format_text(bad_exp, @mutable bufs.ws, @mutable bufs.out1[..]);
+    let r_exp_sign: |fmt|::FormatResult = |fmt|::format_text(bad_exp_sign, @mutable bufs.ws, @mutable bufs.out1[..]);
+    require_true(!r_hex.ok && r_hex.err_code == |fmt|::FMT_ERR_LEX && !r_bin.ok && r_bin.err_code == |fmt|::FMT_ERR_LEX && !r_oct.ok && r_oct.err_code == |fmt|::FMT_ERR_LEX
+        && !r_exp.ok && r_exp.err_code == |fmt|::FMT_ERR_LEX && !r_exp_sign.ok && r_exp_sign.err_code == |fmt|::FMT_ERR_LEX);
+
+    // 6. compute_delim_match fails closed when delim_match is shorter than token_count.
+    let sample: @[u8] = "machine f() { 1u64 }\n";
+    let meta: |st|::TokenModelMeta = |st|::build_token_model(sample, @mutable bufs.ws.tokens[..], @mutable bufs.ws.comments[..]);
+    mutable short_delim: [u32; 2];
+    let short_ok: bool = |sc|::compute_delim_match(@bufs.ws.tokens[..], meta.token_count, @mutable short_delim[..], @mutable bufs.ws.delim_stack[..]);
+    require_true(meta.ok && meta.token_count > 2u64 && !short_ok);
 }

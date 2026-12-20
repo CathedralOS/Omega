@@ -1113,9 +1113,14 @@ public machine print(
         @mutable ob,
         max_steps
     );
-    |printer_emit|::emit_eof_comments(source_bytes, comments, metadata, rules, output_bytes, @mutable ob);
-    match ob.len > 0 && |printer_emit|::last_byte(output_bytes, @ob) != 10 {
-        true -> |printer_emit|::push_byte(output_bytes, @mutable ob, 10),
+    match !ob.overflow {
+        true -> {
+            |printer_emit|::emit_eof_comments(source_bytes, comments, metadata, rules, output_bytes, @mutable ob);
+            match !ob.overflow && ob.len > 0 && |printer_emit|::last_byte(output_bytes, @ob) != 10 {
+                true -> |printer_emit|::push_byte(output_bytes, @mutable ob, 10),
+                _ -> {}
+            };
+        },
         _ -> {}
     };
     PrintResult { out_len: ob.len, ok: !ob.overflow }
