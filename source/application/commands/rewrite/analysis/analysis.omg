@@ -124,8 +124,18 @@ machine plan_candidates(
 
 data EdgeScanResult [copy] {
     edge_count: u64;
-    has_boundary_or_indirect: bool;
+    incomplete: bool;
     has_crash_term: bool;
+}
+
+// An unavailable call target, missing row or exhausted edge buffer leaves
+// every effect possible. Preserve that uncertainty for transitive callers.
+machine incomplete_scan(
+    edge_count: u64
+) -> EdgeScanResult
+    ensures result.edge_count == edge_count
+{
+    EdgeScanResult { edge_count: edge_count, incomplete: true, .. }
 }
 
 machine build_effect_nodes(
@@ -147,7 +157,6 @@ machine build_effect_nodes(
         true -> edge_count,
         false -> {
             let row: |lowered_ir|::LoweredMachine = program.machines[machine_index];
-            let may_diverge: bool = program.progress[machine_index].may_diverge;
             let scanned: EdgeScanResult = scan_machine_blocks(
                 program,
                 machine_index,
@@ -155,20 +164,16 @@ machine build_effect_nodes(
                 0u64,
                 row.block_count as u64,
                 edges,
-                EdgeScanResult {
-                    edge_count: edge_count,
-                    has_boundary_or_indirect: false,
-                    has_crash_term: false
-                }
+                EdgeScanResult { edge_count: edge_count, incomplete: row.block_count == 0, .. }
             );
             nodes[machine_index] = |rw_analysis|::MachineEffectNode {
-                rewritable: row.block_count > 0u32,
-                may_diverge: may_diverge,
-                may_suspend: scanned.has_boundary_or_indirect,
-                may_block: scanned.has_boundary_or_indirect,
-                all_crashes: scanned.has_crash_term || scanned.has_boundary_or_indirect,
+                rewritable: !scanned.incomplete,
+                may_diverge: scanned.incomplete || program.progress[machine_index].may_diverge,
+                may_suspend: scanned.incomplete,
+                may_block: scanned.incomplete,
+                all_crashes: scanned.has_crash_term || scanned.incomplete,
                 crash_mask: 0u64,
-                all_invokes: scanned.has_boundary_or_indirect,
+                all_invokes: scanned.incomplete,
                 service_mask: 0u64
             };
             build_effect_nodes(program, machine_index + 1u64, machine_count, nodes, edges, scanned.edge_count)
@@ -190,50 +195,39 @@ machine scan_block_instructions(
     ensures result.edge_count <= edges.length
     terminates by inst_count - inst_offset
 {
-    transition inst_offset == inst_count {
+    transition state.incomplete || inst_offset == inst_count {
         true -> state,
         false -> {
             let inst_index: u64 = inst_start +| inst_offset;
-            transition inst_index >= program.insts.length {
-                true -> state,
+            transition inst_index >= program.inst_count as u64 || inst_index >= program.insts.length {
+                true -> incomplete_scan(state.edge_count),
                 false -> {
                     let instruction: |lowered_ir|::LoweredInst = program.insts[inst_index];
-                    let next_state: EdgeScanResult = match instruction.op {
-                        |lowered_ir|::OP_CALL -> {
-                            let callee_slot: u64 = (instruction.arg_a as u64) -| 1u64;
-                            match state.edge_count < edges.length {
-                                true -> {
+                    let next_state: EdgeScanResult = match {
+                        instruction.op == |lowered_ir|::OP_BOUNDARY_CALL || instruction.op == |lowered_ir|::OP_INDIRECT_CALL ->
+                            incomplete_scan(state.edge_count),
+                        instruction.op != |lowered_ir|::OP_CALL -> state,
+                        state.edge_count >= edges.length -> incomplete_scan(state.edge_count),
+                        _ -> {
+                            // OP_CALL carries a specialization ID. Only the lowered
+                            // program's index maps it to a one-based machine ID.
+                            let callee: u32 = |lowered_ir|::find_machine_by_spec(program, instruction.arg_a);
+                            transition callee == |lowered_ir|::MACHINE_NONE || callee > program.machine_count {
+                                true -> incomplete_scan(state.edge_count),
+                                false -> {
                                     edges[state.edge_count] = |rw_analysis|::CallEdge {
                                         caller: caller_index,
-                                        callee: callee_slot,
-                                        unresolved: instruction.arg_a == 0u32 || callee_slot >= (program.machine_count as u64)
+                                        callee: (callee as u64) - 1,
+                                        unresolved: false
                                     };
                                     EdgeScanResult {
-                                        edge_count: state.edge_count + 1u64,
-                                        has_boundary_or_indirect: state.has_boundary_or_indirect,
+                                        edge_count: state.edge_count + 1,
+                                        incomplete: false,
                                         has_crash_term: state.has_crash_term
                                     }
-                                },
-                                false -> EdgeScanResult {
-                                        edge_count: state.edge_count,
-                                        has_boundary_or_indirect: true,
-                                        has_crash_term: state.has_crash_term
-                                    }
+                                }
                             }
-                        },
-                        |lowered_ir|::OP_BOUNDARY_CALL ->
-                            EdgeScanResult {
-                                edge_count: state.edge_count,
-                                has_boundary_or_indirect: true,
-                                has_crash_term: state.has_crash_term
-                            },
-                        |lowered_ir|::OP_INDIRECT_CALL ->
-                            EdgeScanResult {
-                                edge_count: state.edge_count,
-                                has_boundary_or_indirect: true,
-                                has_crash_term: state.has_crash_term
-                            },
-                        _ -> state
+                        }
                     };
                     scan_block_instructions(program, caller_index, inst_start, inst_offset + 1u64, inst_count, edges, next_state)
                 }
@@ -256,17 +250,17 @@ machine scan_machine_blocks(
     ensures result.edge_count <= edges.length
     terminates by block_count - block_offset
 {
-    transition block_offset == block_count {
+    transition state.incomplete || block_offset == block_count {
         true -> state,
         false -> {
             let block_index: u64 = block_start +| block_offset;
-            transition block_index >= program.blocks.length {
-                true -> state,
+            transition block_index >= program.block_count as u64 || block_index >= program.blocks.length {
+                true -> incomplete_scan(state.edge_count),
                 false -> {
                     let block_row: |lowered_ir|::LoweredBlock = program.blocks[block_index];
                     let with_crash: EdgeScanResult = EdgeScanResult {
                         edge_count: state.edge_count,
-                        has_boundary_or_indirect: state.has_boundary_or_indirect,
+                        incomplete: block_row.terminator_kind == |lowered_ir|::TERM_TAIL_CALL || block_row.terminator_kind == |lowered_ir|::TERM_NONE,
                         has_crash_term: state.has_crash_term || block_row.terminator_kind == |lowered_ir|::TERM_CRASH
                     };
                     let after_insts: EdgeScanResult = scan_block_instructions(

@@ -303,18 +303,35 @@ pub fn recheck_staged_source_rewrites(
     Ok(())
 }
 
-/// Zero-`TypedTrees` rewrite analysis over frozen `SyntaxTrees` + Stage 06
-/// checked `Elaboration` via the additive side-table pipeline.
-///
-/// Detects redundant `suspends?` / `blocks?` opt-out clauses on private user
-/// machines inside `writable_root` whose checked `TerminalMachine` body never
-/// suspends or blocks.
-struct CheckedMachineEffects {
-    may_not_terminate: Vec<bool>,
-    may_suspend: Vec<bool>,
-    may_block: Vec<bool>,
-    crashes_all: Vec<bool>,
-    crash_causes: Vec<Vec<CrashCause>>,
+/// One row per checked machine. A missing body or opaque call must retain
+/// every opt-out, including termination and each distinct crash cause.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct MachineEffects(u8);
+
+impl MachineEffects {
+    const DIVERGE: Self = Self(1 << 0);
+    const SUSPEND: Self = Self(1 << 1);
+    const BLOCK: Self = Self(1 << 2);
+    const TRAP: Self = Self(1 << 3);
+    const ABORT: Self = Self(1 << 4);
+    const UNKNOWN: Self = Self(u8::MAX);
+
+    fn crash(cause: CrashCause) -> Self {
+        match cause {
+            CrashCause::Trap => Self::TRAP,
+            CrashCause::Abort => Self::ABORT,
+        }
+    }
+
+    fn contains(self, effect: Self) -> bool {
+        self.0 & effect.0 == effect.0
+    }
+
+    fn merge(&mut self, other: Self) -> bool {
+        let before = *self;
+        self.0 |= other.0;
+        *self != before
+    }
 }
 
 fn machine_cfg_has_cycle(machine: &TerminalMachine) -> bool {
@@ -372,150 +389,105 @@ fn machine_cfg_has_cycle(machine: &TerminalMachine) -> bool {
     false
 }
 
-fn analyze_checked_machine_effects(module: &TerminalModule) -> CheckedMachineEffects {
+fn analyze_checked_machine_effects(module: &TerminalModule) -> Vec<MachineEffects> {
     let machine_count = module.machines.len();
-    let mut direct_callees: Vec<Vec<usize>> = vec![Vec::new(); machine_count];
-    let mut may_not_terminate = vec![false; machine_count];
-    let mut may_suspend = vec![false; machine_count];
-    let mut may_block = vec![false; machine_count];
-    let mut crashes_all = vec![false; machine_count];
-    let mut crash_causes: Vec<Vec<CrashCause>> = vec![Vec::new(); machine_count];
-
+    let mut effects = vec![MachineEffects::default(); machine_count];
+    // Store each caller's targets in one contiguous range. The most recent
+    // caller of each target also identifies duplicate edges within a body.
+    let mut callees = Vec::new();
+    let mut offsets = Vec::with_capacity(machine_count + 1);
+    let mut last_caller = vec![usize::MAX; machine_count];
+    offsets.push(0);
     for (slot, machine) in module.machines.iter().enumerate() {
-        let mut has_opaque_call = false;
+        let mut unresolved = machine.blocks.is_empty();
+        let mut record_call = |callee| {
+            let Some(target) = module.machine_position(callee) else {
+                unresolved = true;
+                return;
+            };
+            if last_caller[target] != slot {
+                last_caller[target] = slot;
+                callees.push(target);
+            }
+        };
+        let local = &mut effects[slot];
         for block in &machine.blocks {
             for operation in &block.operations {
-                if let Some(call_parts) = direct_call_parts(&operation.kind) {
-                    if let Some(callee_slot) = module.machine_position(call_parts.callee) {
-                        if !direct_callees[slot].contains(&callee_slot) {
-                            direct_callees[slot].push(callee_slot);
-                        }
-                    } else {
-                        has_opaque_call = true;
+                if let Some(call) = direct_call_parts(&operation.kind) {
+                    record_call(call.callee);
+                    continue;
+                }
+                if operation.suspension_crossing.is_some() {
+                    local.merge(MachineEffects::SUSPEND);
+                }
+                match &operation.kind {
+                    OperationKind::CallMachine { .. } | OperationKind::BoundaryCall { .. } => {
+                        *local = MachineEffects::UNKNOWN;
                     }
-                } else {
-                    if operation.suspension_crossing.is_some() {
-                        may_suspend[slot] = true;
+                    OperationKind::TrappingInteger { .. } => {
+                        local.merge(MachineEffects::TRAP);
                     }
-                    match &operation.kind {
-                        OperationKind::CallMachine { .. } | OperationKind::BoundaryCall { .. } => {
-                            has_opaque_call = true;
-                        }
-                        OperationKind::TrappingInteger { .. }
-                            if !crash_causes[slot].contains(&CrashCause::Trap) =>
-                        {
-                            crash_causes[slot].push(CrashCause::Trap);
-                        }
-                        _ => {}
-                    }
+                    _ => {}
                 }
             }
             match &block.terminator {
-                Terminator::InvokeNoNormal { callee, .. } => {
-                    if let Some(callee_slot) = module.machine_position(*callee) {
-                        if !direct_callees[slot].contains(&callee_slot) {
-                            direct_callees[slot].push(callee_slot);
-                        }
-                    } else {
-                        has_opaque_call = true;
-                    }
-                }
+                Terminator::InvokeNoNormal { callee, .. } => record_call(*callee),
                 Terminator::ExternalCompletion { .. } | Terminator::PrivilegeExit { .. } => {
-                    has_opaque_call = true;
+                    *local = MachineEffects::UNKNOWN;
                 }
-                Terminator::Crash { cause, .. } if !crash_causes[slot].contains(cause) => {
-                    crash_causes[slot].push(*cause);
+                Terminator::Crash { cause, .. } => {
+                    local.merge(MachineEffects::crash(*cause));
                 }
                 _ => {}
             }
         }
-        if has_opaque_call {
-            may_not_terminate[slot] = true;
-            may_suspend[slot] = true;
-            may_block[slot] = true;
-            crashes_all[slot] = true;
+        if unresolved {
+            *local = MachineEffects::UNKNOWN;
+        } else if machine.ranked_scc.is_none() && machine_cfg_has_cycle(machine) {
+            local.merge(MachineEffects::DIVERGE);
         }
-        if machine.ranked_scc.is_none() && machine_cfg_has_cycle(machine) {
-            may_not_terminate[slot] = true;
-        }
+        offsets.push(callees.len());
     }
 
-    // Mark any machine belonging to an unranked call-graph cycle as potentially non-terminating.
-    let mut visited = vec![false; machine_count];
+    let direct_callees = |caller: usize| &callees[offsets[caller]..offsets[caller + 1]];
+    // Reuse the deduplication rows as visit stamps. Each origin only needs
+    // to know whether a path comes back to it without a ranking proof.
+    let mut visited_from = last_caller;
+    visited_from.fill(usize::MAX);
     let mut worklist = Vec::new();
-    for start_slot in 0..machine_count {
-        if may_not_terminate[start_slot] || module.machines[start_slot].ranked_scc.is_some() {
+    for (origin, machine) in module.machines.iter().enumerate() {
+        if effects[origin].contains(MachineEffects::DIVERGE) || machine.ranked_scc.is_some() {
             continue;
         }
-        visited.fill(false);
         worklist.clear();
-        for &callee_slot in &direct_callees[start_slot] {
-            if callee_slot == start_slot {
-                may_not_terminate[start_slot] = true;
-                break;
-            }
-            if !visited[callee_slot] {
-                visited[callee_slot] = true;
-                worklist.push(callee_slot);
-            }
-        }
-        while !may_not_terminate[start_slot]
-            && let Some(current_slot) = worklist.pop()
-        {
-            for &next_slot in &direct_callees[current_slot] {
-                if next_slot == start_slot {
-                    may_not_terminate[start_slot] = true;
-                    break;
+        worklist.push(origin);
+        'search: while let Some(caller) = worklist.pop() {
+            for &callee in direct_callees(caller) {
+                if callee == origin {
+                    effects[origin].merge(MachineEffects::DIVERGE);
+                    break 'search;
                 }
-                if !visited[next_slot] {
-                    visited[next_slot] = true;
-                    worklist.push(next_slot);
+                if visited_from[callee] != origin {
+                    visited_from[callee] = origin;
+                    worklist.push(callee);
                 }
             }
         }
     }
 
-    // Propagate non-termination and operational effects backwards along direct call edges.
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for caller_slot in 0..machine_count {
-            for &callee_slot in &direct_callees[caller_slot] {
-                if may_not_terminate[callee_slot] && !may_not_terminate[caller_slot] {
-                    may_not_terminate[caller_slot] = true;
-                    changed = true;
-                }
-                if may_suspend[callee_slot] && !may_suspend[caller_slot] {
-                    may_suspend[caller_slot] = true;
-                    changed = true;
-                }
-                if may_block[callee_slot] && !may_block[caller_slot] {
-                    may_block[caller_slot] = true;
-                    changed = true;
-                }
-                if crashes_all[callee_slot] && !crashes_all[caller_slot] {
-                    crashes_all[caller_slot] = true;
-                    changed = true;
-                }
-                if !crashes_all[caller_slot] {
-                    let callee_causes = crash_causes[callee_slot].clone();
-                    for cause in callee_causes {
-                        if !crash_causes[caller_slot].contains(&cause) {
-                            crash_causes[caller_slot].push(cause);
-                            changed = true;
-                        }
-                    }
-                }
+    // A caller inherits all effects of its direct callees, including those
+    // learned transitively during the preceding pass.
+    loop {
+        let mut changed = false;
+        for caller in 0..machine_count {
+            for &callee in direct_callees(caller) {
+                let inherited = effects[callee];
+                changed |= effects[caller].merge(inherited);
             }
         }
-    }
-
-    CheckedMachineEffects {
-        may_not_terminate,
-        may_suspend,
-        may_block,
-        crashes_all,
-        crash_causes,
+        if !changed {
+            return effects;
+        }
     }
 }
 
@@ -648,9 +620,9 @@ pub fn analyze_source_rewrites_from_side_tables(
                         return;
                     };
                     let strip_suspend = acknowledgement.suspend_modality.is_possible()
-                        && !effects.may_suspend[callee_slot];
+                        && !effects[callee_slot].contains(MachineEffects::SUSPEND);
                     let strip_block = acknowledgement.block_modality.is_possible()
-                        && !effects.may_block[callee_slot];
+                        && !effects[callee_slot].contains(MachineEffects::BLOCK);
                     if strip_suspend || strip_block {
                         let call_source_span = call.target.source_span();
                         findings.push(SourceRewriteFinding {
@@ -678,7 +650,7 @@ pub fn analyze_source_rewrites_from_side_tables(
                     && machine.type_parameters.count() == 0
                 {
                     let provably_terminates = match checked_slot {
-                        Some(slot) => !effects.may_not_terminate[slot],
+                        Some(slot) => !effects[slot].contains(MachineEffects::DIVERGE),
                         None => {
                             syntax.items.state_handles(machine.states).len() <= 1
                                 && is_call_free_leaf
@@ -700,11 +672,11 @@ pub fn analyze_source_rewrites_from_side_tables(
 
                 if query.redundant_effect_clauses {
                     let machine_may_suspend = match checked_slot {
-                        Some(slot) => effects.may_suspend[slot],
+                        Some(slot) => effects[slot].contains(MachineEffects::SUSPEND),
                         None => !is_call_free_leaf,
                     };
                     let machine_may_block = match checked_slot {
-                        Some(slot) => effects.may_block[slot],
+                        Some(slot) => effects[slot].contains(MachineEffects::BLOCK),
                         None => !is_call_free_leaf,
                     };
                     if machine.suspends
@@ -746,10 +718,7 @@ pub fn analyze_source_rewrites_from_side_tables(
                         } = contract.kind
                         {
                             let cause_reachable = match checked_slot {
-                                Some(slot) => {
-                                    effects.crashes_all[slot]
-                                        || effects.crash_causes[slot].contains(&cause)
-                                }
+                                Some(slot) => effects[slot].contains(MachineEffects::crash(cause)),
                                 None => !is_call_free_leaf,
                             };
                             if !cause_reachable && let Some(kw_span) = contract.keyword_source_span
@@ -1122,52 +1091,6 @@ mod tests {
         (strip_suspend || strip_block).then_some((strip_suspend, strip_block))
     }
 
-    /// Resolve `[may_suspend, may_block]` for one checked call. Fails closed
-    /// (`[true, true]`) if any target contract is unknown or unresolved.
-    fn insert_crash_cause(causes: &mut Vec<CrashCause>, cause: CrashCause) -> bool {
-        if let Some(&last) = causes.last() {
-            match last.cmp(&cause) {
-                std::cmp::Ordering::Less => {
-                    causes.push(cause);
-                    true
-                }
-                std::cmp::Ordering::Equal => false,
-                std::cmp::Ordering::Greater => {
-                    match causes[..causes.len() - 1].binary_search(&cause) {
-                        Ok(_) => false,
-                        Err(pos) => {
-                            causes.insert(pos, cause);
-                            true
-                        }
-                    }
-                }
-            }
-        } else {
-            causes.push(cause);
-            true
-        }
-    }
-
-    fn merge_crash_causes_between(lists: &mut [Vec<CrashCause>], dst: usize, src: usize) -> bool {
-        if dst == src {
-            return false;
-        }
-        let (dst_slice, src_slice) = if dst < src {
-            let (left, right) = lists.split_at_mut(src);
-            (&mut left[dst], &right[0])
-        } else {
-            let (left, right) = lists.split_at_mut(dst);
-            (&mut right[0], &left[src])
-        };
-        let mut changed = false;
-        for &cause in src_slice {
-            if insert_crash_cause(dst_slice, cause) {
-                changed = true;
-            }
-        }
-        changed
-    }
-
     use super::*;
 
     #[test]
@@ -1208,7 +1131,7 @@ mod tests {
     }
 
     #[test]
-    fn stripped_effects_and_between_merges_deduplicate_without_self_clobber() {
+    fn stripped_effects_deduplicate_keys() {
         let mut stripped = StrippedEffects::default();
         stripped.insert_suspend((4, 1));
         stripped.insert_suspend((2, 3));
@@ -1221,15 +1144,17 @@ mod tests {
         assert!(stripped.has_suspend((123, 3)));
         assert!(!stripped.has_suspend((124, 0)));
         assert!(!stripped.has_block((4, 1)));
+    }
 
-        let mut causes = vec![
-            vec![CrashCause::Trap],
-            vec![CrashCause::Trap, CrashCause::Abort],
-        ];
-        assert!(!merge_crash_causes_between(&mut causes, 0, 0));
-        assert!(merge_crash_causes_between(&mut causes, 0, 1));
-        assert!(!merge_crash_causes_between(&mut causes, 0, 1));
-        assert_eq!(causes[0], vec![CrashCause::Trap, CrashCause::Abort]);
+    #[test]
+    fn inherited_crash_causes_are_distinct_and_idempotent() {
+        let mut effects = MachineEffects::crash(CrashCause::Trap);
+        assert!(!effects.merge(effects));
+        assert!(!effects.contains(MachineEffects::crash(CrashCause::Abort)));
+        assert!(effects.merge(MachineEffects::crash(CrashCause::Abort)));
+        assert!(!effects.merge(MachineEffects::crash(CrashCause::Abort)));
+        assert!(effects.contains(MachineEffects::crash(CrashCause::Trap)));
+        assert!(effects.contains(MachineEffects::crash(CrashCause::Abort)));
     }
 
     fn analyze_fixture(source: &str, query: SourceRewriteQuery) -> SourceRewriteAnalysis {
@@ -1287,6 +1212,49 @@ machine main() -> u64 blocks? {
             "must detect redundant blocks? on pure_helper: {:?}",
             analysis.findings
         );
+    }
+
+    #[test]
+    fn direct_calls_inherit_only_reachable_crash_causes() {
+        let source = "\
+machine outer(value: u64) -> u64 crashes? Trap crashes? Abort {
+    relay(value)
+}
+machine relay(value: u64) -> u64 crashes? Trap {
+    checked_value(value)
+}
+machine checked_value(value: u64) -> u64 crashes? Trap {
+    transition value == 0u64 {
+        true -> { crash Trap; },
+        false -> value
+    }
+}
+machine main() crashes? Trap crashes? Abort { let _result: u64 = outer(1u64); }
+";
+        let analysis = analyze_fixture(
+            source,
+            SourceRewriteQuery {
+                redundant_effect_clauses: true,
+                ..Default::default()
+            },
+        );
+        let mut removable = analysis
+            .findings
+            .iter()
+            .map(|finding| {
+                let SourceRewriteFindingKind::MachineCrashesOptOut { keyword_span } = finding.kind
+                else {
+                    panic!("unexpected finding: {finding:?}");
+                };
+                keyword_span.start
+            })
+            .collect::<Vec<_>>();
+        removable.sort_unstable();
+        let abort_clauses = source
+            .match_indices("crashes? Abort")
+            .map(|(start, _)| start);
+        assert_eq!(removable.len(), 2);
+        assert!(removable.into_iter().eq(abort_clauses));
     }
 
     #[test]
