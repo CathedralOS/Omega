@@ -1137,11 +1137,17 @@ machine OmegaScalarCompiler::pre_expr_safe(
 }
 
 machine OmegaScalarCompiler::pre_find_param(@mutable self, source: @[u8], state: i32, name: OmegaRelativeSpan) -> i32 {
+    return self.pre_find_param_in(source, state, name, self.parser);
+}
+
+machine OmegaScalarCompiler::pre_find_param_in(
+    @mutable self, source: @[u8], state: i32, name: OmegaRelativeSpan, syntax: OmegaParser
+) -> i32 {
     let first: i32 = self.state_first_parameter(state);
     transition true { true -> next(first, first + self.state_parameter_count(state)) }
     machine next(param: i32, limit: i32) {
         transition param < limit {
-            true -> compare(param, limit, self.parser.machine_parameters[self.parameter_syntax_row(param)].name)
+            true -> compare(param, limit, syntax.machine_parameters[self.parameter_syntax_row(param)].name)
             _ -> -1
         }
     }

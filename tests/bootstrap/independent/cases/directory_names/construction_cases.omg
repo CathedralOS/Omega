@@ -19,9 +19,11 @@ public machine populate_construction(
 
     let live_caller: @[u8] = "use {lib}/answer.omg; machine main() -> u8 { let kept: u8 = 42; let got: u8 = |answer|::answer(); transition got == 7 { true -> kept, _ -> got } }";
     let stores_local: @[u8] = "public machine answer() -> u8 { let temp: u8 = 7; temp }";
+    let forwarded: |run|::StoreAndEncoderOutcome = add_forwarded_contracts(move state);
+
     // All three aliases share a bucket. The repeated a0 is behind a3.
     let distinct: |run|::StoreAndEncoderOutcome = add_two_pkg_two_unit(
-        move state,
+        move forwarded,
         "distinct-import-aliases-in-one-bucket",
         "use {lib}/answer.omg as a0; use {lib}/answer.omg as a3; use {lib}/answer.omg as a6; machine main() -> u8 { |a0|::answer() }",
         provider,
@@ -139,6 +141,84 @@ public machine populate_construction(
     let s17: |run|::StoreAndEncoderOutcome = add_many_imports_case(move s16, "duplicate-alias-after-declaration", provider, 1u64);
     let s18: |run|::StoreAndEncoderOutcome = add_combined_imports(move s17, "imports-exceed-one-unit", provider, false);
     add_combined_imports(move s18, "imports-exceed-one-unit-invalid-tail", provider, true)
+
+    // Force indexed syntax. The callee precedes the wrapper, so its global
+    // state number is smaller than the first state of the wrapper file.
+    machine add_forwarded_contracts(
+        state: |run|::StoreAndEncoderOutcome
+    ) -> |run|::StoreAndEncoderOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let provider: @[u8] = "use relay.omg as app; machine main() -> u8 { |app|::relay(42u64, 7u64) as u8 } public machine take(x: u64, y: u64) -> u64 ensures result == x { x }";
+        transition state {
+            |run|::StoreAndEncoderOutcome::Failed { store, encoder } ->
+                |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+            |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
+                match |buf|::buffer_open(40960u64) {
+                    |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                    |buf|::BufferOpenOutcome::Ok { buffer } ->
+                        match |buf|::buffer_push_slice(move buffer, provider) {
+                            |buf|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |buf|::buffer_close(move kept);
+                                |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                            },
+                            |buf|::BufferGrowOutcome::Ok { buffer as loaded } ->
+                                match |buf|::buffer_push_repeat(move loaded, 32u8, 32768u64) {
+                                    |buf|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |buf|::buffer_close(move kept);
+                                        |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                    },
+                                    |buf|::BufferGrowOutcome::Ok { buffer as padded } -> {
+                                        let outcome: |run|::StoreAndEncoderOutcome = submit_pair(@padded, move store, move encoder);
+                                        |buf|::buffer_close(move padded);
+                                        outcome
+                                    }
+                                }
+                        }
+                }
+        }
+
+        machine submit_pair(
+            padded: @|buf|::ByteBuffer,
+            store: |run|::CaseStore,
+            encoder: |wire|::PacketEncoder
+        ) -> |run|::StoreAndEncoderOutcome
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@padded.run);
+            transition padded.length <= raw.length {
+                false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                true -> {
+                    let valid: |run|::StoreAndEncoderOutcome = |dir|::add_pair_case(
+                        |run|::StoreAndEncoderOutcome::Ok { store: move store, encoder: move encoder },
+                        "forward-earlier-file-contract",
+                        @raw[0..padded.length],
+                        "provider.omg",
+                        "use provider.omg as lib; public machine relay(a: u64, b: u64) -> u64 ensures result == a { |lib|::take(a, b) }",
+                        "relay.omg",
+                        true,
+                        42i32,
+                        0u64,
+                        0u64
+                    );
+                    |dir|::add_pair_case(
+                        move valid,
+                        "reject-swapped-earlier-file-contract",
+                        @raw[0..padded.length],
+                        "provider.omg",
+                        "use provider.omg as lib; public machine relay(a: u64, b: u64) -> u64 ensures result == a { |lib|::take(b, a) }",
+                        "relay.omg",
+                        false,
+                        2i32,
+                        1u64,
+                        69u64
+                    )
+                }
+            }
+        }
+    }
 
     machine add_two_pkg_two_unit(
         state: |run|::StoreAndEncoderOutcome,
