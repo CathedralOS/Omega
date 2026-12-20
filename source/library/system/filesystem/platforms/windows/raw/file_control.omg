@@ -4,7 +4,7 @@ use filesystem/platforms/windows/raw/file_control_native.omg as control_io;
 use filesystem/platforms/windows/raw/metadata.omg as classifier;
 use filesystem/platforms/windows/raw/metadata_native.omg as metadata_io;
 use filesystem/platforms/windows/raw/native.omg as win_io;
-use filesystem/platforms/windows/raw/paths.omg as windows_filesystem_paths;
+use text/platforms/windows/utf8.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
@@ -99,7 +99,7 @@ machine windows_filesystem_native_set_path_readonly(
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
     blocks? {
     mutable wide: [u16; 32768];
-    let count: i64 = |windows_filesystem_paths|::windows_wide_path(path as - |paths|::Path, @mutable wide);
+    let count: i64 = |utf8|::to_terminated_utf16(path as - |paths|::Path, @mutable wide[..]);
     wide[32767] = 0;
     transition count > 0 {
         true -> blocks? acquire(wide as + |win_io|::WindowsNativePath, readonly),

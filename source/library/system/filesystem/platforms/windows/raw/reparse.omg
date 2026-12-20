@@ -3,7 +3,7 @@ use filesystem/platforms/windows/raw/control.omg;
 use filesystem/platforms/windows/raw/metadata_native.omg as metadata_io;
 use filesystem/platforms/windows/raw/native.omg as win_io;
 use filesystem/platforms/windows/raw/path_query_native.omg as path_io;
-use filesystem/platforms/windows/raw/paths.omg as windows_filesystem_paths;
+use text/platforms/windows/utf8.omg;
 use filesystem/platforms/windows/raw/private_handles.omg as private_handle;
 use filesystem/platforms/windows/raw/reparse_data.omg;
 use filesystem/platforms/windows/raw/reparse_native.omg as reparse_io;
@@ -57,7 +57,7 @@ machine windows_filesystem_native_read_link(
     ) -> i64
         blocks? {
         mutable wide: [u16; 32768];
-        let units: i64 = |windows_filesystem_paths|::windows_wide_path(path as - |paths|::Path, @mutable wide);
+        let units: i64 = |utf8|::to_terminated_utf16(path as - |paths|::Path, @mutable wide[..]);
         wide[32767] = 0;
         transition units > 0 {
             true -> blocks? open(wide as + |win_io|::WindowsNativePath, output, count),

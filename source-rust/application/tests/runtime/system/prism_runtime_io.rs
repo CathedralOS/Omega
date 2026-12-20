@@ -957,6 +957,33 @@ fn windows_indexed_arguments_preserve_boundaries_and_utf16_errors() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_environment_preserves_utf8_sizes_and_distinguishes_empty_values() {
+    let scratch = TemporaryDirectory::create("omega_windows_environment", false).unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/arguments/run/windows_environment");
+    for target in ["windows_x86_64", "windows_arm64"] {
+        let executable = build_target(&fixture, target, &scratch.path().join(target));
+        if target == host_target() {
+            let output = Command::new(executable)
+                .env_clear()
+                .env("OMEGA_EMPTY", "")
+                .env(
+                    "OMEGA_TEST_A_NAME_LONGER_THAN_THIRTY_ONE_BYTES_é😀",
+                    format!("{}é😀", "a".repeat(4096)),
+                )
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "Windows environment: {}",
+                show(&output)
+            );
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_environment_reads_exact_names_and_executable_path() {

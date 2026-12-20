@@ -1,4 +1,4 @@
-use windows_filesystem_paths.omg as codec;
+use utf8.omg as codec;
 
 machine main() crashes? Trap terminates? {
     mutable input: [u8; 32770];
@@ -16,7 +16,7 @@ machine main() crashes? Trap terminates? {
     input[32768] = 130;
     input[32769] = 97;
     mutable output: [u16; 32768];
-    let encoded: i64 = |codec|::windows_wide_path(@input[0..32769], @mutable output);
+    let encoded: i64 = |codec|::to_terminated_utf16(@input[0..32769], @mutable output[..]);
     transition encoded == 32768 && output[0] == 92 && output[2] == 63
         && output[4096] == 92 && output[4097] == 97
         && output[32765] == 55357 && output[32766] == 56898 && output[32767] == 0 {
@@ -34,7 +34,7 @@ machine main() crashes? Trap terminates? {
         transition position % 64 == 0 { true -> 92, false -> 97 }
     }
     machine extra(input: @[u8; 32770], output: @mutable [u16; 32768]) crashes? Trap {
-        let too_long: i64 = |codec|::windows_wide_path(@input[..], output);
+        let too_long: i64 = |codec|::to_terminated_utf16(@input[..], @mutable output[..]);
         transition too_long == -1 { true -> done(), false -> bad() }
     }
     machine done() {}
