@@ -92,6 +92,15 @@ public boundary trait FloatSliceThreadHost {
         crashes? Abort;
 }
 
+public boundary trait ByteSliceThreadHost {
+    machine spawn_byte_slice_worker(
+        pool: @|pool_state|::WorkerPoolState
+    ) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort;
+}
+
 // Separate OS thread spawner for linear-disjoint strip worker pools (`strip_pool.omg`).
 // Kept distinct from `ThreadHost` so callers that do not use `StripWorkerTask`
 // do not pull it into their reachable requirement closure.

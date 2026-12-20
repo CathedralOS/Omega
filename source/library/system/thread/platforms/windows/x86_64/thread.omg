@@ -77,6 +77,20 @@ public WindowsFloatSliceWorkerEntry satisfies WindowsFloatSliceThreadEntry {
     }
 }
 
+public WindowsByteSliceWorkerEntry satisfies WindowsFloatSliceThreadEntry {
+    machine run(
+        pool: @|pool_state|::WorkerPoolState
+    ) -> u32
+        reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort {
+        blocks? |pool|::worker_pool_run_byte_slice_loop(pool);
+        0u32
+    }
+}
+
 boundary trait WindowsThreadIo {
     machine create_thread_slice_worker<const Entry: WindowsFloatSliceThreadEntry::run>(
         security_attributes: u64,
@@ -220,6 +234,19 @@ public WindowsFloatSliceThreadHost satisfies |thread|::FloatSliceThreadHost {
         mutable thread_id: u32 = 0u32;
         // Reserve >= 4 MiB stack per worker thread (`STACK_SIZE_PARAM_IS_A_RESERVATION`).
         WindowsThreadIo::create_thread_slice_worker::<WindowsFloatSliceWorkerEntry::run>(0u64, 4194304u64, pool, 65536u32, @mutable thread_id)
+    }
+}
+
+public WindowsByteSliceThreadHost satisfies |thread|::ByteSliceThreadHost {
+    machine spawn_byte_slice_worker(
+        pool: @|pool_state|::WorkerPoolState
+    ) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort {
+        mutable thread_id: u32 = 0u32;
+        // Reserve >= 4 MiB stack per worker thread (`STACK_SIZE_PARAM_IS_A_RESERVATION`).
+        WindowsThreadIo::create_thread_slice_worker::<WindowsByteSliceWorkerEntry::run>(0u64, 4194304u64, pool, 65536u32, @mutable thread_id)
     }
 }
 

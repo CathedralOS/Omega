@@ -742,3 +742,206 @@ fn resident_slice_dispatch_agrees_with_the_psi_matrix_vector_fixture() {
         "resident GEMV dispatch failed: {execution:?}"
     );
 }
+
+fn write_byte_slice_shards_project(dir: &std::path::Path) {
+    fs::write(
+        dir.join("build.omg"),
+        r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {omega}/language/core/memory/unsafe.omg as native_borrow;
+use {omega}/language/core/process/process_exit.omg as exit_process;
+use {system}/worker_pool/worker_pool.omg;
+use main.omg as application;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "byte_slice_shards_test" };
+    Build::enable_unsafe::<|native_borrow|::RawMemoryRead>(builder);
+    Build::enable_unsafe::<|native_borrow|::RawMemoryWrite>(builder);
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 4] = [
+        Build::service::<|core_wait|::WaitWake>(builder),
+        Build::service::<|native_borrow|::RawMemoryRead>(builder),
+        Build::service::<|native_borrow|::RawMemoryWrite>(builder),
+        Build::service::<|exit_process|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |application|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |application|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |application|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |application|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |application|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |application|::main);
+    Build::select_provider::<|worker_pool|::ByteSliceShardTask, |application|::RowXorShard>(builder, windows_x86_64);
+    Build::select_provider::<|worker_pool|::ByteSliceShardTask, |application|::RowXorShard>(builder, windows_arm64);
+    Build::select_provider::<|worker_pool|::ByteSliceShardTask, |application|::RowXorShard>(builder, linux_x86_64);
+    Build::select_provider::<|worker_pool|::ByteSliceShardTask, |application|::RowXorShard>(builder, linux_arm64);
+    Build::select_provider::<|worker_pool|::ByteSliceShardTask, |application|::RowXorShard>(builder, macos_arm64);
+    Build::select_provider::<|worker_pool|::ByteSliceShardTask, |application|::RowXorShard>(builder, macos_x86_64);
+}
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        dir.join("main.omg"),
+        r#"use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {omega}/language/core/memory/unsafe.omg as native_borrow;
+use {omega}/language/core/process/process_exit.omg as exit_process;
+use {system}/worker_pool/worker_pool.omg;
+use {system}/worker_pool/worker_pool_state.omg as pool_state;
+
+public RowXorShard satisfies |worker_pool|::ByteSliceShardTask {
+    machine run(
+        input0: @[u8],
+        input1: @[u8],
+        output: @mutable [u8],
+        output_offset: u64,
+        task_arg: u64
+    )
+        reaches none
+        terminates? {
+        loop_bytes(input0, input1, output, output_offset, (task_arg & 255u64) as u8, 0u64);
+
+        machine loop_bytes(
+            input0: @[u8], input1: @[u8], output: @mutable [u8],
+            base_off: u64, salt: u8, i: u64
+        ) reaches none terminates? {
+            transition i < output.length {
+                true -> {
+                    let g: u64 = base_off +% i;
+                    let a: u8 = match g < input0.length { true -> input0[g], false -> 0u8 };
+                    let b: u8 = match g < input1.length { true -> input1[g], false -> 0u8 };
+                    output[i] = (a +% b) ^ salt;
+                    loop_bytes(input0, input1, output, base_off, salt, i + 1u64)
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine main()
+    reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite + |exit_process|::ProcessExit
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    mutable in0: [u8; 4096];
+    mutable in1: [u8; 4096];
+    mutable out: [u8; 4096];
+    init_bufs(@mutable in0, @mutable in1, 0u64);
+
+    mutable pool: |pool_state|::WorkerPoolState;
+    |worker_pool|::initialize(@mutable pool);
+    let handles: |pool_state|::WorkerPoolHandles = blocks? |worker_pool|::start_byte_slice_workers(@pool, 3u64);
+    let workers: u64 = match handles.worker_count <= 64u64 { true -> handles.worker_count, false -> 64u64 };
+    blocks? |worker_pool|::dispatch_byte_slice_shards(@pool, workers, @in0[..], @in1[..], @mutable out[..], 64u64, 0x5Au64);
+    blocks? |worker_pool|::shutdown_byte_slice_workers(@pool, move handles);
+
+    let ok: bool = verify_out(@in0, @in1, @out, 0x5Au8, 0u64);
+    transition ok {
+        true -> |exit_process|::ProcessExit::exit_process(0),
+        false -> |exit_process|::ProcessExit::exit_process(1)
+    }
+
+    machine init_bufs(a: @mutable [u8; 4096], b: @mutable [u8; 4096], i: u64)
+    requires i <= 4096u64 terminates? {
+        transition i < 4096u64 {
+            true -> {
+                a[i] = ((i *% 7u64) & 255u64) as u8;
+                b[i] = ((i *% 13u64 +% 5u64) & 255u64) as u8;
+                init_bufs(a, b, i + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine verify_out(a: @[u8; 4096], b: @[u8; 4096], out: @[u8; 4096], salt: u8, i: u64) -> bool
+    requires i <= 4096u64 terminates? {
+        transition i < 4096u64 {
+            true -> {
+                let expected: u8 = (a[i] +% b[i]) ^ salt;
+                transition out[i] == expected {
+                    true -> verify_out(a, b, out, salt, i + 1u64),
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn byte_slice_shards_builds_across_hosted_targets_and_runs_natively_on_host() {
+    let scratch = TempDir::new("omega_byte_slice_shards_test");
+    let app_dir = scratch.path().join("app");
+    fs::create_dir(&app_dir).unwrap();
+    write_byte_slice_shards_project(&app_dir);
+
+    let library_root = workspace_root().join("source").join("library");
+    for target in [
+        "windows_x86_64",
+        "windows_arm64",
+        "linux_x86_64",
+        "linux_arm64",
+        "macos_arm64",
+        "macos_x86_64",
+    ] {
+        let out_dir = scratch.path().join(format!("out_{target}"));
+        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .current_dir(&app_dir)
+            .env("OMEGA_LIBRARY_ROOT", &library_root)
+            .env_remove("OMEGA_HOST_PACKAGE_LOCK")
+            .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
+            .stdin(Stdio::null())
+            .args([
+                "build",
+                "--target",
+                target,
+                "--build-dir",
+                out_dir.to_str().unwrap(),
+                "build.omg",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "native build failed for {target}:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let exe_name = if target.starts_with("windows") {
+            "omega-program.exe"
+        } else {
+            "omega-program"
+        };
+        let exe_path = out_dir.join(exe_name);
+        assert!(exe_path.is_file(), "missing exe for {target}");
+
+        let is_current_host = (cfg!(all(target_os = "windows", target_arch = "x86_64"))
+            && target == "windows_x86_64")
+            || (cfg!(all(target_os = "windows", target_arch = "aarch64"))
+                && target == "windows_arm64")
+            || (cfg!(all(target_os = "linux", target_arch = "x86_64")) && target == "linux_x86_64")
+            || (cfg!(all(target_os = "linux", target_arch = "aarch64")) && target == "linux_arm64")
+            || (cfg!(all(target_os = "macos", target_arch = "aarch64")) && target == "macos_arm64")
+            || (cfg!(all(target_os = "macos", target_arch = "x86_64")) && target == "macos_x86_64");
+
+        if is_current_host {
+            for iteration in 1..=10 {
+                let run = Command::new(&exe_path)
+                    .stdin(Stdio::null())
+                    .output()
+                    .unwrap();
+                assert!(
+                    run.status.success(),
+                    "native ByteSliceShardTask execution failed on {target} (run {iteration}): {run:?}"
+                );
+            }
+        }
+    }
+}

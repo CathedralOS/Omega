@@ -9,8 +9,10 @@ machine configure(
     Build::select_provider::<|thread|::ThreadHost, |macos_thread_impl|::DarwinThreadHost>(builder, macos_x86_64);
     Build::select_provider::<|thread|::TaskThreadHost, |macos_thread_impl|::DarwinTaskThreadHost>(builder, macos_arm64);
     Build::select_provider::<|thread|::FloatSliceThreadHost, |macos_thread_impl|::DarwinFloatSliceThreadHost>(builder, macos_arm64);
+    Build::select_provider::<|thread|::ByteSliceThreadHost, |macos_thread_impl|::DarwinByteSliceThreadHost>(builder, macos_arm64);
     Build::select_provider::<|thread|::TaskThreadHost, |macos_thread_impl|::DarwinTaskThreadHost>(builder, macos_x86_64);
     Build::select_provider::<|thread|::FloatSliceThreadHost, |macos_thread_impl|::DarwinFloatSliceThreadHost>(builder, macos_x86_64);
+    Build::select_provider::<|thread|::ByteSliceThreadHost, |macos_thread_impl|::DarwinByteSliceThreadHost>(builder, macos_x86_64);
     Build::select_provider::<|thread|::StripThreadHost, |macos_thread_impl|::DarwinStripThreadHost>(builder, macos_arm64);
     Build::select_provider::<|thread|::StripThreadHost, |macos_thread_impl|::DarwinStripThreadHost>(builder, macos_x86_64);
     Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create < |macos_thread_impl|::DarwinWorkerPoolEntry::run >>(
@@ -53,6 +55,16 @@ machine configure(
             }
         }
     );
+    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create_slice_worker < |macos_thread_impl|::DarwinByteSliceWorkerEntry::run >>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_pthread_create"
+            }
+        }
+    );
     Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create < |macos_thread_impl|::DarwinTaskWorkerEntry::run >>(
         builder,
         macos_x86_64,
@@ -64,6 +76,16 @@ machine configure(
         }
     );
     Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create_slice_worker < |macos_thread_impl|::DarwinFloatSliceWorkerEntry::run >>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_pthread_create"
+            }
+        }
+    );
+    Build::bind_native::<|macos_thread_impl|::DarwinThreadIo::pthread_create_slice_worker < |macos_thread_impl|::DarwinByteSliceWorkerEntry::run >>(
         builder,
         macos_x86_64,
         |native|::ForeignBinding::DllImport {
