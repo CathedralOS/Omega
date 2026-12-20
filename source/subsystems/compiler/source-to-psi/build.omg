@@ -228,6 +228,7 @@ machine build(
     _ = builder.tests.group::<|build_selection_protocol_test|::ProductDescriptionTests::run>();
     _ = builder.tests.group::<|retained_program_test|::RetainedProgramTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::LowerSourceBatchTests::run>();
+    _ = builder.tests.group::<|lower_source_batch_test|::InductiveSourceTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::ImportedApplicationTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::ProjectedLengthTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::MachineValueTests::run>();

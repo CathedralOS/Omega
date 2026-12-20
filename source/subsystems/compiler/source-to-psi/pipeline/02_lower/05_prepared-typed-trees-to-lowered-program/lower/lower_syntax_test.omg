@@ -4821,7 +4821,7 @@ public machine test_standalone_ranking_requires_current_unshadowed_catalog_path(
     require_ok(|ranking_inputs|::refusal(source, true, false, @tables, @resolved, @typed, @prepared, @declaration, owner as u64) == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 }
 
-public machine test_file_selected_bounded_distance_and_proof_only_inductive_twins()
+public machine test_file_selected_bounded_distance_twins()
     satisfies LowerSyntaxTests::run
     crashes? Trap {
     // 1. Unqualified `Nat::BoundedDistance` is admitted even under `has_file_selection = true`
@@ -4878,8 +4878,26 @@ public machine test_file_selected_bounded_distance_and_proof_only_inductive_twin
     tables.expressions.path_members[0] = |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 0, end: 10 },.. });
     tables.expressions.path_members[1] = |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 12, end: 27 },.. });
     require_ok(|ranking_inputs|::refusal(qual_source, true, true, @tables, @resolved, @typed, @prepared, @rank_decl, owner as u64) == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+}
 
-    // 2. Proof-only recursive inductive `boundary machine` (like `mul_comm_axiom(...) -> Nat`)
+public trait InductiveFieldTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_inductive_fields_and_proof_only_boundaries()
+    satisfies InductiveFieldTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let source: @[u8] = "Nat::BoundedDistance";
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    // Proof-only recursive inductive `boundary machine` (like `mul_comm_axiom(...) -> Nat`)
     //    emits no runtime code without LOWER_REFUSAL_MACHINE_SUPPLY, whereas a runtime
     //    `boundary machine` returning `u64` still refuses with LOWER_REFUSAL_MACHINE_SUPPLY.
     let nat_sym: u32 = |rside|::insert_symbol_raw(

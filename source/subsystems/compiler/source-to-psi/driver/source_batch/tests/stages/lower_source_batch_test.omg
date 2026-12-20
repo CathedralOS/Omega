@@ -3485,8 +3485,13 @@ public machine test_unary_float_negation_preserves_ieee754_negative_zero()
     }
 }
 
+public trait InductiveSourceTests {
+    machine run()
+        crashes? Trap;
+}
+
 public machine test_direct_recursion_cannot_hide_a_negative_function_field()
-    satisfies LowerSourceBatchTests::run
+    satisfies InductiveSourceTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
     let producer: @[u8] = "data Children = machine(index: u64) -> Tree; data Tree { case Leaf; case Next(prev: Tree); case Branch(children: Children); } machine main() {}";
