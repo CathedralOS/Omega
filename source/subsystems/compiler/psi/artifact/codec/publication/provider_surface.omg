@@ -205,6 +205,7 @@ machine retain_sources(
             _ -> {
                 input.boundary_machines[slot].source = |canon|::PublishedBoundarySource {
                     present: true,
+                    execution: source.execution,
                     package_key: source.package_key,
                     path: source.path,
                     requirement: requirement,

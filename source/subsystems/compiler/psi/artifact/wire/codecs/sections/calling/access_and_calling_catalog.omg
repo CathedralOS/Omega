@@ -238,10 +238,11 @@ public data BoundaryCallResultWire [copy] {
     multiplicity: u8;
 }
 
-// CheckedBoundaryCallable with Provider execution and no method arguments.
+// CheckedBoundaryCallable with no method arguments.
 // The source is also the callable saved in the proof scope.
 public data BoundarySource {
     present: bool;
+    execution: |execution|::Execution;
     source: |declarations|::CheckedMachineDeclaration;
 }
 
@@ -4608,7 +4609,7 @@ public machine encode_boundary_machine_with_scalar_requires(
     }
 }
 
-machine encode_provider_declaration(
+machine encode_boundary_declaration(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     header: @BoundaryMachineMinimalWire,
@@ -4643,7 +4644,7 @@ machine encode_provider_declaration(
                             writer.offset = encoded.next_offset;
                             let arguments: u8 = |wire|::write_len(writer, buffer, 0);
                             transition arguments == |codec|::CODEC_OK {
-                                true -> |execution|::write(writer, buffer, |execution|::Execution { tag: |execution|::PROVIDER,.. }),
+                                true -> |execution|::write(writer, buffer, declaration.execution),
                                 false -> arguments
                             }
                         }
@@ -4668,7 +4669,7 @@ machine encode_boundary_header(
         _ -> {
             let s0: u8 = |wire|::write_id(writer, buffer, header.boundary_id);
             let s1: u8 = match s0 == |codec|::CODEC_OK {
-                true -> encode_provider_declaration(writer, buffer, header, declaration, parameter_types),
+                true -> encode_boundary_declaration(writer, buffer, header, declaration, parameter_types),
                 false -> s0
             };
             let s2: u8 = match s1 == |codec|::CODEC_OK {

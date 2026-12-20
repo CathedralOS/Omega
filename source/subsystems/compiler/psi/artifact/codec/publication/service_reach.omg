@@ -3,6 +3,8 @@ use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acall;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use publication/canonical_publish.omg as canon;
+use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
+use {psi_declaration_encoding}/declarations/places.omg as types;
 use publication/domain_identities.omg;
 use publication/identity_table.omg;
 use publication/provider_identities.omg;
@@ -539,7 +541,7 @@ machine walk_boundary_machines(
                 false -> true,
                 true -> spec.kind == |acall|::BOUNDARY_REQUIREMENT_MACHINE && |structural_identities|::has_structural_type_id(input, spec.attachment, 0u64)
             };
-            transition spec.id > prev_id && tags_ok && att_ok && nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns {
+            transition spec.id > prev_id && tags_ok && att_ok && checked_execution(input, spec) && nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns {
                 false -> false,
                 _ -> {
                     transition ol > 0u64 && os <= input.name_len && ol <= input.name_len - os {
@@ -679,5 +681,40 @@ machine validate_root_service_reach(
                 }
             }
         }
+    }
+}
+
+// The scalar publisher produces provider declarations and the two sealed
+// stream primitives. The execution tag belongs to a checked callable, never
+// to a bare requirement, an ordinary provider method or a terminal exit.
+machine checked_execution(
+    input: @|canon|::CanonicalPublishInput,
+    spec: |canon|::PublishedBoundaryMachineSpec
+) -> bool {
+    let op: |execution|::Execution = spec.source.execution;
+    transition {
+        op.id != 0 || op.operation != 0 -> false,
+        op.tag == |execution|::PROVIDER -> true,
+        !|execution|::is_alpha_stream(op) || !spec.source.present || spec.has_attachment || spec.has_owning_service -> false,
+        spec.role != |acall|::BOUNDARY_ROLE_CALLABLE || spec.kind != |acall|::BOUNDARY_REQUIREMENT_MACHINE -> false,
+        spec.completion != |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN || spec.source.may_suspend || spec.struct_param_count != 0 -> false,
+        op.tag == |execution|::ALPHA_CONSOLE_READ_BYTE ->
+            spec.source.may_block && spec.param_order_count == 0 && spec.scalar_param_count == 0 && spec.result.tag == |decl_tags|::CALL_RESULT_SCALAR
+                && integer(spec.result.scalar_type, |types|::INT_WIRE_SIGNED, 32),
+        _ ->
+            !spec.source.may_block && spec.param_order_count == 1 && spec.scalar_param_count == 1 && spec.result.tag == |decl_tags|::CALL_RESULT_UNIT
+                && spec.first_scalar_param < input.boundary_scalar_params.length && integer(
+                input.boundary_scalar_params[spec.first_scalar_param],
+                |types|::INT_WIRE_UNSIGNED,
+                8
+            )
+    }
+
+    machine integer(
+        ty: |types|::ScalarTypeWire,
+        sign: u8,
+        width: u16
+    ) -> bool {
+        ty.tag == |types|::SCALAR_INTEGER && ty.sub_tag == sign && ty.width_bits == width
     }
 }
