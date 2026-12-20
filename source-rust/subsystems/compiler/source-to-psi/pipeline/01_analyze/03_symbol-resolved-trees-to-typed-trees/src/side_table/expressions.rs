@@ -1570,9 +1570,13 @@ impl<'input> SideTableTyper<'input> {
                     }
                 }
             }
-            ExpressionNode::Binary(binary) => {
-                self.type_binary_expression(binary.left, binary.operator, binary.right, span)
-            }
+            ExpressionNode::Binary(binary) => self.type_binary_expression(
+                binary.left,
+                binary.operator,
+                binary.right,
+                span,
+                expected_type,
+            ),
             ExpressionNode::Borrow(borrow) => {
                 let expected_referent = expected_type
                     .and_then(|ty| self.typed.type_pool.row(ty))

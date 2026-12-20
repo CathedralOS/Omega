@@ -576,6 +576,13 @@ machine resolve_callable_type(
     }
 }
 
+machine comparison_operator(
+    operator: |exprs|::BinaryOperator
+) -> bool {
+    let spelling: u8 = |exprs|::binary_spelling(operator);
+    spelling >= |semantics|::OP_EQUAL && spelling <= |semantics|::OP_GREATER_EQUAL
+}
+
 // construction_destinations::land_destination retains the receiving application
 // on the occurrence. An empty case needs no field substitution. Neither does
 // a lifetime-only constructor, whose fields have already been checked.
@@ -591,14 +598,15 @@ machine case_destination_type(
     transition {
         index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length ->
             actual,
-        // A literal or logical result can take a destination width. A stored
-        // value or a machine result already has its own carrier.
+        // Stored values and selected operator calls keep their declared carrier.
+        // Only built-in truth results can take a destination width.
         actual == |tside|::TYPE_BOOL && expected != actual && |tside|::type_kind(@typed.pool, expected) == |tside|::TY_KIND_BOOL -> {
             let fresh: bool = match tables.expressions.nodes[index - 1] {
                 |exprs|::ExpressionNode::Boolean { .. } -> true,
                 |exprs|::ExpressionNode::Unary { expression } -> expression.operator in |exprs|::UnaryOperator::LogicalNot,
                 |exprs|::ExpressionNode::Binary { expression } ->
-                    expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or,
+                    expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or || (comparison_operator(expression.operator)
+                        && resolved.expr_syms[index - 1] == |rside|::SYMBOL_NONE && typed.call_targets[index - 1] == 0),
                 _ -> false
             };
             transition fresh {
@@ -5346,7 +5354,7 @@ machine finish_expression_type(
                                         }
                                     }
                                 },
-                                expression.operator in |exprs|::BinaryOperator::Equal || expression.operator in |exprs|::BinaryOperator::NotEqual || expression.operator in |exprs|::BinaryOperator::Less || expression.operator in |exprs|::BinaryOperator::LessOrEqual || expression.operator in |exprs|::BinaryOperator::Greater || expression.operator in |exprs|::BinaryOperator::GreaterOrEqual ->
+                                comparison_operator(expression.operator) ->
                                     |ops|::comparison(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
                                 left_ty == |tside|::TYPE_ADDRESS || right_ty == |tside|::TYPE_ADDRESS ->
                                     |ops|::address(tables, resolved, parameters, expression, scoped, left_ty, right_ty, span_start, span_end, typed),

@@ -3269,6 +3269,7 @@ impl<'input> SideTableTyper<'input> {
         operator: BinaryOperator,
         right_handle: ExpressionHandle,
         span: SourceSpan,
+        expected_type: Option<TypeId>,
     ) -> Option<TypeId> {
         match operator {
             BinaryOperator::And | BinaryOperator::Or => {
@@ -3299,15 +3300,15 @@ impl<'input> SideTableTyper<'input> {
                     });
                 if self.needs_declared_operator(operator, left_handle, right_handle)
                     && !literal_comparison
-                    && self
-                        .lookup_operator_machine_return(
-                            operator,
-                            left_type,
-                            right_type,
-                            [left_handle, right_handle],
-                        )
-                        .is_none()
                 {
+                    if let Some(result) = self.lookup_operator_machine_return(
+                        operator,
+                        left_type,
+                        right_type,
+                        [left_handle, right_handle],
+                    ) {
+                        return Some(result);
+                    }
                     self.record_diagnostic(
                         TypeRefusalKind::TypeMismatch,
                         span,
@@ -3317,10 +3318,15 @@ impl<'input> SideTableTyper<'input> {
                     );
                     return None;
                 }
+                // Only a built-in result receives the Boolean destination.
+                // Operand inference and declared returns are independent of it.
+                let builtin_result = expected_type
+                    .filter(|&ty| self.typed.type_pool.kind(ty) == Some(TypeKind::Bool))
+                    .unwrap_or(TypeId::BOOL);
                 if let Some(unified) = self.unify_binary_types(left_type, right_type) {
                     let _ = self.apply_expected_type(left_handle, unified, left_type);
                     let _ = self.apply_expected_type(right_handle, unified, right_type);
-                    Some(TypeId::BOOL)
+                    Some(builtin_result)
                 } else if self.is_generic_parameter_type(left_type)
                     || self.is_generic_parameter_type(right_type)
                     || (self.typed.type_pool.is_integer(left_type)
@@ -3331,7 +3337,7 @@ impl<'input> SideTableTyper<'input> {
                         && self.typed.type_pool.peel_references(left_type)
                             == self.typed.type_pool.peel_references(right_type))
                 {
-                    Some(TypeId::BOOL)
+                    Some(builtin_result)
                 } else if let Some(return_type) = self.lookup_operator_machine_return(
                     operator,
                     left_type,
