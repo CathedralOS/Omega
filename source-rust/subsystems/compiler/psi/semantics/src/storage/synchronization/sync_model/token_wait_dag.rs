@@ -2,58 +2,47 @@
 //! consumption. The producer supplies every feasible site, including guard
 //! lifetimes with no explicit wait, and expands callback contracts at the call.
 
-use terminal_psi::StructuralPathSegment as Segment;
+use terminal_psi::types::descriptor_locations::{DescriptorLocation, may_overlap};
+use terminal_psi::{OverlappingFields, ResolvedStructuralPathSegment as Segment};
 
 /// Roots identify storage across the entire composition, never parameter
 /// numbers. Resolve borrows and paired endpoints to their common resource
 /// before projecting. An unresolved origin can alias any storage.
-#[derive(Clone, Copy, Debug)]
-pub struct PlacePath<'a> {
-    pub root: Option<usize>,
-    pub path: &'a [Segment],
+pub type PlacePath = DescriptorLocation<Option<usize>>;
+
+fn conflicts(fields: &OverlappingFields, left: &PlacePath, right: &PlacePath) -> bool {
+    match (left.root, right.root) {
+        (Some(first), Some(second)) => {
+            first == second && may_overlap(fields, &left.path, &right.path)
+        }
+        (None, _) | (_, None) => true,
+    }
 }
 
-impl PlacePath<'_> {
-    pub fn may_overlap(self, other: Self) -> bool {
-        match (self.root, other.root) {
-            (Some(left), Some(right)) => {
-                left == right && crate::structural_paths_may_overlap(self.path, other.path)
-            }
-            (None, _) | (_, None) => true,
-        }
-    }
+pub fn must_equal(left: &PlacePath, right: &PlacePath) -> bool {
+    left.root.is_some() && left == right && left.path.iter().all(exact_segment)
+}
 
-    pub fn must_equal(self, other: Self) -> bool {
-        self.root.is_some()
-            && self.root == other.root
-            && self.path == other.path
-            && self.path.iter().all(exact_segment)
+// Only accept a rank on the same concrete array. Every increasing edge
+// in a cyclic component must compare the same dimension.
+fn increasing_to(held: &PlacePath, other: &PlacePath, proved: bool) -> bool {
+    let (Some((before, left)), Some((after, right))) =
+        (held.path.split_last(), other.path.split_last())
+    else {
+        return false;
+    };
+    if held.root.is_none()
+        || held.root != other.root
+        || left != right
+        || !left.iter().all(exact_segment)
+    {
+        return false;
     }
-
-    // Only accept a rank on the same concrete array. Every increasing edge
-    // in a cyclic component must compare the same dimension.
-    fn increasing_to(self, other: Self, proved: bool) -> bool {
-        let (Some((before, left)), Some((after, right))) =
-            (self.path.split_last(), other.path.split_last())
-        else {
-            return false;
-        };
-        if self.root.is_none()
-            || self.root != other.root
-            || left != right
-            || !left.iter().all(exact_segment)
-        {
-            return false;
-        }
-        match (before, after) {
-            (Segment::FixedIndex(first), Segment::FixedIndex(second)) => first < second,
-            (
-                Segment::RuntimeIndex { .. },
-                Segment::RuntimeIndex { .. } | Segment::FixedIndex(_),
-            )
-            | (Segment::FixedIndex(_), Segment::RuntimeIndex { .. }) => proved,
-            _ => false,
-        }
+    match (before, after) {
+        (Segment::FixedIndex(first), Segment::FixedIndex(second)) => first < second,
+        (Segment::RuntimeIndex { .. }, Segment::RuntimeIndex { .. } | Segment::FixedIndex(_))
+        | (Segment::FixedIndex(_), Segment::RuntimeIndex { .. }) => proved,
+        _ => false,
     }
 }
 
@@ -76,12 +65,12 @@ pub enum Kind {
 #[derive(Clone, Copy)]
 pub struct Token<'a> {
     pub kind: Kind,
-    pub resource: PlacePath<'a>,
+    pub resource: &'a PlacePath,
 }
 
 #[derive(Clone, Copy)]
 pub struct Wait<'a> {
-    pub target: PlacePath<'a>,
+    pub target: &'a PlacePath,
     /// Live slots with checked strict index inequalities for this wait only.
     /// A runtime index identifier by itself provides no ordering evidence.
     pub smaller_slots: &'a [usize],
@@ -113,7 +102,7 @@ pub struct Site<'a> {
 }
 
 pub struct Handler<'a> {
-    pub lock: PlacePath<'a>,
+    pub lock: &'a PlacePath,
     /// Proven coverage for this source through release of the guard.
     pub covered_by_mask: bool,
 }
@@ -131,13 +120,13 @@ pub enum Failure {
 
 struct Edge<'a> {
     site: usize,
-    held: PlacePath<'a>,
-    target: PlacePath<'a>,
+    held: &'a PlacePath,
+    target: &'a PlacePath,
     increasing: bool,
 }
 
 /// Return the offending site index so callers retain their own Psi locations.
-pub fn verify(sites: &[Site<'_>]) -> Result<(), (usize, Failure)> {
+pub fn verify(fields: &OverlappingFields, sites: &[Site<'_>]) -> Result<(), (usize, Failure)> {
     let mut edges = Vec::new();
     for (site, snapshot) in sites.iter().enumerate() {
         let live = snapshot.live;
@@ -174,7 +163,11 @@ pub fn verify(sites: &[Site<'_>]) -> Result<(), (usize, Failure)> {
                     site,
                     held,
                     target: wait.target,
-                    increasing: held.increasing_to(wait.target, wait.smaller_slots.contains(&slot)),
+                    increasing: increasing_to(
+                        held,
+                        wait.target,
+                        wait.smaller_slots.contains(&slot),
+                    ),
                 });
             }
             if token.kind == Kind::Guard {
@@ -191,8 +184,8 @@ pub fn verify(sites: &[Site<'_>]) -> Result<(), (usize, Failure)> {
             }
         }
     }
-    if let Some(site) = cycle(&edges, PlacePath::may_overlap) {
-        return Err(match cycle(&edges, PlacePath::must_equal) {
+    if let Some(site) = cycle(&edges, |left, right| conflicts(fields, left, right)) {
+        return Err(match cycle(&edges, must_equal) {
             Some(definite) => (definite, Failure::Cycle),
             None => (site, Failure::UnprovedAlias),
         });
@@ -206,7 +199,7 @@ pub fn verify(sites: &[Site<'_>]) -> Result<(), (usize, Failure)> {
 // quadratic comparisons, with no recursion on user-controlled graph depth.
 fn cycle<'a>(
     edges: &[Edge<'a>],
-    adjacent: fn(PlacePath<'a>, PlacePath<'a>) -> bool,
+    adjacent: impl Fn(&'a PlacePath, &'a PlacePath) -> bool,
 ) -> Option<usize> {
     let mut seen = vec![false; edges.len()];
     let mut finished = Vec::with_capacity(edges.len());
@@ -242,7 +235,8 @@ fn cycle<'a>(
         let mut unordered = None;
         while let Some(current) = pending.pop() {
             let edge = &edges[current];
-            if !edge.increasing || edge.held.path.len() != edges[start].held.path.len() {
+            let array = |place: &'a PlacePath| place.path.split_last().map(|(_, prefix)| prefix);
+            if !edge.increasing || array(edge.held) != array(edges[start].held) {
                 unordered = Some(edge.site);
             }
             for (index, predecessor) in edges.iter().enumerate() {
@@ -268,16 +262,32 @@ mod tests {
     use Effect::*;
     use Kind::*;
     use Segment::*;
-    use terminal_psi::TerminalIdentityIndex;
-
-    fn place(root: usize) -> PlacePath<'static> {
-        PlacePath {
-            root: Some(root),
-            path: &[],
-        }
+    use semantic_vocabulary::StructuralFieldId;
+    fn verify(sites: &[Site<'_>]) -> Result<(), (usize, Failure)> {
+        super::verify(&OverlappingFields::default(), sites)
+    }
+    fn aliases(left: &PlacePath, right: &PlacePath) -> bool {
+        conflicts(&OverlappingFields::default(), left, right)
     }
 
-    fn token(kind: Kind, resource: PlacePath<'_>) -> Token<'_> {
+    fn place(root: usize) -> &'static PlacePath {
+        const fn resource(root: usize) -> PlacePath {
+            PlacePath {
+                root: Some(root),
+                path: Vec::new(),
+            }
+        }
+        static RESOURCES: [PlacePath; 5] = [
+            resource(0),
+            resource(1),
+            resource(2),
+            resource(3),
+            resource(4),
+        ];
+        &RESOURCES[root]
+    }
+
+    fn token(kind: Kind, resource: &PlacePath) -> Token<'_> {
         Token { kind, resource }
     }
 
@@ -289,7 +299,7 @@ mod tests {
         }
     }
 
-    fn request(target: PlacePath<'_>) -> super::Wait<'_> {
+    fn request(target: &PlacePath) -> super::Wait<'_> {
         super::Wait {
             target,
             smaller_slots: &[],
@@ -298,52 +308,53 @@ mod tests {
 
     #[test]
     fn overlap_is_symmetric_but_not_transitive_and_equality_requires_precision() {
-        let field = |number| Field(TerminalIdentityIndex(number));
+        let field = |number| Field(StructuralFieldId::new(number).unwrap());
         let projections = [
             vec![],
             vec![field(1)],
             vec![field(2)],
             vec![field(1), FixedIndex(0)],
-            vec![field(1), AllElements],
+            vec![field(1), AnyElement],
             vec![field(1), FixedIndex(1)],
         ];
         let mut paths: Vec<_> = projections
-            .iter()
+            .into_iter()
             .map(|path| PlacePath {
                 root: Some(0),
                 path,
             })
             .collect();
         paths.extend([
-            place(1),
+            place(1).clone(),
             PlacePath {
                 root: None,
-                path: &[],
+                path: vec![],
             },
-            place(0),
+            place(0).clone(),
         ]);
+        let paths: Vec<_> = paths.iter().collect();
         for &left in &paths {
-            assert!(left.may_overlap(left));
+            assert!(aliases(left, left));
             for &right in &paths {
-                assert_eq!(left.may_overlap(right), right.may_overlap(left));
-                assert_eq!(left.must_equal(right), right.must_equal(left));
-                if left.must_equal(right) {
-                    assert!(left.may_overlap(right));
+                assert_eq!(aliases(left, right), aliases(right, left));
+                assert_eq!(must_equal(left, right), must_equal(right, left));
+                if must_equal(left, right) {
+                    assert!(aliases(left, right));
                     for &third in &paths {
-                        assert!(!right.must_equal(third) || left.must_equal(third));
+                        assert!(!must_equal(right, third) || must_equal(left, third));
                     }
                 }
             }
         }
-        assert!(paths[0].must_equal(paths[8]));
-        assert!(paths[0].may_overlap(paths[1]));
-        assert!(!paths[0].must_equal(paths[1]));
-        assert!(!paths[1].may_overlap(paths[2]));
-        assert!(paths[3].may_overlap(paths[4]) && paths[4].may_overlap(paths[5]));
-        assert!(!paths[3].may_overlap(paths[5]));
-        assert!(!paths[4].must_equal(paths[4]));
-        assert!(paths[7].may_overlap(paths[6]));
-        assert!(!paths[7].must_equal(paths[7]));
+        assert!(must_equal(paths[0], paths[8]));
+        assert!(aliases(paths[0], paths[1]));
+        assert!(!must_equal(paths[0], paths[1]));
+        assert!(!aliases(paths[1], paths[2]));
+        assert!(aliases(paths[3], paths[4]) && aliases(paths[4], paths[5]));
+        assert!(!aliases(paths[3], paths[5]));
+        assert!(!must_equal(paths[4], paths[4]));
+        assert!(aliases(paths[7], paths[6]));
+        assert!(!must_equal(paths[7], paths[7]));
         assert_eq!(
             verify(&[site(&[token(Guard, paths[1])], Wait(request(paths[2])))]),
             Ok(())
@@ -481,19 +492,28 @@ mod tests {
     #[test]
     fn indexed_locks_require_pair_specific_order_and_keep_cross_resource_edges() {
         let index = |number| RuntimeIndex {
-            index: semantic_vocabulary::ValueId::new(number).unwrap(),
-            obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+            selector: semantic_vocabulary::ValueId::new(number).unwrap(),
         };
-        let first = PlacePath {
+        let first = &PlacePath {
             root: Some(0),
-            path: &[index(1)],
+            path: vec![index(1)],
         };
-        let second = PlacePath {
+        let second = &PlacePath {
             root: Some(0),
-            path: &[index(2)],
+            path: vec![index(2)],
         };
-        assert!(first.may_overlap(second));
-        assert!(!first.must_equal(first));
+        assert!(aliases(first, second));
+        assert!(!must_equal(first, first));
+        let field = |number| Field(StructuralFieldId::new(number).unwrap());
+        let left = PlacePath {
+            root: Some(0),
+            path: vec![index(1), field(1)],
+        };
+        let right = PlacePath {
+            root: Some(0),
+            path: vec![index(2), field(2)],
+        };
+        assert!(!aliases(&left, &right));
         let live = [token(Guard, first), token(Guard, first)];
         let ordered = super::Wait {
             target: second,
@@ -509,13 +529,13 @@ mod tests {
             verify(&[site(&live, Wait(ordered))]),
             Err((0, Failure::UnprovedAlias))
         );
-        let high = PlacePath {
+        let high = &PlacePath {
             root: Some(0),
-            path: &[FixedIndex(8)],
+            path: vec![FixedIndex(8)],
         };
-        let low = PlacePath {
+        let low = &PlacePath {
             root: Some(0),
-            path: &[FixedIndex(1)],
+            path: vec![FixedIndex(1)],
         };
         let high_guard = [token(Guard, high)];
         let descending = || site(&high_guard, Wait(request(low)));
