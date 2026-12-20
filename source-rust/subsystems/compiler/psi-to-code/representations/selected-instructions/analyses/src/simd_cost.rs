@@ -18,6 +18,31 @@
 mod profiles;
 pub use profiles::SimdProfile;
 
+/// Front-end decode, op-cache, and loop-body byte budgets for one CPU microarchitecture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrontendBudget {
+    /// Peak decoded instructions / micro-ops dispatched per cycle.
+    pub issue_width: u32,
+    /// Hot-loop decoded-op ceiling before op-cache / loop-stream-detector thrash penalty.
+    pub hot_loop_op_limit: u32,
+    /// Hot-loop encoded byte ceiling before I-cache / op-cache line pressure penalty.
+    pub hot_loop_byte_limit: u32,
+    /// Penalty in quarter-cycles per excess decoded op above `hot_loop_op_limit`.
+    pub excess_op_penalty_q4: u32,
+}
+
+impl FrontendBudget {
+    /// Quarter-cycle penalty for a loop body exceeding the op-cache or byte budget.
+    pub const fn penalty_q4(self, decoded_ops: u32, encoded_bytes: u32) -> u32 {
+        let excess_ops = decoded_ops.saturating_sub(self.hot_loop_op_limit);
+        let op_penalty = excess_ops.saturating_mul(self.excess_op_penalty_q4);
+        let excess_bytes = encoded_bytes.saturating_sub(self.hot_loop_byte_limit);
+        // Charge 1 quarter-cycle per 16 excess bytes (one cache-fetch granule).
+        let byte_penalty = excess_bytes.div_ceil(16);
+        op_penalty.saturating_add(byte_penalty)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OpCost {
     /// Cycles from a ready input to a usable result.

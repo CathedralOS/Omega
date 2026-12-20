@@ -6,12 +6,13 @@
 // `wiki/benchmarks/simd_target_costs.md`. Arithmetic issue times round to quarter cycles,
 // while memory and dispatch ceilings divide whole groups by exact port rates.
 
-use super::{OpCost, RegisterBudget};
+use super::{FrontendBudget, OpCost, RegisterBudget};
 use target::{Architecture, NativeTarget, ObjectFormat};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SimdProfile {
     pub registers: RegisterBudget,
+    pub frontend: FrontendBudget,
     pub zero: OpCost,
     pub copy: OpCost,
     pub int_alu: OpCost,
@@ -35,6 +36,20 @@ pub struct SimdProfile {
     pub narrow: OpCost,
     pub widen: OpCost,
     pub widen_high: OpCost,
+    /// In-lane byte/element shuffle (`vpshufb`, `vpunpck*`, NEON `TBL`/`UZP`/`TRN`).
+    pub shuffle_in_lane: OpCost,
+    /// Cross-128-bit-lane permute (`vpermq`, `vperm2i128`, `vpermd`).
+    pub permute_cross_lane: OpCost,
+    /// 128-bit lane insert from register (`vinserti128 ymm, ymm, xmm, 1`).
+    pub lane_insert_reg: OpCost,
+    /// 128-bit lane insert from memory (`vinserti128 ymm, ymm, m128, 1`).
+    pub lane_insert_mem: OpCost,
+    /// 128-bit lane extract to register (`vextracti128 xmm, ymm, 1`).
+    pub lane_extract_reg: OpCost,
+    /// 128-bit lane extract to memory (`vextracti128 m128, ymm, 1`).
+    pub lane_extract_mem: OpCost,
+    /// Number of independent shuffle/permute execution ports per cycle.
+    pub shuffle_ports: u32,
     // Peak independent register transfers and front-end instructions per
     // cycle. A pair consumes one instruction and two transfer slots.
     loads: u32,
@@ -48,6 +63,12 @@ impl SimdProfile {
     // issue rates. They do not measure f64x2 or fused operations.
     pub const APPLE_M4: Self = Self {
         registers: RegisterBudget::M4,
+        frontend: FrontendBudget {
+            issue_width: 10,
+            hot_loop_op_limit: 192,
+            hot_loop_byte_limit: 768,
+            excess_op_penalty_q4: 1,
+        },
         zero: OpCost::new(1, 1),
         copy: OpCost::new(1, 1),
         int_alu: OpCost::M4_VECTOR_ALU,
@@ -68,6 +89,13 @@ impl SimdProfile {
         narrow: OpCost::new(2, 2),
         widen: OpCost::new(2, 2),
         widen_high: OpCost::new(2, 2),
+        shuffle_in_lane: OpCost::new(2, 1),
+        permute_cross_lane: OpCost::new(2, 2),
+        lane_insert_reg: OpCost::new(2, 1),
+        lane_insert_mem: OpCost::new(4, 2),
+        lane_extract_reg: OpCost::new(2, 1),
+        lane_extract_mem: OpCost::new(2, 2),
+        shuffle_ports: 4,
         loads: 3,
         stores: 2,
         transfers: 4,
@@ -84,6 +112,12 @@ impl SimdProfile {
             vector: 28,
             gpr_spill_cycles: 5,
             vector_spill_cycles: 8,
+        },
+        frontend: FrontendBudget {
+            issue_width: 8,
+            hot_loop_op_limit: 128,
+            hot_loop_byte_limit: 512,
+            excess_op_penalty_q4: 1,
         },
         zero: OpCost::new(2, 1),
         copy: OpCost::new(2, 1),
@@ -105,6 +139,13 @@ impl SimdProfile {
         narrow: OpCost::new(4, 2),
         widen: OpCost::new(2, 2),
         widen_high: OpCost::new(2, 2),
+        shuffle_in_lane: OpCost::new(2, 2),
+        permute_cross_lane: OpCost::new(2, 2),
+        lane_insert_reg: OpCost::new(2, 2),
+        lane_insert_mem: OpCost::new(5, 2),
+        lane_extract_reg: OpCost::new(2, 2),
+        lane_extract_mem: OpCost::new(3, 2),
+        shuffle_ports: 2,
         loads: 3,
         stores: 2,
         transfers: 3,
@@ -114,6 +155,12 @@ impl SimdProfile {
     // Arm Neoverse N2 r0p3 SOG, issue 5.0, tables 3-23, 3-25, 3-27,
     // 3-29, 3-33 and §4.1. https://support.arm.com/documentation/109914/0500/
     pub const ARM64_NEOVERSE_N2: Self = Self {
+        frontend: FrontendBudget {
+            issue_width: 5,
+            hot_loop_op_limit: 96,
+            hot_loop_byte_limit: 384,
+            excess_op_penalty_q4: 2,
+        },
         zero: OpCost::new(2, 2),
         copy: OpCost::new(2, 2),
         int_alu: OpCost::new(2, 2),
@@ -132,6 +179,13 @@ impl SimdProfile {
         narrow: OpCost::new(4, 4),
         widen: OpCost::new(2, 4),
         widen_high: OpCost::new(2, 4),
+        shuffle_in_lane: OpCost::new(2, 4),
+        permute_cross_lane: OpCost::new(2, 4),
+        lane_insert_reg: OpCost::new(2, 4),
+        lane_insert_mem: OpCost::new(5, 4),
+        lane_extract_reg: OpCost::new(2, 4),
+        lane_extract_mem: OpCost::new(3, 4),
+        shuffle_ports: 1,
         dispatch: 5,
         ..Self::ARM64_NEOVERSE_V2
     };
@@ -147,6 +201,12 @@ impl SimdProfile {
             vector: 14,
             gpr_spill_cycles: 6,
             vector_spill_cycles: 9,
+        },
+        frontend: FrontendBudget {
+            issue_width: 6,
+            hot_loop_op_limit: 96,
+            hot_loop_byte_limit: 512,
+            excess_op_penalty_q4: 2,
         },
         zero: OpCost::new(0, 1),
         copy: OpCost::new(0, 1),
@@ -169,6 +229,13 @@ impl SimdProfile {
         narrow: OpCost::new(2, 2),
         widen: OpCost::new(2, 2),
         widen_high: OpCost::new(3, 3),
+        shuffle_in_lane: OpCost::new(1, 2),
+        permute_cross_lane: OpCost::new(3, 2),
+        lane_insert_reg: OpCost::new(3, 2),
+        lane_insert_mem: OpCost::new(7, 2),
+        lane_extract_reg: OpCost::new(3, 2),
+        lane_extract_mem: OpCost::new(3, 4),
+        shuffle_ports: 2,
         loads: 2,
         stores: 1,
         transfers: 3,
@@ -181,6 +248,12 @@ impl SimdProfile {
         registers: RegisterBudget {
             vector_spill_cycles: 5,
             ..Self::X86_64_ZEN4.registers
+        },
+        frontend: FrontendBudget {
+            issue_width: 4,
+            hot_loop_op_limit: 64,
+            hot_loop_byte_limit: 384,
+            excess_op_penalty_q4: 2,
         },
         // VMOVAPS can take zero or one cycle on Intel.
         copy: OpCost::new(1, 1),
@@ -197,18 +270,32 @@ impl SimdProfile {
         narrow: OpCost::new(1, 4),
         widen: OpCost::new(1, 4),
         widen_high: OpCost::new(2, 8),
+        shuffle_in_lane: OpCost::new(1, 4),
+        permute_cross_lane: OpCost::new(3, 4),
+        lane_insert_reg: OpCost::new(3, 4),
+        lane_insert_mem: OpCost::new(7, 4),
+        lane_extract_reg: OpCost::new(3, 4),
+        lane_extract_mem: OpCost::new(3, 4),
+        shuffle_ports: 1,
         ..Self::X86_64_ZEN4
     };
 
     // https://uops.info/csv/ADL-P-Measurements.csv
     // Alder Lake performance cores. No separate Raptor Lake dataset.
     pub const X86_64_ALDER_LAKE_P: Self = Self {
+        frontend: FrontendBudget {
+            issue_width: 6,
+            hot_loop_op_limit: 80,
+            hot_loop_byte_limit: 448,
+            excess_op_penalty_q4: 2,
+        },
         sse_mul_i32: Some(OpCost::new(10, 4)),
         f32_alu: OpCost::new(2, 2),
         f64_alu: OpCost::new(2, 2),
         narrow: OpCost::new(3, 4),
         widen: OpCost::new(1, 2),
         widen_high: OpCost::new(2, 4),
+        lane_extract_mem: OpCost::new(3, 2),
         loads: 3,
         stores: 2,
         transfers: 5,
@@ -226,6 +313,12 @@ impl SimdProfile {
             vector: 28,
             gpr_spill_cycles: 5,
             vector_spill_cycles: 8,
+        },
+        frontend: FrontendBudget {
+            issue_width: 4,
+            hot_loop_op_limit: 64,
+            hot_loop_byte_limit: 256,
+            excess_op_penalty_q4: 2,
         },
         zero: OpCost::new(2, 2),
         copy: OpCost::new(2, 2),
@@ -247,6 +340,13 @@ impl SimdProfile {
         narrow: OpCost::new(4, 4),
         widen: OpCost::new(2, 2),
         widen_high: OpCost::new(2, 2),
+        shuffle_in_lane: OpCost::new(3, 4),
+        permute_cross_lane: OpCost::new(4, 4),
+        lane_insert_reg: OpCost::new(4, 4),
+        lane_insert_mem: OpCost::new(6, 4),
+        lane_extract_reg: OpCost::new(4, 4),
+        lane_extract_mem: OpCost::new(4, 4),
+        shuffle_ports: 1,
         loads: 2,
         stores: 1,
         transfers: 2,
@@ -263,6 +363,19 @@ impl SimdProfile {
             gpr_spill_cycles: 5,
             vector_spill_cycles: 6,
         },
+        frontend: FrontendBudget {
+            issue_width: 4,
+            hot_loop_op_limit: 64,
+            hot_loop_byte_limit: 256,
+            excess_op_penalty_q4: 2,
+        },
+        shuffle_in_lane: OpCost::new(2, 4),
+        permute_cross_lane: OpCost::new(3, 4),
+        lane_insert_reg: OpCost::new(3, 4),
+        lane_insert_mem: OpCost::new(6, 4),
+        lane_extract_reg: OpCost::new(3, 4),
+        lane_extract_mem: OpCost::new(3, 4),
+        shuffle_ports: 1,
         ..Self::APPLE_M4
     };
 
@@ -309,6 +422,21 @@ impl SimdProfile {
                     .div_ceil(self.transfers),
             )
             .max(instructions.saturating_mul(4).div_ceil(self.dispatch))
+    }
+
+    /// Quarter-cycles of shuffle/permute port pressure for `shuffles` independent ops.
+    pub const fn shuffle_issue_q4(&self, shuffles: u32) -> u32 {
+        let ports = if self.shuffle_ports == 0 {
+            1
+        } else {
+            self.shuffle_ports
+        };
+        shuffles.saturating_mul(4).div_ceil(ports)
+    }
+
+    /// Quarter-cycle penalty for a loop body exceeding the front-end op-cache or byte ceiling.
+    pub const fn frontend_penalty_q4(&self, decoded_ops: u32, encoded_bytes: u32) -> u32 {
+        self.frontend.penalty_q4(decoded_ops, encoded_bytes)
     }
 }
 
@@ -481,5 +609,28 @@ mod tests {
         );
         assert_eq!(SimdProfile::RISCV64_RVV.loop_issue_q4(2, 0, 4), 4);
         assert_eq!(SimdProfile::RISCV64_RVV.loop_issue_q4(2, 1, 4), 6);
+    }
+
+    #[test]
+    fn lane_insert_extract_shuffle_ports_and_frontend_budgets_distinguish_zen4_and_m4() {
+        let zen4 = SimdProfile::X86_64_ZEN4;
+        let m4 = SimdProfile::APPLE_M4;
+        let skylake = SimdProfile::X86_64_SKYLAKE;
+
+        // Zen 4 has 2 shuffle ports vs Skylake's 1 and Apple M4's 4.
+        assert_eq!(zen4.shuffle_issue_q4(4), 8);
+        assert_eq!(skylake.shuffle_issue_q4(4), 16);
+        assert_eq!(m4.shuffle_issue_q4(4), 4);
+
+        // Memory-form lane insert carries load latency on top of reg-form insert.
+        assert!(zen4.lane_insert_mem.latency > zen4.lane_insert_reg.latency);
+        assert!(m4.lane_insert_mem.latency > m4.lane_insert_reg.latency);
+
+        // Frontend hot-loop budget: zero penalty inside limit, nonzero above.
+        assert_eq!(zen4.frontend_penalty_q4(96, 512), 0);
+        assert!(zen4.frontend_penalty_q4(112, 512) > 0);
+        assert!(zen4.frontend_penalty_q4(96, 600) > 0);
+        assert_eq!(m4.frontend_penalty_q4(128, 600), 0);
+        assert!(m4.frontend_penalty_q4(220, 800) > 0);
     }
 }
