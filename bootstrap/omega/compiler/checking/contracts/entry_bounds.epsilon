@@ -6677,6 +6677,64 @@ machine OmegaScalarCompiler::prove_scaled_order(
     machine step_check(r_base: i32) {
         transition self.order_shift(right_arg, r_base) == 1 {
             true -> step_left(r_base)
+            _ -> scaled_mul_start(self.immutable_value_source(left_arg), 1)
+        }
+    }
+    machine scaled_mul_start(expr: i32, allow_call: i32) {
+        transition expr >= 0 {
+            true -> scaled_mul_kind(expr, allow_call)
+            _ -> 0
+        }
+    }
+    machine scaled_mul_kind(expr: i32, allow_call: i32) {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::ExactWordArithmetic -> scaled_mul_bin(expr)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> scaled_mul_bin(expr)
+            OmegaCheckedValueKind::Call -> scaled_mul_call(expr, allow_call)
+            _ -> 0
+        }
+    }
+    machine scaled_mul_call(expr: i32, allow_call: i32) {
+        transition allow_call == 1 {
+            true -> scaled_mul_call_arg(self.call_result_upper_arg(state_index, expr))
+            _ -> 0
+        }
+    }
+    machine scaled_mul_call_arg(arg: i32) {
+        transition (arg >= 0) && (self.pure_value(arg) == 1) &&
+            (self.stable_predicate(state_index, arg) == 1) {
+            true -> scaled_mul_start(self.immutable_value_source(arg), 0)
+            _ -> 0
+        }
+    }
+    machine scaled_mul_bin(expr: i32) {
+        let row: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[expr].payload0];
+        transition (omega_unsigned_width(self.cell_types[98304 + expr]) > 0) &&
+            (self.cell_types[98304 + expr] == self.cell_types[98304 + right_arg]) {
+            true -> scaled_mul_op(row)
+            _ -> 0
+        }
+    }
+    machine scaled_mul_op(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Multiply -> scaled_mul_check(row, row.left, row.right, 1)
+            _ -> 0
+        }
+    }
+    machine scaled_mul_check(row: OmegaBinaryExpressionSyntax, base_expr: i32, lit_expr: i32, retry: i32) {
+        let lit_val: i32 = self.interval_literal(lit_expr);
+        transition (lit_val >= 0) && (omega_u32_scale_le(lit_val, scale) == 1) &&
+            (self.cell_types[98304 + base_expr] == self.cell_types[98304 + right_arg]) &&
+            (self.stable_predicate(state_index, base_expr) == 1) &&
+            ((self.same_unsigned_value(base_expr, right_arg) == 1) ||
+             (self.same_scalar_place(base_expr, right_arg) == 1)) {
+            true -> 1
+            _ -> scaled_mul_retry(row, retry)
+        }
+    }
+    machine scaled_mul_retry(row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition retry {
+            1 -> scaled_mul_check(row, row.right, row.left, 0)
             _ -> 0
         }
     }
