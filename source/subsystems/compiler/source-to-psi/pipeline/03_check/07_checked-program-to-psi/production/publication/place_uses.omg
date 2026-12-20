@@ -17,7 +17,10 @@ machine writable_record_root(
     workspace: @|publisher|::CanonicalPsiPublishWorkspace
 ) -> bool {
     let id: u64 = root.arg_a as u64;
-    transition root.op == |lowered_ir|::OP_LOAD_LOCAL && id > 0 && id <= program.local_count && id <= program.locals.length && id <= workspace.local_places.length {
+    // Projection tracing can reach a load outside the current machine.
+    // Its old place ID must never authorize a write here.
+    transition root.op == |lowered_ir|::OP_LOAD_LOCAL && id > workspace.local_start && id <= workspace.local_end && id <= program.local_count
+            && id <= program.locals.length && id <= workspace.local_places.length {
         false -> false,
         true -> {
             let local: |lowered_ir|::LoweredLocal = program.locals[id - 1];

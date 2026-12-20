@@ -44,7 +44,7 @@ machine translate_program(
         !|scalar_operations|::proved_arithmetic(program, verdict, 0) -> |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
         _ -> {
             workspace.storage_types = zero_value::<|storage|::TypeMap>();
-            |value_bindings|::reset_value_remap(@mutable workspace.value_places[..], @mutable workspace.val_remap[..], @mutable workspace.val_types[..], 0);
+            |value_bindings|::reset_bindings(@mutable workspace.value_places[..], @mutable workspace.val_remap[..], @mutable workspace.val_types[..], 0);
             workspace.needs_value = zero_value::<[bool; |lowered_ir|::MAX_LOWERED_INSTS]>();
             workspace.changed_homes = zero_value::<[bool; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES]>();
             workspace.last_storage_use = zero_value::<[u32; |lowered_ir|::MAX_LOWERED_LOCALS]>();
@@ -73,8 +73,23 @@ machine translate_program(
     }
 }
 
-// Stage 06 checks the normalized interval. Bind it back to the
-// authored comparison before attaching that proposition to a ValueId.
+machine begin_local_bindings(
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    first: u64,
+    count: u64
+)
+    requires first <= |lowered_ir|::MAX_LOWERED_LOCALS && count <= |lowered_ir|::MAX_LOWERED_LOCALS - first {
+    let end: u64 = first + count;
+    workspace.local_start = first;
+    workspace.local_end = end;
+    |value_bindings|::reset_bindings(
+        @mutable workspace.local_places[first..end],
+        @mutable workspace.local_val[first..end],
+        @mutable workspace.local_types[first..end],
+        0
+    )
+}
+
 machine translate_machines(
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     typed: @|typed_table|::TypedSyntaxSideTable,
@@ -126,13 +141,6 @@ machine translate_machines(
                                 false -> |publisher|::CANONICAL_PUB_INVALID_OPERAND
                             },
                         false -> {
-                            |value_bindings|::reset_local_bindings(
-                                @mutable workspace.local_places[..],
-                                @mutable workspace.local_val[..],
-                                @mutable workspace.local_types[..],
-                                0u64
-                            );
-
                             let first_param: u64 = workspace.input.param_count;
                             let first_place: u64 = workspace.input.structural_place_count;
                             let first_extension: u64 = workspace.input.block_ext_count;
@@ -147,7 +155,10 @@ machine translate_machines(
                                 && param_start <= |lowered_ir|::MAX_LOWERED_LOCALS && param_count <= |lowered_ir|::MAX_LOWERED_LOCALS - param_start
                                 && (param_count == 0u64 || (param_start >= local_start && (param_start - local_start) <= local_count && param_count <= local_count - (param_start - local_start)));
                             let params_error: u8 = match locals_valid {
-                                true -> emit_params(resolved, typed, program, machine_slot, param_start, 0, param_count, first_param, first_storage, workspace),
+                                true -> {
+                                    begin_local_bindings(workspace, local_start, local_count);
+                                    emit_params(resolved, typed, program, machine_slot, param_start, 0, param_count, first_param, first_storage, workspace)
+                                },
                                 false -> |publisher|::CANONICAL_PUB_CAPACITY
                             };
                             let result_place: u64 = match shape.storage != 0 && params_error == |publisher|::CANONICAL_PUB_OK {

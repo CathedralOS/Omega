@@ -117,6 +117,9 @@ public data CanonicalPsiPublishWorkspace {
     needs_value: [bool; |lowered_ir|::MAX_LOWERED_INSTS];
     changed_homes: [bool; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES];
     join_moved: [bool; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES];
+    // Local IDs are program-wide. Only this machine's slice holds live bindings.
+    local_start: u64;
+    local_end: u64;
     local_places: [|projection|::Place; |lowered_ir|::MAX_LOWERED_LOCALS];
     val_remap: [u64; |lowered_ir|::MAX_LOWERED_INSTS];
     val_types: [|scalar_body|::ScalarType; |lowered_ir|::MAX_LOWERED_INSTS];

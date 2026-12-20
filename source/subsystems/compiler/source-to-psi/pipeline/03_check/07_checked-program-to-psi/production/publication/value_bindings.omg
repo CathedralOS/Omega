@@ -27,7 +27,7 @@ machine is_local_integer(
     is_fixed_integer_scalar(scalar_type) || (scalar_type.tag == |scalar_body|::unsigned_type(128u16).tag && scalar_type.width == 128u16)
 }
 
-machine reset_value_remap(
+machine reset_bindings(
     places: @mutable [|projection|::Place],
     remap: @mutable [u64],
     value_types: @mutable [|scalar_body|::ScalarType],
@@ -37,29 +37,11 @@ machine reset_value_remap(
     terminates by places.length - index {
     transition index < places.length {
         true -> {
-            places[index] = |projection|::Place { .. };
+            let empty: |projection|::Place = |projection|::Place { .. };
+            places[index] = empty;
             remap[index] = 0u64;
             value_types[index] = |scalar_body|::unknown_type();
-            reset_value_remap(places, remap, value_types, index + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine reset_local_bindings(
-    places: @mutable [|projection|::Place],
-    local_values: @mutable [u64],
-    local_types: @mutable [|scalar_body|::ScalarType],
-    index: u64
-)
-    requires places.length == local_values.length && places.length == local_types.length && index <= places.length
-    terminates by places.length - index {
-    transition index < places.length {
-        true -> {
-            places[index] = |projection|::Place { .. };
-            local_values[index] = 0u64;
-            local_types[index] = |scalar_body|::unknown_type();
-            reset_local_bindings(places, local_values, local_types, index + 1u64)
+            reset_bindings(places, remap, value_types, index + 1u64)
         },
         false -> {}
     }
