@@ -46,6 +46,7 @@ public data LockedCatalogRow [copy] {
     observer_lineage: u64;
     observer_nav: u64;
     observer_resolution: u64;
+    purpose: u64;
     ordinal: u64;
     request_hash: u64;
 }
@@ -494,25 +495,43 @@ machine scan_origin_matches_slice(
     }
 }
 
-machine find_catalog_match_slice(
+data CatalogObserverScan [copy] {
+    saw_observer: bool;
+    resolution_conflict: bool;
+    matched_request: bool;
+}
+
+machine scan_catalog_observer_slice(
     cats: @[LockedCatalogRow],
     cat_len: u64,
     lineage: u64,
     nav_id: u64,
+    origin_resolution: u64,
+    purpose: u64,
     ordinal: u64,
-    idx: u64
-) -> u64
+    request_hash: u64,
+    idx: u64,
+    acc: CatalogObserverScan
+) -> CatalogObserverScan
     requires cat_len <= cats.length && idx <= cat_len
-    ensures result == NO_IDX_SENTINEL || result < cat_len
     terminates by cat_len - idx
 {
     transition idx < cat_len {
-        false -> NO_IDX_SENTINEL,
+        false -> acc,
         true -> {
             let c: LockedCatalogRow = cats[idx];
-            transition c.observer_lineage == lineage && c.observer_nav == nav_id && c.ordinal == ordinal {
-                true -> idx,
-                false -> find_catalog_match_slice(cats, cat_len, lineage, nav_id, ordinal, idx + 1u64)
+            transition c.observer_lineage == lineage && c.observer_nav == nav_id {
+                false -> scan_catalog_observer_slice(cats, cat_len, lineage, nav_id, origin_resolution, purpose, ordinal, request_hash, idx + 1u64, acc),
+                true -> {
+                    let res_mismatch: bool = c.observer_resolution != origin_resolution;
+                    let req_hit: bool = !res_mismatch && purpose == PURPOSE_BUILD && c.purpose == purpose && c.ordinal == ordinal && c.request_hash == request_hash;
+                    let next_acc: CatalogObserverScan = CatalogObserverScan {
+                        saw_observer: true,
+                        resolution_conflict: acc.resolution_conflict || res_mismatch,
+                        matched_request: acc.matched_request || req_hit
+                    };
+                    scan_catalog_observer_slice(cats, cat_len, lineage, nav_id, origin_resolution, purpose, ordinal, request_hash, idx + 1u64, next_acc)
+                }
             }
         }
     }
@@ -526,6 +545,7 @@ public machine admit_locked_issued_source_request_in_slice(
     cats: @[LockedCatalogRow],
     cat_len: u64,
     root_key: u64,
+    allows_mutable_root: bool,
     origin_lineage: u64,
     origin_nav: u64,
     origin_resolution: u64,
@@ -544,13 +564,27 @@ public machine admit_locked_issued_source_request_in_slice(
             let scan: OriginScan = scan_origin_matches_slice(pkgs, pkg_len, origin_lineage, origin_nav, 0u64, init_s);
             transition !scan.has_match {
                 true -> {
-                    let cidx: u64 = find_catalog_match_slice(cats, cat_len, origin_lineage, origin_nav, ordinal, 0u64);
-                    transition cidx != NO_IDX_SENTINEL && cidx < cat_len {
-                        false -> ADM_ERR_REQUESTER_ABSENT,
-                        true -> {
-                            let c: LockedCatalogRow = cats[cidx];
-                            let ok: bool = purpose == PURPOSE_BUILD && c.observer_resolution == origin_resolution && c.request_hash == request_hash;
-                            transition ok {
+                    let init_cat: CatalogObserverScan = CatalogObserverScan {
+                        saw_observer: false,
+                        resolution_conflict: false,
+                        matched_request: false
+                    };
+                    let cat_scan: CatalogObserverScan = scan_catalog_observer_slice(
+                        cats,
+                        cat_len,
+                        origin_lineage,
+                        origin_nav,
+                        origin_resolution,
+                        purpose,
+                        ordinal,
+                        request_hash,
+                        0u64,
+                        init_cat
+                    );
+                    transition !cat_scan.saw_observer {
+                        true -> ADM_ERR_REQUESTER_ABSENT,
+                        false -> {
+                            transition !cat_scan.resolution_conflict && cat_scan.matched_request {
                                 true -> ADM_OK,
                                 false -> ADM_ERR_CATALOG_DIFFERS
                             }
@@ -562,7 +596,8 @@ public machine admit_locked_issued_source_request_in_slice(
                         true -> ADM_ERR_MULTI_OWNER,
                         false -> {
                             let exp: LockedPackageRow = pkgs[scan.first_idx];
-                            transition exp.key_id != root_key && exp.resolution_id != origin_resolution {
+                            let mutable_root: bool = allows_mutable_root && exp.key_id == root_key;
+                            transition !mutable_root && exp.resolution_id != origin_resolution {
                                 true -> ADM_ERR_CONTENT_DIFFERS,
                                 false -> check_locked_request_slice(edges, edge_len, exp.key_id, purpose, ordinal, request_hash)
                             }
@@ -582,6 +617,7 @@ public machine admit_locked_issued_source_request(
     cats: @[LockedCatalogRow; 16],
     cat_len: u64,
     root_key: u64,
+    allows_mutable_root: bool,
     origin_lineage: u64,
     origin_nav: u64,
     origin_resolution: u64,
@@ -597,6 +633,7 @@ public machine admit_locked_issued_source_request(
         @cats[..],
         cat_len,
         root_key,
+        allows_mutable_root,
         origin_lineage,
         origin_nav,
         origin_resolution,
