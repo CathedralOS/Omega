@@ -43,7 +43,7 @@ machine decode_fd(
     }
 }
 
-machine errno_from_i64(
+public machine errno_from_i64(
     n: i64
 ) -> |net|::NetworkErrorKind
     reaches none {

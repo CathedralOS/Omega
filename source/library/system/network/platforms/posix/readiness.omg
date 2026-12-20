@@ -1,3 +1,4 @@
+use network/platforms/posix/network_adapter.omg as adapter;
 use network/network.omg as net;
 use network/readiness.omg as poll;
 use {omega}/language/core/authority/network_authority.omg as authority;
@@ -92,5 +93,15 @@ public SocketPoll satisfies |poll|::Readiness {
             closed: (flags & 16) != 0,
             failed: (flags & 40) != 0
         }
+    }
+}
+
+public machine poll_result(
+    status: i64,
+    capacity: u64
+) -> |net|::TransferOutcome {
+    transition status >= 0 && (status as u64) <= capacity {
+        true -> |net|::TransferOutcome::Ok { count: status as u64 },
+        false -> |net|::TransferOutcome::Error { kind: |adapter|::errno_from_i64(status) }
     }
 }

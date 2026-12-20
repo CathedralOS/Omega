@@ -60,7 +60,7 @@ public boundary trait PollHost {
     machine poll(
         slots: @mutable [Slot],
         timeout_ms: u32
-    ) -> i64
+    ) -> |net|::TransferOutcome
         requires slots.length > 0 && slots.length <= 2147483647 && timeout_ms <= 2147483647
         blocks?
         reaches |authority|::Network;
@@ -73,13 +73,7 @@ public machine wait_for_activity(
     blocks?
     reaches |authority|::Network {
     transition slots.length > 0 && slots.length <= 2147483647 && timeout_ms <= 2147483647 {
-        true -> {
-            let count: i64 = blocks? PollHost::poll(slots, timeout_ms);
-            match count >= 0 && (count as u64) <= slots.length {
-                true -> |net|::TransferOutcome::Ok { count: count as u64 },
-                false -> |net|::TransferOutcome::Error { kind: |net|::NetworkErrorKind::Other }
-            }
-        },
+        true -> blocks? PollHost::poll(slots, timeout_ms),
         false -> |net|::TransferOutcome::Error { kind: |net|::NetworkErrorKind::InvalidInput }
     }
 }

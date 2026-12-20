@@ -202,7 +202,7 @@ machine darwin_neg_errno_i64(
     }
 }
 
-machine settle_i32(
+public machine settle_i32(
     rc: i32
 ) -> i32
     reaches none {

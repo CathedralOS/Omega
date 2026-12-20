@@ -1,19 +1,15 @@
 use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/network_authority.omg as net_auth;
-use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Application { name: "socket_wait" };
-    let allowed: [BoundaryServiceReference; 8] = [
-        Build::service::<|proc_auth|::StandardOutput>(builder),
+    let allowed: [BoundaryServiceReference; 5] = [
         Build::service::<|proc_exit|::ProcessExit>(builder),
         Build::service::<|net_auth|::Network>(builder),
-        Build::service::<|net_auth|::NetworkResolveName>(builder),
-        Build::service::<|net_auth|::NetworkServe>(builder),
         Build::service::<|net_auth|::NetworkInitiateContact>(builder),
         Build::service::<|net_auth|::NetworkSend>(builder),
         Build::service::<|net_auth|::NetworkReceive>(builder)

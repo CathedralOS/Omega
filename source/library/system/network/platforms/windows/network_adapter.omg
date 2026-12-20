@@ -282,7 +282,7 @@ machine is_valid_hostname(
     }
 }
 
-machine sock_open_err(
+public machine socket_error(
 ) -> |net|::NetworkErrorKind
     reaches none {
     let e: i32 = |raw_net|::WindowsNetworkHost::wsa_get_last_error();
@@ -372,7 +372,7 @@ public NetworkWindowsProvider satisfies |net|::NetworkService {
             let sock: u64 = blocks? |raw_net|::WindowsNetworkHost::socket_open(dom, WIN_SOCK_STREAM, WIN_IPPROTO_TCP);
             transition sock != 0 {
                 true -> blocks? do_connect(sock, peer, sa),
-                false -> |net|::FlowOutcome::Error { kind: sock_open_err() }
+                false -> |net|::FlowOutcome::Error { kind: socket_error() }
             }
         }
 
@@ -422,7 +422,7 @@ public NetworkWindowsProvider satisfies |net|::NetworkService {
             let sock: u64 = blocks? |raw_net|::WindowsNetworkHost::socket_open(dom, WIN_SOCK_STREAM, WIN_IPPROTO_TCP);
             transition sock != 0 {
                 true -> blocks? setup_listener(sock, local, backlog, sa),
-                false -> |net|::ListenerOutcome::Error { kind: sock_open_err() }
+                false -> |net|::ListenerOutcome::Error { kind: socket_error() }
             }
         }
 
@@ -520,7 +520,7 @@ public NetworkWindowsProvider satisfies |net|::NetworkService {
                             peer: decode_win_sockaddr(@peer_raw)
                         }
                     },
-                false -> |net|::FlowOutcome::Error { kind: sock_open_err() }
+                false -> |net|::FlowOutcome::Error { kind: socket_error() }
             }
         }
     }
@@ -603,7 +603,7 @@ public NetworkWindowsProvider satisfies |net|::NetworkService {
             let sock: u64 = blocks? |raw_net|::WindowsNetworkHost::socket_open(dom, WIN_SOCK_DGRAM, WIN_IPPROTO_UDP);
             transition sock != 0 {
                 true -> blocks? do_bind(sock, local, sa),
-                false -> |net|::DatagramSocketOutcome::Error { kind: sock_open_err() }
+                false -> |net|::DatagramSocketOutcome::Error { kind: socket_error() }
             }
         }
 

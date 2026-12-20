@@ -1,3 +1,6 @@
+use network/platforms/darwin/posix_network_native.omg as native;
+use network/network.omg as net;
+use network/platforms/posix/readiness.omg as unix;
 use network/readiness.omg as poll;
 use calling/calling.omg as abi;
 use {omega}/language/core/authority/network_authority.omg as authority;
@@ -36,12 +39,12 @@ public X64Poll satisfies |poll|::PollHost {
     machine poll(
         slots: @mutable [|poll|::Slot],
         timeout_ms: u32
-    ) -> i64
+    ) -> |net|::TransferOutcome
         requires slots.length > 0 && slots.length <= 2147483647 && timeout_ms <= 2147483647
         blocks?
         reaches |authority|::Network {
         let status: i32 = blocks? X64Io::poll(slots, timeout_ms as i32);
-        status as i64
+        |unix|::poll_result(|native|::settle_i32(status) as i64, slots.length)
     }
 }
 
@@ -78,11 +81,11 @@ public Arm64Poll satisfies |poll|::PollHost {
     machine poll(
         slots: @mutable [|poll|::Slot],
         timeout_ms: u32
-    ) -> i64
+    ) -> |net|::TransferOutcome
         requires slots.length > 0 && slots.length <= 2147483647 && timeout_ms <= 2147483647
         blocks?
         reaches |authority|::Network {
         let status: i32 = blocks? Arm64Io::poll(slots, timeout_ms as i32);
-        status as i64
+        |unix|::poll_result(|native|::settle_i32(status) as i64, slots.length)
     }
 }

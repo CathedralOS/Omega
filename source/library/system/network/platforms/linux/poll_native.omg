@@ -1,3 +1,5 @@
+use network/network.omg as net;
+use network/platforms/posix/readiness.omg as unix;
 use network/readiness.omg as poll;
 use calling/calling.omg as abi;
 use {omega}/language/core/authority/network_authority.omg as authority;
@@ -43,7 +45,7 @@ public X64Poll satisfies |poll|::PollHost {
     machine poll(
         slots: @mutable [|poll|::Slot],
         timeout_ms: u32
-    ) -> i64
+    ) -> |net|::TransferOutcome
         requires slots.length > 0 && slots.length <= 2147483647 && timeout_ms <= 2147483647
         blocks?
         reaches |authority|::Network {
@@ -51,7 +53,8 @@ public X64Poll satisfies |poll|::PollHost {
             seconds: (timeout_ms / 1000) as i64,
             nanoseconds: ((timeout_ms % 1000) * 1000000) as i64
         };
-        blocks? X64Io::poll(slots, @mutable duration, 0, 0)
+        let status: i64 = blocks? X64Io::poll(slots, @mutable duration, 0, 0);
+        |unix|::poll_result(status, slots.length)
     }
 }
 
@@ -90,7 +93,7 @@ public Arm64Poll satisfies |poll|::PollHost {
     machine poll(
         slots: @mutable [|poll|::Slot],
         timeout_ms: u32
-    ) -> i64
+    ) -> |net|::TransferOutcome
         requires slots.length > 0 && slots.length <= 2147483647 && timeout_ms <= 2147483647
         blocks?
         reaches |authority|::Network {
@@ -98,6 +101,7 @@ public Arm64Poll satisfies |poll|::PollHost {
             seconds: (timeout_ms / 1000) as i64,
             nanoseconds: ((timeout_ms % 1000) * 1000000) as i64
         };
-        blocks? Arm64Io::poll(slots, @mutable duration, 0, 0)
+        let status: i64 = blocks? Arm64Io::poll(slots, @mutable duration, 0, 0);
+        |unix|::poll_result(status, slots.length)
     }
 }
