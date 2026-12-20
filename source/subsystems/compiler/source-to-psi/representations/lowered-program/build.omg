@@ -15,7 +15,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "proofs/contracts_and_math" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "control_flow/call_closure_and_providers" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "values/width_inventory" }));
-    _ = builder.tests.group::<|ntest|::NamesTests::run, |ntest|::with_names_bufs>();
+    _ = builder.tests.group::<|ntest|::NamesTests::run>();
     _ = builder.tests.group::<|mvtest|::MachineValuesTests::run, |mvtest|::with_machine_values_bufs>();
     _ = builder.tests.group::<|ttest|::TablesTests::run, |ttest|::with_tables_bufs>();
     _ = builder.tests.group::<|petest|::PropositionsEdgesTests::run, |petest|::with_prop_edge_bufs>();

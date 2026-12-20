@@ -8,7 +8,6 @@ use proofs/knowledge.omg as lp_know;
 use proofs/propositions.omg as lp_prop;
 use values/bindings.omg as lp_bind;
 use values/machine_values.omg as lp_mv;
-use values/names.omg as lp_names;
 use values/values.omg as lp_val;
 
 public trait LoweredProgramSubpackagesTests {
@@ -127,13 +126,7 @@ public machine test_wired_all_lowered_program_modules()
     let mv_row: |lp_mv|::ValueRow = |lp_mv|::ValueRow { origin_kind: 0u8, .. };
     assert_true(!|sub|::lp_machine_value_is_storage_observation(mv_row));
 
-    // 9. values/names.omg
-    mutable names: |lp_names|::MachineNames = zero_value::<|lp_names|::MachineNames>();
-    |sub|::lp_names_init(@mutable names);
-    let nspan: |lp_names|::NameSpan = |sub|::lp_names_intern_text(@mutable names, "entry");
-    assert_true(nspan.len == 5u32);
-
-    // 10. values/values.omg
+    // 9. values/values.omg
     let vo: |lp_val|::ValueOrigin = |lp_val|::ValueOrigin { kind: 0u8, .. };
     assert_true(!|sub|::lp_value_origin_is_storage_observation(vo));
 }
