@@ -275,7 +275,18 @@ impl ServiceSchema {
                 );
             }
             application.abi.validate()?;
-            if application.abi.requirement_identity != self.identity_text(application.requirement) {
+            let abi_base = application
+                .abi
+                .requirement_identity
+                .rsplit_once('#')
+                .filter(|(_, suffix)| {
+                    !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+                })
+                .map_or(
+                    application.abi.requirement_identity.as_str(),
+                    |(base, _)| base,
+                );
+            if abi_base != self.identity_text(application.requirement) {
                 return Err(
                     "internal compiler error: calling evidence ABI key does not match its requirement ID",
                 );

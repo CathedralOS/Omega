@@ -420,7 +420,20 @@ impl<'input> CheckedNativeBinding<'input> {
                 callable
             }
         };
-        let target_id = row.schema.declaration.identities.id_at(schema_callable);
+        let target_id = row
+            .schema
+            .declaration
+            .identities
+            .id_at(schema_callable)
+            .or_else(|| {
+                let base = schema_callable
+                    .rsplit_once('#')
+                    .filter(|(_, suffix)| {
+                        !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+                    })
+                    .map(|(base, _)| base)?;
+                row.schema.declaration.identities.id_at(base)
+            });
         let mut methods = row
             .schema
             .declaration

@@ -902,11 +902,14 @@ pub(crate) fn lower_declarations_and_signatures(
                                 .resolved
                                 .expression_symbol(context.dense_index, h)
                                 .is_some_and(|sym| {
-                                    context
-                                        .resolved
-                                        .mathematical_definitions
-                                        .iter()
-                                        .any(|(known, _)| *known == sym)
+                                    context.resolved.mathematical_definitions.iter().any(
+                                        |&(known, def_handle)| {
+                                            known == sym
+                                                && math_def_is_non_scalar_predicate(
+                                                    context, def_handle,
+                                                )
+                                        },
+                                    )
                                 })
                         };
                         is_math_def(*expr)
