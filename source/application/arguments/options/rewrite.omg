@@ -1,7 +1,7 @@
 // Positional arguments for omega source rewrite. The last token is the root
 // even when it spells a rule. Only a following positional commits a rule.
 // See source-rust/application/src/arguments/source.rs and wiki/spec/build/command_line.md.
-use subcommands.omg as tokens;
+use {source_rewrite}/rules.omg;
 
 public data Positionals [copy] {
     case Empty;
@@ -10,18 +10,11 @@ public data Positionals [copy] {
     case DuplicateRule(argument_index: u64);
 }
 
-// Same bits as REWRITE_MASK_* in source/subsystems/source/source.omg.
-// Zero cannot select a rule. It is valid for an ordinary root path.
+// An unregistered name may still be the root path. Keep its bit clear.
 machine rule_bit(
     token: @[u8]
 ) -> u8 {
-    match {
-        |tokens|::bytes_equal(token, "redundant-call-markers") -> 1u8,
-        |tokens|::bytes_equal(token, "redundant-terminates") -> 2u8,
-        |tokens|::bytes_equal(token, "redundant-effect-clauses") -> 4u8,
-        |tokens|::bytes_equal(token, "redundant-invokes") -> 8u8,
-        _ -> 0u8
-    }
+    |rules|::rewrite_rule_mask(|rules|::rewrite_rule_from_name(token))
 }
 
 // Use the cursor after the read because it may have skipped global flags.

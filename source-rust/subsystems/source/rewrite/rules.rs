@@ -53,18 +53,12 @@ impl RewriteRule {
 
     // Rejects wildcards like `"all"` so callers must name each semantic rewrite explicitly.
     pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "redundant-call-markers" => Some(Self::RedundantCallMarkers),
-            "redundant-terminates" => Some(Self::RedundantTerminates),
-            "redundant-effect-clauses" => Some(Self::RedundantEffectClauses),
-            "redundant-invokes" => Some(Self::RedundantInvokes),
-            _ => None,
-        }
+        Self::ALL.iter().copied().find(|rule| rule.name() == name)
     }
 }
 
 impl fmt::Display for RewriteRule {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
     }
 }

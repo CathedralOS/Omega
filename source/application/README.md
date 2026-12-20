@@ -71,8 +71,10 @@ supports direct requirements on one Product page.
 The [parser](arguments/commands/rewrite.omg) treats the last positional as the
 source root, even if it spells a rule. Each following positional confirms the
 previous one as a rule. [Positionals](arguments/options/rewrite.omg) keeps the
-first invalid rule or the selected rule mask and the current root. After
-option scanning, the parser returns a [RewriteRequest](arguments/invocation.omg)
+first invalid rule or the selected rule mask and the current root. The
+[rule registry](../subsystems/source/rewrite/rules.omg) owns exact names,
+selection bits and report labels. The command validates the mask and passes
+it directly to analysis. After option scanning, the parser returns a [RewriteRequest](arguments/invocation.omg)
 or a usage error. The [dispatcher](application.omg) passes the request through
 [commands/source.omg](commands/source.omg) to [run](commands/rewrite/rewrite.omg).
 
