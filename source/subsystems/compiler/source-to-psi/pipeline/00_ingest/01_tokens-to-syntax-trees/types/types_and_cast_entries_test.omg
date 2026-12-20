@@ -478,3 +478,33 @@ public machine test_wired_all_types_and_cast_entries_entrypoints()
 
     assert_true(|entry|::stage01_types_requires_named_post_check(|tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS));
 }
+
+public machine test_cast_domain_entry_records_file_qualifier_and_checks_capacity()
+    satisfies Stage01TypesAndCastEntriesTests::run
+    crashes? Trap {
+    let source: @[u8] = "x as + |fshost|::Path";
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, 21u32);
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 1u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::compact_encode_keyword(|keywords|::KW_AS), 2u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 4u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code("+"), 5u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 6u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE, 7u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 8u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE, 14u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON_COLON, 15u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 17u32));
+    |tokens|::stream_finish(@mutable stream);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+    let goal: |expressions|::Goal = |expressions|::Goal::Expression;
+    assert_true(|refs|::parse_expression_handle(source, @stream, cursor, 7u32, goal, @mutable tables) in |expressions|::ExpressionResult::Parsed);
+    assert_true(tables.expressions.qualifier_count == 1 && tables.expressions.qualifiers[0].offset == 7 && tables.expressions.qualifiers[0].alias.start == 8
+        && tables.expressions.qualifiers[0].alias.end == 14);
+    |trees|::clear(@mutable tables);
+    tables.expressions.qualifier_count = tables.expressions.qualifiers.length;
+    assert_true(|refs|::parse_expression_handle(source, @stream, cursor, 7u32, goal, @mutable tables) in |expressions|::ExpressionResult::Incomplete);
+}

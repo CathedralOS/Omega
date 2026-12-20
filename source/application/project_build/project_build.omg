@@ -765,25 +765,96 @@ machine lower_product<'stage, 'library>(
                                 },
                                 _ -> SourceCheck::InvalidImports
                             },
-                        !(|build_sources|::type_entry(@workspace.parsed.roots, inputs, slabs, @mutable workspace.resolved, @mutable workspace.typed) in |typing|::ModuleResult::Complete) ->
-                            finished(source, |frontend|::ParseThroughCheckResult::TypeRefused { refusal: workspace.typed.refusal }, @workspace.lowered),
                         _ -> {
-                            match lower_batch(inputs, slabs, workspace) {
-                                BatchStep::Failed { reason } -> {
-                                    let problem: |frontend|::ParseThroughCheckResult = match reason {
-                                        BuildInputResult::Preparation { .. } ->
-                                            |frontend|::ParseThroughCheckResult::PrepareRefused { refusal: workspace.prepared.refusal },
-                                        _ -> |frontend|::ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal }
-                                    };
-                                    finished(source, problem, @workspace.lowered)
+                            let typed_result: |typing|::ModuleResult = |build_sources|::type_entry(
+                                @workspace.parsed.roots,
+                                inputs,
+                                slabs,
+                                @mutable workspace.resolved,
+                                @mutable workspace.typed
+                            );
+                            transition typed_result {
+                                |typing|::ModuleResult::Complete -> {
+                                    match lower_batch(inputs, slabs, workspace) {
+                                        BatchStep::Failed { reason } -> {
+                                            let problem: |frontend|::ParseThroughCheckResult = match reason {
+                                                BuildInputResult::Preparation { result } -> {
+                                                    match result {
+                                                        |preparation|::ModuleResult::Refused { source_id, refusal } ->
+                                                            report_query_file(
+                                                                SourceCommand::Build { verbose: true },
+                                                                logical_path,
+                                                                inputs,
+                                                                source_id,
+                                                                refusal.span_start,
+                                                                source_check_error(|frontend|::ParseThroughCheckResult::PrepareRefused { refusal: refusal })
+                                                            ),
+                                                        |preparation|::ModuleResult::InvalidPage { source_id } ->
+                                                            report_query_file(
+                                                                SourceCommand::Build { verbose: true },
+                                                                logical_path,
+                                                                inputs,
+                                                                source_id,
+                                                                0,
+                                                                "stage 04 invalid page"
+                                                            ),
+                                                        _ -> {}
+                                                    };
+                                                    |frontend|::ParseThroughCheckResult::PrepareRefused { refusal: workspace.prepared.refusal }
+                                                },
+                                                BuildInputResult::Lowering { result } -> {
+                                                    match result {
+                                                        |lowering|::ModuleResult::Refused { source_id, refusal } ->
+                                                            report_query_file(
+                                                                SourceCommand::Build { verbose: true },
+                                                                logical_path,
+                                                                inputs,
+                                                                source_id,
+                                                                refusal.span_start,
+                                                                source_check_error(|frontend|::ParseThroughCheckResult::LowerRefused { refusal: refusal })
+                                                            ),
+                                                        |lowering|::ModuleResult::InvalidPage { source_id } ->
+                                                            report_query_file(
+                                                                SourceCommand::Build { verbose: true },
+                                                                logical_path,
+                                                                inputs,
+                                                                source_id,
+                                                                0,
+                                                                "stage 05 invalid page"
+                                                            ),
+                                                        _ -> {}
+                                                    };
+                                                    |frontend|::ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal }
+                                                },
+                                                _ -> |frontend|::ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal }
+                                            };
+                                            finished(source, problem, @workspace.lowered)
+                                        },
+                                        BatchStep::Ready ->
+                                            load_entry_from_slabs(
+                                                @inputs.entry_binding,
+                                                |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@slabs.typed_pages),
+                                                |run|::Run::as_slice::<|preparation|::PreparedPage in |page_slabs|::PreparedSlabMemory, |preparation|::PreparedPage>(@slabs.prepared_pages),
+                                                workspace
+                                            )
+                                    }
                                 },
-                                BatchStep::Ready ->
-                                    load_entry_from_slabs(
-                                        @inputs.entry_binding,
-                                        |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@slabs.typed_pages),
-                                        |run|::Run::as_slice::<|preparation|::PreparedPage in |page_slabs|::PreparedSlabMemory, |preparation|::PreparedPage>(@slabs.prepared_pages),
-                                        workspace
-                                    )
+                                |typing|::ModuleResult::Refused { source_id, refusal } -> {
+                                    report_query_file(
+                                        SourceCommand::Build { verbose: true },
+                                        logical_path,
+                                        inputs,
+                                        source_id,
+                                        refusal.span_start,
+                                        source_check_error(|frontend|::ParseThroughCheckResult::TypeRefused { refusal: refusal })
+                                    );
+                                    finished(source, |frontend|::ParseThroughCheckResult::TypeRefused { refusal: refusal }, @workspace.lowered)
+                                },
+                                |typing|::ModuleResult::InvalidPage { source_id } -> {
+                                    report_query_file(SourceCommand::Build { verbose: true }, logical_path, inputs, source_id, 0, "stage 03 invalid page");
+                                    finished(source, |frontend|::ParseThroughCheckResult::TypeRefused { refusal: workspace.typed.refusal }, @workspace.lowered)
+                                },
+                                _ -> finished(source, |frontend|::ParseThroughCheckResult::TypeRefused { refusal: workspace.typed.refusal }, @workspace.lowered)
                             }
                         }
                     }
