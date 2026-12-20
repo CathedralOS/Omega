@@ -1595,10 +1595,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     } else {
                         false
                     };
-                    // A complementary boolean pair tests the subject in the first guard
-                    // and falls through to the other arm. Otherwise the guards can use
-                    // the value several times, or never use it for a wildcard alone.
-                    if selected_arm.is_none() && !exhaustive_bool_pair {
+                    // Keep a single leading test in the guard so the checker sees the
+                    // facts that justify its target. A capture, a repeated test or a
+                    // wildcard alone needs a binding to evaluate the subject once.
+                    let tested_once = dispatch.arms.split_first().is_some_and(|(first, rest)| {
+                        matches!(first.patterns.as_ref(), [pat]
+                            if !pat.capture.is_valid() && matches!(pat.pattern, MatchPattern::Value(_)))
+                            && rest.iter().all(|arm| match arm.patterns.as_ref() {
+                                [] => true,
+                                [pat] => !pat.capture.is_valid()
+                                    && (exhaustive_bool_pair || matches!(pat.pattern, MatchPattern::Wildcard)),
+                                _ => false,
+                            })
+                    });
+                    if selected_arm.is_none() && !tested_once {
                         subject_expr = self.bind_dispatch_subject(
                             subject_expr,
                             SourceOrigin::of(dispatch.source_span),
