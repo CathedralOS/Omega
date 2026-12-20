@@ -1272,3 +1272,91 @@ public machine test_package_policies_heapsort_dedup_and_exact_capacity_compactio
         }
     }
 }
+
+// #23958: closed-module callable input parameter suspension crossings and
+// `call_may_suspend_in` reconciliation in `transfers::review_crossings`.
+public machine test_closed_module_callable_crossing_twins()
+    satisfies SynchronizationTests::run
+    crashes? Trap {
+    // Positive twin 1: closed-module entry with no callable/structural params admits
+    // suspending callable input contract when all ceilings are resolved.
+    let closed_input_suspends: |sync|::ClosedCallableCrossingResult = |sync|::review_closed_callable_crossing(|sync|::ClosedCallableCrossingInput {
+        has_closed_descriptors: false,
+        entry_is_machine: true,
+        entry_has_callable_param: false,
+        entry_has_structural_param: false,
+        resolved_callable_ok: true,
+        unresolved_ceiling_count: 0u64,
+        descriptor_count: 0u64,
+        input_count: 1u64,
+        all_descriptors_local_checked: true,
+        all_inputs_contract_present: true,
+        any_descriptor_may_suspend: false,
+        any_input_envelope_suspends: true,
+        has_suspension_crossing: true,
+        call_may_suspend_in_known: false,
+        call_may_suspend_in_value: false
+    });
+    require_true(closed_input_suspends.valid && closed_input_suspends.suspends);
+
+    // Positive twin 2: non-suspending closed descriptor reconciles conservative
+    // suspension crossing through `call_may_suspend_in == Some(true)`.
+    let reconciled_crossing: |sync|::ClosedCallableCrossingResult = |sync|::review_closed_callable_crossing(|sync|::ClosedCallableCrossingInput {
+        has_closed_descriptors: true,
+        entry_is_machine: true,
+        entry_has_callable_param: false,
+        entry_has_structural_param: false,
+        resolved_callable_ok: true,
+        unresolved_ceiling_count: 0u64,
+        descriptor_count: 1u64,
+        input_count: 0u64,
+        all_descriptors_local_checked: true,
+        all_inputs_contract_present: true,
+        any_descriptor_may_suspend: false,
+        any_input_envelope_suspends: false,
+        has_suspension_crossing: true,
+        call_may_suspend_in_known: true,
+        call_may_suspend_in_value: true
+    });
+    require_true(reconciled_crossing.valid && reconciled_crossing.suspends);
+
+    // Negative twin 1: entry machine taking a callable parameter fails closed without closed descriptors.
+    let open_entry_refused: |sync|::ClosedCallableCrossingResult = |sync|::review_closed_callable_crossing(|sync|::ClosedCallableCrossingInput {
+        has_closed_descriptors: false,
+        entry_is_machine: true,
+        entry_has_callable_param: true,
+        entry_has_structural_param: false,
+        resolved_callable_ok: true,
+        unresolved_ceiling_count: 0u64,
+        descriptor_count: 0u64,
+        input_count: 1u64,
+        all_descriptors_local_checked: true,
+        all_inputs_contract_present: true,
+        any_descriptor_may_suspend: false,
+        any_input_envelope_suspends: true,
+        has_suspension_crossing: true,
+        call_may_suspend_in_known: true,
+        call_may_suspend_in_value: true
+    });
+    require_true(!open_entry_refused.valid);
+
+    // Negative twin 2: unresolved ceiling or missing input contract fails closed.
+    let unresolved_ceiling_refused: |sync|::ClosedCallableCrossingResult = |sync|::review_closed_callable_crossing(|sync|::ClosedCallableCrossingInput {
+        has_closed_descriptors: false,
+        entry_is_machine: true,
+        entry_has_callable_param: false,
+        entry_has_structural_param: false,
+        resolved_callable_ok: true,
+        unresolved_ceiling_count: 1u64,
+        descriptor_count: 1u64,
+        input_count: 0u64,
+        all_descriptors_local_checked: true,
+        all_inputs_contract_present: true,
+        any_descriptor_may_suspend: true,
+        any_input_envelope_suspends: false,
+        has_suspension_crossing: true,
+        call_may_suspend_in_known: false,
+        call_may_suspend_in_value: false
+    });
+    require_true(!unresolved_ceiling_refused.valid);
+}
