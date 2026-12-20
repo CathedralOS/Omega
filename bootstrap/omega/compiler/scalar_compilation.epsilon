@@ -580,6 +580,10 @@ data OmegaScalarCompiler {
     // Tracks the currently checked tail-position value expression so CaseArmBody
     // blocks in return position may close with a terminal transition run.
     value_tail_expr: i32;
+    // Active expected type (during checking) and join label (during emission) for
+    // a trailing transition run inside a non-tail CaseArmBody expression.
+    value_transition_type: i32;
+    value_transition_done: i32;
     // Per-match call-effect rewind marks for top-level MatchTest/MatchOtherwise/MatchEnd.
     match_effect_depth: i32;
     match_effect_tests: [i32; 64];
@@ -5016,11 +5020,31 @@ machine OmegaScalarCompiler::check_terminal_target(
 ) -> i32 {
     let row: OmegaTransitionStatementSyntax = self.parser.transition_statements[row_index];
     self.transition_targets[row_index] = -1;
-    transition row.target_kind {
-        OmegaTransitionTargetKind::Result -> self.check_arm_value(source, owner, state_index, before, row.result_expression, 1, row.target.start)
-        OmegaTransitionTargetKind::Machine -> target(row)
-        OmegaTransitionTargetKind::Block{first, end} -> self.check_transition_body(source, owner, state_index, first, end)
-        OmegaTransitionTargetKind::Terminal -> unit(row.target.start)
+    transition self.value_transition_type >= 0 {
+        true -> value_target(row, self.value_transition_type)
+        _ -> tail_target(row)
+    }
+    machine value_target(row: OmegaTransitionStatementSyntax, expected: i32) {
+        transition row.target_kind {
+            OmegaTransitionTargetKind::Result -> value_result(row.result_expression, expected)
+            OmegaTransitionTargetKind::Block{first, end} -> self.check_transition_body(source, owner, state_index, first, end)
+            _ -> reject(row.target.start)
+        }
+    }
+    machine value_result(expr: i32, expected: i32) {
+        let prev_vtt: i32 = self.value_transition_type;
+        self.value_transition_type = -1;
+        let ok: i32 = self.check_value(source, owner, state_index, before, expr, expected);
+        self.value_transition_type = prev_vtt;
+        return ok;
+    }
+    machine tail_target(row: OmegaTransitionStatementSyntax) {
+        transition row.target_kind {
+            OmegaTransitionTargetKind::Result -> self.check_arm_value(source, owner, state_index, before, row.result_expression, 1, row.target.start)
+            OmegaTransitionTargetKind::Machine -> target(row)
+            OmegaTransitionTargetKind::Block{first, end} -> self.check_transition_body(source, owner, state_index, first, end)
+            OmegaTransitionTargetKind::Terminal -> unit(row.target.start)
+        }
     }
     machine unit(coordinate: i32) {
         transition self.state_types[state_index] == 2 { true -> self.check_result_contract(source, state_index, -1, before) _ -> reject(coordinate) }
@@ -5420,9 +5444,19 @@ machine OmegaScalarCompiler::emit_transition_target(@mutable self, row_index: i3
         OmegaTransitionTargetKind::Terminal -> self.emit_unit_return()
     }
     machine result(expression: i32) {
-        transition (self.emit_value(expression) == 1) && (self.tape.emit_ret() == 1) {
-            true -> 1
+        let done: i32 = self.value_transition_done;
+        self.value_transition_done = -1;
+        let emitted: i32 = self.emit_value(expression);
+        self.value_transition_done = done;
+        transition emitted {
+            1 -> finish_result(done)
             _ -> 0
+        }
+    }
+    machine finish_result(done: i32) {
+        transition done >= 0 {
+            true -> self.tape.emit_jump_label(12, done)
+            _ -> self.tape.emit_ret()
         }
     }
     machine target(row: OmegaTransitionStatementSyntax, target: i32) {
@@ -6490,6 +6524,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine record_consts() {
         self.value_tail_expr = -1;
+        self.value_transition_type = -1;
+        self.value_transition_done = -1;
         transition self.check_record_consts(source) {
             1 -> reset_machine_layouts(0)
             _ -> {}

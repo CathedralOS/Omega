@@ -1,0 +1,16 @@
+data Fallback [copy] { case Required; case Name(a: u64); }
+data Frame [copy] { case TypePrimary(fallback: Fallback); case Other(x: u64); }
+machine f(pending: Frame) -> u8 {
+    let next: u64 = match pending {
+        Frame::TypePrimary { fallback } -> {
+            transition fallback {
+                Fallback::Required -> done_state(1u64),
+                Fallback::Name { a } -> a
+            }
+        },
+        Frame::Other { x } -> x
+    };
+    match next == 42u64 { true -> 42u8, false -> 1u8 }
+    machine done_state(v: u64) -> u8 { 1u8 }
+}
+public machine main() -> u8 { 42u8 }

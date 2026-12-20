@@ -1,0 +1,61 @@
+data Fallback [copy] {
+    case Required;
+    case Name(a: u64);
+}
+
+data Frame [copy] {
+    case TypePrimary(level: u64, fallback: Fallback);
+    case Other(x: u64);
+}
+
+data Stack [copy] {
+    depth: u64;
+    frames: [Frame; 4];
+}
+
+machine pick_u64(v: u64) -> u64
+    requires v < 100u64 { v + 1u64 }
+
+machine run_step(stack: @mutable Stack) -> u8 {
+    let depth: u64 = stack.depth;
+    transition depth > 0 && depth <= stack.frames.length {
+        false -> 1u8,
+        true -> {
+            let pending: Frame = stack.frames[depth - 1];
+            let next: u64 = match pending {
+                Frame::TypePrimary { level, fallback as selected_fallback } -> {
+                    let fallback: Fallback = selected_fallback;
+                    stack.depth = depth - 1;
+                    transition fallback {
+                        Fallback::Required -> level,
+                        Fallback::Name { a } -> {
+                            let bump: u64 = match a < 100u64 {
+                                true -> pick_u64(a),
+                                false -> a
+                            };
+                            bump
+                        }
+                    }
+                },
+                Frame::Other { x } -> x
+            };
+            match next == 42u64 && stack.depth == 0u64 {
+                true -> 42u8,
+                false -> 2u8
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable s: Stack = Stack {
+        depth: 1u64,
+        frames: [
+            Frame::TypePrimary { level: 9u64, fallback: Fallback::Name { a: 41u64 } },
+            Frame::Other { x: 0u64 },
+            Frame::Other { x: 0u64 },
+            Frame::Other { x: 0u64 }
+        ]
+    };
+    run_step(@mutable s)
+}
