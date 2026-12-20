@@ -178,10 +178,157 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .reflect_graph(self.source, definition, arguments)
                 .ok_or_else(missing)
         };
-        let scalar = |raw| {
+        fn format_schema_type_id(
+            context: &SideTableContext<'_>,
+            ty: TypeId,
+            spec_type_args: &[u32],
+            depth: usize,
+        ) -> Option<String> {
+            use typed_trees::side_table::TypeKind;
+            if depth > 16 {
+                return None;
+            }
+            let concrete = substitute_generic_param_type(context, ty, spec_type_args);
+            if let Some(name) = context.typed.type_pool.scalar_name(concrete) {
+                return Some(name);
+            }
+            let row = context.typed.type_pool.row(concrete)?;
+            match row.kind {
+                TypeKind::Data => {
+                    let item = context.item_for_symbol(row.data_first)?;
+                    match context.syntax.items.item(item) {
+                        syntax_trees::item::Item::Data(def) => {
+                            Some(def.name.as_str(context.syntax).to_owned())
+                        }
+                        _ => None,
+                    }
+                }
+                TypeKind::GenericInstance => {
+                    let item = context.item_for_symbol(row.data_first)?;
+                    let name = match context.syntax.items.item(item) {
+                        syntax_trees::item::Item::Data(def) => {
+                            def.name.as_str(context.syntax).to_owned()
+                        }
+                        _ => return None,
+                    };
+                    let args: Vec<String> = context
+                        .typed
+                        .type_pool
+                        .arguments_slice(row.data_second, row.data_third)
+                        .iter()
+                        .map(|&raw| {
+                            format_schema_type_id(
+                                context,
+                                TypeId::new(raw)?,
+                                spec_type_args,
+                                depth + 1,
+                            )
+                        })
+                        .collect::<Option<Vec<_>>>()?;
+                    Some(format!("{name}<{}>", args.join(", ")))
+                }
+                TypeKind::Array => {
+                    let elem = format_schema_type_id(
+                        context,
+                        TypeId::new(row.data_first)?,
+                        spec_type_args,
+                        depth + 1,
+                    )?;
+                    Some(format!("[{elem}; {}]", row.data_second))
+                }
+                TypeKind::Slice => {
+                    let elem = format_schema_type_id(
+                        context,
+                        TypeId::new(row.data_first)?,
+                        spec_type_args,
+                        depth + 1,
+                    )?;
+                    Some(format!("[{elem}]"))
+                }
+                _ => None,
+            }
+        }
+        fn format_static_schema_arg(
+            context: &SideTableContext<'_>,
+            argument: &syntax_trees::expression::StaticMachineArgument,
+            parameters: &[&str],
+            spec_type_args: &[u32],
+            depth: usize,
+        ) -> Option<String> {
+            if depth > 16 {
+                return None;
+            }
+            let syntax = context.syntax;
+            if argument.type_reference.is_valid() {
+                let name = context.format_schema_type_reference(argument.type_reference);
+                if let Some(index) = parameters.iter().position(|&parameter| parameter == name) {
+                    return spec_type_args
+                        .get(index)
+                        .copied()
+                        .and_then(TypeId::new)
+                        .and_then(|ty| {
+                            format_schema_type_id(context, ty, spec_type_args, depth + 1)
+                        });
+                }
+                if let Some(arg_ty) = context.type_reference_type(argument.type_reference)
+                    && let Some(formatted) =
+                        format_schema_type_id(context, arg_ty, spec_type_args, depth + 1)
+                {
+                    return Some(formatted);
+                }
+                if symbols::BuiltinTypeAtom::is_builtin_type_spelling(&name)
+                    || context
+                        .resolved
+                        .type_symbol(context.dense_index, argument.type_reference)
+                        .is_some()
+                {
+                    return Some(name);
+                }
+                return None;
+            }
+            let [base_ident] = &argument.path[..] else {
+                return None;
+            };
+            let base_name = base_ident.as_str(syntax);
+            if let Some(nested) = &argument.application {
+                let nested_args: Vec<String> = nested
+                    .arguments
+                    .iter()
+                    .map(|sub| {
+                        format_static_schema_arg(
+                            context,
+                            sub,
+                            parameters,
+                            spec_type_args,
+                            depth + 1,
+                        )
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                return Some(format!("{base_name}<{}>", nested_args.join(", ")));
+            }
+            if let Some(index) = parameters
+                .iter()
+                .position(|&parameter| parameter == base_name)
+            {
+                return spec_type_args
+                    .get(index)
+                    .copied()
+                    .and_then(TypeId::new)
+                    .and_then(|ty| format_schema_type_id(context, ty, spec_type_args, depth + 1));
+            }
+            if symbols::BuiltinTypeAtom::is_builtin_type_spelling(base_name)
+                || context
+                    .resolved
+                    .static_argument_symbol(context.dense_index, argument)
+                    .is_some()
+            {
+                return Some(base_name.to_owned());
+            }
+            None
+        }
+        let schema_arg = |raw| {
             let ty = TypeId::new(raw)?;
-            let concrete = substitute_generic_param_type(self.context, ty, self.spec_type_args);
-            self.context.typed.type_pool.scalar_name(concrete)
+            format_schema_type_id(self.context, ty, self.spec_type_args, 0)
         };
         let primitive = |name: &str| {
             symbols::BuiltinTypeAtom::ALL
@@ -216,12 +363,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .type_pool
                         .arguments_slice(row.data_second, row.data_third)
                         .iter()
-                        .map(|&argument| scalar(argument))
+                        .map(|&argument| schema_arg(argument))
                         .collect::<Option<Vec<_>>>()
                         .ok_or_else(missing)?;
                     visible_graph(data(row.data_first).ok_or_else(missing)?, &arguments)?
                 }
-                _ => scalar(raw)
+                _ => schema_arg(raw)
                     .as_deref()
                     .and_then(primitive)
                     .ok_or_else(missing)?,
@@ -254,27 +401,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             if let Some(application) = application {
                 let parameters = self.effective_type_parameter_names();
                 for argument in application.arguments.iter() {
-                    let name = if argument.type_reference.is_valid() {
-                        self.context
-                            .format_schema_type_reference(argument.type_reference)
-                    } else if let [name] = &argument.path[..] {
-                        name.as_str(syntax).to_owned()
-                    } else {
-                        return Err(missing());
-                    };
-                    let concrete = if let Some(index) =
-                        parameters.iter().position(|&parameter| parameter == name)
-                    {
-                        self.spec_type_args
-                            .get(index)
-                            .copied()
-                            .and_then(scalar)
-                            .ok_or_else(missing)?
-                    } else if symbols::BuiltinTypeAtom::is_builtin_type_spelling(&name) {
-                        name
-                    } else {
-                        return Err(missing());
-                    };
+                    let concrete = format_static_schema_arg(
+                        self.context,
+                        argument,
+                        &parameters,
+                        self.spec_type_args,
+                        0,
+                    )
+                    .ok_or_else(missing)?;
                     arguments.push(concrete);
                 }
                 let mut next = application.member;
@@ -416,13 +550,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .fields()
                         .find(|(_, field)| field.name == name)
                         .map(|(_, field)| field)
-                        .ok_or_else(missing)?,
+                        .ok_or_else(|| {
+                            crate::reject(
+                                machine,
+                                source,
+                                format!("`{}` has no member `{name}`", owner.name),
+                            )
+                        })?,
                 ),
                 [case_name, name] => {
                     let (_, case) = graph
                         .cases()
                         .find(|(_, case)| case.name == case_name)
-                        .ok_or_else(missing)?;
+                        .ok_or_else(|| {
+                            crate::reject(
+                                machine,
+                                source,
+                                format!("`{}` has no case `{case_name}`", owner.name),
+                            )
+                        })?;
                     let field = case
                         .payload_fields
                         .iter()
@@ -432,7 +578,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             }
                             _ => None,
                         })
-                        .ok_or_else(missing)?;
+                        .ok_or_else(|| {
+                            crate::reject(
+                                machine,
+                                source,
+                                format!(
+                                    "`{}::{case_name}` has no payload field `{name}`",
+                                    owner.name
+                                ),
+                            )
+                        })?;
                     (case.member_identity.as_str(), field)
                 }
                 _ => return Err(missing()),
