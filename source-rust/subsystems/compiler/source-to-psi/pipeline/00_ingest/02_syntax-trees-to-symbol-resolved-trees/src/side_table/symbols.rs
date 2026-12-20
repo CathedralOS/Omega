@@ -1168,6 +1168,7 @@ impl SideTableSymbolIndex {
                     }
                     "Identity" => Intrinsic::Identity,
                     "Atomic" => Intrinsic::Atomic,
+                    "bool" => Intrinsic::Boolean,
                     "u" => Intrinsic::Unsigned,
                     "i" => Intrinsic::Signed,
                     _ => continue,
@@ -3084,6 +3085,7 @@ mod tests {
         use symbol_resolved_trees::side_table::IntrinsicDeclaration;
         let mut index = SideTableSymbolIndex::new();
         for (name, intrinsic) in [
+            ("bool", IntrinsicDeclaration::Boolean),
             ("u", IntrinsicDeclaration::Unsigned),
             ("i", IntrinsicDeclaration::Signed),
             ("Atomic", IntrinsicDeclaration::Atomic),

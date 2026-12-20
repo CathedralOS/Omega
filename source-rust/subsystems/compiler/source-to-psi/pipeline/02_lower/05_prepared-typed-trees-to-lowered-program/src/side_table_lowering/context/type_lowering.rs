@@ -3192,6 +3192,28 @@ impl<'a> SideTableContext<'a> {
                     }
                     return Ok(Some(ValueType::record(record_id)));
                 }
+                if self.resolved.intrinsic(owner_symbol)
+                    == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Boolean)
+                {
+                    // Only this application's substituted argument determines its width.
+                    // Another const in the same signature may name a different carrier.
+                    let width = match instance_args.as_slice() {
+                        &[arg] => self.resolve_raw_const_arg_u64(arg),
+                        _ => None,
+                    };
+                    return width
+                        .and_then(ScalarType::boolean_storage_type)
+                        .map(|scalar| Some(ValueType::plain(scalar)))
+                        .ok_or_else(|| {
+                            refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Type(
+                                    "unsupported Boolean storage width in scalar lowering",
+                                ),
+                            )
+                        });
+                }
                 if let Some(sign) = self.integer_family_sign(owner_symbol)
                     && instance_args.len() == 1
                 {

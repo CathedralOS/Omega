@@ -1365,3 +1365,59 @@ fn sized_booleans_cannot_lose_their_width_in_scalar_lowering() {
         }
     }
 }
+
+#[test]
+fn boolean_application_uses_its_own_specialized_width() {
+    use super::super::context::SideTableContext;
+    use prepared_source::side_table::{PreparedConstValue, encode_spec_const_value};
+    use symbol_resolved_trees::side_table::IntrinsicDeclaration;
+    use syntax_trees::item::{TypeParameter, TypeParameterKind};
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let width = test_ident("Width");
+    let binder = SymbolId::new(10).unwrap();
+    let family = SymbolId::new(11).unwrap();
+    let type_reference = syntax.type_references.insert_named(test_ident("u64"));
+    let parameter = syntax.items.append_type_parameter(TypeParameter {
+        name: width.clone(),
+        kind: TypeParameterKind::Const { type_reference },
+        bounds: Default::default(),
+    });
+    let dense = syntax.dense_index();
+    let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+    resolved
+        .parameter_symbols
+        .push((width.source_span(), binder));
+    resolved
+        .intrinsics
+        .push((family, IntrinsicDeclaration::Boolean));
+    let mut typed = TypedSideTable::from_counts(TypedSideTableCounts::default());
+    let argument = typed
+        .type_pool
+        .intern(TypeKind::GenericParam, binder.raw(), 0, 0);
+    let result = typed
+        .type_pool
+        .intern_generic_instance(family.raw(), &[argument.raw()]);
+    let byte = typed.type_pool.intern_const_u64(8);
+    let mut prepared = PreparedSideTable::new();
+    let [eight, wide] = [8, (1 << 32) + 8].map(|bits| {
+        encode_spec_const_value(prepared.push_const_value(PreparedConstValue::Uint(bits)))
+    });
+    let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    context.active_type_parameters = Some(HandleSpan::from_parts(parameter, 1));
+    let machine = MachineId::new(1).unwrap();
+
+    // The leading argument belongs to the enclosing specialization.
+    for width in [byte.raw(), eight] {
+        let lowered = context
+            .lower_type(machine, result, &[wide, width])
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            lowered.scalar(),
+            Some(semantic_vocabulary::ScalarType::Boolean)
+        );
+    }
+    assert!(context.lower_type(machine, result, &[eight, wide]).is_err());
+    assert!(context.lower_type(machine, result, &[]).is_err());
+}

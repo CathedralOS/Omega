@@ -677,6 +677,7 @@ pub enum IntrinsicDeclaration {
     Proposition,
     Identity,
     Atomic,
+    Boolean,
     Unsigned,
     Signed,
     Accessor,
