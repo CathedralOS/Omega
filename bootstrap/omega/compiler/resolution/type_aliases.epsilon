@@ -52,6 +52,7 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
         transition ref.kind {
             OmegaTypeReferenceKind::Named -> named(index, row, ref, 0)
             OmegaTypeReferenceKind::Applied -> application(index, row, self.record_application(source, ref, row.is_public))
+            OmegaTypeReferenceKind::AppliedValue -> application(index, row, self.record_application(source, ref, row.is_public))
             OmegaTypeReferenceKind::FixedArray -> fixed_array(index, row, ref)
             OmegaTypeReferenceKind::Constrained -> constrained(index, row, ref)
             OmegaTypeReferenceKind::Callable -> signature(index, row, self.parser.callable_signatures[ref.payload0])
@@ -297,30 +298,117 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
     machine rejected(where: i32) { self.record_reject(-1, 4, where); return 0; }
     machine unsupported(where: i32) { self.record_incomplete(4, where); return 0; }
 }
-// Share only a checked, binder-independent layout. Inspect the binders
-// and field types in the declaring file, where their syntax rows are live.
-machine OmegaScalarCompiler::fixed_record_template(@mutable self, source: @[u8], row: OmegaDataSyntax) -> i32 {
-    transition (row.static_parameter_count <= 2) && (row.lifetime_count == 0) && (row.is_opaque == 0) &&
+machine OmegaScalarCompiler::array_template(@mutable self, index: i32) -> i32 {
+    transition self.record_templates[index] {
+        OmegaRecordTemplate::ScalarArray -> 1
+        _ -> 0
+    }
+}
+
+// Inspect binders and fields in their declaring file while its syntax is live.
+// Only binder-independent fields can share the declaration's layout.
+machine OmegaScalarCompiler::fixed_record_template(@mutable self, source: @[u8], row: OmegaDataSyntax) -> OmegaRecordTemplate {
+    transition (row.static_parameter_count > 0) && (row.static_parameter_count <= 2) && (row.lifetime_count == 0) && (row.is_opaque == 0) &&
         (row.requirement_count == 0) && (row.field_count > 0) && (row.case_count == 0) {
         true -> binder(0)
-        _ -> 0
+        _ -> OmegaRecordTemplate::None
     }
     machine binder(offset: i32) {
         transition offset < row.static_parameter_count {
             true -> parameter(offset, self.parser.static_parameters[row.first_static_parameter + offset])
+            _ -> fields(self.parser.static_parameters[row.first_static_parameter + row.static_parameter_count - 1])
+        }
+    }
+    machine fields(last: OmegaStaticParameterSyntax) {
+        transition last.kind {
+            OmegaStaticParameterKind::Const -> multiplicity(last.name)
             _ -> field(0)
+        }
+    }
+    machine multiplicity(length: OmegaRelativeSpan) {
+        transition row.multiplicity {
+            OmegaDataMultiplicity::Affine -> array_field(length)
+            OmegaDataMultiplicity::Unrestricted -> array_field(length)
+            _ -> OmegaRecordTemplate::None
+        }
+    }
+    machine array_field(length: OmegaRelativeSpan) {
+        transition true {
+            true -> array(length, self.parser.type_references[self.parser.data_fields[row.first_field].type_reference])
+        }
+    }
+    machine array(length: OmegaRelativeSpan, ref: OmegaTypeReferenceSyntax) {
+        transition ref.kind {
+            OmegaTypeReferenceKind::FixedArray -> bound(length, ref)
+            _ -> OmegaRecordTemplate::None
+        }
+    }
+    machine bound(length: OmegaRelativeSpan, ref: OmegaTypeReferenceSyntax) {
+        transition self.span_equals(source, ref.payload1, ref.payload2, source[length.start..length.end]) {
+            1 -> element(self.parser.static_parameters[row.first_static_parameter].name, self.parser.type_references[ref.payload0])
+            _ -> OmegaRecordTemplate::None
+        }
+    }
+    machine element(binder_name: OmegaRelativeSpan, ref: OmegaTypeReferenceSyntax) {
+        transition ref.kind {
+            OmegaTypeReferenceKind::Named -> exact(binder_name, ref)
+            _ -> OmegaRecordTemplate::None
+        }
+    }
+    machine exact(binder_name: OmegaRelativeSpan, ref: OmegaTypeReferenceSyntax) {
+        transition self.span_equals(source, ref.payload0, ref.payload1, source[binder_name.start..binder_name.end]) {
+            1 -> OmegaRecordTemplate::ScalarArray
+            _ -> OmegaRecordTemplate::None
         }
     }
     machine parameter(offset: i32, item: OmegaStaticParameterSyntax) {
         transition item.kind {
             OmegaStaticParameterKind::Type -> property(offset, item)
-            _ -> 0
+            OmegaStaticParameterKind::Const -> width(offset, item)
+            _ -> OmegaRecordTemplate::None
+        }
+    }
+    machine width(offset: i32, item: OmegaStaticParameterSyntax) {
+        transition (offset == 1) && (row.field_count == 1) && (item.type_reference >= 0) {
+            true -> width_type(item, self.parser.type_references[item.type_reference])
+            _ -> OmegaRecordTemplate::None
+        }
+    }
+    machine width_type(item: OmegaStaticParameterSyntax, ref: OmegaTypeReferenceSyntax) {
+        transition ref.kind {
+            OmegaTypeReferenceKind::Named -> width_name(item, ref)
+            _ -> OmegaRecordTemplate::None
+        }
+    }
+    machine width_name(item: OmegaStaticParameterSyntax, ref: OmegaTypeReferenceSyntax) {
+        transition self.span_equals(source, ref.payload0, ref.payload1, "u64") {
+            1 -> property(1, item)
+            _ -> OmegaRecordTemplate::None
         }
     }
     machine property(offset: i32, item: OmegaStaticParameterSyntax) {
         transition item.property {
             OmegaMultiplicitySyntax::Unspecified -> name(offset, item.name)
-            _ -> 0
+            OmegaMultiplicitySyntax::Specified{multiplicity} -> requirement(offset, item.name, multiplicity)
+        }
+    }
+    // Only the scalar-array path proves that its element is copyable.
+    machine requirement(offset: i32, span: OmegaRelativeSpan, property: OmegaDataMultiplicity) {
+        transition property {
+            OmegaDataMultiplicity::Unrestricted -> scalar_binder(offset, span)
+            _ -> OmegaRecordTemplate::None
+        }
+    }
+    machine scalar_binder(offset: i32, span: OmegaRelativeSpan) {
+        transition (offset == 0) && (row.static_parameter_count == 2) {
+            true -> second(span)
+            _ -> OmegaRecordTemplate::None
+        }
+    }
+    machine second(span: OmegaRelativeSpan) {
+        transition self.parser.static_parameters[row.first_static_parameter + 1].kind {
+            OmegaStaticParameterKind::Const -> name(0, span)
+            _ -> OmegaRecordTemplate::None
         }
     }
     machine name(offset: i32, span: OmegaRelativeSpan) {
@@ -328,19 +416,19 @@ machine OmegaScalarCompiler::fixed_record_template(@mutable self, source: @[u8],
             (self.scalar_name(source, span.start, span.end) == 0) &&
             (self.span_equals(source, span.start, span.end, source[row.name.start..row.name.end]) == 0) {
             true -> distinct(offset, span, self.parser.static_parameters[row.first_static_parameter].name)
-            _ -> 0
+            _ -> OmegaRecordTemplate::None
         }
     }
     machine distinct(offset: i32, span: OmegaRelativeSpan, prior: OmegaRelativeSpan) {
         transition (offset == 0) || (self.span_equals(source, span.start, span.end, source[prior.start..prior.end]) == 0) {
             true -> binder(offset + 1)
-            _ -> 0
+            _ -> OmegaRecordTemplate::None
         }
     }
     machine field(offset: i32) {
         transition offset < row.field_count {
             true -> shape(offset, self.parser.type_references[self.parser.data_fields[row.first_field + offset].type_reference])
-            _ -> 1
+            _ -> OmegaRecordTemplate::Independent
         }
     }
     // Template sharing proves only independence. Keep the original qualified
@@ -354,7 +442,7 @@ machine OmegaScalarCompiler::fixed_record_template(@mutable self, source: @[u8],
     machine qualification(offset: i32, ref: OmegaTypeReferenceSyntax) {
         transition self.simple_type_domain(ref) >= 0 {
             true -> domain_name(offset, ref.payload0, self.parser.type_domains[ref.payload1].name)
-            _ -> 0
+            _ -> OmegaRecordTemplate::None
         }
     }
     machine domain_name(offset: i32, base: i32, span: OmegaRelativeSpan) {
@@ -363,20 +451,20 @@ machine OmegaScalarCompiler::fixed_record_template(@mutable self, source: @[u8],
             (self.find_static_binder(source, row.first_static_parameter, row.static_parameter_count,
                 span.start, span.end) < 0)) {
             true -> direct(offset, self.parser.type_references[base])
-            _ -> 0
+            _ -> OmegaRecordTemplate::None
         }
     }
     machine direct(offset: i32, ref: OmegaTypeReferenceSyntax) {
         transition ref.kind {
             OmegaTypeReferenceKind::Named -> independent(offset, ref)
-            _ -> 0
+            _ -> OmegaRecordTemplate::None
         }
     }
     machine independent(offset: i32, ref: OmegaTypeReferenceSyntax) {
         transition self.find_static_binder(source, row.first_static_parameter, row.static_parameter_count,
             ref.payload0, ref.payload1) < 0 {
             true -> field(offset + 1)
-            _ -> 0
+            _ -> OmegaRecordTemplate::None
         }
     }
 }
@@ -386,7 +474,84 @@ machine OmegaScalarCompiler::fixed_record_template(@mutable self, source: @[u8],
 machine OmegaScalarCompiler::record_application(
     @mutable self, source: @[u8], ref: OmegaTypeReferenceSyntax, expose: i32
 ) -> i32 {
-    transition true { true -> application(self.parser.type_references[ref.payload0], ref.payload1) }
+    transition ref.kind {
+        OmegaTypeReferenceKind::AppliedValue -> array(self.parser.type_references[ref.payload0])
+        OmegaTypeReferenceKind::Applied -> application(self.parser.type_references[ref.payload0], ref.payload1)
+        _ -> 0
+    }
+    machine array(base: OmegaTypeReferenceSyntax) {
+        transition base.kind {
+            OmegaTypeReferenceKind::Applied -> array_owner(self.parser.type_references[base.payload0], self.parser.type_references[base.payload1])
+            _ -> 0
+        }
+    }
+    machine array_owner(base: OmegaTypeReferenceSyntax, arg: OmegaTypeReferenceSyntax) {
+        transition base.kind {
+            OmegaTypeReferenceKind::Named -> scalar(self.resolve_declaration(source, base.payload0, base.payload1, OmegaDeclarationKind::Data), arg)
+            _ -> 0
+        }
+    }
+    machine scalar(owner: i32, arg: OmegaTypeReferenceSyntax) {
+        transition arg.kind {
+            OmegaTypeReferenceKind::Named -> element(owner, self.scalar_name(source, arg.payload0, arg.payload1))
+            _ -> 0
+        }
+    }
+    machine element(owner: i32, kind: i32) {
+        transition (owner >= 0) && (omega_plain_zero_scalar(kind) == 1) {
+            true -> template(owner, kind)
+            _ -> 0
+        }
+    }
+    machine template(owner: i32, kind: i32) {
+        transition (self.demand.types[owner] == 1) && (self.array_template(owner) == 1) {
+            true -> visibility(owner, kind)
+            _ -> 0
+        }
+    }
+    machine visibility(owner: i32, kind: i32) {
+        transition (expose == 0) || (self.declaration_public(OmegaDeclarationKind::Data, owner) == 1) {
+            true -> literal(owner, kind, self.parser.expressions[ref.payload1])
+            _ -> -1
+        }
+    }
+    machine literal(owner: i32, kind: i32, value: OmegaExpressionSyntax) {
+        transition value.kind {
+            OmegaExpressionKind::Integer -> suffix(owner, kind, value, self.literal_carrier(source, value))
+            _ -> 0
+        }
+    }
+    machine suffix(owner: i32, kind: i32, value: OmegaExpressionSyntax, carrier: i32) {
+        transition (carrier == 0) || (carrier == 64) {
+            true -> width(owner, kind, self.evaluate_array_length_expr(source, value.payload0, value.payload1))
+            _ -> 0
+        }
+    }
+    machine width(owner: i32, kind: i32, count: i32) {
+        transition count > 0 {
+            true -> shape(owner, kind, count, self.scalar_array_shape(kind, count))
+            _ -> 0
+        }
+    }
+    machine shape(owner: i32, kind: i32, count: i32, array_kind: i32) {
+        transition array_kind > 0 {
+            true -> specialized(self.intern_record_application(owner, kind, -count), array_kind)
+            _ -> 0
+        }
+    }
+    machine specialized(carrier: i32, array_kind: i32) {
+        transition carrier >= 100000 {
+            true -> layout(carrier - 100000, array_kind)
+            _ -> 0
+        }
+    }
+    machine layout(slot: i32, array_kind: i32) {
+        self.field_types[self.parser.data_items[slot].first_field] = array_kind;
+        transition self.layout_data(source, slot) {
+            1 -> 100000 + slot
+            _ -> 0
+        }
+    }
     machine application(base: OmegaTypeReferenceSyntax, last: i32) {
         transition base.kind {
             OmegaTypeReferenceKind::Named -> constructor(base, last, -1)
@@ -410,7 +575,13 @@ machine OmegaScalarCompiler::record_application(
     machine arity(first: i32, second: i32, owner: i32) {
         let count: i32 = self.parser.data_items[owner].static_parameter_count;
         transition ((count == 1) && (second < 0)) || ((count == 2) && (second >= 0)) {
-            true -> visible_owner(first, second, owner)
+            true -> independent(first, second, owner)
+            _ -> 0
+        }
+    }
+    machine independent(first: i32, second: i32, owner: i32) {
+        transition self.record_templates[owner] {
+            OmegaRecordTemplate::Independent -> visible_owner(first, second, owner)
             _ -> 0
         }
     }
@@ -435,9 +606,8 @@ machine OmegaScalarCompiler::record_application(
     }
 }
 
-// Direct uses can first occur during signature or body checking. Layout
-// then already belongs to the checked declaration. Earlier uses in aliases
-// and field headers go through the ordinary layout pass as well.
+// Direct uses can first occur during signature or body checking. Shared
+// layouts are already checked then. Array applications check their own field.
 machine OmegaScalarCompiler::direct_record(@mutable self, source: @[u8], ref: OmegaTypeReferenceSyntax) -> i32 {
     transition self.aliases_ready {
         1 -> self.record_application(source, ref, 0)
@@ -674,7 +844,12 @@ machine OmegaScalarCompiler::intern_record_application(@mutable self, owner: i32
         }
     }
     machine room(slot: i32) {
-        transition slot < 4096 { true -> install(slot) _ -> 0 }
+        // Negative second arguments denote positive array lengths. Reserve
+        // one field from the end, leaving the source and payload rows intact.
+        transition (slot < 4096) && ((second >= 0) || (self.parser.data_field_count < 16384 - self.application_count)) {
+            true -> install(slot)
+            _ -> 0
+        }
     }
     machine install(slot: i32) {
         self.record_applications[slot].declaration = owner;
@@ -685,7 +860,23 @@ machine OmegaScalarCompiler::intern_record_application(@mutable self, owner: i32
         self.construction.data_lifetime_counts[slot] = 0;
         self.construction.data_empty[slot] = 0;
         self.demand.types[slot] = 1;
+        self.record_templates[slot] = OmegaRecordTemplate::None;
+        transition second < 0 {
+            true -> field(slot, 16383 - self.application_count)
+            _ -> shared(slot)
+        }
+    }
+    machine field(slot: i32, index: i32) {
+        self.parser.data_fields[index] = self.parser.data_fields[self.parser.data_items[owner].first_field];
+        self.parser.data_items[slot].first_field = index;
+        self.data_layouts[slot] = OmegaDataLayoutStatus::Unvisited;
+        transition true { true -> finish(slot) }
+    }
+    machine shared(slot: i32) {
         self.share_record_layout(slot, owner);
+        transition true { true -> finish(slot) }
+    }
+    machine finish(slot: i32) {
         self.application_count = self.application_count + 1;
         return 100000 + slot;
     }

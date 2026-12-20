@@ -1,0 +1,2 @@
+public data Group<Lane [copy], const Width: u64> { lanes: [Lane; Width]; }
+public machine read(x: @Group<u8, 2>) -> u8 { x.lanes[1] }

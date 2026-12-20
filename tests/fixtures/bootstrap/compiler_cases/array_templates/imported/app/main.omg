@@ -1,0 +1,5 @@
+use {types}/items.omg;
+machine main() -> u8 {
+    let x: |items|::Group<u8, 2> = |items|::Group { lanes: [0u8, 42u8] };
+    |items|::read(@x)
+}

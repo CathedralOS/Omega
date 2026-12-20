@@ -1,0 +1,16 @@
+local	exit	42
+imported	exit	42
+width	refuse	1	0	@x
+element	refuse	1	0	@x
+type-for-count	refuse	2
+suffix	refuse	2
+expression	refuse	2
+distinct	exit	42
+bounds	refuse	1
+linear	refuse	2
+zero	refuse	2
+initializer	refuse	1	0	[3u8
+private	refuse	1	0	x: @Block
+bare	refuse	2
+not-width	refuse	2
+hardware	exit	42

@@ -1,0 +1,13 @@
+use {hardware}/simd/mask.omg;
+use {hardware}/simd/simd.omg;
+
+public machine main() -> u8 {
+    let lanes: |simd|::Lanes<u8, 16> = |simd|::Lanes {
+        values: [
+            1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8,
+            9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 42u8
+        ]
+    };
+    let bits: |mask|::Mask<u8, 16> = |mask|::from_raw_u8x16(@lanes);
+    bits.lanes[15]
+}
