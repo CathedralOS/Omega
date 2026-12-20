@@ -124,6 +124,156 @@ impl<'input> SideTableTyper<'input> {
         Some((identity.trait_symbol, substituted_args, &identity.members))
     }
 
+    pub(super) fn parse_affine_const_expr(
+        &self,
+        expr: ExpressionHandle,
+        depth: usize,
+    ) -> Option<super::AffineLinearExpr> {
+        use syntax_trees::expression::BinaryOperator;
+        if !expr.is_valid() || depth > 16 {
+            return None;
+        }
+        match self.ast.expressions.expression(expr) {
+            ExpressionNode::Integer(literal) => {
+                let value = literal.value_bignum()?;
+                Some(super::AffineLinearExpr::from_const(i128::from(
+                    value.to_u64()?,
+                )))
+            }
+            ExpressionNode::Name {
+                members,
+                application: None,
+            } => {
+                let [ident] = self.ast.expressions.identifier_path_members(*members) else {
+                    return None;
+                };
+                let name = ident.as_str(self.ast);
+                if let Some(active) = self
+                    .active_generic_params
+                    .iter()
+                    .rev()
+                    .find(|param| param.param_name == name && param.const_type.is_some())
+                {
+                    return Some(super::AffineLinearExpr::from_var(
+                        active.owner_symbol,
+                        active.param_index,
+                    ));
+                }
+                if let Some(sym) = self.resolved.expression_symbol(self.dense_index, expr)
+                    && let Some(val) = self
+                        .const_values_by_symbol
+                        .get(sym.raw().saturating_sub(1) as usize)
+                        .copied()
+                        .flatten()
+                {
+                    return Some(super::AffineLinearExpr::from_const(val as i128));
+                }
+                None
+            }
+            ExpressionNode::Binary(binary) => {
+                let left = self.parse_affine_const_expr(binary.left, depth + 1)?;
+                let right = self.parse_affine_const_expr(binary.right, depth + 1)?;
+                match binary.operator {
+                    BinaryOperator::Add => left.add(&right),
+                    BinaryOperator::Subtract => left.sub(&right),
+                    BinaryOperator::Multiply => {
+                        if left.terms.is_empty() {
+                            right.scale(left.constant)
+                        } else if right.terms.is_empty() {
+                            left.scale(right.constant)
+                        } else {
+                            None
+                        }
+                    }
+                    BinaryOperator::Divide
+                    | BinaryOperator::Modulo
+                    | BinaryOperator::BitwiseAnd
+                    | BinaryOperator::BitwiseOr
+                    | BinaryOperator::BitwiseXor
+                    | BinaryOperator::ShiftLeft
+                    | BinaryOperator::ShiftRight
+                    | BinaryOperator::Equal
+                    | BinaryOperator::NotEqual
+                    | BinaryOperator::Less
+                    | BinaryOperator::LessOrEqual
+                    | BinaryOperator::Greater
+                    | BinaryOperator::GreaterOrEqual
+                    | BinaryOperator::And
+                    | BinaryOperator::Or => None,
+                }
+            }
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name {
+                application: Some(_),
+                ..
+            }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => None,
+        }
+    }
+
+    pub(super) fn const_type_to_affine(&self, ty: TypeId) -> Option<super::AffineLinearExpr> {
+        let row = self.typed.type_pool.row(ty)?;
+        match row.kind {
+            TypeKind::ConstInteger => {
+                let val = self.typed.type_pool.const_u64_value(ty)?;
+                Some(super::AffineLinearExpr::from_const(val as i128))
+            }
+            TypeKind::GenericParam => {
+                let param_sym = row.data_first;
+                let param_index = row.data_second;
+                // Only active enclosing `const` parameters are rigid variables; unbound callee
+                // generic parameters during inference remain unifiable.
+                let active = self.active_generic_params.iter().rev().find(|active| {
+                    active.const_type.is_some()
+                        && active.param_index == param_index
+                        && (active.param_symbol.map(SymbolId::raw) == Some(param_sym)
+                            || active.owner_symbol == param_sym)
+                })?;
+                Some(super::AffineLinearExpr::from_var(
+                    active.owner_symbol,
+                    active.param_index,
+                ))
+            }
+            TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Never
+            | TypeKind::Str
+            | TypeKind::Int
+            | TypeKind::Float
+            | TypeKind::UntypedInt
+            | TypeKind::UntypedFloat
+            | TypeKind::Data
+            | TypeKind::GenericInstance
+            | TypeKind::Reference
+            | TypeKind::Slice
+            | TypeKind::Array
+            | TypeKind::Tuple
+            | TypeKind::Machine
+            | TypeKind::MathematicalSort
+            | TypeKind::MathematicalInteger
+            | TypeKind::PolicyInteger => None,
+        }
+    }
+
     // Dependent integer expressions may still need preparation. A selected
     // implementation is already a nominal identity, including its arguments.
     pub(super) fn const_arguments_compatible(&self, expected: TypeId, actual: TypeId) -> bool {
@@ -143,7 +293,17 @@ impl<'input> SideTableTyper<'input> {
                     false
                 }
             }
-            _ => true,
+            _ => {
+                if let (Some(exp_lin), Some(act_lin)) = (
+                    self.const_type_to_affine(expected),
+                    self.const_type_to_affine(actual),
+                ) {
+                    return exp_lin
+                        .sub(&act_lin)
+                        .is_some_and(|diff| diff.is_zero_modulo(&self.active_const_equations));
+                }
+                true
+            }
         }
     }
 
@@ -1897,6 +2057,37 @@ impl<'input> SideTableTyper<'input> {
                                 nominal_type,
                                 None,
                             );
+                        }
+                    }
+                    let field_is_mathematical_evidence = owner_symbol.is_some_and(|owner| {
+                        self.data_fields.iter().any(|entry| {
+                            entry.owner_symbol == owner
+                                && entry.field_name == field_name
+                                && entry.is_mathematical_evidence
+                        })
+                    });
+                    if field_is_mathematical_evidence {
+                        let cited_symbol = self
+                            .resolved
+                            .expression_symbol(self.dense_index, field.value);
+                        let is_checked_machine = matches!(
+                            self.ast.expressions.expression(field.value),
+                            ExpressionNode::Name { .. }
+                        ) && cited_symbol.is_some_and(|sym| {
+                            self.top_level_machine_by_symbol.contains_key(sym.raw())
+                                || self.resolved.conformance_member_owner(sym).is_some()
+                        });
+                        if !is_checked_machine {
+                            let _ = self.type_expression(field.value, None);
+                            self.record_diagnostic(
+                                TypeRefusalKind::ContractMismatch,
+                                self.ast.expressions.source_span(field.value),
+                                expected_field_type,
+                                None,
+                                "mathematical evidence field initializer must cite a checked machine"
+                                    .to_owned(),
+                            );
+                            continue;
                         }
                     }
                     let field_type_ref = owner_symbol.and_then(|owner| {

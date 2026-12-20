@@ -135,16 +135,26 @@ impl SideTableTyper<'_> {
                 | FixedArrayExtent::Expression { .. } => return None,
             },
             TypeKind::Data | TypeKind::GenericInstance => {
-                let name = self.data_names.get(row.data_first).copied().or_else(|| {
-                    self.ast.roots.items.iter().find_map(|&handle| {
-                        let Item::Conformance(declaration) = self.ast.items.item(handle) else {
-                            return None;
-                        };
-                        let symbol = self.resolved.item_symbol(self.dense_index, handle)?;
-                        (symbol.raw() == row.data_first)
-                            .then_some(declaration.alias.as_ref()?.as_str(self.ast))
+                let name = self
+                    .data_names
+                    .get(row.data_first)
+                    .copied()
+                    .or_else(|| {
+                        self.ast.roots.items.iter().find_map(|&handle| {
+                            let Item::Conformance(declaration) = self.ast.items.item(handle) else {
+                                return None;
+                            };
+                            let symbol = self.resolved.item_symbol(self.dense_index, handle)?;
+                            (symbol.raw() == row.data_first)
+                                .then_some(declaration.alias.as_ref()?.as_str(self.ast))
+                        })
                     })
-                })?;
+                    .or_else(|| {
+                        self.trait_schemas
+                            .iter()
+                            .find(|schema| schema.symbol_id == row.data_first)
+                            .map(|schema| schema.name.as_str())
+                    })?;
                 // Keep the written qualifier only for a matching declaration.
                 // An alias may expand to a different owner and argument list.
                 let written = annotation
@@ -679,8 +689,23 @@ impl SideTableTyper<'_> {
                         })
                     })
                     .unwrap_or(expected);
+                let (check_expected, check_found) =
+                    match (pool.row(effective_expected), pool.row(found)) {
+                        (Some(er), Some(fr))
+                            if er.kind == TypeKind::Reference
+                                && fr.kind == TypeKind::Reference
+                                && (er.data_second == fr.data_second
+                                    || er.data_second == REFERENCE_ACCESS_SHARED) =>
+                        {
+                            (
+                                TypeId::new(er.data_first).unwrap_or(effective_expected),
+                                TypeId::new(fr.data_first).unwrap_or(found),
+                            )
+                        }
+                        _ => (effective_expected, found),
+                    };
                 if let (Some(expected_row), Some(found_row)) =
-                    (pool.row(effective_expected), pool.row(found))
+                    (pool.row(check_expected), pool.row(check_found))
                     && matches!(
                         expected_row.kind,
                         TypeKind::Data | TypeKind::GenericInstance
@@ -720,22 +745,36 @@ impl SideTableTyper<'_> {
                             if left_raw != right_raw
                                 && let (Some(left_id), Some(right_id)) =
                                     (TypeId::new(left_raw), TypeId::new(right_raw))
-                                && let (Some(left_val), Some(right_val)) = (
+                            {
+                                if let (Some(left_val), Some(right_val)) = (
                                     pool.const_u64_value(left_id),
                                     pool.const_u64_value(right_id),
-                                )
-                                && let Some(param) = self
+                                ) && let Some(param) = self
                                     .generic_params
                                     .iter()
                                     .filter(|parameter| parameter.owner_symbol == owner)
                                     .nth(arg_index)
-                                && let Some((_, name)) =
-                                    self.data_names.iter().find(|(symbol, _)| *symbol == owner)
-                            {
-                                return format!(
-                                    "{receiving} requires `{name}` with `{} = {left_val}`, but this value carries `{right_val}` (TypeMismatch)",
-                                    param.param_name
-                                );
+                                    && let Some((_, name)) =
+                                        self.data_names.iter().find(|(symbol, _)| *symbol == owner)
+                                {
+                                    return format!(
+                                        "{receiving} requires `{name}` with `{} = {left_val}`, but this value carries `{right_val}` (TypeMismatch)",
+                                        param.param_name
+                                    );
+                                }
+                                let is_const_param = self.generic_params.iter().any(|parameter| {
+                                    parameter.owner_symbol == owner
+                                        && parameter.param_index == arg_index as u32
+                                        && parameter.is_const
+                                });
+                                if is_const_param
+                                    && self.const_type_to_affine(left_id).is_some()
+                                    && self.const_type_to_affine(right_id).is_some()
+                                {
+                                    return format!(
+                                        "{receiving} expects `{required}` but got `{actual}`: cannot prove same-family record indices are equal (TypeMismatch)"
+                                    );
+                                }
                             }
                         }
                     }

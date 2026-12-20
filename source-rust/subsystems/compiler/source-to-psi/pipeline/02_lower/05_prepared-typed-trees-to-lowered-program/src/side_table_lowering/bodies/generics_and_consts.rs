@@ -559,6 +559,36 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             if field.case != case {
                 continue;
             }
+            if field.evidence {
+                let field_identity = field.identity.clone();
+                let Some(fields) = literal else {
+                    return Err(crate::reject(
+                        machine_id,
+                        source,
+                        format!("missing mathematical evidence field `{field_identity}`"),
+                    ));
+                };
+                let mut matching = fields
+                    .iter()
+                    .filter(|written| written.name.as_str(syntax) == field_identity);
+                let (Some(written), None) = (matching.next(), matching.next()) else {
+                    return Err(crate::reject(
+                        machine_id,
+                        source,
+                        format!(
+                            "missing or duplicate mathematical evidence field `{field_identity}`"
+                        ),
+                    ));
+                };
+                self.verify_mathematical_evidence_field(
+                    record_id,
+                    &field_identity,
+                    written.value,
+                    fields,
+                    source,
+                )?;
+                continue;
+            }
             let (id, expected) = (field.id, field.value_type);
             let handle = if let Some(index) = field.value_parameter {
                 if !destination.is_valid() {
@@ -636,6 +666,423 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             witnesses.push((id, value));
         }
         Ok(witnesses)
+    }
+
+    fn verify_mathematical_evidence_field(
+        &self,
+        record_id: semantic_vocabulary::StructuralTypeId,
+        field_name: &str,
+        value_expr: ExpressionHandle,
+        literal_fields: &[syntax_trees::expression::TableStructLiteralField],
+        source: SourceOrigin,
+    ) -> Checked<()> {
+        use syntax_trees::item::{
+            CapabilityContractKind, DataMember, Item, MathematicalDefinitionBody,
+            MathematicalTypeNode, ProofFact,
+        };
+        let syntax = self.context.syntax;
+        let value_origin = self.origin_for_expression(value_expr);
+
+        // Locate the declared mathematical type for this evidence field on the record owner.
+        let owner_symbol = self
+            .context
+            .record_metadata_for(record_id)
+            .and_then(|meta| meta.owner);
+        let owner_item = owner_symbol
+            .and_then(|sym| self.context.item_for_symbol(sym.raw()))
+            .or_else(|| {
+                let trait_name = self.context.trait_name_for_record(record_id)?;
+                let base_name = trait_name.split('<').next().unwrap_or(trait_name);
+                syntax.root_item_handles().iter().copied().find(|&item| {
+                    matches!(
+                        syntax.items.item(item),
+                        Item::Trait(def) if def.name.as_str(syntax) == base_name
+                    )
+                })
+            });
+        let field_math_type = owner_item.and_then(|item| match syntax.items.item(item) {
+            Item::Data(data) => syntax
+                .items
+                .data_members(data.members)
+                .iter()
+                .find_map(|member| match member {
+                    DataMember::Field(field) if field.name.as_str(syntax) == field_name => {
+                        field.mathematical_type
+                    }
+                    _ => None,
+                }),
+            Item::Trait(trait_def) => {
+                syntax
+                    .items
+                    .trait_fields(trait_def.fields)
+                    .iter()
+                    .find_map(|field| {
+                        (field.name.as_str(syntax) == field_name)
+                            .then_some(field.mathematical_type)
+                            .flatten()
+                    })
+            }
+            _ => None,
+        });
+        let Some(math_type_handle) = field_math_type else {
+            return Err(crate::reject(
+                self.machine_id,
+                source,
+                format!("unknown mathematical evidence field `{field_name}`"),
+            ));
+        };
+
+        // Cited initializer must name a checked machine.
+        let cited_symbol = matches!(
+            syntax.expressions.expression(value_expr),
+            ExpressionNode::Name { .. }
+        )
+        .then(|| {
+            self.context
+                .effective_expression_symbol(self.active_spec, value_expr)
+        })
+        .flatten();
+        let Some(cited_source) = cited_symbol.and_then(|sym| {
+            let target = self.context.resolved.selected_machine(sym).unwrap_or(sym);
+            self.context.machine_source_for_symbol(target.raw())
+        }) else {
+            return Err(crate::reject(
+                self.machine_id,
+                value_origin,
+                "mathematical evidence field initializer must cite a checked machine",
+            ));
+        };
+        let (Some(machine_decl), Some(entry_state)) = (
+            self.context.machine_decl(cited_source),
+            self.context.machine_state(cited_source, 0),
+        ) else {
+            return Err(crate::reject(
+                self.machine_id,
+                value_origin,
+                "mathematical evidence field initializer must cite a checked machine",
+            ));
+        };
+
+        let mismatch_err = || {
+            crate::reject(
+                self.machine_id,
+                value_origin,
+                "evidence field citation does not establish its declared mathematical type",
+            )
+        };
+
+        // Unwrap dependent arrow binders `(x: T) -> prop(...)`.
+        let mut expected_binders: Vec<String> = Vec::new();
+        let mut current_math = math_type_handle;
+        let mut depth = 0usize;
+        while depth < 64 {
+            depth += 1;
+            match syntax.items.mathematical_type(current_math) {
+                MathematicalTypeNode::Arrow {
+                    binder, codomain, ..
+                } => {
+                    expected_binders.push(
+                        binder
+                            .as_ref()
+                            .map(|id| id.as_str(syntax).to_owned())
+                            .unwrap_or_default(),
+                    );
+                    current_math = *codomain;
+                }
+                MathematicalTypeNode::Application { .. } | MathematicalTypeNode::Ordinary(_) => {
+                    break;
+                }
+            }
+        }
+
+        // Cited proof machine must return unit, accept no `@mutable` parameters, match arity,
+        // have no non-empty service reach, and carry no unaccounted `requires` premises.
+        if entry_state.return_type.is_valid() {
+            return Err(mismatch_err());
+        }
+        if !machine_decl.service_reaches.is_empty() {
+            return Err(mismatch_err());
+        }
+        let state_params = syntax.items.state_parameters(entry_state.parameters);
+        if state_params.len() != expected_binders.len() {
+            return Err(mismatch_err());
+        }
+        let mut cited_param_names: Vec<String> = Vec::with_capacity(state_params.len());
+        for &param_handle in state_params {
+            let param = syntax.items.state_parameter(param_handle);
+            if matches!(
+                syntax.type_references.type_reference(param.type_reference),
+                syntax_trees::types::TypeReferenceNode::Reference {
+                    access: language_core::ReferenceAccess::Mutable,
+                    ..
+                }
+            ) {
+                return Err(mismatch_err());
+            }
+            cited_param_names.push(param.name.as_str(syntax).to_owned());
+        }
+        for contracts in [machine_decl.contracts, entry_state.contracts] {
+            for contract in syntax.items.capability_contracts(contracts) {
+                if matches!(contract.kind, CapabilityContractKind::Requires)
+                    && !syntax.items.proof_facts(contract.facts).is_empty()
+                {
+                    return Err(mismatch_err());
+                }
+            }
+        }
+
+        // Map sibling field names (e.g. trait requirement `encode`) to their selected machine names
+        // (e.g. `encode_one` or `encode_zero`).
+        let mut sibling_subst: Vec<(String, String)> = Vec::new();
+        for sib in literal_fields {
+            let sib_name = sib.name.as_str(syntax);
+            if sib_name == field_name {
+                continue;
+            }
+            let target_expr = match syntax.expressions.expression(sib.value) {
+                ExpressionNode::RequirementBinding(binding) if binding.machine.is_valid() => {
+                    binding.machine
+                }
+                _ => sib.value,
+            };
+            if let ExpressionNode::Name { members, .. } = syntax.expressions.expression(target_expr)
+                && let Some(last) = syntax.expressions.identifier_path_members(*members).last()
+            {
+                sibling_subst.push((sib_name.to_owned(), last.as_str(syntax).to_owned()));
+            }
+        }
+
+        #[derive(PartialEq, Eq, Clone)]
+        enum CanonProp {
+            Param(usize),
+            Int(u128),
+            Bool(bool),
+            Ident(String),
+            Unary(syntax_trees::expression::UnaryOperator, Box<CanonProp>),
+            Binary(
+                syntax_trees::expression::BinaryOperator,
+                Box<CanonProp>,
+                Box<CanonProp>,
+            ),
+            Call(String, Vec<CanonProp>),
+        }
+
+        fn find_math_def<'a>(
+            syntax: &'a syntax_trees::SyntaxTrees,
+            name: &str,
+        ) -> Option<&'a syntax_trees::item::MathematicalDefinition> {
+            syntax.roots.mathematical_definitions.iter().find_map(|&h| {
+                let def = syntax.items.mathematical_definition(h);
+                (def.name.as_str(syntax) == name).then_some(def)
+            })
+        }
+
+        fn canon_expr(
+            syntax: &syntax_trees::SyntaxTrees,
+            expr: ExpressionHandle,
+            params: &[(String, CanonProp)],
+            siblings: &[(String, String)],
+            depth: usize,
+        ) -> Option<CanonProp> {
+            if !expr.is_valid() || depth > 24 {
+                return None;
+            }
+            match syntax.expressions.expression(expr) {
+                ExpressionNode::Integer(lit) => {
+                    let val = lit.value_bignum()?.to_u64()?;
+                    Some(CanonProp::Int(u128::from(val)))
+                }
+                ExpressionNode::Boolean(flag) => Some(CanonProp::Bool(*flag)),
+                ExpressionNode::Name { members, .. } => {
+                    let idents = syntax.expressions.identifier_path_members(*members);
+                    let name = idents.last()?.as_str(syntax);
+                    if idents.len() == 1
+                        && let Some((_, replacement)) = params.iter().rev().find(|(p, _)| p == name)
+                    {
+                        return Some(replacement.clone());
+                    }
+                    let mapped = siblings
+                        .iter()
+                        .find(|(k, _)| k == name)
+                        .map(|(_, v)| v.as_str())
+                        .unwrap_or(name);
+                    Some(CanonProp::Ident(mapped.to_owned()))
+                }
+                ExpressionNode::Unary(unary) => Some(CanonProp::Unary(
+                    unary.operator,
+                    Box::new(canon_expr(
+                        syntax,
+                        unary.operand,
+                        params,
+                        siblings,
+                        depth + 1,
+                    )?),
+                )),
+                ExpressionNode::Binary(binary) => Some(CanonProp::Binary(
+                    binary.operator,
+                    Box::new(canon_expr(
+                        syntax,
+                        binary.left,
+                        params,
+                        siblings,
+                        depth + 1,
+                    )?),
+                    Box::new(canon_expr(
+                        syntax,
+                        binary.right,
+                        params,
+                        siblings,
+                        depth + 1,
+                    )?),
+                )),
+                ExpressionNode::Call(call) => {
+                    let callee_name = if !call.target.as_str(syntax).is_empty() {
+                        call.target.as_str(syntax)
+                    } else if call.callee.is_valid()
+                        && let ExpressionNode::Name { members, .. } =
+                            syntax.expressions.expression(call.callee)
+                        && let Some(last) =
+                            syntax.expressions.identifier_path_members(*members).last()
+                    {
+                        last.as_str(syntax)
+                    } else {
+                        return None;
+                    };
+                    let mapped_callee = siblings
+                        .iter()
+                        .find(|(k, _)| k == callee_name)
+                        .map(|(_, v)| v.as_str())
+                        .unwrap_or(callee_name);
+                    let mut args = Vec::new();
+                    for &arg_h in syntax.expressions.expression_handles(call.arguments) {
+                        args.push(canon_expr(syntax, arg_h, params, siblings, depth + 1)?);
+                    }
+                    if let Some(math_def) = find_math_def(syntax, mapped_callee) {
+                        let def_params = syntax.items.mathematical_parameters(math_def.parameters);
+                        if def_params.len() == args.len()
+                            && let MathematicalDefinitionBody::Definition(body_expr) = math_def.body
+                        {
+                            let mut nested_params = Vec::with_capacity(def_params.len());
+                            for (&param_h, arg_val) in def_params.iter().zip(args) {
+                                let p_name = syntax
+                                    .items
+                                    .mathematical_parameter(param_h)
+                                    .name
+                                    .as_str(syntax)
+                                    .to_owned();
+                                nested_params.push((p_name, arg_val));
+                            }
+                            return canon_expr(
+                                syntax,
+                                body_expr,
+                                &nested_params,
+                                siblings,
+                                depth + 1,
+                            );
+                        }
+                    }
+                    Some(CanonProp::Call(mapped_callee.to_owned(), args))
+                }
+                _ => None,
+            }
+        }
+
+        let target_params: Vec<(String, CanonProp)> = expected_binders
+            .iter()
+            .enumerate()
+            .map(|(idx, name)| (name.clone(), CanonProp::Param(idx)))
+            .collect();
+        let target_prop = match syntax.items.mathematical_type(current_math) {
+            MathematicalTypeNode::Application { callee, arguments } => {
+                let callee_name = match syntax.items.mathematical_type(*callee) {
+                    MathematicalTypeNode::Ordinary(type_ref) => {
+                        match syntax.type_references.type_reference(*type_ref) {
+                            syntax_trees::types::TypeReferenceNode::Named(id) => {
+                                Some(id.as_str(syntax))
+                            }
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                let Some(callee_name) = callee_name else {
+                    return Err(mismatch_err());
+                };
+                let mapped_callee = sibling_subst
+                    .iter()
+                    .find(|(k, _)| k == callee_name)
+                    .map(|(_, v)| v.as_str())
+                    .unwrap_or(callee_name);
+                let mut args = Vec::new();
+                for &arg_h in syntax.expressions.expression_handles(*arguments) {
+                    let Some(arg_prop) =
+                        canon_expr(syntax, arg_h, &target_params, &sibling_subst, 0)
+                    else {
+                        return Err(mismatch_err());
+                    };
+                    args.push(arg_prop);
+                }
+                if let Some(math_def) = find_math_def(syntax, mapped_callee)
+                    && let MathematicalDefinitionBody::Definition(body_expr) = math_def.body
+                {
+                    let def_params = syntax.items.mathematical_parameters(math_def.parameters);
+                    if def_params.len() == args.len() {
+                        let nested_params: Vec<(String, CanonProp)> = def_params
+                            .iter()
+                            .zip(args)
+                            .map(|(&p_h, arg_val)| {
+                                (
+                                    syntax
+                                        .items
+                                        .mathematical_parameter(p_h)
+                                        .name
+                                        .as_str(syntax)
+                                        .to_owned(),
+                                    arg_val,
+                                )
+                            })
+                            .collect();
+                        canon_expr(syntax, body_expr, &nested_params, &sibling_subst, 0)
+                    } else {
+                        None
+                    }
+                } else {
+                    Some(CanonProp::Call(mapped_callee.to_owned(), args))
+                }
+            }
+            MathematicalTypeNode::Ordinary(_) | MathematicalTypeNode::Arrow { .. } => None,
+        };
+        let Some(target_prop) = target_prop else {
+            return Err(mismatch_err());
+        };
+
+        let cited_params: Vec<(String, CanonProp)> = cited_param_names
+            .iter()
+            .enumerate()
+            .map(|(idx, name)| (name.clone(), CanonProp::Param(idx)))
+            .collect();
+        let mut established = false;
+        for contracts in [machine_decl.contracts, entry_state.contracts] {
+            for contract in syntax.items.capability_contracts(contracts) {
+                if !matches!(contract.kind, CapabilityContractKind::Ensures) {
+                    continue;
+                }
+                for fact in syntax.items.proof_facts(contract.facts) {
+                    if let ProofFact::Expression(fact_expr) = fact
+                        && let Some(ensures_prop) =
+                            canon_expr(syntax, *fact_expr, &cited_params, &[], 0)
+                        && ensures_prop == target_prop
+                    {
+                        established = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if !established {
+            return Err(mismatch_err());
+        }
+        Ok(())
     }
 
     pub(super) fn static_argument_display_name(

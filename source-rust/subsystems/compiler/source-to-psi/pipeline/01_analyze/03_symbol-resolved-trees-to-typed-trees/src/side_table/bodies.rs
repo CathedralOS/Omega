@@ -546,6 +546,7 @@ impl<'input> SideTableTyper<'input> {
         }
 
         let saved_machine_equations = self.active_type_equations.len();
+        let saved_const_equations = self.active_const_equations.len();
         self.collect_type_equations_from_contracts(machine.contracts, generic_owner);
 
         for &state_handle in self.ast.items.state_handles(machine.states) {
@@ -634,6 +635,7 @@ impl<'input> SideTableTyper<'input> {
             }
         }
 
+        self.active_const_equations.truncate(saved_const_equations);
         self.active_type_equations.truncate(saved_machine_equations);
         self.active_machine_states.truncate(saved_states_len);
         self.active_generic_params.truncate(saved_generics);
@@ -676,6 +678,14 @@ impl<'input> SideTableTyper<'input> {
                 self.collect_active_type_equations_from_expr(binary.right, owner_symbol, depth + 1);
             }
             BinaryOperator::Equal => {
+                if let (Some(left_lin), Some(right_lin)) = (
+                    self.parse_affine_const_expr(binary.left, 0),
+                    self.parse_affine_const_expr(binary.right, 0),
+                ) && let Some(diff) = left_lin.sub(&right_lin)
+                    && !diff.is_zero()
+                {
+                    self.active_const_equations.push(diff);
+                }
                 if let Some(left) = self.simple_identifier_text(binary.left)
                     && let Some(gp_ty) =
                         self.lookup_active_type_param_id(owner_symbol, left, binary.left)
@@ -987,11 +997,14 @@ impl<'input> SideTableTyper<'input> {
             .unwrap_or(TypeId::UNIT);
 
         let saved_state_equations = self.active_type_equations.len();
+        let saved_state_const_equations = self.active_const_equations.len();
         self.collect_type_equations_from_contracts(state.contracts, 0);
         self.type_contracts(state.contracts, return_type);
         for &statement_handle in self.ast.items.statements(state.statements) {
             self.type_statement(statement_handle, return_type);
         }
+        self.active_const_equations
+            .truncate(saved_state_const_equations);
         self.active_type_equations.truncate(saved_state_equations);
         self.local_bindings.truncate(saved_scope_depth);
         self.state_parameter_lifetimes = saved_param_lifetimes;
