@@ -294,53 +294,15 @@ impl Selector<'_> {
             self.local_address(argument.place)?;
             return Ok(kind);
         }
-        let (container_type, projected_carrier) =
-            if !argument.path.is_empty() || !indices.is_empty() {
-                let projected = self.resolve_local_path(argument.place, &argument.path, indices)?;
-                (projected.leaf_type, projected.leaf_byte_carrier)
-            } else {
-                self.local_address(argument.place)?;
-                (Some(self.place_type(argument.place)?), None)
-            };
-        let carrier = if let Some(field_id) = field {
-            let container_type = container_type
-                .ok_or("Alpha byte field projection landed on non-structural value")?;
-            let resolver = self
-                .resolver
-                .as_ref()
-                .ok_or("missing structural contract for Alpha byte field operation")?;
-            let decl = resolver.declaration(container_type).map_err(|err| {
-                format!("unknown Alpha byte container {container_type:?}: {err:?}")
-            })?;
-            let resolved = if decl.shape.sum_members().is_some() {
-                resolve_sum_field(resolver, container_type, None, |f| f.id == field_id)?
-            } else {
-                resolve_record_field(resolver, container_type, |f| f.id == field_id)?
-            };
-            if resolved.offset != 0 {
-                self.code.extend([
-                    Instruction::Imm(RIGHT_SCRATCH, u64::from(resolved.offset)),
-                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-                ]);
+        let projected = match field {
+            Some(id) => {
+                self.resolve_local_field(argument.place, &argument.path, indices, None, id)?
             }
-            if let Some(carrier) = resolved.byte_carrier {
-                carrier
-            } else if let Some(leaf_type) = resolved.structural_type {
-                let leaf_decl = resolver.declaration(leaf_type).map_err(|err| {
-                    format!("unknown Alpha byte field type {leaf_type:?}: {err:?}")
-                })?;
-                let StructuralTypeShape::ByteSequence(carrier) = leaf_decl.shape else {
-                    return Err(format!(
-                        "Alpha expected byte sequence field type, got {leaf_type:?}"
-                    ));
-                };
-                carrier
-            } else {
-                return Err("Alpha byte field is not a structural byte sequence".into());
-            }
-        } else if let Some(carrier) = projected_carrier {
+            None => self.resolve_local_path(argument.place, &argument.path, indices)?,
+        };
+        let carrier = if let Some(carrier) = projected.leaf_byte_carrier {
             carrier
-        } else if let Some(leaf_type) = container_type {
+        } else if let Some(leaf_type) = projected.leaf_type {
             let resolver = self
                 .resolver
                 .as_ref()
