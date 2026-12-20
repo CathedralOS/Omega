@@ -1,0 +1,14 @@
+data Scratch {
+    words: [u64; 67108864];
+}
+
+public machine main() -> u8 {
+    mutable first: Scratch;
+    mutable second: Scratch;
+    first.words[0] = 17u64;
+    second.words[0] = 42u64;
+    match first.words[0] == 17u64 && second.words[0] == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

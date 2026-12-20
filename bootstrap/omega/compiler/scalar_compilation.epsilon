@@ -554,6 +554,7 @@ data OmegaScalarCompiler {
     outcome_requested: i32;
     emission_resource: i32;
     dynamic_frames: i32;
+    direct_storage_full: i32;
     emit_current_state: i32;
     word_helper_labels: [i32; 7];
     wide128_helper_labels: [i32; 10];
@@ -6200,18 +6201,29 @@ machine OmegaScalarCompiler::compile_process_entry(@mutable self, source: @[u8],
 }
 
 machine OmegaScalarCompiler::compile_prepared_set(@mutable self, source: @[u8], entry_unit: i32, entry: @[u8]) {
-    self.aliases_ready = 0;
-    self.application_count = 0;
-    self.family_reference_count = 0;
-    self.names.active = 0;
-    self.compile_closed_units(source, entry_unit, entry);
-    self.build.selected_provider_count = 0;
-    self.release_unit_syntax();
-    self.aliases_ready = 0;
-    self.names.active = 0;
+    self.compile_with_frames(source, entry_unit, entry, 0);
     transition self.status {
-        OmegaScalarCompilationStatus::Complete -> {}
-        _ -> failed()
+        OmegaScalarCompilationStatus::Incomplete -> capacity()
+        _ -> finish()
+    }
+    // Earlier units can already contain absolute addresses. Start over
+    // before assigning any relative offsets, keeping the same Build bindings.
+    machine capacity() {
+        transition self.direct_storage_full {
+            1 -> retry()
+            _ -> finish()
+        }
+    }
+    machine retry() {
+        self.compile_with_frames(source, entry_unit, entry, 1);
+        transition true { true -> finish() }
+    }
+    machine finish() {
+        self.build.selected_provider_count = 0;
+        transition self.status {
+            OmegaScalarCompilationStatus::Complete -> {}
+            _ -> failed()
+        }
     }
     machine failed() {
         transition self.construction.active {
@@ -6222,6 +6234,21 @@ machine OmegaScalarCompiler::compile_prepared_set(@mutable self, source: @[u8], 
     // A later file or the final call graph can refuse after an earlier file
     // emitted code. No unfinished tape survives that failed invocation.
     machine discard() { self.tape.initialize(); }
+}
+
+machine OmegaScalarCompiler::compile_with_frames(
+    @mutable self, source: @[u8], entry_unit: i32, entry: @[u8], framed: i32
+) {
+    self.direct_storage_full = 0;
+    self.dynamic_frames = framed;
+    self.aliases_ready = 0;
+    self.application_count = 0;
+    self.family_reference_count = 0;
+    self.names.active = 0;
+    self.compile_closed_units(source, entry_unit, entry);
+    self.release_unit_syntax();
+    self.aliases_ready = 0;
+    self.names.active = 0;
 }
 
 machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], entry_unit: i32, entry: @[u8]) {
@@ -6266,7 +6293,6 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.outcome_limit = 0;
     self.outcome_requested = 0;
     self.emission_resource = 12;
-    self.dynamic_frames = 0;
     self.emit_current_state = 0;
     self.word_helper_labels[0] = -1;
     self.word_helper_labels[1] = -1;
@@ -10216,8 +10242,26 @@ machine OmegaScalarCompiler::require_cell(
     machine reserve(size: i32, owner: i32) {
         transition (size > 0) && (size <= omega_storage_capacity() - self.frame_sizes[owner]) {
             true -> retain(size, owner)
+            _ -> capacity(size, owner)
+        }
+    }
+    // Only a valid cell that exhausted the shared direct layout may retry.
+    // A single oversized cell or invocation still fails the original check.
+    machine capacity(size: i32, owner: i32) {
+        transition (owner == 16384) && (size > 0) && (size <= omega_storage_capacity()) {
+            true -> direct_full()
             _ -> unsupported()
         }
+    }
+    machine direct_full() {
+        transition self.status {
+            OmegaScalarCompilationStatus::Pending -> request_frames()
+            _ -> unsupported()
+        }
+    }
+    machine request_frames() {
+        self.direct_storage_full = 1;
+        transition true { true -> unsupported() }
     }
     machine retain(size: i32, owner: i32) {
         self.cell_ids[self.cell_count] = cell;
