@@ -1343,7 +1343,9 @@ field keeps its declared bounds and writability. A literal selector borrows the
 selected element. A computed selector conservatively borrows its backing array. Explicit shared or mutable removal of the array
 shell's `Trapping` domain preserves element types
 and closes its empty restoration debt. Reads use shared views and writes use
-mutable views. A mutable incoming record or fixed array can also be forwarded to a shared parameter of the same referent. Its child loan remains live across later arguments and closes when the call returns. Bare fixed arrays of supported plain integers, Booleans and copy records
+mutable views. A mutable incoming record or fixed array can also be forwarded to a shared
+parameter of the same referent. Its child loan is checked at call activation
+and closes when the call returns. Bare fixed arrays of supported plain integers, Booleans and copy records
 use zero-initialized storage and the same checked selectors and element stride
 as a record field. Shared and mutable array parameters retain the declaring
 identity of a record element across package boundaries.
@@ -1518,17 +1520,17 @@ address. An explicit `$source` copies a named reference's copyable record,
 and `$target = replacement` writes the whole record through a mutable
 reference. Both use the full referent's range for loan and bound checks.
 A caller can borrow several owned records or their projected fields
-in one call. The checker keeps earlier arguments' loans live while it checks
-later arguments. It permits two shared loans to the same field and an exclusive
-loan beside a disjoint sibling. Overlap with an exclusive loan refuses in
-either argument order, including when a nested transfer forwards one
-exclusive parameter twice. The referenced
-root cannot be rebound. Nested transfers may forward the enclosing invocation's
-original incoming reference as a bare matching parameter; its whole referent
-loan remains live while later arguments evaluate. Transfers borrowing local
-records or arrays retain their caller's backing under the frame rules above.
-Ordinary calls also accept a bare matching incoming reference and
-retain the same argument-order loan and mutation range. Escaping local references, stored references and implicit shared lending decline. Mutation through a shared reference rejects. All these checks finish before
+in one call. Explicit argument borrows retain their loan checks during
+evaluation of later arguments. When a call or nested transfer forwards an
+incoming reference as a bare parameter, the checker binds its loan at call
+activation. A later argument can copy a field before activation. At activation
+the checker compares each forwarded loan with the other live argument loans.
+Two shared loans can overlap, and an exclusive loan can sit beside a disjoint
+sibling. Overlap with an exclusive loan refuses in either argument order,
+including when a nested transfer forwards one exclusive parameter twice.
+The referenced root cannot be rebound. Transfers borrowing local records or
+arrays retain their caller's backing under the frame rules above.
+Escaping local references, stored references and implicit shared lending decline. Mutation through a shared reference rejects. All these checks finish before
 any executable bytes are published.
 
 The `--omega-storage` customer takes exact SourceId, SourceUnit, ModulePath,
