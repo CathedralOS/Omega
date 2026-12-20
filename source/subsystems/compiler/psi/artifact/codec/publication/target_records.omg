@@ -1,0 +1,223 @@
+// Selected ABI 4 layouts are part of the checked input. A target record
+// references a separate semantic schema by structural type slot.
+use {psi_artifact_wire}/codecs/sections/structure/target_record_writer.omg as selected;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {wire}/codec_bytes.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use publication/canonical_publish.omg as canon;
+use publication/identity_table.omg;
+
+public data Record [copy] {
+    record_slot: u64;
+    schema_slot: u64;
+    policy_start: u64;
+    policy_len: u64;
+    plan_start: u64;
+    plan_len: u64;
+    first_target: u64;
+    target_count: u64;
+}
+
+public data Layouts {
+    count: u64;
+    records: [Record; |canon|::CANONICAL_MAX_STRUCTURAL_TYPES];
+    target_count: u64;
+    targets: [|selected|::RecordRealization; |canon|::CANONICAL_MAX_STRUCTURAL_TYPES];
+    field_count: u64;
+    schema_fields: [|selected|::SchemaField; |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS];
+    storage: [|selected|::RequiredStorage; |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS];
+    retired_count: u64;
+    retired: [u64; |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS];
+    fragment_count: u64;
+    fragments: [|types|::BitFragmentRec; |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS];
+}
+
+public data Prepared {
+    by_type: [u32; |canon|::CANONICAL_MAX_STRUCTURAL_TYPES];
+    applications: [|selected|::RecordApplication; |canon|::CANONICAL_MAX_STRUCTURAL_TYPES];
+}
+
+machine prepare(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch
+) -> bool {
+    let rows: @Layouts = @input.layouts;
+    transition {
+        rows.count > rows.records.length || rows.count > scratch.layouts.applications.length -> false,
+        rows.target_count > rows.targets.length || rows.field_count > rows.schema_fields.length || rows.field_count > rows.storage.length -> false,
+        rows.retired_count > rows.retired.length || rows.fragment_count > rows.fragments.length -> false,
+        input.name_len > input.name_pool.length -> false,
+        _ -> walk(input, scratch, 0)
+    }
+
+    machine walk(
+        input: @|canon|::CanonicalPublishInput,
+        scratch: @mutable |canon|::CanonicalPublishScratch,
+        index: u64
+    ) -> bool
+        requires index <= input.layouts.count
+        terminates by input.layouts.count - index {
+        transition {
+            index == input.layouts.count -> true,
+            index >= input.layouts.records.length || index >= scratch.layouts.applications.length -> false,
+            _ -> {
+                let row: Record = input.layouts.records[index];
+                let slot: u64 = row.record_slot;
+                let schema: u64 = row.schema_slot;
+                transition {
+                    slot >= input.structural_type_count || slot >= input.structural_types.length || slot >= scratch.layouts.by_type.length -> false,
+                    schema >= input.structural_type_count || schema >= input.structural_types.length -> false,
+                    scratch.layouts.by_type[slot] != 0 -> false,
+                    row.first_target > input.layouts.target_count || row.target_count > input.layouts.target_count - row.first_target -> false,
+                    _ -> {
+                        let record: |canon|::PublishedStructuralTypeSpec = input.structural_types[slot];
+                        let source: |canon|::PublishedStructuralTypeSpec = input.structural_types[schema];
+                        transition {
+                            record.shape_tag != |types|::TAG_RECORD_TARGET_LAYOUT || source.shape_tag != |types|::TAG_RECORD_PACKED -> false,
+                            record.multiplicity != source.multiplicity || record.owns_linear_claim != source.owns_linear_claim || record.field_count != source.field_count ->
+                                false,
+                            !matching_fields(input, record.first_field, source.first_field, record.field_count, 0) -> false,
+                            _ -> {
+                                let policy: u32 = intern(input, scratch, row.policy_start, row.policy_len);
+                                let plan: u32 = intern(input, scratch, row.plan_start, row.plan_len);
+                                let id: u32 = (index + 1) as u32;
+                                scratch.layouts.by_type[slot] = id;
+                                scratch.layouts.applications[index] = |selected|::RecordApplication {
+                                    id: id,
+                                    record: record.id,
+                                    schema: source.id,
+                                    policy_identity: policy,
+                                    plan_identity: plan
+                                };
+                                transition policy != 0 && plan != 0 {
+                                    true -> walk(input, scratch, index + 1),
+                                    false -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine intern(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    start: u64,
+    len: u64
+) -> u32 {
+    transition {
+        len == 0 || input.name_len > input.name_pool.length || start > input.name_len || len > input.name_len - start -> 0,
+        _ -> |identity_table|::intern_identity(scratch, @input.name_pool[start..start + len])
+    }
+}
+
+// Field IDs are local to each declaration. Match carriers and source
+// types in declaration order, before any target supplies its own offsets.
+machine matching_fields(
+    input: @|canon|::CanonicalPublishInput,
+    record: u64,
+    schema: u64,
+    count: u64,
+    index: u64
+) -> bool
+    requires index <= count
+    terminates by count - index {
+    transition {
+        index == count -> true,
+        record >= input.structural_fields.length || index >= input.structural_fields.length - record -> false,
+        schema >= input.structural_fields.length || index >= input.structural_fields.length - schema -> false,
+        _ -> {
+            let left: |canon|::PublishedStructuralField = input.structural_fields[record + index];
+            let right: |canon|::PublishedStructuralField = input.structural_fields[schema + index];
+            let same: bool = match left.field_type {
+                |fields|::FieldType::Scalar { value } ->
+                    match right.field_type {
+                        |fields|::FieldType::Scalar { value as other } -> |canon|::same_scalar_wire(value, other),
+                        _ -> false
+                    },
+                |fields|::FieldType::Structural { type_id } ->
+                    match right.field_type {
+                        |fields|::FieldType::Structural { type_id as other } -> type_id == other,
+                        _ -> false
+                    },
+                _ -> false
+            };
+            transition same && left.relevance == right.relevance && left.inline_carrier == right.inline_carrier {
+                true -> matching_fields(input, record, schema, count, index + 1),
+                false -> false
+            }
+        }
+    }
+}
+
+machine write_applications(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    offset: u64
+) -> |codec_bytes|::WriteResult {
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    writer.offset = offset;
+    let count: u8 = |wire|::write_len(@mutable writer, @mutable scratch.semantic_bytes[..], input.layouts.count);
+    let ok: bool = count == |codec|::CODEC_OK && write_rows(
+        @mutable writer,
+        @mutable scratch.semantic_bytes[..],
+        @scratch.layouts,
+        @input.layouts,
+        @input.name_pool[..],
+        input.name_len,
+        0
+    );
+    match ok {
+        true -> |codec_bytes|::WriteResult { ok: true, next_pos: writer.offset },
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+    }
+}
+
+machine write_rows(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    prepared: @Prepared,
+    rows: @Layouts,
+    names: @[u8],
+    used: u64,
+    index: u64
+) -> bool
+    requires index <= rows.count
+    terminates by rows.count - index {
+    transition {
+        index == rows.count -> true,
+        index >= rows.records.length || index >= prepared.applications.length || used > names.length -> false,
+        rows.field_count > rows.schema_fields.length || rows.field_count > rows.storage.length -> false,
+        rows.retired_count > rows.retired.length || rows.fragment_count > rows.fragments.length -> false,
+        _ -> {
+            let row: Record = rows.records[index];
+            let start: u64 = row.first_target;
+            let count: u64 = row.target_count;
+            transition {
+                rows.target_count > rows.targets.length || start > rows.target_count || count > rows.target_count - start -> false,
+                _ -> {
+                    let status: u8 = |selected|::encode_record_application(
+                        writer,
+                        bytes,
+                        prepared.applications[index],
+                        @rows.targets[start..start + count],
+                        @names[..used],
+                        @rows.schema_fields[..rows.field_count],
+                        @rows.retired[..rows.retired_count],
+                        @rows.storage[..rows.field_count],
+                        @rows.fragments[..rows.fragment_count]
+                    );
+                    transition status == |codec|::CODEC_OK {
+                        false -> false,
+                        true -> write_rows(writer, bytes, prepared, rows, names, used, index + 1)
+                    }
+                }
+            }
+        }
+    }
+}

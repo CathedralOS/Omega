@@ -37,6 +37,8 @@ use envelope.omg as env;
 use publication/entry_receipt.omg as er;
 use publication/entry_signatures.omg;
 use publication/canonical_publish.omg as canon;
+use publication/target_records.omg;
+use {psi_artifact_wire}/codecs/sections/structure/target_record_writer.omg as target_wire;
 use tests/fixtures/entry/program.omg as entry_fixture;
 use publication/calling_policy_requests.omg as policies;
 use codec_entrypoints.omg as codec_ep;
@@ -983,6 +985,127 @@ public machine test_publication_entry_bytes(
             }
         }
     }
+}
+
+public machine test_publish_selected_record(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublicationEntryTests::run
+    crashes? Trap {
+    unit_program(bufs);
+    let schema: u64 = |canon|::push_name_bytes(@mutable bufs.input, "Schema");
+    let record: u64 = |canon|::push_name_bytes(@mutable bufs.input, "Record");
+    let field: u64 = |canon|::push_name_bytes(@mutable bufs.input, "flag");
+    let policy: u64 = |canon|::push_name_bytes(@mutable bufs.input, "Bits");
+    let plan: u64 = |canon|::push_name_bytes(@mutable bufs.input, "Bits::plan");
+    let target: u64 = |canon|::push_name_bytes(@mutable bufs.input, "linux_x86_64");
+    bufs.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
+        id: 7,
+        name_start: schema,
+        name_len: 6,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |stype|::TAG_RECORD_PACKED,
+        field_count: 1,
+        ..
+    };
+    bufs.input.structural_types[1] = |canon|::PublishedStructuralTypeSpec {
+        id: 11,
+        name_start: record,
+        name_len: 6,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |stype|::TAG_RECORD_TARGET_LAYOUT,
+        first_field: 1,
+        field_count: 1,
+        ..
+    };
+    bufs.input.structural_type_count = 2;
+    bufs.input.structural_fields[0] = |canon|::PublishedStructuralField {
+        id: 9,
+        name_start: field,
+        name_len: 4,
+        relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+        field_type: |sfield|::FieldType::Scalar { value: |canon|::publication_type(|scalar|::boolean_type()) },
+        ..
+    };
+    bufs.input.structural_fields[1] = bufs.input.structural_fields[0];
+    bufs.input.structural_fields[1].id = 101;
+    bufs.input.structural_field_count = 2;
+    bufs.input.layouts.count = 1;
+    bufs.input.layouts.records[0] = |target_records|::Record {
+        record_slot: 1,
+        schema_slot: 0,
+        policy_start: policy,
+        policy_len: 4,
+        plan_start: plan,
+        plan_len: 10,
+        target_count: 1,
+        ..
+    };
+    bufs.input.layouts.target_count = 1;
+    bufs.input.layouts.targets[0] = |target_wire|::RecordRealization {
+        target_start: target,
+        target_len: 12,
+        pointer_size: 8,
+        pointer_alignment: 8,
+        case_tag_size: 4,
+        case_tag_alignment: 4,
+        little_endian: true,
+        byte_size: 1,
+        byte_alignment: 1,
+        field_count: 1,
+        ..
+    };
+    bufs.input.layouts.field_count = 1;
+    bufs.input.layouts.schema_fields[0] = |target_wire|::SchemaField {
+        record_field: 101,
+        schema_field: 9,
+        key: 42,
+        byte_size: 1,
+        byte_alignment: 1,
+        layout_source: 1,
+        ..
+    };
+    bufs.input.layouts.storage[0] = |target_wire|::RequiredStorage {
+        field: 101,
+        tag: |stype|::FIELD_STORAGE_FRAGMENTED,
+        fragment_count: 1,
+        ..
+    };
+    bufs.input.layouts.fragment_count = 1;
+    bufs.input.layouts.fragments[0] = |stype|::BitFragmentRec { container_width_bits: 8, destination_lsb: 7, width: 1, .. };
+    let result: |canon|::CanonicalPublishResult = |canon|::publish_source_psiart_v4(@mutable bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(result.ok && result.written > 0 && result.written <= bufs.artifact.length);
+    let envelope: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[..result.written], |cm|::default_load_limits());
+    let start: u64 = envelope.slices.semantic_start;
+    let len: u64 = envelope.slices.semantic_len;
+    require_ok(envelope.status == |env|::ENV_OK && start <= bufs.artifact.length && len <= bufs.artifact.length - start);
+    mutable ids: [|prefix|::IdentitySlot; 8192];
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(@bufs.artifact[start..start + len], @mutable ids[..], @mutable tables);
+    require_ok(module.status == 0 && module.next == len && module.counts.structural_type_count == 2);
+    require_ok(module.counts.native_layout_record_count == 1 && tables.native_layouts[0].record_id == 7);
+    require_ok(module.counts.target_layout_application_count == 1 && tables.structural_types[1].header.shape.shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT);
+    require_ok(tables.target_layout_applications[0].application_id == 1 && tables.target_layout_applications[0].record_id == 11 && tables.target_layout_applications[0].schema_id == 7);
+    require_ok(tables.target_layout_applications[0].realization_count == 1 && tables.target_layout_applications[0].first_byte_size == 1);
+    require_ok(tables.target_layout_applications[0].policy_identity != 0 && tables.target_layout_applications[0].plan_identity != 0);
+    bufs.input.layouts.records[1] = bufs.input.layouts.records[0];
+    bufs.input.layouts.count = 2;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.layouts.count = 1;
+    bufs.input.layouts.records[0].first_target = 1;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.layouts.records[0].first_target = 0;
+    bufs.input.structural_fields[0].field_type = |sfield|::FieldType::Scalar {
+        value: |places|::ScalarTypeWire { tag: |places|::SCALAR_INTEGER, sub_tag: 2, width_bits: 8, .. }
+    };
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_fields[0].field_type = bufs.input.structural_fields[1].field_type;
+    // Reuse the same scratch page. No previous application may satisfy a missing link.
+    bufs.input.layouts.count = 0;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    unit_program(bufs);
+    require_ok(bufs.input.layouts.target_count == 0 && bufs.input.layouts.fragment_count == 0);
+    require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
 }
 
 public trait PublishTests {

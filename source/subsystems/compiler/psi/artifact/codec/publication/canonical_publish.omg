@@ -50,6 +50,7 @@ use publication/machine_graph.omg;
 use publication/operation_evidence.omg;
 use publication/publication_lists.omg;
 use publication/publication_provenance.omg;
+use publication/target_records.omg;
 use publication/semantic_sections.omg;
 
 public const CANONICAL_MAX_MACHINES: u64 = 256u64;
@@ -603,6 +604,7 @@ public data CanonicalPublishInput {
     args: [u64; CANONICAL_MAX_ARGS];
     name_len: u64;
     name_pool: [u8; CANONICAL_MAX_NAMES];
+    layouts: |target_records|::Layouts;
     structural_type_count: u64;
     structural_types: [PublishedStructuralTypeSpec; CANONICAL_MAX_STRUCTURAL_TYPES];
     structural_field_count: u64;
@@ -785,6 +787,7 @@ public data CanonicalPublishScratch {
     boundary_id_idx: [u32; CANONICAL_MAX_BOUNDARY_MACHINES];
     boundary_owner_idx: [u32; CANONICAL_MAX_BOUNDARY_MACHINES];
     root_reach_dep_id_idx: [u32; CANONICAL_MAX_ROOT_REACH_DEPS];
+    layouts: |target_records|::Prepared;
     structural_record_count: u64;
     direct_call_count: [u64; CANONICAL_MAX_MACHINES];
     crash_count: [u64; CANONICAL_MAX_MACHINES];
@@ -855,6 +858,11 @@ public machine reset_publish_input(
     input.op_count = 0u64;
     input.arg_count = 0u64;
     input.name_len = 0u64;
+    input.layouts.count = 0;
+    input.layouts.target_count = 0;
+    input.layouts.field_count = 0;
+    input.layouts.retired_count = 0;
+    input.layouts.fragment_count = 0;
     input.structural_type_count = 0u64;
     input.structural_field_count = 0u64;
     input.structural_case_count = 0u64;

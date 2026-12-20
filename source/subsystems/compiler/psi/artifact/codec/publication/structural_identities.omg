@@ -3,6 +3,7 @@ use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use publication/canonical_publish.omg as canon;
 use publication/identity_table.omg;
+use publication/target_records.omg;
 
 machine has_structural_type_id(
     input: @|canon|::CanonicalPublishInput,
@@ -198,6 +199,20 @@ machine validate_case_slice(
     }
 }
 
+machine validate_record(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    spec: |canon|::PublishedStructuralTypeSpec
+) -> bool
+    requires input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS, input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= |canon|::CANONICAL_MAX_NAMES {
+    let first: u64 = spec.first_field;
+    let count: u64 = spec.field_count;
+    match first <= input.structural_field_count && count <= input.structural_field_count - first && count <= |canon|::CANONICAL_MAX_RECORD_FIELDS {
+        true -> validate_field_slice(input, scratch, spec.id, first, count, 0, 0),
+        false -> false
+    }
+}
+
 machine walk_structural_types(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
@@ -210,7 +225,7 @@ machine walk_structural_types(
     transition type_index == input.structural_type_count {
         true -> {
             scratch.structural_record_count = record_count;
-            true
+            |target_records|::prepare(input, scratch)
         },
         _ -> {
             let spec: |canon|::PublishedStructuralTypeSpec = input.structural_types[type_index];
@@ -232,20 +247,15 @@ machine walk_structural_types(
                         false -> true
                     };
                     scratch.structural_type_id_idx[type_index] = name_id;
-                    let is_record: bool = spec.shape_tag == 1u8;
+                    scratch.layouts.by_type[type_index] = 0;
+                    let is_record: bool = spec.shape_tag == |stype|::TAG_RECORD_PACKED;
                     let next_records: u64 = match is_record {
                         true -> record_count + 1u64,
                         _ -> record_count
                     };
                     let shape_ok: bool = match spec.shape_tag {
-                        1u8 -> {
-                            let ff: u64 = spec.first_field;
-                            let fc: u64 = spec.field_count;
-                            match ff <= input.structural_field_count && fc <= input.structural_field_count - ff && fc <= |canon|::CANONICAL_MAX_RECORD_FIELDS {
-                                true -> validate_field_slice(input, scratch, spec.id, ff, fc, 0u64, 0u64),
-                                _ -> false
-                            }
-                        },
+                        |stype|::TAG_RECORD_PACKED -> validate_record(input, scratch, spec),
+                        |stype|::TAG_RECORD_TARGET_LAYOUT -> validate_record(input, scratch, spec),
                         2u8 -> has_structural_type_id(input, spec.target_type, 0u64),
                         3u8 -> {
                             let fc: u64 = spec.first_case;
