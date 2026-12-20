@@ -1,4 +1,6 @@
 use analysis.omg;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
@@ -10,7 +12,7 @@ use {source_rewrite}/plan.omg as edits;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 
 public data TestWorkspace {
-    roots: |parser|::ParsedRootItems;
+    parsed: |syntax|::ParsedText;
     resolved: |symbols|::ResolvedSyntaxSideTable;
     program: |lowered|::LoweredProgram;
     scratch: |analysis|::Workspace;
@@ -53,13 +55,20 @@ machine set_helper_declaration(
 ) {
     mutable helper: |machines|::Machine = declaration;
     helper.span.span.end = 32; // End of the declaration in plan_helper.
-    workspace.roots.items[0] = |parser|::Root::Machine { declaration: helper };
+    helper.clauses = |spans|::page_handle_span(0, 1, 1);
+    workspace.parsed.roots.clauses.used = 1;
+    workspace.parsed.roots.clauses.items[0] = |machines|::OperationalClause {
+        kind: |machines|::ClauseKind::TerminatesQuestion,
+        keyword: |spans|::SyntaxSourceSpan { span: |spans|::SyntaxSpan { start: 17, end: 27 }, .. },
+        ..
+    };
+    workspace.parsed.roots.items[0] = |parser|::Root::Machine { declaration: helper };
 }
 
 machine prepare_helper(
     workspace: @mutable TestWorkspace
 ) {
-    workspace.roots.count = 1;
+    workspace.parsed.roots.count = 1;
     set_helper_declaration(workspace, |machines|::Machine { .. });
     workspace.resolved.machine_name_spans[0].span.start = 8;
     workspace.resolved.machine_name_spans[0].span.end = 14;
@@ -80,7 +89,7 @@ machine plan_helper(
     |analysis|::plan(
         "machine helper() terminates? { }",
         |source|::REWRITE_MASK_TERMINATES,
-        @workspace.roots,
+        @workspace.parsed.roots,
         @workspace.resolved,
         @workspace.program,
         @mutable workspace.scratch,
@@ -124,10 +133,10 @@ public machine test_protected_declarations(
     require_protected(workspace, |machines|::Machine { is_public: true,.. });
     require_protected(workspace, |machines|::Machine { boundary: true,.. });
     require_protected(workspace, |machines|::Machine { bodyless: true,.. });
-    workspace.roots.tables.statements.handle_count = 1;
-    workspace.roots.tables.statements.handles[0] = first;
-    workspace.roots.tables.statements.count = 1;
-    workspace.roots.tables.statements.statements[0] = |flow|::StatementNode::AuthoredAssembly { handle: first };
+    workspace.parsed.roots.tables.statements.handle_count = 1;
+    workspace.parsed.roots.tables.statements.handles[0] = first;
+    workspace.parsed.roots.tables.statements.count = 1;
+    workspace.parsed.roots.tables.statements.statements[0] = |flow|::StatementNode::AuthoredAssembly { handle: first };
     let body: |spans|::PageHandleSpan = |spans|::PageHandleSpan { start: first, count: 1 };
     require_protected(workspace, |machines|::Machine { statements: body,.. });
 
@@ -159,7 +168,7 @@ public machine test_name_must_belong_to_the_writable_declaration(
     mutable other: |machines|::Machine;
     other.span.span.start = 16;
     other.span.span.end = 32;
-    workspace.roots.items[0] = |parser|::Root::Machine { declaration: other };
+    workspace.parsed.roots.items[0] = |parser|::Root::Machine { declaration: other };
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
 }
 
@@ -237,6 +246,119 @@ public machine test_incomplete_calls_preserve_termination_opt_out(
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
 }
 
+machine plan_crash_clauses(
+    workspace: @mutable TestWorkspace
+) -> |analysis|::Outcome
+    crashes? Trap
+{
+    plan_effects(workspace, "machine helper() crashes? Trap crashes? Abort { }")
+}
+
+machine plan_effects(
+    workspace: @mutable TestWorkspace,
+    header: @[u8]
+) -> |analysis|::Outcome
+    crashes? Trap
+{
+    require_true(|syntax|::parse_text(header, @mutable workspace.parsed) in |syntax|::ParseResult::Complete);
+    |analysis|::plan(
+        header,
+        |source|::REWRITE_MASK_EFFECT_CLAUSES,
+        @workspace.parsed.roots,
+        @workspace.resolved,
+        @workspace.program,
+        @mutable workspace.scratch,
+        @mutable workspace.planned,
+        @mutable workspace.replacement[..]
+    )
+}
+
+machine require_one_crash_clause(
+    workspace: @mutable TestWorkspace,
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    transition plan_crash_clauses(workspace) {
+        |analysis|::Outcome::Changed { edit_count, written_length } -> {
+            require_true(edit_count == 1 && written_length == expected.length);
+            transition written_length <= workspace.replacement.length {
+                true -> require_true(|source|::verify_rewrite_unchanged(@workspace.replacement[..written_length], expected)),
+                false -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_only_unreachable_crash_causes_are_removed(
+    workspace: @mutable TestWorkspace
+)
+    satisfies AnalysisTests::run
+    crashes? Trap
+{
+    prepare_call(workspace);
+    workspace.program.blocks[1].terminator_kind = |lowered|::TERM_CRASH;
+    workspace.program.blocks[1].term_val_a = |lowered|::CRASH_TRAP;
+    require_one_crash_clause(workspace, "machine helper() crashes? Trap { }");
+    workspace.program.blocks[1].term_val_a = |lowered|::CRASH_ABORT;
+    require_one_crash_clause(workspace, "machine helper() crashes? Abort { }");
+    workspace.program.blocks[0].terminator_kind = |lowered|::TERM_CRASH;
+    workspace.program.blocks[0].term_val_a = |lowered|::CRASH_TRAP;
+    require_true(plan_crash_clauses(workspace) in |analysis|::Outcome::Unchanged);
+    workspace.program.blocks[0].term_val_a = 0;
+    require_true(plan_crash_clauses(workspace) in |analysis|::Outcome::Unchanged);
+}
+
+public machine test_guarantees_survive_redundant_effects(
+    workspace: @mutable TestWorkspace
+)
+    satisfies AnalysisTests::run
+    crashes? Trap
+{
+    prepare_helper(workspace);
+    let header: @[u8] = "machine helper() blocks suspends? crashes Trap crashes? Abort { }";
+    transition plan_effects(workspace, header) {
+        |analysis|::Outcome::Changed { edit_count, written_length } -> {
+            require_true(edit_count == 2);
+            transition written_length <= workspace.replacement.length {
+                true -> require_true(|source|::verify_rewrite_unchanged(@workspace.replacement[..written_length], "machine helper() blocks crashes Trap { }")),
+                false -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_trapping_arithmetic_keeps_trap_only(
+    workspace: @mutable TestWorkspace
+)
+    satisfies AnalysisTests::run
+    crashes? Trap
+{
+    prepare_helper(workspace);
+    workspace.program.inst_count = 1;
+    workspace.program.blocks[0].inst_count = 1;
+    workspace.program.insts[0].op = |lowered|::OP_ADD;
+    workspace.program.insts[0].imm_u64 = 3;
+    require_one_crash_clause(workspace, "machine helper() crashes? Trap { }");
+    workspace.program.insts[0].op = |lowered|::OP_CONST_UINT;
+    transition plan_crash_clauses(workspace) {
+        |analysis|::Outcome::Changed { edit_count,.. } -> require_true(edit_count == 2),
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
 public machine test_refuse_incomplete_analysis(
     workspace: @mutable TestWorkspace
 )
@@ -266,12 +388,21 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
     prepare_helper(workspace);
     mutable header: [u8; 640];
     let start: u64 = |text|::append_bytes(@mutable header[..], 0, "machine helper() ");
-    let end: u64 = repeat_clause(@mutable header[..], start, |edits|::MAX_PLANNED_EDITS + 1);
+    let count: u64 = |edits|::MAX_PLANNED_EDITS + 1;
+    // The shared page already contains the original helper's terminates clause.
+    let first: u32 = workspace.parsed.roots.clauses.used;
+    let end: u64 = repeat_clause(@mutable header[..], @mutable workspace.parsed.roots.clauses, start, count);
     let length: u64 = |text|::append_bytes(@mutable header[..], end, "{ }");
+    mutable helper: |machines|::Machine;
+    helper.span.span.end = length;
+    helper.clauses = |spans|::page_handle_span(first, workspace.parsed.roots.clauses.used, 1);
+    require_true((helper.clauses.count as u64) == count);
+    helper.block_modality = |semantics|::MODALITY_MAY;
+    workspace.parsed.roots.items[0] = |parser|::Root::Machine { declaration: helper };
     let outcome: |analysis|::Outcome = |analysis|::plan(
         @header[..length],
         |source|::REWRITE_MASK_EFFECT_CLAUSES,
-        @workspace.roots,
+        @workspace.parsed.roots,
         @workspace.resolved,
         @workspace.program,
         @mutable workspace.scratch,
@@ -288,6 +419,7 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
 
     machine repeat_clause(
         header: @mutable [u8],
+        page: @mutable |machines|::ClausePage,
         offset: u64,
         remaining: u64
     ) -> u64
@@ -295,11 +427,20 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
         ensures result <= header.length
         terminates by remaining
     {
-        transition remaining == 0 {
+        transition remaining == 0 || (page.used as u64) >= page.items.length {
             true -> offset,
             false -> {
                 let next: u64 = |text|::append_bytes(header, offset, "blocks? ");
-                repeat_clause(header, next, remaining - 1)
+                page.items[page.used as u64] = |machines|::OperationalClause {
+                    kind: |machines|::ClauseKind::Blocks,
+                    keyword: |spans|::SyntaxSourceSpan {
+                        span: |spans|::SyntaxSpan { start: offset, end: offset +| 6 },
+                        ..
+                    },
+                    ..
+                };
+                page.used = page.used +| 1;
+                repeat_clause(header, page, next, remaining - 1)
             }
         }
     }

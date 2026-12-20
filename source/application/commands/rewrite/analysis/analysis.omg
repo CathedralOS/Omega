@@ -3,6 +3,8 @@
 // editable declarations. The exact source supplies tokens and edit spans.
 // Only Changed authorizes a staged recheck. This package never touches disk.
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {compiler_driver_rewrite_analysis}/rewrite_analysis.omg as rw_analysis;
@@ -125,7 +127,19 @@ machine plan_candidates(
 data EdgeScanResult [copy] {
     edge_count: u64;
     incomplete: bool;
-    has_crash_term: bool;
+    crash_mask: u64;
+}
+
+// Lowering preserves the parsed cause tag. The effect solver unions the
+// corresponding bits across direct calls. Zero is never a known cause.
+machine crash_bit(
+    cause: u32
+) -> u64 {
+    match {
+        cause == |lowered_ir|::CRASH_TRAP -> 1,
+        cause == |lowered_ir|::CRASH_ABORT -> 2,
+        _ -> 0
+    }
 }
 
 // An unavailable call target, missing row or exhausted edge buffer leaves
@@ -171,13 +185,31 @@ machine build_effect_nodes(
                 may_diverge: scanned.incomplete || program.progress[machine_index].may_diverge,
                 may_suspend: scanned.incomplete,
                 may_block: scanned.incomplete,
-                all_crashes: scanned.has_crash_term || scanned.incomplete,
-                crash_mask: 0u64,
+                all_crashes: scanned.incomplete,
+                crash_mask: scanned.crash_mask,
                 all_invokes: scanned.incomplete,
                 service_mask: 0u64
             };
             build_effect_nodes(program, machine_index + 1u64, machine_count, nodes, edges, scanned.edge_count)
         }
+    }
+}
+
+// A local arithmetic effect cannot add a call edge.
+machine local_effects(
+    instruction: |lowered_ir|::LoweredInst,
+    state: EdgeScanResult
+) -> EdgeScanResult
+    ensures result.edge_count == state.edge_count
+{
+    let cause: u64 = match |lowered_ir|::is_trapping_arithmetic(instruction) {
+        true -> crash_bit(|lowered_ir|::CRASH_TRAP),
+        false -> 0
+    };
+    EdgeScanResult {
+        edge_count: state.edge_count,
+        incomplete: state.incomplete,
+        crash_mask: state.crash_mask | cause
     }
 }
 
@@ -206,7 +238,7 @@ machine scan_block_instructions(
                     let next_state: EdgeScanResult = match {
                         instruction.op == |lowered_ir|::OP_BOUNDARY_CALL || instruction.op == |lowered_ir|::OP_INDIRECT_CALL ->
                             incomplete_scan(state.edge_count),
-                        instruction.op != |lowered_ir|::OP_CALL -> state,
+                        instruction.op != |lowered_ir|::OP_CALL -> local_effects(instruction, state),
                         state.edge_count >= edges.length -> incomplete_scan(state.edge_count),
                         _ -> {
                             // OP_CALL carries a specialization ID. Only the lowered
@@ -223,7 +255,7 @@ machine scan_block_instructions(
                                     EdgeScanResult {
                                         edge_count: state.edge_count + 1,
                                         incomplete: false,
-                                        has_crash_term: state.has_crash_term
+                                        crash_mask: state.crash_mask
                                     }
                                 }
                             }
@@ -258,10 +290,16 @@ machine scan_machine_blocks(
                 true -> incomplete_scan(state.edge_count),
                 false -> {
                     let block_row: |lowered_ir|::LoweredBlock = program.blocks[block_index];
+                    let kind: u8 = block_row.terminator_kind;
+                    let crashes: bool = kind == |lowered_ir|::TERM_CRASH;
+                    let cause: u64 = match crashes {
+                        true -> crash_bit(block_row.term_val_a),
+                        false -> 0
+                    };
                     let with_crash: EdgeScanResult = EdgeScanResult {
                         edge_count: state.edge_count,
-                        incomplete: block_row.terminator_kind == |lowered_ir|::TERM_TAIL_CALL || block_row.terminator_kind == |lowered_ir|::TERM_NONE,
-                        has_crash_term: state.has_crash_term || block_row.terminator_kind == |lowered_ir|::TERM_CRASH
+                        incomplete: kind == |lowered_ir|::TERM_TAIL_CALL || kind == |lowered_ir|::TERM_NONE || (crashes && cause == 0),
+                        crash_mask: state.crash_mask | cause
                     };
                     let after_insts: EdgeScanResult = scan_block_instructions(
                         program,
@@ -328,32 +366,52 @@ machine ordinary_body(
     }
 }
 
+// The default header has an empty clause span and authorizes no edits.
+data EditableHeader [copy] {
+    slot: u64;
+    clauses: |spans|::PageHandleSpan;
+    may_suspend: bool;
+    may_block: bool;
+}
+
 // A unique short name alone cannot identify a declaration. Bind the checked
 // symbol back to the exact name in the writable root page (source ID zero).
-machine can_rewrite_machine_clauses(
+machine editable_header(
     roots: @|parser|::ParsedRootItems,
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     symbol: u32,
+    machine_slot: u64,
     name: |rw_tokens|::CodeToken
-) -> bool {
+) -> EditableHeader {
+    let none: EditableHeader = EditableHeader { .. };
     let id: u64 = symbol as u64;
     transition {
-        id == 0 || id > resolved.symbol_count as u64 || id > |resolved_table|::MAX_SYMBOLS -> false,
+        id == 0 || id > resolved.symbol_count as u64 || id > |resolved_table|::MAX_SYMBOLS -> none,
         _ -> {
             let slot: u64 = id - 1;
             let root: u64 = resolved.symbol_decl_index[slot] as u64;
             let location: |spans|::SyntaxSourceSpan = resolved.machine_name_spans[slot];
             transition {
-                resolved.symbol_is_public[slot] || location.source_id != 0 -> false,
-                location.span.start != name.start || location.span.end != name.start +| name.len -> false,
-                root >= roots.count || root >= roots.items.length -> false,
+                resolved.symbol_is_public[slot] || location.source_id != 0 -> none,
+                location.span.start != name.start || location.span.end != name.start +| name.len -> none,
+                root >= roots.count || root >= roots.items.length -> none,
                 _ ->
                     match roots.items[root] {
                         |parser|::Root::Machine { declaration } ->
-                            !declaration.is_public && !declaration.boundary && !declaration.bodyless && declaration.satisfies_clause.arena_index == 0
-                                && declaration.span.source_id == 0 && declaration.span.span.start <= location.span.start && location.span.end <= declaration.span.span.end
-                                && ordinary_body(@roots.tables.statements, declaration.statements),
-                        _ -> false
+                            match {
+                                declaration.is_public || declaration.boundary || declaration.bodyless || declaration.satisfies_clause.arena_index != 0 -> none,
+                                declaration.span.source_id != 0 || declaration.span.span.start > location.span.start || location.span.end > declaration.span.span.end ->
+                                    none,
+                                !ordinary_body(@roots.tables.statements, declaration.statements) -> none,
+                                _ ->
+                                    EditableHeader {
+                                        slot: machine_slot,
+                                        clauses: declaration.clauses,
+                                        may_suspend: declaration.suspend_modality == |semantics|::MODALITY_MAY,
+                                        may_block: declaration.block_modality == |semantics|::MODALITY_MAY
+                                    }
+                            },
+                        _ -> none
                     }
             }
         }
@@ -374,9 +432,22 @@ machine clause_candidate(
     }
 }
 
-machine append_header_clause(
-    token: |rw_tokens|::CodeToken,
-    has_question: bool,
+machine redundant_crash(
+    kind: |machines|::ClauseKind,
+    node: |rw_analysis|::MachineEffectNode
+) -> bool {
+    match kind {
+        |machines|::ClauseKind::Crashes { cause, modality } -> {
+            let bit: u64 = crash_bit(cause);
+            modality == |semantics|::MODALITY_MAY && bit != 0 && !node.all_crashes && (node.crash_mask & bit) == 0
+        },
+        _ -> false
+    }
+}
+
+machine append_clause(
+    clause: |machines|::OperationalClause,
+    header: EditableHeader,
     machine_span: |rw_plan|::ByteSpan,
     node: |rw_analysis|::MachineEffectNode,
     rule_mask: u8,
@@ -385,71 +456,69 @@ machine append_header_clause(
 ) -> bool
     requires candidate_count < candidates.length
 {
-    let keyword_span: |rw_plan|::ByteSpan = |rw_plan|::ByteSpan { start: token.start, end: token.start +| token.len };
+    let keyword: |rw_plan|::ByteSpan = |rw_plan|::ByteSpan {
+        start: clause.keyword.span.start,
+        end: clause.keyword.span.end
+    };
+    let effects: bool = (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0;
     transition {
-        token.kind == |rw_tokens|::TOK_TERMINATES && has_question && (rule_mask & |src|::REWRITE_MASK_TERMINATES) != 0u8 && !node.may_diverge -> {
+        clause.keyword.source_id != 0 || keyword.start >= keyword.end -> false,
+        clause.kind in |machines|::ClauseKind::TerminatesQuestion && (rule_mask & |src|::REWRITE_MASK_TERMINATES) != 0 && !node.may_diverge -> {
             candidates[candidate_count] = clause_candidate(machine_span, |rw_rules|::RULE_REDUNDANT_TERMINATES, |rw_plan|::TARGET_MACHINE_TERMINATES);
             true
         },
-        token.kind == |rw_tokens|::TOK_SUSPENDS && has_question && (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0u8 && !node.may_suspend -> {
-            candidates[candidate_count] = clause_candidate(keyword_span, |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES, |rw_plan|::TARGET_MACHINE_SUSPENDS);
+        effects && clause.kind in |machines|::ClauseKind::Suspends && header.may_suspend && !node.may_suspend -> {
+            candidates[candidate_count] = clause_candidate(keyword, |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES, |rw_plan|::TARGET_MACHINE_SUSPENDS);
             true
         },
-        token.kind == |rw_tokens|::TOK_BLOCKS && has_question && (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0u8 && !node.may_block -> {
-            candidates[candidate_count] = clause_candidate(keyword_span, |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES, |rw_plan|::TARGET_MACHINE_BLOCKS);
+        effects && clause.kind in |machines|::ClauseKind::Blocks && header.may_block && !node.may_block -> {
+            candidates[candidate_count] = clause_candidate(keyword, |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES, |rw_plan|::TARGET_MACHINE_BLOCKS);
             true
         },
-        token.kind == |rw_tokens|::TOK_CRASHES && has_question && (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0u8 && !node.all_crashes && node.crash_mask == 0u64 -> {
-            candidates[candidate_count] = clause_candidate(keyword_span, |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES, |rw_plan|::TARGET_MACHINE_CRASHES);
+        effects && redundant_crash(clause.kind, node) -> {
+            candidates[candidate_count] = clause_candidate(keyword, |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES, |rw_plan|::TARGET_MACHINE_CRASHES);
             true
         },
-        token.kind == |rw_tokens|::TOK_INVOKES && (rule_mask & |src|::REWRITE_MASK_INVOKES) != 0u8 && !node.all_invokes && node.service_mask == 0u64 -> {
-            candidates[candidate_count] = clause_candidate(keyword_span, |rw_rules|::RULE_REDUNDANT_INVOKES, |rw_plan|::TARGET_MACHINE_INVOKES);
+        clause.kind in |machines|::ClauseKind::Invokes && (rule_mask & |src|::REWRITE_MASK_INVOKES) != 0 && !node.all_invokes && node.service_mask == 0 -> {
+            candidates[candidate_count] = clause_candidate(keyword, |rw_rules|::RULE_REDUNDANT_INVOKES, |rw_plan|::TARGET_MACHINE_INVOKES);
             true
         },
         _ -> false
     }
 }
 
-machine scan_header(
-    code_tokens: @[|rw_tokens|::CodeToken],
-    token_cursor: u64,
-    token_count: u64,
+// Only the parser's clause rows can authorize an edit. Tokens within a
+// predicate or parameter type do not belong to the machine's effects.
+machine collect_clauses(
+    clauses: @[|machines|::OperationalClause],
+    header: EditableHeader,
+    offset: u64,
     machine_span: |rw_plan|::ByteSpan,
     node: |rw_analysis|::MachineEffectNode,
     rule_mask: u8,
     candidates: @mutable [|rw_plan|::RewriteCandidateRow],
     candidate_count: u64
 ) -> u64
-    requires token_count <= code_tokens.length
-    requires token_cursor <= token_count
+    requires offset <= clauses.length
     requires candidate_count <= candidates.length
     ensures result <= candidates.length
-    terminates by token_count - token_cursor
+    terminates by clauses.length - offset
 {
-    transition token_cursor == token_count || candidate_count == candidates.length {
+    transition offset == clauses.length || candidate_count == candidates.length {
         true -> candidate_count,
         false -> {
-            let token: |rw_tokens|::CodeToken = code_tokens[token_cursor];
-            transition token.kind == |rw_tokens|::TOK_LBRACE || token.kind == |rw_tokens|::TOK_SEMI {
-                true -> candidate_count,
-                false -> {
-                    let has_question: bool = token_cursor +| 1u64 < token_count && code_tokens[token_cursor +| 1u64].kind == |rw_tokens|::TOK_QUESTION;
-                    let added: bool = append_header_clause(token, has_question, machine_span, node, rule_mask, candidates, candidate_count);
-                    let next_count: u64 = match added {
-                        true -> candidate_count + 1u64,
-                        false -> candidate_count
-                    };
-                    scan_header(code_tokens, token_cursor + 1u64, token_count, machine_span, node, rule_mask, candidates, next_count)
-                }
-            }
+            let clause: |machines|::OperationalClause = clauses[offset];
+            let added: bool = append_clause(clause, header, machine_span, node, rule_mask, candidates, candidate_count);
+            let next: u64 = match added {
+                true -> candidate_count + 1,
+                false -> candidate_count
+            };
+            collect_clauses(clauses, header, offset + 1, machine_span, node, rule_mask, candidates, next)
         }
     }
 }
 
-// machine_count is outside the valid slot range. Ambiguous or missing names
-// cannot supply checked effects for an edit.
-machine header_machine_slot(
+machine header_at_token(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
@@ -457,24 +526,25 @@ machine header_machine_slot(
     machine_count: u64,
     code_tokens: @[|rw_tokens|::CodeToken],
     cursor: u64
-) -> u64
+) -> EditableHeader
     requires machine_count <= program.machines.length
     requires cursor < code_tokens.length
 {
+    let none: EditableHeader = EditableHeader { .. };
     transition {
-        code_tokens[cursor].kind != |rw_tokens|::TOK_MACHINE || cursor + 1 >= code_tokens.length -> machine_count,
+        code_tokens[cursor].kind != |rw_tokens|::TOK_MACHINE || cursor + 1 >= code_tokens.length -> none,
         _ -> {
             let name_token: |rw_tokens|::CodeToken = code_tokens[cursor + 1];
             let start: u64 = name_token.start;
             let length: u64 = name_token.len;
             match name_token.kind == |rw_tokens|::TOK_IDENT && start <= source.length && length <= source.length - start {
-                false -> machine_count,
+                false -> none,
                 true -> {
                     let name: @[u8] = @source[start..start + length];
                     let slot: u64 = unique_machine_slot(resolved, program, name, 0, machine_count, 0, 0);
-                    match slot < machine_count && can_rewrite_machine_clauses(roots, resolved, program.machines[slot].sym_id, name_token) {
-                        true -> slot,
-                        false -> machine_count
+                    match slot < machine_count {
+                        true -> editable_header(roots, resolved, program.machines[slot].sym_id, slot, name_token),
+                        false -> none
                     }
                 }
             }
@@ -507,13 +577,17 @@ machine collect_candidates(
     transition token_cursor == token_count {
         true -> candidate_count,
         false -> {
-            let slot: u64 = header_machine_slot(source, roots, resolved, program, machine_count, @code_tokens[..token_count], token_cursor);
-            let next_count: u64 = match slot < machine_count && nodes[slot].rewritable {
-                false -> candidate_count,
-                true -> {
+            let header: EditableHeader = header_at_token(source, roots, resolved, program, machine_count, @code_tokens[..token_count], token_cursor);
+            let first: u64 = header.clauses.start.arena_index as u64;
+            let start: u64 = first -| 1;
+            let end: u64 = start +| (header.clauses.count as u64);
+            let next_count: u64 = match {
+                first == 0 || start >= end || end > roots.clauses.used as u64 || end > roots.clauses.items.length -> candidate_count,
+                header.slot >= machine_count || !nodes[header.slot].rewritable -> candidate_count,
+                _ -> {
                     let token: |rw_tokens|::CodeToken = code_tokens[token_cursor];
                     let machine_span: |rw_plan|::ByteSpan = |rw_plan|::ByteSpan { start: token.start, end: token.start +| token.len };
-                    scan_header(code_tokens, token_cursor + 1, token_count, machine_span, nodes[slot], rule_mask, candidates, candidate_count)
+                    collect_clauses(@roots.clauses.items[start..end], header, 0, machine_span, nodes[header.slot], rule_mask, candidates, candidate_count)
                 }
             };
             collect_candidates(
