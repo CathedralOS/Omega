@@ -121,6 +121,36 @@ fn call_receivers_and_test_facet_owners_share_the_callee_path() {
 }
 
 #[test]
+fn static_call_keeps_boolean_values_distinct_from_names() {
+    let tokens = crate::frontend_fixture::Lexer::new("::<true,false,Flag>()")
+        .tokenize()
+        .unwrap();
+    let source_id = source_text::SourceId(7);
+    let mut syntax = SyntaxTrees::new(source_id);
+    let input = Input::new(source_id, &tokens, &mut syntax);
+    let (call, opening) = try_parse_static_machine_arguments(&mut syntax, input)
+        .unwrap()
+        .expect("static call");
+    assert!(opening.at_punctuation(PunctuationKind::LeftParen));
+    let [enabled, disabled, flag] = call.arguments.as_ref() else {
+        panic!("expected two Boolean values and a name");
+    };
+    for (argument, expected) in [(enabled, true), (disabled, false)] {
+        let syntax_trees::types::TypeReferenceNode::ConstExpression(expression) = syntax
+            .type_references
+            .type_reference(argument.type_reference)
+        else {
+            panic!("expected a constant expression for {expected}");
+        };
+        assert!(matches!(
+            syntax.expressions.expression(*expression),
+            ExpressionNode::Boolean(value) if *value == expected
+        ));
+    }
+    assert_eq!(flag.path[0].as_str(&syntax), "Flag");
+}
+
+#[test]
 fn static_call_and_symbol_keep_the_same_arguments_and_continuation() {
     let tokens = crate::frontend_fixture::Lexer::new("::<'scope, Tool, 2,> /* gap */ ()")
         .tokenize()

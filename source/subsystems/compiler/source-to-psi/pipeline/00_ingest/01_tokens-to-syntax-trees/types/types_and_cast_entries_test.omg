@@ -1,5 +1,6 @@
 use {source_parser_token_input}/token_input.omg as input;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/expressions/values.omg;
 use {source_parser_expressions}/parse.omg as expressions;
 use references.omg as refs;
 use arguments/arguments.omg;
@@ -266,6 +267,94 @@ public machine test_static_argument_path_fast_paths_and_arena_rules()
     assert_true(!|types|::requires_generic_argument_span(|types|::GENERIC_COMPLETION_GENERIC, 0u64));
     assert_true(!|types|::requires_generic_argument_span(|types|::GENERIC_COMPLETION_SLICE, 1u64));
     assert_true(!|types|::requires_generic_argument_span(|types|::GENERIC_COMPLETION_RETIRED_JOIN, 1u64));
+}
+
+public machine test_static_call_keeps_boolean_values_distinct_from_names()
+    satisfies Stage01TypesAndCastEntriesTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "choose::<true,false,Flag>()";
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, source.length as u32);
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code("::"), 6u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code("<"), 8u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::compact_encode_keyword(|keywords|::KW_TRUE), 9u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code(","), 13u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::compact_encode_keyword(|keywords|::KW_FALSE), 14u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code(","), 19u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 20u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code(">"), 24u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code("("), 25u32));
+    assert_true(|tokens|::stream_push_raw(@mutable stream, punctuation_code(")"), 26u32));
+    |tokens|::stream_finish(@mutable stream);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+    let goal: |expressions|::Goal = |expressions|::Goal::Expression;
+    match |refs|::parse_expression_handle(source, @stream, cursor, 7u32, goal, @mutable tables) {
+        |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+            let call_index: u64 = handle.arena_index as u64;
+            assert_true(rest.pos == cursor.end && handle.generation == 7);
+            match call_index > 0 && call_index <= tables.expressions.nodes.length {
+                true -> {
+                    match tables.expressions.nodes[call_index - 1] {
+                        |values|::ExpressionNode::Call { value } ->
+                            assert_true(value.machine_arguments.start.arena_index == 1 && value.machine_arguments.count == 3),
+                        _ -> assert_true(false)
+                    }
+                },
+                false -> assert_true(false)
+            }
+        },
+        _ -> assert_true(false)
+    };
+    check_boolean(@tables, tables.expressions.static_arguments[0], true);
+    check_boolean(@tables, tables.expressions.static_arguments[1], false);
+    assert_true(tables.expressions.static_arguments[2] in |values|::StaticMachineArgument::Name);
+
+    machine check_boolean(
+        tables: @|trees|::SyntaxTreeTables,
+        argument: |values|::StaticMachineArgument,
+        expected: bool
+    )
+        crashes? Trap
+    {
+        match argument {
+            |values|::StaticMachineArgument::TypeReference { type_reference } -> {
+                let type_index: u64 = type_reference.arena_index as u64;
+                match type_reference.generation == 7 && type_index > 0 && type_index <= tables.type_references.nodes.length {
+                    true -> {
+                        match tables.type_references.nodes[type_index - 1] {
+                            |references|::TypeReferenceNode::ConstExpression { expression } -> check_value(tables, expression, expected),
+                            _ -> assert_true(false)
+                        }
+                    },
+                    false -> assert_true(false)
+                }
+            },
+            _ -> assert_true(false)
+        }
+    }
+
+    machine check_value(
+        tables: @|trees|::SyntaxTreeTables,
+        expression: |spans|::PageHandle,
+        expected: bool
+    )
+        crashes? Trap
+    {
+        let expression_index: u64 = expression.arena_index as u64;
+        match expression.generation == 7 && expression_index > 0 && expression_index <= tables.expressions.nodes.length {
+            true -> {
+                match tables.expressions.nodes[expression_index - 1] {
+                    |values|::ExpressionNode::Boolean { value } -> assert_true(value == expected),
+                    _ -> assert_true(false)
+                }
+            },
+            false -> assert_true(false)
+        }
+    }
 }
 
 // A failed suffix rewinds to the caller's checkpoint, including when the

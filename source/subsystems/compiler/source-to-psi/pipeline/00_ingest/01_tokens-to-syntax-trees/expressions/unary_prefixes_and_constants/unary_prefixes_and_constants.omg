@@ -255,8 +255,7 @@ public machine starts_named_transition_target(
     requires prefix.status == PREFIX_OK, prefix.next_index <= kinds.length
 {
     let head: u8 = |tokens|::code_at(kinds, prefix.next_index);
-    |tokens|::compact_is_identifier_for_parser(head) && (prefix.prefix_kind == PREFIX_ACKNOWLEDGE || (prefix.prefix_kind == PREFIX_NONE && head != |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE
-        && head != |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE))
+    |tokens|::compact_is_identifier_for_parser(head) && (prefix.prefix_kind == PREFIX_ACKNOWLEDGE || (prefix.prefix_kind == PREFIX_NONE && !|tokens|::compact_is_boolean_literal(head)))
 }
 
 machine classify_acknowledgement(

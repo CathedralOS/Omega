@@ -686,6 +686,11 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     #[inline(always)]
+    pub(crate) fn at_boolean_literal(&self) -> bool {
+        self.at_keyword(KeywordKind::True) || self.at_keyword(KeywordKind::False)
+    }
+
+    #[inline(always)]
     pub(crate) fn at_punctuation(&self, punctuation: PunctuationKind) -> bool {
         self.start < self.end
             && self.stream.kinds_raw()[self.start as usize]
