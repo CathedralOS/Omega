@@ -682,11 +682,12 @@ pub(super) fn payload_contract_at_cut(
                         .get(&current)
                         .and_then(|edges| edges.get(ordinal))
                     {
-                        let rebound = premises.arrival_requirements(
-                            &incoming_requirements,
-                            bindings,
-                            parameters,
-                        );
+                        let rebound = premises
+                            .arrival_requirements(&incoming_requirements, bindings, parameters)
+                            .map_err(|detail| {
+                                failure = detail;
+                            })
+                            .ok()?;
                         if !contains_rebound_premises(&arrival.scalar_requirements, &rebound) {
                             Arc::make_mut(&mut arrival.scalar_requirements).extend(rebound);
                         }

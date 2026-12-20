@@ -593,7 +593,7 @@ impl Flow {
                     }
                     term
                 },
-            );
+            )?;
             if !unbound.get() {
                 self.assume_requirement(&guarantee)?;
             }

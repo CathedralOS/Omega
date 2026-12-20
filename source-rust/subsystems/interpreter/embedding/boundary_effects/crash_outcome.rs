@@ -104,7 +104,8 @@ pub fn validate_boundary_crash_outcome(
         let value = match guard {
             CrashRouteGuard::Truth => Ok(Some(true)),
             CrashRouteGuard::Predicate(predicate) => closed_guard(
-                &substitute_proposition_values(predicate.proposition(), substitutions.as_slice()),
+                &substitute_proposition_values(predicate.proposition(), substitutions.as_slice())
+                    .map_err(|_| BoundaryCrashOutcomeError::InvalidDeclaration)?,
                 &mut integers,
             ),
         };

@@ -375,20 +375,6 @@ impl Table {
         mapped.validate().map_err(E::from)?;
         Ok(mapped)
     }
-
-    /// Legacy renaming APIs cannot return an error. Preserve that interface by
-    /// producing an unmistakably malformed equation when a source map fails;
-    /// receiving validation must reject it instead of using an unchanged fact.
-    fn map_sources_or_invalid(&self, mut source: impl FnMut(&ScalarTerm) -> ScalarTerm) -> Self {
-        match self.map_sources::<&'static str>(|input| Ok(source(input))) {
-            Ok(mapped) => mapped,
-            Err(_) => Self {
-                values: Vec::new(),
-                left: FloatMeaningSlot(0),
-                right: FloatMeaningSlot(0),
-            },
-        }
-    }
 }
 
 impl Table {
@@ -562,23 +548,6 @@ impl ClauseIdentity {
             .map_err(E::from)?
             .map_sources(source)
             .map(Table::identity)
-    }
-
-    /// Legacy renaming APIs cannot return an error. Preserve that interface by
-    /// producing an unmistakably malformed equation when a source map fails;
-    /// receiving validation must reject it instead of using an unchanged fact.
-    pub fn map_float_sources_or_invalid(
-        &self,
-        source: impl FnMut(&ScalarTerm) -> ScalarTerm,
-    ) -> Self {
-        match Table::of(self) {
-            Ok(table) => table.map_sources_or_invalid(source).identity(),
-            Err(_) => Self {
-                values: Vec::new(),
-                left: 0,
-                right: 0,
-            },
-        }
     }
 
     /// Every scalar source of a FloatMeaning Identity: each projected float

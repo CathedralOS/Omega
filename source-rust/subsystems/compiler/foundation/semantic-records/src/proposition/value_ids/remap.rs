@@ -1,5 +1,5 @@
-// In-place `ValueId` remapping for `ScalarTerm` and `Proposition`, using the
-// same 32-frame stack-bounded fast path and iterative fallback as `value_ids.rs`.
+// Keep proposition and integer traversal iterative. Scalar terms share the
+// bounded fast path used by direct scalar renaming.
 
 use super::{IntegerMathTerm, Proposition, ScalarTerm, ValueId};
 
@@ -7,7 +7,6 @@ const INLINE_REMAP_DEPTH: u8 = 32;
 
 enum Pending<'a> {
     Proposition(&'a mut Proposition),
-    Scalar(&'a mut ScalarTerm),
     IntegerMath(&'a mut IntegerMathTerm),
 }
 
@@ -86,240 +85,123 @@ impl ScalarTerm {
     }
 }
 
-fn remap_integer_math_bounded(
-    term: &mut IntegerMathTerm,
-    depth: u8,
-    map: &mut impl FnMut(ValueId) -> ValueId,
-) {
-    if depth == 0 {
-        remap_proposition_iterative(Pending::IntegerMath(term), map);
-        return;
-    }
-    let next_depth = depth - 1;
-    match term {
-        IntegerMathTerm::IntegerLiteral(_) => {}
-        IntegerMathTerm::MathValue { value, .. } => *value = map(*value),
-        IntegerMathTerm::Embed(scalar) => remap_scalar_bounded(scalar, next_depth, map),
-        IntegerMathTerm::Add(left, right)
-        | IntegerMathTerm::Subtract(left, right)
-        | IntegerMathTerm::Multiply(left, right)
-        | IntegerMathTerm::Quotient(left, right)
-        | IntegerMathTerm::Remainder(left, right)
-        | IntegerMathTerm::ShiftLeft {
-            value: left,
-            count: right,
-        } => {
-            remap_integer_math_bounded(left, next_depth, map);
-            remap_integer_math_bounded(right, next_depth, map);
-        }
-    }
-}
-
-#[cold]
-fn remap_proposition_iterative(start: Pending<'_>, map: &mut impl FnMut(ValueId) -> ValueId) {
-    let mut pending = vec![start];
-    while let Some(node) = pending.pop() {
-        match node {
-            Pending::Proposition(proposition) => match proposition {
-                Proposition::Truth
-                | Proposition::Falsehood
-                | Proposition::Atom(_)
-                | Proposition::CpuSupports(_)
-                | Proposition::IeeeFloatComparison { .. }
-                | Proposition::StructuralCaseMembership { .. }
-                | Proposition::ContentConservation(_) => {}
-                // Renaming can make two float rows equal, so a
-                // FloatMeaning Identity is interned again.
-                Proposition::DeclarationIdentity(clause) if clause.is_float_meaning() => {
-                    *clause = clause.map_float_sources_or_invalid(|source| {
-                        let mut source = source.clone();
-                        remap_scalar_bounded(&mut source, INLINE_REMAP_DEPTH, map);
-                        source
-                    });
-                }
-                Proposition::DeclarationIdentity(clause) => {
-                    for value in &mut clause.values {
-                        for source in value.operand.scalar_inputs_mut() {
-                            remap_scalar_bounded(source, INLINE_REMAP_DEPTH, map);
+impl Proposition {
+    /// Consume the input so a failed equation rebuild cannot expose a
+    /// partially renamed predicate to a proof or a publication.
+    pub fn remapped_value_ids(
+        mut self,
+        mut map: impl FnMut(ValueId) -> ValueId,
+    ) -> Result<Self, &'static str> {
+        let map = &mut map;
+        let mut pending = Vec::new();
+        let mut next = Some(Pending::Proposition(&mut self));
+        while let Some(node) = next.take().or_else(|| pending.pop()) {
+            match node {
+                Pending::Proposition(proposition) => match proposition {
+                    Proposition::Truth
+                    | Proposition::Falsehood
+                    | Proposition::Atom(_)
+                    | Proposition::CpuSupports(_)
+                    | Proposition::IeeeFloatComparison { .. }
+                    | Proposition::StructuralCaseMembership { .. }
+                    | Proposition::ContentConservation(_) => {}
+                    // Renaming can make two float rows equal, so a
+                    // FloatMeaning Identity is interned again.
+                    Proposition::DeclarationIdentity(clause) if clause.is_float_meaning() => {
+                        *clause = clause.map_float_sources::<&'static str>(|source| {
+                            let mut source = source.clone();
+                            remap_scalar_bounded(&mut source, INLINE_REMAP_DEPTH, map);
+                            Ok(source)
+                        })?;
+                    }
+                    Proposition::DeclarationIdentity(clause) => {
+                        for value in &mut clause.values {
+                            for source in value.operand.scalar_inputs_mut() {
+                                remap_scalar_bounded(source, INLINE_REMAP_DEPTH, map);
+                            }
                         }
                     }
-                }
-                Proposition::IsMere(inner)
-                | Proposition::Squash(inner)
-                | Proposition::Boxed(inner) => {
-                    pending.push(Pending::Proposition(inner.as_mut()));
-                }
-                Proposition::Universal { body, .. } => {
-                    pending.push(Pending::Proposition(body.as_mut()));
-                }
-                Proposition::FloatIntegerConversion(clause) => {
-                    pending.push(Pending::Scalar(&mut clause.result));
-                    pending.push(Pending::Scalar(&mut clause.source));
-                }
-                Proposition::IeeeFloatIntegerExact { source, .. }
-                | Proposition::IntegerIeeeFloatExact { source, .. } => {
-                    pending.push(Pending::Scalar(source));
-                }
-                Proposition::ScalarIeeeFloatComparison {
-                    kind, left, right, ..
-                } => {
-                    remap_scalar_bounded(left, INLINE_REMAP_DEPTH, map);
-                    remap_scalar_bounded(right, INLINE_REMAP_DEPTH, map);
-                    // :SymmetricFloatComparisonOrder
-                    // Symmetric float comparisons (`Equal`, `NotEqual`) are
-                    // stored in canonical `left <= right` order; remapping a
-                    // `ValueId` can invert that order, so we re-sort here.
-                    if kind.is_symmetric() && *left > *right {
-                        std::mem::swap(left, right);
+                    Proposition::IsMere(inner)
+                    | Proposition::Squash(inner)
+                    | Proposition::Boxed(inner) => {
+                        next = Some(Pending::Proposition(inner.as_mut()));
                     }
-                }
-                Proposition::Equal(left, right)
-                | Proposition::LessThan(left, right)
-                | Proposition::LessOrEqual(left, right)
-                | Proposition::PortWritten {
-                    port: left,
-                    byte: right,
-                }
-                | Proposition::ModelSpecificWritten {
-                    index: left,
-                    value: right,
-                } => {
-                    pending.push(Pending::Scalar(right));
-                    pending.push(Pending::Scalar(left));
-                }
-                Proposition::IntegerMathEqual(left, right)
-                | Proposition::IntegerMathLessThan(left, right)
-                | Proposition::IntegerMathLessOrEqual(left, right) => {
-                    pending.push(Pending::IntegerMath(right));
-                    pending.push(Pending::IntegerMath(left));
-                }
-                Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
-                    pending.extend(parts.iter_mut().rev().map(Pending::Proposition));
-                }
-                Proposition::Implication {
-                    premise,
-                    conclusion,
-                } => {
-                    pending.push(Pending::Proposition(conclusion));
-                    pending.push(Pending::Proposition(premise));
-                }
-            },
-            Pending::IntegerMath(term) => match term {
-                IntegerMathTerm::Embed(term) => pending.push(Pending::Scalar(term)),
-                IntegerMathTerm::IntegerLiteral(_) => {}
-                IntegerMathTerm::MathValue { value, .. } => *value = map(*value),
-                IntegerMathTerm::Add(left, right)
-                | IntegerMathTerm::Subtract(left, right)
-                | IntegerMathTerm::Multiply(left, right)
-                | IntegerMathTerm::Quotient(left, right)
-                | IntegerMathTerm::Remainder(left, right)
-                | IntegerMathTerm::ShiftLeft {
-                    value: left,
-                    count: right,
-                } => {
-                    pending.push(Pending::IntegerMath(right.as_mut()));
-                    pending.push(Pending::IntegerMath(left.as_mut()));
-                }
-            },
-            Pending::Scalar(term) => remap_scalar_bounded(term, INLINE_REMAP_DEPTH, map),
-        }
-    }
-}
-
-fn remap_proposition_bounded(
-    proposition: &mut Proposition,
-    depth: u8,
-    map: &mut impl FnMut(ValueId) -> ValueId,
-) {
-    if depth == 0 {
-        remap_proposition_iterative(Pending::Proposition(proposition), map);
-        return;
-    }
-    let next_depth = depth - 1;
-    match proposition {
-        Proposition::Truth
-        | Proposition::Falsehood
-        | Proposition::Atom(_)
-        | Proposition::CpuSupports(_)
-        | Proposition::IeeeFloatComparison { .. }
-        | Proposition::StructuralCaseMembership { .. }
-        | Proposition::ContentConservation(_) => {}
-        Proposition::DeclarationIdentity(clause) if clause.is_float_meaning() => {
-            *clause = clause.map_float_sources_or_invalid(|source| {
-                let mut source = source.clone();
-                remap_scalar_bounded(&mut source, next_depth, map);
-                source
-            });
-        }
-        Proposition::DeclarationIdentity(clause) => {
-            for value in &mut clause.values {
-                for source in value.operand.scalar_inputs_mut() {
-                    remap_scalar_bounded(source, next_depth, map);
-                }
+                    Proposition::Universal { body, .. } => {
+                        next = Some(Pending::Proposition(body.as_mut()));
+                    }
+                    Proposition::FloatIntegerConversion(clause) => {
+                        remap_scalar_bounded(&mut clause.source, INLINE_REMAP_DEPTH, map);
+                        remap_scalar_bounded(&mut clause.result, INLINE_REMAP_DEPTH, map);
+                    }
+                    Proposition::IeeeFloatIntegerExact { source, .. }
+                    | Proposition::IntegerIeeeFloatExact { source, .. } => {
+                        remap_scalar_bounded(source, INLINE_REMAP_DEPTH, map);
+                    }
+                    Proposition::ScalarIeeeFloatComparison {
+                        kind, left, right, ..
+                    } => {
+                        remap_scalar_bounded(left, INLINE_REMAP_DEPTH, map);
+                        remap_scalar_bounded(right, INLINE_REMAP_DEPTH, map);
+                        // :SymmetricFloatComparisonOrder
+                        // Symmetric float comparisons (`Equal`, `NotEqual`) are
+                        // stored in canonical `left <= right` order; remapping a
+                        // `ValueId` can invert that order, so we re-sort here.
+                        if kind.is_symmetric() && *left > *right {
+                            std::mem::swap(left, right);
+                        }
+                    }
+                    Proposition::Equal(left, right)
+                    | Proposition::LessThan(left, right)
+                    | Proposition::LessOrEqual(left, right)
+                    | Proposition::PortWritten {
+                        port: left,
+                        byte: right,
+                    }
+                    | Proposition::ModelSpecificWritten {
+                        index: left,
+                        value: right,
+                    } => {
+                        remap_scalar_bounded(left, INLINE_REMAP_DEPTH, map);
+                        remap_scalar_bounded(right, INLINE_REMAP_DEPTH, map);
+                    }
+                    Proposition::IntegerMathEqual(left, right)
+                    | Proposition::IntegerMathLessThan(left, right)
+                    | Proposition::IntegerMathLessOrEqual(left, right) => {
+                        pending.push(Pending::IntegerMath(right));
+                        next = Some(Pending::IntegerMath(left));
+                    }
+                    Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+                        pending.extend(parts.iter_mut().rev().map(Pending::Proposition));
+                    }
+                    Proposition::Implication {
+                        premise,
+                        conclusion,
+                    } => {
+                        pending.push(Pending::Proposition(conclusion));
+                        next = Some(Pending::Proposition(premise));
+                    }
+                },
+                Pending::IntegerMath(term) => match term {
+                    IntegerMathTerm::Embed(term) => {
+                        remap_scalar_bounded(term, INLINE_REMAP_DEPTH, map)
+                    }
+                    IntegerMathTerm::IntegerLiteral(_) => {}
+                    IntegerMathTerm::MathValue { value, .. } => *value = map(*value),
+                    IntegerMathTerm::Add(left, right)
+                    | IntegerMathTerm::Subtract(left, right)
+                    | IntegerMathTerm::Multiply(left, right)
+                    | IntegerMathTerm::Quotient(left, right)
+                    | IntegerMathTerm::Remainder(left, right)
+                    | IntegerMathTerm::ShiftLeft {
+                        value: left,
+                        count: right,
+                    } => {
+                        pending.push(Pending::IntegerMath(right.as_mut()));
+                        next = Some(Pending::IntegerMath(left.as_mut()));
+                    }
+                },
             }
         }
-        Proposition::IsMere(inner)
-        | Proposition::Squash(inner)
-        | Proposition::Boxed(inner)
-        | Proposition::Universal { body: inner, .. } => {
-            remap_proposition_bounded(inner, next_depth, map);
-        }
-        Proposition::FloatIntegerConversion(clause) => {
-            remap_scalar_bounded(&mut clause.source, next_depth, map);
-            remap_scalar_bounded(&mut clause.result, next_depth, map);
-        }
-        Proposition::IeeeFloatIntegerExact { source, .. }
-        | Proposition::IntegerIeeeFloatExact { source, .. } => {
-            remap_scalar_bounded(source, next_depth, map);
-        }
-        Proposition::ScalarIeeeFloatComparison {
-            kind, left, right, ..
-        } => {
-            remap_scalar_bounded(left, next_depth, map);
-            remap_scalar_bounded(right, next_depth, map);
-            // :SymmetricFloatComparisonOrder
-            if kind.is_symmetric() && *left > *right {
-                std::mem::swap(left, right);
-            }
-        }
-        Proposition::Equal(left, right)
-        | Proposition::LessThan(left, right)
-        | Proposition::LessOrEqual(left, right)
-        | Proposition::PortWritten {
-            port: left,
-            byte: right,
-        }
-        | Proposition::ModelSpecificWritten {
-            index: left,
-            value: right,
-        } => {
-            remap_scalar_bounded(left, next_depth, map);
-            remap_scalar_bounded(right, next_depth, map);
-        }
-        Proposition::IntegerMathEqual(left, right)
-        | Proposition::IntegerMathLessThan(left, right)
-        | Proposition::IntegerMathLessOrEqual(left, right) => {
-            remap_integer_math_bounded(left, next_depth, map);
-            remap_integer_math_bounded(right, next_depth, map);
-        }
-        Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
-            for part in parts {
-                remap_proposition_bounded(part, next_depth, map);
-            }
-        }
-        Proposition::Implication {
-            premise,
-            conclusion,
-        } => {
-            remap_proposition_bounded(premise, next_depth, map);
-            remap_proposition_bounded(conclusion, next_depth, map);
-        }
-    }
-}
-
-impl Proposition {
-    #[inline]
-    pub fn remap_value_ids(&mut self, mut map: impl FnMut(ValueId) -> ValueId) {
-        remap_proposition_bounded(self, INLINE_REMAP_DEPTH, &mut map);
+        Ok(self)
     }
 }

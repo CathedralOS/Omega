@@ -55,19 +55,19 @@ impl<K: Eq, V> SubstitutionLookup<K, V> for [(K, V)] {
 pub fn substitute_proposition_values(
     proposition: &Proposition,
     substitutions: &(impl SubstitutionLookup<ValueId, ScalarTerm> + ?Sized),
-) -> Proposition {
+) -> Result<Proposition, &'static str> {
     substitute_proposition_values_with(proposition, &|identity| substitutions.lookup(&identity))
 }
 
 pub fn substitute_proposition_values_with<'input>(
     proposition: &Proposition,
     substitutions: &dyn Fn(ValueId) -> Option<&'input ScalarTerm>,
-) -> Proposition {
-    match proposition {
+) -> Result<Proposition, &'static str> {
+    Ok(match proposition {
         Proposition::DeclarationIdentity(clause) if clause.is_float_meaning() => {
-            Proposition::DeclarationIdentity(clause.map_float_sources_or_invalid(|source| {
-                substitute_scalar_term_values_with(source, substitutions)
-            }))
+            Proposition::DeclarationIdentity(clause.map_float_sources::<&'static str>(
+                |source| Ok(substitute_scalar_term_values_with(source, substitutions)),
+            )?)
         }
         Proposition::FloatIntegerConversion(clause) => {
             let mut mapped = clause.clone();
@@ -154,13 +154,13 @@ pub fn substitute_proposition_values_with<'input>(
             Proposition::DeclarationIdentity(mapped)
         }
         Proposition::IsMere(inner) => Proposition::IsMere(Box::new(
-            substitute_proposition_values_with(inner, substitutions),
+            substitute_proposition_values_with(inner, substitutions)?,
         )),
         Proposition::Boxed(inner) => Proposition::Boxed(Box::new(
-            substitute_proposition_values_with(inner, substitutions),
+            substitute_proposition_values_with(inner, substitutions)?,
         )),
         Proposition::Squash(inner) => Proposition::Squash(Box::new(
-            substitute_proposition_values_with(inner, substitutions),
+            substitute_proposition_values_with(inner, substitutions)?,
         )),
         Proposition::Universal {
             carrier,
@@ -169,7 +169,7 @@ pub fn substitute_proposition_values_with<'input>(
         } => Proposition::Universal {
             carrier: *carrier,
             binder: *binder,
-            body: Box::new(substitute_proposition_values_with(body, substitutions)),
+            body: Box::new(substitute_proposition_values_with(body, substitutions)?),
         },
         Proposition::PortWritten { port, byte } => Proposition::PortWritten {
             port: substitute_scalar_term_values_with(port, substitutions),
@@ -189,28 +189,28 @@ pub fn substitute_proposition_values_with<'input>(
             conjuncts
                 .iter()
                 .map(|conjunct| substitute_proposition_values_with(conjunct, substitutions))
-                .collect(),
+                .collect::<Result<_, _>>()?,
         ),
         Proposition::Disjunction(disjuncts) => Proposition::Disjunction(
             disjuncts
                 .iter()
                 .map(|disjunct| substitute_proposition_values_with(disjunct, substitutions))
-                .collect(),
+                .collect::<Result<_, _>>()?,
         ),
         Proposition::Implication {
             premise,
             conclusion,
         } => Proposition::Implication {
-            premise: Box::new(substitute_proposition_values_with(premise, substitutions)),
+            premise: Box::new(substitute_proposition_values_with(premise, substitutions)?),
             conclusion: Box::new(substitute_proposition_values_with(
                 conclusion,
                 substitutions,
-            )),
+            )?),
         },
         Proposition::ContentConservation(conservation) => {
             Proposition::ContentConservation(conservation.clone())
         }
-    }
+    })
 }
 
 pub fn substitute_proposition_structural_places(
@@ -288,9 +288,9 @@ fn substitute_structural_places<'input>(
 ) -> Result<Proposition, &'static str> {
     Ok(match proposition {
         Proposition::DeclarationIdentity(clause) if clause.is_float_meaning() => {
-            Proposition::DeclarationIdentity(clause.map_float_sources_or_invalid(|source| {
-                substitute_scalar_term_places(source, substitutions)
-            }))
+            Proposition::DeclarationIdentity(clause.map_float_sources::<&'static str>(
+                |source| Ok(substitute_scalar_term_places(source, substitutions)),
+            )?)
         }
         Proposition::FloatIntegerConversion(clause) => {
             let mut mapped = clause.clone();

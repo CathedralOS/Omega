@@ -135,8 +135,8 @@ impl PremiseTable {
             values.dedup();
         }
         let empty_substitutions: &[(ValueId, ScalarTerm)] = &[];
-        let substitution_stable =
-            substitute_proposition_values(&proposition, empty_substitutions) == proposition;
+        let substitution_stable = substitute_proposition_values(&proposition, empty_substitutions)
+            .is_ok_and(|mapped| mapped == proposition);
         let premise = SharedPremise(Arc::new(PremiseRow {
             proposition,
             values,
@@ -176,7 +176,7 @@ impl PremiseTable {
         requirements: &[SharedPremise],
         bindings: &[(ValueId, ScalarTerm)],
         parameters: &[ValueId],
-    ) -> Vec<SharedPremise> {
+    ) -> Result<Vec<SharedPremise>, &'static str> {
         let mut substitutions = FlatIdMap::new();
         for (parameter, actual) in bindings {
             if let ScalarTerm::Value { id, scalar_type } = actual
@@ -205,7 +205,7 @@ impl PremiseTable {
                 self.intern(substitute_proposition_values(
                     &row.proposition,
                     &substitutions,
-                ))
+                )?)
             });
         }
         for (parameter, actual) in bindings {
@@ -224,7 +224,7 @@ impl PremiseTable {
                 )));
             }
         }
-        result
+        Ok(result)
     }
 }
 

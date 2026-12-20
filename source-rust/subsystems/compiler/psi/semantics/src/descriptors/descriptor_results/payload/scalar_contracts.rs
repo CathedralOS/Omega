@@ -49,22 +49,20 @@ pub(crate) fn scalar_conjuncts(propositions: &[Proposition]) -> Vec<Proposition>
 pub fn instantiate_payload_scalar_guarantees(
     contract: &terminal_psi::MachineContract,
     bindings: &[(ValueId, ScalarTerm)],
-) -> Vec<Proposition> {
+) -> Option<Vec<Proposition>> {
     if contract.ensures.is_empty() {
-        return Vec::new();
+        return Some(Vec::new());
     }
-    let Some(substitutions) = sorted_bindings(bindings) else {
-        return Vec::new();
-    };
+    let substitutions = sorted_bindings(bindings)?;
     instantiate_payload_scalar_guarantees_with(contract, &substitutions)
 }
 
 fn instantiate_payload_scalar_guarantees_with(
     contract: &terminal_psi::MachineContract,
     substitutions: &[(ValueId, &ScalarTerm)],
-) -> Vec<Proposition> {
+) -> Option<Vec<Proposition>> {
     if contract.ensures.is_empty() {
-        return Vec::new();
+        return Some(Vec::new());
     }
     let mut pending = contract
         .ensures
@@ -82,13 +80,16 @@ fn instantiate_payload_scalar_guarantees_with(
                 .visit_value_ids(|value| bound &= lookup_binding(substitutions, value).is_some())
                 && bound
             {
-                result.push(substitute_proposition_values_with(proposition, &|id| {
-                    lookup_binding(substitutions, id)
-                }));
+                result.push(
+                    substitute_proposition_values_with(proposition, &|id| {
+                        lookup_binding(substitutions, id)
+                    })
+                    .ok()?,
+                );
             }
         }
     }
-    result
+    Some(result)
 }
 
 pub(crate) struct TerminalPostconditions {
@@ -369,7 +370,7 @@ pub(crate) fn terminal_postconditions(
     }
     let substitutions = sorted_bindings(&bindings)?;
     let mut postconditions = TerminalPostconditions {
-        scalar: instantiate_payload_scalar_guarantees_with(&callee.contract, &substitutions),
+        scalar: instantiate_payload_scalar_guarantees_with(&callee.contract, &substitutions)?,
         stored: Vec::new(),
     };
     if storage.is_empty() {

@@ -253,14 +253,17 @@ pub(crate) fn same_theory<'types, 'domain>(
             }
             let proposition = match &scalar.predicate {
                 Some(predicate) => {
-                    let mut proposition = predicate.proposition.clone();
-                    proposition.remap_value_ids(|value| {
-                        if value == predicate.subject {
-                            ScalarRefinement::SUBJECT
-                        } else {
-                            value
-                        }
-                    });
+                    let Ok(proposition) =
+                        predicate.proposition.clone().remapped_value_ids(|value| {
+                            if value == predicate.subject {
+                                ScalarRefinement::SUBJECT
+                            } else {
+                                value
+                            }
+                        })
+                    else {
+                        return false;
+                    };
                     proposition
                 }
                 None if scalar.establishment_routes.is_none()
@@ -310,8 +313,7 @@ pub fn lift_scalar_predicate_to_primitive_place(
             return Err("callable scalar domain cannot be lifted to primitive storage");
         }
     };
-    Ok(crate::substitution::substitute_proposition_values_with(
-        proposition,
-        &|id| (id == scalar_subject).then_some(&field),
-    ))
+    crate::substitution::substitute_proposition_values_with(proposition, &|id| {
+        (id == scalar_subject).then_some(&field)
+    })
 }

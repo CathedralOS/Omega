@@ -33,8 +33,8 @@ fn module() -> TerminalModule {
             scalar_type,
         },
     );
-    let mut guarantee = predicate.clone();
-    guarantee.remap_value_ids(|_| result);
+    let guarantee = predicate.clone();
+    let guarantee = guarantee.remapped_value_ids(|_| result).unwrap();
     let mut machine = unit_machine(machine_id);
     machine.declaration.as_mut().unwrap().callable = TerminalIdentityIndex(3);
     machine.declaration.as_mut().unwrap().semantic_declaration = TerminalIdentityIndex(1);
@@ -109,7 +109,7 @@ fn module() -> TerminalModule {
 // contract, independently of whether this machine may establish membership.
 fn qualify_input(module: &mut TerminalModule) {
     let qualifications = module.types.scalar_qualifications.sets[0].id;
-    let mut predicate = module.types.scalar_qualifications.domains[0]
+    let predicate = module.types.scalar_qualifications.domains[0]
         .predicate
         .as_ref()
         .unwrap()
@@ -118,7 +118,7 @@ fn qualify_input(module: &mut TerminalModule) {
     let machine = &mut module.machines[0];
     let input = &mut machine.parameters[0];
     input.qualifications = qualifications;
-    predicate.remap_value_ids(|_| input.id);
+    let predicate = predicate.remapped_value_ids(|_| input.id).unwrap();
     machine.requires.push(predicate);
 }
 
@@ -274,13 +274,13 @@ fn routed_scalar_completion_retains_the_exact_formation_edge() {
     returned.result = machine.result.scalar().unwrap().id;
     returned.origins = vec![ScalarReturnOrigin::Forwarded];
     module.types.scalar_qualifications.returns.push(returned);
-    let mut predicate = module.types.scalar_qualifications.domains[0]
+    let predicate = module.types.scalar_qualifications.domains[0]
         .predicate
         .as_ref()
         .unwrap()
         .proposition
         .clone();
-    predicate.remap_value_ids(|_| destination);
+    let predicate = predicate.remapped_value_ids(|_| destination).unwrap();
     module
         .proofs
         .scalar_block_invariants

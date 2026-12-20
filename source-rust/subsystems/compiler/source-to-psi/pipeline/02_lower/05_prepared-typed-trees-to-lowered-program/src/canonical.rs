@@ -197,8 +197,10 @@ mod tests {
             IntegerMathTerm::embed(value(2)).unwrap(),
         );
         let actuals = [ValueId::new(8).unwrap(), ValueId::new(3).unwrap()];
-        let mut expected = clause.clone();
-        expected.remap_value_ids(|formal| actuals[(formal.get() - 1) as usize]);
+        let expected = clause.clone();
+        let expected = expected
+            .remapped_value_ids(|formal| actuals[(formal.get() - 1) as usize])
+            .unwrap();
         assert_eq!(
             substitute(
                 &clause,

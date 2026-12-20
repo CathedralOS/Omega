@@ -1781,7 +1781,7 @@ fn finite_math_embedding_preserves_policy_and_nested_value_context() {
     };
     let embedded = IntegerMathTerm::embed(scalar.clone()).unwrap();
     assert_eq!(embedded, IntegerMathTerm::Embed(Box::new(scalar)));
-    let mut proposition = Proposition::IntegerMathEqual(embedded.clone(), embedded);
+    let proposition = Proposition::IntegerMathEqual(embedded.clone(), embedded);
     let context =
         PropositionContext::from_value_types([(value, ScalarType::Integer(byte))]).unwrap();
     assert_eq!(context.validate(&proposition), Ok(()));
@@ -1792,7 +1792,7 @@ fn finite_math_embedding_preserves_policy_and_nested_value_context() {
     assert!(proposition.visit_value_ids(|identity| visited.push(identity)));
     assert_eq!(visited, [value, value]);
     let replacement = ValueId::new(2).unwrap();
-    proposition.remap_value_ids(|_| replacement);
+    let proposition = proposition.remapped_value_ids(|_| replacement).unwrap();
     assert!(proposition.any_value_id(|identity| identity == replacement));
     assert!(!proposition.any_value_id(|identity| identity == value));
     assert_eq!(

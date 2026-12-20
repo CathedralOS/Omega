@@ -78,10 +78,12 @@ fn integer_inputs_keep_their_exact_catalog_carrier_during_substitution() {
 }
 
 #[test]
-fn float_meaning_equation_remapping_retains_all_sources_and_poisoned_input_rejects() {
+fn float_meaning_remapping_reports_invalid_equations_at_every_depth() {
     let original = Proposition::DeclarationIdentity(equation());
-    let mut renamed = original.clone();
-    renamed.remap_value_ids(|id| ValueId::new(id.get() + 10).unwrap());
+    let renamed = original.clone();
+    let renamed = renamed
+        .remapped_value_ids(|id| ValueId::new(id.get() + 10).unwrap())
+        .unwrap();
     let mut ids = Vec::new();
     renamed.visit_value_ids(|id| ids.push(id.get()));
     assert_eq!(ids, vec![13, 11, 12]);
@@ -98,8 +100,14 @@ fn float_meaning_equation_remapping_retains_all_sources_and_poisoned_input_rejec
         unreachable!()
     };
     contract.commitment[0] ^= 1;
-    let mut broken = Proposition::DeclarationIdentity(broken);
-    broken.remap_value_ids(|id| ValueId::new(id.get() + 10).unwrap());
-    assert!(broken.validate().is_err());
-    assert!(context.validate(&broken).is_err());
+    let broken = Proposition::DeclarationIdentity(broken);
+    let mut nested = broken;
+    for _ in 0..48 {
+        let error = nested.clone().remapped_value_ids(|id| id).unwrap_err();
+        assert_eq!(
+            error,
+            "float meaning projection lost its exact catalog contract"
+        );
+        nested = Proposition::Boxed(Box::new(nested));
+    }
 }

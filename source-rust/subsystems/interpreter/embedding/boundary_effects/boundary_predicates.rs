@@ -89,7 +89,10 @@ fn scalar_bindings(
     Ok((parameters, arguments))
 }
 
-fn bind_scalars(predicate: &Proposition, arguments: &[BoundScalar]) -> Proposition {
+fn bind_scalars(
+    predicate: &Proposition,
+    arguments: &[BoundScalar],
+) -> Result<Proposition, TerminalInterpretError> {
     substitute_proposition_values_with(predicate, &|identity| {
         // :OneBasedContractValueIds
         let index = usize::try_from(identity.get()).ok()?.checked_sub(1)?;
@@ -98,6 +101,7 @@ fn bind_scalars(predicate: &Proposition, arguments: &[BoundScalar]) -> Propositi
             BoundScalar::UndeterminedNaN(_) => None,
         }
     })
+    .map_err(|_| malformed())
 }
 
 pub(crate) fn validate_input_requirements(
@@ -147,7 +151,7 @@ pub(crate) fn validate_input_requirements(
         if requirement.validate().is_err() || context.validate(requirement).is_err() {
             return Err(malformed());
         }
-        let requirement = bind_scalars(requirement, &arguments);
+        let requirement = bind_scalars(requirement, &arguments)?;
         match observations.evaluate(&requirement, &arguments, &mut integers)? {
             Some(true) => {}
             Some(false) => {
@@ -247,7 +251,7 @@ pub(crate) fn validate_output_guarantees(
         if guarantee.validate().is_err() || context.validate(guarantee).is_err() {
             return Err(malformed());
         }
-        let guarantee = bind_scalars(guarantee, &arguments);
+        let guarantee = bind_scalars(guarantee, &arguments)?;
         match observations.evaluate(&guarantee, &arguments, &mut integers)? {
             Some(true) => {}
             Some(false) => {
