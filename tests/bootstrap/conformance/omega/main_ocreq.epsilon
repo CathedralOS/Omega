@@ -14,8 +14,8 @@
 // Builds on named owners or the anonymous root, workspace paths and
 // installed Product suppliers. An authored
 // application selects the Alpha entry by executing its Build. The default
-// path retains its main convention. The subject commitment is shape-checked;
-// BLAKE3 verification belongs to the separate commitment phase.
+// path retains its main convention. Check the commitment over the exact
+// subject section before executing any Build.
 
 boundary trait Console {
     machine exit_process(return_code: i32) -> never;
@@ -38,18 +38,18 @@ machine Main::main(@mutable self) {
 
 // Both the core and a bundled owner use a u32 length followed by
 // the BLAKE3 digest of the complete encoded bytes.
-machine Main::matches_digest(@mutable self, records: @[u8], start: i32) -> i32 {
+machine Main::digest_prefix(@mutable self, records: @[u8], start: i32) -> i32 {
     transition true { true -> matches(0) }
     machine matches(index: i32) {
         transition index == 32 {
-            true -> 1
+            true -> 32
             _ -> digest_byte(index)
         }
     }
     machine digest_byte(index: i32) {
         transition self.hasher.digest[index] == records[start + index] {
             true -> matches(index + 1)
-            _ -> 0
+            _ -> index
         }
     }
 }
@@ -73,8 +73,8 @@ machine Main::run(@mutable self, request: @[u8], core: @[u8], catalog: @[u8]) {
         self.hasher.init();
         self.hasher.update_slice(request, start, request.len);
         self.hasher.finalize();
-        transition self.matches_digest(core, 4) {
-            1 -> extent(start)
+        transition self.digest_prefix(core, 4) {
+            32 -> extent(start)
             _ -> internal()
         }
     }
@@ -172,8 +172,8 @@ machine Main::run(@mutable self, request: @[u8], core: @[u8], catalog: @[u8]) {
         }
     }
     machine compare_row(pkg: i32, length: i32, cursor: i32) {
-        transition self.matches_digest(catalog, cursor + 4) {
-            1 -> installed_package(pkg, self.compiler.parser.sources.packages[pkg].name)
+        transition self.digest_prefix(catalog, cursor + 4) {
+            32 -> installed_package(pkg, self.compiler.parser.sources.packages[pkg].name)
             _ -> installed_row(pkg, length, cursor + 36)
         }
     }
@@ -279,8 +279,22 @@ machine Main::run(@mutable self, request: @[u8], core: @[u8], catalog: @[u8]) {
     machine invocation_commitment() {
         let start: i32 = self.structure.take_fixed(32);
         transition start >= 0 {
-            true -> prepare_builds()
+            true -> bind_subject(start)
             _ -> internal()
+        }
+    }
+
+    // Phase 8 excludes the header, invocation and private deployment image.
+    machine bind_subject(start: i32) {
+        self.hasher.init();
+        self.hasher.update_text("omega.ocreq.subject.blake3.v1");
+        self.hasher.update_byte(0);
+        self.hasher.update_slice(request, self.structure.envelope.subject_start, self.structure.envelope.subject_end);
+        self.hasher.finalize();
+        let matched: i32 = self.digest_prefix(request, start);
+        transition matched {
+            32 -> prepare_builds()
+            _ -> refuse(start + matched)
         }
     }
 

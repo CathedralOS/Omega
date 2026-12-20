@@ -269,8 +269,38 @@ machine run_inline_controls(
                                 match step_bm {
                                     |runner_mod|::ControlEvalOutcome::Failed { reports_json as kept } ->
                                         |runner_mod|::ControlEvalOutcome::Failed { reports_json: move kept },
-                                    |runner_mod|::ControlEvalOutcome::Ok { reports_json as j0 } ->
-                                        blocks? run_trailing_zero(repo_root, work_dir, omega_exe, valid_req, host_kind, move j0, case_counter)
+                                    |runner_mod|::ControlEvalOutcome::Ok { reports_json as j0 } -> {
+                                        let trailing: |runner_mod|::ControlEvalOutcome = blocks? run_tail(
+                                            repo_root,
+                                            work_dir,
+                                            omega_exe,
+                                            "trailing-byte",
+                                            valid_req,
+                                            0u8,
+                                            host_kind,
+                                            move j0,
+                                            case_counter
+                                        );
+                                        match trailing {
+                                            |runner_mod|::ControlEvalOutcome::Failed { reports_json as kept } ->
+                                                |runner_mod|::ControlEvalOutcome::Failed { reports_json: move kept },
+                                            |runner_mod|::ControlEvalOutcome::Ok { reports_json as j1 } -> {
+                                                // Change only the last commitment byte. The invocation keeps its original length.
+                                                let last: u64 = valid_req.length - 1u64;
+                                                blocks? run_tail(
+                                                    repo_root,
+                                                    work_dir,
+                                                    omega_exe,
+                                                    "bad-commitment-tail",
+                                                    @valid_req[..last],
+                                                    valid_req[last] ^ 1u8,
+                                                    host_kind,
+                                                    move j1,
+                                                    case_counter
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -278,11 +308,13 @@ machine run_inline_controls(
         }
     }
 
-    machine run_trailing_zero(
+    machine run_tail(
         repo_root: @[u8],
         work_dir: @[u8],
         omega_exe: @[u8],
-        valid_req: @[u8],
+        label: @[u8],
+        prefix: @[u8],
+        last_byte: u8,
         host_kind: u8,
         reports_json: |bytes_mod|::ByteBuffer,
         case_counter: @mutable u64
@@ -292,16 +324,16 @@ machine run_inline_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(valid_req.length +| 4u64) {
+        match |bytes_mod|::buffer_open(prefix.length +| 4u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as t_init } ->
-                match |bytes_mod|::buffer_push_slice(move t_init, valid_req) {
+                match |bytes_mod|::buffer_push_slice(move t_init, prefix) {
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |bytes_mod|::buffer_close(move kept);
                         |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as t0 } ->
-                        match |bytes_mod|::buffer_push_byte(move t0, 0u8) {
+                        match |bytes_mod|::buffer_push_byte(move t0, last_byte) {
                             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                 |bytes_mod|::buffer_close(move kept);
                                 |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
@@ -311,7 +343,7 @@ machine run_inline_controls(
                                 let step_tr: |runner_mod|::ControlEvalOutcome = blocks? |runner_mod|::evaluate_control_case(
                                     repo_root,
                                     work_dir,
-                                    "trailing-byte",
+                                    label,
                                     omega_exe,
                                     @tr_raw[0..|bytes_mod|::min_u64(trail_buf.length, tr_raw.length)],
                                     false,
