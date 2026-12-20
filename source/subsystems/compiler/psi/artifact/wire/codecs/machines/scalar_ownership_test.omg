@@ -1,0 +1,834 @@
+use codecs/machines/structural_cases.omg as cases;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
+use codecs/layout/place_set.omg as sets;
+use codecs/machines/scalar_machine_body.omg as body;
+use codecs/machines/scalar_requirements.omg as conditions;
+use codecs/machines/field_sources.omg as sources;
+use {wire}/cursor.omg;
+use {psi_declaration_encoding}/tags.omg;
+use codecs/layout/record_inputs.omg as inputs;
+use codecs/layout/native_record_places.omg as homes;
+use {psi_wire_structural_place_wire}/structural_place_wire.omg as operands;
+use codecs/structural/structural_operation_encode.omg as structural;
+use codecs/machines/scalar_machine_body_test.omg as fixtures;
+
+public trait ScalarOwnershipTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_cleanup_and_arrivals_keep_distinct_place_words()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = |sets|::CAPACITY;
+    locals.slots[0].order = 1;
+    locals.slots[64].order = 65;
+    locals.slots[128].order = 129;
+    locals.slots[255].order = 256;
+    let low: |sets|::PlaceSet = |sets|::single(1);
+    let pair: |sets|::PlaceSet = |sets|::set(low, 65, true);
+    locals.roots = |sets|::set(|sets|::set(pair, 129, true), 256, true);
+    locals.plain = locals.roots;
+    mutable actions: [u8; 36];
+    actions[0] = 1;
+    actions[2] = 1;
+    actions[9] = 1;
+    actions[10] = 129;
+    actions[18] = 1;
+    actions[19] = 65;
+    actions[27] = 1;
+    actions[28] = 1;
+    mutable pos: |cursor|::Cursor;
+    let half: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 2, false);
+    |fixtures|::require_true(half.ok && |sets|::equal(half.roots, pair));
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 42, half.roots));
+    |fixtures|::require_true(!|homes|::record_arrival(@mutable locals, 42, low));
+    pos.offset = 0;
+    let all: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 4, false);
+    |fixtures|::require_true(all.ok && |sets|::empty(all.roots) && pos.offset == actions.length);
+    actions[1] = 1;
+    pos.offset = 0;
+    |fixtures|::require_true(!|homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 4, false).ok);
+}
+
+public machine test_block_parameter_uses_its_declared_position_and_record_layout()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.wire_base = 7;
+    locals.established = 1;
+    locals.ordered = true;
+    locals.closed = true;
+    locals.slots[0] = |homes|::Place {
+        storage: 3,
+        first: 5,
+        count: 2,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.slots[1] = |homes|::Place { block: 11, position: 1, .. };
+    mutable formal: |inputs|::Input = |inputs|::Input {
+        place: 9,
+        storage: 3,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    |fixtures|::require_true(!|homes|::block_parameter(@mutable locals, 10, 1, @mutable formal));
+    |fixtures|::require_true(!|homes|::block_parameter(@mutable locals, 11, 0, @mutable formal));
+    formal.storage = 4;
+    |fixtures|::require_true(!|homes|::block_parameter(@mutable locals, 11, 1, @mutable formal));
+    formal.storage = 3;
+    formal.multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
+    |fixtures|::require_true(!|homes|::block_parameter(@mutable locals, 11, 1, @mutable formal));
+    formal.multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    |fixtures|::require_true(|homes|::block_parameter(@mutable locals, 11, 1, @mutable formal));
+    |fixtures|::require_true(formal.place == 2 && formal.count == 2 && locals.slots[1].first == 5);
+    |fixtures|::require_true(locals.established == 2 && |homes|::readable_record(@locals, 2));
+    formal.place = 9;
+    |fixtures|::require_true(!|homes|::block_parameter(@mutable locals, 11, 1, @mutable formal));
+    |fixtures|::require_true(|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_OWNED));
+    |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_OWNED));
+}
+
+public machine test_sum_parameter_owns_distinct_case_evidence()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.closed = true;
+    locals.case_count = 2;
+    locals.cases[0] = |homes|::CaseFields { case_id: 7, bit: 1, .. };
+    locals.cases[1] = |homes|::CaseFields { case_id: 9, bit: 2, .. };
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 3,
+        first: 5,
+        count: 2,
+        case_count: 2,
+        selected_case: 7,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.excluded = 2;
+    locals.slots[1] = |homes|::Place { block: 11, .. };
+    mutable formal: |inputs|::Input = |inputs|::Input {
+        place: 2,
+        storage: 3,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    |fixtures|::require_true(|homes|::block_parameter(@mutable locals, 11, 0, @mutable formal));
+    |fixtures|::require_true(|homes|::live_sum(@locals, 2) && |homes|::active_case(@locals, 2) == 0);
+    |fixtures|::require_true(locals.slots[1].first == 5 && locals.slots[1].first_case == 2);
+    |homes|::refine_cases(@mutable locals, 2, 9, true);
+    |fixtures|::require_true(locals.excluded == 6 && locals.case_count == 4);
+}
+
+public machine test_case_identity_tracks_the_live_place_across_moves_and_joins()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 4;
+    locals.case_count = 2;
+    locals.cases[0] = |homes|::CaseFields { case_id: 5, .. };
+    locals.cases[1] = |homes|::CaseFields { case_id: 9, .. };
+    let affine: |homes|::Place = |homes|::Place {
+        live: true,
+        storage: 7,
+        case_count: 2,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.slots[0] = affine;
+    locals.slots[1] = affine;
+    locals.slots[2] = affine;
+    locals.slots[3] = affine;
+    locals.slots[3].multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
+    locals.roots = |sets|::set(|sets|::set(|sets|::single(1), 2, true), 3, true);
+    |fixtures|::require_true(!|homes|::bind_case(@mutable locals, 1, 3));
+    |fixtures|::require_true(|homes|::bind_case(@mutable locals, 1, 5));
+    |fixtures|::require_true(|homes|::bind_case(@mutable locals, 2, 9));
+    |fixtures|::require_true(!|homes|::bind_case(@mutable locals, 1, 9));
+    let source: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 1, access: |tags|::ACCESS_OWNED, .. };
+    |fixtures|::require_true(|homes|::transfer(@mutable locals, 3, @source));
+    |fixtures|::require_true(|homes|::active_case(@locals, 1) == 0 && |homes|::active_case(@locals, 2) == 9 && |homes|::active_case(@locals, 3) == 5);
+    let roots: |sets|::PlaceSet = locals.roots;
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 10, roots));
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 11, roots));
+    locals.closed = true;
+    |fixtures|::require_true(|homes|::enter_branch(@mutable locals, 10));
+    |fixtures|::require_true(|homes|::bind_case(@mutable locals, 4, 5));
+    |fixtures|::require_true(|homes|::active_case(@locals, 4) == 5);
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 12, roots));
+    |fixtures|::require_true(|homes|::enter_branch(@mutable locals, 11));
+    |fixtures|::require_true(|homes|::active_case(@locals, 4) == 0);
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 12, roots));
+    |fixtures|::require_true(|homes|::enter_branch(@mutable locals, 12));
+    |fixtures|::require_true(|homes|::active_case(@locals, 4) == 0 && |homes|::active_case(@locals, 3) == 5);
+}
+
+public machine test_sum_payload_needs_one_surviving_case_on_every_incoming_edge()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.copies = |sets|::single(1);
+    locals.case_count = 64;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        count: 2,
+        first_case: 61,
+        case_count: 3,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.cases[61] = |homes|::CaseFields { case_id: 51, bit: 1u64 << 61, .. };
+    locals.cases[62] = |homes|::CaseFields { case_id: 73, bit: 1u64 << 62, .. };
+    locals.cases[63] = |homes|::CaseFields { case_id: 19, bit: 1u64 << 63, place_start: 1, count: 1 };
+    locals.member_count = 1;
+    locals.members[0] = |homes|::Member { id: 83, first: 1, width: 1, next: 1, .. };
+    locals.first_member[1] = 0;
+    mutable path: |homes|::FieldPath;
+    path.len = 1;
+    path.segments[0] = |paths|::CanonicalStructuralSegment { tag: |paths|::SEG_CASE, value: 19 };
+    let absent: u64 = locals.scalars.length;
+    |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 83, false) == absent);
+    |homes|::refine_cases(@mutable locals, 1, 51, false);
+    |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 83, false) == absent);
+    |homes|::refine_cases(@mutable locals, 1, 73, false);
+    |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 83, false) == 1);
+    |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 84, false) == absent);
+    let empty: |sets|::PlaceSet = |sets|::PlaceSet { .. };
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 5, empty));
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 6, empty));
+    locals.excluded = 0;
+    |homes|::refine_cases(@mutable locals, 1, 19, true);
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 5, empty));
+    locals.excluded = 0;
+    |homes|::refine_cases(@mutable locals, 1, 73, true);
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 6, empty));
+    locals.closed = true;
+    |fixtures|::require_true(|homes|::enter_branch(@mutable locals, 5));
+    |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 83, false) == 1);
+    |fixtures|::require_true(|homes|::enter_branch(@mutable locals, 6));
+    |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 83, false) == absent);
+    |fixtures|::require_true(!|homes|::record_arrival(@mutable locals, 5, empty));
+}
+
+public machine test_field_copy_cannot_escape_the_selected_member()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        first: 4,
+        count: 4,
+        storage: 1,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.first_member[4] = 0;
+    locals.member_count = 3;
+    locals.members[0] = |homes|::Member {
+        identity: 7,
+        storage: 2,
+        first: 4,
+        width: 3,
+        nested: true,
+        child: 1,
+        next: 2,
+        ..
+    };
+    locals.members[1] = |homes|::Member { identity: 9, storage: 3, first: 5, width: 2, next: 2, .. };
+    locals.members[2] = |homes|::Member { identity: 11, storage: 4, first: 7, width: 1, next: 3, .. };
+    mutable path: |places|::StructuralPathList;
+    path.len = 2;
+    path.segments[0].tag = |places|::SEG_FIELD;
+    path.segments[0].field_index = 7;
+    path.segments[1].tag = |places|::SEG_FIELD;
+    path.segments[1].field_index = 9;
+    let member: |homes|::Member = |homes|::copy_member(@locals, 1, @path);
+    |fixtures|::require_true(member.storage == 3 && member.first == 1 && member.width == 2);
+    path.segments[1].field_index = 11;
+    |fixtures|::require_true(|homes|::copy_member(@locals, 1, @path).storage == 0);
+    path.segments[1].field_index = 9;
+    // A sum has no addressable children without case evidence.
+    locals.members[0].child = locals.members.length;
+    |fixtures|::require_true(|homes|::copy_member(@locals, 1, @path).storage == 0);
+    path.len = 1;
+    |fixtures|::require_true(|homes|::copy_member(@locals, 1, @path).storage == 2);
+    // Copy permission belongs to the selected member. The containing
+    // record may be affine and accessible only through a loan.
+    locals.slots[0].multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    |fixtures|::require_true(|homes|::copy_member(@locals, 1, @path).storage == 0);
+    locals.writable_parameters = |sets|::single(1);
+    |fixtures|::require_true(|homes|::copy_member(@locals, 1, @path).storage == 0);
+    locals.readable_parameters = |sets|::single(1);
+    |fixtures|::require_true(|homes|::copy_member(@locals, 1, @path).storage == 2);
+    locals.open_reference = 1;
+    |fixtures|::require_true(|homes|::copy_member(@locals, 1, @path).storage == 0);
+    locals.open_reference = 0;
+    locals.slots[0].live = false;
+    |fixtures|::require_true(|homes|::copy_member(@locals, 1, @path).storage == 0);
+}
+
+public machine test_structural_case_resolves_named_payloads_and_refines_each_edge()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    // Empty path and two arms. Edge 4 selects case 9 and forwards its
+    // two leaves in reverse declaration order. Edge 5 selects case 7.
+    mutable wire: [u8; 106];
+    wire[0] = 16;
+    wire[1] = 1;
+    wire[13] = 2;
+    wire[17] = 4;
+    wire[25] = 2;
+    wire[33] = 9;
+    wire[41] = 2;
+    wire[45] = 12;
+    wire[53] = 11;
+    wire[69] = 5;
+    wire[77] = 3;
+    wire[85] = 7;
+    mutable table: |cases|::Table;
+    |fixtures|::require_true(read(@wire[..], @mutable table));
+    |fixtures|::require_true(table.count == 2 && table.used == 2 && table.fields[0] == 2 && table.fields[1] == 1);
+    |fixtures|::require_true(table.arms[0].tag == 9 && table.arms[0].target == 2 && table.arms[1].count == 0);
+    wire[53] = 12;
+    |fixtures|::require_true(!read(@wire[..], @mutable table));
+    wire[53] = 17;
+    |fixtures|::require_true(!read(@wire[..], @mutable table));
+    wire[53] = 11;
+    wire[69] = 4;
+    |fixtures|::require_true(!read(@wire[..], @mutable table));
+    wire[69] = 5;
+    wire[85] = 9;
+    |fixtures|::require_true(!read(@wire[..], @mutable table));
+    wire[85] = 7;
+    wire[13] = 1;
+    |fixtures|::require_true(!read(@wire[..], @mutable table));
+
+    machine read(
+        bytes: @[u8],
+        table: @mutable |cases|::Table
+    ) -> bool {
+        mutable locals: |homes|::Locals;
+        locals.count = 1;
+        locals.case_count = 2;
+        locals.slots[0] = |homes|::Place {
+            live: true,
+            storage: 2,
+            count: 3,
+            case_count: 2,
+            multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+            ..
+        };
+        locals.cases[0] = |homes|::CaseFields { case_id: 7, bit: 1, .. };
+        locals.cases[1] = |homes|::CaseFields { case_id: 9, bit: 2, place_start: 1, count: 2, .. };
+        locals.member_count = 2;
+        locals.members[0] = |homes|::Member { id: 11, first: 1, width: 1, next: 1, .. };
+        locals.members[1] = |homes|::Member { id: 12, first: 2, width: 1, next: 2, .. };
+        locals.copies = |sets|::single(1);
+        mutable pos: |cursor|::Cursor;
+        table.count = 0;
+        table.used = 0;
+        let dispatch: |cases|::Dispatch = |cases|::read(bytes, @mutable pos, @mutable locals, table);
+        dispatch.count == 2 && pos.offset == bytes.length && |cases|::has_target(table, dispatch, 3) && !|cases|::has_target(table, dispatch, 4)
+            && |homes|::enter_branch(@mutable locals, 2) && locals.excluded == 1 && |homes|::enter_branch(@mutable locals, 3) && locals.excluded == 2
+    }
+}
+
+public machine test_copy_retains_the_selected_sum_and_keeps_distinct_case_rows()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 3;
+    locals.case_count = 6;
+    locals.cases[0] = |homes|::CaseFields { case_id: 7, bit: 1, .. };
+    locals.cases[1] = |homes|::CaseFields { case_id: 9, bit: 2, .. };
+    locals.cases[2] = |homes|::CaseFields { case_id: 7, bit: 4, .. };
+    locals.cases[3] = |homes|::CaseFields { case_id: 9, bit: 8, .. };
+    locals.cases[4] = |homes|::CaseFields { case_id: 7, bit: 16, .. };
+    locals.cases[5] = |homes|::CaseFields { case_id: 9, bit: 32, .. };
+    let source: |homes|::Place = |homes|::Place {
+        live: true,
+        storage: 2,
+        count: 1,
+        case_count: 2,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[0] = source;
+    locals.slots[1] = source;
+    locals.slots[1].first_case = 2;
+    locals.slots[2] = source;
+    locals.slots[2].first_case = 4;
+    let target: |homes|::Place = locals.slots[1];
+    let last: |homes|::Place = locals.slots[2];
+    |fixtures|::require_true(!|homes|::bind_copy(@mutable locals, 1, 2, target));
+    // A call establishes a value with a runtime discriminant. No
+    // payload is selected until an incoming edge supplies evidence.
+    |fixtures|::require_true(|homes|::bind_sum(@mutable locals, 1));
+    |fixtures|::require_true(|homes|::live_sum(@locals, 1) && |homes|::active_case(@locals, 1) == 0);
+    |homes|::refine_cases(@mutable locals, 1, 7, false);
+    |fixtures|::require_true(|homes|::bind_copy(@mutable locals, 1, 2, target));
+    |fixtures|::require_true(locals.excluded == 5 && |homes|::live_sum(@locals, 2));
+    |fixtures|::require_true(!|homes|::bind_copy(@mutable locals, 2, 2, target));
+    |fixtures|::require_true(|homes|::bind_case(@mutable locals, 1, 9));
+    |fixtures|::require_true(|homes|::bind_copy(@mutable locals, 1, 3, last));
+    |fixtures|::require_true(|homes|::active_case(@locals, 3) == 9 && |homes|::active_case(@locals, 1) == 9);
+
+    // The other arm reaches the join without a copy of the subject.
+    locals.closed = true;
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 7, |sets|::PlaceSet { .. }));
+    locals.copies = |sets|::single(2);
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 7, |sets|::PlaceSet { .. }));
+    |fixtures|::require_true(|homes|::enter_branch(@mutable locals, 7));
+    |fixtures|::require_true(!|homes|::live_sum(@locals, 1) && |homes|::live_sum(@locals, 2));
+    |fixtures|::require_true(!|homes|::bind_copy(@mutable locals, 1, 3, last));
+}
+
+public machine test_record_availability_at_sibling_returns_and_joins()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 3;
+    locals.ordered = true;
+    locals.roots = |sets|::single(1);
+    locals.plain = locals.roots;
+    locals.copies = |sets|::single(2);
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        count: 1,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        live: true,
+        count: 1,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 7, |sets|::single(1)));
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 9, |sets|::single(1)));
+    locals.closed = true;
+    |fixtures|::require_true(|homes|::enter_branch(@mutable locals, 7));
+    |fixtures|::require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_OWNED));
+    |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_OWNED));
+    locals.slots[2] = locals.slots[1];
+    locals.copies = |sets|::set(locals.copies, 3, true);
+    |fixtures|::require_true(|homes|::readable_record(@locals, 3));
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 11, |sets|::PlaceSet { .. }));
+
+    |fixtures|::require_true(|homes|::enter_branch(@mutable locals, 9));
+    |fixtures|::require_true(!|homes|::readable_record(@locals, 3));
+    |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 3, |tags|::ACCESS_OWNED));
+    |fixtures|::require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_OWNED));
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 11, |sets|::PlaceSet { .. }));
+
+    |fixtures|::require_true(|homes|::enter_branch(@mutable locals, 11));
+    |fixtures|::require_true(!|homes|::readable_record(@locals, 1));
+    |fixtures|::require_true(|homes|::readable_record(@locals, 2));
+    |fixtures|::require_true(!|homes|::readable_record(@locals, 3));
+    locals.copies = |sets|::PlaceSet { .. };
+    |fixtures|::require_true(!|homes|::record_arrival(@mutable locals, 11, |sets|::PlaceSet { .. }));
+}
+
+public machine test_block_arrivals_agree_on_the_live_affine_root()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        count: 2,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.ordered = true;
+    locals.roots = |sets|::single(1);
+    locals.plain = locals.roots;
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 800, |sets|::single(1)));
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 900, |sets|::PlaceSet { .. }));
+    |fixtures|::require_true(!|homes|::record_arrival(@mutable locals, 900, |sets|::single(1)));
+    |fixtures|::require_true(!|homes|::record_arrival(@mutable locals, 800, |sets|::PlaceSet { .. }));
+    locals.closed = true;
+    |fixtures|::require_true(|homes|::enter_branch(@mutable locals, 900));
+    |fixtures|::require_true(!|homes|::readable_record(@locals, 1));
+    |fixtures|::require_true(|homes|::enter_branch(@mutable locals, 800));
+    |fixtures|::require_true(|homes|::readable_record(@locals, 1));
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 800, |sets|::single(1)));
+    |fixtures|::require_true(!|homes|::record_arrival(@mutable locals, 700, |sets|::single(2)));
+}
+
+public machine test_owned_calls_retire_only_the_live_copy_on_their_edge()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.closed = true;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        order: 1,
+        count: 2,
+        case_count: 2,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        live: true,
+        order: 2,
+        extent: 4,
+        element: |body|::scalar_type_to_wire(|body|::unsigned_type(64)),
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.copies = |sets|::single(2);
+    |fixtures|::require_true(|homes|::bind_sum(@mutable locals, 1));
+    let actions: @[u8] = "\x04\x02\0\0\0\0\0\0\0\x04\x01\0\0\0\0\0\0\0";
+    mutable pos: |cursor|::Cursor;
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 3, |sets|::PlaceSet { .. }));
+    |fixtures|::require_true(|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_SHARED_BORROW));
+    |fixtures|::require_true(!|homes|::cleanup(actions, @mutable pos, @mutable locals, 1, true).ok);
+    |fixtures|::require_true(|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_OWNED));
+    |fixtures|::require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_OWNED));
+    pos.offset = 0;
+    |fixtures|::require_true(!|homes|::cleanup(actions, @mutable pos, @mutable locals, 2, false).ok);
+    pos.offset = 0;
+    |fixtures|::require_true(|homes|::cleanup(actions, @mutable pos, @mutable locals, 2, true).ok && pos.offset == actions.length);
+    |fixtures|::require_true(!|homes|::live_sum(@locals, 1) && !|homes|::array_index(@locals, 2, 3));
+    |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_OWNED));
+    pos.offset = 0;
+    |fixtures|::require_true(!|homes|::cleanup(actions, @mutable pos, @mutable locals, 1, true).ok);
+    |fixtures|::require_true(|homes|::enter_branch(@mutable locals, 3));
+    |fixtures|::require_true(|homes|::live_sum(@locals, 1) && |homes|::array_index(@locals, 2, 3));
+}
+
+public machine test_cleanup_tracks_each_owner_and_checks_establishment_order()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 64;
+    locals.slots[63] = |homes|::Place {
+        live: true,
+        count: 1,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        order: 1,
+        ..
+    };
+    locals.slots[0] = locals.slots[63];
+    locals.slots[0].order = 2;
+    let high: |sets|::PlaceSet = |sets|::single(64);
+    |fixtures|::require_true(|sets|::contains (high, 64) && !|sets|::contains (high, 65));
+    locals.roots = |sets|::set(high, 1, true);
+    locals.plain = locals.roots;
+    locals.ordered = true;
+    // DiscardRoot(1), DiscardRoot(64). The lower ID was established last.
+    mutable actions: [u8; 18];
+    actions[0] = 1;
+    actions[1] = 1;
+    actions[9] = 1;
+    actions[10] = 64;
+    mutable pos: |cursor|::Cursor;
+    let left: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 1, false);
+    |fixtures|::require_true(left.ok && |sets|::equal(left.roots, high) && pos.offset == 9);
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 30, left.roots));
+    pos.offset = 0;
+    let right: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 2, false);
+    |fixtures|::require_true(right.ok && |sets|::empty(right.roots) && pos.offset == 18);
+    |fixtures|::require_true(!|homes|::record_arrival(@mutable locals, 30, right.roots));
+    // This machine follows 64 earlier places. Neither a prior machine's
+    // last place nor a later place may alias a local ownership bit.
+    locals.wire_base = 64;
+    actions[1] = 65;
+    actions[10] = 128;
+    pos.offset = 0;
+    let shifted: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 2, false);
+    |fixtures|::require_true(shifted.ok && |sets|::empty(shifted.roots) && pos.offset == 18);
+    actions[1] = 64;
+    pos.offset = 0;
+    |fixtures|::require_true(!|homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 1, false).ok);
+    actions[1] = 129;
+    pos.offset = 0;
+    |fixtures|::require_true(!|homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 1, false).ok);
+    locals.wire_base = 0;
+    actions[10] = 64;
+    actions[1] = 64;
+    pos.offset = 0;
+    |fixtures|::require_true(!|homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 2, false).ok);
+    actions[10] = 1;
+    pos.offset = 0;
+    |fixtures|::require_true(!|homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 2, false).ok);
+    |fixtures|::require_true(|homes|::pass_record(@mutable locals, 64, |tags|::ACCESS_OWNED));
+    |fixtures|::require_true(!|homes|::readable_record(@locals, 64) && |homes|::readable_record(@locals, 1));
+    |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 64, |tags|::ACCESS_OWNED));
+}
+
+public machine test_reference_edge_moves_one_local_loan_without_exporting_its_origin()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 3;
+    locals.closed = true;
+    locals.copies = |sets|::single(1);
+    locals.roots = |sets|::single(2);
+    locals.open_reference = 2;
+    locals.slots[0] = |homes|::Place {
+        producer: 8,
+        count: 1,
+        storage: 4,
+        live: true,
+        primitive: true,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        storage: 7,
+        count: 1,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        referent: 4,
+        origin: 1,
+        live: true,
+        ..
+    };
+    locals.slots[2].block = 9;
+    mutable actual: |inputs|::Input;
+    mutable argument: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 2, access: |tags|::ACCESS_SHARED_BORROW, .. };
+    |fixtures|::require_true(!|homes|::move_reference_to_edge(@mutable locals, @argument, @mutable actual));
+    argument.access = |tags|::ACCESS_OWNED;
+    locals.slots[0].requirements.end = 1;
+    |fixtures|::require_true(!|homes|::move_reference_to_edge(@mutable locals, @argument, @mutable actual));
+    locals.slots[0].requirements.end = 0;
+    |fixtures|::require_true(!|homes|::finish_reference(@mutable locals, 2, true));
+    |fixtures|::require_true(|homes|::move_reference_to_edge(@mutable locals, @argument, @mutable actual));
+    |fixtures|::require_true(|inputs|::valid_reference(actual) && actual.place == 2 && actual.storage == 7);
+    |fixtures|::require_true(locals.open_reference == 0 && |sets|::empty(locals.roots));
+    |fixtures|::require_true(!|homes|::move_reference_to_edge(@mutable locals, @argument, @mutable actual));
+    mutable formal: |inputs|::Input = |inputs|::Input {
+        place: 3,
+        storage: 7,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    |fixtures|::require_true(|homes|::block_parameter(@mutable locals, 9, 0, @mutable formal));
+    |fixtures|::require_true(|inputs|::valid_reference(formal) && locals.open_reference == 3 && locals.slots[2].origin == 0);
+    |fixtures|::require_true(!|homes|::finish_reference(@mutable locals, 3, true));
+    let retained: |sets|::PlaceSet = locals.roots;
+    |fixtures|::require_true(!|homes|::record_arrival(@mutable locals, 10, |sets|::PlaceSet { .. }));
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 10, retained));
+    |fixtures|::require_true(!|homes|::record_arrival(@mutable locals, 10, retained));
+    locals.open_reference = 0;
+    |fixtures|::require_true(!|homes|::record_arrival(@mutable locals, 10, retained));
+    |fixtures|::require_true(|homes|::enter_branch(@mutable locals, 10) && locals.open_reference == 3);
+    locals.count = 4;
+    locals.slots[3] = |homes|::Place {
+        storage: 7,
+        count: 1,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        referent: 4,
+        live: true,
+        ..
+    };
+    locals.roots = |sets|::set(locals.roots, 4, true);
+    locals.plain = |sets|::set(locals.plain, 4, true);
+    argument.place = 3;
+    |fixtures|::require_true(|homes|::transfer(@mutable locals, 4, @argument));
+    |fixtures|::require_true(!|homes|::finish_reference(@mutable locals, 3, false));
+    |fixtures|::require_true(locals.open_reference == 4 && locals.slots[3].origin == 0);
+    |fixtures|::require_true(|homes|::record_arrival(@mutable locals, 11, |sets|::single(4)));
+    locals.open_reference = 0;
+    |fixtures|::require_true(|homes|::enter_branch(@mutable locals, 11));
+    |fixtures|::require_true(!|homes|::finish_reference(@mutable locals, 4, true));
+    |fixtures|::require_true(|homes|::finish_reference(@mutable locals, 4, false));
+    |fixtures|::require_true(!|homes|::finish_reference(@mutable locals, 4, false));
+    |fixtures|::require_true(|sets|::empty(locals.roots));
+}
+
+public machine test_mutable_sum_invalidates_only_the_borrowed_case()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.case_count = 4;
+    locals.copies = |sets|::set(|sets|::single(1), 2, true);
+    locals.cases[0] = |homes|::CaseFields { case_id: 7, bit: 1, .. };
+    locals.cases[1] = |homes|::CaseFields { case_id: 8, bit: 2, place_start: 1, count: 1 };
+    locals.cases[2] = |homes|::CaseFields { case_id: 7, bit: 4, .. };
+    locals.cases[3] = |homes|::CaseFields { case_id: 8, bit: 8, place_start: 3, count: 1 };
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 17,
+        count: 2,
+        case_count: 2,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[1] = locals.slots[0];
+    locals.slots[1].first = 2;
+    locals.slots[1].first_case = 2;
+    locals.member_count = 2;
+    locals.members[0] = |homes|::Member { id: 14, identity: 23, first: 1, width: 1, next: 1, .. };
+    locals.members[1] = |homes|::Member { id: 14, identity: 23, first: 3, width: 1, next: 2, .. };
+    locals.first_member[3] = 1;
+    |fixtures|::require_true(|homes|::bind_case(@mutable locals, 1, 8));
+    |fixtures|::require_true(|homes|::bind_case(@mutable locals, 2, 8));
+    |homes|::refine_cases(@mutable locals, 1, 8, true);
+    |homes|::refine_cases(@mutable locals, 2, 8, true);
+    mutable projection: |places|::StructuralPathList;
+    projection.len = 1;
+    projection.segments[0].tag = |places|::SEG_CASE;
+    projection.segments[0].u64_a = 8;
+    mutable path: |homes|::FieldPath;
+    |fixtures|::require_true(|homes|::operand_field_path(@projection, @mutable path) == 0);
+    |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 23, true) == 1);
+    |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 14, true) == locals.scalars.length);
+    |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 14, false) == 1);
+    |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 23, false) == locals.scalars.length);
+    // Project place 1 through case 8 to field identity 23 in a successor.
+    mutable bytes: [u8; 26];
+    bytes[0] = 1;
+    bytes[8] = 2;
+    bytes[12] = 7;
+    bytes[13] = 8;
+    bytes[21] = 1;
+    bytes[22] = 23;
+    mutable layout: |body|::FieldLayout;
+    layout.fields[1] = |body|::unsigned_type(64);
+    mutable pos: |cursor|::Cursor;
+    mutable read: |body|::ScalarOperation;
+    read.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+    read.result.scalar_type = layout.fields[1];
+    |fixtures|::require_true(|body|::read_scalar_projection(@bytes[..], @mutable pos, @mutable read, @locals, @layout, false));
+    |fixtures|::require_true(pos.offset == bytes.length && read.left == 1 && read.constant == 1);
+    |fixtures|::require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_MUTABLE_BORROW));
+    read.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+    pos.offset = 0;
+    |fixtures|::require_true(!|body|::read_scalar_projection(@bytes[..], @mutable pos, @mutable read, @locals, @layout, false));
+    |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 23, true) == locals.scalars.length);
+    |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 14, false) == locals.scalars.length);
+    |fixtures|::require_true(|homes|::field_position(@locals, 2, @path, 23, true) == 1);
+    |homes|::refine_cases(@mutable locals, 1, 8, true);
+    |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 23, true) == 1);
+    let source: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 2, access: |tags|::ACCESS_OWNED, .. };
+    |fixtures|::require_true(|homes|::replace_record(@mutable locals, 1, @source));
+    |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 23, true) == locals.scalars.length);
+}
+
+public machine test_membership_guard_cannot_cross_a_write_to_its_subject()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable records: |inputs|::Table;
+    mutable ops: [|body|::ScalarOperation; 2];
+    ops[0].kind = |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP;
+    ops[0].left = 1;
+    ops[1].kind = |body|::SCALAR_CALL;
+    let arg: |inputs|::Input = |inputs|::Input { place: 2, count: 2, access: |tags|::ACCESS_MUTABLE_BORROW, .. };
+    |fixtures|::require_true(|inputs|::append(@mutable records, @mutable ops[1].record_arguments, arg));
+    |fixtures|::require_true(|body|::fresh_case_test(@ops[..], @records, 0, 0, 2));
+    records.rows[0].place = 1;
+    |fixtures|::require_true(!|body|::fresh_case_test(@ops[..], @records, 0, 0, 2));
+    records.rows[0].access = |tags|::ACCESS_OWNED;
+    |fixtures|::require_true(|body|::fresh_case_test(@ops[..], @records, 0, 0, 2));
+}
+
+public machine test_case_requirement_selects_only_a_declared_by_value_parameter()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    // One CaseMembership row. The machine's place numbering starts at 6.
+    mutable wire: [u8; 25];
+    wire[0] = 1;
+    wire[4] = 13;
+    wire[5] = 6;
+    wire[17] = 8;
+    mutable locals: |homes|::Locals;
+    locals.wire_base = 5;
+    locals.count = 1;
+    locals.case_count = 2;
+    locals.copies = |sets|::single(1);
+    locals.cases[0] = |homes|::CaseFields { case_id: 7, bit: 1, .. };
+    locals.cases[1] = |homes|::CaseFields { case_id: 8, bit: 2, place_start: 1, count: 1 };
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        count: 2,
+        case_count: 2,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    |fixtures|::require_true(read(@wire[..], @mutable locals, 0).relation == 0);
+    wire[17] = 9;
+    |fixtures|::require_true(read(@wire[..], @mutable locals, 1).relation == 0);
+    wire[17] = 8;
+    |fixtures|::require_true(read(@wire[..24], @mutable locals, 1).relation == 0);
+    locals.readable_parameters = |sets|::single(1);
+    |fixtures|::require_true(read(@wire[..], @mutable locals, 1).relation == 0);
+    locals.readable_parameters = |sets|::PlaceSet { .. };
+    |fixtures|::require_true(locals.slots[0].selected_case == 0);
+    let goal: |conditions|::Comparison = read(@wire[..], @mutable locals, 1);
+    |fixtures|::require_true(goal.relation == 4 && |body|::same_type(goal.ty, |body|::unsigned_type(64)));
+    |fixtures|::require_true(|conditions|::same(goal.left, |conditions|::Term::Field { place: 1, slot: 0 }));
+    |fixtures|::require_true(|conditions|::same(goal.right, |conditions|::Term::Constant { bits: 8 }));
+    |fixtures|::require_true(locals.slots[0].selected_case == 8);
+
+    machine read(
+        bytes: @[u8],
+        locals: @mutable |homes|::Locals,
+        formals: u64
+    ) -> |conditions|::Comparison {
+        mutable pos: |cursor|::Cursor;
+        |conditions|::read_entry(bytes, locals, formals, @mutable pos)
+    }
+}
+
+public machine test_case_proof_tracks_a_copy_before_a_later_argument_writes()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.count = 1;
+    table.rows[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 3,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 1 },
+        ..
+    };
+    let caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult { entry_block: 1, block_count: 1, operation_count: 3, .. };
+    mutable args: [u64; 0];
+    mutable ops: [|body|::ScalarOperation; 3];
+    ops[0] = |body|::ScalarOperation {
+        kind: |structural|::OP_ESTABLISH_SCALAR_CASE,
+        left: 1,
+        right: 8,
+        constant: 2,
+        ..
+    };
+    ops[1] = |body|::ScalarOperation {
+        kind: |structural|::OP_STRUCTURAL_LEAF_COPY,
+        left: 2,
+        right: 1,
+        constant: 2,
+        ..
+    };
+    ops[2].kind = |body|::SCALAR_CALL;
+    let input: |inputs|::Input = |inputs|::Input { place: 1, count: 2, access: |tags|::ACCESS_MUTABLE_BORROW, .. };
+    |fixtures|::require_true(|inputs|::append(@mutable table.records, @mutable ops[2].record_arguments, input));
+    let saved: |conditions|::Term = |sources|::source(@table, @caller, @args[..], @ops[..], 2, 0, 0);
+    |fixtures|::require_true(|conditions|::same(saved, |conditions|::Term::Constant { bits: 8 }));
+    |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 0, 0) in |conditions|::Term::Invalid);
+    table.records.rows[0].access = 0;
+    |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 2, 0, 0) in |conditions|::Term::Invalid);
+    table.records.rows[0].access = |tags|::ACCESS_MUTABLE_BORROW;
+    table.records.rows[0].via = 3;
+    |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 2, 0, 0) in |conditions|::Term::Invalid);
+    table.records.rows[0].via = 0;
+    ops[2].record_result.place = 2;
+    |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 2, 0, 0) in |conditions|::Term::Invalid);
+}

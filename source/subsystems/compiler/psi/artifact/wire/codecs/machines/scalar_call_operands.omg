@@ -1,0 +1,279 @@
+use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
+use codecs/layout/place_set.omg as sets;
+use codecs/layout/record_inputs.omg as inputs;
+use codecs/machines/scalar_requirements.omg as conditions;
+use codecs/machines/scalar_crash_routes.omg as crash_routes;
+use codecs/structural/structural_operation_encode.omg as structural;
+use codecs/layout/native_record_places.omg as local_records;
+use {wire}/cursor.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_wire_structural_place_wire}/structural_place_wire.omg as operands;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as err;
+use {psi_wire_machine_wire}/machine_wire.omg as formation;
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar_row_fields.omg as row_fields;
+use codecs/machines/scalar_block_rows.omg as block_rows;
+
+public machine returns_record(
+    kind: u8
+) -> bool {
+    kind == |structural|::OP_CALL_STRUCTURAL || kind == |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS
+}
+
+// The compact structural call omits the three scalar lists. Both
+// structural-result forms end with selected evidence. Preserve the
+// destination separately from the ABI scalar that will carry its field.
+public machine call_operands(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    op: @mutable |scalar|::ScalarOperation,
+    site: |scalar|::CallSite,
+    records: @mutable |inputs|::Table,
+    arguments: @mutable [u64],
+    locals: @mutable |local_records|::Locals,
+    entry: bool
+) -> bool {
+    let compact: bool = op.kind == |structural|::OP_CALL_STRUCTURAL;
+    let target: |block_rows|::DecodedTarget = match compact {
+        true -> {
+            let callee: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            match callee.ok {
+                true -> |block_rows|::DecodedTarget { id: callee.value, count: 0 },
+                false -> |block_rows|::DecodedTarget { id: 0, count: 0 }
+            }
+        },
+        false -> |block_rows|::read_target(bytes, pos, arguments, op.argument_start)
+    };
+    transition site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == op.id {
+        true -> call_payload(bytes, pos, op, site, target, records, locals, entry),
+        false -> false
+    }
+}
+
+public machine call_payload(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    op: @mutable |scalar|::ScalarOperation,
+    site: |scalar|::CallSite,
+    target: |block_rows|::DecodedTarget,
+    records: @mutable |inputs|::Table,
+    locals: @mutable |local_records|::Locals,
+    entry: bool
+) -> bool {
+    let compact: bool = op.kind == |structural|::OP_CALL_STRUCTURAL;
+    let record: bool = returns_record(op.kind);
+    let boundary: bool = site.boundary != 0;
+    let expected: u64 = match boundary {
+        true -> site.boundary,
+        false -> site.callee
+    };
+    op.callee = site.callee;
+    op.argument_count = target.count;
+    transition {
+        site.callee == 0 || target.id == 0 || target.id != expected -> false,
+        !boundary && !compact && !|row_fields|::empty_lists(bytes, pos, 2) -> false,
+        (boundary || op.kind != |scalar|::SCALAR_CALL) && (!record_arguments(bytes, pos, op, records, locals, entry) || !|row_fields|::count_is(bytes, pos, 0)) ->
+            false,
+        _ -> call_evidence(bytes, pos, op, locals, boundary, record, site.boundary_crash_mask)
+    }
+}
+
+public machine call_evidence(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    op: @mutable |scalar|::ScalarOperation,
+    locals: @mutable |local_records|::Locals,
+    boundary: bool,
+    record: bool,
+    crash_mask: u8
+) -> bool {
+    transition {
+        !|conditions|::read_obligations(bytes, pos, @mutable op.requirements) -> false,
+        // BoundaryCall ends after requirement obligations. Installation
+        // checked the routes, so use the same coverage as a direct call
+        // without consuming continuation bytes from the next operation.
+        boundary -> {
+            op.constant = crash_mask as u64;
+            true
+        },
+        _ -> {
+            let mask: u8 = |crash_routes|::read(bytes, pos, locals, @mutable op.routes);
+            op.constant = mask as u64;
+            mask != 255u8 && (!record || |row_fields|::count_is(bytes, pos, 0))
+        }
+    }
+}
+
+machine record_arguments(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    op: @mutable |scalar|::ScalarOperation,
+    records: @mutable |inputs|::Table,
+    locals: @mutable |local_records|::Locals,
+    entry: bool
+) -> bool {
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    transition {
+        !count.ok -> false,
+        count.value == 0 -> |scalar|::direct_call(op.kind) || returns_record(op.kind),
+        count.value > 64 -> false,
+        !read_record_arguments(bytes, pos, records, @mutable op.record_arguments, locals, count.value as u64, |inputs|::Uses { .. }) -> false,
+        _ -> {
+            locals.ordered = locals.ordered || !entry;
+            op.kind = match op.kind == |scalar|::UNIT_CALL {
+                true -> |scalar|::UNIT_CALL,
+                false -> |scalar|::SCALAR_CALL
+            };
+            true
+        }
+    }
+}
+
+public machine pass_argument(
+    locals: @mutable |local_records|::Locals,
+    source: @|operands|::StructuralArgument,
+    input: @mutable |inputs|::Input
+) -> bool {
+    let place: u64 = source.place;
+    let open_view: bool = place > 0 && place <= locals.slots.length && |local_records|::is_open_view(locals, place);
+    let disjoint_from_open_views: bool = locals.open_reference == 0 && !open_view && !|local_records|::open_view_aliases(
+        locals,
+        place,
+        source.access == |tags|::ACCESS_SHARED_BORROW
+    );
+    transition {
+        open_view ->
+            locals.open_reference == 0 && source.path.len == 0 && locals.slots[place - 1].live && !|local_records|::has_child_view(locals, place, true)
+                && (source.access == |tags|::ACCESS_SHARED_BORROW || (locals.slots[place - 1].view_mutable && source.access == |tags|::ACCESS_MUTABLE_BORROW)),
+        disjoint_from_open_views && source.path.len != 0 -> {
+            mutable path: |local_records|::FieldPath;
+            let status: u8 = |local_records|::operand_field_path(@source.path, @mutable path);
+            transition {
+                source.access != |tags|::ACCESS_MUTABLE_BORROW || place == 0 || place > locals.slots.length -> false,
+                status != |err|::CODEC_OK || path.len == 0 || path.len > path.segments.length -> false,
+                path.len == 1 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX -> {
+                    let home: |local_records|::Place = locals.slots[place - 1];
+                    let index: u64 = path.segments[0].value;
+                    transition {
+                        home.producer == 0 || home.block != 0 || home.count != 0 || home.requirements.end != 0 || home.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED ->
+                            false,
+                        !|local_records|::array_index(locals, place, index) -> false,
+                        _ -> {
+                            input.projection = |inputs|::Projection { position: index +| 1, owner_width: home.extent, .. };
+                            input.primitive = home.element;
+                            input.count = 1;
+                            input.array_extent = 0;
+                            true
+                        }
+                    }
+                },
+                path.segments[path.len - 1].tag != |paths|::SEG_FIELD -> false,
+                _ -> {
+                    let home: |local_records|::Place = locals.slots[place - 1];
+                    let field: u64 = path.segments[path.len - 1].value;
+                    path.len = path.len - 1;
+                    let index: u64 = |local_records|::field_position(locals, place, @path, field, true);
+                    let slot: u64 = home.first +| index;
+                    transition {
+                        home.case_count != 0 || home.extent != 0 || home.referent != 0 || home.byte_view || home.primitive -> false,
+                        index >= home.count || slot >= locals.scalars.length || !|local_records|::pass_record(locals, place, source.access) -> false,
+                        _ -> {
+                            input.projection = |inputs|::Projection {
+                                position: index + 1,
+                                owner_width: home.count,
+                                requirements: home.requirements
+                            };
+                            input.primitive = locals.scalars[slot];
+                            input.count = 1;
+                            true
+                        }
+                    }
+                }
+            }
+        },
+        disjoint_from_open_views -> |local_records|::pass_record(locals, place, source.access),
+        place == 0 || place > locals.slots.length || locals.open_reference != place || |local_records|::has_open_views(locals) -> false,
+        _ -> {
+            let home: |local_records|::Place = locals.slots[place - 1];
+            let field: u64 = home.first;
+            transition {
+                !home.live || home.referent == 0 || source.path.len != 1 || source.path.segments[0].tag != |places|::SEG_REFERENT -> false,
+                !home.record_loan && home.projection.position == 0 ->
+                    source.access == home.access || (home.access == |tags|::ACCESS_MUTABLE_BORROW && |inputs|::borrowed(source.access)),
+                source.access != home.access || home.origin == 0 || home.origin > locals.slots.length || field >= locals.scalars.length -> false,
+                _ -> {
+                    input.via = place;
+                    input.place = home.origin;
+                    input.projection = home.projection;
+                    match !home.record_loan {
+                        true -> {
+                            input.primitive = locals.scalars[field];
+                        },
+                        false -> {}
+                    };
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine read_record_arguments(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    records: @mutable |inputs|::Table,
+    span: @mutable |inputs|::Span,
+    locals: @mutable |local_records|::Locals,
+    remaining: u64,
+    prior: |inputs|::Uses
+) -> bool
+    terminates by remaining {
+    transition remaining == 0 {
+        true -> true,
+        false -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+            mutable source: |operands|::StructuralArgument;
+            let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source);
+            pos.offset = reader.offset;
+            mutable uses: |inputs|::Uses = prior;
+            transition {
+                status != |err|::CODEC_OK || source.place == 0 || source.place > locals.slots.length -> false,
+                _ -> {
+                    let home: |local_records|::Place = locals.slots[source.place - 1];
+                    mutable value: |inputs|::Input = |inputs|::Input {
+                        place: source.place,
+                        storage: match home.referent == 0 {
+                            true -> home.storage,
+                            false -> home.referent
+                        },
+                        view_element: match home.byte_view {
+                            true -> home.element_storage,
+                            false -> 0
+                        },
+                        array_extent: home.extent,
+                        count: home.count,
+                        access: source.access,
+                        ..
+                    };
+                    transition !pass_argument(locals, @source, @mutable value) || !|inputs|::record_use(@mutable uses, value.place, value.access) {
+                        true -> false,
+                        false -> {
+                            match !locals.closed && |inputs|::writable(source.access) {
+                                true -> {
+                                    locals.addressed = |sets|::set(locals.addressed, value.place, true);
+                                },
+                                false -> {}
+                            };
+                            transition |inputs|::append(records, span, value) {
+                                true -> read_record_arguments(bytes, pos, records, span, locals, remaining - 1, uses),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

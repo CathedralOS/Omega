@@ -1,0 +1,227 @@
+use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
+use codecs/layout/place_set.omg as sets;
+use codecs/layout/record_inputs.omg as inputs;
+use codecs/layout/native_record_places.omg as local_records;
+use {psi_declaration_encoding}/tags.omg;
+use codecs/machines/scalar_machine_body.omg as scalar;
+
+public machine field_layout(
+    locals: @|local_records|::Locals,
+    out: @mutable |scalar|::FieldLayout,
+    index: u64
+) -> bool
+    requires index <= |sets|::CAPACITY
+    terminates by |sets|::CAPACITY - index {
+    transition {
+        index >= locals.count && index >= locals.total -> {
+            out.domains = locals.domains;
+            out.field_count = locals.total;
+            true
+        },
+        index >= |sets|::CAPACITY || locals.total > out.fields.length -> false,
+        // An array after a full table consumes no field slots.
+        index < locals.count && locals.slots[index].first > 64 -> false,
+        _ -> {
+            match index < locals.count {
+                true -> {
+                    out.first[index] = match locals.slots[index].element.tag == 0 {
+                        true -> locals.slots[index].first as u8,
+                        false -> out.fields.length as u8
+                    };
+                    out.array_elements[index] = |scalar|::admitted_type(locals.slots[index].element);
+                    out.byte_views = |sets|::set(out.byte_views, index + 1, locals.slots[index].byte_view);
+                },
+                false -> {}
+            };
+            match index < locals.total && index < out.fields.length && index < locals.scalars.length {
+                true -> {
+                    out.fields[index] = |scalar|::admitted_type(locals.scalars[index]);
+                    out.field_keys[index] = locals.keys[index];
+                },
+                false -> {}
+            };
+            field_layout(locals, out, index + 1)
+        }
+    }
+}
+
+// Members retain wire field IDs even when a nested record has been
+// flattened into its enclosing native layout.
+public machine field_memberships(
+    rows: @|prelude|::QualificationRows,
+    locals: @|local_records|::Locals,
+    out: @mutable |scalar|::FieldLayout,
+    left: u64
+) -> bool
+    terminates by left {
+    transition {
+        left == 0 || rows.field_count == 0 -> true,
+        left > locals.members.length -> false,
+        _ -> {
+            let member: |local_records|::Member = locals.members[left - 1];
+            transition apply(rows, member, out, rows.field_count) {
+                true -> field_memberships(rows, locals, out, left - 1),
+                false -> false
+            }
+        }
+    }
+
+    machine apply(
+        rows: @|prelude|::QualificationRows,
+        member: |local_records|::Member,
+        out: @mutable |scalar|::FieldLayout,
+        left: u64
+    ) -> bool
+        terminates by left {
+        transition {
+            left == 0 -> true,
+            left > rows.fields.length -> false,
+            rows.fields[left - 1].id != member.id -> apply(rows, member, out, left - 1),
+            member.storage != 0 || member.first >= out.field_count || member.first >= out.fields.length -> false,
+            !|scalar|::same_type(|scalar|::admitted_type(rows.fields[left - 1].carrier), out.fields[member.first]) -> false,
+            _ -> {
+                out.fields[member.first].qualifications = rows.fields[left - 1].set;
+                true
+            }
+        }
+    }
+}
+
+public machine local_field_type(
+    layout: @|scalar|::FieldLayout,
+    place: u64,
+    position: u64
+) -> |scalar|::ScalarType {
+    transition {
+        place == 0 || place > layout.first.length -> |scalar|::unknown_type(),
+        _ -> {
+            let start: u64 = layout.first[place - 1] as u64;
+            let index: u64 = start +| position;
+            transition index < layout.fields.length {
+                true -> layout.fields[index],
+                false -> |scalar|::unknown_type()
+            }
+        }
+    }
+}
+
+// A whole scalar array copy keeps the storage shape and element count.
+// Only a register result needs one field per element in the ABI layout.
+public machine whole_array_copy(
+    source: @|local_records|::Place,
+    target: @|local_records|::Place
+) -> bool {
+    source.live && target.live && source.storage != 0 && source.storage == target.storage && source.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+        && target.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && source.count == 0 && target.count == 0 && target.extent != 0 && source.extent == target.extent
+        && source.element_storage == target.element_storage && source.element.tag != 0 && |scalar|::same_type(
+        |scalar|::admitted_type(source.element),
+        |scalar|::admitted_type(target.element)
+    )
+}
+
+// An intact record can be passed by value regardless of the target's
+// result registers. Retain the field range on both sides of a call.
+public machine record_result(
+    layout: @mutable |scalar|::FieldLayout,
+    place: u64,
+    source: u64,
+    home: |local_records|::Place
+) -> |inputs|::RecordResult {
+    // A place can reach multiple returns. Reuse its layout after
+    // reserving it once, even when a later block returns it again.
+    transition {
+        home.extent == 0 || home.rank > 1 -> field_result(layout, place, home),
+        home.element.tag == 0 || home.count != 0 || home.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> |inputs|::RecordResult { .. },
+        source == 0 || source > layout.first.length || source > layout.array_elements.length -> |inputs|::RecordResult { .. },
+        _ -> {
+            let scalar: |scalar|::ScalarType = layout.array_elements[source - 1];
+            let base: u64 = layout.first[source - 1] as u64;
+            let first: u64 = match base == layout.fields.length {
+                true -> layout.field_count,
+                false -> base
+            };
+            transition {
+                first >= layout.fields.length || home.extent > layout.fields.length - first -> |inputs|::RecordResult { .. },
+                _ -> {
+                    match base == layout.fields.length {
+                        true -> {
+                            fill(@mutable layout.fields[first..first + home.extent], scalar, 0);
+                            layout.first[source - 1] = first as u8;
+                            layout.field_count = first + home.extent;
+                        },
+                        false -> {}
+                    };
+                    mutable leaves: |local_records|::Place = home;
+                    leaves.first = first;
+                    leaves.count = home.extent;
+                    field_result(layout, place, leaves)
+                }
+            }
+        }
+    }
+
+    machine fill(
+        fields: @mutable [|scalar|::ScalarType],
+        scalar: |scalar|::ScalarType,
+        index: u64
+    )
+        requires index <= fields.length
+        terminates by fields.length - index {
+        transition index < fields.length {
+            true -> {
+                fields[index] = scalar;
+                fill(fields, scalar, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine field_result(
+    layout: @|scalar|::FieldLayout,
+    place: u64,
+    home: |local_records|::Place
+) -> |inputs|::RecordResult {
+    let invalid: |inputs|::RecordResult = |inputs|::RecordResult { .. };
+    transition {
+        place == 0 || home.storage == 0 || home.count == 0 -> invalid,
+        home.first > layout.fields.length || home.count > layout.fields.length - home.first -> invalid,
+        !record_fields(@layout.fields[home.first..home.first + home.count], home.count) -> invalid,
+        _ -> |inputs|::RecordResult {
+                place: place,
+                reference: home.referent != 0,
+                storage: home.storage,
+                first: home.first,
+                count: home.count
+            }
+    }
+
+    machine record_fields(
+        fields: @[|scalar|::ScalarType],
+        remaining: u64
+    ) -> bool
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            remaining > fields.length -> false,
+            _ -> {
+                let ty: |scalar|::ScalarType = fields[remaining - 1];
+                transition |scalar|::is_boolean(ty) || (|scalar|::fixed_integer(ty) && ty.width <= 64) {
+                    true -> record_fields(fields, remaining - 1),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+public machine result_carrier(
+    layout: @|scalar|::FieldLayout,
+    result: |inputs|::RecordResult
+) -> |scalar|::ScalarType {
+    transition {
+        result.reference -> |scalar|::unsigned_type(64),
+        result.count == 1 && result.first < layout.fields.length -> layout.fields[result.first],
+        _ -> |scalar|::unit_result_type()
+    }
+}

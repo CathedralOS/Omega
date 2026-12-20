@@ -1,0 +1,931 @@
+use codecs/machines/closed_callbacks.omg as callbacks;
+use {psi_callable_encoding}/machine_declarations.omg as decl;
+use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
+use codecs/sections/structure/structural_catalog.omg as catalog;
+use codecs/layout/record_write_frames.omg as frames;
+use codecs/layout/place_set.omg as sets;
+use codecs/values/semantic_prefix.omg as names;
+use codecs/machines/scalar_machine_body.omg as body;
+use codecs/machines/scalar_requirements.omg as conditions;
+use {wire}/codec_bytes.omg as bytes;
+use {wire}/cursor.omg;
+use {psi_declaration_encoding}/tags.omg;
+use codecs/layout/record_inputs.omg as inputs;
+use codecs/layout/native_record_places.omg as homes;
+use codecs/structural/structural_operation_encode.omg as structural;
+use codecs/machines/scalar_machine_body_test.omg as fixtures;
+
+public trait ScalarCallsTests {
+    machine run()
+        crashes? Trap;
+}
+
+// Rust export of tick with an explicit terminates? clause, SHA-256
+// 51d919a71057f8d1684193910eb431c8d63d0c076fb6884d194bb86977fd6655.
+// The same two slices differ only in the promise and both commitment copies.
+public machine test_rust_termination_opt_out()
+    satisfies ScalarCallsTests::run
+    crashes? Trap {
+    mutable encoded: [u8; 466];
+    |fixtures|::tick_bytes(@mutable encoded[..]);
+    let commitment: [u8; 32] = "\xce\xae\x38\x5e\x80\x4a\xec\x24\xd1\x59\x10\x1f\x23\x54\x42\x56\x22\x14\xd8\xb7\xb9\x56\x70\xc2\x91\xb2\xf1\x40\x90\x63\xc1\xbf";
+    encoded[421] = 0;
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable encoded[..], 28, @commitment[..]).ok);
+    // The embedded declaration must agree even when termination is optional.
+    |fixtures|::require_true(!|fixtures|::decode(@encoded[..]).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable encoded[..], 296, @commitment[..]).ok);
+    let row: |body|::ScalarBodyResult = |fixtures|::decode(@encoded[..]);
+    |fixtures|::require_true(row.ok && row.next_offset == encoded.length && row.parameter_count == 1 && row.operation_count == 2);
+    |fixtures|::require_true(row.result.id == 2 && row.result.scalar_type.width == 32);
+}
+
+// Rust package spin_count(x: u32) -> u32 terminates? increments x,
+// jumps back while the result is below ten, and returns the result.
+// SHA-256 52d36d5ed30fba698bd1137fe354114ec2717f004b3fa1d90e03567a0e82dd44.
+// Join declaration 1791..1854 and machine 3297..4098 of its semantic section.
+public machine test_rust_folded_self_call()
+    satisfies ScalarCallsTests::run
+    crashes? Trap {
+    mutable encoded: [u8; 862];
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        0,
+        "\x07\0\0\0\x08\0\0\0\x06\0\0\0\x01\0\0\0\x09\0\0\0\x0a\0\0\0\x09\0\0\0\x04\xb4\x8c\xc6\xf5\x08\x03\x41\x19\x3c\x55\xde\x4a\xfb\x6c\x49\x75\x58\x49\xf4\x76\x7c\x0a\xec\x57\x8b\x7a\x02\x73\x2f\x0c\xcb\0\0\0"
+    ).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        63,
+        "\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x04\0\0\0\0\0\0\0\0\0\0\x01\x01\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable encoded[..], 120, "\x01\0\0\0\0\0\0\0\x04\0\0\0").ok);
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        132,
+        "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0e\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x03\0\0\0\0\0"
+    ).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        224,
+        "\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x04\0\0\0\x01\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\0\x01\x05\0\0"
+    ).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        318,
+        "\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x03\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\x01\x06\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x0a\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0"
+    ).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        412,
+        "\0\x01\x07\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x0c\x05\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0\0\x0f\x07\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x04\0\0\0"
+    ).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        506,
+        "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0e\x04\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x05\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        600,
+        "\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\x05\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\x07\0\0\0\x08\0\0\0\x06\0\0\0\x01\0\0\0\x09\0\0\0\x0a\0\0\0\x09\0\0\0\x04\xb4"
+    ).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        694,
+        "\x8c\xc6\xf5\x08\x03\x41\x19\x3c\x55\xde\x4a\xfb\x6c\x49\x75\x58\x49\xf4\x76\x7c\x0a\xec\x57\x8b\x7a\x02\x73\x2f\x0c\xcb\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        788,
+        "\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    let decoded: |body|::ScalarBodyResult = read_loop(@encoded[..]);
+    |fixtures|::require_true(decoded.ok && decoded.next_offset == encoded.length && decoded.block_count == 4 && decoded.tail_count == 1 && decoded.cyclic
+        && !decoded.termination_guaranteed);
+    encoded[100] = 1; // A different machine cannot reuse this frame.
+    |fixtures|::require_true(!read_loop(@encoded[..]).ok);
+    encoded[100] = 2;
+    encoded[87] = 6; // Absent edge.
+    |fixtures|::require_true(!read_loop(@encoded[..]).ok);
+    encoded[87] = 2; // Conditional arm.
+    |fixtures|::require_true(!read_loop(@encoded[..]).ok);
+    encoded[87] = 1; // Initial jump to the head is not a back edge.
+    |fixtures|::require_true(!read_loop(@encoded[..]).ok);
+    encoded[87] = 4;
+    encoded[86] = 0; // An operation is not a folded call site.
+    |fixtures|::require_true(!read_loop(@encoded[..]).ok);
+    encoded[86] = 1;
+    encoded[97] = 1; // Blocking acknowledgement.
+    |fixtures|::require_true(!read_loop(@encoded[..]).ok);
+
+    machine read_loop(
+        data: @[u8]
+    ) -> |body|::ScalarBodyResult {
+        mutable types: [u32; 1];
+        mutable params: [|body|::ScalarValue; 1];
+        mutable ops: [|body|::ScalarOperation; 4];
+        mutable sites: [|body|::CallSite; 0];
+        mutable arguments: [u64; 2];
+        mutable table: |body|::ScalarBlocks;
+        |body|::reset_blocks(@mutable table);
+        |body|::read(data, 63, 2, 0, 63, @mutable types[..], @mutable params[..], @mutable ops[..], @sites[..], @mutable arguments[..], 0, @mutable table)
+    }
+}
+
+// Rust folds left(x) -> right(x +% 1), right(x) -> left(x) or x
+// into left's frame. Declaration 2553..2616 and machine 4256..5175
+// are byte offsets in the package artifact with SHA-256
+// 22e81b62ce91f28a9f330c73c9aee059e4bd2d0f1f4a5206666c3dfdd27c9c37.
+// The current wire omits two legacy flags per call, leaving 63 declaration
+// bytes and 915 machine bytes from that artifact.
+public machine test_rust_folded_mutual_call()
+    satisfies ScalarCallsTests::run
+    crashes? Trap {
+    mutable encoded: [u8; 978];
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        0,
+        "\x02\0\0\0\x03\0\0\0\x01\0\0\0\x01\0\0\0\x04\0\0\0\x05\0\0\0\x04\0\0\0\xe2\x83\x95\x94\x81\x6e\x3b\x98\x11\x52\xf0\xfd\x15\x8a\xa9\x6a\xd5\x58\x51\xd9\0\xcb\x30\xc7\x92\xa9\x3e\xdd\xec\x47\x02\xd2\0\0\0"
+    ).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        63,
+        "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x01\x02\0\0\0\0\0\0\0\0\0\0\x01\x01\x02\0\0\0\0\0\0\0\x01\x05\0\0\0\0\0\0\0\0\0\0\x01\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x05"
+    ).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        151,
+        "\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0e\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x03\0\0"
+    ).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        243,
+        "\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x01\0\0\0\0\0\0\0\0\0\x01\x05\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0"
+    ).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        335,
+        "\0\x01\x06\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x03\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0\x0e\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\x06\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0"
+    ).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        427,
+        "\0\0\x01\0\0\0\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x03\0\0\0\0\0\0\0\0\0\x01\x07\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x0a\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        519,
+        "\x04\0\0\0\0\0\0\0\0\0\x01\x08\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x0c\x04\0\0\0\0\0\0\0\x07\0\0\0\0\0\0\0\0\x0f\x08\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x04"
+    ).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        611,
+        "\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0e\x05\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x04\0\0\0\0\0\0"
+    ).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        703,
+        "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\x06\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\x02\0\0\0\x03\0\0\0\x01\0\0\0\x01\0\0"
+    ).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        795,
+        "\0\x04\0\0\0\x05\0\0\0\x04\0\0\0\xe2\x83\x95\x94\x81\x6e\x3b\x98\x11\x52\xf0\xfd\x15\x8a\xa9\x6a\xd5\x58\x51\xd9\0\xcb\x30\xc7\x92\xa9\x3e\xdd\xec\x47\x02\xd2\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02"
+    ).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        887,
+        "\x02\x20\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    mutable heads: [u64; 5] = [0, 0, 0, 0, 0];
+    mutable standalone: [u64; 0];
+    let row: |body|::ScalarBodyResult = read_members(@encoded[..], @mutable heads[..]);
+    |fixtures|::require_true(row.ok && row.next_offset == encoded.length && row.block_count == 5 && row.tail_count == 2 && row.cyclic);
+    |fixtures|::require_true(heads[2] == 2 && heads[1] == 0);
+    |fixtures|::require_true(!read_members(@encoded[..], @mutable standalone[..]).ok);
+    encoded[100] = 1; // Two heads for the owner.
+    |fixtures|::require_true(!read_members(@encoded[..], @mutable heads[..]).ok);
+    encoded[100] = 2;
+    encoded[122] = 2; // No jump back to the owner.
+    |fixtures|::require_true(!read_members(@encoded[..], @mutable heads[..]).ok);
+    encoded[122] = 1;
+    encoded[87] = 1; // The initial jump is outside the folded loop.
+    |fixtures|::require_true(!read_members(@encoded[..], @mutable heads[..]).ok);
+    encoded[87] = 3; // The conditional arm is not a call.
+    |fixtures|::require_true(!read_members(@encoded[..], @mutable heads[..]).ok);
+
+    machine read_members(
+        data: @[u8],
+        heads: @mutable [u64]
+    ) -> |body|::ScalarBodyResult {
+        mutable types: [u32; 1];
+        mutable params: [|body|::ScalarValue; 1];
+        mutable ops: [|body|::ScalarOperation; 4];
+        mutable sites: [|body|::CallSite; 0];
+        mutable arguments: [u64; 3];
+        mutable table: |body|::ScalarBlocks;
+        |body|::reset_blocks(@mutable table);
+        |body|::read_for_linking(
+            data,
+            63,
+            1,
+            0,
+            63,
+            @mutable types[..],
+            @mutable params[..],
+            @mutable ops[..],
+            @sites[..],
+            @mutable arguments[..],
+            0,
+            @mutable table,
+            heads
+        )
+    }
+}
+
+public machine test_forwarded_reference_origins_use_checked_argument_order()
+    satisfies ScalarCallsTests::run
+    crashes? Trap {
+    let params: |inputs|::Span = |inputs|::Span { count: 2, .. };
+    let args: |inputs|::Span = |inputs|::Span { first: 2, count: 2, .. };
+    mutable table: |inputs|::Table;
+    table.count = 4;
+    table.rows[2] = |inputs|::Input { place: 2, access: |tags|::ACCESS_MUTABLE_BORROW, .. };
+    table.rows[3] = |inputs|::Input { place: 1, access: |tags|::ACCESS_SHARED_BORROW, .. };
+    let result: |inputs|::RecordResult = |inputs|::RecordResult { reference: true, place: 5, .. };
+    mutable callee: |inputs|::Origins;
+    callee.declared = |sets|::single(1);
+    mutable caller: |inputs|::Origins;
+    caller.declared = |sets|::single(2);
+    caller.sources = |sets|::single(5);
+    |fixtures|::require_true(!|inputs|::complete(@caller));
+    |fixtures|::require_true(|inputs|::forward_origins(@mutable caller, @table, params, result, args, callee));
+    |fixtures|::require_true(|inputs|::complete(@caller));
+    caller.declared = |sets|::single(1);
+    |fixtures|::require_true(!|inputs|::complete(@caller));
+    // Another exit returns the first parameter directly. Both origins
+    // must be present even if the call contributed only the second.
+    caller.sources = |sets|::set(|sets|::single(1), 5, true);
+    |fixtures|::require_true(|inputs|::forward_origins(@mutable caller, @table, params, result, args, callee));
+    |fixtures|::require_true(!|inputs|::complete(@caller));
+    caller.declared = |sets|::set(caller.declared, 2, true);
+    |fixtures|::require_true(|inputs|::complete(@caller));
+    // Neither a local home nor a missing argument can escape.
+    caller.sources = |sets|::single(5);
+    table.rows[2].place = 4;
+    |fixtures|::require_true(!|inputs|::forward_origins(@mutable caller, @table, params, result, args, callee));
+    caller.sources = |sets|::single(5);
+    callee.declared = |sets|::single(3);
+    |fixtures|::require_true(!|inputs|::forward_origins(@mutable caller, @table, params, result, args, callee));
+}
+
+public machine test_write_only_loans_allow_replacement_without_read_access()
+    satisfies ScalarCallsTests::run
+    crashes? Trap {
+    let write: u8 = |tags|::ACCESS_WRITE_ONLY_BORROW;
+    let shared: u8 = |tags|::ACCESS_SHARED_BORROW;
+    let exclusive: u8 = |tags|::ACCESS_MUTABLE_BORROW;
+    mutable uses: |inputs|::Uses;
+    |fixtures|::require_true(|inputs|::record_use(@mutable uses, 1, write));
+    |fixtures|::require_true(!|inputs|::record_use(@mutable uses, 1, shared));
+    |fixtures|::require_true(!|inputs|::record_use(@mutable uses, 1, write));
+    |fixtures|::require_true(|inputs|::record_use(@mutable uses, 2, shared));
+    |fixtures|::require_true(!|inputs|::record_use(@mutable uses, 2, write));
+
+    mutable locals: |homes|::Locals;
+    locals.wire_base = 6;
+    locals.count = 2;
+    locals.writable_parameters = |sets|::single(1);
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        primitive: true,
+        count: 1,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    |fixtures|::require_true(|homes|::pass_record(@mutable locals, 1, write));
+    |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 1, shared));
+    |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 1, exclusive));
+    |fixtures|::require_true(!|homes|::readable_record(@locals, 1));
+    |fixtures|::require_true(|homes|::mark_write(@mutable locals, 1, 0) && locals.written_parameters == 1);
+
+    // A constrained packed record has the same write authority. A
+    // whole-value leaf copy is a read even in the entry block.
+    locals.slots[0].primitive = false;
+    locals.slots[0].storage = 17;
+    locals.slots[0].count = 2;
+    locals.slots[0].requirements = |inputs|::RequirementSpan { start: 4, end: 67 };
+    let record: |homes|::Place = locals.slots[0];
+    |fixtures|::require_true(|homes|::pass_record(@mutable locals, 1, write));
+    |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 1, shared));
+    |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 1, exclusive));
+    |fixtures|::require_true(!|homes|::readable_record(@locals, 1));
+    |fixtures|::require_true(!|homes|::bind_copy(@mutable locals, 1, 2, record));
+    |fixtures|::require_true(|homes|::mark_write(@mutable locals, 1, 1) && locals.written_parameters == 3);
+    locals.readable_parameters = |sets|::single(1);
+    |fixtures|::require_true(|homes|::bind_copy(@mutable locals, 1, 2, record));
+    locals.readable_parameters = |sets|::PlaceSet { .. };
+
+    // Place 8, one Referent segment, value 9.
+    mutable wire: [u8; 21];
+    wire[0] = 8;
+    wire[8] = 1;
+    wire[12] = 3;
+    wire[13] = 9;
+    locals.open_reference = 2;
+    locals.roots = |sets|::single(2);
+    locals.slots[1] = |homes|::Place { live: true, referent: 1, access: write, count: 1, .. };
+    mutable layout: |body|::FieldLayout;
+    layout.fields[0] = |body|::unsigned_type(32);
+    mutable pos: |cursor|::Cursor;
+    mutable op: |body|::ScalarOperation;
+    op.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+    op.result.scalar_type = layout.fields[0];
+    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..13], @mutable pos, @mutable op, @locals, @layout, true));
+    pos.offset = 0;
+    op.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    locals.slots[1].access = shared;
+    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+    pos.offset = 0;
+    op.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    locals.slots[1].access = write;
+    |fixtures|::require_true(|body|::read_scalar_projection(@wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+    |fixtures|::require_true(op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.left == 2 && op.right == 9 && pos.offset == wire.length);
+    // A write-only record reference can be reborrowed at a call,
+    // but a scalar store must not reinterpret its first field.
+    locals.slots[1].record_loan = true;
+    locals.slots[1].origin = 1;
+    pos.offset = 0;
+    op.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+    |fixtures|::require_true(!|homes|::finish_reference(@mutable locals, 2, true));
+    |fixtures|::require_true(|homes|::finish_reference(@mutable locals, 2, false));
+    pos.offset = 0;
+    op.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+}
+
+public machine test_returned_reference_checks_the_exact_borrow_and_ends_once()
+    satisfies ScalarCallsTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.wire_base = 6;
+    locals.count = 4;
+    locals.roots = |sets|::single(4);
+    locals.open_reference = 4;
+    locals.readable_parameters = |sets|::single(2);
+    mutable result: |inputs|::Origins;
+    locals.slots[3] = |homes|::Place {
+        referent: 1,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        live: true,
+        ..
+    };
+    |fixtures|::require_true(!|homes|::finish_reference(@mutable locals, 4, true));
+    locals.slots[3].origin = 2;
+    locals.slots[3].projection = |inputs|::Projection { position: 1, owner_width: 2, .. };
+    |fixtures|::require_true(!|homes|::finish_reference(@mutable locals, 4, true));
+    locals.slots[3].projection = |inputs|::Projection { .. };
+    |fixtures|::require_true(!|homes|::finish_reference(@mutable locals, 2, true));
+    |fixtures|::require_true(|homes|::finish_reference(@mutable locals, 4, true));
+    |fixtures|::require_true(!|homes|::finish_reference(@mutable locals, 4, false));
+    |fixtures|::require_true(|sets|::empty(locals.roots));
+
+    // One root result, one origin with an empty projection. The second
+    // parameter has wire ID 8 in this machine.
+    mutable wire: [u8; 27] = [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        |tags|::ACCESS_SHARED_BORROW,
+        1,
+        0,
+        0,
+        0,
+        0
+    ];
+    mutable pos: |cursor|::Cursor;
+    |fixtures|::require_true(|body|::result_origins(@wire[..], @mutable pos, @locals, true, @mutable result) && pos.offset == wire.length);
+    pos.offset = 0;
+    wire[13] = 7;
+    |fixtures|::require_true(!|body|::result_origins(@wire[..], @mutable pos, @locals, true, @mutable result));
+    pos.offset = 0;
+    wire[13] = 8;
+    wire[21] = |tags|::ACCESS_MUTABLE_BORROW;
+    |fixtures|::require_true(!|body|::result_origins(@wire[..], @mutable pos, @locals, true, @mutable result));
+    pos.offset = 0;
+    wire[21] = |tags|::ACCESS_SHARED_BORROW;
+    wire[23] = 1;
+    |fixtures|::require_true(!|body|::result_origins(@wire[..], @mutable pos, @locals, true, @mutable result));
+}
+
+public machine test_call_compares_all_structural_result_fields_in_declaration_order()
+    satisfies ScalarCallsTests::run
+    crashes? Trap {
+    mutable blocks: |body|::ScalarBlocks;
+    blocks.count = 1;
+    blocks.rows[0] = |body|::ScalarBlock { id: 1, op_count: 1, .. };
+    mutable caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult { ok: true, block_count: 1, operation_count: 1, .. };
+    caller.layout.fields[2] = |body|::unsigned_type(8);
+    caller.layout.fields[3] = |body|::signed_type(32);
+    mutable callee: |body|::ScalarBodyResult = |body|::ScalarBodyResult { ok: true, .. };
+    callee.result.scalar_type = |body|::unit_result_type();
+    callee.layout.fields[0] = caller.layout.fields[2];
+    callee.layout.fields[1] = caller.layout.fields[3];
+    callee.record_result = |inputs|::RecordResult { place: 1, storage: 7, first: 0, count: 2, .. };
+    mutable ops: [|body|::ScalarOperation; 1];
+    ops[0].kind = |body|::SCALAR_CALL;
+    ops[0].record_result = |inputs|::RecordResult { place: 5, storage: 7, first: 2, count: 2, .. };
+    ops[0].result.scalar_type = |body|::unit_result_type();
+    mutable args: [u64; 1];
+    mutable params: [|body|::ScalarValue; 1];
+    |fixtures|::require_true(|body|::call_at("", caller, callee, @blocks, @params[..0], @ops[..], @params[..0], @args[..0], 0, false));
+    callee.layout.fields[1] = |body|::unsigned_type(32);
+    |fixtures|::require_true(!|body|::call_at("", caller, callee, @blocks, @params[..0], @ops[..], @params[..0], @args[..0], 0, false));
+    callee.layout.fields[1] = caller.layout.fields[3];
+    callee.record_result.count = 1;
+    |fixtures|::require_true(!|body|::call_at("", caller, callee, @blocks, @params[..0], @ops[..], @params[..0], @args[..0], 0, false));
+    callee.record_result.count = 2;
+    ops[0].record_result.first = 63;
+    |fixtures|::require_true(!|body|::call_at("", caller, callee, @blocks, @params[..0], @ops[..], @params[..0], @args[..0], 0, false));
+}
+
+// The two canonical requirements from unsigned_64bit_bitwise_and_mask_bound
+// are v1 <= 63 and 40 <= v1. The caller has no entry assumptions.
+public machine test_call_uses_only_the_guard_proved_on_this_path()
+    satisfies ScalarCallsTests::run
+    crashes? Trap {
+    let requirements: [u8; 94] = "\x01\0\0\0\x06\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x3f\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x03\x02\x40\0\x02\x28\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0";
+    let word: |body|::ScalarType = |body|::unsigned_type(64);
+    let flag: |body|::ScalarType = |body|::boolean_type();
+    let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: word }];
+    mutable rows: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable rows);
+    rows.count = 4;
+    rows.param_count = 1;
+    rows.params[0] = |body|::ScalarValue { id: 6, scalar_type: flag };
+    rows.rows[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 4,
+        exit: |body|::ScalarExit::Conditional {
+            condition: 4,
+            when_true: |body|::ScalarSuccessor { edge: 1, target: 2, argument_start: 0, argument_count: 1 },
+            when_false: |body|::ScalarSuccessor { edge: 2, target: 2, argument_start: 1, argument_count: 1 }
+        },
+        ..
+    };
+    let yes: |body|::ScalarSuccessor = |body|::ScalarSuccessor { edge: 3, target: 3, .. };
+    let no: |body|::ScalarSuccessor = |body|::ScalarSuccessor { edge: 4, target: 4, .. };
+    rows.rows[1] = |body|::ScalarBlock {
+        id: 2,
+        param_count: 1,
+        first_op: 4,
+        exit: |body|::ScalarExit::Conditional { condition: 6, when_true: yes, when_false: no },
+        ..
+    };
+    rows.rows[2] = |body|::ScalarBlock {
+        id: 3,
+        first_op: 4,
+        op_count: 1,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 5 },
+        ..
+    };
+    rows.rows[3] = |body|::ScalarBlock {
+        id: 4,
+        first_op: 5,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 6 },
+        ..
+    };
+    let caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        entry_block: 1,
+        parameter_count: 1,
+        block_count: 4,
+        operation_count: 5,
+        argument_end: 3,
+        ..
+    };
+    mutable callee: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        parameter_count: 1,
+        requirements: |conditions|::Conditions { count: 2, .. },
+        ..
+    };
+    mutable locals: |homes|::Locals;
+    mutable pos: |cursor|::Cursor;
+    callee.requirements.rows[0] = |conditions|::read(@requirements[..], @locals, 0, @mutable pos);
+    callee.requirements.rows[1] = |conditions|::read(@requirements[..], @locals, 0, @mutable pos);
+    callee.result.scalar_type = |body|::unit_result_type();
+    mutable ops: [|body|::ScalarOperation; 5];
+    ops[0] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 40,
+        result: |body|::ScalarValue { id: 2, scalar_type: word },
+        ..
+    };
+    ops[1] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 63,
+        result: |body|::ScalarValue { id: 3, scalar_type: word },
+        ..
+    };
+    ops[2] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_LESS_OR_EQUAL,
+        left: 2,
+        right: 1,
+        result: |body|::ScalarValue { id: 4, scalar_type: flag },
+        ..
+    };
+    ops[3] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_LESS_OR_EQUAL,
+        left: 1,
+        right: 3,
+        result: |body|::ScalarValue { id: 5, scalar_type: flag },
+        ..
+    };
+    ops[4] = |body|::ScalarOperation {
+        kind: |body|::UNIT_CALL,
+        argument_count: 1,
+        argument_start: 2,
+        requirements: |conditions|::Obligations { first: 1, count: 2 },
+        ..
+    };
+    ops[4].result.scalar_type = |body|::unit_result_type();
+    mutable args: [u64; 3] = [5, 4, 1];
+    |fixtures|::require_true(|body|::call_at(@requirements[..], caller, callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
+    // A weaker comparison, an ambiguous transfer, the opposite branch
+    // and an extra incoming jump each leave part of the obligation open.
+    ops[0].constant = 39;
+    |fixtures|::require_true(!|body|::call_at(@requirements[..], caller, callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
+    ops[0].constant = 40;
+    args[1] = 5;
+    |fixtures|::require_true(!|body|::call_at(@requirements[..], caller, callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
+    args[1] = 4;
+    rows.rows[1].exit = |body|::ScalarExit::Conditional { condition: 6, when_true: no, when_false: yes };
+    |fixtures|::require_true(!|body|::call_at(@requirements[..], caller, callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
+    rows.rows[1].exit = |body|::ScalarExit::Conditional { condition: 6, when_true: yes, when_false: no };
+    rows.rows[3].exit = |body|::ScalarExit::Jump { successor: |body|::ScalarSuccessor { edge: 6, target: 3,.. } };
+    |fixtures|::require_true(!|body|::call_at(@requirements[..], caller, callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
+}
+
+// Extend the checked tick fixture with the same service in the optional
+// declaration and the published ceiling. The independent envelope follows
+// the body so either list can be changed without changing the expectation.
+public machine test_native_service_reach_matches_both_contract_lists()
+    satisfies ScalarCallsTests::run
+    crashes? Trap {
+    mutable tick: [u8; 466];
+    |fixtures|::tick_bytes(@mutable tick[..]);
+    mutable raw: [u8; 498];
+    let reach: @[u8] = "\x01\0\0\0\x07\0\0\0\0\0\0\0";
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable raw[..], 0, @tick[..391]).ok);
+    raw[391] = 1;
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable raw[..], 392, reach).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable raw[..], 404, @tick[392..408]).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable raw[..], 420, reach).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable raw[..], 432, @tick[412..]).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable raw[..], 486, reach).ok);
+    |fixtures|::require_true(read_services(@raw[..], 486, 0));
+    |fixtures|::require_true(!read_services(@raw[..], 0, 0));
+    raw[396] = 8;
+    |fixtures|::require_true(!read_services(@raw[..], 486, 0));
+    raw[396] = 7;
+    raw[424] = 8;
+    |fixtures|::require_true(!read_services(@raw[..], 486, 0));
+    raw[424] = 7;
+    raw[490] = 8;
+    |fixtures|::require_true(!read_services(@raw[..], 486, 0));
+
+    // No authored list. Keep the nonempty published reach and require
+    // the independent envelope to match it exactly.
+    mutable inferred: [u8; 486];
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable inferred[..], 0, @tick[..408]).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable inferred[..], 408, reach).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable inferred[..], 420, @tick[412..]).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable inferred[..], 474, reach).ok);
+    |fixtures|::require_true(read_services(@inferred[..], 474, 0));
+    |fixtures|::require_true(!read_services(@inferred[..], 0, 0));
+    inferred[412] = 8;
+    |fixtures|::require_true(!read_services(@inferred[..], 474, 0));
+
+    // The invocation list is independent of reach. A declared entry must
+    // match the checked publication even when the reach list is empty.
+    mutable entries: [u8; 498];
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable entries[..], 0, @tick[..392]).ok);
+    entries[392] = 1;
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable entries[..], 393, reach).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable entries[..], 405, @tick[393..412]).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable entries[..], 424, reach).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable entries[..], 436, @tick[416..]).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable entries[..], 486, reach).ok);
+    |fixtures|::require_true(read_services(@entries[..], 0, 486));
+    |fixtures|::require_true(!read_services(@entries[..], 486, 0));
+    entries[397] = 8;
+    |fixtures|::require_true(!read_services(@entries[..], 0, 486));
+    entries[397] = 7;
+    entries[428] = 8;
+    |fixtures|::require_true(!read_services(@entries[..], 0, 486));
+
+    machine read_services(
+        encoded: @[u8],
+        services: u64,
+        synchronous: u64
+    ) -> bool {
+        mutable table: |body|::ScalarBlocks;
+        mutable types: [u32; 1];
+        mutable params: [|body|::ScalarValue; 1];
+        mutable ops: [|body|::ScalarOperation; 2];
+        mutable sites: [|body|::CallSite; 1];
+        mutable ids: [|names|::IdentitySlot; 1];
+        mutable rows: [|catalog|::StructuralRow; 1];
+        mutable args: [u64; 1];
+        mutable heads: [u64; 1];
+        |body|::reset_blocks(@mutable table);
+        let result: |body|::ScalarBodyResult = |body|::read_with_records(
+            encoded,
+            @|prelude|::QualificationRows { .. },
+            @ids[..0],
+            63,
+            1,
+            0,
+            63,
+            @mutable types[..],
+            @mutable params[..],
+            @mutable ops[..],
+            @sites[..0],
+            @mutable args[..],
+            0,
+            @mutable table,
+            @mutable heads[..],
+            true,
+            @rows[..0],
+            |body|::ContractSpans { services: services, synchronous: synchronous, .. }
+        );
+        result.ok && result.next_offset +| 12 == encoded.length
+    }
+}
+
+public machine test_calls_preserve_scalar_qualifications_in_both_directions()
+    satisfies ScalarCallsTests::run
+    crashes? Trap {
+    mutable blocks: |body|::ScalarBlocks;
+    blocks.count = 1;
+    blocks.rows[0] = |body|::ScalarBlock { id: 1, op_count: 1, .. };
+    let caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        block_count: 1,
+        operation_count: 1,
+        parameter_count: 1,
+        ..
+    };
+    mutable callee: |body|::ScalarBodyResult = |body|::ScalarBodyResult { ok: true, parameter_count: 1, .. };
+    mutable word: |body|::ScalarType = |body|::unsigned_type(32);
+    word.qualifications = 37;
+    callee.result = |body|::ScalarValue { id: 3, scalar_type: word };
+    let actual: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: word }];
+    mutable formal: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 2, scalar_type: word }];
+    mutable ops: [|body|::ScalarOperation; 1];
+    ops[0].kind = |body|::SCALAR_CALL;
+    ops[0].argument_count = 1;
+    ops[0].result = |body|::ScalarValue { id: 4, scalar_type: word };
+    let args: [u64; 1] = [1];
+    |fixtures|::require_true(|body|::call_at("", caller, callee, @blocks, @actual[..], @ops[..], @formal[..], @args[..], 0, false));
+    formal[0].scalar_type.qualifications = 0;
+    |fixtures|::require_true(!|body|::call_at("", caller, callee, @blocks, @actual[..], @ops[..], @formal[..], @args[..], 0, false));
+    formal[0].scalar_type = word;
+    ops[0].result.scalar_type.qualifications = 38;
+    |fixtures|::require_true(!|body|::call_at("", caller, callee, @blocks, @actual[..], @ops[..], @formal[..], @args[..], 0, false));
+    mutable output: [u8; 20];
+    |fixtures|::require_true(|body|::write_value_decl(@mutable output[..], 0, actual[0]).ok && output[12] == 37);
+}
+
+// Rust abstract_signature_call/local, specialized declaration followed by
+// the application from its signature. The only operation calls machine 34.
+public machine test_closed_machine_application_checks_both_sides_of_the_call()
+    satisfies ScalarCallsTests::run
+    crashes? Trap {
+    mutable input: [u8; 391];
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable input[..],
+        0,
+        "\x46\x01\0\0\x47\x01\0\0\x48\x01\0\0\x01\0\0\0\xbe\0\0\0\x49\x01\0\0\xbe\0\0\0\x1a\xe9\xbf\x1e\x25\x62\x85\x25\xf0\x2f\xd9\x1d\x4d\xef\x60\x61\x18\x58\x6b\x36\x40\x7d\xbf\x3b\x10\x68\x07\x21\x7b\x09\x33\x46\0\0\x01\x4a\x01\0\0\x4b\x01\0\0\x4c\x01\0\0\x4a\x01\0\0\x93\xff\x8a\x86\xd9\x79\x71\x78\x99\xac\xdc\x11\x75\x92\x2f\x65\xa5\x16\x08\x18\x22\x5e\xdd\x65\xef\x80\x40\x94\x8c\x05\x20\x73\0\x01\x4a\x01\0\0\xb6\xff\x8a\x86\xd9\x79\x71\x78\x99\xac\xdc\x11\x75\x92\x2f\x65\xa5\x16\x08\x18\x22\x5e\xdd\x65\xef\x80\x40\x94\x8c\x05\x20\x72\x1a\xe9\xbf\x1e\x25\x62\x85\x25\xf0\x2f\xd9\x1d\x4d\xef\x60\x61\x18\x58\x6b\x36\x40\x7d\xbf\x3b\x10\x68\x07\x21\x7b\x09\x33\x46\0\x01\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\x93\xff\x8a\x86\xd9\x79\x71\x78\x99\xac\xdc\x11\x75\x92\x2f\x65\xa5\x16\x08\x18\x22\x5e\xdd\x65\xef\x80\x40\x94\x8c\x05\x20\x73\x01\0\0\0\x03\x01\0\0\0\x04\0\0\0\0\0\0\0\0\0\x01\x01\x01\x01\0\0\0\0\0\x01\x3a\x01\0\0\x58\x56\xd9\xa9\xcf\x98\x76\x8b\x02\xbf\x8a\x53\x60\xc1\x72\x4e\xb6\xb6\x1b\x4d\xe1\xf4\xe9\xdc\x56\x0c\xef\x6b\x2c\x89\x4a\xc0\0\0\0\0\x01\0\0\0\0\x01\x22\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    let selected: |callbacks|::Selection = read(@input[..], true, 0, 34);
+    |fixtures|::require_true(selected.identity == 314 && selected.terminates && selected.crashes == 0);
+    mutable target: |body|::ScalarBodyResult;
+    target.semantic_declaration = 314;
+    target.contract = selected.contract;
+    target.has_empty_write_frame = true;
+    target.termination_guaranteed = true;
+    |fixtures|::require_true(|callbacks|::matches(@selected, @target));
+    target.has_services = true;
+    |fixtures|::require_true(!|callbacks|::matches(@selected, @target));
+    target.has_services = false;
+    target.contract[0] = 0;
+    |fixtures|::require_true(!|callbacks|::matches(@selected, @target));
+    target.contract = selected.contract;
+    target.semantic_declaration = 315;
+    |fixtures|::require_true(!|callbacks|::matches(@selected, @target));
+    target.semantic_declaration = 314;
+    target.termination_guaranteed = false;
+    |fixtures|::require_true(!|callbacks|::matches(@selected, @target));
+    target.termination_guaranteed = true;
+    target.has_empty_write_frame = false;
+    |fixtures|::require_true(!|callbacks|::matches(@selected, @target));
+    |fixtures|::require_true(read(@input[..], false, 0, 34).identity == 0);
+    |fixtures|::require_true(read(@input[..], true, 1, 34).identity == 0);
+    |fixtures|::require_true(read(@input[..], true, 0, 35).identity == 0);
+    // Independently corrupt the call binder, dependency, upper bound,
+    // specialization commitment and template commitment.
+    reject(@mutable input, 270);
+    reject(@mutable input, 253);
+    reject(@mutable input, 179);
+    reject(@mutable input, 128);
+    reject(@mutable input, 5);
+
+    machine reject(
+        input: @mutable [u8; 391],
+        offset: u64
+    )
+        requires offset < 279
+        crashes? Trap {
+        let saved: u8 = input[112 + offset];
+        input[112 + offset] = saved ^ 1;
+        |fixtures|::require_true(read(@input[..], true, 0, 34).identity == 0);
+        input[112 + offset] = saved;
+    }
+
+    machine read(
+        input: @[u8],
+        marked: bool,
+        binder: u32,
+        callee: u64
+    ) -> |callbacks|::Selection {
+        mutable types: [u32; 1];
+        let header: |decl|::DecodeMachineDeclResult = |decl|::decode_machine_declaration(input, 0, @mutable types[..]);
+        mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: header.next_offset, .. };
+        mutable ops: [|body|::ScalarOperation; 1];
+        ops[0] = |body|::ScalarOperation {
+            id: 1,
+            kind: |body|::SCALAR_CALL,
+            has_binding: marked,
+            binder: binder,
+            callee: callee,
+            ..
+        };
+        let body: |body|::ScalarBodyResult = |body|::ScalarBodyResult { operation_count: 1, site_count: 1, .. };
+        mutable records: |inputs|::Table;
+        mutable effects: |callbacks|::Effects;
+        transition {
+            header.status != |decl|::CALLABLE_OK || header.next_offset != 112 -> |callbacks|::Selection { .. },
+            !|callbacks|::read(input, @mutable pos, @header.declaration, @mutable ops[..], @body, @records, @mutable effects) -> |callbacks|::Selection { .. },
+            pos.offset != input.length || !effects.terminates || effects.crashes != 0 -> |callbacks|::Selection { .. },
+            _ -> ops[0].selection
+        }
+    }
+}
+
+// Rust static_callable_type_requirements/local with two machine parameters
+// selecting the same increment. Both calls use ordinal one, after an erased
+// type parameter. The bytes are the authored order, declaration and application.
+public machine test_closed_callbacks_project_the_selected_formal_through_each_call()
+    satisfies ScalarCallsTests::run
+    crashes? Trap {
+    mutable input: [u8; 527];
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable input[..],
+        0,
+        "\x01\x54\x01\0\0\x55\x01\0\0\x56\x01\0\0\x01\0\0\0\x14\0\0\0\x57\x01\0\0\xbb\0\0\0\xbe\x49\x07\xa8\xb2\x13\x1f\xf9\xea\x4b\x52\x4d\x1d\x13\x7f\xb6\x85\x44\x29\x12\x64\x12\xcd\x6b\x92\x8e\xf2\x32\x72\x86\x21\xb4\0\0\x01\x5b\x01\0\0\x5c\x01\0\0\x5d\x01\0\0\x5b\x01\0\0\x6b\xf5\x93\x9d\xab\x77\x14\x97\x15\x13\xaa\x70\xb5\x25\x53\x79\x0e\xe6\x2d\x1b\xf9\x7b\x8b\xc9\xa1\x5c\x29\xdb\xcf\x3f\x29\xef\0\x01\x5b\x01\0\0\x43\xf5\x93\x9d\xab\x77\x14\x97\x15\x13\xaa\x70\xb5\x25\x53\x79\x0e\xe6\x2d\x1b\xf9\x7b\x8b\xc9\xa1\x5c\x29\xdb\xcf\x3f\x29\xef\xbe\x49\x07\xa8\xb2\x13\x1f\xf9\xea\x4b\x52\x4d\x1d\x13\x7f\xb6\x85\x44\x29\x12\x64\x12\xcd\x6b\x92\x8e\xf2\x32\x72\x86\x21\xb4\0\x01\0\0\0\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\0\0\0\x02\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x6b\xf5\x93\x9d\xab\x77\x14\x97\x15\x13\xaa\x70\xb5\x25\x53\x79\x0e\xe6\x2d\x1b\xf9\x7b\x8b\xc9\xa1\x5c\x29\xdb\xcf\x3f\x29\xef\x03\0\0\0\0\x03\x03\x03\0\0\0\0\x05\0\0\0\x61\x72\x67\x5f\x30\x04\0\0\0\0\0\0\0\0\0\x01\x01\x01\x01\0\0\0\0\0\x01\x52\x01\0\0\xad\x0e\xbb\xe7\x38\x34\xaf\x75\x13\xf5\xc2\x06\xce\x33\xb8\xb7\xee\x14\x01\xab\x41\x49\x25\xc5\x44\x73\x1b\xd9\x07\x82\x02\xfe\0\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\x01\x27\0\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\x01\x01\x01\x01\0\0\0\0\0\x01\x52\x01\0\0\xad\x0e\xbb\xe7\x38\x34\xaf\x75\x13\xf5\xc2\x06\xce\x33\xb8\xb7\xee\x14\x01\xab\x41\x49\x25\xc5\x44\x73\x1b\xd9\x07\x82\x02\xfe\0\0\0\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\x01\x27\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\x02\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0"
+    ).ok);
+    let selected: |callbacks|::Selection = read(@input[..], 1, |tags|::ACCESS_MUTABLE_BORROW);
+    |fixtures|::require_true(selected.identity == 338 && selected.writes == 1 && selected.terminates);
+    mutable callee: |body|::ScalarBodyResult;
+    callee.semantic_declaration = selected.identity;
+    callee.contract = selected.contract;
+    callee.termination_guaranteed = true;
+    callee.frame = |frames|::Frame { precise: true, writable: true, fields: 1, roots: 1, .. };
+    |fixtures|::require_true(|callbacks|::matches(@selected, @callee));
+    callee.frame.has_paths = true;
+    |fixtures|::require_true(!|callbacks|::matches(@selected, @callee));
+    callee.frame.has_paths = false;
+    callee.frame.roots = 2;
+    |fixtures|::require_true(!|callbacks|::matches(@selected, @callee));
+    // Neither an unrelated local nor a read-only argument can discharge
+    // the write projection on the second occurrence.
+    |fixtures|::require_true(read(@input[..], 2, |tags|::ACCESS_MUTABLE_BORROW).identity == 0);
+    |fixtures|::require_true(read(@input[..], 1, |tags|::ACCESS_SHARED_BORROW).identity == 0);
+    // The repeated selection still owes the same public contract.
+    input[113 + 306] = 0;
+    |fixtures|::require_true(read(@input[..], 1, |tags|::ACCESS_MUTABLE_BORROW).identity == 0);
+    input[113 + 306] = 173;
+    // A different target formal cannot receive this write.
+    input[113 + 138] = 1;
+    |fixtures|::require_true(read(@input[..], 1, |tags|::ACCESS_MUTABLE_BORROW).identity == 0);
+    input[113 + 138] = 0;
+    input[0] = 0;
+    |fixtures|::require_true(read(@input[..], 1, |tags|::ACCESS_MUTABLE_BORROW).identity == 0);
+
+    machine read(
+        input: @[u8],
+        place: u64,
+        access: u8
+    ) -> |callbacks|::Selection {
+        mutable types: [u32; 1];
+        let header: |decl|::DecodeMachineDeclResult = |decl|::decode_machine_declaration(input, 1, @mutable types[..]);
+        mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: header.next_offset, .. };
+        mutable records: |inputs|::Table;
+        records.count = 2;
+        records.rows[0] = |inputs|::Input { place: 1, count: 1, access: |tags|::ACCESS_MUTABLE_BORROW, .. };
+        records.rows[1] = |inputs|::Input { place: place, count: 1, access: access, .. };
+        mutable ops: [|body|::ScalarOperation; 2];
+        ops[0] = |body|::ScalarOperation {
+            id: 1,
+            kind: |body|::UNIT_CALL,
+            has_binding: true,
+            binder: 1,
+            callee: 39,
+            record_arguments: |inputs|::Span { count: 1, .. },
+            ..
+        };
+        ops[1] = ops[0];
+        ops[1].id = 2;
+        ops[1].record_arguments.first = 1;
+        mutable body: |body|::ScalarBodyResult;
+        body.operation_count = 2;
+        body.site_count = 2;
+        body.layout.parameters.start = 1;
+        body.layout.parameters.span.count = 1;
+        mutable effects: |callbacks|::Effects;
+        transition {
+            header.status != |decl|::CALLABLE_OK || pos.offset != 113 -> |callbacks|::Selection { .. },
+            !|callbacks|::read(input, @mutable pos, @header.declaration, @mutable ops[..], @body, @records, @mutable effects) -> |callbacks|::Selection { .. },
+            pos.offset != input.length || !effects.terminates || effects.crashes != 0 || effects.writes != 1 -> |callbacks|::Selection { .. },
+            _ -> ops[1].selection
+        }
+    }
+}
+
+public machine test_closed_requirement_keeps_the_call_obligation()
+    satisfies ScalarCallsTests::run
+    crashes? Trap {
+    // Fixed-width query after specialization. False implies false.
+    mutable wire: [u8; 15] = [3, 0, 0, 0, 2, 2, 8, 0, 0, 0, 0, 1, 0, 0, 0];
+    mutable pos: |cursor|::Cursor;
+    mutable locals: |homes|::Locals;
+    mutable caller: |conditions|::Conditions;
+    let goal: |conditions|::Comparison = |conditions|::read_entry(@wire[..], @mutable locals, 0, @mutable pos);
+    |fixtures|::require_true(pos.offset == wire.length && |conditions|::proved(@caller, goal));
+    wire[4] = 1;
+    pos.offset = 0;
+    |fixtures|::require_true(|conditions|::read_entry(@wire[..], @mutable locals, 0, @mutable pos).relation == 0);
+    wire[4] = 2;
+    wire[11] = 0;
+    pos.offset = 0;
+    |fixtures|::require_true(|conditions|::read_entry(@wire[..], @mutable locals, 0, @mutable pos).relation == 0);
+}
+
+public machine test_safety_id_between_calls_has_its_own_site()
+    satisfies ScalarCallsTests::run
+    crashes? Trap {
+    mutable body: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        first_call_obligation: 2,
+        last_call_obligation: 7,
+        operation_count: 3,
+        ..
+    };
+    body.result_bound.count = 1;
+    mutable ops: [|body|::ScalarOperation; 3];
+    ops[0].kind = |body|::SCALAR_CALL;
+    ops[0].requirements = |conditions|::Obligations { first: 2, count: 2 };
+    ops[1].kind = |structural|::OP_EXACT_INTEGER_SUBTRACT;
+    ops[1].obligation = 4;
+    ops[2].kind = |body|::SCALAR_CALL;
+    ops[2].requirements = |conditions|::Obligations { first: 5, count: 3 };
+    |fixtures|::require_true(!|body|::reserved_obligation(@body, @ops[..], 0));
+    |fixtures|::require_true(|body|::reserved_obligation(@body, @ops[..], 1));
+    |fixtures|::require_true(|body|::reserved_obligation(@body, @ops[..], 2));
+    |fixtures|::require_true(|body|::reserved_obligation(@body, @ops[..], 3));
+    |fixtures|::require_true(!|body|::reserved_obligation(@body, @ops[..], ops[1].obligation));
+    |fixtures|::require_true(|body|::reserved_obligation(@body, @ops[..], 5));
+    |fixtures|::require_true(|body|::reserved_obligation(@body, @ops[..], 6));
+    |fixtures|::require_true(|body|::reserved_obligation(@body, @ops[..], 7));
+    |fixtures|::require_true(!|body|::reserved_obligation(@body, @ops[..], 8));
+    |fixtures|::require_true(|body|::reserved_obligation(@body, @ops[..2], 4));
+}

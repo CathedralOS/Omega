@@ -1,0 +1,218 @@
+use {control_graph}/control_graph.omg as graph;
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar_crash_guards.omg as crash_guards;
+
+data BlockGraph {
+    root: u64;
+    used: u64;
+    offsets: [u64; 513];
+    targets: [u64; 1024];
+    order: [u64; 512];
+    stack: [u64; 512];
+    reached: [bool; 512];
+}
+
+// Publication and inspection share the scalar flow check. A guaranteed
+// crash needs one declared cause and an acyclic graph whose exits all
+// crash via that cause. A reachable normal return breaks the promise.
+public machine classify_blocks(
+    table: @|scalar|::ScalarBlocks,
+    body: @|scalar|::ScalarBodyResult
+) -> |scalar|::ControlFlow {
+    mutable walk: BlockGraph;
+    analyze(table, body, @mutable walk)
+}
+
+machine analyze(
+    table: @|scalar|::ScalarBlocks,
+    body: @|scalar|::ScalarBodyResult,
+    walk: @mutable BlockGraph
+) -> |scalar|::ControlFlow {
+    let root: u64 = |scalar|::block_index(table, body, body.entry_block, body.block_count);
+    let count: u64 = body.block_count;
+    walk.used = 0;
+    walk.offsets[0] = 0;
+    transition {
+        count == 0 || count > |scalar|::MAX_BLOCKS || root >= |scalar|::MAX_BLOCKS || root < body.first_block || table.rows[root].param_count != 0 || table.transfers[root].parameters.count != 0 ->
+            |scalar|::ControlFlow { valid: false, cyclic: false },
+        body.declared_must_crash && body.crash_mask != |scalar|::CRASH_MASK_TRAP && body.crash_mask != |scalar|::CRASH_MASK_ABORT ->
+            |scalar|::ControlFlow { valid: false, cyclic: false },
+        !rows(table, body, walk, 0) || walk.used > walk.targets.length -> |scalar|::ControlFlow { valid: false, cyclic: false },
+        _ -> {
+            walk.root = root - body.first_block;
+            mutable marks: [u8; 512];
+            mutable cursors: [u64; 512];
+            let order: |graph|::PostorderCycleResult = |graph|::csr_postorder_and_cycle_check(
+                @walk.offsets[..],
+                @walk.targets[..],
+                count,
+                walk.used,
+                walk.root,
+                @mutable marks[..],
+                @mutable walk.stack[..],
+                @mutable cursors[..],
+                @mutable walk.order[..]
+            );
+            |scalar|::ControlFlow {
+                valid: order.finished_count == count && !(body.declared_must_crash && order.has_back_edge),
+                cyclic: order.has_back_edge
+            }
+        }
+    }
+
+    machine rows(
+        table: @|scalar|::ScalarBlocks,
+        body: @|scalar|::ScalarBodyResult,
+        walk: @mutable BlockGraph,
+        index: u64
+    ) -> bool
+        requires index <= 512
+        terminates by 512 - index {
+        transition {
+            index == body.block_count -> true,
+            index >= 512 || body.first_block >= 512 - index -> false,
+            _ -> {
+                let row: |scalar|::ScalarBlock = table.rows[body.first_block + index];
+                let ok: bool = match row.exit {
+                    |scalar|::ScalarExit::Jump { successor } -> edge(table, body, walk, successor.target),
+                    |scalar|::ScalarExit::Conditional { condition as _, when_true, when_false } ->
+                        edge(table, body, walk, when_true.target) && edge(table, body, walk, when_false.target),
+                    |scalar|::ScalarExit::StructuralCase { dispatch } -> case_edges(table, body, walk, dispatch.first, dispatch.count),
+                    |scalar|::ScalarExit::Crash { cause,.. } -> !body.declared_must_crash || |crash_guards|::declared_crash(body.crash_mask, cause),
+                    _ -> !body.declared_must_crash
+                };
+                transition ok {
+                    true -> {
+                        walk.offsets[index + 1] = walk.used;
+                        rows(table, body, walk, index + 1)
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine case_edges(
+        table: @|scalar|::ScalarBlocks,
+        body: @|scalar|::ScalarBodyResult,
+        walk: @mutable BlockGraph,
+        first: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            first >= table.cases.count || first >= table.cases.arms.length -> false,
+            !edge(table, body, walk, table.cases.arms[first].target) -> false,
+            _ -> case_edges(table, body, walk, first + 1, remaining - 1)
+        }
+    }
+
+    machine edge(
+        table: @|scalar|::ScalarBlocks,
+        body: @|scalar|::ScalarBodyResult,
+        walk: @mutable BlockGraph,
+        target: u64
+    ) -> bool {
+        let index: u64 = |scalar|::block_index(table, body, target, body.block_count);
+        let position: u64 = walk.used;
+        transition index >= body.first_block && index < |scalar|::MAX_BLOCKS && position < walk.targets.length {
+            true -> {
+                walk.targets[position] = index - body.first_block;
+                walk.used = position + 1;
+                true
+            },
+            _ -> false
+        }
+    }
+}
+
+// Strict dominators form a chain. Visit candidates in reverse postorder,
+// so the last one that cuts off a use is its immediate dominator. Each
+// scan costs one traversal of this machine's bounded scalar graph.
+public machine prepare_flow(
+    table: @mutable |scalar|::ScalarBlocks,
+    body: @mutable |scalar|::ScalarBodyResult
+) -> bool {
+    mutable walk: BlockGraph;
+    let result: |scalar|::ControlFlow = analyze(table, body, @mutable walk);
+    body.cyclic = result.cyclic;
+    let base: u64 = body.first_block;
+    let count: u64 = body.block_count;
+    transition result.valid && walk.root < count && base < |scalar|::MAX_BLOCKS && count <= |scalar|::MAX_BLOCKS - base {
+        true -> {
+            table.parents[base + walk.root] = |scalar|::MAX_BLOCKS;
+            candidates(@mutable walk, @mutable table.parents[base..base + count], base, count)
+        },
+        _ -> false
+    }
+
+    machine candidates(
+        walk: @mutable BlockGraph,
+        parents: @mutable [u64],
+        base: u64,
+        remaining: u64
+    ) -> bool
+        requires parents.length <= 512, remaining <= parents.length, base <= 512 - parents.length
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> true,
+            _ -> {
+                let slot: u64 = walk.order[remaining - 1];
+                _ = |graph|::csr_reachable_avoiding(
+                    @walk.offsets[..],
+                    @walk.targets[..],
+                    parents.length,
+                    walk.root,
+                    slot,
+                    @mutable walk.reached[..],
+                    @mutable walk.stack[..]
+                );
+                transition slot < parents.length && slot < |scalar|::MAX_BLOCKS && base < |scalar|::MAX_BLOCKS {
+                    true -> {
+                        assign(parents, @walk.reached[..], base, slot, 0);
+                        candidates(walk, parents, base, remaining - 1)
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine assign(
+        parents: @mutable [u64],
+        reached: @[bool],
+        base: u64,
+        slot: u64,
+        i: u64
+    )
+        requires i <= parents.length, parents.length <= reached.length, base < |scalar|::MAX_BLOCKS, slot < |scalar|::MAX_BLOCKS
+        terminates by parents.length - i {
+        transition i < parents.length {
+            true -> {
+                match i != slot && !reached[i] {
+                    true -> {
+                        parents[i] = base + slot;
+                    },
+                    _ -> {}
+                };
+                assign(parents, reached, base, slot, i + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine dominates(
+    table: @|scalar|::ScalarBlocks,
+    head: u64,
+    slot: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining {
+    transition {
+        remaining == 0 || slot >= |scalar|::MAX_BLOCKS -> false,
+        slot == head -> true,
+        _ -> dominates(table, head, table.parents[slot], remaining - 1)
+    }
+}

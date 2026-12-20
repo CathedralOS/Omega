@@ -1,0 +1,702 @@
+use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
+use codecs/layout/place_set.omg as sets;
+use codecs/layout/record_inputs.omg as inputs;
+use codecs/machines/structural_cases.omg as cases;
+use codecs/proofs/proposition_table.omg as proposition;
+use codecs/structural/structural_operation_encode.omg as structural;
+use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
+use codecs/layout/native_record_places.omg as local_records;
+use {wire}/cursor.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_wire_structural_place_wire}/structural_place_wire.omg as operands;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as err;
+use {psi_wire_terminator_wire}/terminator_wire.omg as terminator;
+use {psi_wire_block_wire}/block_wire.omg as blocks;
+use {psi_wire_machine_wire}/machine_wire.omg as formation;
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar_field_layout.omg as field_layout;
+use codecs/machines/scalar_row_fields.omg as row_fields;
+use codecs/machines/scalar_operation_rows.omg as operation_rows;
+use codecs/machines/scalar_call_operands.omg as call_operands;
+use codecs/machines/scalar_signatures.omg as signatures;
+use codecs/machines/scalar_crash_guards.omg as crash_guards;
+
+public data DecodedTarget [copy] {
+    id: u64;
+    count: u64;
+}
+
+public machine read_target(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    arguments: @mutable [u64],
+    start: u64
+) -> DecodedTarget {
+    let target: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+    match target.ok {
+        true -> target_arguments(bytes, pos, arguments, start, target.value),
+        false -> DecodedTarget { .. }
+    }
+}
+
+machine target_arguments(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    arguments: @mutable [u64],
+    start: u64,
+    target: u64
+) -> DecodedTarget {
+    let length: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    let count: u64 = length.value as u64;
+    transition target != 0 && length.ok && start <= arguments.length && count <= arguments.length - start && read_arguments(bytes, pos, arguments, start, count) {
+        true -> DecodedTarget { id: target, count: count },
+        _ -> DecodedTarget { id: 0, count: 0 }
+    }
+}
+
+machine edge_cleanup(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    locals: @mutable |local_records|::Locals,
+    successor: |scalar|::ScalarSuccessor,
+    jump: bool
+) -> bool {
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    transition {
+        !count.ok || successor.edge == 0 -> false,
+        _ -> {
+            let straight: bool = jump && !locals.closed;
+            let result: |local_records|::RemainingRoots = |local_records|::cleanup(bytes, pos, locals, count.value as u64, jump);
+            locals.ordered = locals.ordered || !|sets|::empty(locals.roots);
+            transition {
+                !result.ok || |local_records|::has_open_views(locals) -> false,
+                locals.open_reference != 0 && !jump -> false,
+                !straight -> |local_records|::record_arrival(locals, successor.target, result.roots),
+                // ordered_homes verifies each jump in the entry chain.
+                locals.open_reference != 0 && !|local_records|::keeps_loan(locals, result.roots) -> false,
+                _ -> {
+                    locals.roots = result.roots;
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Lowering mints an arrival obligation for every edge carrying runtime
+// arguments. Ordinary joins have no declared invariant. check_transfer
+// validates the arity, types and visibility of the incoming definitions.
+public machine passes_arguments(
+    exit: |scalar|::ScalarExit
+) -> bool {
+    match exit {
+        |scalar|::ScalarExit::Jump { successor } -> successor.argument_count != 0,
+        |scalar|::ScalarExit::Conditional { condition as _, when_true, when_false } -> when_true.argument_count != 0 || when_false.argument_count != 0,
+        _ -> false
+    }
+}
+
+machine read_successor(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    arguments: @mutable [u64],
+    body: @mutable |scalar|::ScalarBodyResult,
+    locals: @mutable |local_records|::Locals,
+    records: @mutable |inputs|::Table,
+    span: @mutable |inputs|::Span
+) -> |scalar|::ScalarSuccessor {
+    let edge: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+    let start: u64 = body.argument_end;
+    let target: DecodedTarget = read_target(bytes, pos, arguments, start);
+    transition edge.ok && edge.value != 0 && target.id != 0 && |row_fields|::empty_lists(bytes, pos, 2) && edge_arguments(bytes, pos, locals, records, span)
+            && start <= arguments.length && target.count <= arguments.length - start {
+        true -> {
+            body.argument_end = start + target.count;
+            |scalar|::ScalarSuccessor {
+                edge: edge.value,
+                target: target.id,
+                argument_start: start,
+                argument_count: target.count
+            }
+        },
+        _ -> |scalar|::ScalarSuccessor { edge: 0, target: 0, argument_start: 0, argument_count: 0 }
+    }
+}
+
+machine edge_arguments(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    locals: @mutable |local_records|::Locals,
+    records: @mutable |inputs|::Table,
+    span: @mutable |inputs|::Span
+) -> bool {
+    let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    transition {
+        !n.ok || n.value > 64 || |local_records|::has_open_views(locals) -> false,
+        locals.open_reference != 0 && n.value != 0 -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+            mutable argument: |operands|::StructuralArgument;
+            let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable argument);
+            pos.offset = reader.offset;
+            mutable value: |inputs|::Input;
+            n.value == 1 && status == |err|::CODEC_OK && |local_records|::move_reference_to_edge(locals, @argument, @mutable value) && |inputs|::append(
+                records,
+                span,
+                value
+            )
+        },
+        _ -> |call_operands|::read_record_arguments(bytes, pos, records, span, locals, n.value as u64, |inputs|::Uses { .. }) && span.loans == 0
+    }
+}
+
+public machine read_arguments(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    arguments: @mutable [u64],
+    arg_index: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining {
+    transition {
+        remaining == 0 -> true,
+        arg_index >= arguments.length -> false,
+        _ -> {
+            let value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            transition {
+                !value.ok || value.value == 0 -> false,
+                _ -> {
+                    arguments[arg_index] = value.value;
+                    read_arguments(bytes, pos, arguments, arg_index + 1, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+// Carry ownership across blocks only when wire order is execution
+// order. After a branch, incoming edges determine the remaining owner.
+public machine ordered_homes(
+    table: @|scalar|::ScalarBlocks,
+    slot: u64,
+    expected: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining {
+    transition {
+        remaining == 0 || slot >= |scalar|::MAX_BLOCKS -> false,
+        table.rows[slot].id != expected -> false,
+        _ -> {
+            let row: |scalar|::ScalarBlock = table.rows[slot];
+            match row.exit {
+                |scalar|::ScalarExit::Jump { successor } -> ordered_homes(table, slot + 1, successor.target, remaining - 1),
+                |scalar|::ScalarExit::Return { .. } -> remaining == 1,
+                |scalar|::ScalarExit::ReturnUnit { .. } -> remaining == 1,
+                |scalar|::ScalarExit::ReturnStructural { .. } -> remaining == 1,
+                |scalar|::ScalarExit::Conditional { .. } -> true,
+                |scalar|::ScalarExit::StructuralCase { .. } -> true,
+                _ -> false
+            }
+        }
+    }
+}
+
+machine block_formals(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    block: u64,
+    locals: @mutable |local_records|::Locals,
+    layout: @mutable |scalar|::FieldLayout,
+    records: @mutable |inputs|::Table,
+    span: @mutable |inputs|::Span
+) -> bool {
+    let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    n.ok && n.value <= 64 && |signatures|::read_record_formals(bytes, pos, records, span, n.value as u64) && bind(block, locals, layout, records, span, 0)
+
+    machine bind(
+        block: u64,
+        locals: @mutable |local_records|::Locals,
+        layout: @mutable |scalar|::FieldLayout,
+        records: @mutable |inputs|::Table,
+        span: @mutable |inputs|::Span,
+        position: u64
+    ) -> bool
+        requires position <= 64
+        terminates by 64 - position {
+        let slot: u64 = (span.first as u64) +| position;
+        transition {
+            position == span.count as u64 -> true,
+            position >= 64 || slot >= records.rows.length || slot >= records.count -> false,
+            !|local_records|::block_parameter(locals, block, position, @mutable records.rows[slot]) -> false,
+            _ -> {
+                let parameter: |inputs|::Input = records.rows[slot];
+                let fields: u64 = (span.fields as u64) +| parameter.count;
+                let place: u64 = parameter.place;
+                transition {
+                    fields > 64 || place == 0 || place > layout.first.length || place > locals.slots.length -> false,
+                    _ -> {
+                        let first: u64 = locals.slots[place - 1].first;
+                        transition first <= layout.fields.length && parameter.count <= layout.fields.length - first {
+                            false -> false,
+                            true -> {
+                                match parameter.array_extent != 0 {
+                                    true -> {
+                                        layout.first[place - 1] = layout.fields.length as u8;
+                                        layout.array_elements[place - 1] = |scalar|::admitted_type(locals.slots[place - 1].element);
+                                    },
+                                    false -> {
+                                        layout.first[place - 1] = first as u8;
+                                    }
+                                };
+                                span.fields = fields as u16;
+                                bind(block, locals, layout, records, span, position + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine read_blocks(
+    qualifications: @|prelude|::QualificationRows,
+    locals: @mutable |local_records|::Locals,
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    ops: @mutable [|scalar|::ScalarOperation],
+    sites: @[|scalar|::CallSite],
+    arguments: @mutable [u64],
+    table: @mutable |scalar|::ScalarBlocks,
+    body: @mutable |scalar|::ScalarBodyResult
+) -> bool {
+    let entry: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    body.entry_block = entry.value;
+    body.first_block = table.count;
+    body.block_count = count.value as u64;
+    transition {
+        !entry.ok || entry.value == 0 || !count.ok || body.block_count == 0 -> false,
+        table.count > |scalar|::MAX_BLOCKS || body.block_count > |scalar|::MAX_BLOCKS - table.count -> false,
+        _ -> walk(qualifications, locals, bytes, pos, ops, sites, arguments, table, body, count.value as u64)
+    }
+
+    machine walk(
+        qualifications: @|prelude|::QualificationRows,
+        locals: @mutable |local_records|::Locals,
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        ops: @mutable [|scalar|::ScalarOperation],
+        sites: @[|scalar|::CallSite],
+        arguments: @mutable [u64],
+        table: @mutable |scalar|::ScalarBlocks,
+        body: @mutable |scalar|::ScalarBodyResult,
+        remaining: u64
+    ) -> bool
+        terminates by remaining {
+        let index: u64 = table.count;
+        transition {
+            remaining == 0 -> (body.site_count == sites.length),
+            index >= |scalar|::MAX_BLOCKS -> false,
+            _ -> {
+                let decoded: |blocks|::DecodeBlockHeader = |blocks|::decode_block_header(bytes, pos.offset);
+                pos.offset = decoded.offset;
+                mutable transfers: |inputs|::BlockInputs;
+                mutable row: |scalar|::ScalarBlock = |scalar|::ScalarBlock {
+                    id: decoded.value.block_id,
+                    first_param: table.param_count,
+                    param_count: decoded.value.param_count as u64,
+                    first_op: body.operation_count,
+                    op_count: 0,
+                    exit: |scalar|::ScalarExit::ReturnUnit { edge: 0 }
+                };
+                transition {
+                    decoded.code != |blocks|::OK || row.first_param > |scalar|::MAX_BLOCK_PARAMS || row.param_count > |scalar|::MAX_BLOCK_PARAMS - row.first_param ->
+                        false,
+                    !|local_records|::enter_branch(locals, row.id) -> false,
+                    !formals(qualifications, bytes, pos, table, row.param_count) || !|row_fields|::empty_lists(bytes, pos, 2) || !block_formals(bytes, pos, row.id, locals, @mutable body.layout, @mutable table.records, @mutable transfers.parameters) ->
+                        false,
+                    _ -> {
+                        let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+                        row.op_count = count.value as u64;
+                        let start: u64 = row.first_op;
+                        let end: u64 = start +% row.op_count;
+                        transition count.ok && end >= start && end <= ops.length {
+                            false -> false,
+                            _ -> {
+                                let ok: bool = |operation_rows|::read_operations(
+                                    qualifications,
+                                    locals,
+                                    bytes,
+                                    pos,
+                                    ops,
+                                    sites,
+                                    row.id,
+                                    body,
+                                    table,
+                                    arguments,
+                                    end,
+                                    start
+                                );
+                                mutable guards: |scalar|::CrashGuards = |scalar|::CrashGuards { .. };
+                                transition ok && locals.vacant == 0 && read_exit(
+                                        ops,
+                                        end,
+                                        sites,
+                                        locals,
+                                        bytes,
+                                        pos,
+                                        arguments,
+                                        body,
+                                        @mutable row,
+                                        @mutable guards,
+                                        @mutable table.cases,
+                                        @mutable table.records,
+                                        @mutable transfers
+                                    ) {
+                                    true -> {
+                                        match row.exit {
+                                            |scalar|::ScalarExit::Jump { .. } -> {},
+                                            _ -> {
+                                                locals.closed = true;
+                                            }
+                                        };
+                                        match locals.closed {
+                                            true -> {
+                                                locals.open_reference = 0;
+                                                locals.open_views = |sets|::PlaceSet { .. };
+                                                locals.roots = |sets|::PlaceSet { .. };
+                                            },
+                                            false -> {}
+                                        };
+                                        locals.discard = 0;
+                                        locals.retire = |sets|::PlaceSet { .. };
+                                        body.has_runtime_arrival = body.has_runtime_arrival || passes_arguments(row.exit) || transfers.taken.count != 0
+                                            || transfers.other.count != 0;
+                                        table.transfers[index] = transfers;
+                                        table.rows[index] = row;
+                                        table.guards[index] = guards;
+                                        table.count = index + 1;
+                                        body.operation_count = start +| row.op_count;
+                                        walk(qualifications, locals, bytes, pos, ops, sites, arguments, table, body, remaining - 1)
+                                    },
+                                    _ -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine formals(
+        qualifications: @|prelude|::QualificationRows,
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        table: @mutable |scalar|::ScalarBlocks,
+        remaining: u64
+    ) -> bool
+        terminates by remaining {
+        let index: u64 = table.param_count;
+        transition {
+            remaining == 0 -> true,
+            index >= |scalar|::MAX_BLOCK_PARAMS -> false,
+            _ -> {
+                let param: |scalar|::ScalarValue = |row_fields|::value_decl(false, qualifications, bytes, pos);
+                table.params[index] = param;
+                table.param_count = index + 1;
+                transition param.id != 0 {
+                    true -> formals(qualifications, bytes, pos, table, remaining - 1),
+                    _ -> false
+                }
+            }
+        }
+    }
+}
+
+// Crash writes site_guard rows *between* the list counts, unlike an
+// empty terminator head. Each supported predicate is exactly a one-row
+// Equal proposition over two one-row terms, Value(id, Boolean), Boolean(b).
+public machine read_boolean_guard(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor
+) -> |scalar|::BooleanGuard {
+    transition {
+        !|row_fields|::count_is(bytes, pos, 1) || !|row_fields|::byte_is(bytes, pos, |proposition|::EQUAL) -> |scalar|::BooleanGuard { .. },
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+            let test: |proposition|::BooleanTest = |proposition|::read_boolean_test(bytes, @mutable reader);
+            pos.offset = reader.offset;
+            |scalar|::BooleanGuard { value: test.value, expected: test.expected }
+        }
+    }
+}
+
+machine read_crash_exit(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    body: @mutable |scalar|::ScalarBodyResult,
+    row: @mutable |scalar|::ScalarBlock,
+    guards: @mutable |scalar|::CrashGuards
+) -> bool {
+    let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+    let edge: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+    let cause: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    transition {
+        !tag.ok || tag.value != |terminator|::TAG_CRASH || !edge.ok || edge.value == 0 -> false,
+        !cause.ok || (cause.value != 1 && cause.value != 2) || !count.ok -> false,
+        _ -> {
+            guards.offset = pos.offset;
+            guards.count = count.value as u64;
+            body.crash_exit_count = body.crash_exit_count +| 1;
+            row.exit = |scalar|::ScalarExit::Crash { edge: edge.value, cause: cause.value };
+            read_guards(bytes, pos, guards, 0) && |row_fields|::count_is(bytes, pos, 0) && |row_fields|::byte_is(bytes, pos, 0)
+        }
+    }
+
+    // Check each row while reading this terminator. Retain the wire range
+    // so the flow pass can prove the entire conjunction without allocating
+    // a maximum-sized predicate list for every block.
+    machine read_guards(
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        guards: @mutable |scalar|::CrashGuards,
+        index: u64
+    ) -> bool
+        requires index <= guards.count
+        terminates by guards.count - index {
+        transition index < guards.count {
+            false -> true,
+            true -> {
+                let claim: |scalar|::BooleanGuard = read_boolean_guard(bytes, pos);
+                match index {
+                    0 -> {
+                        guards.first = claim;
+                    },
+                    1 -> {
+                        guards.second = claim;
+                    },
+                    _ -> {}
+                };
+                transition claim.value != 0 {
+                    true -> read_guards(bytes, pos, guards, index + 1),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+machine read_exit(
+    ops: @mutable [|scalar|::ScalarOperation],
+    end: u64,
+    sites: @[|scalar|::CallSite],
+    locals: @mutable |local_records|::Locals,
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    arguments: @mutable [u64],
+    body: @mutable |scalar|::ScalarBodyResult,
+    row: @mutable |scalar|::ScalarBlock,
+    guards: @mutable |scalar|::CrashGuards,
+    dispatches: @mutable |cases|::Table,
+    records: @mutable |inputs|::Table,
+    transfers: @mutable |inputs|::BlockInputs
+) -> bool {
+    let offset: u64 = pos.offset;
+    let index: u64 = body.site_count;
+    transition {
+        offset >= bytes.length || end > ops.length || |local_records|::has_open_views(locals) -> false,
+        bytes[offset] == |terminator|::TAG_CRASH -> |sets|::empty(locals.roots) && locals.discard == 0 && read_crash_exit(bytes, pos, body, row, guards),
+        bytes[offset] == |terminator|::TAG_STRUCTURAL_CASE -> {
+            // Payload projections do not create ArrivalInvariant obligations.
+            let dispatch: |cases|::Dispatch = |cases|::read(bytes, pos, locals, dispatches);
+            row.exit = |scalar|::ScalarExit::StructuralCase { dispatch: dispatch };
+            dispatch.count != 0
+        },
+        bytes[offset] == |terminator|::TAG_INVOKE_NO_NORMAL -> {
+            transition index < sites.length && end < ops.length && |sets|::empty(locals.roots) && locals.discard == 0 && locals.open_reference == 0 {
+                true -> read_invoke(bytes, pos, locals, arguments, body, row, records, sites[index], ops, end),
+                false -> false
+            }
+        },
+        _ -> read_ordinary_exit(@ops[..end], locals, bytes, pos, arguments, body, row, records, transfers)
+    }
+}
+
+// Keep the call executable even though it has no normal successor.
+// call_at checks the callee's must-crash contract and exact route before
+// the native bridge may emit this call and its unreachable crash exit.
+machine read_invoke(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    locals: @mutable |local_records|::Locals,
+    arguments: @mutable [u64],
+    body: @mutable |scalar|::ScalarBodyResult,
+    row: @mutable |scalar|::ScalarBlock,
+    records: @mutable |inputs|::Table,
+    site: |scalar|::CallSite,
+    ops: @mutable [|scalar|::ScalarOperation],
+    end: u64
+) -> bool {
+    let decoded: |terminator|::DecodedTerminatorHead = |terminator|::decode_terminator_head(bytes, pos.offset);
+    let head: |terminator|::TerminatorHead = decoded.head;
+    pos.offset = decoded.offset;
+    transition {
+        end >= ops.length || decoded.code != |terminator|::OK || head.tag != |terminator|::TAG_INVOKE_NO_NORMAL || head.has_optional_u32 || head.has_optional_id ->
+            false,
+        site.block != row.id || site.boundary != 0 || site.location.tag != |formation|::TAG_CALL_SITE_EDGE || site.location.id != head.primary_id -> false,
+        _ -> {
+            mutable op: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
+                kind: |scalar|::UNIT_CALL,
+                invoke_no_normal: true,
+                result: |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() },
+                argument_start: body.argument_end,
+                ..
+            };
+            let target: DecodedTarget = target_arguments(bytes, pos, arguments, op.argument_start, head.secondary_id);
+            transition {
+                !|call_operands|::call_payload(bytes, pos, @mutable op, site, target, records, locals, row.id == body.entry_block) || !|row_fields|::byte_is(bytes, pos, 0) ->
+                    false,
+                op.constant != (|scalar|::CRASH_MASK_TRAP as u64) && op.constant != (|scalar|::CRASH_MASK_ABORT as u64) -> false,
+                !|operation_rows|::admit_operation(body, op, arguments.length, false) -> false,
+                _ -> {
+                    ops[end] = op;
+                    row.op_count = row.op_count +| 1;
+                    let cause: u8 = match op.constant == (|scalar|::CRASH_MASK_TRAP as u64) {
+                        true -> 1u8,
+                        false -> 2u8
+                    };
+                    row.exit = |scalar|::ScalarExit::Crash { edge: head.primary_id, cause: cause };
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine read_ordinary_exit(
+    ops: @[|scalar|::ScalarOperation],
+    locals: @mutable |local_records|::Locals,
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    arguments: @mutable [u64],
+    body: @mutable |scalar|::ScalarBodyResult,
+    row: @mutable |scalar|::ScalarBlock,
+    records: @mutable |inputs|::Table,
+    transfers: @mutable |inputs|::BlockInputs
+) -> bool {
+    let decoded: |terminator|::DecodedTerminatorHead = |terminator|::decode_terminator_head(bytes, pos.offset);
+    let head: |terminator|::TerminatorHead = decoded.head;
+    pos.offset = decoded.offset;
+    transition {
+        decoded.code != |terminator|::OK || head.list_count_b != 0 -> false,
+        locals.discard != 0 && head.tag != |terminator|::TAG_JUMP -> false,
+        (head.tag == |terminator|::TAG_JUMP || head.tag == |terminator|::TAG_CONDITIONAL) && head.list_count_a != 0 -> false,
+        locals.open_reference != 0 && head.tag != |terminator|::TAG_RETURN_STRUCTURAL && head.tag != |terminator|::TAG_JUMP -> false,
+        head.tag == |terminator|::TAG_RETURN_STRUCTURAL -> {
+            let source: u64 = |local_records|::local_id(locals, head.secondary_id);
+            let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+            transition {
+                head.list_count_a != 0 || !count.ok || locals.result_place == 0 || source == 0 || source > locals.slots.length -> false,
+                _ -> {
+                    let home: |local_records|::Place = locals.slots[source - 1];
+                    let record: |inputs|::RecordResult = |field_layout|::record_result(@mutable body.layout, locals.result_place, source, home);
+                    transition {
+                        record.storage == 0 -> false,
+                        body.record_result.storage != 0 && body.record_result.storage != home.storage -> false,
+                        record.reference && !|local_records|::finish_reference(locals, source, true) -> false,
+                        !record.reference && locals.open_reference != 0 -> false,
+                        home.extent != 0 && home.rank == 0 && !|local_records|::pass_array(locals, source, |tags|::ACCESS_OWNED) -> false,
+                        (home.extent == 0 || home.rank > 1) && !record.reference && !|local_records|::pass_record(locals, source, |tags|::ACCESS_OWNED) -> false,
+                        _ -> {
+                            body.record_result = record;
+                            body.result.scalar_type = |field_layout|::result_carrier(@body.layout, record);
+                            row.exit = |scalar|::ScalarExit::ReturnStructural { edge: head.primary_id, source: source };
+                            let remaining: |local_records|::RemainingRoots = |local_records|::cleanup(bytes, pos, locals, count.value as u64, false);
+                            remaining.ok && |sets|::empty(remaining.roots) && |row_fields|::byte_is(bytes, pos, 0)
+                        }
+                    }
+                }
+            }
+        },
+        head.tag == |terminator|::TAG_RETURN || head.tag == |terminator|::TAG_RETURN_UNIT -> {
+            row.exit = match head.tag == |terminator|::TAG_RETURN {
+                true -> |scalar|::ScalarExit::Return { edge: head.primary_id, value: head.secondary_id },
+                false -> |scalar|::ScalarExit::ReturnUnit { edge: head.primary_id }
+            };
+            let result: |local_records|::RemainingRoots = |local_records|::cleanup(bytes, pos, locals, head.list_count_a as u64, false);
+            result.ok && |sets|::empty(result.roots) && |row_fields|::byte_is(bytes, pos, 0)
+        },
+        head.tag == |terminator|::TAG_JUMP -> {
+            let jump: |scalar|::ScalarSuccessor = read_successor(bytes, pos, arguments, body, locals, records, @mutable transfers.taken);
+            row.exit = |scalar|::ScalarExit::Jump { successor: jump };
+            edge_cleanup(bytes, pos, locals, jump, true) && |row_fields|::byte_is(bytes, pos, 0)
+        },
+        head.tag == |terminator|::TAG_CONDITIONAL -> {
+            // Both edges consume from the same incoming set. Keep moves
+            // local to the edge, including a split in the entry block.
+            let incoming: |sets|::PlaceSet = locals.roots;
+            let retire: |sets|::PlaceSet = locals.retire;
+            let excluded: u64 = locals.excluded;
+            let test: |scalar|::BooleanGuard = |crash_guards|::normalize_guard(
+                ops,
+                ops.length,
+                |scalar|::BooleanGuard { value: head.primary_id, expected: true }
+            );
+            let producer_slot: u64 = |crash_guards|::producer(ops, ops.length, test.value);
+            let subject: u64 = match producer_slot < ops.length && ops[producer_slot].kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && fresh_case_test(
+                    ops,
+                    records,
+                    producer_slot,
+                    row.first_op,
+                    ops.length
+                ) {
+                true -> ops[producer_slot].left,
+                false -> 0
+            };
+            let tag: u64 = match producer_slot < ops.length {
+                true -> ops[producer_slot].right,
+                false -> 0
+            };
+            locals.closed = true;
+            |local_records|::refine_cases(locals, subject, tag, test.expected);
+            let yes: |scalar|::ScalarSuccessor = read_successor(bytes, pos, arguments, body, locals, records, @mutable transfers.taken);
+            let ok: bool = edge_cleanup(bytes, pos, locals, yes, false);
+            locals.roots = incoming;
+            locals.retire = retire;
+            locals.excluded = excluded;
+            |local_records|::refine_cases(locals, subject, tag, !test.expected);
+            let no: |scalar|::ScalarSuccessor = read_successor(bytes, pos, arguments, body, locals, records, @mutable transfers.other);
+            row.exit = |scalar|::ScalarExit::Conditional { condition: head.primary_id, when_true: yes, when_false: no };
+            ok && yes.edge != no.edge && edge_cleanup(bytes, pos, locals, no, false) && |row_fields|::byte_is(bytes, pos, 0)
+        },
+        _ -> false
+    }
+}
+
+// A comparison result remains a boolean after the owner changes.
+// Only a current comparison can establish a payload selection.
+public machine fresh_case_test(
+    ops: @[|scalar|::ScalarOperation],
+    records: @|inputs|::Table,
+    test: u64,
+    first: u64,
+    end: u64
+) -> bool
+    terminates by end {
+    transition {
+        test < first || test >= end || end > ops.length -> false,
+        end - test == 1 -> true,
+        _ -> {
+            let op: |scalar|::ScalarOperation = ops[end - 1];
+            let place: u64 = ops[test].left;
+            transition {
+                op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE && op.left == place -> false,
+                |scalar|::direct_call(op.kind) && |inputs|::may_replace(records, op.record_arguments, place) -> false,
+                _ -> fresh_case_test(ops, records, test, first, end - 1)
+            }
+        }
+    }
+}

@@ -1,0 +1,121 @@
+use codecs/structural/structural_operation_encode.omg as structural;
+use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as checked;
+use codecs/machines/scalar_machine_body.omg as scalar;
+
+// BlockRow integer operations with an OperationSafety site share the
+// scalar operand encoding. Their final ID belongs to the obligation table.
+public machine native_checked_integer(
+    kind: u8
+) -> bool {
+    kind >= |structural|::OP_INTEGER_EXACT_CAST && kind <= |structural|::OP_SATURATING_INTEGER_REMAINDER
+}
+
+machine constant_fits(
+    value: u64,
+    width: u16
+) -> bool {
+    transition {
+        width == 64 -> true,
+        width == 0 -> (value == 0),
+        width > 63 -> false,
+        _ -> {
+            (value >>(width as u32)) == 0
+        }
+    }
+}
+
+// The normal result of a trapping operation uses the corresponding
+// exact row. Retain the original kind for proof and crash obligations.
+public machine normal_return_kind(
+    operation: @|scalar|::ScalarOperation
+) -> u8 {
+    transition {
+        operation.kind != |structural|::OP_TRAPPING_INTEGER -> operation.kind,
+        operation.constant > 255 -> |checked|::TAG_NONE,
+        _ -> |checked|::trapping_row(operation.constant as u8).tag
+    }
+}
+
+public machine is_trapping_integer(
+    operation: @|scalar|::ScalarOperation
+) -> bool {
+    operation.kind == |structural|::OP_TRAPPING_INTEGER && normal_return_kind(operation) != |checked|::TAG_NONE
+}
+
+public machine is_trapping_conversion(
+    operation: @|scalar|::ScalarOperation
+) -> bool {
+    operation.kind == |structural|::OP_TRAPPING_INTEGER && normal_return_kind(operation) == |structural|::OP_INTEGER_EXACT_CAST
+}
+
+public machine is_trapping_shift(
+    operation: @|scalar|::ScalarOperation
+) -> bool {
+    let kind: u8 = normal_return_kind(operation);
+    operation.kind == |structural|::OP_TRAPPING_INTEGER && (kind == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT || kind == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT)
+}
+
+machine valid_shift(
+    left: |scalar|::ScalarType,
+    right: |scalar|::ScalarType,
+    result: |scalar|::ScalarType
+) -> bool {
+    |scalar|::fixed_integer(left) && |scalar|::fixed_integer(right) && |scalar|::same_type(left, result)
+}
+
+public machine valid_scalar_operation(
+    operation: @|scalar|::ScalarOperation,
+    left: |scalar|::ScalarType,
+    right: |scalar|::ScalarType
+) -> bool {
+    let kind: u8 = normal_return_kind(operation);
+    let result: |scalar|::ScalarType = operation.result.scalar_type;
+    transition {
+        kind == |scalar|::SELECT_MACHINE -> operation.callee != 0 && |scalar|::same_type(result, |scalar|::callable_type(result.contract_id)),
+        kind == |scalar|::CALL_MACHINE -> |scalar|::same_qualified_type(left, |scalar|::callable_type(operation.callee)),
+        !native_checked_integer(kind) -> valid_leaf(operation, left, right),
+        operation.kind != |structural|::OP_TRAPPING_INTEGER && operation.obligation == 0 -> false,
+        kind == |structural|::OP_INTEGER_EXACT_CAST -> operation.right == 0 && |scalar|::fixed_integer(left) && |scalar|::fixed_integer(result),
+        kind == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT || kind == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT -> valid_shift(left, right, result),
+        _ -> |scalar|::fixed_integer(left) && |scalar|::same_type(left, right) && |scalar|::same_type(left, result)
+    }
+}
+
+// A count carries its own integer type. Only the shifted value shares the
+// result carrier. Fixed integer comparisons can also mix operand widths.
+public machine valid_leaf(
+    operation: @|scalar|::ScalarOperation,
+    left: |scalar|::ScalarType,
+    right: |scalar|::ScalarType
+) -> bool {
+    let result: |scalar|::ScalarType = operation.result.scalar_type;
+    transition operation.obligation == 0 && operation.constant_high == 0 {
+        false -> false,
+        true ->
+            match |scalar|::leaf_operands(operation.kind) {
+                |scalar|::ScalarLeafOperands::IntegerLiteral -> {
+                    transition {
+                        !|scalar|::fixed_integer(result) || result.width == 0 -> false,
+                        !result.signed -> constant_fits(operation.constant, result.width),
+                        operation.constant <= 9223372036854775807u64 -> constant_fits(operation.constant, result.width - 1),
+                        _ -> constant_fits(~operation.constant, result.width - 1)
+                    }
+                },
+                |scalar|::ScalarLeafOperands::BooleanLiteral -> (|scalar|::is_boolean(result) && operation.constant <= 1),
+                |scalar|::ScalarLeafOperands::UnaryBoolean -> (|scalar|::is_boolean(left) && |scalar|::is_boolean(result)),
+                |scalar|::ScalarLeafOperands::BinaryBoolean -> (|scalar|::is_boolean(left) && |scalar|::is_boolean(right) && |scalar|::is_boolean(result)),
+                |scalar|::ScalarLeafOperands::UnaryInteger -> (|scalar|::fixed_integer(left) && |scalar|::same_type(left, result)),
+                |scalar|::ScalarLeafOperands::BinaryInteger ->
+                    (|scalar|::fixed_integer(left) && |scalar|::same_type(left, right) && |scalar|::same_type(left, result)),
+                |scalar|::ScalarLeafOperands::IntegerComparison ->
+                    |scalar|::is_boolean(result) && ((|scalar|::fixed_integer(left) && |scalar|::fixed_integer(right)) || (|scalar|::same_type(
+                        left,
+                        |scalar|::address_type()
+                    ) && |scalar|::same_type(left, right))),
+                |scalar|::ScalarLeafOperands::WideningInteger ->
+                    (|scalar|::fixed_integer(left) && |scalar|::fixed_integer(result) && left.width < result.width && (!left.signed || result.signed)),
+                |scalar|::ScalarLeafOperands::IntegerShift -> valid_shift(left, right, result),
+                |scalar|::ScalarLeafOperands::Unsupported -> false
+            }
+    }
+}

@@ -1,0 +1,64 @@
+use codecs/machines/scalar_policies.omg as policies;
+use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
+use {wire}/cursor.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as err;
+use codecs/machines/scalar_machine_body.omg as scalar;
+
+public machine byte_is(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    value: u8
+) -> bool {
+    let r: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+    r.ok && r.value == value
+}
+
+public machine count_is(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    value: u64
+) -> bool {
+    let r: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    r.ok && (r.value as u64) == value
+}
+
+public machine empty_lists(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    count: u64
+) -> bool
+    terminates by count {
+    transition {
+        count == 0 -> true,
+        !count_is(bytes, pos, 0) -> false,
+        _ -> empty_lists(bytes, pos, count - 1)
+    }
+}
+
+public machine value_decl(
+    allow_callable: bool,
+    rows: @|prelude|::QualificationRows,
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor
+) -> |scalar|::ScalarValue {
+    let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    let ty: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
+    pos.offset = reader.offset;
+    let qualifications: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+    mutable scalar_type: |scalar|::ScalarType = match allow_callable && ty.value.tag == |places|::SCALAR_CALLABLE {
+        true -> |scalar|::callable_type(ty.value.contract_id),
+        false -> |scalar|::admitted_type(ty.value)
+    };
+    scalar_type.qualifications = qualifications.value;
+    transition id.ok && id.value != 0 && ty.status == |err|::CODEC_OK && scalar_type.tag != 0 && qualifications.ok && |policies|::admits(
+            rows,
+            qualifications.value,
+            ty.value
+        ) {
+        true -> |scalar|::ScalarValue { id: id.value, scalar_type: scalar_type },
+        false -> |scalar|::ScalarValue { .. }
+    }
+}

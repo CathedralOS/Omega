@@ -1,0 +1,166 @@
+use codecs/layout/record_inputs.omg as inputs;
+use codecs/structural/structural_operation_encode.omg as structural;
+use codecs/layout/native_record_places.omg as local_records;
+use {wire}/cursor.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_wire_structural_place_wire}/structural_place_wire.omg as operands;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as err;
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar_row_fields.omg as row_fields;
+
+public machine store_field_value(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    op: @mutable |scalar|::ScalarOperation,
+    locals: @mutable |local_records|::Locals,
+    place: u64,
+    index: u64
+) -> bool {
+    let value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+    op.kind = |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
+    op.right = value.value;
+    value.ok && value.value != 0 && |local_records|::mark_write(locals, place, index)
+}
+
+// Keep the scalar values dense. A record operand names a separate
+// place and its destination range, just as a call names whole records.
+// Array elements already have a contiguous sequence of scalar operands.
+public machine read_initializers(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    locals: @mutable |local_records|::Locals,
+    records: @mutable |inputs|::Table,
+    op: @mutable |scalar|::ScalarOperation,
+    base: u64,
+    values: @mutable [u64],
+    remaining: u64
+) -> bool
+    terminates by remaining {
+    let skipped: u64 = op.record_arguments.fields as u64;
+    let index: u64 = op.argument_start +| op.argument_count;
+    let offset: u64 = op.argument_count +| skipped;
+    let first: u64 = base +| offset;
+    let slot: u64 = |local_records|::member_start(locals, first);
+    transition {
+        index > values.length || skipped > values.length - index -> false,
+        remaining == 0 -> skipped == values.length - index,
+        slot >= locals.member_count || slot >= locals.members.length -> false,
+        _ -> {
+            let member: |local_records|::Member = locals.members[slot];
+            let field: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            let tagged: bool = op.kind != |structural|::OP_ESTABLISH_SCALAR_CASE;
+            transition {
+                !field.ok || field.value == 0 || member.id != field.value || member.first != first -> false,
+                member.width == 0 || member.width > values.length - index - skipped -> false,
+                member.storage == 0 && !scalar_value(bytes, pos, tagged, values, index) -> false,
+                member.storage != 0 && (!tagged || !aggregate(bytes, pos, locals, records, op, member, offset, values, index)) -> false,
+                _ -> {
+                    match (op.record_arguments.fields as u64) == skipped {
+                        true -> {
+                            op.argument_count = op.argument_count +| member.width;
+                        },
+                        false -> {}
+                    };
+                    read_initializers(bytes, pos, locals, records, op, base, values, remaining - 1)
+                }
+            }
+        }
+    }
+
+    machine scalar_value(
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        tagged: bool,
+        values: @mutable [u64],
+        index: u64
+    ) -> bool {
+        transition {
+            index >= values.length || (tagged && !|row_fields|::byte_is(bytes, pos, |structural|::RECORD_FIELD_SCALAR)) -> false,
+            _ -> {
+                let value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+                values[index] = value.value;
+                value.ok && value.value != 0 && |row_fields|::byte_is(bytes, pos, 0)
+            }
+        }
+    }
+
+    machine aggregate(
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        locals: @mutable |local_records|::Locals,
+        records: @mutable |inputs|::Table,
+        op: @mutable |scalar|::ScalarOperation,
+        member: |local_records|::Member,
+        offset: u64,
+        values: @mutable [u64],
+        index: u64
+    ) -> bool {
+        transition |row_fields|::byte_is(bytes, pos, |structural|::RECORD_FIELD_STRUCTURAL) {
+            false -> false,
+            true -> {
+                mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+                mutable source: |operands|::StructuralArgument;
+                let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source);
+                pos.offset = reader.offset;
+                let place: u64 = source.place;
+                transition {
+                    status != |err|::CODEC_OK || source.access != |tags|::ACCESS_OWNED || source.path.len != 0 -> false,
+                    place == 0 || place > locals.slots.length || place == op.left -> false,
+                    _ -> {
+                        let home: |local_records|::Place = locals.slots[place - 1];
+                        transition {
+                            !home.live || home.storage != member.storage -> false,
+                            member.nested -> {
+                                let row: |inputs|::Input = |inputs|::Input {
+                                    place: place,
+                                    storage: member.storage,
+                                    count: member.width,
+                                    access: source.access,
+                                    destination_field: offset,
+                                    ..
+                                };
+                                home.count == member.width && |local_records|::pass_record(locals, place, source.access) && |inputs|::append(
+                                    records,
+                                    @mutable op.record_arguments,
+                                    row
+                                )
+                            },
+                            !home.explicit_elements && home.element.tag != 0 && home.extent == member.width -> {
+                                let row: |inputs|::Input = |inputs|::Input {
+                                    place: place,
+                                    storage: member.storage,
+                                    count: member.width,
+                                    access: source.access,
+                                    destination_field: offset,
+                                    ..
+                                };
+                                |local_records|::pass_record(locals, place, source.access) && |inputs|::append(records, @mutable op.record_arguments, row)
+                            },
+                            _ ->
+                                home.explicit_elements && home.element.tag != 0 && home.extent == member.width && home.argument_start <= index
+                                    && member.width <= index - home.argument_start && copy(values, home.argument_start, index, member.width)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy(
+        values: @mutable [u64],
+        source: u64,
+        dest: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            source >= dest || dest >= values.length -> false,
+            _ -> {
+                values[dest] = values[source];
+                copy(values, source + 1, dest + 1, remaining - 1)
+            }
+        }
+    }
+}
