@@ -5906,6 +5906,11 @@ fn builtin_atomic_and_fixed_width_integer_generic_instances_lower_and_fail_close
     );
 
     // Fail-closed negative twin: u<0> must be refused (invalid zero bit width).
+    // Lowering reads the written width as well as the prepared type.
+    syntax.expressions.replace_expression(
+        width_13_expr,
+        ExpressionNode::Integer(IntegerLiteral::from_value(0)),
+    );
     let const_0_ty = typed.type_pool.intern_const_u64(0);
     let u0_ty = typed
         .type_pool
@@ -5927,6 +5932,10 @@ fn builtin_atomic_and_fixed_width_integer_generic_instances_lower_and_fail_close
     );
 
     // Fail-closed negative twin: Atomic<f64> must be refused (float is not atomic-supported).
+    syntax.expressions.replace_expression(
+        width_13_expr,
+        ExpressionNode::Integer(IntegerLiteral::from_value(13)),
+    );
     typed.bind_type_reference_type(dense_index.type_reference_slot(u13_ref).unwrap(), u13_ty);
     typed.bind_expression_type(dense_index.expression_slot(ret_expr).unwrap(), u13_ty);
     let atomic_f64_ty = typed
