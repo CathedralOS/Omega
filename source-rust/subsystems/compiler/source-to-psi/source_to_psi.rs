@@ -119,9 +119,6 @@ fn try_portable_product(
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
     timings: &mut CompileTimings,
 ) -> Option<compile_product::SideTableCompiledProduct> {
-    if !SideTablePipelineRequest::is_product_stage_source_eligible(source) {
-        return None;
-    }
     // Stage timings and usage advisories into local accumulators so a declined portable
     // attempt leaves caller-visible metrics and advisories untouched.
     let mut observed = declaration_usage
@@ -532,9 +529,6 @@ pub fn inspect(source: StageSource<'_>, machine: &str) -> Result<PublishedPsi, V
         Ok(artifact)
     })
 }
-
-// @Note: no-op hook retained for CLI callers after core-store writes became synchronous.
-pub fn flush_pending_core_store_writes() {}
 
 pub use driver::compile_product::policy::declaration_lookup::opaque_representations::OpaqueRepresentationCopyDisposition;
 

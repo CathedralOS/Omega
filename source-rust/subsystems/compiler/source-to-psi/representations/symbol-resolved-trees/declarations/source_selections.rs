@@ -655,11 +655,7 @@ impl record_storage::Record for SpanPositions {
                 Ok(())
             })
         };
-        if self.entries.len() <= 1
-            || self.entries.windows(2).all(|pair| {
-                cmp_source_span_wire(pair[0].0, pair[1].0) != std::cmp::Ordering::Greater
-            })
-        {
+        if self.entries.is_sorted_by_key(|(span, _)| span_key(span)) {
             output.sequence(self.entries.len())?;
             for (key, slot) in &self.entries {
                 write_entry(output, *key, slot.as_slice())?;
@@ -671,7 +667,7 @@ impl record_storage::Record for SpanPositions {
             .iter()
             .map(|(key, slot)| (*key, slot.as_slice()))
             .collect();
-        entries.sort_unstable_by(|(a, _), (b, _)| cmp_source_span_wire(*a, *b));
+        entries.sort_unstable_by_key(|(span, _)| span_key(span));
         output.sequence(entries.len())?;
         for (key, positions) in entries {
             write_entry(output, key, positions)?;
@@ -752,30 +748,9 @@ impl SpanIndex {
     }
 }
 
-// Compare u64 values in LEB128 varint wire-byte order so `SpanPositions` and
-// `SpanIndex` emit the exact sorted key order of legacy `record_storage` maps
-// without allocating temporary encoded buffers.
-#[inline]
-fn cmp_var_u64(mut a: u64, mut b: u64) -> std::cmp::Ordering {
-    if a == b {
-        return std::cmp::Ordering::Equal;
-    }
-    loop {
-        let ba = if a >= 0x80 { (a as u8) | 0x80 } else { a as u8 };
-        let bb = if b >= 0x80 { (b as u8) | 0x80 } else { b as u8 };
-        if ba != bb {
-            return ba.cmp(&bb);
-        }
-        a >>= 7;
-        b >>= 7;
-    }
-}
-
-#[inline]
-fn cmp_source_span_wire(a: SourceSpan, b: SourceSpan) -> std::cmp::Ordering {
-    cmp_var_u64(a.source_id.0 as u64, b.source_id.0 as u64)
-        .then_with(|| cmp_var_u64(a.span.start as u64, b.span.start as u64))
-        .then_with(|| cmp_var_u64(a.span.end as u64, b.span.end as u64))
+// Use the same source order for a single batch and a merged index.
+fn span_key(span: &SourceSpan) -> (usize, usize, usize) {
+    (span.source_id.0, span.span.start, span.span.end)
 }
 
 impl record_storage::Record for SpanIndex {
@@ -802,10 +777,8 @@ impl record_storage::Record for SpanIndex {
                 sorted_keys.extend(map.keys().copied());
             }
             if sorted_keys.len() > 1 {
-                if !sorted_keys.is_sorted_by(|a, b| {
-                    cmp_source_span_wire(*a, *b) != std::cmp::Ordering::Greater
-                }) {
-                    sorted_keys.sort_unstable_by(|a, b| cmp_source_span_wire(*a, *b));
+                if !sorted_keys.is_sorted_by_key(span_key) {
+                    sorted_keys.sort_unstable_by_key(span_key);
                 }
                 sorted_keys.dedup();
             }
@@ -1442,15 +1415,7 @@ mod tests {
     }
 
     #[test]
-    fn shared_selection_batches_keep_legacy_record_bytes_and_refuse_bad_indexes() {
-        type LegacySpanPositions = std::collections::HashMap<SourceSpan, Vec<u32>>;
-        #[derive(record_storage::Record)]
-        struct LegacyIndex(LegacySpanPositions);
-        #[derive(record_storage::Record)]
-        struct LegacySelections {
-            rows: Vec<super::AuthoredDeclarationSelection>,
-            by_span: LegacyIndex,
-        }
+    fn shared_selection_batches_round_trip_and_refuse_bad_indexes() {
         let limits = record_storage::RecordLimits::default();
         let mut original = AuthoredDeclarationSelections::default();
         record_fixture(&mut original);
@@ -1464,26 +1429,28 @@ mod tests {
             .unwrap();
         original
             .record_resolved(
-                source_span(10, 14),
+                source_span(255, 256),
                 AuthoredDeclarationSelectionExposure::PublicInterface,
                 AuthoredDeclarationSelectionKind::TypeReference,
                 SymbolHandle::from_arena_index(6),
             )
             .unwrap();
-        let mut single_map = LegacySpanPositions::new();
-        for row in original.iter() {
-            single_map
-                .entry(row.source_span())
-                .or_default()
-                .push(row.occurrence_id().ordinal() as u32);
-        }
-        let single_legacy = LegacySelections {
-            rows: original.iter().copied().collect(),
-            by_span: LegacyIndex(single_map),
-        };
-        assert_eq!(
-            record_storage::encode(&original, limits).unwrap(),
-            record_storage::encode(&single_legacy, limits).unwrap(),
+        let single = record_storage::encode(&original, limits).unwrap();
+        let restored: AuthoredDeclarationSelections =
+            record_storage::decode(&single, limits).unwrap();
+        assert_eq!(restored, original);
+        let ordered = [
+            source_span(2, 6),
+            source_span(255, 256),
+            source_span(256, 260),
+        ];
+        assert!(
+            restored
+                .by_span
+                .maps()
+                .flat_map(super::SpanPositions::keys)
+                .copied()
+                .eq(ordered)
         );
         let mut fork = original.clone();
         fork.record_resolved(
@@ -1499,28 +1466,22 @@ mod tests {
             AuthoredDeclarationSelectionIntrinsic::CollectionLength,
         )
         .unwrap();
-        let mut map = LegacySpanPositions::new();
-        for row in fork.iter() {
-            map.entry(row.source_span())
-                .or_default()
-                .push(row.occurrence_id().ordinal() as u32);
-        }
-        let mut legacy = LegacySelections {
-            rows: fork.iter().copied().collect(),
-            by_span: LegacyIndex(map),
-        };
-        let bytes = record_storage::encode(&legacy, limits).unwrap();
-        assert_eq!(record_storage::encode(&fork, limits).unwrap(), bytes);
+        let bytes = record_storage::encode(&fork, limits).unwrap();
         let decoded: AuthoredDeclarationSelections =
             record_storage::decode(&bytes, limits).unwrap();
         assert_eq!(decoded, fork);
+        assert!(
+            decoded
+                .by_span
+                .maps()
+                .flat_map(super::SpanPositions::keys)
+                .copied()
+                .eq(ordered)
+        );
         assert_eq!(record_storage::encode(&decoded, limits).unwrap(), bytes);
-        let legacy_decoded: LegacySelections = record_storage::decode(&bytes, limits).unwrap();
-        assert_eq!(legacy_decoded.rows, legacy.rows);
 
-        let row_bytes =
-            legacy.rows.len() * std::mem::size_of::<super::AuthoredDeclarationSelection>();
-        let metadata = arena::RootedArena::<super::AuthoredDeclarationSelection>::decoded_record_metadata_bytes(legacy.rows.len()).unwrap();
+        let row_bytes = fork.len() * std::mem::size_of::<super::AuthoredDeclarationSelection>();
+        let metadata = arena::RootedArena::<super::AuthoredDeclarationSelection>::decoded_record_metadata_bytes(fork.len()).unwrap();
         let error = record_storage::decode::<AuthoredDeclarationSelections>(
             &bytes,
             record_storage::RecordLimits {
@@ -1537,21 +1498,16 @@ mod tests {
             )
             .is_err()
         );
-        legacy
-            .by_span
-            .0
-            .get_mut(&source_span(2, 6))
-            .unwrap()
-            .push(0);
-        let bad_index = record_storage::encode(&legacy, limits).unwrap();
+        fork.by_span.add(source_span(2, 6), 0);
+        let bad_index = record_storage::encode(&fork, limits).unwrap();
         assert!(
             record_storage::decode::<AuthoredDeclarationSelections>(&bad_index, limits)
                 .unwrap_err()
                 .to_string()
                 .contains("span index")
         );
-        legacy.by_span.0.clear();
-        let missing_index = record_storage::encode(&legacy, limits).unwrap();
+        fork.by_span = super::SpanIndex::default();
+        let missing_index = record_storage::encode(&fork, limits).unwrap();
         assert!(
             record_storage::decode::<AuthoredDeclarationSelections>(&missing_index, limits)
                 .unwrap_err()

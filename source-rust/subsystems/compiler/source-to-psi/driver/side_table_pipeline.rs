@@ -497,15 +497,6 @@ impl SideTablePipelineRequest {
         is_standalone_side_table_eligible(&source.product)
     }
 
-    /// Returns `true` when `source` (including multi-file and bundled-library
-    /// `omega::*` / `system::*` compilations with target/root-binding metadata)
-    /// is eligible to execute through `compile_stage_product` without legacy
-    /// `TypedTrees`, falling back only when Build-executed policy/native/reach
-    /// features require it.
-    pub fn is_product_stage_source_eligible(source: &crate::StageSource<'_>) -> bool {
-        is_product_side_table_eligible(&source.product)
-    }
-
     /// Builds a [`SideTablePipelineRequest`] from an already-parsed
     /// [`crate::StageSource`], materializing any deferred toolchain parses into
     /// a local syntax copy.
@@ -1399,19 +1390,6 @@ pub(crate) fn is_standalone_side_table_eligible(
         && product.realization_targets.is_empty()
         && product.declaration_scope.is_none()
         && product.build_accounting.is_none()
-}
-
-/// Returns `true` when `product` (including multi-file, bundled-library
-/// `omega::*` / `system::*`, and `Build`-opened `StageSource` compilations with
-/// policy, native bindings, reach ceilings, and Build accounting) is eligible
-/// to execute through `compile_product_via_side_tables` without legacy
-/// `TypedTrees`, failing closed to legacy only if any unsupported feature
-/// declines during side-table preparation or checking.
-// @Cleanup: returns `true` unconditionally after the legacy product-driver cutover.
-pub(crate) fn is_product_side_table_eligible(
-    _product: &crate::compile_product::ProductSourceInputs<'_>,
-) -> bool {
-    true
 }
 
 fn selected_root_binding<'product>(

@@ -15,42 +15,65 @@ pub(crate) struct SourceEnvelope {
     pub termination: TerminalCallableTermination,
 }
 
-// @Cleanup: legacy service lookup has been removed; ServiceMap now only
-// translates empty-reach envelopes and refuses any service ID lookup.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct ServiceMap;
-
-impl ServiceMap {
-    pub(crate) fn identity(&self, _id: semantic_vocabulary::ServiceId) -> Option<&str> {
-        None
-    }
-
-    pub(crate) fn service(
-        &self,
-        _context: semantic_vocabulary::MachineId,
-        _service: ServiceReachId,
-    ) -> terminal_check_tables::Checked<semantic_vocabulary::ServiceId> {
-        Err(crate::publication::identity(
-            _context,
-            "legacy service lookup removed",
-        ))
-    }
-
-    pub(crate) fn envelope(
+impl SourceEnvelope {
+    /// Applied service IDs come from the resolved signature and publication
+    /// tables. A source ID here has no binding and cannot be discarded.
+    pub(crate) fn lower(
         &self,
         context: semantic_vocabulary::MachineId,
-        envelope: &SourceEnvelope,
     ) -> terminal_check_tables::Checked<terminal_psi::TerminalCallableEnvelope> {
+        if !self.service_reach.is_empty() {
+            return Err(crate::publication::identity(
+                context,
+                "unresolved callable service reach",
+            ));
+        }
         Ok(terminal_psi::TerminalCallableEnvelope {
             service_reach: Vec::new(),
-            invocations: envelope
+            invocations: self
                 .invocations
                 .iter()
-                .map(|entry| entry.try_map_service(|service| self.service(context, *service)))
+                .map(|entry| {
+                    entry.try_map_service(|_| {
+                        Err(crate::publication::identity(
+                            context,
+                            "unresolved callable service invocation",
+                        ))
+                    })
+                })
                 .collect::<terminal_check_tables::Checked<_>>()?,
-            suspends: envelope.suspends,
-            blocks: envelope.blocks,
-            termination: envelope.termination.clone(),
+            suspends: self.suspends,
+            blocks: self.blocks,
+            termination: self.termination.clone(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn callable_envelope_refuses_unresolved_service_reach_and_invocations() {
+        let machine = semantic_vocabulary::MachineId::new(1).unwrap();
+        let service = ServiceReachId(1);
+        let mut envelope = SourceEnvelope {
+            service_reach: Vec::new(),
+            invocations: vec![SourceInvocation::Parameter(0)],
+            suspends: false,
+            blocks: false,
+            termination: TerminalCallableTermination::NotGuaranteed,
+        };
+        assert_eq!(
+            envelope.lower(machine).unwrap().invocations,
+            [terminal_psi::TerminalCallableInvocation::Parameter(0)]
+        );
+        envelope.service_reach.push(service);
+        assert!(envelope.lower(machine).is_err());
+        envelope.service_reach.clear();
+        envelope
+            .invocations
+            .push(SourceInvocation::Service(service));
+        assert!(envelope.lower(machine).is_err());
     }
 }

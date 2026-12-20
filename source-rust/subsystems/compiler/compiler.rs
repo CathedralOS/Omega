@@ -241,7 +241,7 @@ impl SideTableCheckedPackageSource {
     }
 }
 
-/// Review an eligible package's source end-to-end through the zero-`TypedTrees`
+/// Review a package's source end-to-end through the zero-`TypedTrees`
 /// additive side-table pipeline (`SideTablePipelineRequest::compile_stage_product`),
 /// returning a [`SideTableCheckedPackageSource`] whose [`AcceptedTerminalSummary`]
 /// plugs directly into `review_package_from_accepted_summary`.
@@ -253,12 +253,6 @@ pub fn review_package_source_via_side_tables(
     if source.product.subject != Some(inputs.root()) {
         return Err(vec![
             Diagnostic::error("package review and its deployment have different source subjects")
-                .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
-        ]);
-    }
-    if !SideTablePipelineRequest::is_product_stage_source_eligible(source) {
-        return Err(vec![
-            Diagnostic::error("package source is not eligible for side-table package review")
                 .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
         ]);
     }
@@ -354,7 +348,7 @@ pub struct SideTableReviewedPackage {
     pub component_assumptions: Vec<review_evidence::record::PackagePolicyComponentAssumption>,
 }
 
-/// Review an eligible package's source declarations, target providers, and
+/// Review a package's source declarations, target providers, and
 /// component assumptions end-to-end without constructing legacy `TypedTrees`.
 pub fn review_package_via_side_tables(
     source: &StageSource<'_>,
@@ -966,7 +960,7 @@ impl Program<'_> {
                 runtime_consent,
                 suppliers,
             } => {
-                if SideTablePipelineRequest::is_product_stage_source_eligible(&source) {
+                {
                     let mut observed_usage = declaration_usage
                         .as_ref()
                         .map(|_| DeclarationUsageAdvisories::default());
@@ -1510,10 +1504,6 @@ machine main() -> u64 { |scale|::double_value(|math_helpers|::increment(20u64)) 
         };
 
         let stage = build_stage();
-        assert!(SideTablePipelineRequest::is_product_stage_source_eligible(
-            &stage
-        ));
-
         let mut timings = CompileTimings::default();
         let mut usage = DeclarationUsageAdvisories::default();
         let compiled =
@@ -1562,6 +1552,7 @@ public boundary trait Clock {
     machine now() reaches none;
 }
 public machine main() -> u64 { 42u64 }
+public machine start() { }
 ";
         let core_text =
             "public boundary trait ProgramEntry {\n    machine run() reaches none;\n}\n";
@@ -1599,6 +1590,21 @@ public machine main() -> u64 { 42u64 }
                 DependencyScope::Product,
             )
             .clone();
+        let installed_root = std::path::PathBuf::from("toolchain/linux_x86_64");
+        let relative_source = "entry.omg";
+        let manifest_identity = "linux_x86_64";
+        let schema = "public boundary trait EntryBoundary { machine run() reaches none; }";
+        let entry_file = files
+            .add_checked_instance(
+                installed_root.join(relative_source),
+                schema,
+                installed_root.clone(),
+                None,
+                SourceOrigin::ToolchainContract,
+                SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .source_id;
         let source_map = Arc::new(files);
 
         let mut build_span = ProductEntryBinding {
@@ -1641,19 +1647,34 @@ public machine main() -> u64 { 42u64 }
             implementation: RootBindingSelection::AuthoredPath("main".to_owned()),
             source_span: build_span,
         }];
-        let targets = linux_targets();
+        let mut targets = linux_targets();
+        targets[0].boundary_schema = Some("linux_x86_64::EntryBoundary");
+        targets[0].entry_contract = Some(
+            source_compiler::compile_product::source_targets::SourceEntryContract {
+                manifest_identity,
+                relative_source,
+                installed_root,
+                package_owner: None,
+                source_digest: source_provenance::entry_contract_digest(
+                    manifest_identity,
+                    relative_source,
+                    schema.as_bytes(),
+                ),
+            },
+        );
 
         let parsed = ParsedStageSources::parse(
             Arc::clone(&source_map),
             vec![
                 core_file.source_id,
+                entry_file,
                 build_file.source_id,
                 product_file.source_id,
             ],
             Vec::new(),
         )
         .expect("parse Build-opened fixture");
-        let stage = StageSource {
+        let mut stage = StageSource {
             parsed: Box::new(parsed),
             product: ProductSourceInputs {
                 reach_policy: Default::default(),
@@ -1680,10 +1701,6 @@ public machine main() -> u64 { 42u64 }
             },
         };
 
-        assert!(SideTablePipelineRequest::is_product_stage_source_eligible(
-            &stage
-        ));
-
         let pkg_inputs = package_compilation::PackageCompilationInputs::new(
             package,
             package_compilation::BuildDeclarationKind::Package,
@@ -1696,6 +1713,20 @@ public machine main() -> u64 { 42u64 }
         )
         .expect("build PackageCompilationInputs");
         let mut timings = CompileTimings::default();
+        let Err(invalid_entry) =
+            review_package_source_via_side_tables(&stage, &pkg_inputs, &mut timings)
+        else {
+            panic!("a hosted entry returning u64 must be rejected");
+        };
+        assert_eq!(
+            invalid_entry[0].refusal_kind,
+            Some(diagnostics::DriverRefusalKind::EntryContractInvalid.into())
+        );
+        let valid_bindings = [ProductEntryBinding {
+            implementation: RootBindingSelection::AuthoredPath("start".to_owned()),
+            ..root_bindings[0].clone()
+        }];
+        stage.product.root_binding_requests = &valid_bindings;
         let checked = review_package_source_via_side_tables(&stage, &pkg_inputs, &mut timings)
             .expect("Build-opened StageSource should compile via side-table package review");
         assert_eq!(checked.subject(), package);
@@ -1923,10 +1954,6 @@ machine main() -> u64 { exported_add(41u64) }
         policy.insert_enabled_unsafe(policy.root, atoms);
         stage.product.reach_policy = Arc::new(policy);
 
-        assert!(SideTablePipelineRequest::is_product_stage_source_eligible(
-            &stage
-        ));
-
         let mut timings = CompileTimings::default();
         let compiled = compile_product_via_side_tables(&stage, None, None, &mut timings)
             .expect("stage with enabled unsafe atom compiles via side tables");
@@ -1958,10 +1985,6 @@ machine main() -> u64 { exported_add(41u64) }
             ..Default::default()
         };
         multi_pkg_stage.product.reach_policy = Arc::new(multi_policy);
-        assert!(SideTablePipelineRequest::is_product_stage_source_eligible(
-            &multi_pkg_stage
-        ));
-
         let pkg_inputs = package_compilation::PackageCompilationInputs::new(
             root_pkg,
             package_compilation::BuildDeclarationKind::Package,

@@ -207,10 +207,8 @@ impl CallableNamespace {
         records: &crate::lower::places::Records<'_>,
         boundaries: &crate::declare::boundaries::BoundaryNamespace,
         tables: &CheckTables,
-        services: &crate::publication::reach::ServiceMap,
         qualifications: &mut crate::qualifications::Qualifications,
         module: &mut TerminalModule,
-        _declarations: Option<()>,
     ) -> Checked<()> {
         let foreign = |reason: &str| crate::publication::identity(context, reason);
         let refuse = |reason: &str| Refusal {
@@ -346,7 +344,7 @@ impl CallableNamespace {
             };
             // A callable type's progress premises are its contract's
             // (termination.md, "Opaque progress profiles").
-            let mut envelope = services.envelope(context, &contract.envelope)?;
+            let mut envelope = contract.envelope.lower(context)?;
             if envelope.service_reach.is_empty()
                 && let crate::Ceiling::Authored(ref reaches) = contract.signature.reaches
                 && !reaches.is_empty()
@@ -411,7 +409,7 @@ impl CallableNamespace {
                     .as_ref()
                     .map(|envelope| {
                         // Each machine resolves its own applied reach rows.
-                        let mut envelope = services.envelope(machine, envelope)?;
+                        let mut envelope = envelope.lower(machine)?;
                         conditional_termination(module, machine, &mut envelope).map_err(refuse)?;
                         Ok(TerminalMachineEnvelope { machine, envelope })
                     })
@@ -425,7 +423,7 @@ impl CallableNamespace {
                 if row.accessor.is_some() {
                     return Ok(None);
                 }
-                services.envelope(context, &row.envelope).map(|envelope| {
+                row.envelope.lower(context).map(|envelope| {
                     Some(terminal_psi::TerminalBoundaryEnvelope { boundary, envelope })
                 })
             })
@@ -544,7 +542,6 @@ mod tests {
             &empty_bodies,
             std::iter::empty(),
             &[],
-            None,
             terminal_psi::TerminalIdentityTableBuilder::default(),
         )
         .expect("empty records declare");
@@ -553,7 +550,6 @@ mod tests {
         let outcomes = IdTable::default();
         let boundaries = crate::declare::boundaries::BoundaryNamespace::default();
         let tables = CheckTables::default();
-        let services = crate::publication::reach::ServiceMap;
         let mut qualifications = crate::qualifications::Qualifications::default();
         let mut module = TerminalModule::declarations();
         module.execution.callables.machine_envelopes.push(None);
@@ -565,10 +561,8 @@ mod tests {
                 &declared.records,
                 &boundaries,
                 &tables,
-                &services,
                 &mut qualifications,
                 &mut module,
-                None,
             )
             .expect_err("duplicate catalog publication must refuse");
         assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);

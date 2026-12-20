@@ -382,7 +382,6 @@ mod tests {
                         declaration_symbol_id: 1,
                         declaration_index: slot,
                         is_nested: false,
-                        conformance_owner: 0,
                         type_args: prepared_source::side_table::DenseSliceRange::default(),
                         type_arg_refs: prepared_source::side_table::DenseSliceRange::default(),
                         key_hash: 0,

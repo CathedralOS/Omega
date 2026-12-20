@@ -46,7 +46,6 @@ fn compile(source: PathBuf, output: &Path) {
         panic!("expected a compilation")
     };
     super::run(request, diagnostic);
-    package_compilation::flush_pending_core_store_writes();
 }
 
 #[test]

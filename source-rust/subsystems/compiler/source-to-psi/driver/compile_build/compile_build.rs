@@ -2620,7 +2620,7 @@ machine build(builder: @mutable Build) {
 
     fn load_installed_build_prelude(repo_root: &std::path::Path) -> Vec<(String, String)> {
         let prelude_path = repo_root.join(
-            "source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/installed_prelude.omg",
+            "source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/installed/installed_prelude.omg",
         );
         let text = std::fs::read_to_string(&prelude_path)
             .unwrap_or_else(|error| panic!("failed reading {}: {error}", prelude_path.display()));

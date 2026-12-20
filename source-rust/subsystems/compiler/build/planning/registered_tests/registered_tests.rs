@@ -1318,9 +1318,6 @@ machine test_multifile_and_library() reaches none {
                 automatic_discharge: source_compiler::AutomaticDischargeMode::Default,
             },
         };
-        assert!(
-            source_compiler::SideTablePipelineRequest::is_product_stage_source_eligible(&source)
-        );
 
         let mut timings = source_compiler::CompileTimings::default();
         let published = discover_and_publish_side_table_tests(&source, Some("test_"), &mut timings)

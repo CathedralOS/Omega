@@ -107,7 +107,6 @@ pub(crate) fn run(
         Ok(outcome) => outcome,
         Err(error) => exit_run_error(error, output, "Psi compile FAILED:"),
     };
-    package_compilation::flush_pending_core_store_writes();
     if let Some(directory) = outputs_directory {
         if keep {
             eprintln!("build dir kept: {}", outcome.build_dir.display());
