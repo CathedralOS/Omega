@@ -14506,14 +14506,28 @@ machine OmegaScalarCompiler::prove_assoc_add_le_slice(
     machine try_pair(row: OmegaBinaryExpressionSyntax) {
         transition guard >= 0 {
             true -> try_pair_guard(row)
-            _ -> try_enc_start(row)
+            _ -> try_op_facts(row, self.operand_fact_count)
         }
     }
     machine try_pair_guard(row: OmegaBinaryExpressionSyntax) {
         transition (self.guard_proves_add_le_slice_minus(row.right, other_arg, row.left, rslot, guard, truth, 0) == 1) ||
             (self.guard_proves_add_le_slice_minus(row.left, other_arg, row.right, rslot, guard, truth, 0) == 1) {
             true -> 1
+            _ -> try_op_facts(row, self.operand_fact_count)
+        }
+    }
+    machine try_op_facts(row: OmegaBinaryExpressionSyntax, cnt: i32) {
+        transition cnt > self.first_operand_fact {
+            true -> try_op_fact_row(row, cnt - 1, self.operand_facts[cnt - 1])
             _ -> try_enc_start(row)
+        }
+    }
+    machine try_op_fact_row(row: OmegaBinaryExpressionSyntax, idx: i32, fact: OmegaBranchFact) {
+        transition (fact.condition >= 0) &&
+            ((self.guard_proves_add_le_slice_minus(row.right, other_arg, row.left, rslot, fact.condition, fact.truth, 0) == 1) ||
+             (self.guard_proves_add_le_slice_minus(row.left, other_arg, row.right, rslot, fact.condition, fact.truth, 0) == 1)) {
+            true -> 1
+            _ -> try_op_facts(row, idx)
         }
     }
     machine try_enc_start(row: OmegaBinaryExpressionSyntax) {
