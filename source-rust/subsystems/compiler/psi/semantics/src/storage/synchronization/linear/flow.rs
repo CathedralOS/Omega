@@ -431,57 +431,50 @@ impl Analysis<'_> {
         };
         let envelope = &contract.envelope;
         let proof = &contract.proof;
-        let allowed_atoms: Vec<(
-            semantic_vocabulary::ServiceId,
-            &[semantic_vocabulary::ServiceId],
-        )> = if caller_holds_tokens {
-            Vec::new()
-        } else {
-            [
-                language_core::core_vocabulary::UnsafeAtom::BorrowMutabilityUpgrade,
-                language_core::core_vocabulary::UnsafeAtom::RawMemoryRead,
-                language_core::core_vocabulary::UnsafeAtom::RawMemoryWrite,
-            ]
-            .into_iter()
-            .filter_map(|atom| {
-                let service = self.module.retained_core_unsafe_service(atom).ok()??;
-                Some((service.id, service.parents.as_slice()))
-            })
-            .collect()
-        };
-        let reach_is_pure = |reach: &[semantic_vocabulary::ServiceId]| {
+        let has_no_wait_wake = |reach: &[semantic_vocabulary::ServiceId]| {
             reach.iter().all(|service_id| {
-                allowed_atoms.iter().any(|&(atom_id, parents)| {
-                    *service_id == atom_id
-                        || (parents.contains(service_id) && reach.contains(&atom_id))
+                self.module.service(*service_id).is_some_and(|service| {
+                    !self.module.is_core_wait_wake_service(service)
+                        && service.parents.iter().all(|parent| {
+                            self.module
+                                .service(*parent)
+                                .is_some_and(|row| !self.module.is_core_wait_wake_service(row))
+                        })
                 })
             })
         };
+        let services_allowed = if caller_holds_tokens {
+            envelope.service_reach.is_empty()
+                && envelope.invocations.is_empty()
+                && proof.published_service_ceiling.is_empty()
+                && proof.published_synchronous_entries.is_empty()
+                && proof.termination_premises.is_empty()
+                && proof
+                    .crash_routes
+                    .iter()
+                    .all(|route| route.cause != CrashCause::Trap)
+        } else {
+            has_no_wait_wake(&envelope.service_reach)
+                && has_no_wait_wake(&proof.published_service_ceiling)
+                && has_no_wait_wake(&proof.published_synchronous_entries)
+        };
         // A pure callback contract guarantees termination, never blocks/suspends,
-        // invokes no services, neither accepts nor returns linear synchronization
-        // tokens, and — when the caller holds tokens — reaches no services and
-        // carries no recoverable trap crashes. When the caller holds no tokens,
-        // non-waiting raw memory / mutability-upgrade services (with their
-        // `Unsafe` parent) and trap crashes cannot affect token progress.
+        // and neither accepts nor returns linear synchronization tokens. When the
+        // caller holds live tokens, the contract must also reach or invoke no
+        // services, carry no termination premises, and have no recoverable trap
+        // crashes. When the caller holds no tokens, non-waiting services (never
+        // `WaitWake`), trap crashes, and call-site-discharged termination
+        // premises cannot affect caller token progress.
         !envelope.suspends
             && !envelope.blocks
-            && reach_is_pure(&envelope.service_reach)
-            && envelope.invocations.is_empty()
+            && !proof.published_may_suspend
+            && !proof.published_may_block
             && matches!(
                 envelope.termination,
                 terminal_psi::TerminalCallableTermination::Terminates { .. }
             )
-            && !proof.published_may_suspend
-            && !proof.published_may_block
-            && reach_is_pure(&proof.published_service_ceiling)
-            && proof.published_synchronous_entries.is_empty()
             && proof.termination == Termination::Terminates
-            && proof.termination_premises.is_empty()
-            && (!caller_holds_tokens
-                || proof
-                    .crash_routes
-                    .iter()
-                    .all(|route| route.cause != CrashCause::Trap))
+            && services_allowed
             && contract
                 .structural_parameters
                 .iter()

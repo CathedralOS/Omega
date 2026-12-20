@@ -331,6 +331,22 @@ impl crate::TerminalModule {
             )
     }
 
+    /// Returns true when `service` is the verified bundled Core `WaitWake` service.
+    pub fn is_core_wait_wake_service(&self, service: &crate::ServiceDeclaration) -> bool {
+        use language_core::bundled_files::{BundledFile, core_revision};
+        use language_core::core_vocabulary::CoreVocabulary;
+        matches!(
+            self.bundled_service_role(
+                service,
+                BundledFile::CoreWaitWake,
+                &core_revision::WAIT_WAKE,
+                None,
+                false,
+            ),
+            Ok(CoreVocabulary::WaitWakeService)
+        )
+    }
+
     /// An unused source declaration has no retained service application. When
     /// present, verify the full installed marker and its parent before classifying it.
     pub fn retained_core_unsafe_service(
