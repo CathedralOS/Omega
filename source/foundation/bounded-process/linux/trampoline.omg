@@ -160,7 +160,29 @@ public machine decode_launch_header_and_rlimits(
                                 limit_count: limit_count,
                                 bytes_consumed: 12u64
                             },
-                        false -> decode_rlimits_loop(payload, 12u64, output_rlimits, limit_count, 0u64, create_private_files, has_current_dir, has_private_root)
+                        false ->
+                            match limit_count >(payload.length - 12u64) / 20u64 {
+                                true ->
+                                    DecodedLaunchHeader {
+                                        status: DECODE_ERR_TRUNCATED,
+                                        create_private_files: create_private_files,
+                                        has_current_dir: has_current_dir,
+                                        has_private_root: has_private_root,
+                                        limit_count: 0u64,
+                                        bytes_consumed: 12u64
+                                    },
+                                false ->
+                                    decode_rlimits_loop(
+                                        payload,
+                                        12u64,
+                                        output_rlimits,
+                                        limit_count,
+                                        0u64,
+                                        create_private_files,
+                                        has_current_dir,
+                                        has_private_root
+                                    )
+                            }
                     }
                 }
             }
@@ -302,11 +324,7 @@ public machine parse_scm_rights_cmsg_buffer(
                         match padding <= tail_space {
                             true -> {
                                 let next_offset: u64 = add_bounded(after_cmsg, padding, control_bytes.length);
-                                match control_bytes.length - next_offset < control_bytes.length - byte_offset {
-                                    true ->
-                                        walk_cmsgs(control_bytes, next_offset, output_descriptors, extraction.descriptors_parsed, extraction.overflowed_output),
-                                    false -> extraction
-                                }
+                                walk_cmsgs(control_bytes, next_offset, output_descriptors, extraction.descriptors_parsed, extraction.overflowed_output)
                             },
                             false -> extraction
                         }

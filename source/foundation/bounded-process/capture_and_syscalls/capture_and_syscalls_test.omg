@@ -240,10 +240,35 @@ public machine test_private_root_observations_validation_and_merge()
     ));
     require_true(flat_ro_flags[0u64] && !flat_ro_flags[1u64]);
 
-    // Negative twins: undersized byte slab and non-monotonic `ends` fail closed.
-    mutable tiny_bytes: [u8; 8];
-    let too_small: |cas|::FlatOutputPathsSummary = |cas|::build_flat_output_paths(ok_pool, @ok_outputs[..], @mutable tiny_bytes[..], @mutable flat_out_ends[..]);
-    require_true(!too_small.ok);
+    // Negative twins: undersized byte slab and out-of-bounds second slice fail closed atomically without mutating output buffers.
+    mutable tiny_bytes: [u8; 16] = [
+        165u8,
+        165u8,
+        165u8,
+        165u8,
+        165u8,
+        165u8,
+        165u8,
+        165u8,
+        165u8,
+        165u8,
+        165u8,
+        165u8,
+        165u8,
+        165u8,
+        165u8,
+        165u8
+    ];
+    mutable sentinel_ends: [u64; 2] = [777u64, 888u64];
+    let too_small: |cas|::FlatOutputPathsSummary = |cas|::build_flat_output_paths(ok_pool, @ok_outputs[..], @mutable tiny_bytes[..], @mutable sentinel_ends[..]);
+    require_true(!too_small.ok && too_small.path_count == 0u64 && too_small.byte_len == 0u64);
+    require_true(tiny_bytes[0u64] == 165u8 && tiny_bytes[10u64] == 165u8 && sentinel_ends[0u64] == 777u64 && sentinel_ends[1u64] == 888u64);
+    let oob_second: [|cas|::PrivateFileSlice; 2] = [
+        |cas|::PrivateFileSlice { start: 10u64, len: 4u64 },
+        |cas|::PrivateFileSlice { start: 30u64, len: 20u64 }
+    ];
+    let oob_flat: |cas|::FlatOutputPathsSummary = |cas|::build_flat_output_paths(ok_pool, @oob_second[..], @mutable tiny_bytes[..], @mutable sentinel_ends[..]);
+    require_true(!oob_flat.ok && tiny_bytes[0u64] == 165u8 && tiny_bytes[3u64] == 165u8 && sentinel_ends[0u64] == 777u64 && sentinel_ends[1u64] == 888u64);
     let bad_ends: [u64; 2] = [20u64, 10u64];
     let bad_slice: |cas|::FlatOutputPathSliceResult = |cas|::flat_output_paths_get_slice(@bad_ends[..], 2u64, 28u64, 1u64);
     require_true(!bad_slice.ok);

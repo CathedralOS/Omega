@@ -924,7 +924,33 @@ public machine build_flat_output_paths(
 ) -> FlatOutputPathsSummary {
     transition slices.length > out_ends.length {
         true -> FlatOutputPathsSummary { ok: false, path_count: 0u64, byte_len: 0u64 },
-        false -> pack_loop(src_pool, slices, out_bytes, out_ends, 0u64, 0u64)
+        false ->
+            match validate_slices_fit(src_pool, slices, out_bytes.length, 0u64, 0u64) {
+                false -> FlatOutputPathsSummary { ok: false, path_count: 0u64, byte_len: 0u64 },
+                true -> pack_loop(src_pool, slices, out_bytes, out_ends, 0u64, 0u64)
+            }
+    }
+
+    machine validate_slices_fit(
+        src: @[u8],
+        items: @[PrivateFileSlice],
+        out_capacity: u64,
+        idx: u64,
+        cursor: u64
+    ) -> bool
+        requires idx <= items.length
+        requires cursor <= out_capacity
+        terminates by items.length - idx {
+        transition idx < items.length {
+            false -> true,
+            true -> {
+                let item: PrivateFileSlice = items[idx];
+                transition item.start <= src.length && item.len <= src.length - item.start && item.len <= out_capacity - cursor {
+                    false -> false,
+                    true -> validate_slices_fit(src, items, out_capacity, idx + 1u64, cursor + item.len)
+                }
+            }
+        }
     }
 
     machine pack_loop(
