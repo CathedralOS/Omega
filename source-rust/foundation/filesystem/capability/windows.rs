@@ -279,7 +279,7 @@ fn encode_wide_component(name: &OsStr) -> io::Result<Vec<u16>> {
     if wide.is_empty()
         || wide
             .iter()
-            .any(|&c| c == 0 || c == b'/' as u16 || c == b'\\' as u16)
+            .any(|&c| c == 0 || c == b'/' as u16 || c == b'\\' as u16 || c == b':' as u16)
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -1588,24 +1588,26 @@ impl DirInner {
         }
     }
 
-    pub(super) fn remove_open_dir_all(self) -> io::Result<()> {
+    fn drain_non_dirs_and_collect_subdirs(&self) -> io::Result<Vec<OsString>> {
+        let mut subdirs = Vec::new();
         for entry in self.entries()? {
             let entry = entry?;
             let name = entry.file_name();
             let ftype = entry.file_type()?;
             if ftype.is_dir() {
-                let sub = DirInner {
-                    handle: Self::open_child_dir_nofollow(self.handle.as_raw_handle(), &name)?,
-                };
-                sub.remove_open_dir_all()?;
+                subdirs.push(name);
             } else {
                 self.remove_file(Path::new(&name))?;
             }
         }
+        Ok(subdirs)
+    }
+
+    fn delete_open_dir_handle(dir: Self) -> io::Result<()> {
         // Reopen this directory handle with an empty relative name and `DELETE`
         // access so we can unlink the directory itself without scanning its parent.
         let del = nt_create_relative(
-            self.handle.as_raw_handle(),
+            dir.handle.as_raw_handle(),
             &[],
             DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
             0,
@@ -1615,7 +1617,39 @@ impl DirInner {
         let _ = set_readonly_on_handle(del.as_raw_handle(), false);
         delete_handle(del.as_raw_handle())?;
         drop(del);
-        drop(self.handle);
+        drop(dir.handle);
+        Ok(())
+    }
+
+    pub(super) fn remove_open_dir_all(self) -> io::Result<()> {
+        struct PendingDir {
+            dir: DirInner,
+            subdirs: Vec<OsString>,
+        }
+
+        let root_subdirs = self.drain_non_dirs_and_collect_subdirs()?;
+        let mut stack = vec![PendingDir {
+            dir: self,
+            subdirs: root_subdirs,
+        }];
+        while let Some(top) = stack.last_mut() {
+            if let Some(child_name) = top.subdirs.pop() {
+                let child_dir = DirInner {
+                    handle: Self::open_child_dir_nofollow(
+                        top.dir.handle.as_raw_handle(),
+                        &child_name,
+                    )?,
+                };
+                let child_subdirs = child_dir.drain_non_dirs_and_collect_subdirs()?;
+                stack.push(PendingDir {
+                    dir: child_dir,
+                    subdirs: child_subdirs,
+                });
+            } else {
+                let finished = stack.pop().expect("non-empty removal stack");
+                Self::delete_open_dir_handle(finished.dir)?;
+            }
+        }
         Ok(())
     }
 
@@ -1777,6 +1811,7 @@ impl DirInner {
                 "cannot create symbolic link with trailing directory separator",
             ));
         }
+        let _ = encode_wide_component(leaf)?;
         let mut parent_path_units = vec![0u16; 260];
         let parent_path = loop {
             // SAFETY: `parent` is a live directory handle and `parent_path_units` is writable UTF-16 storage.

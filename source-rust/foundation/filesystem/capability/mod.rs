@@ -1545,5 +1545,54 @@ pub mod fs {
             dir.remove_dir_all("subdir/nested_moved/").unwrap();
             assert!(dir.symlink_metadata("subdir/nested_moved").is_err());
         }
+
+        #[test]
+        fn remove_open_dir_all_removes_deep_nested_tree() {
+            let test_directory =
+                TemporaryDirectory::create("capability-deep-remove", false).unwrap();
+            let root =
+                Dir::open_ambient_dir(test_directory.path(), super::super::ambient_authority())
+                    .unwrap();
+            root.create_dir("deep").unwrap();
+            let mut current = root.open_dir_nofollow("deep").unwrap();
+            let mut create = OpenOptions::new();
+            create.write(true).create_new(true);
+            for depth in 0..48 {
+                let mut file = current.open_with("leaf.txt", &create).unwrap();
+                file.write_all(b"payload").unwrap();
+                let next_name = format!("d{depth}");
+                current.create_dir(&next_name).unwrap();
+                current = current.open_dir_nofollow(&next_name).unwrap();
+            }
+            drop(current);
+
+            root.open_dir_nofollow("deep")
+                .unwrap()
+                .remove_open_dir_all()
+                .unwrap();
+            assert!(root.symlink_metadata("deep").is_err());
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn windows_rejects_alternate_data_stream_components() {
+            let test_directory =
+                TemporaryDirectory::create("capability-windows-ads", false).unwrap();
+            let dir =
+                Dir::open_ambient_dir(test_directory.path(), super::super::ambient_authority())
+                    .unwrap();
+            let mut create = OpenOptions::new();
+            create.write(true).create(true);
+            for bad in ["file.txt:stream", "file.txt::$DATA", ":stream"] {
+                assert_eq!(
+                    dir.open_with(bad, &create).unwrap_err().kind(),
+                    io::ErrorKind::InvalidInput
+                );
+                assert_eq!(
+                    dir.create_dir(bad).unwrap_err().kind(),
+                    io::ErrorKind::InvalidInput
+                );
+            }
+        }
     }
 }
