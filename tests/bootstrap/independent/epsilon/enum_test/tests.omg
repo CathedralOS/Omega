@@ -1,0 +1,58 @@
+// Pure unit tests for `epsilon_enum_test` (`omega run --tests`).
+
+use controls.omg as controls_mod;
+use enum_test.omg as enum_mod;
+use {epsilon_bootstrap_common}/bytes.omg as byte_buffer;
+
+public trait EnumTestUnitTests {
+    machine run()
+        terminates?
+        reaches none
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_byte_class_output_and_edges()
+    satisfies EnumTestUnitTests::run
+    terminates?
+    reaches none
+    crashes? Trap {
+    let zero_row: [u8; 12] = |enum_mod|::byte_class_output_for_byte(0u8);
+    require_true(zero_row[0] == 0u8 && zero_row[3] == 0u8);
+
+    let space_row: [u8; 12] = |enum_mod|::byte_class_output_for_byte(32u8);
+    require_true(space_row[0] == 1u8 && space_row[1] == 0u8);
+
+    let hex_f_row: [u8; 12] = |enum_mod|::byte_class_output_for_byte(70u8);
+    require_true(hex_f_row[1] == 1u8 && hex_f_row[2] == 1u8 && hex_f_row[3] == 16u8 && hex_f_row[7] == 1u8 && hex_f_row[11] == 1u8);
+
+    let digit_5_row: [u8; 12] = |enum_mod|::byte_class_output_for_byte(53u8);
+    require_true(digit_5_row[3] == 6u8 && digit_5_row[4] == 0u8 && digit_5_row[5] == 1u8 && digit_5_row[6] == 1u8 && digit_5_row[7] == 1u8);
+
+    let eval_frame: [u8; 6] = |controls_mod|::encode_eval_rejection_frame(18u32, 258u32);
+    require_true(eval_frame[0] == 2u8 && eval_frame[1] == 18u8 && eval_frame[2] == 2u8 && eval_frame[3] == 1u8 && eval_frame[4] == 0u8 && eval_frame[5] == 0u8);
+
+    let exit_42: [u8; 5] = |controls_mod|::encode_exit42_prefix();
+    require_true(exit_42[0] == 0u8 && exit_42[1] == 42u8 && exit_42[4] == 0u8);
+
+    let exit_0: [u8; 5] = |controls_mod|::encode_exit0_prefix();
+    require_true(exit_0[0] == 0u8 && exit_0[1] == 0u8 && exit_0[4] == 0u8);
+
+    let sample: @[u8] = "return omega_digit_in_base(value, selected);";
+    require_true(|byte_buffer|::bytes_count(sample, "omega_digit_in_base(value, selected)") == 1u64);
+    match |byte_buffer|::bytes_find_from(sample, "omega_digit_in_base(value, selected)", 0u64) {
+        |byte_buffer|::FindOutcome::Missing -> require_true(false),
+        |byte_buffer|::FindOutcome::Found { offset } -> require_true(offset == 7u64)
+    }
+}

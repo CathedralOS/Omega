@@ -128,7 +128,7 @@ bound support section. Both compilations run in the source-built tools.
 set -euo pipefail
 out=$(mktemp -d)
 tests/bootstrap/linux_x86_64/bootstrap --delta . "$out/host"
-parts=tests/bootstrap/independent/epsilon/composition.py
+parts=tests/bootstrap/independent/epsilon/composition.py  # or built from composition_cli/build.omg
 support=bootstrap/delta/compiler/support
 awk '$1 == "member" {print $5}' "$support/support.gamma.sources" |
     while read -r name; do cat "$support/$name"; done > "$out/support.gamma"

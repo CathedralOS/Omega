@@ -1,0 +1,168 @@
+// CLI entrypoint matching `tests/bootstrap/independent/epsilon/composition.py`:
+//   composition compiler  -> writes the Delta compiler source to stdout
+//   composition program   -> reads a compiler observation from stdin and writes runnable Delta
+
+use {epsilon_bootstrap_common}/bytes.omg as byte_buffer;
+use {epsilon_bootstrap_common}/composition.omg as comp;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public machine main()
+    blocks?
+    terminates?
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardInput + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |process_exit|::ProcessExit + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_buffer|::arg_list_collect() {
+        |byte_buffer|::ArgListOutcome::Failed -> {
+            |byte_buffer|::write_stderr_line("composition: failed to read arguments");
+            |process_exit|::ProcessExit::exit_process(1i32);
+        },
+        |byte_buffer|::ArgListOutcome::Ok { list as args } -> {
+            let exit_code: i32 = match args.count != 1u64 {
+                true -> {
+                    |byte_buffer|::write_stderr_line("usage: composition {compiler,program}");
+                    2i32
+                },
+                false -> {
+                    let arena_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@args.arena.run);
+                    let span_0: |byte_buffer|::ArgSpan = |byte_buffer|::arg_list_span(@args, 0u64);
+                    match span_0.valid && span_0.start <= arena_raw.length && span_0.length <= arena_raw.length - span_0.start {
+                        false -> 2i32,
+                        true -> {
+                            let cmd: @[u8] = @arena_raw[span_0.start..span_0.start + span_0.length];
+                            let is_compiler: bool = |byte_buffer|::bytes_equal(cmd, "compiler");
+                            let is_program: bool = |byte_buffer|::bytes_equal(cmd, "program");
+                            match is_compiler || is_program {
+                                false -> {
+                                    |byte_buffer|::write_stderr_line("usage: composition {compiler,program}");
+                                    2i32
+                                },
+                                true -> blocks? run_command(is_compiler)
+                            }
+                        }
+                    }
+                }
+            };
+            |byte_buffer|::arg_list_close(move args);
+            |process_exit|::ProcessExit::exit_process(exit_code);
+        }
+    }
+
+    machine run_command(
+        is_compiler: bool
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardInput + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        match |byte_buffer|::buffer_open(4096u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> 1i32,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as root_init } ->
+                match blocks? |byte_buffer|::find_repo_root(move root_init) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_r } -> {
+                        |byte_buffer|::buffer_close(move kept_r);
+                        |byte_buffer|::write_stderr_line("composition: failed to locate repository root");
+                        1i32
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as root_buf } -> {
+                        let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@root_buf.run);
+                        let root_len: u64 = |byte_buffer|::min_u64(root_buf.length, root_raw.length);
+                        let root_slice: @[u8] = @root_raw[0..root_len];
+                        let code: i32 = match is_compiler {
+                            true -> blocks? emit_compiler(root_slice),
+                            false -> blocks? emit_program(root_slice)
+                        };
+                        |byte_buffer|::buffer_close(move root_buf);
+                        code
+                    }
+                }
+        }
+    }
+
+    machine emit_compiler(
+        repo_root: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        match |byte_buffer|::buffer_open(65536u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> 1i32,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as out_init } ->
+                match blocks? |comp|::compiler_source(repo_root, false, "", move out_init) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        |byte_buffer|::write_stderr_line("composition: failed to materialize compiler source");
+                        1i32
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready } -> {
+                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready.run);
+                        let byte_length: u64 = |byte_buffer|::min_u64(ready.length, raw.length);
+                        let ok: bool = |byte_buffer|::write_stdout_exact(@raw[0..byte_length]);
+                        |byte_buffer|::buffer_close(move ready);
+                        match ok {
+                            true -> 0i32,
+                            false -> 1i32
+                        }
+                    }
+                }
+        }
+    }
+
+    machine emit_program(
+        repo_root: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardInput + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        match |byte_buffer|::buffer_open(65536u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> 1i32,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as in_init } ->
+                match blocks? |byte_buffer|::read_stdin_exact(move in_init) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        |byte_buffer|::write_stderr_line("composition: failed to read stdin");
+                        1i32
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as obs_buf } ->
+                        match |byte_buffer|::buffer_open(65536u64) {
+                            |byte_buffer|::BufferOpenOutcome::Failed -> {
+                                |byte_buffer|::buffer_close(move obs_buf);
+                                1i32
+                            },
+                            |byte_buffer|::BufferOpenOutcome::Ok { buffer as out_init } -> {
+                                let obs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@obs_buf.run);
+                                let obs_len: u64 = |byte_buffer|::min_u64(obs_buf.length, obs_raw.length);
+                                let linked: |byte_buffer|::BufferGrowOutcome = blocks? |comp|::linked_program(repo_root, @obs_raw[0..obs_len], move out_init);
+                                |byte_buffer|::buffer_close(move obs_buf);
+                                match linked {
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_out } -> {
+                                        |byte_buffer|::buffer_close(move kept_out);
+                                        |byte_buffer|::write_stderr_line("unexpected or refused compiler output");
+                                        1i32
+                                    },
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready } -> {
+                                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready.run);
+                                        let byte_length: u64 = |byte_buffer|::min_u64(ready.length, raw.length);
+                                        let ok: bool = |byte_buffer|::write_stdout_exact(@raw[0..byte_length]);
+                                        |byte_buffer|::buffer_close(move ready);
+                                        match ok {
+                                            true -> 0i32,
+                                            false -> 1i32
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}

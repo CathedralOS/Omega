@@ -1,0 +1,53 @@
+// Pure DCOUT failure-frame encoder for `delta_syntax`.
+
+public machine encode_dcout_frame(
+    tag: u8,
+    code: u32,
+    position: u64,
+    limit: u64,
+    requested: u64
+) -> [u8; 40]
+    reaches none {
+    [
+        255u8,
+        68u8,
+        67u8,
+        79u8,
+        85u8,
+        84u8,
+        1u8,
+        0u8,
+        tag,
+        1u8,
+        0u8,
+        0u8,
+        (code & 255u32) as u8,
+        ((code >> 8u32) & 255u32) as u8,
+        ((code >> 16u32) & 255u32) as u8,
+        ((code >> 24u32) & 255u32) as u8,
+        (position & 255u64) as u8,
+        ((position >> 8u64) & 255u64) as u8,
+        ((position >> 16u64) & 255u64) as u8,
+        ((position >> 24u64) & 255u64) as u8,
+        ((position >> 32u64) & 255u64) as u8,
+        ((position >> 40u64) & 255u64) as u8,
+        ((position >> 48u64) & 255u64) as u8,
+        ((position >> 56u64) & 255u64) as u8,
+        (limit & 255u64) as u8,
+        ((limit >> 8u64) & 255u64) as u8,
+        ((limit >> 16u64) & 255u64) as u8,
+        ((limit >> 24u64) & 255u64) as u8,
+        ((limit >> 32u64) & 255u64) as u8,
+        ((limit >> 40u64) & 255u64) as u8,
+        ((limit >> 48u64) & 255u64) as u8,
+        ((limit >> 56u64) & 255u64) as u8,
+        (requested & 255u64) as u8,
+        ((requested >> 8u64) & 255u64) as u8,
+        ((requested >> 16u64) & 255u64) as u8,
+        ((requested >> 24u64) & 255u64) as u8,
+        ((requested >> 32u64) & 255u64) as u8,
+        ((requested >> 40u64) & 255u64) as u8,
+        ((requested >> 48u64) & 255u64) as u8,
+        ((requested >> 56u64) & 255u64) as u8
+    ]
+}

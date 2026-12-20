@@ -1,0 +1,79 @@
+// Pure wire frame encoders for `delta_profiles`.
+
+public machine encode_header_frame(
+    profile: u32,
+    length_value: u32
+) -> [u8; 16]
+    reaches none {
+    [
+        68u8,
+        67u8,
+        82u8,
+        69u8,
+        81u8,
+        1u8,
+        0u8,
+        0u8,
+        (profile & 255u32) as u8,
+        ((profile >> 8u32) & 255u32) as u8,
+        ((profile >> 16u32) & 255u32) as u8,
+        ((profile >> 24u32) & 255u32) as u8,
+        (length_value & 255u32) as u8,
+        ((length_value >> 8u32) & 255u32) as u8,
+        ((length_value >> 16u32) & 255u32) as u8,
+        ((length_value >> 24u32) & 255u32) as u8
+    ]
+}
+
+public machine encode_failure_frame(
+    tag: u8,
+    space: u8,
+    code: u32,
+    coordinate: u64,
+    limit_value: u64,
+    requested_value: u64
+) -> [u8; 40]
+    reaches none {
+    [
+        255u8,
+        68u8,
+        67u8,
+        79u8,
+        85u8,
+        84u8,
+        1u8,
+        0u8,
+        tag,
+        space,
+        0u8,
+        0u8,
+        (code & 255u32) as u8,
+        ((code >> 8u32) & 255u32) as u8,
+        ((code >> 16u32) & 255u32) as u8,
+        ((code >> 24u32) & 255u32) as u8,
+        (coordinate & 255u64) as u8,
+        ((coordinate >> 8u64) & 255u64) as u8,
+        ((coordinate >> 16u64) & 255u64) as u8,
+        ((coordinate >> 24u64) & 255u64) as u8,
+        ((coordinate >> 32u64) & 255u64) as u8,
+        ((coordinate >> 40u64) & 255u64) as u8,
+        ((coordinate >> 48u64) & 255u64) as u8,
+        ((coordinate >> 56u64) & 255u64) as u8,
+        (limit_value & 255u64) as u8,
+        ((limit_value >> 8u64) & 255u64) as u8,
+        ((limit_value >> 16u64) & 255u64) as u8,
+        ((limit_value >> 24u64) & 255u64) as u8,
+        ((limit_value >> 32u64) & 255u64) as u8,
+        ((limit_value >> 40u64) & 255u64) as u8,
+        ((limit_value >> 48u64) & 255u64) as u8,
+        ((limit_value >> 56u64) & 255u64) as u8,
+        (requested_value & 255u64) as u8,
+        ((requested_value >> 8u64) & 255u64) as u8,
+        ((requested_value >> 16u64) & 255u64) as u8,
+        ((requested_value >> 24u64) & 255u64) as u8,
+        ((requested_value >> 32u64) & 255u64) as u8,
+        ((requested_value >> 40u64) & 255u64) as u8,
+        ((requested_value >> 48u64) & 255u64) as u8,
+        ((requested_value >> 56u64) & 255u64) as u8
+    ]
+}

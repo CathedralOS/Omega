@@ -1,0 +1,37 @@
+// Pure unit tests for `delta_profiles` wire frames (`omega run --tests`).
+
+use frames.omg as frames_mod;
+
+public trait DeltaProfilesTests {
+    machine run()
+        terminates?
+        reaches none
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_header_and_failure_frames()
+    satisfies DeltaProfilesTests::run
+    terminates?
+    reaches none
+    crashes? Trap {
+    let header_frame: [u8; 16] = |frames_mod|::encode_header_frame(2u32, 67108864u32);
+    require_true(header_frame[0] == 68u8 && header_frame[4] == 81u8 && header_frame[5] == 1u8);
+    require_true(header_frame[8] == 2u8 && header_frame[15] == 4u8);
+
+    let failure_frame: [u8; 40] = |frames_mod|::encode_failure_frame(2u8, 4u8, 1u32, 12u64, 4194304u64, 4294967297u64);
+    require_true(failure_frame[0] == 255u8 && failure_frame[1] == 68u8 && failure_frame[5] == 84u8);
+    require_true(failure_frame[8] == 2u8 && failure_frame[9] == 4u8 && failure_frame[12] == 1u8);
+    require_true(failure_frame[16] == 12u8 && failure_frame[32] == 1u8 && failure_frame[36] == 1u8);
+}

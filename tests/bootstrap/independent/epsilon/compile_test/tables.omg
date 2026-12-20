@@ -1,0 +1,195 @@
+// Pure scalar-control and keyword-code tables for `epsilon_compile_test`.
+
+public const CONTROLS_COUNT: u64 = 26u64;
+public const KEYWORD_CODE_COUNT: u64 = 16u64;
+
+public machine scalar_control_name(
+    control_index: u64
+) -> @[u8]
+    reaches none {
+    transition control_index {
+        0u64 -> "count",
+        1u64 -> "call",
+        2u64 -> "add_overflow",
+        3u64 -> "subtract_overflow",
+        4u64 -> "multiply_overflow",
+        5u64 -> "negate_overflow",
+        6u64 -> "divide_zero",
+        7u64 -> "remainder_zero",
+        8u64 -> "divide_overflow",
+        9u64 -> "remainder_overflow",
+        10u64 -> "shift_range",
+        11u64 -> "shift_negative",
+        12u64 -> "short_and",
+        13u64 -> "short_or",
+        14u64 -> "bad_guard",
+        15u64 -> "bad_right_guard",
+        16u64 -> "no_arm",
+        17u64 -> "bitwise",
+        18u64 -> "bit_or",
+        19u64 -> "compare",
+        20u64 -> "negative_or",
+        21u64 -> "negative_and",
+        22u64 -> "negative_xor",
+        23u64 -> "shift_odd",
+        24u64 -> "shift_min",
+        _ -> "shift_wrap"
+    }
+}
+
+public machine scalar_control_argument(
+    control_index: u64
+) -> @[u8]
+    reaches none {
+    transition control_index {
+        0u64 -> "5",
+        1u64 -> "5",
+        _ -> ""
+    }
+}
+
+public machine scalar_control_is_trap(
+    control_index: u64
+) -> bool
+    reaches none {
+    transition control_index {
+        0u64 -> false,
+        1u64 -> false,
+        2u64 -> true,
+        3u64 -> true,
+        4u64 -> true,
+        5u64 -> true,
+        6u64 -> true,
+        7u64 -> true,
+        8u64 -> true,
+        9u64 -> true,
+        10u64 -> true,
+        11u64 -> true,
+        12u64 -> false,
+        13u64 -> false,
+        14u64 -> true,
+        15u64 -> true,
+        16u64 -> true,
+        17u64 -> false,
+        18u64 -> false,
+        19u64 -> false,
+        20u64 -> false,
+        21u64 -> false,
+        22u64 -> false,
+        23u64 -> false,
+        24u64 -> false,
+        25u64 -> false,
+        _ -> false
+    }
+}
+
+public machine scalar_control_trap_code(
+    control_index: u64
+) -> u8
+    reaches none {
+    transition control_index {
+        2u64 -> 1u8,
+        3u64 -> 1u8,
+        4u64 -> 1u8,
+        5u64 -> 1u8,
+        6u64 -> 2u8,
+        7u64 -> 2u8,
+        8u64 -> 3u8,
+        9u64 -> 3u8,
+        10u64 -> 4u8,
+        11u64 -> 4u8,
+        14u64 -> 7u8,
+        15u64 -> 7u8,
+        _ -> 9u8
+    }
+}
+
+public machine scalar_control_value(
+    control_index: u64
+) -> i32
+    reaches none {
+    transition control_index {
+        0u64 -> 5i32,
+        1u64 -> 6i32,
+        12u64 -> 0i32,
+        13u64 -> 1i32,
+        17u64 -> -2147483393i32,
+        18u64 -> 19i32,
+        19u64 -> 4i32,
+        20u64 -> -1431655766i32,
+        21u64 -> -2004318072i32,
+        22u64 -> 1717986918i32,
+        23u64 -> -3i32,
+        24u64 -> -2147483648i32,
+        _ -> -2147483648i32
+    }
+}
+
+public machine scalar_control_value_u32(
+    control_index: u64
+) -> u32
+    reaches none {
+    transition control_index {
+        0u64 -> 5u32,
+        1u64 -> 6u32,
+        12u64 -> 0u32,
+        13u64 -> 1u32,
+        17u64 -> 2147483903u32,
+        18u64 -> 19u32,
+        19u64 -> 4u32,
+        20u64 -> 2863311530u32,
+        21u64 -> 2290649224u32,
+        22u64 -> 1717986918u32,
+        23u64 -> 4294967293u32,
+        24u64 -> 2147483648u32,
+        _ -> 2147483648u32
+    }
+}
+
+public machine keyword_code(
+    keyword_index: u64
+) -> u8
+    reaches none {
+    transition keyword_index {
+        0u64 -> 10u8,
+        1u64 -> 11u8,
+        2u64 -> 12u8,
+        3u64 -> 13u8,
+        4u64 -> 14u8,
+        5u64 -> 16u8,
+        6u64 -> 17u8,
+        7u64 -> 18u8,
+        8u64 -> 19u8,
+        9u64 -> 20u8,
+        10u64 -> 21u8,
+        11u64 -> 22u8,
+        12u64 -> 23u8,
+        13u64 -> 24u8,
+        14u64 -> 25u8,
+        _ -> 26u8
+    }
+}
+
+public machine keyword_word(
+    keyword_index: u64
+) -> @[u8]
+    reaches none {
+    transition keyword_index {
+        0u64 -> "boundary",
+        1u64 -> "trait",
+        2u64 -> "data",
+        3u64 -> "case",
+        4u64 -> "machine",
+        5u64 -> "transition",
+        6u64 -> "let",
+        7u64 -> "return",
+        8u64 -> "assert",
+        9u64 -> "true",
+        10u64 -> "false",
+        11u64 -> "self",
+        12u64 -> "mutable",
+        13u64 -> "i32",
+        14u64 -> "u8",
+        _ -> "never"
+    }
+}

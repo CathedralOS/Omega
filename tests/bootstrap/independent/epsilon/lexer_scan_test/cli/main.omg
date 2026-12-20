@@ -1,0 +1,159 @@
+// CLI entry for `lexer_scan_test` (`tests/bootstrap/independent/epsilon/lexer_scan_test.py`).
+
+use {epsilon_bootstrap_common}/bytes.omg as byte_buffer;
+use {epsilon_lexer_scan_test}/lexer_scan_test.omg as scan_mod;
+use {epsilon_lexer_scan_test}/runner.omg as runner_mod;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public machine main()
+    blocks?
+    terminates?
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    match |byte_buffer|::arg_list_collect() {
+        |byte_buffer|::ArgListOutcome::Failed -> {
+            _ = blocks? |byte_buffer|::write_stderr_line("lexer_scan_test: failed to read arguments");
+            |proc_exit|::ProcessExit::exit_process(1i32);
+        },
+        |byte_buffer|::ArgListOutcome::Ok { list as args } -> {
+            transition args.count == 2u64 {
+                false -> {
+                    |byte_buffer|::arg_list_close(move args);
+                    _ = blocks? |byte_buffer|::write_stderr_line("usage: lexer_scan_test --dump-batches <output_dir> | <stages_dir> <work_dir>");
+                    |proc_exit|::ProcessExit::exit_process(2i32);
+                },
+                true -> {
+                    let span_first: |byte_buffer|::ArgSpan = |byte_buffer|::arg_list_span(@args, 0u64);
+                    let span_second: |byte_buffer|::ArgSpan = |byte_buffer|::arg_list_span(@args, 1u64);
+                    let arena_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@args.arena.run);
+                    let valid: bool = span_first.valid && span_first.start <= arena_raw.length && span_first.length <= arena_raw.length - span_first.start
+                        && span_second.valid && span_second.start <= arena_raw.length && span_second.length <= arena_raw.length - span_second.start;
+                    match valid {
+                        false -> {
+                            |byte_buffer|::arg_list_close(move args);
+                            _ = blocks? |byte_buffer|::write_stderr_line("usage: lexer_scan_test --dump-batches <output_dir> | <stages_dir> <work_dir>");
+                            |proc_exit|::ProcessExit::exit_process(2i32);
+                        },
+                        true -> {
+                            let arg1: @[u8] = @arena_raw[span_first.start..span_first.start + span_first.length];
+                            let arg2: @[u8] = @arena_raw[span_second.start..span_second.start + span_second.length];
+                            match |byte_buffer|::bytes_equal(arg1, "--dump-batches") {
+                                true ->
+                                    match |byte_buffer|::is_option_arg(arg2) {
+                                        true -> {
+                                            |byte_buffer|::arg_list_close(move args);
+                                            _ = blocks? |byte_buffer|::write_stderr_line("usage: lexer_scan_test --dump-batches <output_dir> | <stages_dir> <work_dir>");
+                                            |proc_exit|::ProcessExit::exit_process(2i32);
+                                        },
+                                        false -> {
+                                            let ok: bool = blocks? run_dump(arg2);
+                                            |byte_buffer|::arg_list_close(move args);
+                                            match ok {
+                                                false -> |proc_exit|::ProcessExit::exit_process(1i32),
+                                                true -> |proc_exit|::ProcessExit::exit_process(0i32)
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match |byte_buffer|::is_option_arg(arg1) || |byte_buffer|::is_option_arg(arg2) {
+                                        true -> {
+                                            |byte_buffer|::arg_list_close(move args);
+                                            _ = blocks? |byte_buffer|::write_stderr_line("usage: lexer_scan_test --dump-batches <output_dir> | <stages_dir> <work_dir>");
+                                            |proc_exit|::ProcessExit::exit_process(2i32);
+                                        },
+                                        false -> {
+                                            let ok: bool = blocks? verify_stage_bins(arg1, arg2);
+                                            |byte_buffer|::arg_list_close(move args);
+                                            match ok {
+                                                false -> |proc_exit|::ProcessExit::exit_process(1i32),
+                                                true -> |proc_exit|::ProcessExit::exit_process(0i32)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_dump(
+        output_dir: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let dir_ok: bool = blocks? ensure_dir_created(output_dir);
+        transition dir_ok {
+            false -> false,
+            true -> blocks? |scan_mod|::dump_batches(output_dir)
+        }
+    }
+
+    machine ensure_dir_created(
+        directory_path: @[u8]
+    ) -> bool
+        blocks?
+        reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        transition |byte_obs|::no_nul(directory_path) {
+            false -> false,
+            true ->
+                match blocks? |fs|::Filesystem::create_dir_all(directory_path as + |paths|::Path) {
+                    |fs|::UnitResult::Ok -> true,
+                    |fs|::UnitResult::Error { .. } -> false
+                }
+        }
+    }
+
+    machine verify_stage_bins(
+        stages_dir: @[u8],
+        work_dir: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let dir_ok: bool = blocks? ensure_dir_created(work_dir);
+        transition dir_ok {
+            false -> false,
+            true -> {
+                let dumped: bool = blocks? |scan_mod|::dump_batches(work_dir);
+                match dumped {
+                    false -> false,
+                    true ->
+                        match |byte_buffer|::buffer_open(4096u64) {
+                            |byte_buffer|::BufferOpenOutcome::Failed -> false,
+                            |byte_buffer|::BufferOpenOutcome::Ok { buffer as root_init } ->
+                                match blocks? |byte_buffer|::find_repo_root(move root_init) {
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |byte_buffer|::buffer_close(move kept);
+                                        false
+                                    },
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as root_buf } -> {
+                                        let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@root_buf.run);
+                                        let root_length: u64 = |byte_buffer|::min_u64(root_buf.length, root_raw.length);
+                                        let ok: bool = blocks? |runner_mod|::run_lexer_scan_standalone(@root_raw[0..root_length], stages_dir, work_dir);
+                                        |byte_buffer|::buffer_close(move root_buf);
+                                        ok
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
