@@ -22,6 +22,7 @@ machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, express
             OmegaExpressionKind::Integer -> 1
             OmegaExpressionKind::Boolean -> 1
             OmegaExpressionKind::MatchPatternTest -> self.stable_predicate(state, row.payload0)
+            OmegaExpressionKind::Membership -> self.stable_predicate(state, row.payload0)
             OmegaExpressionKind::Call -> stable_call(self.parser.call_expressions[row.payload0])
             _ -> 0
         }
@@ -643,6 +644,7 @@ machine OmegaScalarCompiler::syntax_no_mut_pass(
             OmegaExpressionKind::Match -> match_expr(row)
             OmegaExpressionKind::CaseMatch -> case_match_expr(row)
             OmegaExpressionKind::MatchPatternTest -> self.syntax_no_mut_pass(source, state, before, row.payload0, 0, depth - 1)
+            OmegaExpressionKind::Membership -> self.syntax_no_mut_pass(source, state, before, row.payload0, 0, depth - 1)
             OmegaExpressionKind::Call -> call_expr(self.parser.call_expressions[row.payload0])
             _ -> 0
         }
@@ -2098,6 +2100,7 @@ machine OmegaScalarCompiler::read_only_value(@mutable self, expression: i32, dep
             OmegaExpressionKind::Match -> match_expr(row)
             OmegaExpressionKind::CaseMatch -> case_match_expr(row)
             OmegaExpressionKind::MatchPatternTest -> self.read_only_value(row.payload0, depth - 1)
+            OmegaExpressionKind::Membership -> self.read_only_value(row.payload0, depth - 1)
             OmegaExpressionKind::Call -> call_kind(self.parser.call_expressions[row.payload0])
             _ -> 0
         }
