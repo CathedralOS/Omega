@@ -83,13 +83,12 @@ pub use source_compiler::compile_product::{
 pub use source_compiler::registered_tests::TestSelection;
 pub use source_compiler::{
     DeclarationUsageAdvisories, ProgramArena, PublishedPsi, RewriteSourceId, RewriteSpan,
-    ScratchArena, SideTableCheckedProgram, SideTableCoreSnapshot, SideTableLoweredCompilation,
-    SideTableModularPsiPublication, SideTablePipelineRequest, SourceRewriteAnalysis,
+    ScratchArena, Section6InterfaceBundle, SideTableCheckedProgram, SideTableCoreSnapshot,
+    SideTableLoweredCompilation, SideTablePipelineRequest, SourceRewriteAnalysis,
     SourceRewriteFinding, SourceRewriteFindingKind, SourceRewriteQuery, SourceRewriteSnapshot,
     StageSource, StagedSourceOverride, analyze_source_rewrites, check_syntax_via_side_tables,
-    inspect, lower_syntax_to_psi_via_side_tables, publish_modular_psi_via_side_tables,
-    publish_syntax_via_side_tables, publish_syntax_via_side_tables_with_timings,
-    recheck_staged_source_rewrites, stream_program_via_side_tables,
+    inspect, publish_syntax_via_side_tables, recheck_staged_source_rewrites,
+    stream_program_via_side_tables,
 };
 pub use source_compiler::{
     InspectionLocation, SourceInspection, inspect_with_origins, inspect_with_origins_and_timings,
@@ -135,31 +134,6 @@ fn side_table_psi_has_no_external_providers(artifact: &PublishedPsi) -> bool {
         .interfaces
         .external_providers
         .is_empty()
-}
-
-/// Compile an eligible standalone `StageSource` through Stages `02 -> 06` into a
-/// source-free [`SideTableCheckedProgram`] without constructing legacy
-/// `SymbolResolvedTrees` or `TypedTrees`. Fails closed if `source` requires
-/// multi-package or target build policy.
-pub fn compile_source_to_checked_program(
-    source: StageSource<'_>,
-    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
-    timings: &mut source_compiler::CompileTimings,
-) -> Result<SideTableCheckedProgram, Vec<Diagnostic>> {
-    SideTablePipelineRequest::check_stage_source(&source, None, declaration_usage, timings)
-}
-
-/// Compile and publish an eligible standalone `StageSource` through Stages
-/// `02 -> 07` into a modular `PSIMOD\0\0` container plus a 64-byte-aligned
-/// `PSIALN\0\0` Section 6 summary buffer without constructing legacy
-/// `SymbolResolvedTrees` or `TypedTrees`. Fails closed if `source` requires
-/// multi-package or target build policy.
-pub fn publish_modular_psi(
-    source: StageSource<'_>,
-    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
-    timings: &mut source_compiler::CompileTimings,
-) -> Result<SideTableModularPsiPublication, Vec<Diagnostic>> {
-    SideTablePipelineRequest::publish_stage_modular_psi(&source, None, declaration_usage, timings)
 }
 
 /// Source-checked package declarations and target publication, before semantic
@@ -1054,7 +1028,6 @@ machine double(value: u64) -> u64 requires value < 1000u64 { value + value }
 machine main() -> u64 { double(21u64) }
 ";
 
-        // 1. Publish the portable program with its diagnostics.
         let mut advisories = Vec::new();
         let mut usage = DeclarationUsageAdvisories::default();
         let output = compile(
@@ -1071,7 +1044,6 @@ machine main() -> u64 { double(21u64) }
         };
         assert!(!psi.to_bytes().is_empty());
 
-        // 2. check_with_declaration_usage routes eligible standalone StageSource via side tables.
         let mut check_usage = DeclarationUsageAdvisories::default();
         let mut timings = CompileTimings::default();
         let check_advisories = check_with_declaration_usage(
@@ -1082,17 +1054,12 @@ machine main() -> u64 { double(21u64) }
         .expect("check_with_declaration_usage succeeds via side tables");
         assert!(check_advisories.is_empty());
 
-        // 3. compile_source_to_checked_program produces a source-free SideTableCheckedProgram.
-        let checked =
-            compile_source_to_checked_program(standalone_stage(source_text), None, &mut timings)
-                .expect("compile_source_to_checked_program succeeds");
-        assert!(checked.stats.resolved.symbol_count > 0);
-        assert!(checked.stats.lowered_psi.machine_count > 0);
-
-        // 4. publish_modular_psi emits PSIMOD\0\0 + 64-byte-aligned PSIALN\0\0 view.
-        let modular = publish_modular_psi(standalone_stage(source_text), None, &mut timings)
-            .expect("publish_modular_psi succeeds");
-        assert!(modular.modular_bytes.starts_with(b"PSIMOD\0\0"));
+        // Modular output packages this exact accepted program without compiling again.
+        let (bytes, modular) = Section6InterfaceBundle::emit_modular_psi(&psi)
+            .expect("emit the accepted portable program and aligned summary");
+        assert!(bytes.starts_with(terminal_codec::MODULAR_PSI_MAGIC));
+        assert!(bytes.ends_with(psi.semantic_bytes()));
+        assert_eq!(modular.summary.semantic, psi.view().identity());
         let aligned_policy = terminal_codec::InterfaceSummaryTrustPolicy::authorize_exact(
             modular.aligned_summaries.trusted_artifact(),
         );
@@ -1100,18 +1067,6 @@ machine main() -> u64 { double(21u64) }
             .open_aligned_view(&aligned_policy)
             .expect("open aligned summary view");
         assert!(aligned.len() >= 2);
-    }
-
-    #[test]
-    fn compiler_side_table_entrypoints_fail_closed_for_ineligible_policy_sources() {
-        let mut stage = standalone_stage("machine main() -> u64 { 0 }\n");
-        stage.product.calling_targets = &["linux_x86_64"];
-        let mut timings = CompileTimings::default();
-        assert!(compile_source_to_checked_program(stage, None, &mut timings).is_err());
-
-        let mut modular_stage = standalone_stage("machine main() -> u64 { 0 }\n");
-        modular_stage.product.calling_targets = &["linux_x86_64"];
-        assert!(publish_modular_psi(modular_stage, None, &mut timings).is_err());
     }
 
     #[test]

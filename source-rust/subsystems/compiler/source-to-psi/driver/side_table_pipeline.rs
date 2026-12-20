@@ -12,18 +12,17 @@
 //     domain-access policies.
 //   - Stage 05 (`lower_with_mathematics_and_sources`): lowers into canonical
 //     Terminal Psi (`Elaboration`, `MathematicalSignature`, `GenericForms`),
-//     records optional `DeclarationUsageAdvisories`, and drops all frontend
+//     then drops all frontend
 //     AST/side-table allocations at `:TranslationCliff` before Stage 06 runs.
 //   - Stage 06 (`judge_publication`): checks `SideTableLoweredCompilation`
 //     (whose `Source = ()` enforces that no frontend state survives lowering).
-//   - Stage 07 (`publish_checked_program` / `emit_modular_psi_from_checked_program`):
-//     seals portable `PSITERM\0` or modular `PSIMOD\0\0` + 64-byte-aligned
-//     `PSIALN\0\0` Section 6 summaries.
+//   - Stage 07 (`publish_checked_program`): seals the accepted program.
+//     Modular containers derive their interface from the portable artifact.
 
 // Scope Boundary
 //
 // This module owns target-neutral side-table lowering, checking, and
-// standalone/modular Psi publication. Full Build-policy product orchestration
+// portable Psi publication. Full Build-policy product orchestration
 // lives in `compile_product/`, bundled-core snapshot caching lives in
 // `side_table_core_store.rs`, and native lowering lives in `psi-to-code/`.
 
@@ -37,9 +36,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use artifacts::compile_timings::CompileTimings;
-use checked_program_to_psi::{
-    ProducedTerminalProgram, emit_modular_psi_from_checked_program, publish_checked_program,
-};
+use checked_program_to_psi::{ProducedTerminalProgram, publish_checked_program};
 use diagnostics::Diagnostic;
 use language_core::bundled_files::BundledFile;
 use lowered_program_to_checked_program::{
@@ -509,42 +506,6 @@ impl SideTablePipelineRequest {
         )
     }
 
-    /// Checks an eligible standalone [`crate::StageSource`] through Stages
-    /// `02 -> 06` via the additive side-table pipeline (zero `SymbolResolvedTrees`,
-    /// zero `TypedTrees`, zero `PreparedTypedTrees`), skipping Stage 07 encoding.
-    pub fn check_stage_source(
-        source: &crate::StageSource<'_>,
-        entry_machine_name: Option<&str>,
-        declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
-        timings: &mut CompileTimings,
-    ) -> Result<SideTableCheckedProgram, Vec<Diagnostic>> {
-        check_standalone_stage_via_side_tables(
-            &source.parsed,
-            &source.product,
-            entry_machine_name,
-            declaration_usage,
-            timings,
-        )
-    }
-
-    /// Compiles and publishes an eligible standalone [`crate::StageSource`]
-    /// through Stages `02 -> 07` into a modular `PSIMOD\0\0` container plus a
-    /// 64-byte-aligned `PSIALN\0\0` Section 6 summary buffer.
-    pub fn publish_stage_modular_psi(
-        source: &crate::StageSource<'_>,
-        entry_machine_name: Option<&str>,
-        declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
-        timings: &mut CompileTimings,
-    ) -> Result<SideTableModularPsiPublication, Vec<Diagnostic>> {
-        publish_standalone_modular_psi_via_side_tables(
-            &source.parsed,
-            &source.product,
-            entry_machine_name,
-            declaration_usage,
-            timings,
-        )
-    }
-
     /// Creates a default additive pipeline request from frozen [`syntax_trees::SyntaxTrees`].
     pub fn from_syntax_trees(syntax: syntax_trees::SyntaxTrees) -> Self {
         Self {
@@ -778,222 +739,79 @@ pub struct SideTablePolicyBindings {
     pub domain_access_policies: Vec<(u32, SpecId, build_model::values::BuildTimeValue)>,
 }
 
-/// Runs Stages `02 -> 03 -> 04 -> 05` over frozen [`syntax_trees::SyntaxTrees`] and additive
-/// side-tables, explicitly dropping `SyntaxTrees` and all side-tables at the Stage 05
-/// translation cliff before returning canonical Terminal Psi ([`Elaboration`]).
-pub fn lower_syntax_to_psi_via_side_tables(
-    request: SideTablePipelineRequest,
-    stats: Option<&mut FrontendStageStats>,
-) -> Result<Elaboration, Vec<Diagnostic>> {
-    lower_syntax_to_psi_via_side_tables_with_policies(
-        request,
-        &SideTablePolicyBindings::default(),
-        stats,
-    )
-}
-
-/// Lower a bare Psi module with fixed-layout and domain-access policy bindings.
-/// Checking and publication keep the compilation's mathematical signature.
-pub fn lower_syntax_to_psi_via_side_tables_with_policies(
+// Keep the evidence and generic declaration forms attached to the
+// elaboration across the source-free checking boundary.
+fn lower_syntax(
     request: SideTablePipelineRequest,
     policies: &SideTablePolicyBindings,
-    stats: Option<&mut FrontendStageStats>,
-) -> Result<Elaboration, Vec<Diagnostic>> {
-    let (elaboration, mathematics, _) =
-        lower_syntax_to_psi_via_side_tables_inner(request, stats, None, Some(policies), None)?;
-    if !mathematics.is_empty() {
-        return Err(vec![Diagnostic::error(
-            "indexed evidence needs the compilation's mathematical signature".to_owned(),
-        )]);
-    }
-    Ok(elaboration)
-}
-
-fn lower_syntax_to_psi_via_side_tables_inner(
-    request: SideTablePipelineRequest,
-    mut stats: Option<&mut FrontendStageStats>,
-    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
-    policies: Option<&SideTablePolicyBindings>,
-    mut timings: Option<&mut CompileTimings>,
-) -> Result<
-    (
-        Elaboration,
-        MathematicalSignature,
-        Vec<terminal_check_tables::compilation::GenericForms>,
-    ),
-    Vec<Diagnostic>,
-> {
-    if let Some(stage_stats) = stats.as_deref_mut() {
-        stage_stats.record_syntax(&request.resolution.syntax);
-    }
-
-    let sources_for_usage = request.resolution.sources.clone();
-    let entry_name_for_usage = request.entry_machine_name.clone();
-
-    let syntax_nodes = crate::driver::frontend_stats::SyntaxStageCounts::from_syntax_trees(
-        &request.resolution.syntax,
-    )
-    .total_node_count;
-    // Stage 02: SyntaxTrees -> ResolvedSyntaxProgram (zero-copy move).
-    let resolve = || {
+    stats: &mut FrontendStageStats,
+) -> Result<SideTableLoweredCompilation, Vec<Diagnostic>> {
+    stats.record_syntax(&request.resolution.syntax);
+    let files = request.resolution.sources.clone();
+    let resolved_program =
         syntax_trees_to_symbol_resolved_trees::resolve_to_side_table_with_imported_interfaces(
             request.resolution,
             &request.imported_interfaces,
-        )
-    };
-    let resolved_program = if let Some(timings) = timings.as_deref_mut() {
-        use artifacts::compile_timings::source as stages;
-        timings.record_scope(stages::RESOLVE_SOURCE, |timings| {
-            timings.record_scope_counted(
-                stages::RESOLVE,
-                |_| resolve(),
-                |resolved| {
-                    artifacts::compile_timings::BoundaryCounts::new(
-                        syntax_nodes,
-                        "syntax_nodes",
-                        crate::driver::frontend_stats::ResolvedStageCounts::from_side_table(
-                            &resolved.side_table,
-                        )
-                        .symbol_count,
-                        "symbols",
-                    )
-                },
-            )
-        })
-    } else {
-        resolve()
-    };
-    let resolved_symbols = crate::driver::frontend_stats::ResolvedStageCounts::from_side_table(
-        &resolved_program.side_table,
-    )
-    .symbol_count;
-    if let Some(stage_stats) = stats.as_deref_mut() {
-        stage_stats.record_resolved_side_table(&resolved_program.side_table);
-    }
+        );
+    stats.record_resolved_side_table(&resolved_program.side_table);
     if !resolved_program.is_ok() {
-        return Err(resolution_diagnostics(
-            &resolved_program,
-            sources_for_usage.as_deref(),
-        ));
+        return Err(resolution_diagnostics(&resolved_program, files.as_deref()));
     }
 
-    // Stage 03: ResolvedSyntaxProgram -> TypedSyntaxProgram (zero-copy move).
-    let typed_program = if let Some(timings) = timings.as_deref_mut() {
-        timings.record_scope_counted(
-            artifacts::compile_timings::source::TYPE,
-            |_| {
-                symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved_program)
-            },
-            |typed| {
-                artifacts::compile_timings::BoundaryCounts::new(
-                    resolved_symbols,
-                    "symbols",
-                    crate::driver::frontend_stats::TypedStageCounts::from_side_table(&typed.typed)
-                        .total_node_count,
-                    "typed_nodes",
-                )
-            },
-        )
-    } else {
-        symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved_program)
-    };
-    let typed_nodes =
-        crate::driver::frontend_stats::TypedStageCounts::from_side_table(&typed_program.typed)
-            .total_node_count;
-    if let Some(stage_stats) = stats.as_deref_mut() {
-        stage_stats.record_typed_side_table(&typed_program.typed);
-    }
+    let typed_program =
+        symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved_program);
+    stats.record_typed_side_table(&typed_program.typed);
     if !typed_program.is_ok() {
         return Err(typed_program.typing_diagnostics());
     }
-
-    // Stage 04: (&SyntaxTrees, &DenseSyntaxIndex, &ResolvedSideTable, &TypedSideTable) -> PreparedSideTable.
-    let mut prepared = if let Some(timings) = timings.as_deref_mut() {
-        timings.record_scope_counted(
-            artifacts::compile_timings::source::PREPARE,
-            |_| {
-                prepare_syntax_side_table_with_options(
-                    &typed_program.ast,
-                    &typed_program.dense_index,
-                    &typed_program.resolved,
-                    &typed_program.typed,
-                    typed_trees_to_prepared_typed_trees::PreparationOptions {
-                        specialization_requests: &request.specialization_requests,
-                        explicit_provider_bindings: policies
-                            .map_or(&[], |bindings| &bindings.providers),
-                    },
-                )
-            },
-            |prepared| {
-                artifacts::compile_timings::BoundaryCounts::new(
-                    typed_nodes,
-                    "typed_nodes",
-                    crate::driver::frontend_stats::PreparedStageCounts::from_side_table(prepared)
-                        .machine_count,
-                    "prepared_bodies",
-                )
-            },
-        )
-    } else {
-        prepare_syntax_side_table_with_options(
+    let mut prepared = prepare_syntax_side_table_with_options(
+        &typed_program.ast,
+        &typed_program.dense_index,
+        &typed_program.resolved,
+        &typed_program.typed,
+        typed_trees_to_prepared_typed_trees::PreparationOptions {
+            specialization_requests: &request.specialization_requests,
+            explicit_provider_bindings: &policies.providers,
+        },
+    );
+    crate::driver::prepare_typed_source::settle_stage04_side_table_constants(
+        &typed_program,
+        &mut prepared,
+        &request.compile_time_requests,
+    )?;
+    if !policies.fixed_layout_policies.is_empty() {
+        let target = policies.layout_target.as_ref().ok_or_else(|| {
+            vec![Diagnostic::error(
+                "fixed-layout policy settlement requires explicit LayoutTargetFacts",
+            )]
+        })?;
+        crate::compile_time_invocations::prepare_fixed_layouts_from_side_tables(
             &typed_program.ast,
             &typed_program.dense_index,
             &typed_program.resolved,
             &typed_program.typed,
-            typed_trees_to_prepared_typed_trees::PreparationOptions {
-                specialization_requests: &request.specialization_requests,
-                explicit_provider_bindings: policies.map_or(&[], |bindings| &bindings.providers),
-            },
-        )
-    };
-    if let Err(diagnostics) =
-        crate::driver::prepare_typed_source::settle_stage04_side_table_constants(
-            &typed_program,
             &mut prepared,
-            &request.compile_time_requests,
-        )
-    {
-        if let Some(stage_stats) = stats.as_deref_mut() {
-            stage_stats.record_prepared_side_table(&prepared);
-        }
-        return Err(diagnostics);
+            target,
+            &policies.fixed_layout_policies,
+        )?;
     }
-    if let Some(policies) = policies {
-        if !policies.fixed_layout_policies.is_empty() {
-            let target = policies.layout_target.as_ref().ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "fixed-layout policy settlement requires explicit LayoutTargetFacts",
-                )]
-            })?;
-            crate::compile_time_invocations::prepare_fixed_layouts_from_side_tables(
-                &typed_program.ast,
-                &typed_program.dense_index,
-                &typed_program.resolved,
-                &typed_program.typed,
-                &mut prepared,
-                target,
-                &policies.fixed_layout_policies,
-            )?;
-        }
-        if !policies.domain_access_policies.is_empty() {
-            crate::compile_time_invocations::prepare_domain_access_plans_from_side_tables(
-                &typed_program.ast,
-                &typed_program.dense_index,
-                &typed_program.resolved,
-                &typed_program.typed,
-                &mut prepared,
-                &policies.domain_access_policies,
-            )?;
-        }
+    if !policies.domain_access_policies.is_empty() {
+        crate::compile_time_invocations::prepare_domain_access_plans_from_side_tables(
+            &typed_program.ast,
+            &typed_program.dense_index,
+            &typed_program.resolved,
+            &typed_program.typed,
+            &mut prepared,
+            &policies.domain_access_policies,
+        )?;
     }
-    if let Some(stage_stats) = stats.as_deref_mut() {
-        stage_stats.record_prepared_side_table(&prepared);
-    }
+
+    stats.record_prepared_side_table(&prepared);
 
     let entry_specialization = match request.entry_specialization {
         Some(spec_id) => Some(spec_id),
         None if request.entry_binding.is_some() => {
-            let files = sources_for_usage.as_deref().ok_or_else(|| {
+            let files = files.as_deref().ok_or_else(|| {
                 vec![Diagnostic::error("entry binding requires selected sources")]
             })?;
             let bindings = crate::compile_product::collect_root_bindings_from_side_tables(
@@ -1044,7 +862,7 @@ fn lower_syntax_to_psi_via_side_tables_inner(
         prepared: &prepared,
         entry_specialization,
     };
-    let (elaboration, mathematics) = if let Some(files) = sources_for_usage.as_deref() {
+    let (elaboration, mathematics) = if let Some(files) = files.as_deref() {
         let mut providers = Vec::new();
         let mut symbols = Vec::new();
         super::compile_product::collect_user_providers(
@@ -1081,70 +899,20 @@ fn lower_syntax_to_psi_via_side_tables_inner(
             },
             ..input
         };
-        let prepared_bodies =
-            crate::driver::frontend_stats::PreparedStageCounts::from_side_table(&prepared)
-                .machine_count;
-        let lower = || {
-            let (mut elaboration, mathematics, roots, _) =
+        let (mut elaboration, mathematics, roots, _) =
                 prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_and_conformances(
                     input, files, &[], &symbols, &[], &providers, Default::default(),
                 ).map_err(lowering_diagnostics)?;
-            // Resolve callable owners before dropping the standalone source map.
-            prepared_typed_trees_to_lowered_program::side_table_lowering::populate_side_table_proof_scope(
+        // Resolve callable owners before dropping the standalone source map.
+        prepared_typed_trees_to_lowered_program::side_table_lowering::populate_side_table_proof_scope(
                 &mut elaboration,
                 semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
                 Some((&roots, files)),
             );
-            Ok((elaboration, mathematics))
-        };
-        if let Some(timings) = timings.as_deref_mut() {
-            timings.record_result_counted(
-                artifacts::compile_timings::source::LOWER,
-                lower,
-                |result: &Result<(Elaboration, MathematicalSignature), Vec<Diagnostic>>| {
-                    match result {
-                        Ok((elaboration, _)) => artifacts::compile_timings::BoundaryCounts::new(
-                            prepared_bodies,
-                            "prepared_bodies",
-                            elaboration.lowered_instruction_count(),
-                            "lowered_instructions",
-                        ),
-                        Err(_) => artifacts::compile_timings::BoundaryCounts::input(
-                            prepared_bodies,
-                            "prepared_bodies",
-                        ),
-                    }
-                },
-            )?
-        } else {
-            lower()?
-        }
+
+        (elaboration, mathematics)
     } else {
-        let prepared_bodies =
-            crate::driver::frontend_stats::PreparedStageCounts::from_side_table(&prepared)
-                .machine_count;
-        if let Some(timings) = timings {
-            timings.record_result_counted(
-                artifacts::compile_timings::source::LOWER,
-                || lower_with_mathematics_and_sources(input, None).map_err(lowering_diagnostics),
-                |result: &Result<(Elaboration, MathematicalSignature), Vec<Diagnostic>>| {
-                    match result {
-                        Ok((elaboration, _)) => artifacts::compile_timings::BoundaryCounts::new(
-                            prepared_bodies,
-                            "prepared_bodies",
-                            elaboration.lowered_instruction_count(),
-                            "lowered_instructions",
-                        ),
-                        Err(_) => artifacts::compile_timings::BoundaryCounts::input(
-                            prepared_bodies,
-                            "prepared_bodies",
-                        ),
-                    }
-                },
-            )?
-        } else {
-            lower_with_mathematics_and_sources(input, None).map_err(lowering_diagnostics)?
-        }
+        lower_with_mathematics_and_sources(input, None).map_err(lowering_diagnostics)?
     };
     let declaration_forms =
         prepared_typed_trees_to_lowered_program::lower_side_table_declaration_forms(
@@ -1160,30 +928,12 @@ fn lower_syntax_to_psi_via_side_tables_inner(
         )
         .map_err(lowering_diagnostics)?;
 
-    if let Some(stage_stats) = stats {
-        stage_stats.record_lowered_elaboration(&elaboration);
-    }
-
-    if let (Some(usage), Some(sources)) = (declaration_usage, sources_for_usage.as_deref()) {
-        usage.observe_side_tables(
-            &typed_program.ast,
-            &typed_program.dense_index,
-            &typed_program.resolved,
-            &prepared,
-            sources,
-            crate::driver::declaration_usage::AdvisoryRoots::Product {
-                entry: entry_name_for_usage.as_deref(),
-                bindings: &[],
-                subject: None,
-            },
-        );
-    }
-
-    // :TranslationCliff
-    drop(prepared);
-    drop(typed_program);
-
-    Ok((elaboration, mathematics, declaration_forms))
+    stats.record_lowered_elaboration(&elaboration);
+    Ok(SideTableLoweredCompilation::with_mathematics_and_forms(
+        elaboration,
+        mathematics,
+        declaration_forms,
+    ))
 }
 
 /// Runs the complete additive side-table pipeline (`Stages 02 -> 06`), dropping all frontend
@@ -1206,18 +956,7 @@ pub fn check_syntax_via_side_tables_with_policies(
     let proof_policy = request.proof_policy;
     let mut stats = FrontendStageStats::default();
 
-    let (elaboration, mathematics, declaration_forms) = lower_syntax_to_psi_via_side_tables_inner(
-        request,
-        Some(&mut stats),
-        None,
-        Some(policies),
-        None,
-    )?;
-    let compilation = SideTableLoweredCompilation::with_mathematics_and_forms(
-        elaboration,
-        mathematics,
-        declaration_forms,
-    );
+    let compilation = lower_syntax(request, policies, &mut stats)?;
     let (checked, advisories) = judge_publication(compilation, optimization, proof_policy)?;
 
     stats.record_baseline(started.elapsed());
@@ -1234,75 +973,12 @@ pub fn check_syntax_via_side_tables_with_policies(
 pub fn publish_syntax_via_side_tables(
     request: SideTablePipelineRequest,
 ) -> Result<ProducedTerminalProgram, Vec<Diagnostic>> {
-    publish_syntax_via_side_tables_with_timings(
-        request,
+    let checked = check_syntax_via_side_tables(request)?;
+    publish_checked_program(
+        checked.checked.program(),
         terminal_codec::TerminalPublication::Portable,
         &mut CompileTimings::default(),
     )
-}
-
-/// Runs the complete additive side-table pipeline (`Stages 02 -> 07`) with an explicit
-/// [`terminal_codec::TerminalPublication`] mode and [`CompileTimings`] collector.
-pub fn publish_syntax_via_side_tables_with_timings(
-    request: SideTablePipelineRequest,
-    kind: terminal_codec::TerminalPublication,
-    timings: &mut CompileTimings,
-) -> Result<ProducedTerminalProgram, Vec<Diagnostic>> {
-    let checked = check_syntax_via_side_tables(request)?;
-    publish_checked_program(checked.checked.program(), kind, timings)
-}
-
-/// Modular `.psi` (`PSIMOD\0\0`) + naturally 64-byte-aligned Section 6 summary (`PSIALN\0\0`)
-/// published end-to-end by [`publish_modular_psi_via_side_tables`].
-pub struct SideTableModularPsiPublication {
-    pub modular_bytes: Vec<u8>,
-    pub summary: terminal_codec::InterfaceSummarySection,
-    pub aligned_summaries: terminal_codec::AlignedMachineSummaryBuffer,
-    pub stats: FrontendStageStats,
-}
-
-impl SideTableModularPsiPublication {
-    /// Opens a zero-copy, zero-allocation 64-byte-aligned read-only view over the emitted
-    /// `PSIALN\0\0` machine summary table under the caller's explicit trust policy.
-    pub fn open_aligned_view(
-        &self,
-        policy: &terminal_codec::InterfaceSummaryTrustPolicy,
-    ) -> Result<terminal_codec::AlignedMachineSummaryView<'_>, terminal_codec::InterfaceSummaryError>
-    {
-        terminal_codec::AlignedMachineSummaryView::open(self.aligned_summaries.as_bytes(), policy)
-    }
-}
-
-/// Runs the complete Mark 3 + additive side-table pipeline (`Stages 02 -> 07`):
-/// - Stages 02–05 resolve, type, prepare, and lower over frozen `SyntaxTrees` + additive
-///   side-tables (optionally overlaid onto a cached `SideTableCoreSnapshot`), explicitly
-///   dropping all frontend AST and side-table memory at the Stage 05 translation cliff.
-/// - Stage 06 verifies the lowered Terminal Psi via `judge_publication`.
-/// - Stage 07 emits a modular `PSIMOD\0\0` container (Section 6 interface summary +
-///   canonical `PSITERM\0` semantic module) directly from the `CheckedProgram` (source-free)
-///   and encodes a naturally 64-byte-aligned `PSIALN\0\0` summary buffer for zero-copy reads.
-pub fn publish_modular_psi_via_side_tables(
-    request: SideTablePipelineRequest,
-) -> Result<SideTableModularPsiPublication, Vec<Diagnostic>> {
-    let checked = check_syntax_via_side_tables(request)?;
-    let (modular_bytes, summary) = emit_modular_psi_from_checked_program(checked.checked.program())
-        .map_err(|error| {
-            vec![Diagnostic::error(format!(
-                "modular Psi Section 6 emission failed: {error:?}"
-            ))]
-        })?;
-    let aligned_summaries =
-        terminal_codec::encode_aligned_machine_summaries(&summary).map_err(|error| {
-            vec![Diagnostic::error(format!(
-                "aligned Section 6 machine summary encoding failed: {error:?}"
-            ))]
-        })?;
-    Ok(SideTableModularPsiPublication {
-        modular_bytes,
-        summary,
-        aligned_summaries,
-        stats: checked.stats,
-    })
 }
 
 pub(crate) fn entry_specialization_for_symbol(
@@ -1341,27 +1017,6 @@ fn find_entry_specialization_by_name(
             None
         }
     })
-}
-
-/// The standalone encoder accepts no Build policy. Product policy is
-/// admitted against the resolved program in Product preparation.
-fn is_standalone(product: &crate::compile_product::ProductSourceInputs<'_>) -> bool {
-    product.policy.activation.is_none()
-        && product.policy.declared.is_empty()
-        && product.policy.executed.is_empty()
-        && product.policy.native_bindings.is_empty()
-        && product.policy.native_exports.is_empty()
-        && product.policy.exclusions.is_empty()
-        && product.default_provider_selections.is_empty()
-        && product.native_bindings.evaluation.is_none()
-        && product.native_bindings.packages.is_empty()
-        && product.root_binding_requests.is_empty()
-        && product.reach_policy.edges.is_empty()
-        && product.targets.is_empty()
-        && product.calling_targets.is_empty()
-        && product.realization_targets.is_empty()
-        && product.declaration_scope.is_none()
-        && product.build_accounting.is_none()
 }
 
 fn selected_root_binding<'product>(
@@ -1435,126 +1090,6 @@ pub(crate) fn side_table_request_from_stage_source(
         request.entry_binding = selected_root_binding(product).cloned();
     }
     Ok(request)
-}
-
-/// Checks an eligible standalone [`crate::StageSource`] directly through Stages
-/// `02 -> 06` via the additive side-table pipeline (zero `SymbolResolvedTrees`,
-/// zero `TypedTrees`, zero `PreparedTypedTrees`), skipping Stage 07 Psi encoding.
-pub(crate) fn check_standalone_stage_via_side_tables(
-    parsed: &crate::ParsedStageSources,
-    product: &crate::compile_product::ProductSourceInputs<'_>,
-    entry_machine_name: Option<&str>,
-    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
-    timings: &mut CompileTimings,
-) -> Result<SideTableCheckedProgram, Vec<Diagnostic>> {
-    use artifacts::compile_timings::source as stages;
-
-    if !is_standalone(product) {
-        return Err(vec![
-            Diagnostic::error("standalone checking requires a policy-free StageSource")
-                .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
-        ]);
-    }
-    let started = Instant::now();
-    let request =
-        side_table_request_from_stage_source(parsed, product, entry_machine_name, timings)?;
-    let optimization = request.optimization.clone();
-    let proof_policy = request.proof_policy;
-    let mut stats = FrontendStageStats::default();
-
-    let (elaboration, mathematics, declaration_forms) = lower_syntax_to_psi_via_side_tables_inner(
-        request,
-        Some(&mut stats),
-        declaration_usage,
-        None,
-        Some(timings),
-    )?;
-    let lowered_instructions = elaboration.lowered_instruction_count();
-    let compilation = SideTableLoweredCompilation::with_mathematics_and_forms(
-        elaboration,
-        mathematics,
-        declaration_forms,
-    );
-    let (checked, advisories) = timings.record_scope(stages::JUDGE_SOURCE, |timings| {
-        timings.record_result_counted(
-            stages::CHECK,
-            || judge_publication(compilation, optimization, proof_policy),
-            |result| match result {
-                Ok(_) => artifacts::compile_timings::BoundaryCounts::new(
-                    lowered_instructions,
-                    "lowered_instructions",
-                    lowered_instructions,
-                    "checked_instructions",
-                ),
-                Err(_) => artifacts::compile_timings::BoundaryCounts::input(
-                    lowered_instructions,
-                    "lowered_instructions",
-                ),
-            },
-        )
-    })?;
-    let summary = checked_program_to_psi::AcceptedTerminalSummary::from_checked_program(
-        std::sync::Arc::clone(checked.program()),
-        terminal_codec::TerminalPublication::Portable,
-    );
-    timings.record_result(stages::CHECK_SELECTIONS, || {
-        crate::compile_product::admit_side_table_services(&summary, product)
-    })?;
-
-    stats.record_baseline(started.elapsed());
-    Ok(SideTableCheckedProgram {
-        checked,
-        advisories,
-        stats,
-    })
-}
-
-/// Compiles and publishes an eligible standalone [`crate::StageSource`] directly
-/// through Stages `02 -> 07` into a modular `PSIMOD\0\0` container plus a
-/// 64-byte-aligned `PSIALN\0\0` Section 6 summary buffer.
-pub(crate) fn publish_standalone_modular_psi_via_side_tables(
-    parsed: &crate::ParsedStageSources,
-    product: &crate::compile_product::ProductSourceInputs<'_>,
-    entry_machine_name: Option<&str>,
-    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
-    timings: &mut CompileTimings,
-) -> Result<SideTableModularPsiPublication, Vec<Diagnostic>> {
-    use artifacts::compile_timings::source as stages;
-
-    let started = Instant::now();
-    let mut checked_program = check_standalone_stage_via_side_tables(
-        parsed,
-        product,
-        entry_machine_name,
-        declaration_usage,
-        timings,
-    )?;
-    let (modular_bytes, summary, aligned_summaries) =
-        timings.record_scope(stages::EMIT_PSI, |_| {
-            let (modular_bytes, summary) = emit_modular_psi_from_checked_program(
-                checked_program.checked.program(),
-            )
-            .map_err(|error| {
-                vec![Diagnostic::error(format!(
-                    "modular Psi Section 6 emission failed: {error:?}"
-                ))]
-            })?;
-            let aligned_summaries = terminal_codec::encode_aligned_machine_summaries(&summary)
-                .map_err(|error| {
-                    vec![Diagnostic::error(format!(
-                        "aligned Section 6 machine summary encoding failed: {error:?}"
-                    ))]
-                })?;
-            Ok::<_, Vec<Diagnostic>>((modular_bytes, summary, aligned_summaries))
-        })?;
-
-    checked_program.stats.record_baseline(started.elapsed());
-    Ok(SideTableModularPsiPublication {
-        modular_bytes,
-        summary,
-        aligned_summaries,
-        stats: checked_program.stats,
-    })
 }
 
 #[cfg(test)]
