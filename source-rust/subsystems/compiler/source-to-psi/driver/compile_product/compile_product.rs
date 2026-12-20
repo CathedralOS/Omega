@@ -5302,7 +5302,13 @@ mod tests {
             local.producer.callable_identity,
             formation.callable_identity
         );
-        assert_eq!(local.requirement_identity, "Clock::now");
+        assert_eq!(
+            local.requirement_identity,
+            application_identity::type_identity::package_declaration_identity(
+                package,
+                "clock.omg::Clock::now",
+            )
+        );
         assert!(native_supply_selection(&selection, &[], schemas).is_err());
         assert!(native_supply_selection(&selection, forms, None).is_err());
         assert!(
@@ -5315,11 +5321,12 @@ mod tests {
         formation.source_occurrence_digest = [12; 32];
         selection.origin = NativeBindingOrigin::Captured {
             source: formation.seal(package).unwrap(),
-            requirement_identity: "Clock::now".into(),
+            requirement_identity: local.requirement_identity.clone(),
             service_declaration: commitment,
         };
         let captured = native_supply_selection(&selection, &[], None).unwrap();
         assert_eq!(captured.service_declaration, commitment);
+        assert_eq!(captured.requirement_identity, local.requirement_identity);
         assert_eq!(captured.source_occurrence_digest, [12; 32]);
         if let NativeBindingOrigin::Captured {
             service_declaration,

@@ -59,6 +59,34 @@ fn a_binding_of_each_requirement_is_admitted() {
     .expect("the package must compile with both native bindings");
 }
 
+/// Both modules export the same trait and method with the same signature.
+/// Each call must keep the import selected by its own Build binding.
+#[test]
+fn native_services_in_separate_modules_may_share_a_name() {
+    let directory = support::repository_root()
+        .join("source-rust/application/tests/fixtures/providers/pass/same_named_native_services");
+    let build = project::stage("same-named-services", &[]);
+    let output = project::omega(
+        &directory,
+        &[
+            "build",
+            "--target",
+            "windows_x86_64",
+            "--build-dir",
+            build.path().to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let image = std::fs::read(build.path().join("omega-program.exe")).unwrap();
+    for import in [b"GetCurrentProcessId\0".as_slice(), b"GetCurrentThreadId\0"] {
+        assert!(
+            image.windows(import.len()).any(|bytes| bytes == import),
+            "missing import {import:?}"
+        );
+    }
+}
+
 #[test]
 fn two_places_for_one_requirement_on_one_target_are_refused() {
     let stderr = check(

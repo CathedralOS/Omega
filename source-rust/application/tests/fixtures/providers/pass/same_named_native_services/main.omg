@@ -1,0 +1,10 @@
+use process.omg;
+use thread.omg;
+use {omega}/language/core/memory/unsafe.omg;
+
+public machine main()
+    reaches |process|::Identifier + |thread|::Identifier + |unsafe|::ForeignCodeExecution
+{
+    _ = |process|::Identifier::value();
+    _ = |thread|::Identifier::value();
+}
