@@ -901,6 +901,45 @@ machine build(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Pa
 }
 
 #[test]
+fn registered_test_replays_an_inline_run_slice_with_a_distinct_specialization() {
+    let Some(host) = target::TargetProfile::host_if_supported() else {
+        return;
+    };
+    let scratch = project::stage(
+        "registered-run-slice",
+        &[
+            (
+                "build.omg",
+                include_str!("../../fixtures/build/run/registered_run_slice/build.omg"),
+            ),
+            (
+                "main.omg",
+                include_str!("../../fixtures/build/run/registered_run_slice/main.omg"),
+            ),
+        ],
+    );
+    let result = project::omega(
+        scratch.path(),
+        &[
+            "build",
+            "--compare-tests",
+            "--target",
+            host.target_name(),
+            "build.omg",
+        ],
+    );
+    let report = String::from_utf8_lossy(&result.stderr);
+    assert!(result.status.success(), "{report}");
+    assert!(
+        report.lines().any(|line| line
+            .contains("test `empty_buffer_has_no_capacity` in group `Checks::check`")
+            && line.contains("passed on Psi interpreter, native")
+            && line.contains("native/Psi comparison agrees")),
+        "{report}"
+    );
+}
+
+#[test]
 fn configured_group_service_providers_apply_independently_on_both_engines() {
     let Some(host) = target::TargetProfile::host_if_supported() else {
         return;
