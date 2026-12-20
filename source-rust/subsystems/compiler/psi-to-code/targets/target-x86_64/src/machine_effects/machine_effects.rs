@@ -1420,7 +1420,7 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedIntegerUnary512 => crate::encoder_resolved(6, Some(7)),
         Semantic::PackedInsertHigh256Of512Reg => Size::ExactBytes(7),
         Semantic::PackedVexShiftLeftUniformI16x8Reg => crate::encoder_resolved(4, Some(5)),
-        Semantic::PackedExtract256Of512Reg => crate::encoder_resolved(7, Some(13)),
+        Semantic::PackedExtract256Of512Reg => crate::encoder_resolved(0, Some(13)),
         Semantic::PackedWidenU8x32ToI16x32Reg => Size::ExactBytes(6),
         Semantic::PackedIntegerBinary512
         | Semantic::PackedBroadcastGpr512

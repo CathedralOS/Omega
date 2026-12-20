@@ -64,6 +64,47 @@ fn signed_byte_ymm_operations_round_trip_extended_registers() {
 }
 
 #[test]
+fn zmm_half_transfers_and_unsigned_extrema_match_evex_bytes() {
+    let extrema = |operation| BinaryZmm {
+        operation,
+        destination_zmm: 16,
+        left_zmm: 16,
+        right_zmm: 17,
+    };
+    for (instruction, expected) in [
+        (
+            InsertI64x4 {
+                destination_zmm: 16,
+                low_zmm: 2,
+                high_ymm: 3,
+            },
+            &[0x62, 0xe3, 0xed, 0x48, 0x3a, 0xc3, 1][..],
+        ),
+        (
+            ExtractI64x4 {
+                destination_ymm: 1,
+                source_zmm: 16,
+                high: true,
+            },
+            &[0x62, 0xe3, 0xfd, 0x48, 0x3b, 0xc1, 1],
+        ),
+        (
+            extrema(ZmmBinary::MinUnsignedByte),
+            &[0x62, 0xa1, 0x7d, 0x40, 0xda, 0xc1],
+        ),
+        (
+            extrema(ZmmBinary::MaxUnsignedByte),
+            &[0x62, 0xa1, 0x7d, 0x40, 0xde, 0xc1],
+        ),
+    ] {
+        let mut bytes = Vec::new();
+        instruction.encode(&mut bytes).unwrap();
+        assert_eq!(bytes, expected);
+        assert_eq!(Instruction::decode(&bytes), Some((instruction, &[][..])));
+    }
+}
+
+#[test]
 fn streaming_stores_encode_exact_vex_forms() {
     for (instruction, expected) in [
         (
