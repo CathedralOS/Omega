@@ -767,3 +767,290 @@ public machine test_located_message_bounded_list_and_stage_batch_parity(
     require_true(list[0].stage == |diag|::STAGE_PARSING);
     require_true(list[1].stage == |diag|::STAGE_CHECKING);
 }
+
+public machine test_bounded_diagnostic_control_escaping_and_formatter_atomicity(
+    bufs: @mutable DiagTestBufs
+)
+    satisfies DiagnosticsTests::run
+    crashes? Trap {
+    // 1. Bounded and full diagnostic renders escape C0/C1 control characters in package and path
+    // locations (1:1 parity with `text.rs::bounded_diagnostic_escapes_control_characters_in_package_and_path_locations`).
+    // Pool layout:
+    //   0..9   : "bad input"
+    //   9..23  : "pkg\x1b[31m\nfake" (14 bytes)
+    //   23..51 : "\\\\?\\C:\\dir\\α\\x\\\r\u{9b}main.omg" (28 bytes: α = 0xCE 0xB1, \r = 0x0D, U+009B = 0xC2 0x9B)
+    let injected_pool: [u8; 51] = [
+        98u8,
+        97u8,
+        100u8,
+        32u8,
+        105u8,
+        110u8,
+        112u8,
+        117u8,
+        116u8,
+        112u8,
+        107u8,
+        103u8,
+        27u8,
+        91u8,
+        51u8,
+        49u8,
+        109u8,
+        10u8,
+        102u8,
+        97u8,
+        107u8,
+        101u8,
+        92u8,
+        92u8,
+        63u8,
+        92u8,
+        67u8,
+        58u8,
+        92u8,
+        100u8,
+        105u8,
+        114u8,
+        92u8,
+        206u8,
+        177u8,
+        92u8,
+        120u8,
+        13u8,
+        194u8,
+        155u8,
+        109u8,
+        97u8,
+        105u8,
+        110u8,
+        46u8,
+        111u8,
+        109u8,
+        103u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let injected_loc: |diag|::ResolvedLocation = |diag|::ResolvedLocation {
+        has_package: true,
+        package_span: |st|::span_new(9u64, 22u64),
+        path_span: |st|::span_new(22u64, 48u64),
+        line: 4u32,
+        column: 9u32
+    };
+    let injected_diag: |diag|::Diagnostic = |diag|::diagnostic_with_resolved_location(|diag|::diagnostic_error(|st|::span_new(0u64, 9u64)), injected_loc);
+    let expected_escaped_loc: [u8; 86] = [
+        10u8,
+        32u8,
+        32u8,
+        101u8,
+        114u8,
+        114u8,
+        111u8,
+        114u8,
+        58u8,
+        32u8,
+        98u8,
+        97u8,
+        100u8,
+        32u8,
+        105u8,
+        110u8,
+        112u8,
+        117u8,
+        116u8,
+        10u8,
+        32u8,
+        32u8,
+        32u8,
+        32u8,
+        105u8,
+        110u8,
+        32u8,
+        112u8,
+        97u8,
+        99u8,
+        107u8,
+        97u8,
+        103u8,
+        101u8,
+        32u8,
+        96u8,
+        112u8,
+        107u8,
+        103u8,
+        92u8,
+        120u8,
+        49u8,
+        98u8,
+        91u8,
+        51u8,
+        49u8,
+        109u8,
+        92u8,
+        110u8,
+        102u8,
+        97u8,
+        107u8,
+        101u8,
+        96u8,
+        44u8,
+        32u8,
+        67u8,
+        58u8,
+        92u8,
+        100u8,
+        105u8,
+        114u8,
+        92u8,
+        206u8,
+        177u8,
+        92u8,
+        120u8,
+        92u8,
+        114u8,
+        92u8,
+        117u8,
+        123u8,
+        57u8,
+        98u8,
+        125u8,
+        109u8,
+        97u8,
+        105u8,
+        110u8,
+        46u8,
+        111u8,
+        109u8,
+        103u8,
+        58u8,
+        52u8,
+        58u8
+    ];
+    let one_out: |txt|::FormatOut = |txt|::write_one_diagnostic(@injected_pool[..], @injected_diag, @mutable bufs.out[..], 0u64);
+    require_true(one_out.ok && one_out.next_pos == 87u64);
+    require_true(bytes_eq(@bufs.out[0u64..86u64], 86u64, @expected_escaped_loc[..]) && bufs.out[86u64] == 57u8);
+
+    let full_out: |txt|::FormatOut = |txt|::write_full_diagnostic(@injected_pool[..], @injected_diag, @mutable bufs.out[..], 0u64);
+    require_true(full_out.ok && full_out.next_pos == 87u64);
+    require_true(bytes_eq(@bufs.out[0u64..86u64], 86u64, @expected_escaped_loc[..]) && bufs.out[86u64] == 57u8);
+
+    // UNC path with tab and DEL escapes controls after verbatim prefix stripping.
+    let unc_ctrl_pool: [u8; 16] = [
+        104u8,
+        105u8,
+        92u8,
+        92u8,
+        63u8,
+        92u8,
+        85u8,
+        78u8,
+        67u8,
+        92u8,
+        115u8,
+        9u8,
+        127u8,
+        46u8,
+        111u8,
+        109u8
+    ];
+    let unc_loc: |diag|::ResolvedLocation = |diag|::ResolvedLocation {
+        has_package: false,
+        package_span: |st|::span_new(0u64, 0u64),
+        path_span: |st|::span_new(2u64, 16u64),
+        line: 1u32,
+        column: 2u32
+    };
+    let unc_diag: |diag|::Diagnostic = |diag|::diagnostic_with_resolved_location(|diag|::diagnostic_error(|st|::span_new(0u64, 2u64)), unc_loc);
+    let unc_out: |txt|::FormatOut = |txt|::write_one_diagnostic(@unc_ctrl_pool[..], @unc_diag, @mutable bufs.out[..], 0u64);
+    let expected_unc_ctrl: [u8; 38] = "\n  error: hi\n    at \\\\s\\t\\x7f.om:1:2!!";
+    require_true(unc_out.ok && unc_out.next_pos == 36u64 && bytes_eq(@bufs.out[..], 36u64, @expected_unc_ctrl[0u64..36u64]));
+
+    // 2. All-or-nothing atomicity: every failing formatter leaves sentinel bytes untouched
+    // and returns `next_pos == write_offset`.
+    mutable sentinel: [u8; 24] = "ABCDEFGHIJKLMNOPQRSTUVWX";
+    let pool: [u8; 16] = "firstseconda.omg";
+    let pos_norm: |st|::SourcePosition = |st|::SourcePosition { line: 12u64, column: 34u64 };
+
+    // write_located_message: room for path+line+col, not message.
+    let lm_fail: |txt|::FormatOut = |txt|::write_located_message(
+        @pool[..],
+        |st|::span_new(11u64, 16u64),
+        pos_norm,
+        "toolongmessage",
+        @mutable sentinel[..14],
+        2u64
+    );
+    require_true(!lm_fail.ok && lm_fail.next_pos == 2u64 && bytes_eq(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
+
+    // write_location: invalid build_context with valid stage must not emit "\n    during lexing while ".
+    mutable bad_ctx: |diag|::Diagnostic = |diag|::diagnostic_attribute_stage(|diag|::diagnostic_error(|st|::span_new(0u64, 5u64)), |diag|::STAGE_LEXING);
+    bad_ctx.build_context = 9u8;
+    let loc_bad_ctx: |txt|::FormatOut = |txt|::write_location(@pool[..], @bad_ctx, @mutable sentinel[..], 1u64);
+    require_true(!loc_bad_ctx.ok && loc_bad_ctx.next_pos == 1u64 && bytes_eq(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
+
+    // write_location: valid resolved_location + build_context but inverted source_span must not emit prefix.
+    let good_loc: |diag|::ResolvedLocation = |diag|::ResolvedLocation {
+        has_package: false,
+        package_span: |st|::span_new(0u64, 0u64),
+        path_span: |st|::span_new(11u64, 16u64),
+        line: 1u32,
+        column: 1u32
+    };
+    let bad_range_diag: |diag|::Diagnostic = |diag|::diagnostic_with_build_context(
+        |diag|::diagnostic_with_resolved_location(
+            |diag|::diagnostic_with_source_span(
+                |diag|::diagnostic_error(|st|::span_new(0u64, 5u64)),
+                |st|::source_span_new(|st|::source_id_new(1u64), |st|::span_new(9u64, 2u64))
+            ),
+            good_loc
+        ),
+        |diag|::BUILD_CTX_RUNNING_REGISTERED_TESTS
+    );
+    let loc_bad_range: |txt|::FormatOut = |txt|::write_location(@pool[..], @bad_range_diag, @mutable sentinel[..], 1u64);
+    require_true(!loc_bad_range.ok && loc_bad_range.next_pos == 1u64 && bytes_eq(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
+
+    // write_one_diagnostic: invalid severity must not emit "\n  ".
+    mutable bad_sev: |diag|::Diagnostic = |diag|::diagnostic_error(|st|::span_new(0u64, 5u64));
+    bad_sev.severity = 9u8;
+    let one_bad_sev: |txt|::FormatOut = |txt|::write_one_diagnostic(@pool[..], @bad_sev, @mutable sentinel[..], 1u64);
+    require_true(!one_bad_sev.ok && one_bad_sev.next_pos == 1u64 && bytes_eq(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
+
+    // write_bounded_diagnostics & write_diagnostics: 1st entry fits, 2nd fails -> 0 bytes written.
+    let pair_fail: [|diag|::Diagnostic; 2] = [|diag|::diagnostic_error(|st|::span_new(0u64, 5u64)), bad_sev];
+    let b_fail: |txt|::FormatOut = |txt|::write_bounded_diagnostics(@pool[..], @pair_fail[..], @mutable sentinel[..], 1u64);
+    require_true(!b_fail.ok && b_fail.next_pos == 1u64 && bytes_eq(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
+    let d_fail: |txt|::FormatOut = |txt|::write_diagnostics(@pool[..], @pair_fail[..], @mutable sentinel[..], 1u64);
+    require_true(!d_fail.ok && d_fail.next_pos == 1u64 && bytes_eq(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
+
+    // write_bounded_diagnostics & write_diagnostics: valid pair that overflows on 2nd entry -> 0 bytes written.
+    let pair_ok: [|diag|::Diagnostic; 2] = [
+        |diag|::diagnostic_error(|st|::span_new(0u64, 5u64)),
+        |diag|::diagnostic_warning(|st|::span_new(5u64, 11u64))
+    ];
+    let b_ovf: |txt|::FormatOut = |txt|::write_bounded_diagnostics(@pool[..], @pair_ok[..], @mutable sentinel[..20], 1u64);
+    require_true(!b_ovf.ok && b_ovf.next_pos == 1u64 && bytes_eq(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
+    let d_ovf: |txt|::FormatOut = |txt|::write_diagnostics(@pool[..], @pair_ok[..], @mutable sentinel[..20], 1u64);
+    require_true(!d_ovf.ok && d_ovf.next_pos == 1u64 && bytes_eq(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
+
+    // join_messages, write_comma_joined_names, write_bracketed_names, write_error_in_context atomicity.
+    let j_ovf: |txt|::FormatOut = |txt|::join_messages(@pool[..], @pair_ok[..], @mutable sentinel[..10], 1u64);
+    require_true(!j_ovf.ok && j_ovf.next_pos == 1u64 && bytes_eq(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
+    let bad_spans: [|st|::Span; 2] = [|st|::span_new(0u64, 5u64), |st|::span_new(9u64, 4u64)];
+    let c_bad: |txt|::FormatOut = |txt|::write_comma_joined_names(@pool[..], @bad_spans[..], @mutable sentinel[..], 1u64);
+    require_true(!c_bad.ok && c_bad.next_pos == 1u64 && bytes_eq(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
+    let br_bad: |txt|::FormatOut = |txt|::write_bracketed_names(@pool[..], @bad_spans[..], @mutable sentinel[..], 1u64);
+    require_true(!br_bad.ok && br_bad.next_pos == 1u64 && bytes_eq(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
+    let ctx_ovf: |txt|::FormatOut = |txt|::write_error_in_context("build", "missing file", @mutable sentinel[..10], 1u64);
+    require_true(!ctx_ovf.ok && ctx_ovf.next_pos == 1u64 && bytes_eq(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
+
+    // Out-of-bounds write_offset fails closed even for empty diagnostic/name lists and empty locations.
+    let empty_diags: @[|diag|::Diagnostic] = @pair_ok[0u64..0u64];
+    let empty_spans: @[|st|::Span] = @bad_spans[0u64..0u64];
+    require_true(!|txt|::write_bounded_diagnostics(@pool[..], empty_diags, @mutable sentinel[..], 25u64).ok);
+    require_true(!|txt|::write_diagnostics(@pool[..], empty_diags, @mutable sentinel[..], 25u64).ok);
+    require_true(!|txt|::join_messages(@pool[..], empty_diags, @mutable sentinel[..], 25u64).ok);
+    require_true(!|txt|::write_comma_joined_names(@pool[..], empty_spans, @mutable sentinel[..], 25u64).ok);
+    require_true(!|txt|::write_location(@pool[..], @pair_ok[0u64], @mutable sentinel[..], 25u64).ok);
+}
