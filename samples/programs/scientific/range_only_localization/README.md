@@ -84,7 +84,8 @@ sample=samples/programs/scientific/range_only_localization
 out=$(mktemp -d)
 omega build --target linux_x86_64 --build-dir "$out/native" "$sample/build.omg"
 omega run --target linux_x86_64 --inputs "$sample/data" --outputs "$out/psi" "$sample/build.omg"
-python3 "$sample/validation/check_cases.py" "$out/native/omega-program" "$out/psi"
+omega build --build-dir "$out/check" "$sample/validation/check_cases/build.omg"
+"$out/check/omega-program" "$out/native/omega-program" "$out/psi" --data "$sample/data"
 omega --check --target linux_x86_64 "$sample/intended_invalid/build.omg"
 ```
 

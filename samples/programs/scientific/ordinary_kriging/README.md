@@ -93,7 +93,8 @@ the new Psi output directory to the validation driver. On Linux x86-64:
 omega build tests/support/kriging_two_point/build.omg
 omega build --build-dir build/kriging-native samples/cli/scientific/ordinary_kriging/build.omg
 omega run --input samples/cli/scientific/ordinary_kriging/data/empty.stdin --input samples/cli/scientific/ordinary_kriging/data/two_point.stdin --outputs build/kriging-psi samples/cli/scientific/ordinary_kriging/build.omg
-python3 samples/cli/scientific/ordinary_kriging/validation/check_two_point.py build/kriging-native/omega-program build/kriging-psi
+omega build --build-dir build/kriging-check samples/programs/scientific/ordinary_kriging/validation/check_two_point/build.omg
+build/kriging-check/omega-program build/kriging-native/omega-program build/kriging-psi
 ```
 
 The driver compares the raw native and Psi stdout bytes and checks each exit
@@ -105,5 +106,5 @@ spaces or tabs between fields and LF or CRLF between rows. The verifier forwards
 tokens for the driver's 80-digit Decimal comparisons. Pass
 `--checker <executable>` if the verifier was published elsewhere.
 
-`python3 samples/cli/scientific/ordinary_kriging/validation/check_two_point.py --check-oracle`
+`build/kriging-check/omega-program --check-oracle`
 cross-checks the analytic solution against the frozen values independently.
