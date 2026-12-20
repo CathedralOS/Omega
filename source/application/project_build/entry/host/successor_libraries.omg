@@ -15,6 +15,13 @@ use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {pm_bundled_build_store}/member.omg;
 use {wire}/record_views.omg as views;
 
+// Each registration belongs to exactly one kind of inventory. The installed
+// inventory uses directory indices. Request rows are already member-relative.
+public data Catalog [copy] {
+    case Installed(digest: [u8; 32]);
+    case Request;
+}
+
 public data Selection [copy] {
     case Refused;
     case Absent;
@@ -32,7 +39,7 @@ public machine resolve(
     ordinal: u64,
     slot: u64,
     work: @|children|::Workspace,
-    library: [u8; 32],
+    catalog: Catalog,
     bytes: @[u8],
     inventory: @[|member|::Entry]
 ) -> Selection {
@@ -44,12 +51,7 @@ public machine resolve(
                 dependency != slot || work.pending != plan.dependency_count -> Selection::Refused,
                 request.source_id != source_id || request.generation != generation || request.ordinal != ordinal -> Selection::Refused,
                 start > imports.paths.length || length > imports.paths.length - start -> Selection::Refused,
-                _ ->
-                    match |children|::installed(work, slot) {
-                        |children|::Member::Unavailable -> Selection::Refused,
-                        |children|::Member::Installed { directory, package_key,.. } ->
-                            select(plan, request, @imports.paths[start..start + length], slot, @package_key, library, directory, bytes, inventory)
-                    }
+                _ -> select(plan, request, @imports.paths[start..start + length], slot, |children|::installed(work, slot), catalog, bytes, inventory)
             }
         },
         _ -> Selection::Refused
@@ -61,9 +63,8 @@ machine select(
     request: |authored|::PendingPackage,
     path: @[u8],
     slot: u64,
-    key: @[u8; 32],
-    library: [u8; 32],
-    directory: u64,
+    member: |children|::Member,
+    catalog: Catalog,
     bytes: @[u8],
     inventory: @[|member|::Entry]
 ) -> Selection {
@@ -77,16 +78,38 @@ machine select(
             let name: |planner|::ManifestTextSpan = row.normalized_locator;
             let pool: @[u8] = @plan.normalized_pool[..used];
             transition {
-                row.source_kind != |planner|::DEP_SOURCE_BUNDLED || row.purpose != |declarations|::PURPOSE_PRODUCT -> Selection::Refused,
+                row.purpose != |declarations|::PURPOSE_PRODUCT || !|declarations|::build_entry_is_valid(path) -> Selection::Refused,
+                |views|::view_bytes_equal(path, |views|::FieldSpan { offset: 0, length: path.length }, "build.omg") -> Selection::Refused,
                 name.offset > pool.length || name.length > pool.length - name.offset -> Selection::Refused,
                 _ -> {
-                    transition lookup(key, library, directory, @pool[name.offset..name.offset + name.length], bytes, inventory, path) {
+                    let key: [u8; 32] = row.package_digest.bytes;
+                    let lookup_result: |member|::FileLookup = match member {
+                        |children|::Member::Installed { directory, package_key,.. } ->
+                            match catalog {
+                                Catalog::Installed { digest } ->
+                                    match row.source_kind == |planner|::DEP_SOURCE_BUNDLED && same_key(@key, @package_key) {
+                                        true -> lookup(@key, digest, directory, @pool[name.offset..name.offset + name.length], bytes, inventory, path),
+                                        false -> |member|::FileLookup::Invalid
+                                    },
+                                _ -> |member|::FileLookup::Invalid
+                            },
+                        |children|::Member::Snapshot { first, end, root, limit, package_key } ->
+                            match {
+                                !(catalog in Catalog::Request) || first >= end || end > inventory.length || root >= limit || limit > bytes.length || !same_key(@key, @package_key) ->
+                                    |member|::FileLookup::Invalid,
+                                row.source_kind != |planner|::DEP_SOURCE_BUNDLED && row.source_kind != |planner|::DEP_SOURCE_PATH ->
+                                    |member|::FileLookup::Invalid,
+                                _ -> |member|::file(bytes, @inventory[first..end], path)
+                            },
+                        _ -> |member|::FileLookup::Invalid
+                    };
+                    transition lookup_result {
                         |member|::FileLookup::Missing -> Selection::Absent,
                         |member|::FileLookup::Invalid -> Selection::Refused,
                         |member|::FileLookup::Found { file } -> {
                             Selection::Captured {
                                 slot: slot,
-                                package_key: $key,
+                                package_key: key,
                                 file: file,
                                 source_id: request.source_id,
                                 generation: request.generation,
@@ -98,6 +121,13 @@ machine select(
             }
         }
     }
+}
+
+machine same_key(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> bool {
+    |views|::view_bytes_equal(@left[..], |views|::FieldSpan { offset: 0, length: 32 }, @right[..])
 }
 
 // The binding can rename the package. Recompute its acquired identity

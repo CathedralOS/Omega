@@ -30,7 +30,7 @@ public machine bind(
     plan: @|planner|::ValidatedBuildPlan,
     children: @|children|::Workspace,
     imports: @|authored|::EntryImports,
-    digest: [u8; 32],
+    catalog: |libraries|::Catalog,
     snapshot: @[u8],
     inventory: @[|member|::Entry],
     roots: @[|custody|::TextSpan],
@@ -55,7 +55,7 @@ public machine bind(
             next.selection.kind = selection.kind;
             next.selection.flags = selection.flags;
             next.selection.flag_len = selection.flag_len;
-            collect(plan, children, imports, digest, snapshot, inventory, roots, names, files, generations, pool, next, 0)
+            collect(plan, children, imports, catalog, snapshot, inventory, roots, names, files, generations, pool, next, 0)
         }
     }
 }
@@ -64,7 +64,7 @@ machine collect(
     plan: @|planner|::ValidatedBuildPlan,
     children: @|children|::Workspace,
     imports: @|authored|::EntryImports,
-    digest: [u8; 32],
+    catalog: |libraries|::Catalog,
     snapshot: @[u8],
     inventory: @[|member|::Entry],
     roots: @[|custody|::TextSpan],
@@ -102,7 +102,7 @@ machine collect(
                                 request.ordinal,
                                 dependency,
                                 children,
-                                digest,
+                                catalog,
                                 snapshot,
                                 inventory
                             );
@@ -128,7 +128,7 @@ machine collect(
                                                 plan,
                                                 children,
                                                 imports,
-                                                digest,
+                                                catalog,
                                                 snapshot,
                                                 inventory,
                                                 roots,

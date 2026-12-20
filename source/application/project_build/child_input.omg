@@ -495,6 +495,7 @@ public machine retain(
                         cursor.alias,
                         @cursor.base[..base],
                         @cursor.path[member_start..member_end],
+                        |children|::Member::Unavailable,
                         child,
                         dependencies,
                         text,
