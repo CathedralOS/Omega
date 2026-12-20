@@ -114,3 +114,25 @@ fn deployment_claims_require_payload_free_cases() {
     assert!(returned_case(setting, "Baseline", vec![word(1)]).is_err());
     assert!(returned_case(setting, "Avx10", vec![]).is_err());
 }
+
+#[test]
+fn invalid_deployment_claim_precedes_invalid_subsystem() {
+    let admission = admission(false);
+    let mut returned = admission.initial_value();
+    let BuildTimeValue::Struct { fields, .. } = &mut returned else {
+        panic!("expected a Build record");
+    };
+    for (name, value) in fields {
+        if matches!(name.as_str(), "subsystem" | "x86_deployment_features") {
+            *value = BuildTimeValue::Case {
+                variant: "unknown".to_owned(),
+                payload: Vec::new(),
+            };
+        }
+    }
+    let refusal = admission.extract(&returned).unwrap_err();
+    assert!(
+        refusal.contains("unknown X86DeploymentFeatures case"),
+        "{refusal}"
+    );
+}

@@ -2,6 +2,11 @@
 // settings decoding, anonymous owner derivation, and dependency-graph closure
 // planning driver for `compiler_build`.
 //
+// Enter at plan_build_manifest. It selects a stage, checks the Product and
+// targets, decodes settings, then validates dependencies and owner identity.
+// Only PLAN_OK publishes a plan. On refusal the target and product kind are
+// diagnostic context and no active output spans survive.
+//
 // Wires together:
 // - `inputs/build-declarations-and-library` (`build_declarations.omg`)
 // - `inputs/trees` (`portable_paths.omg`, `staged_output_tree.omg`)
@@ -741,7 +746,6 @@ machine apply_relative_segments(
             transition {
                 end == byte_offset || next <= byte_offset || next > relative_path.length ->
                     NormalizePathOutcome { status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH, .. },
-                relative_path.length - next >= relative_path.length - byte_offset -> NormalizePathOutcome { status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH, .. },
                 |target_prof|::bytes_eq(part, ".") -> apply_relative_segments(from_base, relative_path, next, stack, depth, extra_base_depth),
                 parent && depth > 0 && !stack[depth - 1].parent -> apply_relative_segments(from_base, relative_path, next, stack, depth - 1, extra_base_depth),
                 // A parent beyond the visible base consumes one enclosing
@@ -1180,7 +1184,6 @@ machine store_dependency(
         false -> 0
     };
     transition {
-        bucket >= buckets.occupied.length -> PLAN_ERR_CAPACITY_EXCEEDED,
         !|dep_graph|::is_snake_case(alias) -> PLAN_ERR_CLOSURE_INVALID,
         index >= plan.resolved_dependencies.length || plan.normalized_pool_len > plan.normalized_pool.length -> PLAN_ERR_CAPACITY_EXCEEDED,
         buckets.occupied[bucket] && duplicate_alias(@plan.resolved_dependencies[..], @plan.normalized_pool[..plan.normalized_pool_len], index, row.purpose, alias, 0) ->
@@ -1960,15 +1963,164 @@ public machine select_stage(
     }
 }
 
+// Settings follow build_value/configuration.rs refusal order. Resolve the
+// complete selection before publishing any setting to the validated plan.
+data DecodedSettings [copy] {
+    case Invalid(status: u8);
+    case Ready(settings: |settings_norm|::EvaluatedBuildSettings, report_request: u8);
+}
+
+machine decode_manifest_settings(
+    manifest: @ParsedBuildManifest,
+    disable_all: bool
+) -> DecodedSettings
+    requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES {
+    mutable settings: |settings_norm|::EvaluatedBuildSettings = |settings_norm|::evaluated_build_settings_default();
+    settings.tests_disabled = manifest.tests_disabled;
+    transition {
+        !read_deployment_claim(manifest, @mutable settings) -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_X86_CLAIM },
+        !read_subsystem(manifest, @mutable settings) -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_SUBSYSTEM },
+        !read_identifier(manifest, @mutable settings) -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_IDENTIFIER },
+        _ -> {
+            let limit: |build_config|::ProofWorkDecodeResult = |build_config|::decode_proof_work_limit(
+                manifest.has_proof_terms,
+                manifest.proof_index_expansion_terms
+            );
+            transition limit.status == |build_config|::CONFIG_OK {
+                false -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_PROOF_POLICY },
+                true -> {
+                    settings.proof_index_expansion_terms = limit.index_expansion_terms;
+                    settle_optimizations(@manifest.optimization_slots, disable_all, settings)
+                }
+            }
+        }
+    }
+
+    machine read_deployment_claim(
+        manifest: @ParsedBuildManifest,
+        settings: @mutable |settings_norm|::EvaluatedBuildSettings
+    ) -> bool
+        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES {
+        let span: ManifestTextSpan = manifest.x86_claim_variant;
+        transition {
+            !manifest.has_x86_claim -> true,
+            !span_is_valid(manifest.text_len, span) -> false,
+            _ -> {
+                let claim: |build_config|::X86ClaimDecodeResult = |build_config|::decode_x86_deployment_claim(
+                    @manifest.text_pool[span.offset..span.offset + span.length],
+                    false
+                );
+                settings.x86_deployment_claim = claim.claim;
+                claim.status == |build_config|::CONFIG_OK
+            }
+        }
+    }
+
+    machine read_subsystem(
+        manifest: @ParsedBuildManifest,
+        settings: @mutable |settings_norm|::EvaluatedBuildSettings
+    ) -> bool
+        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES {
+        let span: ManifestTextSpan = manifest.subsystem_variant;
+        transition {
+            !manifest.has_subsystem -> !manifest.has_subsystem_unspec_value,
+            !span_is_valid(manifest.text_len, span) -> false,
+            _ -> {
+                let subsystem: |build_config|::SubsystemDecodeResult = |build_config|::decode_subsystem(
+                    @manifest.text_pool[span.offset..span.offset + span.length],
+                    manifest.has_subsystem_unspec_value,
+                    manifest.subsystem_unspec_value
+                );
+                settings.application_intent = subsystem.application_intent;
+                settings.subsystem = subsystem.subsystem;
+                subsystem.status == |build_config|::CONFIG_OK
+            }
+        }
+    }
+
+    machine read_identifier(
+        manifest: @ParsedBuildManifest,
+        settings: @mutable |settings_norm|::EvaluatedBuildSettings
+    ) -> bool
+        requires manifest.text_len <= MAX_MANIFEST_TEXT_BYTES {
+        let span: ManifestTextSpan = manifest.identifier;
+        transition {
+            !manifest.has_identifier -> true,
+            !span_is_valid(manifest.text_len, span) -> false,
+            _ -> {
+                let identifier: |build_config|::IdentifierDecodeResult = |build_config|::decode_application_identifier(
+                    true,
+                    @manifest.text_pool[span.offset..span.offset + span.length]
+                );
+                settings.has_application_identifier = identifier.has_identifier;
+                settings.application_identifier_len = identifier.len;
+                identifier.status == |build_config|::CONFIG_OK
+            }
+        }
+    }
+
+    machine settle_optimizations(
+        slots: @|build_opt|::OptimizationSlots,
+        disable_all: bool,
+        initial: |settings_norm|::EvaluatedBuildSettings
+    ) -> DecodedSettings {
+        let decoded: |build_opt|::OptimizationExtractResult = |build_opt|::extract_optimization_slots(slots.human_report, @slots.selected[..]);
+        transition {
+            decoded.status == |build_opt|::OPT_EXTRACT_ERR_DUPLICATE_REPORT -> DecodedSettings::Invalid { status: PLAN_ERR_DUPLICATE_OPTIMIZATION_REPORT },
+            decoded.status != |build_opt|::OPT_EXTRACT_OK -> DecodedSettings::Invalid { status: PLAN_ERR_INVALID_OPTIMIZATION },
+            _ -> {
+                let rollback: |settings_opt|::OptimizationRollback = match disable_all {
+                    true -> |settings_opt|::rollback_disable_all(),
+                    false -> |settings_opt|::rollback_empty()
+                };
+                mutable settings: |settings_norm|::EvaluatedBuildSettings = initial;
+                settings.optimizations = |settings_opt|::rollback_settle(rollback, decoded.selections).effective;
+                DecodedSettings::Ready { settings: settings, report_request: decoded.report_request }
+            }
+        }
+    }
+}
+
+// Retire the live ranges, leaving their storage available for the next plan.
+// The facade reports product_kind and selected_target_profile on refusal.
+machine clear_plan_outputs(
+    plan: @mutable ValidatedBuildPlan
+) {
+    plan.declaration_kind = |build_decls|::BUILD_DECL_PACKAGE;
+    plan.product_name = ManifestTextSpan { .. };
+    plan.entry_path = ManifestTextSpan { .. };
+    plan.package_root = ManifestTextSpan { .. };
+    plan.has_package_root = false;
+    plan.stage_selection = |build_decls|::StageSelectionOutcome { .. };
+    plan.authored_entry = |build_source|::BuildSourceSelection { .. };
+    plan.build_prelude = |build_library|::BuildPreludeDecision { .. };
+    plan.default_main_slot = |target_prof|::entry_slot_none();
+    plan.entry_contracts = |contracts|::EntryContractSelection { .. };
+    plan.binding_count = 0;
+    plan.target_check_plan = |checked_prod|::TargetCheckPlan { .. };
+    mutable empty_settings: |settings_norm|::EvaluatedBuildSettings;
+    plan.evaluated_settings = empty_settings;
+    plan.optimization_report_request = |settings_opt|::OPT_REPORT_SUPPRESSED;
+    plan.root_package_digest = |dep_graph|::PackageKeyDigest { .. };
+    mutable empty_digest: [u8; 32];
+    plan.root_owner_digest = empty_digest;
+    plan.dependency_count = 0;
+    plan.service_count = 0;
+    plan.path_dependency_count = 0;
+    plan.bundled_dependency_count = 0;
+    plan.test_group_count = 0;
+    plan.normalized_pool_len = 0;
+    plan.measurement_current = false;
+    plan.build_time_status = 0;
+    plan.can_retain_psi = false;
+}
+
 machine fail_plan(
     out_plan: @mutable ValidatedBuildPlan,
     status: u8
 ) {
+    clear_plan_outputs(out_plan);
     out_plan.status = status;
-    out_plan.authored_entry = |build_source|::BuildSourceSelection { .. };
-    out_plan.build_prelude = |build_library|::BuildPreludeDecision { .. };
-    out_plan.entry_contracts = |contracts|::EntryContractSelection { .. };
-    out_plan.binding_count = 0;
 }
 
 // Primary canonical manifest planner: validates a `ParsedBuildManifest` against
@@ -1980,26 +2132,10 @@ public machine plan_build_manifest(
     request: BuildPlanRequest,
     out_plan: @mutable ValidatedBuildPlan
 ) {
-    out_plan.status = PLAN_OK;
-    out_plan.authored_entry = |build_source|::BuildSourceSelection { .. };
-    out_plan.build_prelude = |build_library|::BuildPreludeDecision { .. };
+    clear_plan_outputs(out_plan);
     out_plan.product_kind = PRODUCT_KIND_NONE;
-    out_plan.declaration_kind = |build_decls|::BUILD_DECL_PACKAGE;
-    out_plan.product_name = ManifestTextSpan { offset: 0u64, length: 0u64 };
-    out_plan.entry_path = ManifestTextSpan { offset: 0u64, length: 0u64 };
-    out_plan.package_root = ManifestTextSpan { offset: 0u64, length: 0u64 };
-    out_plan.has_package_root = false;
     out_plan.selected_target_profile = |target_prof|::PROFILE_NONE;
-    out_plan.default_main_slot = |target_prof|::entry_slot_none();
-    out_plan.binding_count = 0;
-    out_plan.evaluated_settings = |settings_norm|::evaluated_build_settings_default();
-    out_plan.optimization_report_request = |settings_opt|::OPT_REPORT_SUPPRESSED;
-    out_plan.dependency_count = 0u64;
-    out_plan.service_count = 0;
-    out_plan.path_dependency_count = 0u64;
-    out_plan.bundled_dependency_count = 0u64;
     out_plan.test_group_count = manifest.test_group_count;
-    out_plan.normalized_pool_len = 0u64;
 
     // 1. Fail closed on parser/extractor-flagged malformed constructs or capacity overflow.
     transition {
@@ -2169,119 +2305,13 @@ public machine plan_build_manifest(
                 let stage_deployments_mask: u16 = bound_mask | requested_mask;
                 let is_app_or_lib: bool = out_plan.product_kind == PRODUCT_KIND_APPLICATION || out_plan.product_kind == PRODUCT_KIND_SHARED_LIBRARY;
                 out_plan.target_check_plan = |checked_prod|::plan_checked_targets(stage_deployments_mask, requested_mask, bound_mask, is_app_or_lib);
-                // 5. Decode settings through canonical `build-value` and `settings`.
-                mutable settings: |settings_norm|::EvaluatedBuildSettings = |settings_norm|::evaluated_build_settings_default();
-                settings.tests_disabled = manifest.tests_disabled;
-                let subsys_ok: bool = match manifest.has_subsystem {
-                    false -> true,
-                    true ->
-                        match span_is_valid(manifest.text_len, manifest.subsystem_variant) {
-                            false -> false,
-                            true -> {
-                                let sub_bytes: @[u8] = @manifest.text_pool[manifest.subsystem_variant.offset..manifest.subsystem_variant.offset + manifest.subsystem_variant.length];
-                                let decoded: |build_config|::SubsystemDecodeResult = |build_config|::decode_subsystem(
-                                    sub_bytes,
-                                    manifest.has_subsystem_unspec_value,
-                                    manifest.subsystem_unspec_value
-                                );
-                                match decoded.status == |build_config|::CONFIG_OK {
-                                    true -> {
-                                        settings.application_intent = decoded.application_intent;
-                                        settings.subsystem = decoded.subsystem;
-                                        true
-                                    },
-                                    false -> false
-                                }
-                            }
-                        }
-                };
-                transition !subsys_ok {
-                    true -> fail_plan(out_plan, PLAN_ERR_INVALID_SUBSYSTEM),
-                    false -> {
-                        let ident_ok: bool = match manifest.has_identifier {
-                            false -> true,
-                            true ->
-                                match span_is_valid(manifest.text_len, manifest.identifier) {
-                                    false -> false,
-                                    true -> {
-                                        let id_bytes: @[u8] = @manifest.text_pool[manifest.identifier.offset..manifest.identifier.offset + manifest.identifier.length];
-                                        let decoded: |build_config|::IdentifierDecodeResult = |build_config|::decode_application_identifier(true, id_bytes);
-                                        match decoded.status == |build_config|::CONFIG_OK {
-                                            true -> {
-                                                settings.has_application_identifier = decoded.has_identifier;
-                                                settings.application_identifier_len = decoded.len;
-                                                true
-                                            },
-                                            false -> false
-                                        }
-                                    }
-                                }
-                        };
-                        transition !ident_ok {
-                            true -> fail_plan(out_plan, PLAN_ERR_INVALID_IDENTIFIER),
-                            false -> {
-                                let x86_ok: bool = match manifest.has_x86_claim {
-                                    false -> true,
-                                    true ->
-                                        match span_is_valid(manifest.text_len, manifest.x86_claim_variant) {
-                                            false -> false,
-                                            true -> {
-                                                let claim_bytes: @[u8] = @manifest.text_pool[manifest.x86_claim_variant.offset..manifest.x86_claim_variant.offset + manifest.x86_claim_variant.length];
-                                                let decoded: |build_config|::X86ClaimDecodeResult = |build_config|::decode_x86_deployment_claim(
-                                                    claim_bytes,
-                                                    false
-                                                );
-                                                match decoded.status == |build_config|::CONFIG_OK {
-                                                    true -> {
-                                                        settings.x86_deployment_claim = decoded.claim;
-                                                        true
-                                                    },
-                                                    false -> false
-                                                }
-                                            }
-                                        }
-                                };
-                                transition !x86_ok {
-                                    true -> fail_plan(out_plan, PLAN_ERR_INVALID_X86_CLAIM),
-                                    false -> {
-                                        let proof_res: |build_config|::ProofWorkDecodeResult = |build_config|::decode_proof_work_limit(
-                                            manifest.has_proof_terms,
-                                            manifest.proof_index_expansion_terms
-                                        );
-                                        transition proof_res.status != |build_config|::CONFIG_OK {
-                                            true -> fail_plan(out_plan, PLAN_ERR_INVALID_PROOF_POLICY),
-                                            false -> {
-                                                settings.proof_index_expansion_terms = proof_res.index_expansion_terms;
-                                                let decoded_optimizations: |build_opt|::OptimizationExtractResult = |build_opt|::extract_optimization_slots(
-                                                    manifest.optimization_slots.human_report,
-                                                    @manifest.optimization_slots.selected[..]
-                                                );
-                                                transition {
-                                                    decoded_optimizations.status == |build_opt|::OPT_EXTRACT_ERR_DUPLICATE_REPORT ->
-                                                        fail_plan(out_plan, PLAN_ERR_DUPLICATE_OPTIMIZATION_REPORT),
-                                                    decoded_optimizations.status != |build_opt|::OPT_EXTRACT_OK ->
-                                                        fail_plan(out_plan, PLAN_ERR_INVALID_OPTIMIZATION),
-                                                    _ -> {
-                                                        let rollback: |settings_opt|::OptimizationRollback = match request.disable_all_optimizations {
-                                                            true -> |settings_opt|::rollback_disable_all(),
-                                                            false -> |settings_opt|::rollback_empty()
-                                                        };
-                                                        let settlement: |settings_opt|::OptimizationRollbackSettlement = |settings_opt|::rollback_settle(
-                                                            rollback,
-                                                            decoded_optimizations.selections
-                                                        );
-                                                        settings.optimizations = settlement.effective;
-                                                        out_plan.evaluated_settings = settings;
-                                                        out_plan.optimization_report_request = decoded_optimizations.report_request;
-                                                        continue_dependencies_and_owner(manifest, manifest_relative_path, request, out_plan)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                // 5. Commit a complete settings result before validating dependency edges.
+                transition decode_manifest_settings(manifest, request.disable_all_optimizations) {
+                    DecodedSettings::Invalid { status } -> fail_plan(out_plan, status),
+                    DecodedSettings::Ready { settings, report_request } -> {
+                        out_plan.evaluated_settings = settings;
+                        out_plan.optimization_report_request = report_request;
+                        continue_dependencies_and_owner(manifest, manifest_relative_path, request, out_plan)
                     }
                 }
             }
