@@ -375,6 +375,7 @@ machine OmegaScalarCompiler::public_type(@mutable self, source: @[u8], index: i3
     transition row.kind {
         OmegaTypeReferenceKind::Named -> named(row)
         OmegaTypeReferenceKind::Applied -> application(row)
+        OmegaTypeReferenceKind::AppliedValue -> application(row)
         OmegaTypeReferenceKind::Unit -> OmegaTypeVisibility::Public
         OmegaTypeReferenceKind::Reference -> self.public_type(source, row.payload0)
         OmegaTypeReferenceKind::FixedArray -> self.public_type(source, row.payload0)
@@ -492,6 +493,14 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
         }
     }
     machine field_type(index: i32, offset: i32, row: OmegaDataFieldSyntax) {
+        // The sole field of a validated array template mentions only
+        // its binders. Public applications check the owner and scalar.
+        transition self.record_templates[index] {
+            OmegaRecordTemplate::ScalarArray -> field(index, offset + 1)
+            _ -> declared_field(index, offset, row)
+        }
+    }
+    machine declared_field(index: i32, offset: i32, row: OmegaDataFieldSyntax) {
         transition self.public_type(source, row.type_reference) {
             OmegaTypeVisibility::Public -> field(index, offset + 1)
             OmegaTypeVisibility::UnresolvedDomain -> unsupported(row.start)

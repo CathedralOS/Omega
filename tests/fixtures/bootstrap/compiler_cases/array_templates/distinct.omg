@@ -1,0 +1,13 @@
+data Pair = Block<u8, 2u64>;
+data Block<T [copy], const N: u64> [copy] { bytes: [T; N]; }
+machine read(x: @Pair) -> u8 { x.bytes[1] }
+machine main() -> u8 {
+    let a: Block<u8, 1> = Block { bytes: [40u8] };
+    let b: Block<u8, 2> = Block { bytes: [1u8, 2u8] };
+    let first: u8 = a.bytes[0];
+    let second: u8 = read(@b);
+    transition (first == 40u8) && (second == 2u8) {
+        true -> first + second,
+        false -> 0u8
+    }
+}

@@ -573,8 +573,19 @@ record must match both the argument and the marker's declared carrier.
 The [marker controls](../../../tests/fixtures/bootstrap/compiler_cases/record_markers/cases.tsv)
 check this identity without establishing membership for a value. An access
 policy or predicate still requires its own checks.
-Dependent fields, linear custody, stored lifetimes and explicit
-multiplicity assertions still require additional checking.
+
+[Scalar array records](../../../tests/fixtures/bootstrap/compiler_cases/array_templates/cases.tsv)
+can instead declare one field of type `[T; N]` with parameters
+`<T, const N: u64>`. The element binder may require `[copy]`.
+For example, [Lanes](../../../source/library/hardware/simd/simd.omg)
+stores `values: [T; N]`. Each closed application selects a plain scalar
+and a positive integer literal with an optional `u64` suffix. It reserves
+its own field in the existing field table and checks the resulting array
+layout, including the record's copy requirement. Both arguments participate
+in type identity even when the arrays have equal byte sizes.
+Other dependent layouts, linear custody and stored lifetimes still require
+additional checking.
+
 [Direct record applications](../../../tests/fixtures/bootstrap/compiler_cases/record_applications/cases.tsv)
 · [Qualified fields](../../../tests/fixtures/bootstrap/compiler_cases/qualified_templates/cases.tsv)
 · [Closed applications](../../../tests/fixtures/bootstrap/compiler_cases/applied_aliases/cases.tsv)

@@ -522,6 +522,7 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
         transition inner.kind {
             OmegaTypeReferenceKind::Named -> parameter(unit, index + 1)
             OmegaTypeReferenceKind::Applied -> parameter(unit, index + 1)
+            OmegaTypeReferenceKind::AppliedValue -> parameter(unit, index + 1)
             OmegaTypeReferenceKind::FixedArray -> array_shape(unit, index, inner)
             OmegaTypeReferenceKind::Slice -> slice(unit, index, type_index)
             OmegaTypeReferenceKind::Constrained -> qualified_reference(unit, index, type_index, inner)
@@ -1222,6 +1223,7 @@ machine OmegaScalarCompiler::construction_value_type(@mutable self, source: @[u8
     transition self.parser.type_references[index].kind {
         OmegaTypeReferenceKind::Named -> 1
         OmegaTypeReferenceKind::Applied -> 1
+        OmegaTypeReferenceKind::AppliedValue -> 1
         OmegaTypeReferenceKind::Constrained -> qualified(self.parser.type_references[index])
         _ -> self.primitive_type(source, index) > 0
     }

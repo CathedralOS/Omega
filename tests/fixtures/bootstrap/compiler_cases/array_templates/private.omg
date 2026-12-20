@@ -1,0 +1,6 @@
+data Block<T, const N: u64> [copy] { bytes: [T; N]; }
+public machine read(x: @Block<u8, 2>) -> u8 { x.bytes[1] }
+machine main() -> u8 {
+    let x: Block<u8, 2> = Block { bytes: [3u8, 42u8] };
+    read(@x)
+}

@@ -1,0 +1,5 @@
+data Block<T, const N: u64> [copy] { bytes: [T; N]; }
+machine main() -> u8 {
+    let x: Block = Block { bytes: [3u8, 42u8] };
+    x.bytes[1]
+}

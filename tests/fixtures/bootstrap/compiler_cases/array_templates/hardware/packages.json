@@ -1,0 +1,4 @@
+[
+  {"name": "app", "files": ["main.omg"], "uses": ["hardware"]},
+  {"name": "hardware", "root": "source/library/hardware", "files": ["simd/mask.omg", "simd/simd.omg"]}
+]

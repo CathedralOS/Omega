@@ -233,10 +233,16 @@ data OmegaAliasResolution {
     case Visiting(previous: i32, qualification: i32);
 }
 
-// One identity per distinct closed selection. Fields and layout still
-// belong to the declaring record, whose binders cannot occur in a field.
-// Positive first arguments denote closed type applications. Zero reserves
-// the second word for the domain index of a qualified linear subobject.
+data OmegaRecordTemplate {
+    case None;
+    case Independent;
+    case ScalarArray;
+}
+
+// One identity per distinct closed selection. Zero in the first word
+// reserves the second for a qualified linear subobject's domain. Otherwise
+// the first word is a carrier and a negative second word encodes a positive
+// length. Only scalar array applications need a private field layout.
 data OmegaRecordApplication {
     declaration: i32;
     first: i32;
@@ -247,6 +253,7 @@ data OmegaScalarCompiler {
     aliases_ready: i32;
     aliases: [OmegaAliasResolution; 4096];
     application_count: i32;
+    record_templates: [OmegaRecordTemplate; 4096];
     record_applications: [OmegaRecordApplication; 4096];
     // Both access modes share the same table of borrowed scalar types.
     // Only families used behind references need an addressable slot.
@@ -6238,9 +6245,34 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine discover_demand() {
         transition self.discover_declaration_demand(source) {
-            1 -> aliases()
+            1 -> templates(0)
             _ -> {}
         }
+    }
+    // An alias can precede its template. Inspect the binders while the
+    // declaring file owns the syntax, before resolving any applications.
+    machine templates(index: i32) {
+        transition index < self.parser.data_count {
+            true -> classify(index)
+            _ -> aliases()
+        }
+    }
+    machine classify(index: i32) {
+        self.record_templates[index] = OmegaRecordTemplate::None;
+        transition (self.demand.types[index] == 1) && (self.parser.data_items[index].static_parameter_count > 0) {
+            true -> load_template(index)
+            _ -> templates(index + 1)
+        }
+    }
+    machine load_template(index: i32) {
+        transition self.select_construction_unit(source, self.construction.types[index].unit) {
+            1 -> classify_loaded(index)
+            _ -> {}
+        }
+    }
+    machine classify_loaded(index: i32) {
+        self.record_templates[index] = self.fixed_record_template(source, self.parser.data_items[index]);
+        transition true { true -> templates(index + 1) }
     }
     machine aliases() {
         transition self.resolve_type_aliases(source) {
@@ -6344,8 +6376,9 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine template(index: i32, row: OmegaDataSyntax) {
-        transition self.fixed_record_template(source, row) {
-            1 -> check_scoped_demanded_data(index + 1)
+        transition self.record_templates[index] {
+            OmegaRecordTemplate::Independent -> check_scoped_demanded_data(index + 1)
+            OmegaRecordTemplate::ScalarArray -> check_scoped_demanded_data(index + 1)
             _ -> incomplete(4, self.parser.static_parameters[row.first_static_parameter].name.start)
         }
     }
@@ -6383,8 +6416,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine finish_data_name(index: i32) {
-        transition self.construction.active {
-            1 -> retain_field_types(index)
+        transition (self.construction.active == 1) && (self.array_template(index) == 0) {
+            true -> retain_field_types(index)
             _ -> data_names(index + 1)
         }
     }
@@ -6425,8 +6458,9 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine unproved_loan(name: OmegaRelativeSpan) { transition true { true -> incomplete(4, name.start) } }
     machine layout_demanded(index: i32) {
-        transition self.demand.types[index] {
-            1 -> layout(index)
+        // A dependent array has no layout until its arguments are closed.
+        transition (self.demand.types[index] == 1) && (self.array_template(index) == 0) {
+            true -> layout(index)
             _ -> layouts(index + 1)
         }
     }
@@ -8552,9 +8586,13 @@ machine omega_row_element(kind: i32) -> i32 {
 machine OmegaScalarCompiler::array_row_type(@mutable self, source: @[u8], index: i32) -> i32 {
     let element: i32 = self.primitive_type(source, self.parser.type_references[index].payload0);
     transition omega_plain_zero_scalar(element) {
-        1 -> validate(element, self.array_count(source, self.array_handle(index)))
+        1 -> self.scalar_array_shape(element, self.array_count(source, self.array_handle(index)))
         _ -> 0
     }
+}
+
+machine OmegaScalarCompiler::scalar_array_shape(@mutable self, scalar: i32, length: i32) -> i32 {
+    transition true { true -> validate(scalar, length) }
     machine validate(element: i32, count: i32) {
         transition omega_array_storage_size(count, omega_scalar_stride(element)) > 0 {
             true -> find(element, count, 0)
@@ -8933,6 +8971,7 @@ machine OmegaScalarCompiler::scalar_type(
         transition row.kind {
             OmegaTypeReferenceKind::Named -> record(row)
             OmegaTypeReferenceKind::Applied -> self.direct_record(source, row)
+            OmegaTypeReferenceKind::AppliedValue -> self.direct_record(source, row)
             OmegaTypeReferenceKind::Unit -> 2
             OmegaTypeReferenceKind::Reference -> reference(row)
             OmegaTypeReferenceKind::FixedArray -> omega_fixed_array_type(self.array_handle(type_index), 0)
@@ -8993,6 +9032,7 @@ machine OmegaScalarCompiler::reference_carrier(@mutable self, source: @[u8], vie
         transition target.kind {
             OmegaTypeReferenceKind::Named -> reference_name(row, target)
             OmegaTypeReferenceKind::Applied -> record_name(row, self.direct_record(source, target) - 100000)
+            OmegaTypeReferenceKind::AppliedValue -> record_name(row, self.direct_record(source, target) - 100000)
             OmegaTypeReferenceKind::FixedArray -> array_reference(row, self.array_handle(row.payload0))
             OmegaTypeReferenceKind::Slice -> slice(row, target)
             OmegaTypeReferenceKind::Constrained -> qualified(row, target)
@@ -9576,6 +9616,12 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         _ -> application(self.record_applications[index].declaration)
     }
     machine application(owner: i32) {
+        transition self.record_templates[owner] {
+            OmegaRecordTemplate::ScalarArray -> declaration()
+            _ -> shared(owner)
+        }
+    }
+    machine shared(owner: i32) {
         transition self.layout_data(source, owner) {
             1 -> share(owner)
             _ -> 0
@@ -9759,8 +9805,8 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         }
     }
     machine field_type(offset: i32, size: i32, slot: i32) {
-        transition self.construction.active {
-            1 -> field_kind(offset, size, slot, self.field_types[slot])
+        transition (self.construction.active == 1) || (index >= self.parser.data_count) {
+            true -> field_kind(offset, size, slot, self.field_types[slot])
             _ -> field_kind(offset, size, slot, self.stored_field_type(source, self.parser.data_fields[slot].type_reference))
         }
     }
