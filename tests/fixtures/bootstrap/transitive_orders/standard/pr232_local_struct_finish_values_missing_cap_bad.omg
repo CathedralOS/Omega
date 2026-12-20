@@ -1,0 +1,20 @@
+data Lists [copy] { pending_count: u64; page_used: u32; }
+data Stack [copy] { lists: Lists; pending: [u64; 8]; }
+machine finish_values(lists: @mutable Lists, pending: @[u64], value_base: u64, page: @mutable [u64]) -> u64
+    requires value_base <= lists.pending_count, lists.pending_count <= pending.length
+    requires (lists.page_used as u64) <= page.length
+    requires lists.pending_count - value_base <= page.length - (lists.page_used as u64)
+    requires lists.pending_count - value_base <= 4294967295u64 - (lists.page_used as u64) { 0u64 }
+machine publish_bad(handles: @mutable [u64], handle_count: u32, stack: @mutable Stack, base: u64) -> u64 {
+    let end: u64 = stack.lists.pending_count;
+    let used: u64 = handle_count as u64;
+    transition base <= end && end <= stack.pending.length && used <= handles.length &&
+        end - base <= handles.length - used {
+        false -> 0u64,
+        true -> {
+            mutable lists: Lists = Lists { pending_count: end, page_used: handle_count };
+            finish_values(@mutable lists, @stack.pending[..], base, handles)
+        }
+    }
+}
+public machine main() -> u8 { 42u8 }
