@@ -104,7 +104,7 @@ pub enum TestExecution {
 pub struct RegisteredTestPlan {
     psi_work_budget: Option<std::num::NonZeroU64>, // Per-test step cap; `None` falls back to `TEST_PSI_WORK_ALLOWANCE`.
     target_name: String,
-    tests: Vec<plan::PlannedTest>, // Sorted by `roster_index` so `rows()` and `execute()` agree on order.
+    batches: Vec<plan::TestBatch>,
     notes: Vec<String>,
     stats: StageTimingStats,
 }
@@ -155,15 +155,11 @@ impl ProductStage<'_> {
                     }
                 }
             }
-            let mut next_cohort_id = 0usize;
             let mut keep_in_memory = true;
             for (_, items) in cohorts {
                 if items.len() >= 2 {
-                    let cohort_id = next_cohort_id;
-                    next_cohort_id += 1;
                     let planned = plan::PlannedTest::prepare_cohort(
                         self,
-                        cohort_id,
                         items,
                         profile,
                         &assumptions,
@@ -171,7 +167,7 @@ impl ProductStage<'_> {
                         &mut keep_in_memory,
                         &mut plan.stats,
                     );
-                    plan.tests.extend(planned);
+                    plan.batches.extend(planned);
                 } else {
                     singles.extend(items);
                 }
@@ -179,7 +175,7 @@ impl ProductStage<'_> {
             if !singles.is_empty() {
                 plan.stats.single_tests += singles.len();
                 for (roster_index, root) in singles {
-                    plan.tests.push(plan::PlannedTest::prepare_single(
+                    plan.batches.push(plan::PlannedTest::prepare_single(
                         self,
                         roster_index,
                         root,
@@ -191,10 +187,11 @@ impl ProductStage<'_> {
                     ));
                 }
             }
-            plan.tests.sort_by_key(|test| test.roster_index);
+            plan.batches
+                .sort_by_key(|batch| batch.tests[0].roster_index);
             plan.notes = notes;
         }
-        if execution == TestExecution::Compare && plan.tests.is_empty() {
+        if execution == TestExecution::Compare && plan.batches.is_empty() {
             plan.notes.insert(
                 0,
                 format!("0 registered test comparisons (target `{target}`)"),
@@ -207,8 +204,10 @@ impl ProductStage<'_> {
 impl RegisteredTestPlan {
     /// Describe the same admitted products that execution will consume.
     pub fn rows(&self) -> impl Iterator<Item = String> + '_ {
-        self.tests
-            .iter()
+        let mut roster: Vec<_> = self.batches.iter().flat_map(|batch| &batch.tests).collect();
+        roster.sort_by_key(|test| test.roster_index);
+        roster
+            .into_iter()
             .map(plan::PlannedTest::describe)
             .chain(self.notes.iter().map(|note| format!("test plan: {note}")))
     }
@@ -220,63 +219,30 @@ impl RegisteredTestPlan {
     }
 
     pub fn execute(mut self) -> Result<Vec<String>, Vec<Diagnostic>> {
-        let total = self.tests.len();
+        let total = self
+            .batches
+            .iter()
+            .map(|batch| batch.tests.len())
+            .sum::<usize>();
         let mut diagnostics_by_roster_index: Vec<Vec<Diagnostic>> =
             (0..total).map(|_| Vec::new()).collect();
-        let mut grouped: Vec<(Option<usize>, Vec<plan::PlannedTest>)> = Vec::new();
-        let mut cohort_bucket_indices: Vec<Option<usize>> = Vec::new();
-        for test in self.tests {
-            if let Some(cohort_id) = test.cohort_id {
-                if cohort_id >= cohort_bucket_indices.len() {
-                    cohort_bucket_indices.resize(cohort_id + 1, None);
-                }
-                if let Some(bucket_index) = cohort_bucket_indices[cohort_id] {
-                    grouped[bucket_index].1.push(test);
-                } else {
-                    let bucket_index = grouped.len();
-                    cohort_bucket_indices[cohort_id] = Some(bucket_index);
-                    grouped.push((Some(cohort_id), vec![test]));
-                }
-            } else {
-                grouped.push((None, vec![test]));
-            }
-        }
-        for (cohort_id, bucket) in grouped {
-            let mut reloaded_shared = None;
-            let preloaded = if cohort_id.is_some() {
-                bucket
-                    .first()
-                    .and_then(plan::PlannedTest::shared_loaded_psi)
-                    .cloned()
-            } else {
-                None
-            };
-            let shared_loaded = if let Some(loaded) = preloaded {
-                Some(loaded)
-            } else if cohort_id.is_some() {
-                reloaded_shared = bucket
-                    .first()
-                    .and_then(plan::PlannedTest::shared_spilled_psi)
-                    .map(|spilled| {
-                        let t_reload = Instant::now();
-                        let loaded = spilled.reload();
-                        self.stats.psi_reload += t_reload.elapsed();
-                        loaded
-                    });
-                None
-            } else {
-                None
-            };
+        for plan::TestBatch { tests: bucket, psi } in self.batches {
+            let loaded =
+                psi.map(|prepared| prepared.and_then(|psi| psi.load(&mut self.stats.psi_reload)));
             let execution_start = Instant::now();
-            let shared_ref = shared_loaded.as_deref().or(reloaded_shared.as_ref());
-            let prepared_host = if cohort_id.is_some()
-                && let Some(Ok(program)) = shared_ref
+            let prepared_host = if let Some(Ok(loaded)) = &loaded
                 && let Some(first) = bucket.first()
-                && let Some(entry_id) = first.shared_cohort_entry()
-                && let Some(layouts_arc) = first.shared_psi_layouts()
-                && let Ok(layouts) = layouts_arc.as_ref()
+                && let Some(entry_id) = first.cohort_entry()
             {
-                psi::prepare_cohort_host(program, layouts.as_ref(), first.target(), entry_id).ok()
+                // The warm-up probe has no per-test services. A test can still
+                // prepare its host with its own filesystem and input below.
+                psi::prepare_cohort_host(
+                    &loaded.program,
+                    loaded.layouts.as_ref(),
+                    first.target(),
+                    entry_id,
+                )
+                .ok()
             } else {
                 None
             };
@@ -286,7 +252,7 @@ impl RegisteredTestPlan {
                 session
             });
             let interpreter = psi::TestInterpreter {
-                shared_loaded: shared_ref,
+                loaded: loaded.as_ref(),
                 cohort_session: cohort_session.as_ref(),
                 work_budget: self
                     .psi_work_budget
@@ -339,10 +305,6 @@ impl RegisteredTestPlan {
                 }
             }
             self.stats.exec_wall += execution_start.elapsed();
-            drop(cohort_session);
-            drop(prepared_host);
-            drop(shared_loaded);
-            drop(reloaded_shared);
         }
         self.stats.report_if_enabled(&self.target_name);
         let mut roster: Vec<_> = diagnostics_by_roster_index.into_iter().flatten().collect();
@@ -965,7 +927,7 @@ fn run_test(
     let t_psi = Instant::now();
     let interpreted = engines
         .psi
-        .run(|| psi::execute(product.psi, interpreter, profile, inputs, expected));
+        .run(|| psi::execute(product.cohort_entry, interpreter, profile, inputs, expected));
     let psi_duration = t_psi.elapsed();
     let t_native = Instant::now();
     let native = engines.native.map(|destination| {
