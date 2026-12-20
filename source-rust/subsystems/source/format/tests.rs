@@ -390,3 +390,31 @@ fn assert_dir_formats_idempotently(source_dir: &Path, minimum_source_files: usiz
         }
     }
 }
+
+#[test]
+fn preserves_comment_order_when_inline_block_comments_precede_line_or_leading_comments() {
+    let cases = [
+        // Same-line block comment followed by same-line `//` comment before closing brace.
+        "machine f() -> u64 {\n    1u64 /* block */ // line\n}\n",
+        // Two same-line block comments followed by same-line `//` comment.
+        "machine f() -> u64 {\n    1u64 /* first */ /* second */ // line\n}\n",
+        // Same-line block comment followed by a next-line leading comment.
+        "machine f() -> u64 {\n    1u64 /* block */\n    // leading\n}\n",
+        // Same-line block comment followed by a blank line and leading comment.
+        "machine f() -> u64 {\n    let x: u64 = 1u64; /* block */\n\n    // leading\n    x\n}\n",
+        // End-of-file same-line block comment followed by a trailing line comment on same line.
+        "machine f() -> u64 { 1u64 } /* eof block */ // eof line\n",
+        // End-of-file same-line block comment followed by a next-line EOF comment.
+        "machine f() -> u64 { 1u64 } /* eof block */\n// eof line\n",
+    ];
+    for input in cases {
+        let formatted = format_text(input).unwrap_or_else(|error| {
+            panic!("format_text failed on {input:?}: {error}");
+        });
+        assert_eq!(
+            format_text(&formatted).expect("re-format must be idempotent"),
+            formatted,
+            "formatter not idempotent on {input:?}"
+        );
+    }
+}
