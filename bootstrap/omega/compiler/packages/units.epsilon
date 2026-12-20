@@ -101,6 +101,8 @@ data OmegaConstructionDirectory {
     // Positive slots are callable by name. A checked boundary block has
     // -1 because calls must go through a separately selected service.
     member_slots: [i32; 4096];
+    // Per activated Build selection, a contiguous range in machines.
+    provider_blocks: [OmegaProviderBlock; 256];
     collected_blocks: i32;
     pooled_inline_count: i32;
     types: [OmegaConstructionDeclaration; 4096];
@@ -141,6 +143,11 @@ data OmegaConstructionDirectory {
     file_links: [i32; 16384];
     file_count: i32;
     build_bucket: i32;
+}
+
+data OmegaProviderBlock {
+    first: i32;
+    end: i32;
 }
 
 machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], entry: @[u8]) {
@@ -243,6 +250,17 @@ machine OmegaScalarCompiler::reset_construction_directory(@mutable self) {
     self.construction.total.boundary_machine_count = 0;
     self.construction.total.implementation_count = 0;
     self.construction.ineligible_coordinate = -1;
+    transition true { true -> clear(0) }
+    machine clear(index: i32) {
+        transition index < self.build.selected_provider_count {
+            true -> reset(index)
+            _ -> {}
+        }
+    }
+    machine reset(index: i32) {
+        self.construction.provider_blocks[index].end = 0;
+        transition true { true -> clear(index + 1) }
+    }
 }
 
 machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u8], entry: @[u8]) {
@@ -1386,6 +1404,7 @@ machine OmegaRequestStructure::package_name_end(@mutable self, request: @[u8], p
 }
 
 machine OmegaScalarCompiler::begin_ocreq_sources(@mutable self, package_count: i32) {
+    self.build.selected_provider_count = 0;
     self.dependency_reach.active = 0;
     self.dependency_reach.service_count = 0;
     self.dependency_reach.formation_count = 0;
@@ -1835,7 +1854,8 @@ machine OmegaScalarCompiler::evaluate_request_build(
         self.parser.sources.unit_count = config;
         transition (ok == 1) && (self.build.external_test_trait.end == 0) &&
             (self.build.group_provider_count == 0) &&
-            (self.build.selected_other_count == 0) && (self.build.slot_definition.end == 0) &&
+            ((pkg == graph.root_package) || (self.build.selected_provider_count == 0)) &&
+            (self.build.slot_definition.end == 0) &&
             (self.build.console_installed == 0) {
             true -> groups(0)
             _ -> 0

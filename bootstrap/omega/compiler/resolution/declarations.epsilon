@@ -305,7 +305,7 @@ machine OmegaScalarCompiler::call_has_static_target(@mutable self, call: OmegaCa
 }
 
 // A file selection belongs to the receiver span. Resolve its visibility
-// before comparing the single member of a concrete ordinary block.
+// before looking up the ordinary member or selected service operation.
 machine OmegaScalarCompiler::resolve_named_call(@mutable self, source: @[u8],
     first: i32, count: i32, target: OmegaRelativeSpan) -> i32 {
     transition count {
@@ -315,11 +315,23 @@ machine OmegaScalarCompiler::resolve_named_call(@mutable self, source: @[u8],
     }
     machine receiver(name: OmegaRelativeSpan) {
         transition (self.parser.implementation_count > 0) && (self.build.checking_scope == 0) {
-            true -> block(self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Implementation))
+            true -> block(name, self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Implementation))
             _ -> -1
         }
     }
-    machine block(index: i32) {
+    machine block(name: OmegaRelativeSpan, index: i32) {
+        transition (index < 0) && (self.build.selected_provider_count > 0) {
+            true -> service(self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Service))
+            _ -> ordinary(index)
+        }
+    }
+    machine service(index: i32) {
+        transition index >= 0 {
+            true -> self.selected_service_member(source, self.declaration_name(OmegaDeclarationKind::Service, index), target)
+            _ -> -1
+        }
+    }
+    machine ordinary(index: i32) {
         // Checking a boundary provider never grants direct call authority.
         transition (index >= 0) && (self.construction.member_slots[index] > 0) {
             true -> slot(self.construction.member_slots[index] - 1)

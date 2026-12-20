@@ -20,6 +20,9 @@ class OcreqMultifileTests(unittest.TestCase):
             [
                 "local-build-first",
                 "local-build-second",
+                "provider-first",
+                "provider-second",
+                "provider-indexed",
                 "staged-build",
                 "multifile-same-pkg",
                 "multifile-cross-pkg-anon-root",

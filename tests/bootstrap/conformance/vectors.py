@@ -906,6 +906,45 @@ def ocreq_multifile_cases():
         }])
         yield label, payload, expected
 
+    # The Build sees only its imports. Additional Product declarations can
+    # renumber the service and both providers before calls are resolved.
+    providers = (b"public boundary trait Target{machine value()->u8 reaches none;"
+                 b"machine prepare() reaches none;}"
+                 b"public First satisfies Target{machine prepare() reaches none{}"
+                 b"machine value()->u8 reaches none{42}}"
+                 b"public Second satisfies Target{machine value()->u8 reaches none{43}"
+                 b"machine prepare() reaches none{}}")
+    choose = b"Build::select_provider::<|env|::Target,|env|::First>(builder,alpha_bootstrap);"
+    other = choose.replace(b"First", b"Second")
+    caller = (b"use env.omg;public machine start()->u8 reaches none{"
+              b"|env|::Target::prepare();|env|::Target::value()}")
+    for label, selection, run, definitions, expected in (
+        ("provider-first", choose, caller, providers, 42),
+        ("provider-second", other, caller, providers, 43),
+        ("provider-indexed", choose, caller, providers + b" " * 32768, 42),
+        ("refuse-provider-no-alpha", b"", caller, providers, None),
+        ("refuse-local-build-provider-duplicate", choose + other, caller, providers, None),
+        ("refuse-provider-direct", choose, caller.replace(b"Target", b"First"), providers, None),
+        ("refuse-provider-unknown-operation", choose, caller.replace(b"value", b"missing"), providers, None),
+        ("refuse-provider-wrong-type", choose, caller, providers.replace(b"{42}", b"{true}"), None),
+        ("refuse-provider-reach", choose, caller,
+         providers.replace(b"value()->u8 reaches none;", b"value()->u8 reaches Target;"), None),
+    ):
+        build = (b"use env.omg;use run.omg;machine build(builder:@mutable BuildPlan){"
+                 b'builder.product=BuildProduct::Application{name:"app"};'
+                 + choose.replace(b"alpha_bootstrap", b"linux_x86_64") + selection
+                 + b"Build::bind(builder,alpha_bootstrap::ProgramEntry,|run|::start);}")
+        payload, _ = ocreq_multi_package_request([{
+            "name": b"app", "lineage_payload": ws_lineage(b"app"), "build": 1,
+            "snapshots": [
+                (2, b"a.omg", (0, b"boundary trait Other{}")),
+                (2, b"build.omg", (0, build)),
+                (2, b"env.omg", (0, definitions)),
+                (2, b"run.omg", (0, run)),
+            ],
+        }])
+        yield label, payload, expected
+
     def prepare(path, extra=b""):
         return (b"machine build(builder:@mutable BuildPlan){" + extra
                 + b' builder.product=BuildProduct::InterpretedBuild{entry:"' + path + b'"};}')

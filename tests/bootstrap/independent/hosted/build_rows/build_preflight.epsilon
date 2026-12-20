@@ -154,9 +154,11 @@ machine Main::groups(@mutable self, source: @[u8]) {
     assert self.compiler.build.test_groups[2].private_filesystem == 0;
     // Both selections name Clock on linux_arm64. Only the group chooses
     // TestClock, the second implementation in the Product.
-    assert self.compiler.build.selected_other_count == 1;
-    assert self.compiler.build.selected_other_services[0] == 1;
-    assert self.compiler.build.selected_other_targets[0] == 3;
+    assert self.compiler.build.selected_provider_count == 1;
+    let product: GroundProductProvider = self.compiler.build.selected_providers[0];
+    assert self.compiler.build_spelling(source, product.service, "Clock") == 1;
+    assert self.compiler.build_spelling(source, product.implementation, "LocalClock") == 1;
+    assert product.target == 3;
     assert self.compiler.build.group_provider_count == 1;
     let choice: GroundGroupProvider = self.compiler.build.group_providers[0];
     assert choice.group_index == 1;
@@ -171,7 +173,7 @@ machine Main::groups(@mutable self, source: @[u8]) {
     assert self.compiler.build.test_group_count == 2;
     assert self.compiler.build.test_groups[1].private_filesystem == 0;
     assert self.compiler.build.group_provider_count == 0;
-    assert self.compiler.build.selected_other_count == 0;
+    assert self.compiler.build.selected_provider_count == 0;
 }
 
 machine Main::build_products(@mutable self, source: @[u8], start: i32, end: i32, machines: i32) {

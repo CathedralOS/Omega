@@ -414,3 +414,73 @@ machine OmegaScalarCompiler::first_inline_binder(@mutable self, item: OmegaMachi
         }
     }
 }
+
+// Only complete, subject-owned boundary implementations reach this join.
+// Their machine rows are contiguous in requirement order, in either parse.
+machine OmegaScalarCompiler::bind_provider_block(@mutable self, row: OmegaImplementationSyntax, end: i32) {
+    transition true { true -> scan(0) }
+    machine scan(index: i32) {
+        transition index < self.build.selected_provider_count {
+            true -> compare(index, self.build.selected_providers[index])
+            _ -> {}
+        }
+    }
+    machine compare(index: i32, choice: GroundProductProvider) {
+        transition (choice.target == self.build.product_target) && (choice.implementation.start == row.name.start) {
+            true -> bind(index)
+            _ -> scan(index + 1)
+        }
+    }
+    machine bind(index: i32) {
+        self.construction.provider_blocks[index].first = end - row.member_count;
+        self.construction.provider_blocks[index].end = end;
+    }
+}
+
+machine OmegaScalarCompiler::product_providers_ready(@mutable self) -> i32 {
+    transition true { true -> scan(0) }
+    machine scan(index: i32) {
+        transition index < self.build.selected_provider_count {
+            true -> check(index, self.build.selected_providers[index])
+            _ -> 1
+        }
+    }
+    machine check(index: i32, choice: GroundProductProvider) {
+        transition (choice.target != self.build.product_target) || (self.construction.provider_blocks[index].end > 0) {
+            true -> scan(index + 1)
+            _ -> unsupported(choice.implementation.start)
+        }
+    }
+    machine unsupported(site: i32) { self.record_incomplete(4, site); return 0; }
+}
+
+// Receiver visibility is checked at the call site. Only the selected
+// service exposes its operations, never the implementation name.
+machine OmegaScalarCompiler::selected_service_member(@mutable self, source: @[u8],
+    service: OmegaRelativeSpan, operation: OmegaRelativeSpan) -> i32 {
+    transition true { true -> scan(0) }
+    machine scan(index: i32) {
+        transition index < self.build.selected_provider_count {
+            true -> compare(index, self.build.selected_providers[index])
+            _ -> -1
+        }
+    }
+    machine compare(index: i32, choice: GroundProductProvider) {
+        transition (choice.target == self.build.product_target) && (choice.service.start == service.start) {
+            true -> member(self.construction.provider_blocks[index].first, self.construction.provider_blocks[index].end)
+            _ -> scan(index + 1)
+        }
+    }
+    machine member(slot: i32, end: i32) {
+        transition slot < end {
+            true -> named(slot, end, self.declaration_name(OmegaDeclarationKind::Machine, slot))
+            _ -> -1
+        }
+    }
+    machine named(slot: i32, end: i32, name: OmegaRelativeSpan) {
+        transition self.parser.sources.equal_name(source, name, operation) {
+            1 -> slot
+            _ -> member(slot + 1, end)
+        }
+    }
+}
