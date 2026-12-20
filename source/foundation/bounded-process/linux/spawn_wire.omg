@@ -21,6 +21,9 @@ public const PURPOSE_PROGRAM_ADMISSION_PROBE: u8 = 2u8;
 public const REPLY_SPAWNED_OK: u8 = 0u8;
 public const REPLY_SPAWN_ERROR: u8 = 1u8;
 public const REPLY_TRUNCATED: u8 = 2u8;
+public const REPLY_INVALID_PID: u8 = 3u8;
+
+const KNOWN_LAUNCH_FLAGS_MASK: u32 = FLAG_CREATE_PRIVATE_FILES | FLAG_HAS_CURRENT_DIR | FLAG_HAS_PRIVATE_ROOT;
 
 public data LinuxRlimitEntry [copy] {
     resource_id: i32;
@@ -192,7 +195,7 @@ public machine encode_launch_header_and_rlimits(
     flags: u32,
     rlimits: @[LinuxRlimitEntry]
 ) -> LaunchEncodeResult {
-    match output.length < 12u64 || rlimits.length > 4294967295u64 || rlimits.length >(output.length - 12u64) / 20u64 {
+    match (flags & ~KNOWN_LAUNCH_FLAGS_MASK) != 0u32 || output.length < 12u64 || rlimits.length > 4294967295u64 || rlimits.length >(output.length - 12u64) / 20u64 {
         true -> LaunchEncodeResult { ok: false, bytes_written: 0u64 },
         false -> {
             write_u32_le(output, 0u64, LINUX_SPAWN_MAGIC);
@@ -216,10 +219,18 @@ public machine decode_spawn_reply(
             let reply_kind: i32 = u32_bits_to_i32(read_u32_le(reply_bytes, 0u64));
             let pid_or_errno: i32 = u32_bits_to_i32(read_u32_le(reply_bytes, 4u64));
             match reply_kind == 0i32 {
-                true -> SpawnReplyResult {
-                        status: REPLY_SPAWNED_OK,
-                        target_pid: pid_or_errno,
-                        error_number: 0i32
+                true ->
+                    match pid_or_errno > 0i32 {
+                        true -> SpawnReplyResult {
+                                status: REPLY_SPAWNED_OK,
+                                target_pid: pid_or_errno,
+                                error_number: 0i32
+                            },
+                        false -> SpawnReplyResult {
+                                status: REPLY_INVALID_PID,
+                                target_pid: 0i32,
+                                error_number: 0i32
+                            }
                     },
                 false -> SpawnReplyResult {
                         status: REPLY_SPAWN_ERROR,

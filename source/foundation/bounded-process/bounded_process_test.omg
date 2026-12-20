@@ -1014,4 +1014,65 @@ public machine test_bounded_process_hardening_atomicity_and_precision()
     let policy: |hspawn|::HostLaunchPolicy = |hspawn|::default_host_launch_policy(valid_limits, 64u64, 64u64, 128u64, 1000u64);
     let args: [@[u8]; 1] = ["--ok"];
     require_true(|hspawn|::admit_bounded_launch(@corrupt_table, "/tools/probe", @args[..], @policy).status == |hspawn|::HOST_SPAWN_ERR_GRANT_NOT_FOUND);
+
+    // 8. Non-positive target PIDs (`0`, `-1`) in `decode_spawn_reply` fail closed (`REPLY_INVALID_PID`),
+    //    and unknown launch flags fail closed in both encode and decode without mutating outputs.
+    let reply_zero_pid: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let reply_neg_pid: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 255u8, 255u8, 255u8, 255u8];
+    let dec_zero: |lsw|::SpawnReplyResult = |lsw|::decode_spawn_reply(@reply_zero_pid[..]);
+    let dec_neg: |lsw|::SpawnReplyResult = |lsw|::decode_spawn_reply(@reply_neg_pid[..]);
+    require_true(dec_zero.status == |lsw|::REPLY_INVALID_PID && dec_zero.target_pid == 0i32);
+    require_true(dec_neg.status == |lsw|::REPLY_INVALID_PID && dec_neg.target_pid == 0i32);
+
+    mutable flag_buf: [u8; 32];
+    flag_buf[0u64] = 0xAAu8;
+    let empty_rlimits: [|lsw|::LinuxRlimitEntry; 0] = [];
+    let bad_flag_enc: |lsw|::LaunchEncodeResult = |lsw|::encode_launch_header_and_rlimits(@mutable flag_buf[..], 8u32, @empty_rlimits[..]);
+    require_true(!bad_flag_enc.ok && bad_flag_enc.bytes_written == 0u64 && flag_buf[0u64] == 0xAAu8);
+
+    wire_payload[4u64] = 8u8;
+    let bad_flag_dec: |lt|::DecodedLaunchHeader = |lt|::decode_launch_header_and_rlimits(@wire_payload[..], @mutable sentinel_rlimits[..]);
+    require_true(bad_flag_dec.status == |lt|::DECODE_ERR_BAD_FLAGS && bad_flag_dec.bytes_consumed == 0u64);
+    require_true(sentinel_rlimits[0u64].resource_id == 99i32 && sentinel_rlimits[1u64].resource_id == 88i32);
+
+    // 9. Corrupt zero-timeout grant fails closed even when `requested_timeout_ms == 0`.
+    mutable zero_timeout_table: |sys_launch|::LaunchTable;
+    require_true(|hspawn|::register_bounded_grant(@mutable zero_timeout_table, "/tools/probe", "/usr/bin/probe", valid_limits, 3000u64) == |hspawn|::HOST_SPAWN_OK);
+    zero_timeout_table.grants[0u64].timeout_ms = 0u64;
+    let default_req_policy: |hspawn|::HostLaunchPolicy = |hspawn|::default_host_launch_policy(valid_limits, 64u64, 64u64, 128u64, 0u64);
+    let zero_timeout_admit: |hspawn|::HostLaunchAdmission = |hspawn|::admit_bounded_launch(@zero_timeout_table, "/tools/probe", @args[..], @default_req_policy);
+    require_true(zero_timeout_admit.status == |hspawn|::HOST_SPAWN_ERR_TIMEOUT_EXCEEDED && zero_timeout_admit.effective_timeout_ms == 0u64);
+
+    // 10. `build_windows_job_limits` rejects invalid `BoundedProcessLimits`, and
+    //     `windows_debug_observer_step` ignores breakpoints from unrelated PIDs.
+    mutable zero_cpu_limits: |bp|::BoundedProcessLimits = valid_limits;
+    zero_cpu_limits.cpu_seconds = 0u64;
+    require_true(|cwj|::build_windows_job_limits(zero_cpu_limits).status == |cwj|::JOB_LIMIT_ERR_INVALID_LIMITS);
+    mutable bad_agg_limits: |bp|::BoundedProcessLimits = valid_limits;
+    bad_agg_limits.aggregate_memory_bytes = 33554431u64;
+    require_true(|cwj|::build_windows_job_limits(bad_agg_limits).status == |cwj|::JOB_LIMIT_ERR_INVALID_LIMITS);
+
+    mutable dbg_pid: |cwj|::WindowsDebugObserverState = |cwj|::windows_debug_observer_init(500u32);
+    let foreign_bp: |cwj|::DebugEventStepResult = |cwj|::windows_debug_observer_step(
+        @mutable dbg_pid,
+        |cwj|::DEBUG_EVENT_EXCEPTION,
+        999u32,
+        true,
+        |cwj|::STATUS_BREAKPOINT
+    );
+    require_true(foreign_bp.continue_disposition == |cwj|::DEBUG_CONTINUE_NOT_HANDLED && !dbg_pid.seen_initial_breakpoint);
+    let child_bp: |cwj|::DebugEventStepResult = |cwj|::windows_debug_observer_step(
+        @mutable dbg_pid,
+        |cwj|::DEBUG_EVENT_EXCEPTION,
+        500u32,
+        true,
+        |cwj|::STATUS_BREAKPOINT
+    );
+    require_true(child_bp.continue_disposition == |cwj|::DEBUG_CONTINUE_HANDLED && dbg_pid.seen_initial_breakpoint);
+
+    // 11. `capture_stream_chunk_step` in truncating mode fails closed on pre-exceeded
+    //     `current_len > stream_limit` without charging `budget`.
+    mutable trunc_guard_budget: |bp|::BoundedCaptureBudget = |bp|::budget_init(100u64);
+    let pre_exceeded: |bp|::CaptureChunkOutcome = |bp|::capture_stream_chunk_step(11u64, 10u64, 4u64, true, @mutable trunc_guard_budget);
+    require_true(pre_exceeded.status == |bp|::CAPTURE_ERR_OVERFLOW && pre_exceeded.kept_bytes == 0u64 && trunc_guard_budget.observed == 0u64);
 }
