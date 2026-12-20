@@ -803,6 +803,9 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) boundary_requires: Vec<Option<(Vec<String>, Vec<crate::ClauseText>)>>,
     pub(super) boundary_display_names: Vec<(BoundaryMachineId, String)>,
     pub(super) finite_contracts: Vec<(StructuralTypeId, Vec<(u64, CallableContractId)>)>,
+    /// Live declaration positions requiring one-bit fragments. A schema with
+    /// these fields describes truth values but has no default storage yet.
+    packed_boolean_fields: FlatFnvMap<u64, Vec<u32>>,
     pub(super) layout_storage_records: Vec<LoweredLayoutStorageRecord>,
     pub(super) deferred_const_initializers: Vec<(u32, ItemHandle, usize)>,
     pub(super) qualified_record_bases: Vec<(StructuralTypeId, StructuralTypeId)>,
@@ -1003,6 +1006,7 @@ impl<'a> SideTableContext<'a> {
         let initial_type_capacity = typed.type_pool.rows.len().max(32);
         Self {
             finite_contracts: Vec::new(),
+            packed_boolean_fields: FlatFnvMap::new(),
             layout_storage_records: Vec::new(),
             deferred_const_initializers: Vec::new(),
             qualified_record_bases: Vec::new(),

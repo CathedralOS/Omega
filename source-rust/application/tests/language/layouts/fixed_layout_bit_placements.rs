@@ -131,13 +131,49 @@ fn split_bits_share_a_byte_and_preserve_their_neighbors_in_native_and_saved_psi(
     );
 }
 
+const PACKED: &str =
+    include_str!("../../../../../samples/spec/layouts/fixed_layout_bit_observation/local/main.omg");
+
+#[test]
+fn bit_boolean_needs_the_field_placement() {
+    let source = PACKED.replace("present: bool1;", "present: bool<1>;");
+    let placed = project::stage(
+        "placed-boolean",
+        &[
+            ("main.omg", &source),
+            ("build.omg", BUILD),
+            ("expected_native_exit.txt", "0"),
+        ],
+    );
+    declared_exit::assert_declared_exit(placed.path(), "build.omg");
+
+    // The same declaration may describe a layout without granting a
+    // default representation to unrelated locals.
+    let unplaced = source.replace(
+        "    let original:",
+        "    mutable raw: PackedFlags;\n    raw.present = true;\n    let original:",
+    );
+    // This record has a packed integer beside a direct Boolean field.
+    // Only the placement of the Boolean itself can establish its width.
+    let direct = SOURCE
+        .replace("marker: u8;", "marker: bool1;")
+        .replace("header.marker = 166u8;", "header.marker = true;")
+        .replace("header.marker == 166u8", "header.marker");
+    for (name, invalid) in [("unplaced-boolean", unplaced), ("direct-boolean", direct)] {
+        let plain = project::stage(name, &[("main.omg", &invalid), ("build.omg", BUILD)]);
+        let check = project::omega(plain.path(), &["--check", "build.omg"]);
+        let (ok, stderr) = project::status(&check);
+        assert!(
+            !ok && stderr.contains("bool1 fields require an explicit one-bit layout"),
+            "{name}: {check:?}"
+        );
+    }
+}
+
 #[test]
 fn one_bit_placement_cannot_store_a_byte_boolean() {
-    let packed = include_str!(
-        "../../../../../samples/spec/layouts/fixed_layout_bit_observation/local/main.omg"
-    );
     for spelling in ["bool8", "bool<8>"] {
-        let source = packed.replace("present: bool;", &format!("present: {spelling};"));
+        let source = PACKED.replace("present: bool1;", &format!("present: {spelling};"));
         let program = project::stage(
             "invalid-boolean-placement",
             &[("main.omg", &source), ("build.omg", BUILD)],

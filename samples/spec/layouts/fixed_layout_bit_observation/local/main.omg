@@ -4,7 +4,7 @@ use {omega}/language/core/memory/layout.omg;
 public domain u3::Delivered requires self >= 5u3 && self <= 7u3;
 public domain u4::Nibble requires self <= 15u4;
 public data PackedFlags [copy] {
-    present: bool;
+    present: bool1;
     mode: u3 in Delivered;
     code: u4 in Nibble;
 }
@@ -77,10 +77,14 @@ machine make(
 machine main()
     crashes? Trap {
     let original: |layout|::LayoutStorage<PackedFlags, CompactBits> = make();
-    let value: |layout|::LayoutStorage<PackedFlags, CompactBits> = original;
+    mutable value: |layout|::LayoutStorage<PackedFlags, CompactBits> = original;
+    value.present = false;
+    let before: @[u8; 1] = @value as @[u8; 1];
+    let cleared: bool8 = !value.present && before[0] == 170u8;
+    value.present = (value.mode as - Delivered) == 5u3;
     let difference: u3 = (value.mode as - Delivered) - 5u3;
     let bytes: @[u8; 1] = @value as @[u8; 1];
-    transition difference == 0u3 && (value.code as - Nibble) == 10u4 && bytes[0] == 171u8 {
+    transition cleared && value.present && difference == 0u3 && (value.code as - Nibble) == 10u4 && bytes[0] == 171u8 {
         true -> done(),
         _ -> bad()
     }
