@@ -114,8 +114,7 @@ machine heapsort_routes(
     rows: @mutable [EstablishmentRouteRow],
     count: u64
 )
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -130,8 +129,7 @@ machine heapsort_routes(
         root_index: u64
     )
         requires heap_size <= heap_rows.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -167,8 +165,7 @@ machine heapsort_routes(
         remaining: u64
     )
         requires heap_size <= heap_rows.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -184,8 +181,7 @@ machine heapsort_routes(
         heap_size: u64
     )
         requires heap_size <= heap_rows.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -207,8 +203,7 @@ machine dedup_routes(
     write_len: u64
 ) -> u64
     requires n <= rows.length && read_idx <= n && write_len <= read_idx
-    terminates by n - read_idx
-{
+    terminates by n - read_idx {
     transition read_idx < n {
         true -> {
             let cur: EstablishmentRouteRow = rows[read_idx];
@@ -257,8 +252,7 @@ public machine review_establishment_routes(
         idx: u64
     ) -> bool
         requires idx <= src.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx < src.length {
             true -> {
                 let k: u8 = src[idx].kind;
@@ -278,8 +272,7 @@ public machine review_establishment_routes(
         idx: u64
     )
         requires idx <= src.length && src.length <= dst.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx < src.length {
             true -> {
                 dst[idx] = src[idx];
@@ -368,8 +361,7 @@ machine governed_fields_strictly_sorted(
     idx: u64
 ) -> bool
     requires idx <= fields.length
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     match idx < fields.length {
         false -> true,
         true ->
@@ -391,8 +383,7 @@ machine search_governed_field(
     span: u64
 ) -> u64
     requires lo <= fields.length && span <= fields.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -630,8 +621,7 @@ machine find_decl_row(
     span: u64
 ) -> u64
     requires lo <= decls.length && span <= decls.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -729,8 +719,7 @@ machine contains_edge(
     idx: u64
 ) -> bool
     requires idx <= seen_len && seen_len <= seen.length
-    terminates by seen_len - idx
-{
+    terminates by seen_len - idx {
     transition idx < seen_len {
         true ->
             match edge_eq(seen[idx], item) {
@@ -756,8 +745,7 @@ machine push_children(
 ) -> PushChildrenResult
     requires start <= edges.length && len <= edges.length - start && offset <= len && pending_len <= pending.length
     ensures result.pending_len <= pending.length
-    terminates by len - offset
-{
+    terminates by len - offset {
     transition offset < len {
         true ->
             match pending_len < pending.length {
@@ -775,8 +763,7 @@ machine heapsort_edges(
     rows: @mutable [DomainInstanceEdge],
     count: u64
 )
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -791,8 +778,7 @@ machine heapsort_edges(
         root_index: u64
     )
         requires heap_size <= heap_rows.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -828,8 +814,7 @@ machine heapsort_edges(
         remaining: u64
     )
         requires heap_size <= heap_rows.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -845,8 +830,7 @@ machine heapsort_edges(
         heap_size: u64
     )
         requires heap_size <= heap_rows.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -868,8 +852,7 @@ machine dedup_edges(
     write_len: u64
 ) -> u64
     requires n <= rows.length && read_idx <= n && write_len <= read_idx
-    terminates by n - read_idx
-{
+    terminates by n - read_idx {
     transition read_idx < n {
         true -> {
             let cur: DomainInstanceEdge = rows[read_idx];
@@ -899,8 +882,7 @@ machine decls_strictly_sorted(
     idx: u64
 ) -> bool
     requires idx <= decls.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     match idx < decls.length {
         false -> true,
         true ->
@@ -925,8 +907,7 @@ machine collect_non_alias_atoms(
 ) -> u64
     requires included_len <= included.length && idx <= included_len && write_len <= atoms.length
     ensures result <= atoms.length
-    terminates by included_len - idx
-{
+    terminates by included_len - idx {
     transition idx < included_len {
         false -> write_len,
         true -> {
@@ -986,8 +967,7 @@ public machine expand_domain_requirements(
         idx: u64
     )
         requires idx <= src.length && src.length <= dst.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx < src.length {
             true -> {
                 dst[idx] = src[idx];
@@ -1010,8 +990,7 @@ public machine expand_domain_requirements(
         budget: u64
     ) -> ExpandRequirementsOutcome
         requires pending_len <= pending.length && included_len <= included.length && atom_len <= atoms.length
-        terminates by budget
-    {
+        terminates by budget {
         transition pending_len > 0u64 && budget > 0u64 {
             true -> {
                 let next_pending: u64 = pending_len - 1u64;
@@ -1142,4 +1121,116 @@ public machine expand_domain_requirements(
                 }
         }
     }
+}
+
+// --- #24033, #24143, #24158 Package-review visibility, nominal prefix unwrapping, and qualified provider slots ---
+
+// Mirrors `#24033` `02_.../bodies.rs`: enforce private interface checks on
+// `public Conformance` members and nominal `Data`/`Trait` items while admitting
+// transparent callable `TypeAlias` declarations.
+public machine item_requires_public_interface_visibility(
+    item_is_public: bool,
+    is_data_or_trait: bool,
+    is_type_alias: bool,
+    is_public_conformance_member: bool
+) -> bool {
+    match item_is_public {
+        true -> false,
+        false -> (is_data_or_trait || is_public_conformance_member) && !is_type_alias
+    }
+}
+
+// Mirrors `#24033` `package_review`: strip a leading `package:<digest>::` prefix
+// from nominal paths by returning the byte offset immediately after `::` (or `0`
+// when no `package:...::` prefix is present).
+machine bytes_has_package_prefix_loop(
+    path: @[u8],
+    prefix: @[u8],
+    cursor: u64
+) -> bool
+    requires prefix.length <= path.length
+    requires cursor <= prefix.length
+    terminates by prefix.length - cursor {
+    match cursor == prefix.length {
+        true -> true,
+        false ->
+            match path[cursor] == prefix[cursor] {
+                false -> false,
+                true -> bytes_has_package_prefix_loop(path, prefix, cursor + 1u64)
+            }
+    }
+}
+
+machine find_double_colon_offset_loop(
+    path: @[u8],
+    cursor: u64
+) -> u64
+    requires path.length >= 2u64
+    requires cursor <= path.length - 1u64
+    terminates by path.length - cursor {
+    let limit: u64 = path.length - 1u64;
+    match cursor < limit {
+        false -> 0u64,
+        true -> {
+            let next_cursor: u64 = cursor + 1u64;
+            match path[cursor] == 58u8 && path[next_cursor] == 58u8 {
+                true -> next_cursor + 1u64,
+                false -> find_double_colon_offset_loop(path, next_cursor)
+            }
+        }
+    }
+}
+
+public machine strip_package_digest_prefix_offset(
+    path: @[u8]
+) -> u64 {
+    let prefix: @[u8] = "package:";
+    match path.length < 2u64 {
+        true -> 0u64,
+        false ->
+            match prefix.length > path.length - 2u64 {
+                true -> 0u64,
+                false ->
+                    match bytes_has_package_prefix_loop(path, prefix, 0u64) {
+                        false -> 0u64,
+                        true -> find_double_colon_offset_loop(path, prefix.length)
+                    }
+            }
+    }
+}
+
+// Mirrors `#24143` & `#24158` domain-qualified provider slot matching:
+// two applied provider slots match iff their sorted, deduplicated domain-symbol
+// sets (extracted after transparent `TypeAlias` unwrapping) are identical.
+machine sorted_u64_slices_equal_loop(
+    left_domains: @[u64],
+    right_domains: @[u64],
+    count: u64,
+    domain_index: u64
+) -> bool
+    requires count <= left_domains.length
+    requires count <= right_domains.length
+    requires domain_index <= count
+    terminates by count - domain_index {
+    match domain_index == count {
+        true -> true,
+        false ->
+            match left_domains[domain_index] == right_domains[domain_index] {
+                false -> false,
+                true -> sorted_u64_slices_equal_loop(left_domains, right_domains, count, domain_index + 1u64)
+            }
+    }
+}
+
+public machine provider_slot_domain_sets_match(
+    carrier_id_a: u64,
+    sorted_domains_a: @[u64],
+    count_a: u64,
+    carrier_id_b: u64,
+    sorted_domains_b: @[u64],
+    count_b: u64
+) -> bool
+    requires count_a <= sorted_domains_a.length
+    requires count_b <= sorted_domains_b.length {
+    carrier_id_a == carrier_id_b && count_a == count_b && sorted_u64_slices_equal_loop(sorted_domains_a, sorted_domains_b, count_a, 0u64)
 }

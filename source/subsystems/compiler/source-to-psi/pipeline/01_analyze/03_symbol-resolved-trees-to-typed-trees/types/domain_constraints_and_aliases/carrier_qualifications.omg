@@ -236,3 +236,108 @@ public machine plan_domain_alias_expansion(
         }
     }
 }
+
+// --- #24117 Integer carrier families, width domains, and fixed-width queries ---
+
+public const INT_FAMILY_ANY_INTEGER: u8 = 0u8;
+public const INT_FAMILY_UNSIGNED: u8 = 1u8;
+public const INT_FAMILY_SIGNED: u8 = 2u8;
+
+public const CARRIER_KIND_OTHER: u8 = 0u8;
+public const CARRIER_KIND_FIXED_UNSIGNED: u8 = 1u8;
+public const CARRIER_KIND_FIXED_SIGNED: u8 = 2u8;
+public const CARRIER_KIND_UNBOUNDED_UNSIGNED: u8 = 3u8;
+public const CARRIER_KIND_UNBOUNDED_SIGNED: u8 = 4u8;
+public const CARRIER_KIND_TYPE_PARAM: u8 = 5u8;
+
+public const CARRIER_ELIG_OK: u8 = 0u8;
+public const CARRIER_ELIG_WRONG_FAMILY: u8 = 1u8;
+public const CARRIER_ELIG_UNESTABLISHED_PARAM: u8 = 2u8;
+public const CARRIER_ELIG_INVALID_WIDTH: u8 = 3u8;
+
+// Mirrors `#24117` Stage 03 `check_domain_carrier`:
+// check integer carrier-family eligibility before the value predicate.
+// `bool`/`f64`/signed-on-unsigned/unestablished open `T` reject cleanly,
+// while unbounded `u`/`i` and positive fixed-width integers match their families.
+public machine classify_integer_carrier_family_eligibility(
+    required_family: u8,
+    carrier_kind: u8,
+    fixed_width_bits: u64,
+    param_has_integer_premise: bool,
+    param_has_unsigned_premise: bool,
+    param_has_signed_premise: bool
+) -> u8 {
+    match carrier_kind {
+        1u8 ->
+            match fixed_width_bits == 0u64 {
+                true -> CARRIER_ELIG_INVALID_WIDTH,
+                false ->
+                    match required_family == INT_FAMILY_ANY_INTEGER || required_family == INT_FAMILY_UNSIGNED {
+                        true -> CARRIER_ELIG_OK,
+                        false -> CARRIER_ELIG_WRONG_FAMILY
+                    }
+            },
+        2u8 ->
+            match fixed_width_bits == 0u64 {
+                true -> CARRIER_ELIG_INVALID_WIDTH,
+                false ->
+                    match required_family == INT_FAMILY_ANY_INTEGER || required_family == INT_FAMILY_SIGNED {
+                        true -> CARRIER_ELIG_OK,
+                        false -> CARRIER_ELIG_WRONG_FAMILY
+                    }
+            },
+        3u8 ->
+            match required_family == INT_FAMILY_ANY_INTEGER || required_family == INT_FAMILY_UNSIGNED {
+                true -> CARRIER_ELIG_OK,
+                false -> CARRIER_ELIG_WRONG_FAMILY
+            },
+        4u8 ->
+            match required_family == INT_FAMILY_ANY_INTEGER || required_family == INT_FAMILY_SIGNED {
+                true -> CARRIER_ELIG_OK,
+                false -> CARRIER_ELIG_WRONG_FAMILY
+            },
+        5u8 ->
+            match required_family {
+                0u8 ->
+                    match param_has_integer_premise || param_has_unsigned_premise || param_has_signed_premise {
+                        true -> CARRIER_ELIG_OK,
+                        false -> CARRIER_ELIG_UNESTABLISHED_PARAM
+                    },
+                1u8 ->
+                    match param_has_unsigned_premise {
+                        true -> CARRIER_ELIG_OK,
+                        false -> CARRIER_ELIG_UNESTABLISHED_PARAM
+                    },
+                2u8 ->
+                    match param_has_signed_premise {
+                        true -> CARRIER_ELIG_OK,
+                        false -> CARRIER_ELIG_UNESTABLISHED_PARAM
+                    },
+                _ -> CARRIER_ELIG_WRONG_FAMILY
+            },
+        _ -> CARRIER_ELIG_WRONG_FAMILY
+    }
+}
+
+// Mirrors `#24117` fixed-width query carrier check (`width_bits`/`min`/`max`/`is_signed`):
+// enforces `!carrier.qualified` at both open generic declarations and closed call sites
+// (rejecting domain-qualified carriers, policy integers, and qualified aliases).
+public machine validate_fixed_width_query_carrier(
+    carrier_is_fixed_integer: bool,
+    fixed_width_bits: u64,
+    has_domain_qualification: bool,
+    has_arithmetic_policy: bool,
+    alias_adds_qualification: bool
+) -> bool {
+    carrier_is_fixed_integer && fixed_width_bits > 0u64 && !has_domain_qualification && !has_arithmetic_policy && !alias_adds_qualification
+}
+
+// Mirrors `#24158` Stage 03 `refusals.rs`: when `in_contract` is true on a
+// `Destination::DomainMembership` carrier mismatch, prepend the contract-clause
+// `"domain declared on another carrier: "` prefix.
+public machine should_prefix_domain_carrier_contract_mismatch(
+    in_contract: bool,
+    is_domain_membership_destination: bool
+) -> bool {
+    in_contract && is_domain_membership_destination
+}
