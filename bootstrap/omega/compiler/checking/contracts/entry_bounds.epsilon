@@ -8133,7 +8133,13 @@ machine OmegaScalarCompiler::prove_call_slice_length_order(
     }
     machine left_sub(sub: OmegaSliceSubrange, r_expr: i32) {
         transition (sub.end >= 0) && ((sub.start < 0) || (self.interval_literal(sub.start) == 0)) {
-            true -> self.prove_call_slice_index(source, state_index, before, sub.end, right, guard, truth, strict, 4)
+            true -> left_sub_index(sub, r_expr)
+            _ -> left_sub_suffix(sub, r_expr)
+        }
+    }
+    machine left_sub_index(sub: OmegaSliceSubrange, r_expr: i32) {
+        transition self.prove_call_slice_index(source, state_index, before, sub.end, right, guard, truth, strict, 4) {
+            1 -> 1
             _ -> left_sub_suffix(sub, r_expr)
         }
     }
@@ -11975,14 +11981,17 @@ machine OmegaScalarCompiler::guard_diff_le_suffix(
     }
     machine check_pair(lhs: i32, rhs: i32, has_strict: i32) {
         transition has_strict >= strict {
-            true -> match_lhs(self.immutable_value_source(lhs), self.immutable_value_source(rhs))
+            true -> match_lhs(lhs, self.immutable_value_source(lhs), self.immutable_value_source(rhs))
             _ -> 0
         }
     }
-    machine match_lhs(lsrc: i32, rsrc: i32) {
-        transition (lsrc >= 0) && (lsrc < 65536) && (rsrc >= 0) && (rsrc < 65536) &&
+    machine match_lhs(raw_lhs: i32, lsrc: i32, rsrc: i32) {
+        transition (raw_lhs >= 0) && (raw_lhs < 65536) &&
+            (lsrc >= 0) && (lsrc < 65536) && (rsrc >= 0) && (rsrc < 65536) &&
             (((l_start >= 0) && (self.expr_is_scalar_diff(lsrc, l_end, l_start) == 1)) ||
-             ((l_start < 0) && (self.same_scalar_expr(lsrc, l_end) == 1))) {
+             ((l_start < 0) &&
+              ((self.same_scalar_expr(raw_lhs, l_end) == 1) ||
+               (self.same_scalar_expr(lsrc, l_end) == 1)))) {
             true -> match_rhs_kind(rsrc)
             _ -> 0
         }
