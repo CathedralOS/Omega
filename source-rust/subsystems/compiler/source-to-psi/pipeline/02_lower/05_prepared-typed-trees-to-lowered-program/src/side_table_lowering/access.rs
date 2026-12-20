@@ -85,17 +85,21 @@ pub(super) fn library_member(
     module: &[&str],
     member: &str,
 ) -> bool {
-    library_member_in_syntax(context.syntax, context.sources, path, module, member)
+    library_member_in_resolved(context.syntax, context.resolved, path, module, member)
 }
 
-pub(super) fn library_member_in_syntax(
+pub(super) fn library_member_in_resolved(
     syntax: &syntax_trees::SyntaxTrees,
-    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
+    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
     path: &[syntax_trees::identifier::Identifier],
     module: &[&str],
     member: &str,
 ) -> bool {
+    use language_core::bundled_files::BundledFile;
     use semantic_vocabulary::SourceLocator;
+    let Some(expected_file) = BundledFile::from_core_module_components(module) else {
+        return false;
+    };
     let (alias, selected) = match path {
         [alias, selected] => {
             let spelling = alias.as_str(syntax);
@@ -117,40 +121,8 @@ pub(super) fn library_member_in_syntax(
         _ => return false,
     };
     selected == member
-        && syntax.root_items().any(|item| {
-            let Item::Use(import) = item else {
-                return false;
-            };
-            if import.span.source_id != path[0].source_span().source_id
-                || import.alias.as_str(syntax) != alias
-            {
-                return false;
-            }
-            // Core imports its sibling modules relative to the admitted
-            // package root. A user's lookalike relative import grants nothing.
-            let expected = match import.root.as_ref() {
-                Some(root) if root.as_str(syntax) == "omega" => module,
-                None if sources
-                    .and_then(|sources| sources.get(import.span.source_id))
-                    .is_some_and(|file| {
-                        file.origin == source_admission::SourceOrigin::Toolchain
-                            && file.package_root.ends_with("core")
-                    }) =>
-                {
-                    let Some(relative) = module.strip_prefix(&["language", "core"]) else {
-                        return false;
-                    };
-                    relative
-                }
-                _ => return false,
-            };
-            syntax
-                .items
-                .identifier_path_members(import.components)
-                .iter()
-                .map(|part| part.as_str(syntax))
-                .eq(expected.iter().copied())
-        })
+        && resolved.bundled_file_for_alias(path[0].source_span().source_id, alias)
+            == Some(expected_file)
 }
 
 fn argument_value(

@@ -420,32 +420,18 @@ impl<'a> SideTableContext<'a> {
             StructuralTypeId,
             application_identity::opaque_representations::SelectedOpaqueApplication,
         )> = None;
-        // Toolchain `concurrency/activation.omg`'s `ActivationClaim` is declared
-        // `BoundaryOpaque` in source, but its runtime carrier is a mutable byte view.
+        let owner_intrinsic = self.resolved.intrinsic(owner_symbol);
         let is_core_activation_claim = definition.supply_mode
             == language_core::DataSupplyMode::BoundaryOpaque
-            && definition.name.as_str(self.syntax) == "ActivationClaim"
-            && self
-                .sources
-                .and_then(|sources| sources.get(definition.name.source_span().source_id))
-                .is_some_and(|file| {
-                    file.origin == source_admission::SourceOrigin::Toolchain
-                        && file
-                            .path
-                            .to_string_lossy()
-                            .replace('\\', "/")
-                            .ends_with("concurrency/activation.omg")
-                });
+            && owner_intrinsic
+                == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::ActivationClaim);
         let mut packed_bits = Vec::new();
         let shape_result = if definition.supply_mode
             == language_core::DataSupplyMode::BoundaryOpaque
-            && matches!(
-                definition.name.as_str(self.syntax),
-                "ReadyActivation" | "SuspendedActivation" | "SuspensionLease"
-            )
-            && self.sources.and_then(|sources| {
-                sources.bundled_core_file(definition.name.source_span().source_id)
-            }) == Some(language_core::bundled_files::BundledFile::CoreActivation)
+            && owner_intrinsic
+                == Some(
+                    symbol_resolved_trees::side_table::IntrinsicDeclaration::BorrowingOpaqueActivation,
+                )
             && let Some(lifetime_count) =
                 std::num::NonZeroU32::new(definition.lifetime_parameters.len() as u32)
         {

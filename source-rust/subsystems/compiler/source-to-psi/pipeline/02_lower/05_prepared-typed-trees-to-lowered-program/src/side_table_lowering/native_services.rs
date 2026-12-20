@@ -622,7 +622,7 @@ fn collect_method_domain_memberships(
     syntax: &SyntaxTrees,
     dense: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
-    sources: &source_symbol_table::source_inputs::SourceMap,
+    _sources: &source_symbol_table::source_inputs::SourceMap,
     signature: &syntax_trees::item::StateSignature,
     content_projected_domains: &mut Option<Vec<SymbolId>>,
 ) -> Result<Vec<ServiceDomainMembership>, &'static str> {
@@ -686,10 +686,8 @@ fn collect_method_domain_memberships(
                             let Item::Machine(machine) = syntax.items.item(item_handle) else {
                                 return None;
                             };
-                            if !super::contracts::content::is_projection_in_syntax(
-                                syntax,
-                                Some(sources),
-                                machine,
+                            if !super::contracts::content::is_projection_in_resolved(
+                                syntax, resolved, machine,
                             ) {
                                 return None;
                             }

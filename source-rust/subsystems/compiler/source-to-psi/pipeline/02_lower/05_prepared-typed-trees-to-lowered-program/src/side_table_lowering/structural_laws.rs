@@ -6890,7 +6890,7 @@ fn find_natural_lemma<'syntax>(
     signature: &mut MathematicalSignature,
     id: MachineId,
     owner_machine: &'syntax Machine,
-    name: &str,
+    kind: symbol_resolved_trees::side_table::NaturalOrderLemmaKind,
     formals_count: usize,
     premises: &[TermHandle],
     goal: TermHandle,
@@ -6916,22 +6916,19 @@ fn find_natural_lemma<'syntax>(
             })
             && arena.structurally_equal(law.goal, goal)
     };
-    for law in &signature.laws {
-        if (law.machine_name == name || law.machine_name.ends_with(&format!("::{name}")))
-            && matches_law(signature, law)
-        {
-            return Ok(law.statement);
+    for sym in context.resolved.natural_order_lemmas_for(kind) {
+        let handle = SymbolHandle::from_parts(sym.raw(), 1);
+        for law in &signature.laws {
+            if law.machine == handle && matches_law(signature, law) {
+                return Ok(law.statement);
+            }
         }
     }
-    for &item_h in syntax.root_item_handles() {
-        let Item::Machine(m) = syntax.items.item(item_h) else {
+    for sym in context.resolved.natural_order_lemmas_for(kind) {
+        let Some(item_h) = context.item_for_symbol(sym.raw()) else {
             continue;
         };
-        let m_name = m.name.as_str(syntax);
-        if m_name != name && !m_name.ends_with(&format!("::{name}")) {
-            continue;
-        }
-        let Some(sym) = context.resolved.item_symbol(context.dense_index, item_h) else {
+        let Item::Machine(m) = syntax.items.item(item_h) else {
             continue;
         };
         if let Some(_stmt) = lower_proof_law_machine(
@@ -6943,10 +6940,9 @@ fn find_natural_lemma<'syntax>(
             &[],
             &mut Vec::new(),
         ) {
+            let handle = SymbolHandle::from_parts(sym.raw(), 1);
             for law in &signature.laws {
-                if law.machine == SymbolHandle::from_parts(sym.raw(), 1)
-                    && matches_law(signature, law)
-                {
+                if law.machine == handle && matches_law(signature, law) {
                     return Ok(law.statement);
                 }
             }
@@ -7012,7 +7008,7 @@ fn find_order_lemma<'syntax>(
         signature,
         id,
         owner_machine,
-        "succ_of_sub_between",
+        symbol_resolved_trees::side_table::NaturalOrderLemmaKind::SuccOfSubBetween,
         3,
         &[above, within],
         goal,
@@ -7087,7 +7083,7 @@ fn find_equation_lemmas<'syntax>(
         signature,
         id,
         owner_machine,
-        "not_succ_le_self",
+        symbol_resolved_trees::side_table::NaturalOrderLemmaKind::NotSuccLeSelf,
         1,
         &[at_self],
         absurd,
@@ -7099,7 +7095,7 @@ fn find_equation_lemmas<'syntax>(
         signature,
         id,
         owner_machine,
-        "not_succ_le_zero",
+        symbol_resolved_trees::side_table::NaturalOrderLemmaKind::NotSuccLeZero,
         1,
         &[at_zero],
         absurd,
@@ -7111,7 +7107,7 @@ fn find_equation_lemmas<'syntax>(
         signature,
         id,
         owner_machine,
-        "le_of_succ_le_succ",
+        symbol_resolved_trees::side_table::NaturalOrderLemmaKind::LeOfSuccLeSucc,
         2,
         &[below],
         stepped,
@@ -7210,7 +7206,7 @@ fn find_within_lemmas<'syntax>(
         signature,
         id,
         owner_machine,
-        "not_lt_of_le_zero",
+        symbol_resolved_trees::side_table::NaturalOrderLemmaKind::NotLtOfLeZero,
         2,
         &[at_zero, below],
         absurd,
@@ -7222,7 +7218,7 @@ fn find_within_lemmas<'syntax>(
         signature,
         id,
         owner_machine,
-        "le_of_lt_of_sub_between",
+        symbol_resolved_trees::side_table::NaturalOrderLemmaKind::LeOfLtOfSubBetween,
         4,
         &[above, within, below4],
         reached,
@@ -7234,7 +7230,7 @@ fn find_within_lemmas<'syntax>(
         signature,
         id,
         owner_machine,
-        "sub_self",
+        symbol_resolved_trees::side_table::NaturalOrderLemmaKind::SubSelf,
         1,
         &[],
         itself,

@@ -642,6 +642,43 @@ pub enum SealedBoundaryIntrinsic {
     AlphaConsoleReadByte,
     AlphaConsoleWriteByte,
     NumericPrimitive,
+    ActivationTryClaim,
+    ActivationClaimBytes,
+    ActivationClaimRelease,
+    NativeBorrowSharedAt,
+    NativeBorrowMutableAt,
+    NativeBorrowSharedSliceAt,
+    NativeBorrowMutableSliceAt,
+    NativeBorrowUpgrade,
+}
+
+/// Natural-order proof-law machine role resolved by Stage 02 so Stage 05 never
+/// scans raw AST items or matches `::` name suffixes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+#[repr(u8)]
+pub enum NaturalOrderLemmaKind {
+    SuccOfSubBetween = 0,
+    NotSuccLeSelf = 1,
+    NotSuccLeZero = 2,
+    LeOfSuccLeSucc = 3,
+    NotLtOfLeZero = 4,
+    LeOfLtOfSubBetween = 5,
+    SubSelf = 6,
+}
+
+impl NaturalOrderLemmaKind {
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "succ_of_sub_between" => Some(Self::SuccOfSubBetween),
+            "not_succ_le_self" => Some(Self::NotSuccLeSelf),
+            "not_succ_le_zero" => Some(Self::NotSuccLeZero),
+            "le_of_succ_le_succ" => Some(Self::LeOfSuccLeSucc),
+            "not_lt_of_le_zero" => Some(Self::NotLtOfLeZero),
+            "le_of_lt_of_sub_between" => Some(Self::LeOfLtOfSubBetween),
+            "sub_self" => Some(Self::SubSelf),
+            _ => None,
+        }
+    }
 }
 
 /// Classification at declaration admission. References to a user declaration
@@ -705,7 +742,10 @@ pub enum IntrinsicDeclaration {
     IntervalSet,
     MachineControl,
     Run,
+    ExtentGranted,
     ExtentResident,
+    ActivationClaim,
+    BorrowingOpaqueActivation,
 }
 
 impl IntrinsicDeclaration {
@@ -789,6 +829,13 @@ pub struct ResolvedSideTable {
     pub core_observations: Vec<(SymbolId, CoreObservation)>,
     /// At most one row per selected sealed boundary intrinsic, in declaration order.
     pub sealed_boundary_intrinsics: Vec<(SymbolId, SealedBoundaryIntrinsic)>,
+    /// Canonical bundled-core file aliases resolved by Stage 02:
+    /// `(importer_source, alias_spelling, bundled_file)`.
+    pub bundled_file_aliases: Vec<(SourceId, String, language_core::bundled_files::BundledFile)>,
+    /// Candidate natural-order proof-law machine symbols resolved by Stage 02.
+    pub natural_order_lemmas: Vec<(NaturalOrderLemmaKind, SymbolId)>,
+    /// Canonical `(base, length)` field ordinals of `core::memory::extent::Extent`.
+    pub extent_field_ordinals: Option<(u32, u32)>,
     /// Verified upstream Section 6 `.psi` interfaces loaded without parsing upstream bodies.
     pub imported_interfaces: Vec<ImportedInterfaceSummary>,
     /// Sorted by `symbol` for O(log K) lookup of imported public declarations.
@@ -862,6 +909,9 @@ impl PartialEq for ResolvedSideTable {
             && self.assembly_effects == other.assembly_effects
             && self.core_observations == other.core_observations
             && self.sealed_boundary_intrinsics == other.sealed_boundary_intrinsics
+            && self.bundled_file_aliases == other.bundled_file_aliases
+            && self.natural_order_lemmas == other.natural_order_lemmas
+            && self.extent_field_ordinals == other.extent_field_ordinals
             && self.imported_interfaces == other.imported_interfaces
             && self.imported_symbol_bindings == other.imported_symbol_bindings
             && self.imported_machine_summaries == other.imported_machine_summaries
@@ -914,6 +964,9 @@ impl ResolvedSideTable {
             assembly_effects: Vec::new(),
             core_observations: Vec::new(),
             sealed_boundary_intrinsics: Vec::new(),
+            bundled_file_aliases: Vec::new(),
+            natural_order_lemmas: Vec::new(),
+            extent_field_ordinals: None,
             imported_interfaces: Vec::new(),
             imported_symbol_bindings: Vec::new(),
             imported_machine_summaries: Vec::new(),
@@ -945,6 +998,31 @@ impl ResolvedSideTable {
         self.sealed_boundary_intrinsics
             .iter()
             .find_map(|&(declaration, intrinsic)| (declaration == symbol).then_some(intrinsic))
+    }
+
+    pub fn bundled_file_for_alias(
+        &self,
+        importer_source: SourceId,
+        alias: &str,
+    ) -> Option<language_core::bundled_files::BundledFile> {
+        self.bundled_file_aliases
+            .iter()
+            .find_map(|(importer, name, file)| {
+                (*importer == importer_source && name == alias).then_some(*file)
+            })
+    }
+
+    pub fn natural_order_lemmas_for(
+        &self,
+        kind: NaturalOrderLemmaKind,
+    ) -> impl Iterator<Item = SymbolId> + '_ {
+        self.natural_order_lemmas
+            .iter()
+            .filter_map(move |&(entry_kind, symbol)| (entry_kind == kind).then_some(symbol))
+    }
+
+    pub fn extent_field_ordinals(&self) -> Option<(u32, u32)> {
+        self.extent_field_ordinals
     }
 
     #[inline]

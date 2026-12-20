@@ -1408,41 +1408,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let Some(sym) = target_symbol else {
             return Ok(None);
         };
-        let Some(item_handle) = self.context.item_for_symbol(sym.raw()) else {
+        let Some(intrinsic) = self.context.resolved.sealed_boundary_intrinsic(sym) else {
             return Ok(None);
         };
-        let syntax_trees::item::Item::Machine(machine_decl) =
-            self.context.syntax.items.item(item_handle)
-        else {
-            return Ok(None);
-        };
-        if !machine_decl.boundary {
-            return Ok(None);
-        }
-        let is_activation_module = self
-            .context
-            .sources
-            .and_then(|sources| sources.get(machine_decl.name.source_span().source_id))
-            .is_some_and(|file| {
-                file.origin == source_admission::SourceOrigin::Toolchain
-                    && file
-                        .path
-                        .to_string_lossy()
-                        .replace('\\', "/")
-                        .ends_with("concurrency/activation.omg")
-            });
-        if !is_activation_module {
-            return Ok(None);
-        }
-        let decl_name = machine_decl.name.as_str(self.context.syntax);
         let arg_handles: Vec<ExpressionHandle> = self
             .context
             .syntax
             .expressions
             .expression_handles(call.arguments)
             .to_vec();
-        match decl_name {
-            "Activation::try_claim" => {
+        match intrinsic {
+            symbol_resolved_trees::side_table::SealedBoundaryIntrinsic::ActivationTryClaim => {
                 let [committed_arg] = arg_handles.as_slice() else {
                     return Err(refuse(
                         self.machine_id,
@@ -1514,7 +1490,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     },
                 }))
             }
-            "ActivationClaim::release" => {
+            symbol_resolved_trees::side_table::SealedBoundaryIntrinsic::ActivationClaimRelease => {
                 let [claim_arg] = arg_handles.as_slice() else {
                     return Err(refuse(
                         self.machine_id,
@@ -1532,7 +1508,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     },
                 }))
             }
-            "ActivationClaim::bytes" => {
+            symbol_resolved_trees::side_table::SealedBoundaryIntrinsic::ActivationClaimBytes => {
                 let [claim_arg] = arg_handles.as_slice() else {
                     return Err(refuse(
                         self.machine_id,
@@ -1604,35 +1580,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let Some(sym) = target_symbol else {
             return false;
         };
-        let Some(item_handle) = self.context.item_for_symbol(sym.raw()) else {
-            return false;
-        };
-        let syntax_trees::item::Item::Machine(machine_decl) =
-            self.context.syntax.items.item(item_handle)
-        else {
-            return false;
-        };
-        let is_unsafe_module = self
-            .context
-            .sources
-            .and_then(|sources| sources.get(machine_decl.name.source_span().source_id))
-            .is_some_and(|file| {
-                file.origin == source_admission::SourceOrigin::Toolchain
-                    && file
-                        .path
-                        .to_string_lossy()
-                        .replace('\\', "/")
-                        .ends_with("memory/unsafe.omg")
-            });
-        is_unsafe_module
-            && matches!(
-                machine_decl.name.as_str(self.context.syntax),
-                "borrow_at"
-                    | "borrow_mutable_at"
-                    | "borrow_slice_at"
-                    | "borrow_slice_mut_at"
-                    | "upgrade_mutability"
+        matches!(
+            self.context.resolved.sealed_boundary_intrinsic(sym),
+            Some(
+                symbol_resolved_trees::side_table::SealedBoundaryIntrinsic::NativeBorrowSharedAt
+                    | symbol_resolved_trees::side_table::SealedBoundaryIntrinsic::NativeBorrowMutableAt
+                    | symbol_resolved_trees::side_table::SealedBoundaryIntrinsic::NativeBorrowSharedSliceAt
+                    | symbol_resolved_trees::side_table::SealedBoundaryIntrinsic::NativeBorrowMutableSliceAt
+                    | symbol_resolved_trees::side_table::SealedBoundaryIntrinsic::NativeBorrowUpgrade
             )
+        )
     }
 
     pub(super) fn try_lower_native_borrow_call(
@@ -1644,6 +1601,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         source: SourceOrigin,
     ) -> Checked<Option<Expression>> {
         use language_core::sealed_intrinsics::NativeBorrow;
+        use symbol_resolved_trees::side_table::SealedBoundaryIntrinsic;
 
         let target_symbol = self
             .context
@@ -1660,6 +1618,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let Some(sym) = target_symbol else {
             return Ok(None);
         };
+        let operation = match self.context.resolved.sealed_boundary_intrinsic(sym) {
+            Some(SealedBoundaryIntrinsic::NativeBorrowSharedAt) => NativeBorrow::SharedAt,
+            Some(SealedBoundaryIntrinsic::NativeBorrowMutableAt) => NativeBorrow::MutableAt,
+            Some(SealedBoundaryIntrinsic::NativeBorrowSharedSliceAt) => NativeBorrow::SharedSliceAt,
+            Some(SealedBoundaryIntrinsic::NativeBorrowMutableSliceAt) => {
+                NativeBorrow::MutableSliceAt
+            }
+            Some(SealedBoundaryIntrinsic::NativeBorrowUpgrade) => NativeBorrow::Upgrade,
+            _ => return Ok(None),
+        };
         let Some(item_handle) = self.context.item_for_symbol(sym.raw()) else {
             return Ok(None);
         };
@@ -1667,29 +1635,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             self.context.syntax.items.item(item_handle)
         else {
             return Ok(None);
-        };
-        let is_unsafe_module = self
-            .context
-            .sources
-            .and_then(|sources| sources.get(machine_decl.name.source_span().source_id))
-            .is_some_and(|file| {
-                file.origin == source_admission::SourceOrigin::Toolchain
-                    && file
-                        .path
-                        .to_string_lossy()
-                        .replace('\\', "/")
-                        .ends_with("memory/unsafe.omg")
-            });
-        if !is_unsafe_module {
-            return Ok(None);
-        }
-        let operation = match machine_decl.name.as_str(self.context.syntax) {
-            "borrow_at" => NativeBorrow::SharedAt,
-            "borrow_mutable_at" => NativeBorrow::MutableAt,
-            "borrow_slice_at" => NativeBorrow::SharedSliceAt,
-            "borrow_slice_mut_at" => NativeBorrow::MutableSliceAt,
-            "upgrade_mutability" => NativeBorrow::Upgrade,
-            _ => return Ok(None),
         };
         let services: Vec<semantic_vocabulary::ServiceReachId> = self
             .context

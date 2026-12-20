@@ -943,6 +943,12 @@ impl SideTableSymbolIndex {
                     .iter()
                     .find_map(|&(owner, file)| (owner == parent).then_some(file))
             });
+            if record.kind == SideTableSymbolKind::Machine
+                && let Some(lemma_kind) =
+                    symbol_resolved_trees::side_table::NaturalOrderLemmaKind::from_name(name)
+            {
+                resolved.natural_order_lemmas.push((lemma_kind, symbol));
+            }
             let intrinsic = match record.kind {
                 SideTableSymbolKind::MathematicalDefinition
                     if name == "Bound"
@@ -1054,6 +1060,30 @@ impl SideTableSymbolIndex {
                     if module == Some(BundledFile::CoreRun) && name == "Run" =>
                 {
                     Intrinsic::Run
+                }
+                SideTableSymbolKind::Data if module == Some(BundledFile::CoreActivation) => {
+                    match name {
+                        "ActivationClaim" => Intrinsic::ActivationClaim,
+                        "ReadyActivation" | "SuspendedActivation" | "SuspensionLease" => {
+                            Intrinsic::BorrowingOpaqueActivation
+                        }
+                        _ => continue,
+                    }
+                }
+                SideTableSymbolKind::Domain
+                    if (name == "Granted" || name == "Extent::Granted")
+                        && (module == Some(BundledFile::CoreExtent)
+                            || record
+                                .parent
+                                .and_then(|parent| self.record(parent))
+                                .and_then(|owner| owner.parent)
+                                .is_some_and(|grandparent| {
+                                    self.builtin_modules.iter().any(|&(m, f)| {
+                                        m == grandparent && f == BundledFile::CoreExtent
+                                    })
+                                })) =>
+                {
+                    Intrinsic::ExtentGranted
                 }
                 SideTableSymbolKind::Domain
                     if (name == "Resident" || name == "Extent::Resident")

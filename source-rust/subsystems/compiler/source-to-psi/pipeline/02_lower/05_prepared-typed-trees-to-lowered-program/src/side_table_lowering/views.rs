@@ -896,40 +896,45 @@ impl BodyLowerer<'_, '_> {
                 return Err(fail());
             };
             let extent_record = self.context.records.get(extent_carrier).ok_or_else(fail)?;
-            let extent_meta = self
-                .context
-                .record_metadata
-                .get(extent_carrier)
-                .ok_or_else(fail)?;
             let StorageShape::Record(extent_fields) = &extent_record.shape else {
                 return Err(fail());
             };
-            let field_id_named = |target_name: &str| {
-                extent_meta
-                    .field_names
-                    .iter()
-                    .position(|name| name == target_name)
-                    .and_then(|idx| extent_fields.get(idx))
-                    .map(|field| field.id)
-            };
-            let base = field_id_named("base").ok_or_else(fail)?;
-            let length = field_id_named("length").ok_or_else(fail)?;
+            let (base_ordinal, length_ordinal) = self
+                .context
+                .resolved
+                .extent_field_ordinals()
+                .ok_or_else(fail)?;
+            let base = extent_fields
+                .get(base_ordinal as usize)
+                .ok_or_else(fail)?
+                .id;
+            let length = extent_fields
+                .get(length_ordinal as usize)
+                .ok_or_else(fail)?
+                .id;
             let mut granted = None;
             let mut resident = None;
             let mut resident_def = None;
             for member in qualification.domains.members() {
-                if let Some(domain_item) = self
-                    .context
-                    .item_for_symbol(member.declaration.arena_index())
-                    && let Item::Domain(domain_decl) = self.context.syntax.items.item(domain_item)
-                {
-                    let domain_name = domain_decl.name.as_str(self.context.syntax);
-                    if domain_name == "Granted" || domain_name.ends_with("::Granted") {
+                let domain_sym = member.declaration.arena_index();
+                match self.context.resolved.intrinsic(domain_sym) {
+                    Some(
+                        symbol_resolved_trees::side_table::IntrinsicDeclaration::ExtentGranted,
+                    ) => {
                         granted = Some(member);
-                    } else if domain_name == "Resident" || domain_name.ends_with("::Resident") {
-                        resident = Some(member);
-                        resident_def = Some(domain_decl);
                     }
+                    Some(
+                        symbol_resolved_trees::side_table::IntrinsicDeclaration::ExtentResident,
+                    ) => {
+                        resident = Some(member);
+                        if let Some(domain_item) = self.context.item_for_symbol(domain_sym)
+                            && let Item::Domain(domain_decl) =
+                                self.context.syntax.items.item(domain_item)
+                        {
+                            resident_def = Some(domain_decl);
+                        }
+                    }
+                    _ => {}
                 }
             }
             let Some(granted) = granted else {

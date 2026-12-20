@@ -379,6 +379,13 @@ pub(crate) fn index_file_aliases(
                 alias_text.to_owned(),
                 target_source,
             ));
+            if let Some(bundled_file) = source_map.bundled_core_file(target_source) {
+                sink.side_table.bundled_file_aliases.push((
+                    importer_source,
+                    alias_text.to_owned(),
+                    bundled_file,
+                ));
+            }
             if source_map.get(target_source).is_some_and(|file| {
                 file.dependency_scope == source_provenance::DependencyScope::Product
             }) {
@@ -395,6 +402,26 @@ pub(crate) fn index_file_aliases(
                 same_instance,
             });
             sink.bind_item_symbol(item_handle, target_scope);
+        } else if sources.is_none()
+            && !unresolved_bindings.contains(&(importer_source, alias_name))
+            && use_item
+                .root
+                .as_ref()
+                .is_some_and(|root| root.as_str(ast) == "omega")
+        {
+            let components: Vec<&str> = ast
+                .items
+                .identifier_path_members(use_item.components)
+                .iter()
+                .map(|part| part.as_str(ast))
+                .collect();
+            if let Some(bundled_file) = BundledFile::from_core_module_components(&components) {
+                sink.side_table.bundled_file_aliases.push((
+                    importer_source,
+                    alias_text.to_owned(),
+                    bundled_file,
+                ));
+            }
         }
     }
 }
@@ -457,6 +484,15 @@ fn register_explicit_top_level_file_aliases(
                     alias.to_owned(),
                     target_source,
                 ));
+                if let Some(bundled_file) =
+                    sources.and_then(|files| files.bundled_core_file(target_source))
+                {
+                    sink.side_table.bundled_file_aliases.push((
+                        importer_source,
+                        alias.to_owned(),
+                        bundled_file,
+                    ));
+                }
                 if sources
                     .and_then(|files| files.get(target_source))
                     .is_some_and(|file| {
@@ -1011,6 +1047,24 @@ fn sealed_boundary_intrinsic(
             PlacementOperation::Relocate => SealedBoundaryIntrinsic::AccessRelocate,
             PlacementOperation::View => SealedBoundaryIntrinsic::AccessView,
         },
+        SealedIntrinsic::ActivationClaim(operation) => {
+            use language_core::sealed_intrinsics::ActivationClaimOperation as ClaimOp;
+            match operation {
+                ClaimOp::TryClaim => SealedBoundaryIntrinsic::ActivationTryClaim,
+                ClaimOp::Bytes => SealedBoundaryIntrinsic::ActivationClaimBytes,
+                ClaimOp::Release => SealedBoundaryIntrinsic::ActivationClaimRelease,
+            }
+        }
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NativeBorrow(operation)) => {
+            use language_core::sealed_intrinsics::NativeBorrow;
+            match operation {
+                NativeBorrow::SharedAt => SealedBoundaryIntrinsic::NativeBorrowSharedAt,
+                NativeBorrow::MutableAt => SealedBoundaryIntrinsic::NativeBorrowMutableAt,
+                NativeBorrow::SharedSliceAt => SealedBoundaryIntrinsic::NativeBorrowSharedSliceAt,
+                NativeBorrow::MutableSliceAt => SealedBoundaryIntrinsic::NativeBorrowMutableSliceAt,
+                NativeBorrow::Upgrade => SealedBoundaryIntrinsic::NativeBorrowUpgrade,
+            }
+        }
         _ => return None,
     })
 }
@@ -1071,6 +1125,28 @@ fn index_item(
                 ) == Some(SealedIntrinsic::LayoutStorageData)
             {
                 sink.side_table.layout_storage_symbols.push(data_symbol);
+            }
+            if data.name.as_str(ast) == "Extent"
+                && symbols.builtin_modules.iter().any(|&(module_sym, file)| {
+                    module_sym == parent_scope && file == BundledFile::CoreExtent
+                })
+            {
+                let mut base_ordinal = None;
+                let mut length_ordinal = None;
+                let mut field_ordinal = 0u32;
+                for member in ast.items.data_members(data.members) {
+                    if let syntax_trees::item::DataMember::Field(field) = member {
+                        match field.name.as_str(ast) {
+                            "base" => base_ordinal = Some(field_ordinal),
+                            "length" => length_ordinal = Some(field_ordinal),
+                            _ => {}
+                        }
+                        field_ordinal += 1;
+                    }
+                }
+                if let (Some(base), Some(length)) = (base_ordinal, length_ordinal) {
+                    sink.side_table.extent_field_ordinals = Some((base, length));
+                }
             }
             index_type_parameters(
                 ast,

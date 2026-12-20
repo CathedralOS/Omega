@@ -320,12 +320,12 @@ fn read_projection(
 }
 
 pub(crate) fn is_projection(context: &SideTableContext<'_>, machine: &Machine) -> bool {
-    is_projection_in_syntax(context.syntax, context.sources, machine)
+    is_projection_in_resolved(context.syntax, context.resolved, machine)
 }
 
-pub(crate) fn is_projection_in_syntax(
+pub(crate) fn is_projection_in_resolved(
     syntax: &syntax_trees::SyntaxTrees,
-    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
+    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
     machine: &Machine,
 ) -> bool {
     syntax
@@ -333,9 +333,9 @@ pub(crate) fn is_projection_in_syntax(
         .satisfies_clauses(machine.satisfies)
         .iter()
         .any(|clause| {
-            super::super::access::library_member_in_syntax(
+            super::super::access::library_member_in_resolved(
                 syntax,
-                sources,
+                resolved,
                 std::slice::from_ref(&clause.trait_name),
                 &["language", "core", "memory", "content"],
                 "Content",

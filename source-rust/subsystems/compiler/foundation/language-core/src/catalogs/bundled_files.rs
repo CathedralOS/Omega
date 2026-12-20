@@ -90,7 +90,7 @@ const fn strip_core_prefix(path: &'static str) -> &'static str {
 
 macro_rules! define_files {
     ($($variant:ident => $path:literal,)+) => {
-        #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+        #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, record_storage::Record)]
         pub enum BundledFile { $($variant,)+ }
 
         impl BundledFile {
@@ -128,6 +128,23 @@ macro_rules! define_files {
                     .iter()
                     .copied()
                     .find(|file| path == std::path::Path::new(file.core_relative_path()))
+            }
+
+            /// Match an `omega::language::core::...` module component path to its bundled file.
+            pub fn from_core_module_components(components: &[&str]) -> Option<Self> {
+                let relative = components.strip_prefix(&["language", "core"])?;
+                if relative.is_empty() {
+                    return None;
+                }
+                let mut relative_path = String::new();
+                for (index, component) in relative.iter().enumerate() {
+                    if index > 0 {
+                        relative_path.push('/');
+                    }
+                    relative_path.push_str(component);
+                }
+                relative_path.push_str(".omg");
+                Self::from_core_relative_path(std::path::Path::new(&relative_path))
             }
 
             // @Volatile: keep the `Some(...)` arms in sync with the file table
