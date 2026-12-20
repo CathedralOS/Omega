@@ -28,122 +28,42 @@ data RequireMaskResult [copy] {
 machine feature_probe_spec(
     feature: u8
 ) -> CpuFeatureProbeSpec {
-    match feature {
-        3u8 -> CpuFeatureProbeSpec {
-                valid: true,
-                leaf: 1u32,
-                register_code: CPUID_REG_EDX,
-                bit_index: 26u8
-            }, // Sse2
-        4u8 -> CpuFeatureProbeSpec {
-                valid: true,
-                leaf: 1u32,
-                register_code: CPUID_REG_ECX,
-                bit_index: 0u8
-            }, // Sse3
-        9u8 -> CpuFeatureProbeSpec {
-                valid: true,
-                leaf: 1u32,
-                register_code: CPUID_REG_ECX,
-                bit_index: 1u8
-            }, // Pclmulqdq
-        5u8 -> CpuFeatureProbeSpec {
-                valid: true,
-                leaf: 1u32,
-                register_code: CPUID_REG_ECX,
-                bit_index: 9u8
-            }, // Ssse3
-        2u8 -> CpuFeatureProbeSpec {
-                valid: true,
-                leaf: 1u32,
-                register_code: CPUID_REG_ECX,
-                bit_index: 12u8
-            }, // Fma3
-        18u8 -> CpuFeatureProbeSpec {
-                valid: true,
-                leaf: 1u32,
-                register_code: CPUID_REG_ECX,
-                bit_index: 13u8
-            }, // CompareExchange16Bytes
-        6u8 -> CpuFeatureProbeSpec {
-                valid: true,
-                leaf: 1u32,
-                register_code: CPUID_REG_ECX,
-                bit_index: 19u8
-            }, // Sse4_1
-        7u8 -> CpuFeatureProbeSpec {
-                valid: true,
-                leaf: 1u32,
-                register_code: CPUID_REG_ECX,
-                bit_index: 20u8
-            }, // Sse4_2
-        16u8 -> CpuFeatureProbeSpec {
-                valid: true,
-                leaf: 1u32,
-                register_code: CPUID_REG_ECX,
-                bit_index: 25u8
-            }, // AesNi
-        1u8 -> CpuFeatureProbeSpec {
-                valid: true,
-                leaf: 1u32,
-                register_code: CPUID_REG_ECX,
-                bit_index: 28u8
-            }, // Avx
-        14u8 -> CpuFeatureProbeSpec {
-                valid: true,
-                leaf: 1u32,
-                register_code: CPUID_REG_ECX,
-                bit_index: 29u8
-            }, // F16c
-        8u8 -> CpuFeatureProbeSpec {
-                valid: true,
-                leaf: 7u32,
-                register_code: CPUID_REG_EBX,
-                bit_index: 5u8
-            }, // Avx2
-        10u8 -> CpuFeatureProbeSpec {
-                valid: true,
-                leaf: 7u32,
-                register_code: CPUID_REG_EBX,
-                bit_index: 16u8
-            }, // Avx512f
-        12u8 -> CpuFeatureProbeSpec {
-                valid: true,
-                leaf: 7u32,
-                register_code: CPUID_REG_EBX,
-                bit_index: 17u8
-            }, // Avx512dq
-        17u8 -> CpuFeatureProbeSpec {
-                valid: true,
-                leaf: 7u32,
-                register_code: CPUID_REG_EBX,
-                bit_index: 29u8
-            }, // ShaNi
-        11u8 -> CpuFeatureProbeSpec {
-                valid: true,
-                leaf: 7u32,
-                register_code: CPUID_REG_EBX,
-                bit_index: 30u8
-            }, // Avx512bw
-        13u8 -> CpuFeatureProbeSpec {
-                valid: true,
-                leaf: 7u32,
-                register_code: CPUID_REG_EBX,
-                bit_index: 31u8
-            }, // Avx512vl
-        19u8 -> CpuFeatureProbeSpec {
-                valid: true,
-                leaf: 7u32,
-                register_code: CPUID_REG_ECX,
-                bit_index: 11u8
-            }, // Avx512Vnni
-        15u8 -> CpuFeatureProbeSpec {
-                valid: true,
-                leaf: 7u32,
-                register_code: CPUID_REG_EAX,
-                bit_index: 4u8
-            }, // AvxVnni
-        _ -> CpuFeatureProbeSpec { valid: false, leaf: 0u32, register_code: 0u8, bit_index: 0u8 }
+    transition {
+        feature == |x86_features|::X86_FEAT_SSE2 -> probe(1, CPUID_REG_EDX, 26),
+        feature == |x86_features|::X86_FEAT_SSE3 -> probe(1, CPUID_REG_ECX, 0),
+        feature == |x86_features|::X86_FEAT_PCLMULQDQ -> probe(1, CPUID_REG_ECX, 1),
+        feature == |x86_features|::X86_FEAT_SSSE3 -> probe(1, CPUID_REG_ECX, 9),
+        feature == |x86_features|::X86_FEAT_FMA3 -> probe(1, CPUID_REG_ECX, 12),
+        feature == |x86_features|::X86_FEAT_COMPARE_EXCHANGE_16_BYTES -> probe(1, CPUID_REG_ECX, 13),
+        feature == |x86_features|::X86_FEAT_SSE4_1 -> probe(1, CPUID_REG_ECX, 19),
+        feature == |x86_features|::X86_FEAT_SSE4_2 -> probe(1, CPUID_REG_ECX, 20),
+        feature == |x86_features|::X86_FEAT_AES_NI -> probe(1, CPUID_REG_ECX, 25),
+        feature == |x86_features|::X86_FEAT_AVX -> probe(1, CPUID_REG_ECX, 28),
+        feature == |x86_features|::X86_FEAT_F16C -> probe(1, CPUID_REG_ECX, 29),
+        feature == |x86_features|::X86_FEAT_AVX2 -> probe(7, CPUID_REG_EBX, 5),
+        feature == |x86_features|::X86_FEAT_BMI1 -> probe(7, CPUID_REG_EBX, 3),
+        feature == |x86_features|::X86_FEAT_BMI2 -> probe(7, CPUID_REG_EBX, 8),
+        feature == |x86_features|::X86_FEAT_AVX512F -> probe(7, CPUID_REG_EBX, 16),
+        feature == |x86_features|::X86_FEAT_AVX512DQ -> probe(7, CPUID_REG_EBX, 17),
+        feature == |x86_features|::X86_FEAT_SHA_NI -> probe(7, CPUID_REG_EBX, 29),
+        feature == |x86_features|::X86_FEAT_AVX512BW -> probe(7, CPUID_REG_EBX, 30),
+        feature == |x86_features|::X86_FEAT_AVX512VL -> probe(7, CPUID_REG_EBX, 31),
+        feature == |x86_features|::X86_FEAT_AVX512_VNNI -> probe(7, CPUID_REG_ECX, 11),
+        feature == |x86_features|::X86_FEAT_AVX_VNNI -> probe(7, CPUID_REG_EAX, 4),
+        _ -> CpuFeatureProbeSpec { .. }
+    }
+
+    machine probe(
+        leaf: u32,
+        register_code: u8,
+        bit_index: u8
+    ) -> CpuFeatureProbeSpec {
+        CpuFeatureProbeSpec {
+            valid: true,
+            leaf: leaf,
+            register_code: register_code,
+            bit_index: bit_index
+        }
     }
 }
 

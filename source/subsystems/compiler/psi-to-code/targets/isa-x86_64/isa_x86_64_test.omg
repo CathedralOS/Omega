@@ -2069,6 +2069,35 @@ machine check_x86_cpu_probe_destinations(
                     let needs_state: bool = |xf|::x86_set_contains(implied, |xf|::X86_FEAT_AVX);
                     assert_true(cpuid_hit.found);
                     assert_true(xgetbv_hit.found == needs_state);
+                    // BMI uses CPUID leaf 7, subleaf zero, EBX bits 3 and 8.
+                    match feature == |xf|::X86_FEAT_BMI1 || feature == |xf|::X86_FEAT_BMI2 {
+                        true -> {
+                            let bit_index: u8 = match feature == |xf|::X86_FEAT_BMI1 {
+                                true -> 3u8,
+                                false -> 8u8
+                            };
+                            let query: [u8; 16] = [
+                                0xb8,
+                                7,
+                                0,
+                                0,
+                                0,
+                                0xb9,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0x0f,
+                                0xa2,
+                                0x0f,
+                                0xba,
+                                0xe3,
+                                bit_index
+                            ];
+                            assert_true(!xgetbv_hit.found && find_pattern(@output[0u64..encoded.next_len], @query[..], 0u64).found);
+                        },
+                        false -> {}
+                    };
                     match xgetbv_hit.found {
                         true -> {
                             let guard_hit: PatternSearchResult = find_pattern(@output[0u64..encoded.next_len], @xsave_guard_pattern[..], 0u64);
