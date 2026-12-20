@@ -116,14 +116,21 @@ impl<'a> SideTableContext<'a> {
             result
         };
         let mut extra_requires = Vec::new();
+        let mut id_map = crate::components::frame_types::FrameTypeMap::default();
         let shape = match base.shape {
             StorageShape::Sum(cases) => {
                 let mut new_cases: Vec<crate::body::CaseType> = cases
                     .into_iter()
                     .map(|mut case| {
-                        case.id = self.allocate_case_id();
+                        let old_case_id = case.id;
+                        let new_case_id = self.allocate_case_id();
+                        case.id = new_case_id;
+                        id_map.insert_case(old_case_id, new_case_id);
                         for field in &mut case.fields {
-                            field.id = self.allocate_field_id();
+                            let old_field_id = field.id;
+                            let new_field_id = self.allocate_field_id();
+                            field.id = new_field_id;
+                            id_map.insert_field(old_field_id, new_field_id);
                             if field.value_type == plain {
                                 field.value_type = qualified;
                             }
@@ -172,7 +179,10 @@ impl<'a> SideTableContext<'a> {
                 let new_fields: Vec<crate::body::RecordField> = fields
                     .into_iter()
                     .map(|mut field| {
-                        field.id = self.allocate_field_id();
+                        let old_field_id = field.id;
+                        let new_field_id = self.allocate_field_id();
+                        field.id = new_field_id;
+                        id_map.insert_field(old_field_id, new_field_id);
                         if field.value_type == plain {
                             field.value_type = qualified;
                             if !domain_clauses.is_empty() {
@@ -187,6 +197,9 @@ impl<'a> SideTableContext<'a> {
             other => other,
         };
         let mut requires = base.requires;
+        for clause in &mut requires {
+            id_map.rebind_proposition(clause);
+        }
         requires.extend(extra_requires);
         let id = self.records.push(RecordType {
             identity: qualified_identity,
@@ -867,14 +880,21 @@ impl<'a> SideTableContext<'a> {
                 }
                 result
             };
+        let mut id_map = crate::components::frame_types::FrameTypeMap::default();
         let shape = match shape {
             StorageShape::Sum(cases) => {
                 let new_cases: Vec<crate::body::CaseType> = cases
                     .into_iter()
                     .map(|mut case| {
-                        case.id = self.allocate_case_id();
+                        let old_case_id = case.id;
+                        let new_case_id = self.allocate_case_id();
+                        case.id = new_case_id;
+                        id_map.insert_case(old_case_id, new_case_id);
                         for field in &mut case.fields {
-                            field.id = self.allocate_field_id();
+                            let old_field_id = field.id;
+                            let new_field_id = self.allocate_field_id();
+                            field.id = new_field_id;
+                            id_map.insert_field(old_field_id, new_field_id);
                         }
                         case
                     })
@@ -920,7 +940,10 @@ impl<'a> SideTableContext<'a> {
                 let new_fields: Vec<crate::body::RecordField> = fields
                     .into_iter()
                     .map(|mut field| {
-                        field.id = self.allocate_field_id();
+                        let old_field_id = field.id;
+                        let new_field_id = self.allocate_field_id();
+                        field.id = new_field_id;
+                        id_map.insert_field(old_field_id, new_field_id);
                         extra_requires.extend(field_domain_predicates(
                             &self.scalar_applications,
                             None,
@@ -935,6 +958,9 @@ impl<'a> SideTableContext<'a> {
             other => other,
         };
         let mut requires = base.requires;
+        for clause in &mut requires {
+            id_map.rebind_proposition(clause);
+        }
         requires.extend(extra_requires);
         let id = self.records.push(RecordType {
             identity: qualified_identity,
@@ -1975,15 +2001,26 @@ impl<'a> SideTableContext<'a> {
                 let mut instance_args = Vec::with_capacity(raw_instance_args.len());
                 let mut substituted_any = false;
                 for (&arg_ref, &raw_arg) in arg_refs.iter().zip(raw_instance_args.iter()) {
-                    let argument_symbol = match self.syntax.type_references.type_reference(arg_ref)
+                    let mut symbol_ref = arg_ref;
+                    while let syntax_trees::types::TypeReferenceNode::Constrained {
+                        base_type,
+                        ..
+                    } = *self.syntax.type_references.type_reference(symbol_ref)
+                    {
+                        symbol_ref = base_type;
+                    }
+                    let argument_symbol = match self
+                        .syntax
+                        .type_references
+                        .type_reference(symbol_ref)
                     {
                         syntax_trees::types::TypeReferenceNode::Named(_) => {
-                            self.resolved.type_symbol(self.dense_index, arg_ref)
+                            self.resolved.type_symbol(self.dense_index, symbol_ref)
                         }
                         syntax_trees::types::TypeReferenceNode::StaticSelection(selection) => self
                             .resolved
                             .static_argument_symbol(self.dense_index, selection)
-                            .or_else(|| self.resolved.type_symbol(self.dense_index, arg_ref)),
+                            .or_else(|| self.resolved.type_symbol(self.dense_index, symbol_ref)),
                         syntax_trees::types::TypeReferenceNode::ConstExpression(expression)
                             if matches!(
                                 self.syntax.expressions.expression(*expression),
@@ -3032,8 +3069,18 @@ impl<'a> SideTableContext<'a> {
                     if let Some(arg_type) = TypeId::new(raw_arg)
                         && let Some(arg_row) = self.typed.type_pool.row(arg_type)
                         && arg_row.kind == TypeKind::GenericParam
-                        && let Some(&concrete_raw) =
-                            spec_type_args.get(arg_row.data_second as usize)
+                        && let Some(spec_index) = self
+                            .matched_generic_param_spec_index(
+                                Some(machine_id),
+                                arg_row,
+                                spec_type_args.len(),
+                            )
+                            .or_else(|| {
+                                self.active_type_parameters
+                                    .is_none()
+                                    .then_some(arg_row.data_second as usize)
+                            })
+                        && let Some(&concrete_raw) = spec_type_args.get(spec_index)
                     {
                         instance_args.push(concrete_raw);
                         substituted_any = true;

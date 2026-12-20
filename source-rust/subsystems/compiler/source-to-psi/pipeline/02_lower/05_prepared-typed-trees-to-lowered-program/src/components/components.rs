@@ -32,7 +32,7 @@ use crate::{Unserved, refuse};
 
 mod constant_inputs;
 pub(crate) use constant_inputs::ForwardedConsts;
-mod frame_types;
+pub(crate) mod frame_types;
 pub(crate) use frame_types::FoldedFrameTypes;
 mod graph;
 pub(crate) use graph::Components;

@@ -63,13 +63,26 @@ pub(crate) struct ReadAccessView {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) enum ReadAccessLifecycleTarget {
+    Resident {
+        extent_carrier: StructuralTypeId,
+        schema: StructuralTypeId,
+    },
+    Run {
+        schema: StructuralTypeId,
+        schema_identity: String,
+        policy_identity: String,
+        policy_plan_machine_identity: String,
+    },
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct ReadAccessLifecycle {
     pub boundary: BoundaryMachineId,
     pub operation: terminal_psi::TerminalAccessLifecycleOperation,
-    pub extent_carrier: StructuralTypeId,
+    pub target: ReadAccessLifecycleTarget,
     pub profile_carrier: StructuralTypeId,
-    pub schema: StructuralTypeId,
-    pub role_type: u32,
+    pub role_types: Vec<u32>,
 }
 
 pub(crate) fn register_accessor_boundary(

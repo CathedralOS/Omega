@@ -1035,19 +1035,14 @@ pub(super) fn register_specialized_generic_boundary_machines(
                     }
                     _ => None,
                 };
+                let is_core_run_lifecycle =
+                    context.sources.and_then(|sources| {
+                        sources.bundled_core_file(machine_decl.name.source_span().source_id)
+                    }) == Some(language_core::bundled_files::BundledFile::CoreRun);
                 let lifecycle_carriers = if let Some(operation) = lifecycle_op
-                    && let Some(crate::body::ValueType::Record(extent_carrier, ..)) =
-                        signature.parameters.first().copied()
                     && let Some(crate::body::ValueType::Record(profile_carrier, ..)) =
                         signature.parameters.last().copied()
                 {
-                    let extent_carrier =
-                        match context.records.get(extent_carrier).map(|row| &row.shape) {
-                            Some(crate::body::StorageShape::Reference { referent, .. }) => {
-                                *referent
-                            }
-                            _ => extent_carrier,
-                        };
                     let profile_carrier =
                         match context.records.get(profile_carrier).map(|row| &row.shape) {
                             Some(crate::body::StorageShape::Reference { referent, .. }) => {
@@ -1055,38 +1050,186 @@ pub(super) fn register_specialized_generic_boundary_machines(
                             }
                             _ => profile_carrier,
                         };
-                    let view_ref = type_arg_refs.first().copied().unwrap_or_default();
-                    if operation == terminal_psi::TerminalAccessLifecycleOperation::View
-                        && type_args.len() == 2
-                        && let Some(view_ty_id) = typed_trees::side_table::TypeId::new(type_args[0])
-                        && let Some(crate::body::ValueType::Record(view_carrier, ..)) = context
-                            .lower_type_for_reference(
-                                bootstrap_machine,
-                                view_ref,
-                                view_ty_id,
-                                &[],
-                            )?
+                    if is_core_run_lifecycle {
+                        let role_types = match operation {
+                            terminal_psi::TerminalAccessLifecycleOperation::Initialize
+                            | terminal_psi::TerminalAccessLifecycleOperation::MoveOut
+                                if type_args.len() == 3 =>
+                            {
+                                Some(vec![type_args[2]])
+                            }
+                            terminal_psi::TerminalAccessLifecycleOperation::Relocate
+                                if type_args.len() == 4 =>
+                            {
+                                Some(vec![type_args[2], type_args[3]])
+                            }
+                            _ => None,
+                        };
+                        if let Some(role_types) = role_types
+                            && let Some(schema_ty_id) =
+                                typed_trees::side_table::TypeId::new(type_args[1])
+                            && let Some(crate::body::ValueType::Record(schema, ..)) =
+                                context.lower_type(bootstrap_machine, schema_ty_id, &[])?
+                        {
+                            let placement_label = context
+                                .records
+                                .get(schema)
+                                .map(|row| row.identity.as_str())
+                                .unwrap_or("run");
+                            let schema_identity = format!("run-schema:{placement_label}");
+                            let mut p_domain_symbols: Vec<u32> = Vec::new();
+                            let mut current_p_ref =
+                                type_arg_refs.first().copied().unwrap_or_default();
+                            for _ in 0..8 {
+                                if !current_p_ref.is_valid() {
+                                    break;
+                                }
+                                match *context.syntax.type_references.type_reference(current_p_ref)
+                                {
+                                    syntax_trees::types::TypeReferenceNode::Constrained {
+                                        base_type,
+                                        constraints,
+                                    } => {
+                                        let count = context
+                                            .syntax
+                                            .type_references
+                                            .constraints(constraints)
+                                            .len();
+                                        for ordinal in 0..count {
+                                            if let Some(domain_sym) =
+                                                context.resolved.constraint_domain(
+                                                    context.dense_index,
+                                                    current_p_ref,
+                                                    ordinal,
+                                                )
+                                            {
+                                                p_domain_symbols.push(domain_sym.raw());
+                                            }
+                                        }
+                                        current_p_ref = base_type;
+                                    }
+                                    syntax_trees::types::TypeReferenceNode::Named(_)
+                                    | syntax_trees::types::TypeReferenceNode::Generic { .. } => {
+                                        if let Some(sym) = context
+                                            .resolved
+                                            .type_symbol(context.dense_index, current_p_ref)
+                                            && let Some(item_handle) =
+                                                context.item_for_symbol(sym.raw())
+                                            && let syntax_trees::item::Item::TypeAlias(alias) =
+                                                context.syntax.items.item(item_handle)
+                                        {
+                                            current_p_ref = if alias.expansion.is_valid() {
+                                                alias.expansion
+                                            } else {
+                                                alias.authored_expansion
+                                            };
+                                            continue;
+                                        }
+                                        break;
+                                    }
+                                    syntax_trees::types::TypeReferenceNode::Reference {
+                                        ..
+                                    }
+                                    | syntax_trees::types::TypeReferenceNode::Slice { .. }
+                                    | syntax_trees::types::TypeReferenceNode::FixedArray {
+                                        ..
+                                    }
+                                    | syntax_trees::types::TypeReferenceNode::StaticSelection(_)
+                                    | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(
+                                        _,
+                                    )
+                                    | syntax_trees::types::TypeReferenceNode::Callable { .. }
+                                    | syntax_trees::types::TypeReferenceNode::ConstExpression(_)
+                                    | syntax_trees::types::TypeReferenceNode::SomeOpening(_)
+                                    | syntax_trees::types::TypeReferenceNode::Unit => break,
+                                }
+                            }
+                            let p_domains = if !p_domain_symbols.is_empty() {
+                                p_domain_symbols.sort_unstable();
+                                p_domain_symbols.dedup();
+                                let domains = p_domain_symbols
+                                    .iter()
+                                    .map(|sym| format!("domain@{sym}"))
+                                    .collect::<Vec<_>>()
+                                    .join("&");
+                                format!("{placement_label}[{domains}]")
+                            } else {
+                                type_arg_refs
+                                    .first()
+                                    .copied()
+                                    .filter(|reference| reference.is_valid())
+                                    .map(|reference| {
+                                        context.format_schema_type_reference(reference)
+                                    })
+                                    .unwrap_or_else(|| format!("type:{}", type_args[0]))
+                            };
+                            let policy_identity = format!("run-placement:{p_domains}");
+                            let policy_plan_machine_identity =
+                                format!("run-placement-plan:{p_domains}");
+                            Some((
+                                operation,
+                                crate::read::access_views::ReadAccessLifecycleTarget::Run {
+                                    schema,
+                                    schema_identity,
+                                    policy_identity,
+                                    policy_plan_machine_identity,
+                                },
+                                profile_carrier,
+                                role_types,
+                            ))
+                        } else {
+                            None
+                        }
+                    } else if let Some(crate::body::ValueType::Record(extent_carrier, ..)) =
+                        signature.parameters.first().copied()
                     {
-                        Some((
-                            operation,
-                            extent_carrier,
-                            profile_carrier,
-                            view_carrier,
-                            type_args[1],
-                        ))
-                    } else if type_args.len() == 4
-                        && let Some(schema_ty_id) =
-                            typed_trees::side_table::TypeId::new(type_args[1])
-                        && let Some(crate::body::ValueType::Record(schema, ..)) =
-                            context.lower_type(bootstrap_machine, schema_ty_id, &[])?
-                    {
-                        Some((
-                            operation,
-                            extent_carrier,
-                            profile_carrier,
-                            schema,
-                            type_args[3],
-                        ))
+                        let extent_carrier =
+                            match context.records.get(extent_carrier).map(|row| &row.shape) {
+                                Some(crate::body::StorageShape::Reference { referent, .. }) => {
+                                    *referent
+                                }
+                                _ => extent_carrier,
+                            };
+                        let view_ref = type_arg_refs.first().copied().unwrap_or_default();
+                        if operation == terminal_psi::TerminalAccessLifecycleOperation::View
+                            && type_args.len() == 2
+                            && let Some(view_ty_id) =
+                                typed_trees::side_table::TypeId::new(type_args[0])
+                            && let Some(crate::body::ValueType::Record(view_carrier, ..)) = context
+                                .lower_type_for_reference(
+                                    bootstrap_machine,
+                                    view_ref,
+                                    view_ty_id,
+                                    &[],
+                                )?
+                        {
+                            Some((
+                                operation,
+                                crate::read::access_views::ReadAccessLifecycleTarget::Resident {
+                                    extent_carrier,
+                                    schema: view_carrier,
+                                },
+                                profile_carrier,
+                                vec![type_args[1]],
+                            ))
+                        } else if type_args.len() == 4
+                            && let Some(schema_ty_id) =
+                                typed_trees::side_table::TypeId::new(type_args[1])
+                            && let Some(crate::body::ValueType::Record(schema, ..)) =
+                                context.lower_type(bootstrap_machine, schema_ty_id, &[])?
+                        {
+                            Some((
+                                operation,
+                                crate::read::access_views::ReadAccessLifecycleTarget::Resident {
+                                    extent_carrier,
+                                    schema,
+                                },
+                                profile_carrier,
+                                vec![type_args[3]],
+                            ))
+                        } else {
+                            None
+                        }
                     } else {
                         None
                     }
@@ -1101,8 +1244,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
                     ),
                 );
                 let has_lifecycle_plan = lifecycle_carriers.is_some();
-                if let Some((operation, extent_carrier, profile_carrier, schema, role_type)) =
-                    lifecycle_carriers
+                if let Some((operation, target, profile_carrier, role_types)) = lifecycle_carriers
                     && !context
                         .access_lifecycles
                         .iter()
@@ -1112,10 +1254,9 @@ pub(super) fn register_specialized_generic_boundary_machines(
                         crate::read::access_views::ReadAccessLifecycle {
                             boundary: boundary_id,
                             operation,
-                            extent_carrier,
+                            target,
                             profile_carrier,
-                            schema,
-                            role_type,
+                            role_types,
                         },
                     );
                 }

@@ -457,10 +457,12 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
             .push(crate::read::access_views::ReadAccessLifecycle {
                 boundary: boundary_id,
                 operation,
-                extent_carrier,
+                target: crate::read::access_views::ReadAccessLifecycleTarget::Resident {
+                    extent_carrier,
+                    schema,
+                },
                 profile_carrier,
-                schema,
-                role_type,
+                role_types: vec![role_type],
             });
     }
     if let Some(state) = first_state {

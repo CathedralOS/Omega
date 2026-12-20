@@ -17,7 +17,10 @@ use {omega}/language/core/process/process_exit.omg as process;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "generic_vec_test" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
+    let system_reach: [BoundaryServiceReference; 1] = [
+        Build::service::<|process|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @system_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "allocation" }));
     Build::accept_boundary::<|app|::RwMemorySupply>(builder);
     Build::accept_boundary::<|app|::RoMemorySupply>(builder);
@@ -30,7 +33,6 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|layout|::ResourceProfileSupply<|app|::RoMemory>, |app|::RoMemorySupply>(builder, linux_x86_64);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind_native::<|app|::NativeAllocation::allocate>(builder, linux_x86_64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "calloc", version: "GLIBC_2.2.5" } });
-    Build::bind_native::<|process|::ProcessExit::exit_process>(builder, linux_x86_64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "exit", version: "GLIBC_2.2.5" } });
 
     Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, linux_arm64);
     Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, linux_arm64);
@@ -38,7 +40,6 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|layout|::ResourceProfileSupply<|app|::RoMemory>, |app|::RoMemorySupply>(builder, linux_arm64);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind_native::<|app|::NativeAllocation::allocate>(builder, linux_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "calloc", version: "GLIBC_2.17" } });
-    Build::bind_native::<|process|::ProcessExit::exit_process>(builder, linux_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "exit", version: "GLIBC_2.17" } });
 
     Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, macos_arm64);
     Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, macos_x86_64);
@@ -51,7 +52,6 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
     Build::bind_native::<|app|::NativeAllocation::allocate>(builder, macos_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::MachODylibSymbol { install_name: "libSystem.B.dylib", symbol: "_calloc" } });
-    Build::bind_native::<|process|::ProcessExit::exit_process>(builder, macos_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::MachODylibSymbol { install_name: "libSystem.B.dylib", symbol: "_exit" } });
 
     Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, windows_x86_64);
     Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, windows_x86_64);
@@ -59,7 +59,6 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|layout|::ResourceProfileSupply<|app|::RoMemory>, |app|::RoMemorySupply>(builder, windows_x86_64);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind_native::<|app|::NativeAllocation::allocate>(builder, windows_x86_64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::PeByName { library: "msvcrt.dll", export: "calloc" } });
-    Build::bind_native::<|process|::ProcessExit::exit_process>(builder, windows_x86_64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::PeByName { library: "kernel32.dll", export: "ExitProcess" } });
 
     Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, windows_arm64);
     Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, windows_arm64);
@@ -67,7 +66,6 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|layout|::ResourceProfileSupply<|app|::RoMemory>, |app|::RoMemorySupply>(builder, windows_arm64);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
     Build::bind_native::<|app|::NativeAllocation::allocate>(builder, windows_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::PeByName { library: "msvcrt.dll", export: "calloc" } });
-    Build::bind_native::<|process|::ProcessExit::exit_process>(builder, windows_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::PeByName { library: "kernel32.dll", export: "ExitProcess" } });
 }
 "#;
 

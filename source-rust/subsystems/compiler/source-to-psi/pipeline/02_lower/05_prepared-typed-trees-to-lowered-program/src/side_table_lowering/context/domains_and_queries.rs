@@ -2184,6 +2184,16 @@ impl<'a> SideTableContext<'a> {
         row: typed_trees::side_table::TypeRow,
         spec_type_args_len: usize,
     ) -> usize {
+        self.matched_generic_param_spec_index(machine_id, row, spec_type_args_len)
+            .unwrap_or(row.data_second as usize)
+    }
+
+    pub(crate) fn matched_generic_param_spec_index(
+        &self,
+        machine_id: Option<MachineId>,
+        row: typed_trees::side_table::TypeRow,
+        spec_type_args_len: usize,
+    ) -> Option<usize> {
         let find_trailing =
             |span: arena::HandleSpan<syntax_trees::item::TypeParameter>| -> Option<usize> {
                 let params = self.syntax.items.type_parameters(span);
@@ -2200,7 +2210,7 @@ impl<'a> SideTableContext<'a> {
         if let Some(span) = self.active_type_parameters
             && let Some(index) = find_trailing(span)
         {
-            return index;
+            return Some(index);
         }
         if let Some(machine_id) = machine_id
             && let Some(plan) = self
@@ -2211,7 +2221,7 @@ impl<'a> SideTableContext<'a> {
             if let Some(decl) = self.machine_decl(plan.source)
                 && let Some(index) = find_trailing(decl.type_parameters)
             {
-                return index;
+                return Some(index);
             }
             let enclosing_span = match plan.source {
                 MachineSource::TraitDefault { index, .. } => self
@@ -2234,10 +2244,10 @@ impl<'a> SideTableContext<'a> {
                         .is_some_and(|sym| sym.raw() == row.data_first)
                 }) && pos < spec_type_args_len
                 {
-                    return pos;
+                    return Some(pos);
                 }
             }
         }
-        row.data_second as usize
+        None
     }
 }
