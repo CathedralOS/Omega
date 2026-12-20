@@ -28,6 +28,45 @@ pub(super) enum HostFixture {
     ZeroLeafArrayStorage,
 }
 
+fn c_compiler() -> OsString {
+    std::env::var_os("CC")
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| if cfg!(windows) { "clang" } else { "cc" }.into())
+}
+
+#[cfg(target_os = "linux")]
+fn linux_compiler_path(
+    compiler: &std::ffi::OsStr,
+    search: Option<&std::ffi::OsStr>,
+) -> Result<PathBuf, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = Path::new(compiler);
+    let selected = if path
+        .parent()
+        .is_some_and(|parent| !parent.as_os_str().is_empty())
+    {
+        path.to_owned()
+    } else {
+        search
+            .into_iter()
+            .flat_map(std::env::split_paths)
+            .map(|directory| directory.join(path))
+            .find(|candidate| {
+                candidate.metadata().is_ok_and(|metadata| {
+                    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+                })
+            })
+            .ok_or_else(|| format!("cannot find executable C compiler {compiler:?} on PATH"))?
+    };
+    let absolute = std::path::absolute(selected).map_err(|error| error.to_string())?;
+    if absolute.as_os_str().len() > 512 {
+        return Err(format!(
+            "C compiler path exceeds fixture limit of 512 bytes: {absolute:?}"
+        ));
+    }
+    Ok(absolute)
+}
+
 impl HostFixture {
     fn family(self) -> Option<&'static str> {
         Some(match self {
@@ -262,10 +301,7 @@ impl Library {
     }
 
     fn compile_c(fixture: &Path, directory: &Path, stem: &str) -> Result<Self, String> {
-        let compiler = std::env::var_os("CC")
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| if cfg!(windows) { "clang" } else { "cc" }.into());
-        let mut command = Command::new(compiler);
+        let mut command = Command::new(c_compiler());
         command.args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2"]);
         let name = if cfg!(target_os = "macos") {
             let name = format!("lib{stem}.dylib");
@@ -361,6 +397,12 @@ impl Library {
         darwin_stat: bool,
     ) -> Result<Self, String> {
         let mut command = Command::new(tool);
+        // Linux ConsoleProcess uses execve directly, without a PATH search.
+        #[cfg(target_os = "linux")]
+        command.arg("--cc").arg(linux_compiler_path(
+            &c_compiler(),
+            std::env::var_os("PATH").as_deref(),
+        )?);
         command
             .arg("--fixture")
             .arg(fixture)
@@ -495,6 +537,27 @@ fn join_relative_components(base: &Path, relative: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_fixture_compiler_resolves_names_and_preserves_explicit_paths() {
+        let executable = std::env::current_exe().unwrap();
+        let name = executable.file_name().unwrap();
+        let search = executable.parent().unwrap().as_os_str();
+        assert_eq!(linux_compiler_path(name, Some(search)).unwrap(), executable);
+        assert_eq!(
+            linux_compiler_path(executable.as_os_str(), None).unwrap(),
+            executable
+        );
+        assert!(linux_compiler_path(name, None).is_err());
+        assert!(
+            linux_compiler_path(
+                Path::new(&format!("/{}", "a".repeat(512))).as_os_str(),
+                None
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn join_relative_components_splits_posix_separators() {

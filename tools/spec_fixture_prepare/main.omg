@@ -310,6 +310,7 @@ machine receipt_push_hex32(
 machine spawn_run(
     executable: @[u8],
     arguments: @[@[u8]],
+    environment: @[@[u8]],
     stdout_buf: @mutable [u8],
     stderr_buf: @mutable [u8]
 ) -> CaptureOutcome
@@ -321,8 +322,7 @@ machine spawn_run(
         stdout: |cp|::StreamMode::Pipe,
         stderr: |cp|::StreamMode::Pipe
     };
-    let no_env: [@[u8]; 0] = [];
-    transition blocks? |cp|::ConsoleProcessService::spawn(executable, arguments, "", @no_env[..], stdio) {
+    transition blocks? |cp|::ConsoleProcessService::spawn(executable, arguments, "", environment, stdio) {
         |cp|::SpawnOutcome::Error { .. } -> CaptureOutcome { .. },
         |cp|::SpawnOutcome::Ok { child } -> blocks? drive(move child, stdout_buf, stderr_buf)
     }
@@ -546,7 +546,8 @@ machine check_control_trap(
     terminates?
     reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
     let argv: [@[u8]; 1] = [case_name];
-    let cap: CaptureOutcome = blocks? spawn_run(exe_path, @argv[..], @mutable ws.stdout_buf[..], @mutable ws.stderr_buf[..]);
+    let no_env: [@[u8]; 0] = [];
+    let cap: CaptureOutcome = blocks? spawn_run(exe_path, @argv[..], @no_env[..], @mutable ws.stdout_buf[..], @mutable ws.stderr_buf[..]);
     transition !cap.ok {
         true -> false,
         false -> {
@@ -674,10 +675,21 @@ machine execute_prepare(
                 "-o",
                 @test_exe[0..te_len]
             ];
-            let c1: CaptureOutcome = blocks? spawn_run(@ws.cc_path[0..clen], @test_argv[..], @mutable ws.stdout_buf[..], @mutable ws.stderr_buf[..]);
+            // Linux execve supplies no inherited environment. GCC needs PATH to find the assembler and linker.
+            let linux_env: [@[u8]; 1] = ["PATH=/usr/bin:/bin"];
+            let no_env: [@[u8]; 0] = [];
+            let compiler_env: @[@[u8]] = match ws.host_os == OS_LINUX {
+                true -> @linux_env[..],
+                false -> @no_env[..]
+            };
+            let c1: CaptureOutcome = blocks? spawn_run(@ws.cc_path[0..clen], @test_argv[..], compiler_env, @mutable ws.stdout_buf[..], @mutable ws.stderr_buf[..]);
             transition !c1.ok || !c1.exited || c1.exit_code != 0 {
                 true -> {
                     |stderr|::ErrorConsole::write_line("C fixture test binary compilation failed");
+                    match c1.stderr_len <= 65536 {
+                        true -> |stderr|::ErrorConsole::write(@ws.stderr_buf[0..c1.stderr_len]),
+                        false -> {}
+                    };
                     1
                 },
                 false -> {
@@ -698,7 +710,7 @@ machine execute_prepare(
                                 "-o",
                                 @lib_path[0..lp_len]
                             ];
-                            blocks? spawn_run(@ws.cc_path[0..clen], @darwin_argv[..], @mutable ws.stdout_buf[..], @mutable ws.stderr_buf[..])
+                            blocks? spawn_run(@ws.cc_path[0..clen], @darwin_argv[..], compiler_env, @mutable ws.stdout_buf[..], @mutable ws.stderr_buf[..])
                         },
                         2u8 -> {
                             let win_argv: [@[u8]; 9] = [
@@ -712,7 +724,7 @@ machine execute_prepare(
                                 "-o",
                                 @lib_path[0..lp_len]
                             ];
-                            blocks? spawn_run(@ws.cc_path[0..clen], @win_argv[..], @mutable ws.stdout_buf[..], @mutable ws.stderr_buf[..])
+                            blocks? spawn_run(@ws.cc_path[0..clen], @win_argv[..], compiler_env, @mutable ws.stdout_buf[..], @mutable ws.stderr_buf[..])
                         },
                         _ -> {
                             mutable vs_flag: [u8; 512];
@@ -731,12 +743,16 @@ machine execute_prepare(
                                 "-o",
                                 @lib_path[0..lp_len]
                             ];
-                            blocks? spawn_run(@ws.cc_path[0..clen], @linux_argv[..], @mutable ws.stdout_buf[..], @mutable ws.stderr_buf[..])
+                            blocks? spawn_run(@ws.cc_path[0..clen], @linux_argv[..], compiler_env, @mutable ws.stdout_buf[..], @mutable ws.stderr_buf[..])
                         }
                     };
                     transition !c2.ok || !c2.exited || c2.exit_code != 0 {
                         true -> {
                             |stderr|::ErrorConsole::write_line("C fixture shared library compilation failed");
+                            match c2.stderr_len <= 65536 {
+                                true -> |stderr|::ErrorConsole::write(@ws.stderr_buf[0..c2.stderr_len]),
+                                false -> {}
+                            };
                             1
                         },
                         false -> {
@@ -744,6 +760,7 @@ machine execute_prepare(
                             let c3: CaptureOutcome = blocks? spawn_run(
                                 @test_exe[0..te_len],
                                 @no_args[..],
+                                @no_env[..],
                                 @mutable ws.stdout_buf[..],
                                 @mutable ws.stderr_buf[..]
                             );
