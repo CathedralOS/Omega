@@ -250,7 +250,7 @@ impl WindowsNetworkImport {
                 {
                     return Err(mismatch());
                 }
-                require_layout(0, StructuralAccess::SharedBorrow, 16384, &mut layouts)?;
+                require_layout(0, StructuralAccess::SharedBorrow, 65536, &mut layouts)?;
             }
             WindowsNetworkOp::Recv => {
                 if declaration.scalar_parameters != [u64_t, i32_t, i32_t]
@@ -633,7 +633,7 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                         &storage_buffers[buf_slot..=buf_slot],
                         StructuralAccess::SharedBorrow,
                         Some(&self.layouts[0]),
-                        16384,
+                        self.layouts[0].byte_size as usize,
                         StorageTransfer::Observe,
                     )?;
                     let rc = windows_network::send_bytes(
@@ -652,7 +652,7 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                         &storage_buffers[buf_slot..=buf_slot],
                         StructuralAccess::MutableBorrow,
                         Some(&self.layouts[0]),
-                        16384,
+                        self.layouts[0].byte_size as usize,
                         StorageTransfer::ReplacePrefix,
                     )?;
                     let rc = windows_network::recv_bytes(
@@ -674,7 +674,7 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                         &storage_buffers[buf_slot..=buf_slot],
                         StructuralAccess::SharedBorrow,
                         Some(&self.layouts[0]),
-                        65536,
+                        self.layouts[0].byte_size as usize,
                         StorageTransfer::Observe,
                     )?;
                     let addr_buf = CapturedStorage::capture(
@@ -710,7 +710,7 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                         &storage_buffers[buf_slot..=buf_slot],
                         StructuralAccess::MutableBorrow,
                         Some(&self.layouts[0]),
-                        65536,
+                        self.layouts[0].byte_size as usize,
                         StorageTransfer::ReplacePrefix,
                     )?;
                     let mut addr_buf = CapturedStorage::capture(

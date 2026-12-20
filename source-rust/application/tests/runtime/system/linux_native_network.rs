@@ -552,6 +552,23 @@ fn connected_datagrams_reject_invalid_sends_and_preserve_message_boundaries() {
     assert_eq!(received[0], 17);
     assert_eq!(received[16384], 91);
     assert!(received[1..16384].iter().all(|byte| *byte == 0));
+    #[cfg(windows)]
+    {
+        // The same declaration must pass Winsock layout admission in Psi.
+        // Without a live network grant the call still stops before guest I/O.
+        let denied = project::omega(directory.path(), &["run", "build.omg"]);
+        let diagnostic = String::from_utf8_lossy(&denied.stderr);
+        assert!(!denied.status.success());
+        assert!(
+            diagnostic.contains("Psi synchronization admission refused"),
+            "{diagnostic}"
+        );
+        peer.set_nonblocking(true).unwrap();
+        assert_eq!(
+            peer.recv(&mut received).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
     #[cfg(target_os = "linux")]
     for target in ["windows_x86_64", "windows_arm64"] {
         let output = project::omega(
