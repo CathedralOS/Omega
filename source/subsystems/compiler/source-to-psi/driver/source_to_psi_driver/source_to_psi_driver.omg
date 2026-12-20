@@ -1141,3 +1141,89 @@ public machine orchestrate_compile_judge_and_handoff_into(
         advisory_entries
     )
 }
+
+// Wires live Build-stage dependency reach enforcement (`#24122`) from
+// `compile_build` into the top-level `source_to_psi_driver` facade.
+public machine driver_admit_build_stage_dependency_reach(
+    reach_policy_edge_count: u64,
+    service_name: @[u8],
+    service_resolved_in_interfaces: bool,
+    authorized_in_policy: bool
+) -> u8
+    reaches none {
+    |compile_build|::admit_build_stage_dependency_reach_edge(reach_policy_edge_count, service_name, service_resolved_in_interfaces, authorized_in_policy)
+}
+
+// Wires live native binding default-body enforcement (`#24122`) and canonical
+// package-qualified requirement key matching (`#24028`) into the top-level driver.
+public machine driver_admit_native_binding_policy_and_key(
+    requirement_visible: bool,
+    requirement_has_default_body: bool,
+    binding_is_local: bool,
+    binding_is_reached: bool,
+    duplicate_same_target_and_precedence: bool,
+    abi_identity: @[u8],
+    short_requirement: @[u8],
+    exact_path: @[u8]
+) -> bool
+    reaches none {
+    let policy_status: u8 = |native_binding_decls|::admit_native_binding_default_body_policy(
+        requirement_visible,
+        requirement_has_default_body,
+        binding_is_local,
+        binding_is_reached,
+        duplicate_same_target_and_precedence
+    );
+    let policy_ok: bool = policy_status == |native_binding_decls|::NATIVE_DEFAULT_POLICY_OK || policy_status == |native_binding_decls|::NATIVE_DEFAULT_POLICY_SKIPPED_UNREACHED;
+    policy_ok && |native_binding_decls|::canonical_native_requirement_key_matches(abi_identity, short_requirement, exact_path)
+}
+
+// Wires live applied provider choice validation (`#24143` & `#24158`) into the
+// top-level driver: const-integer suffix check, constrained carrier domain check,
+// domain-qualified slot matching, and symbolic const-tag verification planning.
+public machine driver_admit_applied_provider_choice(
+    declared_param_int_type: u8,
+    literal_suffix_int_type: u8,
+    literal_fits_declared_range: bool,
+    carrier_type_id: u64,
+    domain_carriers: @[u64],
+    domain_count: u64,
+    slot_carrier_a: u64,
+    slot_domains_a: @[u64],
+    slot_count_a: u64,
+    slot_carrier_b: u64,
+    slot_domains_b: @[u64],
+    slot_count_b: u64
+) -> bool
+    reaches none
+    requires domain_count <= domain_carriers.length
+    requires slot_count_a <= slot_domains_a.length
+    requires slot_count_b <= slot_domains_b.length {
+    |provider_choices|::validate_applied_choice_const_integer_type(declared_param_int_type, literal_suffix_int_type, literal_fits_declared_range)
+        && |provider_choices|::validate_constrained_choice_operand_domains(carrier_type_id, domain_carriers, domain_count) && |provider_choices|::qualified_provider_slot_domains_match(
+        slot_carrier_a,
+        slot_domains_a,
+        slot_count_a,
+        slot_carrier_b,
+        slot_domains_b,
+        slot_count_b
+    )
+}
+
+// Wires warm declaration handoff-cache reuse (`#24143`) and `--emit-psi` vs
+// execution publication admission (`#24033`) into the top-level driver.
+public machine driver_admit_handoff_cache_and_output_publication(
+    cached_key: |package_handoff|::DeclarationHandoffCacheKey,
+    current_key: |package_handoff|::DeclarationHandoffCacheKey,
+    has_valid_cached_handoff: bool,
+    output_mode: u8,
+    psi_preparation_admitted: bool,
+    full_publication_admitted: bool
+) -> bool
+    reaches none {
+    |package_handoff|::can_reuse_declaration_handoff_cache(cached_key, current_key, has_valid_cached_handoff) && |package_handoff|::admit_driver_output_publication(
+        output_mode,
+        psi_preparation_admitted,
+        full_publication_admitted
+    )
+}

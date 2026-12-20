@@ -394,3 +394,45 @@ public machine collect_required_handoff_source_paths(
     output.count = outcome.count;
     outcome.status
 }
+
+public const OUTPUT_MODE_EMIT_PSI: u8 = 0u8;
+public const OUTPUT_MODE_EXECUTE: u8 = 1u8;
+
+public data DeclarationHandoffCacheKey [copy] {
+    source_files_hash: u64;
+    roots_hash: u64;
+    top_level_imports_hash: u64;
+    build_policy_digest: u64;
+}
+
+// Mirrors `#24143` `StageSource::declaration_source_key` warm handoff-cache reuse:
+// reuses a cached dependency handoff iff source files, roots, top-level imports,
+// and Build policy digest all match.
+public machine can_reuse_declaration_handoff_cache(
+    cached_key: DeclarationHandoffCacheKey,
+    current_key: DeclarationHandoffCacheKey,
+    has_valid_cached_handoff: bool
+) -> bool
+    reaches none {
+    has_valid_cached_handoff && cached_key.source_files_hash == current_key.source_files_hash && cached_key.roots_hash == current_key.roots_hash
+        && cached_key.top_level_imports_hash == current_key.top_level_imports_hash && cached_key.build_policy_digest == current_key.build_policy_digest
+}
+
+// Mirrors `#24033` `product-publication/output.rs`: `--emit-psi` admits via
+// `admit_psi_preparation`, while execution requires full publication admission;
+// fails closed on unknown output mode tags.
+public machine admit_driver_output_publication(
+    output_mode: u8,
+    psi_preparation_admitted: bool,
+    full_publication_admitted: bool
+) -> bool
+    reaches none {
+    match output_mode == OUTPUT_MODE_EMIT_PSI {
+        true -> psi_preparation_admitted,
+        false ->
+            match output_mode == OUTPUT_MODE_EXECUTE {
+                true -> psi_preparation_admitted && full_publication_admitted,
+                false -> false
+            }
+    }
+}
