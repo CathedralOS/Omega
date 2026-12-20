@@ -3,6 +3,8 @@
 // the tests facet and the settings layout for this invocation.
 use activation/returned_tests.omg as tests;
 use host/binding_requests.omg as bindings;
+use host/binding_arguments.omg as binding;
+use {build_evaluation_host_results}/group_engines.omg as engines;
 use host/dependency_requests.omg as dependencies;
 use {omega}/language/core/collections/byte_observation.omg as observation;
 use {backend_target}/target_profile.omg as targets;
@@ -22,7 +24,6 @@ use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg a
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
-use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 
@@ -350,7 +351,7 @@ public machine arguments(
         call.scoped_reference && call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && call.result_scalar == 0 && call.scalar_count == 1 && call.structural_count == 0 && call.result_place != 0 && call.result_type == layout.settings_reference -> {
             let value: |values|::ScalarVal = vm.tmp_scalars[0];
             transition {
-                value.tag != |values|::VAL_INT || value.sign != |places|::INT_WIRE_UNSIGNED || value.width_bits != 64 || value.hi != 0 -> invalid,
+                !|binding|::unsigned(value) -> invalid,
                 _ ->
                     |tickets|::Arguments::RegisterGroup {
                         ticket: value.lo,
@@ -398,51 +399,90 @@ public machine respond(
 
 // A helper can configure a group in a different machine from the
 // registration. Authenticate the published call, then the evaluated loan.
-machine tag_site(
+data Setting [copy] {
+    case Other;
+    case Tag;
+    case Engine;
+}
+
+machine setting_at(
     rows: @[|source|::Call],
     site: |requests|::Site,
     index: u64
-) -> bool
+) -> Setting
     requires index <= rows.length
     terminates by rows.length - index {
     transition {
-        index == rows.length -> false,
-        rows[index].machine_id != site.machine_id || rows[index].operation_id != site.operation_id -> tag_site(rows, site, index + 1),
-        _ -> rows[index].boundary_id == site.boundary_id && rows[index].request in |source|::Request::ConfigureTestTag
+        index == rows.length -> Setting::Other,
+        rows[index].machine_id != site.machine_id || rows[index].operation_id != site.operation_id -> setting_at(rows, site, index + 1),
+        rows[index].boundary_id != site.boundary_id -> Setting::Other,
+        rows[index].request in |source|::Request::ConfigureTestTag -> Setting::Tag,
+        rows[index].request in |source|::Request::ConfigureTestEngine -> Setting::Engine,
+        _ -> Setting::Other
     }
 }
 
-machine tag(
+machine configure(
     host: @mutable |tickets|::Activation,
     invocation: u64,
+    setting: Setting,
     semantic: @[u8],
     rows: @[|records|::StructuralRow],
     vm: @|storage|::InterpreterState
 ) -> bool {
     let call: |requests|::Pending = vm.waiting.call;
     let loan: |storage|::PlaceBinding = vm.tmp_places[0];
-    let text: |storage|::PlaceBinding = vm.tmp_places[1];
     let reference: |records|::StructuralRow = lookup(rows, host.group_layout.settings_reference, rows.length);
     transition {
         !host.active || invocation == 0 || host.owner.invocation != invocation || host.original.root != call.receiver_root -> false,
+        !|closed|::digest32_eq(@host.owner.fingerprint, @vm.waiting.summary.identity.program_fingerprint) -> false,
         !call.available || call.serial == 0 || call.serial != vm.waiting.serial || call.aggregate || call.scoped_reference -> false,
         call.result_tag != |tags|::CALL_RESULT_UNIT || call.result_scalar != 0 || call.result_place != 0 || call.result_type != 0 -> false,
-        call.scalar_count != 0 || call.structural_count != 2 || text.len == 0 -> false,
         loan.kind != |storage|::PLACE_HOME || loan.access != |tags|::ACCESS_MUTABLE_BORROW || loan.path.len != 0 -> false,
         loan.root_id <= call.receiver_root || loan.root_id > vm.next_root_id || loan.type_id == 0 || loan.type_id != reference.target_type -> false,
-        _ -> {
-            transition |tickets|::issued_group(host, loan.root_id, host.group_count) {
-                |tickets|::ProviderScope::Group { registration } -> {
-                    let start: u64 = host.tags.used;
-                    transition {
-                        start > host.tags.bytes.length || text.len > host.tags.bytes.length - start -> false,
-                        !|dependencies|::retain(semantic, vm, text, @mutable host.tags.bytes[..], start, false) -> false,
-                        _ -> append_tag(@mutable host.tags, registration, text.len)
-                    }
-                },
+        _ ->
+            match |tickets|::issued_group(host, loan.root_id, host.group_count) {
+                |tickets|::ProviderScope::Group { registration } ->
+                    match {
+                        registration >= host.groups.length -> false,
+                        setting in Setting::Tag && call.scalar_count == 0 && call.structural_count == 2 ->
+                            retain_tag(@mutable host.tags, registration, semantic, vm),
+                        setting in Setting::Engine && call.scalar_count == 3 && call.structural_count == 1 ->
+                            retain_engine(@mutable host.groups[registration].engines, vm),
+                        _ -> false
+                    },
                 _ -> false
             }
-        }
+    }
+}
+
+machine retain_engine(
+    policies: @mutable |engines|::Settings,
+    vm: @|storage|::InterpreterState
+) -> bool {
+    let target: |values|::ScalarVal = vm.tmp_scalars[0];
+    let selected: |values|::ScalarVal = vm.tmp_scalars[1];
+    let policy: |values|::ScalarVal = vm.tmp_scalars[2];
+    |binding|::unsigned(target) && |binding|::unsigned(selected) && |binding|::unsigned(policy) && |engines|::configure(
+        policies,
+        target.lo,
+        selected.lo,
+        policy.lo
+    )
+}
+
+machine retain_tag(
+    tags: @mutable |tickets|::GroupTags,
+    registration: u64,
+    semantic: @[u8],
+    vm: @|storage|::InterpreterState
+) -> bool {
+    let text: |storage|::PlaceBinding = vm.tmp_places[1];
+    let start: u64 = tags.used;
+    transition {
+        text.len == 0 || start > tags.bytes.length || text.len > tags.bytes.length - start -> false,
+        !|dependencies|::retain(semantic, vm, text, @mutable tags.bytes[..], start, false) -> false,
+        _ -> append_tag(tags, registration, text.len)
     }
 }
 

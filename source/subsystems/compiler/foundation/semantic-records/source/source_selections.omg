@@ -318,6 +318,7 @@ public machine profile_target_name(
         13u8 -> "wasm32_wasi_p2",
         14u8 -> "wasm64_wasi",
         15u8 -> "wasm64_freestanding",
+        16u8 -> "linux_riscv64",
         _ -> ""
     }
 }

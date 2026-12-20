@@ -1,3 +1,4 @@
+use {application_test_groups}/engine_policy.omg;
 use {application_test_groups}/counts.omg;
 // Compile, execute, and compare registered Build test entries across the Psi
 // interpreter and the native host executable (`omega build --compare-tests`).
@@ -47,6 +48,7 @@ public data CompareGroupResult [copy] {
     case AdmissionRefused(status: u8);
     case DiscoveryFailed;
     case UnsupportedGroup(group: u64);
+    case Incomplete(group: u64, reason: |engine_policy|::Reason);
     case Completed(admitted_groups: u64, totals: |counts|::Totals, last_failure: |diagnostic|::Failure);
 }
 
@@ -314,6 +316,9 @@ public machine compare_page_groups(
     mutable rows: [|policy|::AdmittedTestGroupRow; 512];
     mutable discovered: [|test_entry|::Entry; |parser|::ROOT_ITEM_CAPACITY];
     transition |test_entries|::admit_and_discover(
+            selected,
+            target,
+            |engine_policy|::Route::Compare,
             session,
             build_pool,
             build,
@@ -330,6 +335,7 @@ public machine compare_page_groups(
         ) {
         |test_entries|::DiscoveryOutcome::AdmissionRefused { status } -> CompareGroupResult::AdmissionRefused { status: status },
         |test_entries|::DiscoveryOutcome::DiscoveryFailed -> CompareGroupResult::DiscoveryFailed,
+        |test_entries|::DiscoveryOutcome::Incomplete { group, reason } -> CompareGroupResult::Incomplete { group: group, reason: reason },
         |test_entries|::DiscoveryOutcome::Ready { admitted_count } -> {
             let start: u64 = file.source.start;
             let len: u64 = file.source.len;

@@ -1,4 +1,5 @@
 use counts.omg;
+use engine_policy.omg;
 // Single-page Product tests. Use the same parse and symbol tables for
 // admission, specialization, checking and executable publication.
 use admission.omg;
@@ -227,6 +228,8 @@ public machine interpret_pools(
     );
     transition {
         !artifact.ok || artifact.written == 0 || artifact.written > output.length || artifact.entry_machine_id == 0 -> |engine|::RunEvent::NoTargetEntry,
+        group >= session.groups.rows.length || !(|engine_policy|::evaluate(@session.groups.rows[group], target, |engine_policy|::Route::Psi, group) in |engine_policy|::Result::Ready) ->
+            |engine|::RunEvent::Unavailable,
         _ -> {
             vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
             |engine|::execute_compilation(
@@ -248,6 +251,7 @@ public machine interpret_pools(
 public data GroupRunResult [copy] {
     case AdmissionRefused(status: u8);
     case DiscoveryFailed;
+    case Incomplete(group: u64, reason: |engine_policy|::Reason);
     case UnsupportedGroup(group: u64);
     case Completed(admitted_groups: u64, totals: |counts|::Totals, last_failure: |engine|::RunEvent, last_failed_symbol: u32);
 }
@@ -255,12 +259,16 @@ public data GroupRunResult [copy] {
 public data DiscoveryOutcome [copy] {
     case AdmissionRefused(status: u8);
     case DiscoveryFailed;
+    case Incomplete(group: u64, reason: |engine_policy|::Reason);
     case Ready(admitted_count: u64);
 }
 
 // Admit all executed registrations on a checked single-page Product and
 // discover every concrete direct test entry into caller-owned buffers.
 public machine admit_and_discover(
+    selected: @[bool],
+    target: u8,
+    route: |engine_policy|::Route,
     session: @|installed|::Session,
     build_pool: @[u8],
     build: @|custody|::SourceFile,
@@ -310,7 +318,25 @@ public machine admit_and_discover(
                     discovered
                 ) {
                 false -> DiscoveryOutcome::DiscoveryFailed,
-                true -> DiscoveryOutcome::Ready { admitted_count: accepted.count }
+                true -> {
+                    let roots_count: u64 = product.parsed.roots.count;
+                    transition {
+                        roots_count > discovered.length || accepted.count != session.groups.count -> DiscoveryOutcome::DiscoveryFailed,
+                        _ ->
+                            match |engine_policy|::check(
+                                    @session.groups.rows[..accepted.count],
+                                    @rows[..accepted.count],
+                                    selected,
+                                    @discovered[..roots_count],
+                                    target,
+                                    route
+                                ) {
+                                |engine_policy|::Result::Invalid -> DiscoveryOutcome::DiscoveryFailed,
+                                |engine_policy|::Result::Incomplete { group, reason } -> DiscoveryOutcome::Incomplete { group: group, reason: reason },
+                                |engine_policy|::Result::Ready -> DiscoveryOutcome::Ready { admitted_count: accepted.count }
+                            }
+                    }
+                }
             }
         }
     }
@@ -347,6 +373,9 @@ public machine execute_page_groups(
     mutable rows: [|policy|::AdmittedTestGroupRow; 512];
     mutable discovered: [|test_entry|::Entry; |parser|::ROOT_ITEM_CAPACITY];
     transition admit_and_discover(
+            selected,
+            target,
+            |engine_policy|::Route::Psi,
             session,
             build_pool,
             build,
@@ -363,6 +392,7 @@ public machine execute_page_groups(
         ) {
         DiscoveryOutcome::AdmissionRefused { status } -> GroupRunResult::AdmissionRefused { status: status },
         DiscoveryOutcome::DiscoveryFailed -> GroupRunResult::DiscoveryFailed,
+        DiscoveryOutcome::Incomplete { group, reason } -> GroupRunResult::Incomplete { group: group, reason: reason },
         DiscoveryOutcome::Ready { admitted_count } -> {
             let start: u64 = file.source.start;
             let len: u64 = file.source.len;

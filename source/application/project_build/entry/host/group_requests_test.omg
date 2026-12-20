@@ -11,6 +11,9 @@ use {stage01_data_and_domain_declarations}/imports.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use host/group_requests.omg as adapter;
+use {checked_program_to_psi}/production/build_requests.omg as source;
+use {build_evaluation_host_results}/group_engines.omg as engines;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
 use activation/returned_groups.omg as returned;
 use {checked_program_to_psi}/production/root_bindings.omg as roots;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -384,17 +387,18 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
                 len: 4,
                 ..
             };
-            check(!|adapter|::tag(@mutable host, owner.invocation + 1, "unit", @b.tables.structural_types[..5], @b.vm));
+            check(!|adapter|::configure(@mutable host, owner.invocation + 1, |adapter|::Setting::Tag, "unit", @b.tables.structural_types[..5], @b.vm));
             b.vm.tmp_places[0].root_id = host.original.root;
-            check(!|adapter|::tag(@mutable host, owner.invocation, "unit", @b.tables.structural_types[..5], @b.vm));
+            check(!|adapter|::configure(@mutable host, owner.invocation, |adapter|::Setting::Tag, "unit", @b.tables.structural_types[..5], @b.vm));
             b.vm.tmp_places[0].root_id = root;
             let nul: [u8; 4] = [97u8, 0u8, 98u8, 99u8];
-            check(!|adapter|::tag(@mutable host, owner.invocation, @nul[..], @b.tables.structural_types[..5], @b.vm));
+            check(!|adapter|::configure(@mutable host, owner.invocation, |adapter|::Setting::Tag, @nul[..], @b.tables.structural_types[..5], @b.vm));
             check(host.tags.count == 0 && host.tags.used == 0);
-            check(|adapter|::tag(@mutable host, owner.invocation, "unit", @b.tables.structural_types[..5], @b.vm));
-            check(|adapter|::tag(@mutable host, owner.invocation, "unit", @b.tables.structural_types[..5], @b.vm));
-            check(|adapter|::tag(@mutable host, owner.invocation, "slow", @b.tables.structural_types[..5], @b.vm));
+            check(|adapter|::configure(@mutable host, owner.invocation, |adapter|::Setting::Tag, "unit", @b.tables.structural_types[..5], @b.vm));
+            check(|adapter|::configure(@mutable host, owner.invocation, |adapter|::Setting::Tag, "unit", @b.tables.structural_types[..5], @b.vm));
+            check(|adapter|::configure(@mutable host, owner.invocation, |adapter|::Setting::Tag, "slow", @b.tables.structural_types[..5], @b.vm));
             check(host.tags.count == 2 && host.tags.used == 8);
+            exercise_engine(@mutable b.vm, @mutable host, @b.tables.structural_types[..5], owner.invocation);
             let empty: |storage|::PathKey = |storage|::empty_path();
             let disabled: |storage|::PathKey = |storage|::path_append(empty, |storage|::SEG_KIND_FIELD, b.scratch.structural_field_id_idx[3] as u64);
             let inputs: |storage|::PathKey = |storage|::path_append(empty, |storage|::SEG_KIND_FIELD, b.scratch.structural_field_id_idx[4] as u64);
@@ -412,6 +416,8 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             check(b.session.groups.tags.count == 2 && b.session.groups.tags.rows[1].registration == 0);
             check(b.session.groups.tags.bytes[0] == 117u8 && b.session.groups.tags.bytes[4] == 115u8);
             check(!b.session.groups.rows[0].disabled && b.session.groups.rows[0].private_filesystem);
+            let policies: |engines|::Policies = |engines|::for_profile(@b.session.groups.rows[0].engines, 2u8);
+            check(policies.psi == 2u8 && policies.native == 0u8);
             check(!|returned|::retain(@b.companion, @host, 10, 41, 2, @mutable b.session.groups));
             check(b.session.groups.count == 0 && b.session.groups.names.count == 0 && b.session.groups.tags.count == 0);
             host.groups[0].index = 2;
@@ -422,6 +428,45 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             crash Trap;
         }
     }
+}
+
+// A helper can configure an issued group. Target code 1 names linux_x86_64
+// and the request disables Psi for that registration and target only.
+machine exercise_engine(
+    vm: @mutable |storage|::InterpreterState,
+    host: @mutable |tickets|::Activation,
+    rows: @[|records|::StructuralRow],
+    invocation: u64
+)
+    crashes? Trap {
+    let calls: [|source|::Call; 1] = [|source|::Call { machine_id: 4, operation_id: 16, boundary_id: 9, request: |source|::Request::ConfigureTestEngine }];
+    vm.waiting.call.site = |requests|::Site { machine_id: 4, operation_id: 16, boundary_id: 10 };
+    check(|adapter|::setting_at(@calls[..], vm.waiting.call.site, 0) in |adapter|::Setting::Other);
+    vm.waiting.call.site.boundary_id = 9;
+    let setting: |adapter|::Setting = |adapter|::setting_at(@calls[..], vm.waiting.call.site, 0);
+    check(setting in |adapter|::Setting::Engine);
+    // The tag's byte view cannot substitute for the three integer selectors.
+    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    vm.waiting.call.structural_count = 1;
+    vm.waiting.call.scalar_count = 3;
+    vm.tmp_scalars[0] = |values|::u64_val(1);
+    vm.tmp_scalars[1] = |values|::u64_val(0);
+    vm.tmp_scalars[2] = |values|::u64_val(2);
+    vm.tmp_places[0].access = |tags|::ACCESS_SHARED_BORROW;
+    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    vm.tmp_places[0].access = |tags|::ACCESS_MUTABLE_BORROW;
+    vm.tmp_scalars[0].hi = 1;
+    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    vm.tmp_scalars[0].hi = 0;
+    vm.tmp_scalars[1].width_bits = 32;
+    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    vm.tmp_scalars[1].width_bits = 64;
+    vm.tmp_scalars[2] = |values|::bool_val(true);
+    check(!|adapter|::configure(host, invocation, setting, "", rows, vm));
+    vm.tmp_scalars[2] = |values|::u64_val(2);
+    check(|engines|::for_profile(@host.groups[0].engines, 2u8).psi == 0u8);
+    check(|adapter|::configure(host, invocation, setting, "", rows, vm));
+    check(host.tags.count == 2 && host.tags.used == 8);
 }
 
 // Present explicit pending calls for the inspected fixture. Publication

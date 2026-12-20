@@ -1,0 +1,87 @@
+use engine_policy.omg as policy;
+use {build_entry}/activation/returned_groups.omg as returned;
+use {build_evaluation_host_results}/group_engines.omg as engines;
+use {compiler_driver_product_declarations}/product_declarations.omg as declarations;
+use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg as tests;
+
+public trait EnginePolicyTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap {
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine incomplete(
+    result: |policy|::Result,
+    expected: |policy|::Reason
+) -> bool {
+    match result {
+        |policy|::Result::Incomplete { group, reason } ->
+            group == 1 && match expected {
+                |policy|::Reason::PsiDisabled -> reason in |policy|::Reason::PsiDisabled,
+                |policy|::Reason::NativeDisabled -> reason in |policy|::Reason::NativeDisabled,
+                |policy|::Reason::NativeRequired -> reason in |policy|::Reason::NativeRequired
+            },
+        _ -> false
+    }
+}
+
+public machine test_only_matching_selected_registrations_need_an_engine()
+    satisfies EnginePolicyTests::run
+    crashes? Trap {
+    mutable groups: [|returned|::Registration; 2];
+    mutable rows: [|declarations|::AdmittedTestGroupRow; 2];
+    rows[0].requirement_symbol_id = 9;
+    rows[1].event_ordinal = 1;
+    rows[1].requirement_symbol_id = 11;
+    mutable selected: [bool; 2] = [true, true];
+    mutable entries: [|tests|::Entry; 2];
+    entries[0].symbol = 1;
+    entries[0].requirement = 9;
+    entries[1].requirement = 11;
+    let psi: |policy|::Route = |policy|::Route::Psi;
+    check(|engines|::configure(@mutable groups[1].engines, 1, 0, 2));
+    check(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, psi) in |policy|::Result::Ready);
+    entries[1].symbol = 2;
+    check(incomplete(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, psi), |policy|::Reason::PsiDisabled));
+    check(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 1, psi) in |policy|::Result::Ready);
+    selected[1] = false;
+    check(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, psi) in |policy|::Result::Ready);
+    selected[1] = true;
+    groups[1].disabled = true;
+    check(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, psi) in |policy|::Result::Ready);
+    check(|policy|::check(@groups[..], @rows[..], @selected[..1], @entries[..], 2, psi) in |policy|::Result::Invalid);
+}
+
+public machine test_comparison_needs_both_engines_and_psi_cannot_satisfy_required_native()
+    satisfies EnginePolicyTests::run
+    crashes? Trap {
+    mutable groups: [|returned|::Registration; 2];
+    mutable rows: [|declarations|::AdmittedTestGroupRow; 2];
+    rows[1].event_ordinal = 1;
+    rows[1].requirement_symbol_id = 11;
+    let selected: [bool; 2] = [false, true];
+    mutable entries: [|tests|::Entry; 1];
+    entries[0].requirement = 11;
+    entries[0].symbol = 2;
+    let psi: |policy|::Route = |policy|::Route::Psi;
+    let compare: |policy|::Route = |policy|::Route::Compare;
+    check(|engines|::configure(@mutable groups[1].engines, 1, 1, 1));
+    check(incomplete(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, psi), |policy|::Reason::NativeRequired));
+    check(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, compare) in |policy|::Result::Ready);
+    check(|engines|::configure(@mutable groups[1].engines, 1, 1, 2));
+    check(incomplete(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, compare), |policy|::Reason::NativeDisabled));
+    check(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, psi) in |policy|::Result::Ready);
+    check(|engines|::configure(@mutable groups[1].engines, 1, 1, 0));
+    check(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, compare) in |policy|::Result::Ready);
+}

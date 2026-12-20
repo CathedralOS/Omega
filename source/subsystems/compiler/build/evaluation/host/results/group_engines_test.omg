@@ -1,0 +1,47 @@
+use group_engines.omg as engines;
+
+public trait EngineSettingsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap {
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_engine_choices_follow_build_target_and_restore_the_default()
+    satisfies EngineSettingsTests::run
+    crashes? Trap {
+    mutable choices: |engines|::Settings;
+    // macos_x86_64 is Build code 3 and backend profile 9. Profile 3 is arm64.
+    check(|engines|::configure(@mutable choices, 3, 0, 2));
+    check(|engines|::configure(@mutable choices, 3, 1, 1));
+    let saved: |engines|::Policies = |engines|::for_profile(@choices, 9);
+    check(saved.psi == 2 && saved.native == 1);
+    let other: |engines|::Policies = |engines|::for_profile(@choices, 3);
+    check(other.psi == 0 && other.native == 0);
+    check(|engines|::configure(@mutable choices, 3, 0, 0));
+    let updated: |engines|::Policies = |engines|::for_profile(@choices, 9);
+    check(updated.psi == 0 && updated.native == 1);
+}
+
+public machine test_invalid_codes_do_not_change_existing_settings()
+    satisfies EngineSettingsTests::run
+    crashes? Trap {
+    mutable choices: |engines|::Settings;
+    check(|engines|::configure(@mutable choices, 16, 1, 2));
+    check(!|engines|::configure(@mutable choices, 17, 1, 0));
+    check(!|engines|::configure(@mutable choices, 16, 2, 0));
+    check(!|engines|::configure(@mutable choices, 16, 1, 3));
+    check(!|engines|::configure(@mutable choices, 272, 1, 0));
+    let saved: |engines|::Policies = |engines|::for_profile(@choices, 16);
+    check(saved.psi == 0 && saved.native == 2);
+}

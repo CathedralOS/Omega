@@ -1,0 +1,104 @@
+// Check the actual execution path once after discovery, before either
+// runner starts a test. Only selected groups with concrete entries require
+// an engine. An empty group still belongs in the zero-match report.
+use {build_entry}/activation/returned_groups.omg as returned;
+use {build_evaluation_host_results}/group_engines.omg as engines;
+use {build_evaluation_host_test_groups}/test_groups.omg as settings;
+use {compiler_driver_product_declarations}/product_declarations.omg as policy;
+use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg as tests;
+
+public data Route [copy] {
+    case Psi;
+    case Compare;
+}
+
+public data Reason [copy] {
+    case PsiDisabled;
+    case NativeDisabled;
+    case NativeRequired;
+}
+
+public data Result [copy] {
+    case Ready;
+    case Invalid;
+    case Incomplete(group: u64, reason: Reason);
+}
+
+public machine message(
+    reason: Reason
+) -> @[u8] {
+    match reason {
+        Reason::PsiDisabled -> "test execution incomplete because the Build group explicitly disabled Psi",
+        Reason::NativeDisabled -> "test comparison incomplete because the Build group explicitly disabled native execution",
+        Reason::NativeRequired -> "test execution incomplete because the Build group requires native execution on a Psi-only path"
+    }
+}
+
+public machine check(
+    registrations: @[|returned|::Registration],
+    admitted: @[|policy|::AdmittedTestGroupRow],
+    selected: @[bool],
+    discovered: @[|tests|::Entry],
+    target: u8,
+    route: Route
+) -> Result {
+    transition {
+        admitted.length != registrations.length || admitted.length > selected.length -> Result::Invalid,
+        _ -> visit(registrations, admitted, selected, discovered, target, route, 0)
+    }
+}
+
+machine visit(
+    registrations: @[|returned|::Registration],
+    admitted: @[|policy|::AdmittedTestGroupRow],
+    selected: @[bool],
+    discovered: @[|tests|::Entry],
+    target: u8,
+    route: Route,
+    index: u64
+) -> Result
+    requires index <= admitted.length
+    requires admitted.length == registrations.length && admitted.length <= selected.length
+    terminates by admitted.length - index {
+    transition {
+        index == admitted.length -> Result::Ready,
+        admitted[index].event_ordinal != index -> Result::Invalid,
+        _ -> {
+            let decision: Result = evaluate(@registrations[index], target, route, index);
+            transition {
+                decision in Result::Incomplete && selected[index] && !registrations[index].disabled && has_entry(discovered, admitted[index].requirement_symbol_id, 0) ->
+                    decision,
+                _ -> visit(registrations, admitted, selected, discovered, target, route, index + 1)
+            }
+        }
+    }
+}
+
+public machine evaluate(
+    registration: @|returned|::Registration,
+    target: u8,
+    route: Route,
+    index: u64
+) -> Result {
+    let choice: |engines|::Policies = |engines|::for_profile(@registration.engines, target);
+    transition {
+        choice.psi == |settings|::ENGINE_POLICY_DISABLED -> Result::Incomplete { group: index, reason: Reason::PsiDisabled },
+        route in Route::Compare && choice.native == |settings|::ENGINE_POLICY_DISABLED -> Result::Incomplete { group: index, reason: Reason::NativeDisabled },
+        route in Route::Psi && choice.native == |settings|::ENGINE_POLICY_REQUIRED -> Result::Incomplete { group: index, reason: Reason::NativeRequired },
+        _ -> Result::Ready
+    }
+}
+
+machine has_entry(
+    rows: @[|tests|::Entry],
+    requirement: u64,
+    index: u64
+) -> bool
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition {
+        index == rows.length -> false,
+        rows[index].symbol != 0 && (rows[index].requirement as u64) == requirement -> true,
+        _ -> has_entry(rows, requirement, index + 1)
+    }
+}
