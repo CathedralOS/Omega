@@ -7912,7 +7912,10 @@ pub(crate) fn publish_machine_declarations(
             blocks,
         );
         terminal_machine.declaration = Some(terminal_psi::CheckedMachineDeclaration {
-            crypto_round: None,
+            crypto_round: declaration
+                .nominal
+                .as_ref()
+                .and_then(|source| source.crypto_round),
             machine: terminal_psi::NominalDeclarationIdentity::new(machine_identity),
             state: terminal_psi::NominalDeclarationIdentity::new(state_identity),
             semantic_declaration: semantic_identity,

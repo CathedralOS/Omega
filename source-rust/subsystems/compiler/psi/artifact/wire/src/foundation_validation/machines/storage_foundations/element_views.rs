@@ -210,9 +210,8 @@ pub(crate) fn validate_element_view_subslice(
     Ok(())
 }
 
-/// A fixed-array reference to a whole view: a shared reference to
-/// `[T; extent]` whose element is the view's, measured from its exact
-/// descriptor just before.
+/// A fixed-array reference borrows the entire measured view with exactly
+/// the access its descriptor carries.
 pub(crate) fn validate_element_view_fixed_array(
     module: &TerminalModule,
     machine: &TerminalMachine,
@@ -240,29 +239,32 @@ pub(crate) fn validate_element_view_fixed_array(
             "element-view fixed array requires one affine unqualified reference carrier",
         );
     }
-    if source.access != terminal_psi::StructuralAccess::SharedBorrow {
-        return malformed("element-view fixed array requires shared descriptor access");
-    }
     let Some(root) = structural_place_type(machine, source.place) else {
         return malformed("element-view fixed array has no source declaration");
     };
     let selected = validate_structural_path(module, root, &source.path)?;
-    let element = match module.structural_type(selected).map(|row| &row.shape) {
-        Some(StructuralTypeShape::ElementView { element, .. }) => Some(*element),
-        Some(shape) if shape.is_borrowed_byte_view() => None,
-        _ => {
-            return malformed("element-view fixed array requires an element or byte view source");
-        }
+    let Some(view) = module.structural_type(selected) else {
+        return malformed("element-view fixed array has no view type");
     };
-    let Some(StructuralTypeShape::Reference {
-        referent,
-        access: terminal_psi::StructuralAccess::SharedBorrow,
-    }) = module
+    if view.shape.native_slice_access() != Some(source.access) {
+        return malformed("element-view fixed array requires the descriptor's borrow access");
+    }
+    let element = if let StructuralTypeShape::ElementView { element, .. } = &view.shape {
+        Some(*element)
+    } else if view.shape.is_borrowed_byte_view() {
+        None
+    } else {
+        return malformed("element-view fixed array requires an element or byte view source");
+    };
+    let Some(StructuralTypeShape::Reference { referent, access }) = module
         .structural_type(result.structural_type)
         .map(|row| &row.shape)
     else {
-        return malformed("element-view fixed array requires a shared reference result");
+        return malformed("element-view fixed array requires a reference result");
     };
+    if *access != source.access {
+        return malformed("element-view fixed array must preserve the descriptor's access");
+    }
     let byte = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid");
     if !module.structural_type(*referent).is_some_and(|row| {
         if let StructuralTypeShape::FixedArray {
