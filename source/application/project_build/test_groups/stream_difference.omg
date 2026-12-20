@@ -22,6 +22,14 @@ public data End [copy] {
     case Absent;
     case Returned;
     case Unverified;
+    case Incomplete;
+    case WorkExhausted;
+    case InvalidPsi;
+    case NoNativeHost;
+    case Unsupported;
+    case SpawnFailed;
+    case EmissionFailed;
+    case StageFailed;
     case Trapped;
     case Aborted;
     case ProcessExit(code: i32);
@@ -126,7 +134,31 @@ machine append_failure(
     requires start <= output.length
     ensures result <= output.length {
     transition {
-        !failed(report) && !(report.termination in End::Unverified) -> start,
+        report.termination in End::Incomplete || report.termination in End::WorkExhausted -> {
+            let prefix: u64 = |text|::append_bytes(output, separator(output, start), "has an incomplete result on the ");
+            let name: u64 = |text|::append_bytes(output, prefix, engine);
+            let end: u64 = |text|::append_bytes(output, name, " engine");
+            match report.termination in End::WorkExhausted {
+                true -> |text|::append_bytes(output, end, ": exhausted Psi work budget"),
+                false -> end
+            }
+        },
+        report.termination in End::InvalidPsi ->
+            |text|::append_bytes(output, separator(output, start), "invalid Psi execution state while running a registered test"),
+        report.termination in End::NoNativeHost -> |text|::append_bytes(output, separator(output, start), "not run on native: requires the host target"),
+        report.termination in End::Unsupported ->
+            |text|::append_bytes(output, separator(output, start), "not run on native: unsupported services or termination handling"),
+        report.termination in End::SpawnFailed -> |text|::append_bytes(output, separator(output, start), "not run on native: could not start executable"),
+        report.termination in End::EmissionFailed ->
+            |text|::append_bytes(output, separator(output, start), "could not compile registered test to native executable"),
+        report.termination in End::StageFailed -> |text|::append_bytes(output, separator(output, start), "could not stage registered native test executable"),
+        !failed(report) && report.termination in End::Unverified ->
+            |text|::append_bytes(
+                output,
+                separator(output, start),
+                "has an incomplete result on the native engine: exit 0 cannot distinguish a normal return from explicit process exit"
+            ),
+        !failed(report) -> start,
         _ -> {
             let cursor: u64 = separator(output, start);
             let prefix: u64 = |text|::append_bytes(output, cursor, "failed on the ");

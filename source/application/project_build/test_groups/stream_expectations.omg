@@ -14,7 +14,7 @@ machine independent(
     native: |diff|::Report
 ) -> |diagnostic|::Failure {
     transition {
-        |diff|::failed(psi) || |diff|::failed(native) ->
+        |diff|::failed(psi) || |diff|::failed(native) || native.termination in |diff|::End::Unverified ->
             |diagnostic|::Failure::Expectations {
                 psi: psi,
                 native: native,
@@ -22,7 +22,6 @@ machine independent(
                 verdict: 0u8,
                 offset: 0
             },
-        native.termination in |diff|::End::Unverified -> |diagnostic|::Failure::NativeIncomplete,
         _ -> |diagnostic|::Failure::None
     }
 }
@@ -137,12 +136,20 @@ public machine pair(
     let psi_out_len: u64 = psi_run.stdout_length;
     let psi_err_len: u64 = psi_run.stderr_length;
     transition {
-        psi_run.stdout_overflow || psi_run.stderr_overflow || psi_out_len > psi_stdout.length || psi_err_len > psi_stderr.length ->
-            |diagnostic|::Failure::PsiIncomplete,
-        native_out_len > native_stdout.length || native_err_len > native_stderr.length -> |diagnostic|::Failure::NativeIncomplete,
+        psi_run.stdout_overflow || psi_run.stderr_overflow || psi_out_len > psi_stdout.length || psi_err_len > psi_stderr.length || native_out_len > native_stdout.length || native_err_len > native_stderr.length ->
+            |diagnostic|::partial(
+                psi(expected, registration, psi_run, psi_stdout, psi_stderr),
+                native(expected, registration, native_term, native_out_len, native_err_len, native_stdout, native_stderr),
+                compare
+            ),
         _ ->
             match psi_outcome(psi_run) {
-                PsiOutcome::Missing { reason } -> reason,
+                PsiOutcome::Missing { reason } ->
+                    |diagnostic|::partial(
+                        reason,
+                        native(expected, registration, native_term, native_out_len, native_err_len, native_stdout, native_stderr),
+                        compare
+                    ),
                 PsiOutcome::Observed { term, termination } -> {
                     let psi_report: |diff|::Report = |diff|::observe(
                         expected,
@@ -204,7 +211,7 @@ machine compared(
         comparison.verdict
     );
     transition {
-        |diff|::failed(psi_report) || |diff|::failed(native_report) ->
+        |diff|::failed(psi_report) || |diff|::failed(native_report) || native_report.termination in |diff|::End::Unverified ->
             |diagnostic|::Failure::Expectations {
                 psi: psi_report,
                 native: native_report,
