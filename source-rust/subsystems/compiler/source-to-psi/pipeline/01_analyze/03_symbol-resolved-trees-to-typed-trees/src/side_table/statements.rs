@@ -464,15 +464,7 @@ impl<'input> SideTableTyper<'input> {
         {
             let count = self.ast.type_references.constraints(*constraints).len();
             for ordinal in 0..count {
-                let sym = self
-                    .resolved
-                    .constraint_domain(self.dense_index, *type_ref, ordinal)
-                    .or_else(|| {
-                        (ordinal == 0)
-                            .then(|| self.resolved.type_symbol(self.dense_index, *type_ref))
-                            .flatten()
-                    });
-                if let Some(sym) = sym
+                if let Some(sym) = self.binding_constraint(*type_ref, ordinal)
                     && self.is_policy_domain(sym)
                 {
                     return Some(sym);
