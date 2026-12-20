@@ -4,7 +4,7 @@
 // - `compiler.omg`           — main compiler request facade
 // - `request_outcome.omg`    — refusal and request outcome classification
 // - `runtime_consent.omg`    — runtime consent admission checks
-// - `standalone_request.omg` — standalone compilation request orchestration
+// - `standalone_request/` — standalone compilation request orchestration
 
 use request_outcome.omg as outcome;
 use runtime_consent.omg as consent;
@@ -103,18 +103,6 @@ public machine evaluate_consent_policy_decision(
 ) -> |outcome|::DiagnosticRecord
     reaches none {
     |facade|::evaluate_runtime_consent_decision(decision)
-}
-
-public machine compile_descriptor_with_timings(
-    request_kind: u8,
-    calling_targets: @[u64],
-    program: |facade|::ProgramDescriptor,
-    validators: |facade|::StageValidatorRequest,
-    timings: @mutable |facade|::CompileTimingsRecorder,
-    output: @mutable |facade|::CompileOutput
-)
-    reaches none {
-    |facade|::compile_with_timings(request_kind, calling_targets, program, validators, timings, output);
 }
 
 public machine plan_manifest_request(

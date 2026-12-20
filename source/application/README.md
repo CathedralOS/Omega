@@ -7,8 +7,7 @@ dispatches it. The corresponding Rust entry is
 
 [build.omg](build.omg) loads [product.omg](product.omg). The product binds
 `entry_start` and selects the host target. Follow the imports in the command
-handler to see what runs. [application_envelope.omg](application_envelope.omg)
-checks package connections separately.
+handler to see what runs.
 
 ## Follow a command
 
