@@ -5,7 +5,7 @@ use calling_conventions::{IndirectPointerLocation, ValueLocation};
 use register_environment::validated_alpha_physical_register_model;
 use semantic_vocabulary::IntegerSign;
 
-fn selector() -> Selector<'static> {
+fn selector<'a>() -> Selector<'a> {
     Selector {
         machine: MachineId::new(1).unwrap(),
         resolver: None,
@@ -1770,7 +1770,17 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
                         declaration_identity: TerminalIdentityIndex(102),
                         id: c(3),
                         identity: TerminalIdentityIndex(102),
-                        fields: vec![field_decl(13, StructuralFieldType::Structural(inner_id))],
+                        fields: vec![
+                            field_decl(13, StructuralFieldType::Structural(inner_id)),
+                            field_decl(
+                                14,
+                                StructuralFieldType::ByteSequence(
+                                    terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                        access: Some(StructuralAccess::SharedBorrow),
+                                    },
+                                ),
+                            ),
+                        ],
                     },
                 ],
             },
@@ -1831,28 +1841,17 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
     ];
 
     // 1. Tagged sum establish (case 2 with common u8 + signed i16/i32), membership, field read, and case terminator dispatch.
+    let scalar = |field, value| RecordFieldInitializer {
+        field,
+        value: RecordFieldValue::Scalar {
+            value,
+            range_obligation: None,
+        },
+    };
     let case2_inits = vec![
-        RecordFieldInitializer {
-            field: f(10),
-            value: RecordFieldValue::Scalar {
-                value: v(1),
-                range_obligation: None,
-            },
-        },
-        RecordFieldInitializer {
-            field: f(11),
-            value: RecordFieldValue::Scalar {
-                value: v(2),
-                range_obligation: None,
-            },
-        },
-        RecordFieldInitializer {
-            field: f(12),
-            value: RecordFieldValue::Scalar {
-                value: v(3),
-                range_obligation: None,
-            },
-        },
+        scalar(f(10), v(1)),
+        scalar(f(11), v(2)),
+        scalar(f(12), v(3)),
     ];
     let sum_inputs = [
         (v(1), 0x7bu64),
@@ -1986,6 +1985,132 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
         ((-321i64) + (-123_456i64)) as u64
     );
 
+    // Field stores put the case selector at the end of the container
+    // path and carry the field ID separately. A whole-place copy has no
+    // such field to consume the selector.
+    let mut selected = Selector {
+        resolver: Some(StructuralLayoutResolver::new(&rows).unwrap()),
+        place_types: vec![(p(1), sum_id), (p(2), inner_id)],
+        locals: base_locals.clone(),
+        record_fields: fields_tbl.clone(),
+        sum_cases: cases_tbl.clone(),
+        ..selector()
+    };
+    let payload = [StructuralPathSegment::Case(c(2))];
+    selected
+        .establish_case(p(1), c(2), &case2_inits, &sum_layout)
+        .unwrap();
+    selected
+        .store_projected_field(p(1), &payload, &[], f(11), v(1), f11_off, 2)
+        .unwrap();
+    selected
+        .read_local_field(p(1), Some(c(2)), f(11), v(4))
+        .unwrap();
+    assert_eq!(
+        eval_selected_with_locals(&selected.code, &sum_inputs, v(4), total_words).unwrap(),
+        0x7b
+    );
+    selected
+        .read_local_field(p(1), Some(c(2)), f(12), v(4))
+        .unwrap();
+    assert_eq!(
+        eval_selected_with_locals(&selected.code, &sum_inputs, v(4), total_words).unwrap(),
+        (-123_456i64) as u64
+    );
+
+    selected.code.clear();
+    selected
+        .establish_case(p(1), c(3), &case2_inits[..1], &sum_layout)
+        .unwrap();
+    selected
+        .establish_fields(p(2), None, &[scalar(f(1), v(1)), scalar(f(2), v(3))])
+        .unwrap();
+    let view = StructuralArgument {
+        place: p(1),
+        access: StructuralAccess::Owned,
+        path: vec![StructuralPathSegment::Case(c(3))],
+    };
+    selected
+        .byte_locals
+        .push((p(4), LocalByteSequence::ViewSlot { writable: false }));
+    selected
+        .establish_byte_sequence_literal(p(4), b"payload")
+        .unwrap();
+    selected
+        .structural_byte_view_field_store(&view, Some(f(14)), &[], p(4))
+        .unwrap();
+
+    let offset = sum_layout.cases[2].fields[0].byte_offset;
+    selected
+        .store_projected_structural_field(p(1), &view.path, &[], Some(f(13)), p(2), offset, 16)
+        .unwrap();
+    selected
+        .read_projected_field(
+            p(1),
+            &[
+                StructuralPathSegment::Case(c(3)),
+                StructuralPathSegment::Field(TerminalIdentityIndex(13)),
+            ],
+            None,
+            f(2),
+            v(4),
+        )
+        .unwrap();
+    assert_eq!(
+        eval_selected_with_locals(&selected.code, &sum_inputs, v(4), total_words).unwrap(),
+        (-123_456i64) as u64
+    );
+
+    selected
+        .structural_byte_sequence_field_length(&view, Some(f(14)), &[], v(4))
+        .unwrap();
+    assert_eq!(
+        eval_selected_with_locals(&selected.code, &sum_inputs, v(4), total_words).unwrap(),
+        7
+    );
+    assert!(
+        selected
+            .resolve_local_path(
+                p(1),
+                &[
+                    StructuralPathSegment::Case(c(2)),
+                    StructuralPathSegment::Case(c(2)),
+                    StructuralPathSegment::Field(TerminalIdentityIndex(11))
+                ],
+                &[]
+            )
+            .is_err()
+    );
+    assert!(
+        selected
+            .store_projected_field(p(1), &payload, &[], f(11), v(1), f11_off + 1, 2)
+            .is_err()
+    );
+    assert!(
+        selected
+            .store_projected_field(
+                p(1),
+                &[StructuralPathSegment::Case(c(1))],
+                &[],
+                f(11),
+                v(1),
+                f11_off,
+                2
+            )
+            .is_err()
+    );
+    assert!(
+        selected
+            .read_projected_field(p(1), &payload, Some(c(2)), f(11), v(4))
+            .is_err()
+    );
+    assert!(selected.resolve_local_path(p(1), &payload, &[]).is_err());
+    assert!(
+        selected
+            .store_projected_structural_field(p(1), &payload, &[], None, p(2), offset, 16)
+            .is_err()
+    );
+
     // 2. ZeroSentinel sum: case 0 (all-zero) vs case 1 (nonzero u64 at offset 0).
     let zs_layout = ConventionalSumLayout {
         shape: ValueShape::integer(8, 8),
@@ -2009,13 +2134,7 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
         (c(1), vec![], 1u64, 0u64, 111u64),
         (
             c(2),
-            vec![RecordFieldInitializer {
-                field: f(30),
-                value: RecordFieldValue::Scalar {
-                    value: v(1),
-                    range_obligation: None,
-                },
-            }],
+            vec![scalar(f(30), v(1))],
             0u64,
             1u64,
             0xfeed_face_cafe_1234u64,
@@ -2120,26 +2239,7 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
     sel_copy.sum_cases = cases_tbl.clone();
     // Establish inner record p(2) = { f1 = 0x1122334455667788, f2 = -777 }
     sel_copy
-        .establish_fields(
-            p(2),
-            None,
-            &[
-                RecordFieldInitializer {
-                    field: f(1),
-                    value: RecordFieldValue::Scalar {
-                        value: v(1),
-                        range_obligation: None,
-                    },
-                },
-                RecordFieldInitializer {
-                    field: f(2),
-                    value: RecordFieldValue::Scalar {
-                        value: v(2),
-                        range_obligation: None,
-                    },
-                },
-            ],
-        )
+        .establish_fields(p(2), None, &[scalar(f(1), v(1)), scalar(f(2), v(2))])
         .unwrap();
     // Establish outer record p(3) = { f20 = 0x55, f21 = Structural(p(2)) }, then copy whole p(3) -> p(4) (24 bytes),
     // and test looped copy (> 32 bytes: 45 bytes) from p(3) -> p(4).
@@ -2148,13 +2248,7 @@ fn local_sums_case_dispatch_and_structural_copies_execute_on_alpha_vm() {
             p(3),
             None,
             &[
-                RecordFieldInitializer {
-                    field: f(20),
-                    value: RecordFieldValue::Scalar {
-                        value: v(3),
-                        range_obligation: None,
-                    },
-                },
+                scalar(f(20), v(3)),
                 RecordFieldInitializer {
                     field: f(21),
                     value: RecordFieldValue::Structural(StructuralArgument {

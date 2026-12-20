@@ -93,7 +93,8 @@ parameters and edge/case `structural_bindings` (with cycle-safe parallel
 staging), local and borrowed records (establish, read, and store across
 packed/authored 1/2/4/8-byte scalar fields and nested structural fields), local
 and borrowed sums/cases (`Tagged` and `ZeroSentinel` `EstablishCase`,
-`StructuralCaseMembership`, case-qualified field reads, and
+`StructuralCaseMembership`, case-qualified field reads and stores (including
+separate field IDs after a terminal `Case`), and
 `Terminator::StructuralCase` dispatch with payload and structural-binding
 delivery), zeroed local structural storage, local structural leaf copies and
 field stores, local byte sequence literals (stored with canonical 16-byte

@@ -4,6 +4,24 @@
 
 use super::*;
 
+fn resolve_container_field(
+    resolver: &StructuralLayoutResolver<'_>,
+    ty: StructuralTypeId,
+    case: Option<StructuralCaseId>,
+    matches: impl Fn(&terminal_psi::StructuralFieldDeclaration) -> bool,
+) -> Result<layout::ResolvedField, String> {
+    let decl = resolver
+        .declaration(ty)
+        .map_err(|err| format!("unknown Alpha container type {ty:?}: {err:?}"))?;
+    if decl.shape.sum_members().is_some() {
+        resolve_sum_field(resolver, ty, case, matches)
+    } else if case.is_some() {
+        Err("Alpha case-qualified field on non-sum container".into())
+    } else {
+        resolve_record_field(resolver, ty, matches)
+    }
+}
+
 impl Selector<'_> {
     pub(super) fn raw_local_slot_address(&mut self, place: PlaceId) -> Result<(), String> {
         let index = self
@@ -94,21 +112,15 @@ impl Selector<'_> {
                     if decl.shape.sum_members().is_none() {
                         return Err(format!("Alpha Case segment on non-sum type {ty:?}"));
                     }
-                    active_case = Some(*case_id);
+                    if active_case.replace(*case_id).is_some() {
+                        return Err("Alpha consecutive Case segments without Field".into());
+                    }
                 }
                 StructuralPathSegment::Field(identity) => {
-                    let decl = resolver
-                        .declaration(ty)
-                        .map_err(|err| format!("unknown Alpha container type {ty:?}: {err:?}"))?;
-                    let resolved = if decl.shape.sum_members().is_some() {
-                        let case = active_case.take();
-                        resolve_sum_field(resolver, ty, case, |f| f.identity == *identity)?
-                    } else {
-                        if active_case.is_some() {
-                            return Err("Alpha Case segment followed by non-sum field".into());
-                        }
-                        resolve_record_field(resolver, ty, |f| f.identity == *identity)?
-                    };
+                    let resolved =
+                        resolve_container_field(resolver, ty, active_case.take(), |f| {
+                            f.identity == *identity
+                        })?;
                     pending_static = pending_static
                         .checked_add(resolved.offset)
                         .ok_or("Alpha projected path static offset overflow")?;
@@ -1059,6 +1071,57 @@ impl Selector<'_> {
         }
     }
 
+    // In a field operation the terminal field ID lives outside the path.
+    // Its case can be the last path segment (stores) or a read operand.
+    // Whole-value projections still require every Case to have a Field.
+    pub(super) fn resolve_local_field(
+        &mut self,
+        place: PlaceId,
+        path: &[StructuralPathSegment],
+        indices: &[LegalizedRuntimeIndexOperand],
+        case: Option<StructuralCaseId>,
+        field: StructuralFieldId,
+    ) -> Result<ProjectedPath, String> {
+        let (prefix, case) = match path.split_last() {
+            Some((StructuralPathSegment::Case(id), prefix)) => {
+                if case.is_some() {
+                    return Err("Alpha field has two case selectors".into());
+                }
+                (prefix, Some(*id))
+            }
+            _ => (path, case),
+        };
+        let container = self.resolve_local_path(place, prefix, indices)?;
+        let ty = container
+            .leaf_type
+            .ok_or("Alpha projected field requires a structural container")?;
+        let resolver = self
+            .resolver
+            .as_ref()
+            .ok_or("missing structural contract for Alpha projected field")?;
+        let resolved = resolve_container_field(resolver, ty, case, |f| f.id == field)?;
+        let static_offset = container
+            .static_offset
+            .map(|base| {
+                base.checked_add(resolved.offset)
+                    .ok_or("Alpha projected field offset overflow")
+            })
+            .transpose()?;
+        if resolved.offset != 0 {
+            self.code.extend([
+                Instruction::Imm(RIGHT_SCRATCH, u64::from(resolved.offset)),
+                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+            ]);
+        }
+        Ok(ProjectedPath {
+            leaf_type: resolved.structural_type,
+            leaf_scalar: resolved.scalar_type,
+            leaf_byte_carrier: resolved.byte_carrier,
+            leaf_byte_size: resolved.byte_size,
+            static_offset,
+        })
+    }
+
     pub(super) fn read_projected_field(
         &mut self,
         place: PlaceId,
@@ -1067,36 +1130,12 @@ impl Selector<'_> {
         field: StructuralFieldId,
         destination: ValueId,
     ) -> Result<(), String> {
-        let projected = self.resolve_local_path(place, path, &[])?;
-        let container_type = projected
-            .leaf_type
-            .ok_or("Alpha projected field read requires a structural container")?;
-        let resolver = self
-            .resolver
-            .as_ref()
-            .ok_or("missing structural contract for Alpha projected field read")?;
-        let decl = resolver
-            .declaration(container_type)
-            .map_err(|err| format!("unknown Alpha container type {container_type:?}: {err:?}"))?;
-        let resolved = if decl.shape.sum_members().is_some() {
-            resolve_sum_field(resolver, container_type, case, |f| f.id == field)?
-        } else {
-            if case.is_some() {
-                return Err("Alpha case-qualified field read on non-sum container".into());
-            }
-            resolve_record_field(resolver, container_type, |f| f.id == field)?
-        };
-        let Some(scalar_type) = resolved.scalar_type else {
-            return Err(format!("Alpha scalar read on non-scalar field {field:?}"));
-        };
-        let width = u8::try_from(resolved.byte_size)
+        let projected = self.resolve_local_field(place, path, &[], case, field)?;
+        let scalar_type = projected
+            .leaf_scalar
+            .ok_or_else(|| format!("Alpha scalar read on non-scalar field {field:?}"))?;
+        let width = u8::try_from(projected.leaf_byte_size)
             .map_err(|_| "Alpha scalar field width exceeds 8 bytes")?;
-        if resolved.offset != 0 {
-            self.code.extend([
-                Instruction::Imm(RIGHT_SCRATCH, u64::from(resolved.offset)),
-                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-            ]);
-        }
         self.load_le_bytes(destination, width, scalar_type)
     }
 
@@ -1110,31 +1149,17 @@ impl Selector<'_> {
         byte_offset: u32,
         byte_size: u32,
     ) -> Result<(), String> {
-        let projected = self.resolve_local_path(place, path, indices)?;
-        let container_type = projected
-            .leaf_type
-            .ok_or("Alpha projected field store requires a structural container")?;
-        let resolver = self
-            .resolver
-            .as_ref()
-            .ok_or("missing structural contract for Alpha projected field store")?;
-        let resolved = resolve_record_field(resolver, container_type, |f| f.id == field)?;
-        if resolved.scalar_type.is_none() || resolved.byte_size != byte_size {
+        let projected = self.resolve_local_field(place, path, indices, None, field)?;
+        if projected.leaf_scalar.is_none() || projected.leaf_byte_size != byte_size {
             return Err("Alpha projected field store geometry mismatch".into());
         }
         if let Some(static_offset) = projected.static_offset
-            && static_offset.checked_add(resolved.offset) != Some(byte_offset)
+            && static_offset != byte_offset
         {
             return Err("Alpha projected field store offset mismatch".into());
         }
-        let width = u8::try_from(resolved.byte_size)
-            .map_err(|_| "Alpha scalar field width exceeds 8 bytes")?;
-        if resolved.offset != 0 {
-            self.code.extend([
-                Instruction::Imm(RIGHT_SCRATCH, u64::from(resolved.offset)),
-                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-            ]);
-        }
+        let width =
+            u8::try_from(byte_size).map_err(|_| "Alpha scalar field width exceeds 8 bytes")?;
         self.store_value_le_bytes(value, width)
     }
 
@@ -1176,39 +1201,17 @@ impl Selector<'_> {
         byte_offset: u32,
         byte_size: u32,
     ) -> Result<(), String> {
-        let projected = self.resolve_local_path(destination, path, indices)?;
-        if let Some(field_id) = field {
-            let container_type = projected
-                .leaf_type
-                .ok_or("Alpha projected structural field store requires a container")?;
-            let resolver = self
-                .resolver
-                .as_ref()
-                .ok_or("missing structural contract for Alpha projected structural store")?;
-            let resolved = resolve_record_field(resolver, container_type, |f| f.id == field_id)?;
-            if resolved.byte_size != byte_size {
-                return Err("Alpha projected structural field store size mismatch".into());
-            }
-            if let Some(static_offset) = projected.static_offset
-                && static_offset.checked_add(resolved.offset) != Some(byte_offset)
-            {
-                return Err("Alpha projected structural field store offset mismatch".into());
-            }
-            if resolved.offset != 0 {
-                self.code.extend([
-                    Instruction::Imm(RIGHT_SCRATCH, u64::from(resolved.offset)),
-                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
-                ]);
-            }
-        } else {
-            if projected.leaf_byte_size != byte_size {
-                return Err("Alpha projected structural store size mismatch".into());
-            }
-            if let Some(static_offset) = projected.static_offset
-                && static_offset != byte_offset
-            {
-                return Err("Alpha projected structural store offset mismatch".into());
-            }
+        let projected = match field {
+            Some(id) => self.resolve_local_field(destination, path, indices, None, id)?,
+            None => self.resolve_local_path(destination, path, indices)?,
+        };
+        if projected.leaf_byte_size != byte_size {
+            return Err("Alpha projected structural store size mismatch".into());
+        }
+        if let Some(static_offset) = projected.static_offset
+            && static_offset != byte_offset
+        {
+            return Err("Alpha projected structural store offset mismatch".into());
         }
         if byte_size == 0 {
             return Ok(());
