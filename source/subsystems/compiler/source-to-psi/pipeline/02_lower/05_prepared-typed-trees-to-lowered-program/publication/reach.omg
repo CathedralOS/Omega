@@ -57,8 +57,6 @@ public data ClosureOut [copy] {
 
 public data MachineReachInput [copy] {
     has_authored_ceiling: bool;
-    direct_start: u64;
-    direct_count: u64;
     boundary_start: u64;
     boundary_count: u64;
 }
@@ -847,7 +845,7 @@ machine record_call(
 }
 
 machine record_direct_calls(
-    direct: @[u64],
+    direct: @[u32],
     index: u64,
     count: u64,
     caller: u64,
@@ -860,7 +858,7 @@ machine record_direct_calls(
         count == 0u64 || build.status != REACH_OK -> build,
         index >= direct.length -> ReachBuild { status: REACH_INVALID, used: build.used },
         _ -> {
-            let updated: ReachBuild = record_call(slots, links, build.used, caller, direct[index]);
+            let updated: ReachBuild = record_call(slots, links, build.used, caller, direct[index] as u64);
             record_direct_calls(direct, index + 1u64, count - 1u64, caller, slots, links, updated)
         }
     }
@@ -926,7 +924,8 @@ machine record_boundaries(
 
 machine build_callers(
     machines: @[MachineReachInput],
-    direct: @[u64],
+    offsets: @[u32],
+    direct: @[u32],
     calls: @[u64],
     boundaries: @[BoundaryReachInput],
     ceilings: @[u64],
@@ -939,15 +938,19 @@ machine build_callers(
     build: ReachBuild
 ) -> ReachBuild
     requires slots.length <= machines.length && slots.length <= counts.length && caller <= slots.length
+    requires slots.length < offsets.length
     terminates by slots.length - caller {
     transition caller < slots.length && build.status == REACH_OK {
         false -> build,
         true -> {
             let input: MachineReachInput = machines[caller];
-            let updated: ReachBuild = match input.has_authored_ceiling {
-                true -> build,
-                false -> {
-                    let recorded: ReachBuild = record_direct_calls(direct, input.direct_start, input.direct_count, caller, slots, links, build);
+            let start: u64 = offsets[caller] as u64;
+            let end: u64 = offsets[caller + 1u64] as u64;
+            let updated: ReachBuild = match {
+                start > end || end > direct.length -> ReachBuild { status: REACH_INVALID, used: build.used },
+                input.has_authored_ceiling -> build,
+                _ -> {
+                    let recorded: ReachBuild = record_direct_calls(direct, start, end - start, caller, slots, links, build);
                     record_boundaries(
                         calls,
                         input.boundary_start,
@@ -964,7 +967,7 @@ machine build_callers(
                     )
                 }
             };
-            build_callers(machines, direct, calls, boundaries, ceilings, rows, counts, slots, links, scratch, caller + 1u64, updated)
+            build_callers(machines, offsets, direct, calls, boundaries, ceilings, rows, counts, slots, links, scratch, caller + 1u64, updated)
         }
     }
 }
@@ -1085,11 +1088,10 @@ machine propagate_pending(
 // service in its row. The backing table bounds the number of queue pops.
 public machine propagate_service_reach(
     machines: @[MachineReachInput],
-    machine_count: u64,
-    direct_callees: @[u64],
+    offsets: @[u32],
+    direct_callees: @[u32],
     boundary_calls: @[u64],
     boundaries: @[BoundaryReachInput],
-    boundary_count: u64,
     boundary_ceiling_pool: @[u64],
     rows: @mutable [u64],
     row_counts: @mutable [u64],
@@ -1098,21 +1100,22 @@ public machine propagate_service_reach(
     links: @mutable [ReachLink],
     scratch: @mutable [u64]
 ) -> u64
-    requires machine_count <= machines.length && machine_count <= row_counts.length
-    requires boundary_count <= boundaries.length
-    requires machine_count <= slots.length && row_stride <= scratch.length {
-    let active: @mutable [ReachSlot] = @mutable slots[0u64..machine_count];
+    requires machines.length < offsets.length && machines.length <= row_counts.length
+    requires machines.length <= slots.length && row_stride <= scratch.length {
+    let active: @mutable [ReachSlot] = @mutable slots[0u64..machines.length];
     let buffer: @mutable [u64] = @mutable scratch[0u64..row_stride];
     let status: u64 = init_slots(active, @row_counts[..], row_stride, rows.length, 0u64, 0u64);
-    transition status == REACH_OK {
-        false -> status,
-        true -> {
+    transition {
+        status != REACH_OK -> status,
+        offsets[0] != 0u32 || (offsets[machines.length] as u64) != direct_callees.length -> REACH_INVALID,
+        _ -> {
             let empty: ReachBuild = ReachBuild { status: REACH_OK, used: 0u64 };
             let build: ReachBuild = build_callers(
                 machines,
+                offsets,
                 direct_callees,
                 boundary_calls,
-                @boundaries[0u64..boundary_count],
+                boundaries,
                 boundary_ceiling_pool,
                 rows,
                 row_counts,
@@ -1792,43 +1795,4 @@ public machine validate_boundary_invokes_entry(
                     }
             }
     }
-}
-
-// Mirrors `derived_invokes_machines` fixed-point propagation in `side_table_lowering.rs`
-// (PR #21126): propagates boundary trait `invokes` ceilings into callers with derived
-// (non-authored) `invokes` rows across both `BoundaryCall` and direct/tail calls while
-// leaving authored `invokes` ceilings unchanged.
-public machine propagate_boundary_invokes(
-    machines: @[MachineReachInput],
-    machine_count: u64,
-    direct_callees: @[u64],
-    boundary_calls: @[u64],
-    boundaries: @[BoundaryReachInput],
-    boundary_count: u64,
-    boundary_invokes_pool: @[u64],
-    rows: @mutable [u64],
-    row_counts: @mutable [u64],
-    row_stride: u64,
-    slots: @mutable [ReachSlot],
-    links: @mutable [ReachLink],
-    scratch: @mutable [u64]
-) -> u64
-    requires machine_count <= machines.length && machine_count <= row_counts.length
-    requires boundary_count <= boundaries.length
-    requires machine_count <= slots.length && row_stride <= scratch.length {
-    propagate_service_reach(
-        machines,
-        machine_count,
-        direct_callees,
-        boundary_calls,
-        boundaries,
-        boundary_count,
-        boundary_invokes_pool,
-        rows,
-        row_counts,
-        row_stride,
-        slots,
-        links,
-        scratch
-    )
 }

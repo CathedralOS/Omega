@@ -1,8 +1,7 @@
 // read/supply/services/envelopes.rs. A private opt-out can recover a
 // guarantee only when neither an unranked cycle nor an open public
 // contract is reachable. Stage 06 still checks every authored promise.
-use {stage05_supply_services}/envelopes.omg;
-use {stage05_publication}/reach.omg;
+use {stage05_lowering_components}/graph.omg;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 
 const LIMIT: u64 = |ir|::MAX_LOWERED_MACHINES;
@@ -19,118 +18,98 @@ public machine needed(
     }
 }
 
-data Inputs {
-    unranked: [u8; LIMIT];
-    recursive: [u8; LIMIT];
-    offsets: [u64; LIMIT + 1];
-    open: [u8; LIMIT];
-}
-
 public machine settle(
     progress: @mutable [|ir|::MachineProgress],
-    machines: @[|reach|::MachineReachInput],
-    targets: @[u64],
-    n: u64
+    offsets: @[u32],
+    targets: @[u32]
 ) -> bool {
-    mutable rows: Inputs;
+    let n: u64 = progress.length;
+    mutable ranks: [|graph|::RankInput; LIMIT];
     transition {
-        n > LIMIT || n > progress.length || n > machines.length || targets.length > |ir|::MAX_LOWERED_INSTS -> false,
-        !prepare(progress, machines, targets, @mutable rows, n) -> false,
+        n > LIMIT || offsets.length != n + 1 || targets.length > |ir|::MAX_LOWERED_INSTS -> false,
+        offsets[0] != 0 || (offsets[n] as u64) != targets.length -> false,
+        !prepare(progress, offsets, @mutable ranks[..n], n) -> false,
         _ -> {
-            mutable discovery: [u64; LIMIT];
-            mutable lowlink: [u64; LIMIT];
-            mutable stack: [u64; LIMIT];
-            mutable nodes: [u64; LIMIT];
-            mutable edges: [u64; LIMIT];
-            rows.offsets[n] = targets.length;
-            |envelopes|::settle_open_progress(
+            mutable reverse: [u32; LIMIT + 1];
+            mutable sites: [|graph|::ReverseCallSite; |ir|::MAX_LOWERED_INSTS];
+            mutable owners: [u32; LIMIT];
+            mutable components: [|graph|::ComponentMeta; LIMIT];
+            mutable members: [u32; LIMIT];
+            mutable visited: [bool; LIMIT];
+            mutable finished: [u32; LIMIT];
+            mutable stack: [|graph|::DfsFrame; LIMIT];
+            mutable work: [u32; LIMIT];
+            mutable slots: [u32; LIMIT];
+            let summary: |graph|::DiscoverySummary = |graph|::discover_components(
                 n,
-                @rows.unranked[..],
-                @rows.recursive[..],
-                @rows.offsets[..],
+                targets.length,
+                offsets,
                 targets,
-                @mutable discovery[..],
-                @mutable lowlink[..],
+                @mutable reverse[..],
+                @mutable sites[..],
+                @mutable owners[..],
+                @mutable components[..],
+                @mutable members[..],
+                @mutable visited[..],
+                @mutable finished[..],
                 @mutable stack[..],
-                @mutable nodes[..],
-                @mutable edges[..],
-                @mutable rows.open[..]
+                @mutable work[..],
+                @mutable slots[..]
             );
-            publish(progress, @rows, n);
-            true
-        }
-    }
-}
-
-machine prepare(
-    progress: @[|ir|::MachineProgress],
-    machines: @[|reach|::MachineReachInput],
-    targets: @[u64],
-    rows: @mutable Inputs,
-    n: u64
-) -> bool
-    requires n <= LIMIT && n <= progress.length && n <= machines.length
-    terminates by n {
-    transition n == 0 {
-        true -> true,
-        false -> {
-            let slot: u64 = n - 1;
-            let start: u64 = machines[slot].direct_start;
-            let count: u64 = machines[slot].direct_count;
-            let row: |ir|::MachineProgress = progress[slot];
-            transition start > targets.length || count > targets.length - start {
-                true -> false,
-                false -> {
-                    rows.offsets[slot] = start;
-                    rows.unranked[slot] = match row.rank_local == 0 {
-                        true -> 1,
-                        false -> 0
-                    };
-                    rows.recursive[slot] = match self_call(targets, slot, start, count) {
-                        true -> 1,
-                        false -> 0
-                    };
-                    rows.open[slot] = match row.may_diverge && !row.derive_termination {
-                        true -> 1,
-                        false -> 0
-                    };
-                    prepare(progress, machines, targets, rows, slot)
+            let count: u64 = summary.component_count as u64;
+            transition {
+                !summary.ok || count > n -> false,
+                !|graph|::rank_components(offsets, targets, @owners[..n], @members[..n], @ranks[..n], @mutable components[..count]) -> false,
+                _ -> {
+                    publish(progress, @owners[..n], @components[..count], n);
+                    true
                 }
             }
         }
     }
 }
 
-machine self_call(
-    targets: @[u64],
-    slot: u64,
-    first: u64,
-    count: u64
+machine prepare(
+    progress: @[|ir|::MachineProgress],
+    offsets: @[u32],
+    ranks: @mutable [|graph|::RankInput],
+    n: u64
 ) -> bool
-    terminates by count {
+    requires n < offsets.length && n <= progress.length && n <= ranks.length
+    terminates by n {
     transition {
-        count == 0 || first >= targets.length -> false,
-        targets[first] == slot -> true,
-        _ -> self_call(targets, slot, first + 1, count - 1)
+        n == 0 -> true,
+        offsets[n - 1] > offsets[n] -> false,
+        _ -> {
+            let row: |ir|::MachineProgress = progress[n - 1];
+            ranks[n - 1] = |graph|::RankInput {
+                witnessed: row.rank_local != 0,
+                open_contract: row.may_diverge && !row.derive_termination
+            };
+            prepare(progress, offsets, ranks, n - 1)
+        }
     }
 }
 
 machine publish(
     progress: @mutable [|ir|::MachineProgress],
-    rows: @Inputs,
+    owners: @[u32],
+    components: @[|graph|::ComponentMeta],
     n: u64
 )
-    requires n <= LIMIT && n <= progress.length
+    requires n <= progress.length && n <= owners.length
     terminates by n {
     match n != 0 {
         true -> {
-            match progress[n - 1].derive_termination {
+            let owner: u64 = owners[n - 1] as u64;
+            match progress[n - 1].derive_termination && owner < components.length {
                 true -> {
-                    progress[n - 1].may_diverge = rows.open[n - 1] != 0;
+                    let component: |graph|::ComponentMeta = components[owner];
+                    progress[n - 1].may_diverge = component.reaches_unranked_cycle || component.reaches_open_contract;
                 },
                 false -> {}
             };
-            publish(progress, rows, n - 1)
+            publish(progress, owners, components, n - 1)
         },
         false -> {}
     }
