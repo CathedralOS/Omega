@@ -314,6 +314,7 @@ impl MachineEffects {
     const BLOCK: Self = Self(1 << 2);
     const TRAP: Self = Self(1 << 3);
     const ABORT: Self = Self(1 << 4);
+    const INVOKE: Self = Self(1 << 5);
     const UNKNOWN: Self = Self(u8::MAX);
 
     fn crash(cause: CrashCause) -> Self {
@@ -400,6 +401,7 @@ fn analyze_checked_machine_effects(module: &TerminalModule) -> Vec<MachineEffect
     offsets.push(0);
     for (slot, machine) in module.machines.iter().enumerate() {
         let mut unresolved = machine.blocks.is_empty();
+        let mut may_invoke = false;
         let mut record_call = |callee| {
             let Some(target) = module.machine_position(callee) else {
                 unresolved = true;
@@ -408,6 +410,13 @@ fn analyze_checked_machine_effects(module: &TerminalModule) -> Vec<MachineEffect
             if last_caller[target] != slot {
                 last_caller[target] = slot;
                 callees.push(target);
+                // The caller must honor the callee's published contract. Its
+                // own ceiling is the very clause being tested for redundancy.
+                may_invoke |= module
+                    .execution
+                    .callables
+                    .machine_envelope(callee)
+                    .is_none_or(|envelope| !envelope.invocations.is_empty());
             }
         };
         let local = &mut effects[slot];
@@ -440,6 +449,9 @@ fn analyze_checked_machine_effects(module: &TerminalModule) -> Vec<MachineEffect
                 }
                 _ => {}
             }
+        }
+        if may_invoke {
+            local.merge(MachineEffects::INVOKE);
         }
         if unresolved {
             *local = MachineEffects::UNKNOWN;
@@ -738,7 +750,13 @@ pub fn analyze_source_rewrites_from_side_tables(
                     }
                 }
 
-                if query.redundant_invokes && !machine.invokes.is_empty() {
+                // A specialization cannot prove that every callback binding is inert.
+                if query.redundant_invokes
+                    && !machine.invokes.is_empty()
+                    && machine.type_parameters.is_empty()
+                    && checked_slot
+                        .is_some_and(|slot| !effects[slot].contains(MachineEffects::INVOKE))
+                {
                     for &invoke_handle in syntax
                         .type_references
                         .type_reference_handles(machine.invokes)
@@ -749,48 +767,17 @@ pub fn analyze_source_rewrites_from_side_tables(
                             continue;
                         };
                         let handler_name = handler_ident.as_str(&syntax);
-                        let mut handler_referenced = false;
-                        visit_machine_expressions(
-                            &syntax,
-                            machine,
-                            None,
-                            &|_| None,
-                            &mut |expr_handle| {
-                                if handler_referenced {
-                                    return;
-                                }
-                                match syntax.expressions.expression(expr_handle) {
-                                    ExpressionNode::Name { members, .. }
-                                        if syntax
-                                            .expressions
-                                            .identifier_path_members(*members)
-                                            .iter()
-                                            .any(|ident| ident.as_str(&syntax) == handler_name) =>
-                                    {
-                                        handler_referenced = true;
-                                    }
-                                    ExpressionNode::Call(call)
-                                        if call.target.as_str(&syntax) == handler_name =>
-                                    {
-                                        handler_referenced = true;
-                                    }
-                                    _ => {}
-                                }
+                        let handler_span = handler_ident.source_span();
+                        findings.push(SourceRewriteFinding {
+                            source_id: handler_span.source_id,
+                            path: file.path.clone(),
+                            kind: SourceRewriteFindingKind::MachineInvokesClause {
+                                clause_span: handler_span.span,
                             },
-                        );
-                        if !handler_referenced {
-                            let handler_span = handler_ident.source_span();
-                            findings.push(SourceRewriteFinding {
-                                source_id: handler_span.source_id,
-                                path: file.path.clone(),
-                                kind: SourceRewriteFindingKind::MachineInvokesClause {
-                                    clause_span: handler_span.span,
-                                },
-                                description: format!(
-                                    "private machine `{machine_name}` declares `invokes {handler_name}` but never invokes `{handler_name}`"
-                                ),
-                            });
-                        }
+                            description: format!(
+                                "private machine `{machine_name}` declares `invokes {handler_name}` but never invokes `{handler_name}`"
+                            ),
+                        });
                     }
                 }
             }
@@ -1181,6 +1168,32 @@ mod tests {
             &mut CompileTimings::default(),
         )
         .expect("analyze rewrites via side tables")
+    }
+
+    #[test]
+    fn redundant_invokes_respects_forwarded_entries_even_with_empty_callee_bodies() {
+        let source = "\
+boundary trait Notice { machine send() reaches Notice; }
+public machine signal() reaches none invokes Notice {}
+machine forward() reaches none invokes Notice { signal(); }
+machine idle() reaches none invokes Notice {}
+machine main() reaches none invokes Notice { forward(); idle(); }
+";
+        let analysis = analyze_fixture(
+            source,
+            SourceRewriteQuery {
+                redundant_invokes: true,
+                ..Default::default()
+            },
+        );
+        let [finding] = analysis.findings.as_slice() else {
+            panic!("only idle has a redundant clause: {:?}", analysis.findings);
+        };
+        assert!(matches!(
+            finding.kind,
+            SourceRewriteFindingKind::MachineInvokesClause { .. }
+        ));
+        assert!(finding.description.contains("`idle`"));
     }
 
     #[test]

@@ -251,19 +251,20 @@ machine plan_crash_clauses(
 ) -> |analysis|::Outcome
     crashes? Trap
 {
-    plan_effects(workspace, "machine helper() crashes? Trap crashes? Abort { }")
+    plan_header(workspace, "machine helper() crashes? Trap crashes? Abort { }", |source|::REWRITE_MASK_EFFECT_CLAUSES)
 }
 
-machine plan_effects(
+machine plan_header(
     workspace: @mutable TestWorkspace,
-    header: @[u8]
+    header: @[u8],
+    rule_mask: u8
 ) -> |analysis|::Outcome
     crashes? Trap
 {
     require_true(|syntax|::parse_text(header, @mutable workspace.parsed) in |syntax|::ParseResult::Complete);
     |analysis|::plan(
         header,
-        |source|::REWRITE_MASK_EFFECT_CLAUSES,
+        rule_mask,
         @workspace.parsed.roots,
         @workspace.resolved,
         @workspace.program,
@@ -271,6 +272,46 @@ machine plan_effects(
         @mutable workspace.planned,
         @mutable workspace.replacement[..]
     )
+}
+
+public machine test_invokes_uses_callee_entries_and_callback_bindings(
+    workspace: @mutable TestWorkspace
+)
+    satisfies AnalysisTests::run
+    crashes? Trap
+{
+    prepare_call(workspace);
+    let header: @[u8] = "machine helper() invokes Notice { }";
+    let rule: u8 = |source|::REWRITE_MASK_INVOKES;
+    workspace.program.entries.authored[0] = true;
+    workspace.program.entries.counts[0] = 1;
+    workspace.program.entries.counts[1] = 1;
+    require_true(plan_header(workspace, header, rule) in |analysis|::Outcome::Unchanged);
+    workspace.program.entries.counts[1] = 0;
+    workspace.program.entries.authored[1] = true;
+    require_true(plan_header(workspace, header, rule) in |analysis|::Outcome::Unchanged);
+    workspace.program.entries.authored[1] = false;
+    workspace.program.machines[1].sym_id = 2;
+    workspace.program.callback_symbols[0] = 2;
+    require_true(plan_header(workspace, header, rule) in |analysis|::Outcome::Unchanged);
+
+    // The caller's own clause and the callee's reach grant no entry.
+    workspace.program.callback_symbols[0] = 0;
+    workspace.program.reach.counts[1] = 1;
+    transition plan_header(workspace, header, rule) {
+        |analysis|::Outcome::Changed { edit_count, written_length } -> {
+            require_true(edit_count == 1);
+            transition written_length <= workspace.replacement.length {
+                true -> require_true(|source|::verify_rewrite_unchanged(@workspace.replacement[..written_length], "machine helper() { }")),
+                false -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
 }
 
 machine require_one_crash_clause(
@@ -322,7 +363,7 @@ public machine test_guarantees_survive_redundant_effects(
 {
     prepare_helper(workspace);
     let header: @[u8] = "machine helper() blocks suspends? crashes Trap crashes? Abort { }";
-    transition plan_effects(workspace, header) {
+    transition plan_header(workspace, header, |source|::REWRITE_MASK_EFFECT_CLAUSES) {
         |analysis|::Outcome::Changed { edit_count, written_length } -> {
             require_true(edit_count == 2);
             transition written_length <= workspace.replacement.length {
