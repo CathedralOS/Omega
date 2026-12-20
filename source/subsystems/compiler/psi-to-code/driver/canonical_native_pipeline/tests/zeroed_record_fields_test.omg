@@ -1109,18 +1109,45 @@ public machine test_entry_store_reaches_a_later_record_read(
     require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 1);
     require_ok(bufs.bridge_workspace.input_program.operations[1].operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE);
     require_ok(bufs.bridge_workspace.input_program.operations[1].left_value_id == 1);
-    // A single unconditional edge keeps the store in the entry chain.
+}
+
+public machine test_successor_store_reaches_a_record_read(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap {
+    prepare_record(bufs, false);
+    move_read_to_successor(bufs, 2);
     bufs.publish_input.blocks.rows[0].op_count = 2;
     bufs.publish_input.blocks.rows[1].first_op = 2;
     bufs.publish_input.blocks.rows[1].op_count = 2;
     require_ok(admit_published(bufs, true));
-    require_frame_update(bufs, 1);
+    require_ok(bufs.bridge_workspace.input_program.blocks[0].operations_len == 4 && bufs.bridge_workspace.input_program.blocks[1].operations_len == 2);
+    let frame: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[0];
+    let zero: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[1];
+    let initial: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[2];
+    let value: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[3];
+    let store: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[4];
+    let load: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[5];
+    require_ok(frame.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && frame.local_storage_bytes == 8);
+    require_ok(zero.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && zero.immediate_magnitude == 0);
+    require_ok(initial.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && initial.left_value_id == frame.result_value_id && initial.right_value_id == zero.result_value_id);
+    require_ok(value.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && value.immediate_magnitude == 21);
+    require_ok(store.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && store.left_value_id == frame.result_value_id && store.right_value_id == value.result_value_id);
+    require_ok(load.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && load.left_value_id == frame.result_value_id);
+}
 
-    // Split the store and read. The false arm bypasses the store, so
-    // the read at the join cannot forward its value unconditionally.
+public machine test_conditional_store_cannot_forward_across_a_bypass(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap {
+    prepare_record(bufs, false);
+    // The false edge bypasses the store. The read at the join cannot forward its value unconditionally.
     bufs.publish_input.ops[4] = bufs.publish_input.ops[3];
     bufs.publish_input.ops[4].id = 5;
     bufs.publish_input.ops[4].result.id = 3;
+    bufs.publish_input.machines[0].result.id = 3;
     bufs.publish_input.ops[3] = bufs.publish_input.ops[2];
     bufs.publish_input.ops[3].id = 4;
     bufs.publish_input.ops[2] = |scalar_body|::ScalarOperation {
@@ -1154,30 +1181,7 @@ public machine test_entry_store_reaches_a_later_record_read(
         exit: |scalar_body|::ScalarExit::Return { edge: 4, value: 3 },
         ..
     };
-    require_ok(admit_published(bufs, true));
-    require_frame_update(bufs, 2);
-}
-
-machine require_frame_update(
-    bufs: @RecordFieldTestBufs,
-    read_block: u64
-)
-    crashes? Trap
-{
-    let frame: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[1];
-    let zero: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[2];
-    let initial: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[3];
-    require_ok(frame.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && frame.local_storage_bytes == 8);
-    require_ok(zero.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && zero.immediate_magnitude == 0);
-    require_ok(initial.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && initial.left_value_id == frame.result_value_id && initial.right_value_id == zero.result_value_id);
-    require_ok(read_block == 1 || read_block == 2);
-    let start: u64 = bufs.bridge_workspace.input_program.blocks[1].operations_start;
-    let end: u64 = bufs.bridge_workspace.input_program.blocks[read_block].operations_start +| bufs.bridge_workspace.input_program.blocks[read_block].operations_len;
-    require_ok(start < bufs.bridge_workspace.input_program.operations.length && end > start && end <= bufs.bridge_workspace.input_program.operations.length);
-    let store: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[start];
-    let load: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[end -| 1];
-    require_ok(store.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && store.left_value_id == frame.result_value_id && store.right_value_id == 1);
-    require_ok(load.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && load.left_value_id == frame.result_value_id);
+    require_ok(!admit_published(bufs, true));
 }
 
 machine prepare_record_array(
