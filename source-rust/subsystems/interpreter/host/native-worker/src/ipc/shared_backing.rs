@@ -156,8 +156,42 @@ impl SharedBacking {
                 "native backing differs from the admitted exact extent",
             ));
         }
-        let file = OpenOptions::new().read(true).write(true).open(path)?;
-        if file.metadata()?.len() != extent as u64 {
+        let mut options = OpenOptions::new();
+        options.read(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.custom_flags(
+                windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT,
+            );
+        }
+        let file = options.open(path)?;
+        let metadata = file.metadata()?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if metadata.file_attributes()
+                & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+                != 0
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "native backing must be a regular file",
+                ));
+            }
+        }
+        if !metadata.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "native backing must be a regular file",
+            ));
+        }
+        if metadata.len() != extent as u64 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "native backing differs from the admitted exact extent",
@@ -216,5 +250,43 @@ impl SharedBacking {
             std::ptr::copy_nonoverlapping(input.as_ptr(), destination, input.len());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SharedBacking;
+    use platform_custody::temporary_directory::TemporaryDirectory;
+
+    #[test]
+    fn attach_requires_regular_file_of_exact_extent_and_rejects_symlinks_and_pipes() {
+        let temp = TemporaryDirectory::create("shared-backing-attach", false).unwrap();
+        let regular = temp.path().join("home.bin");
+        let mut created = SharedBacking::create(&regular, 64).unwrap();
+        created.write(0, b"hello").unwrap();
+
+        let attached = SharedBacking::attach(&regular, 64).unwrap();
+        let mut observed = [0u8; 5];
+        attached.read(0, &mut observed).unwrap();
+        assert_eq!(&observed, b"hello");
+
+        assert!(SharedBacking::attach(&regular, 32).is_err());
+        assert!(SharedBacking::attach(temp.path(), 64).is_err());
+
+        #[cfg(unix)]
+        {
+            let link = temp.path().join("home.link");
+            std::os::unix::fs::symlink(&regular, &link).unwrap();
+            assert!(SharedBacking::attach(&link, 64).is_err());
+
+            let fifo = temp.path().join("home.fifo");
+            let fifo_cstr = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+            let status = unsafe { libc::mkfifo(fifo_cstr.as_ptr(), 0o600) };
+            assert_eq!(status, 0);
+            let error = SharedBacking::attach(&fifo, 64)
+                .err()
+                .expect("FIFO must not attach as shared backing");
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        }
     }
 }

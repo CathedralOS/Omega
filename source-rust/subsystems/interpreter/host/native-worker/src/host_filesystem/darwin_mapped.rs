@@ -19,6 +19,8 @@ unsafe extern "C" {
     fn fdatasync(fd: libc::c_int) -> libc::c_int;
 }
 
+const DESCRIPTOR_LIMIT: usize = 1024;
+
 enum DescriptorSlot {
     Free,
     Open(IssuedDescriptor),
@@ -232,7 +234,7 @@ impl DarwinFilesystem {
         guest_path: Vec<u8>,
     ) -> io::Result<i32> {
         let mut guest_index = self.first_free_slot;
-        while guest_index <= i32::MAX as usize {
+        while guest_index < DESCRIPTOR_LIMIT {
             if !self.models_standard(guest_index as i32)
                 && matches!(
                     self.descriptors.get(guest_index),
@@ -957,5 +959,39 @@ mod tests {
             .open(libc::AT_FDCWD, c"/alpha", libc::O_RDONLY, 0)
             .unwrap();
         assert_eq!(next, 5);
+    }
+
+    #[test]
+    fn guest_descriptor_table_enforces_descriptor_limit_with_emfile() {
+        let temp = TemporaryDirectory::create("darwin-guest-fd-limit", false).unwrap();
+        std::fs::write(temp.path().join("alpha"), b"a").unwrap();
+        let mut grants = DirectoryMappings::default();
+        grants
+            .grant(temp.path(), "/", DirectoryAccess::ReadOnly)
+            .unwrap();
+        let mut fs = DarwinFilesystem::mapped(grants);
+
+        // Fill all guest slots below `DESCRIPTOR_LIMIT` except slot 3 so the
+        // limit check is deterministic regardless of the host process RLIMIT_NOFILE.
+        fs.descriptors
+            .resize_with(DESCRIPTOR_LIMIT, || DescriptorSlot::Uncertain);
+        fs.descriptors[3] = DescriptorSlot::Free;
+        fs.first_free_slot = 0;
+
+        let last = fs
+            .open(libc::AT_FDCWD, c"/alpha", libc::O_RDONLY, 0)
+            .unwrap();
+        assert_eq!(last, 3);
+
+        let error = fs
+            .open(libc::AT_FDCWD, c"/alpha", libc::O_RDONLY, 0)
+            .unwrap_err();
+        assert_eq!(DarwinFilesystem::errno_code(&error), libc::EMFILE);
+
+        fs.close(last).unwrap();
+        let reused = fs
+            .open(libc::AT_FDCWD, c"/alpha", libc::O_RDONLY, 0)
+            .unwrap();
+        assert_eq!(reused, 3);
     }
 }

@@ -69,6 +69,9 @@ pub enum KernelResult {
 }
 
 #[cfg(target_os = "linux")]
+const DESCRIPTOR_LIMIT: usize = 1024;
+
+#[cfg(target_os = "linux")]
 enum DescriptorSlot {
     Free,
     Open(std::os::fd::OwnedFd),
@@ -244,7 +247,7 @@ impl LinuxFilesystem {
     #[cfg(target_os = "linux")]
     fn issue(&mut self, native: std::os::fd::OwnedFd) -> io::Result<i64> {
         let mut guest_index = self.first_free_slot;
-        while guest_index <= i32::MAX as usize {
+        while guest_index < DESCRIPTOR_LIMIT {
             if !self.models_standard(guest_index as i32)
                 && matches!(
                     self.descriptors.get(guest_index),
@@ -261,9 +264,7 @@ impl LinuxFilesystem {
             }
             guest_index += 1;
         }
-        Err(io::Error::other(
-            "guest filesystem descriptor namespace exhausted",
-        ))
+        Err(io::Error::from_raw_os_error(libc::EMFILE))
     }
 
     pub fn read(&self, descriptor: i32, bytes: &mut [u8]) -> io::Result<i64> {
