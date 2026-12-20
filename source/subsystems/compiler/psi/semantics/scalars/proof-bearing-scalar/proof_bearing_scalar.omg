@@ -3,6 +3,8 @@
 use canonical_goal.omg as cg;
 use {compiler_foundation}/numerics/integer_policy.omg as policy;
 use {compiler_foundation}/numerics/arithmetic.omg;
+use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use {compiler_foundation}/semantic-records/scalars/integer_types.omg as integers;
 
 public const TAG_NONE: u8 = 0u8;
 public const TAG_INTEGER_EXACT_CAST: u8 = 21u8;
@@ -85,6 +87,43 @@ machine formation_goal(
         formation == |policy|::FORM_EXACT_SHIFT -> |cg|::GOAL_EXACT_SHIFT_LEFT,
         formation == |policy|::FORM_SHIFT_COUNT_WITHIN_WIDTH -> |cg|::GOAL_EXACT_SHIFT_COUNT,
         _ -> NO_GOAL
+    }
+}
+
+public data IntegerOperand [copy] {
+    width: u16;
+    signed: bool;
+    is_address: bool;
+}
+
+// Offsets, distances and casts can change carrier between an operand
+// and the result. Use the term formation rules for the declared types.
+public machine admits_address_operands(
+    operation: u8,
+    result: IntegerOperand,
+    first: IntegerOperand,
+    last: IntegerOperand
+) -> bool {
+    let output: |integers|::OptIntegerType = concrete(result);
+    let left: |integers|::OptIntegerType = concrete(first);
+    let right: |integers|::OptIntegerType = concrete(last);
+    transition {
+        !output.some || !left.some || !right.some -> false,
+        operation == TAG_EXACT_ADD -> |integers|::int_type_admits_exact_add_operands(output.value, left.value, right.value),
+        operation == TAG_EXACT_SUB -> |integers|::int_type_admits_exact_subtract_operands(output.value, left.value, right.value),
+        operation == TAG_INTEGER_EXACT_CAST -> |integers|::int_type_can_exact_cast_to(left.value, output.value),
+        _ -> false
+    }
+
+    machine concrete(
+        ty: IntegerOperand
+    ) -> |integers|::OptIntegerType {
+        transition {
+            ty.is_address && ty.signed -> |integers|::OptIntegerType { .. },
+            ty.is_address -> |integers|::int_type_address(ty.width),
+            ty.signed -> |integers|::int_type_new(|carrier|::SIGN_SIGNED, ty.width),
+            _ -> |integers|::int_type_new(|carrier|::SIGN_UNSIGNED, ty.width)
+        }
     }
 }
 
