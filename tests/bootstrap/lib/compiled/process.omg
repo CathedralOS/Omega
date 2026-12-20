@@ -1,0 +1,2752 @@
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {compiler_cases}/sources.omg as source_lib;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/authority/process_authority.omg as process_auth;
+use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/arguments/arguments.omg as arguments_service;
+use {system}/console/console.omg;
+use {system}/console_process/console_process.omg;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as filesystem_paths;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Reusable child-process execution, chunked pipe streaming, atomic file
+// replacement, directory cleanup, and stdin/stdout helpers for bootstrap routes.
+const INITIAL_POLL_MILLIS: u32 = 1u32;
+const MAX_POLL_MILLIS: u32 = 1000u32;
+const PIPE_CHUNK_LIMIT: u64 = 16384u64;
+
+machine next_poll_millis(
+    current_millis: u32,
+    drained_bytes: bool
+) -> u32
+    reaches none {
+    transition drained_bytes {
+        true -> INITIAL_POLL_MILLIS,
+        false -> {
+            let doubled: u32 = match current_millis < 500u32 {
+                true -> current_millis * 2u32,
+                false -> MAX_POLL_MILLIS
+            };
+            match doubled < INITIAL_POLL_MILLIS {
+                true -> INITIAL_POLL_MILLIS,
+                false -> doubled
+            }
+        }
+    }
+}
+
+public data ProcessRunResult [linear] {
+    ok: bool;
+    exited: bool;
+    exit_code: u32;
+    signaled: bool;
+    signal_number: u32;
+    stdout_buffer: |buffer_lib|::ByteBuffer;
+    stderr_buffer: |buffer_lib|::ByteBuffer;
+}
+
+public data StreamingFileResult [linear] {
+    ok: bool;
+    exited: bool;
+    exit_code: u32;
+    signaled: bool;
+    signal_number: u32;
+    stdout_byte_count: u64;
+    stderr_buffer: |buffer_lib|::ByteBuffer;
+}
+
+data DrainStep [linear] {
+    ok: bool;
+    buffer: |buffer_lib|::ByteBuffer;
+}
+
+data DrainFileStep {
+    ok: bool;
+    byte_count: u64;
+}
+
+data WritePipeOutcome [copy] {
+    ok: bool;
+    broken_pipe: bool;
+}
+
+public machine process_run_result_close(
+    result: ProcessRunResult
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let {
+        ok as _,
+        exited as _,
+        exit_code as _,
+        signaled as _,
+        signal_number as _,
+        stdout_buffer,
+        stderr_buffer
+    } = move result;
+    |buffer_lib|::buffer_close(move stdout_buffer);
+    |buffer_lib|::buffer_close(move stderr_buffer);
+}
+
+public machine streaming_file_result_close(
+    result: StreamingFileResult
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let {
+        ok as _,
+        exited as _,
+        exit_code as _,
+        signaled as _,
+        signal_number as _,
+        stdout_byte_count as _,
+        stderr_buffer
+    } = move result;
+    |buffer_lib|::buffer_close(move stderr_buffer);
+}
+
+machine open_empty_buffer(
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::buffer_open(4096u64) {
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> move buffer,
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine execute_process(
+    executable: @[u8],
+    arguments: @[@[u8]],
+    working_directory: @[u8],
+    environment: @[@[u8]],
+    stdin_bytes: @[u8],
+    timeout_seconds: u64
+) -> ProcessRunResult
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let stdout_init: |buffer_lib|::BufferOpenOutcome = |buffer_lib|::buffer_open(4096u64);
+    transition stdout_init {
+        |buffer_lib|::BufferOpenOutcome::Failed ->
+            ProcessRunResult {
+                ok: false,
+                exited: false,
+                exit_code: 0u32,
+                signaled: false,
+                signal_number: 0u32,
+                stdout_buffer: open_empty_buffer(),
+                stderr_buffer: open_empty_buffer()
+            },
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer as out_buffer } -> {
+            transition |buffer_lib|::buffer_open(4096u64) {
+                |buffer_lib|::BufferOpenOutcome::Failed -> {
+                    |buffer_lib|::buffer_close(move out_buffer);
+                    ProcessRunResult {
+                        ok: false,
+                        exited: false,
+                        exit_code: 0u32,
+                        signaled: false,
+                        signal_number: 0u32,
+                        stdout_buffer: open_empty_buffer(),
+                        stderr_buffer: open_empty_buffer()
+                    }
+                },
+                |buffer_lib|::BufferOpenOutcome::Ok { buffer as err_buffer } -> {
+                    let stdio_config: |console_process|::StdioConfig = |console_process|::StdioConfig {
+                        stdin: |console_process|::StreamMode::Pipe,
+                        stdout: |console_process|::StreamMode::Pipe,
+                        stderr: |console_process|::StreamMode::Pipe
+                    };
+                    transition blocks? |console_process|::ConsoleProcessService::spawn(executable, arguments, working_directory, environment, stdio_config) {
+                        |console_process|::SpawnOutcome::Error { .. } ->
+                            ProcessRunResult {
+                                ok: false,
+                                exited: false,
+                                exit_code: 0u32,
+                                signaled: false,
+                                signal_number: 0u32,
+                                stdout_buffer: move out_buffer,
+                                stderr_buffer: move err_buffer
+                            },
+                        |console_process|::SpawnOutcome::Ok { child } ->
+                            blocks? drive_spawned_child(move child, stdin_bytes, timeout_seconds, move out_buffer, move err_buffer)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine execute_binary(
+    executable: @[u8],
+    stdin_bytes: @[u8],
+    timeout_seconds: u64
+) -> ProcessRunResult
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let empty_arguments: [@[u8]; 0] = [];
+    let empty_environment: [@[u8]; 0] = [];
+    blocks? execute_process(executable, @empty_arguments[..], "", @empty_environment[..], stdin_bytes, timeout_seconds)
+}
+
+public machine invoke_command(
+    executable: @[u8],
+    arguments: @[@[u8]],
+    timeout_seconds: u64
+) -> ProcessRunResult
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let empty_environment: [@[u8]; 0] = [];
+    blocks? execute_process(executable, arguments, "", @empty_environment[..], "", timeout_seconds)
+}
+
+machine drive_spawned_child(
+    child: |console_process|::SpawnedChild,
+    stdin_bytes: @[u8],
+    timeout_seconds: u64,
+    stdout_buffer: |buffer_lib|::ByteBuffer,
+    stderr_buffer: |buffer_lib|::ByteBuffer
+) -> ProcessRunResult
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let |console_process|::SpawnedChild {
+        process as process_handle,
+        stdin as stdin_pipe,
+        stdout as stdout_pipe,
+        stderr as stderr_pipe
+    } = move child;
+    let ticks_per_second: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
+    let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+    let max_ticks: u64 = match timeout_seconds == 0u64 {
+        true -> 0u64,
+        false -> ticks_per_second *| timeout_seconds
+    };
+    transition |buffer_lib|::buffer_open(PIPE_CHUNK_LIMIT) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
+            _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+            _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
+            _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+            _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+            ProcessRunResult {
+                ok: false,
+                exited: false,
+                exit_code: 0u32,
+                signaled: false,
+                signal_number: 0u32,
+                stdout_buffer: move stdout_buffer,
+                stderr_buffer: move stderr_buffer
+            }
+        },
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer as scratch_buffer } -> {
+            mutable scratch: |buffer_lib|::ByteBuffer = move scratch_buffer;
+            let scratch_slice: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable scratch.run);
+            transition scratch_slice.length < PIPE_CHUNK_LIMIT {
+                true -> {
+                    |buffer_lib|::buffer_close(move scratch);
+                    _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+                    _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
+                    _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+                    _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+                    ProcessRunResult {
+                        ok: false,
+                        exited: false,
+                        exit_code: 0u32,
+                        signaled: false,
+                        signal_number: 0u32,
+                        stdout_buffer: move stdout_buffer,
+                        stderr_buffer: move stderr_buffer
+                    }
+                },
+                false -> {
+                    let write_outcome: DualDrainResult = blocks? write_stdin_interleaved(
+                        @stdin_pipe,
+                        stdin_bytes,
+                        0u64,
+                        @stdout_pipe,
+                        @stderr_pipe,
+                        scratch_slice,
+                        move stdout_buffer,
+                        move stderr_buffer
+                    );
+                    _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+                    let {
+                        ok as write_ok,
+                        stdout_buffer as after_write_out,
+                        stderr_buffer as after_write_err
+                    } = move write_outcome;
+                    transition write_ok {
+                        false -> {
+                            |buffer_lib|::buffer_close(move scratch);
+                            _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
+                            _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+                            _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+                            ProcessRunResult {
+                                ok: false,
+                                exited: false,
+                                exit_code: 0u32,
+                                signaled: false,
+                                signal_number: 0u32,
+                                stdout_buffer: move after_write_out,
+                                stderr_buffer: move after_write_err
+                            }
+                        },
+                        true -> {
+                            let result: ProcessRunResult = blocks? poll_child_until_exit(
+                                move process_handle,
+                                @stdout_pipe,
+                                @stderr_pipe,
+                                scratch_slice,
+                                move after_write_out,
+                                move after_write_err,
+                                start_ticks,
+                                max_ticks,
+                                INITIAL_POLL_MILLIS
+                            );
+                            |buffer_lib|::buffer_close(move scratch);
+                            _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+                            _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+                            result
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data DualDrainResult [linear] {
+    ok: bool;
+    stdout_buffer: |buffer_lib|::ByteBuffer;
+    stderr_buffer: |buffer_lib|::ByteBuffer;
+}
+
+data FileDrainWriteResult [linear] {
+    ok: bool;
+    byte_count: u64;
+    stderr_buffer: |buffer_lib|::ByteBuffer;
+}
+
+machine write_stdin_interleaved(
+    stdin_pipe: @|console_process|::PipeWriter,
+    stdin_bytes: @[u8],
+    offset: u64,
+    stdout_pipe: @|console_process|::PipeReader,
+    stderr_pipe: @|console_process|::PipeReader,
+    scratch: @mutable [u8],
+    stdout_buffer: |buffer_lib|::ByteBuffer,
+    stderr_buffer: |buffer_lib|::ByteBuffer
+) -> DualDrainResult
+    requires offset <= stdin_bytes.length && scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let drain_out: DrainStep = blocks? drain_available(stdout_pipe, scratch, move stdout_buffer);
+    let { ok as out_ok, buffer as next_out } = move drain_out;
+    let drain_err: DrainStep = blocks? drain_available(stderr_pipe, scratch, move stderr_buffer);
+    let { ok as err_ok, buffer as next_err } = move drain_err;
+    transition !out_ok || !err_ok {
+        true -> DualDrainResult {
+                ok: false,
+                stdout_buffer: move next_out,
+                stderr_buffer: move next_err
+            },
+        false -> {
+            transition offset < stdin_bytes.length {
+                false -> DualDrainResult {
+                        ok: true,
+                        stdout_buffer: move next_out,
+                        stderr_buffer: move next_err
+                    },
+                true -> {
+                    let remaining: u64 = stdin_bytes.length - offset;
+                    let chunk_size: u64 = match remaining <= PIPE_CHUNK_LIMIT {
+                        true -> remaining,
+                        false -> PIPE_CHUNK_LIMIT
+                    };
+                    transition blocks? |console_process|::ConsoleProcessService::write_pipe(stdin_pipe, @stdin_bytes[offset..offset + chunk_size]) {
+                        |console_process|::PipeTransferOutcome::Error { kind } ->
+                            match kind {
+                                |console_process|::ProcessErrorKind::Interrupted ->
+                                    blocks? write_stdin_interleaved(
+                                        stdin_pipe,
+                                        stdin_bytes,
+                                        offset,
+                                        stdout_pipe,
+                                        stderr_pipe,
+                                        scratch,
+                                        move next_out,
+                                        move next_err
+                                    ),
+                                |console_process|::ProcessErrorKind::BrokenPipe ->
+                                    DualDrainResult {
+                                        ok: true,
+                                        stdout_buffer: move next_out,
+                                        stderr_buffer: move next_err
+                                    },
+                                |console_process|::ProcessErrorKind::Closed ->
+                                    DualDrainResult {
+                                        ok: true,
+                                        stdout_buffer: move next_out,
+                                        stderr_buffer: move next_err
+                                    },
+                                _ -> DualDrainResult {
+                                        ok: false,
+                                        stdout_buffer: move next_out,
+                                        stderr_buffer: move next_err
+                                    }
+                            },
+                        |console_process|::PipeTransferOutcome::Ok { count } ->
+                            match count > 0u64 && count <= remaining {
+                                false -> DualDrainResult {
+                                        ok: false,
+                                        stdout_buffer: move next_out,
+                                        stderr_buffer: move next_err
+                                    },
+                                true ->
+                                    blocks? write_stdin_interleaved(
+                                        stdin_pipe,
+                                        stdin_bytes,
+                                        offset + count,
+                                        stdout_pipe,
+                                        stderr_pipe,
+                                        scratch,
+                                        move next_out,
+                                        move next_err
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_all_pipe(
+    pipe: @|console_process|::PipeWriter,
+    bytes: @[u8],
+    offset: u64
+) -> WritePipeOutcome
+    requires offset <= bytes.length
+    blocks?
+    terminates?
+    reaches none {
+    transition offset < bytes.length {
+        false -> WritePipeOutcome { ok: true, broken_pipe: false },
+        true -> {
+            let remaining: u64 = bytes.length - offset;
+            let chunk_size: u64 = match remaining <= PIPE_CHUNK_LIMIT {
+                true -> remaining,
+                false -> PIPE_CHUNK_LIMIT
+            };
+            transition blocks? |console_process|::ConsoleProcessService::write_pipe(pipe, @bytes[offset..offset + chunk_size]) {
+                |console_process|::PipeTransferOutcome::Error { kind } ->
+                    match kind {
+                        |console_process|::ProcessErrorKind::Interrupted -> blocks? write_all_pipe(pipe, bytes, offset),
+                        |console_process|::ProcessErrorKind::BrokenPipe -> WritePipeOutcome { ok: true, broken_pipe: true },
+                        |console_process|::ProcessErrorKind::Closed -> WritePipeOutcome { ok: true, broken_pipe: true },
+                        _ -> WritePipeOutcome { ok: false, broken_pipe: false }
+                    },
+                |console_process|::PipeTransferOutcome::Ok { count } ->
+                    match count > 0u64 && count <= remaining {
+                        false -> WritePipeOutcome { ok: false, broken_pipe: false },
+                        true -> blocks? write_all_pipe(pipe, bytes, offset + count)
+                    }
+            }
+        }
+    }
+}
+
+machine poll_child_until_exit(
+    child: |console_process|::ChildProcess,
+    stdout_pipe: @|console_process|::PipeReader,
+    stderr_pipe: @|console_process|::PipeReader,
+    scratch: @mutable [u8],
+    stdout_buffer: |buffer_lib|::ByteBuffer,
+    stderr_buffer: |buffer_lib|::ByteBuffer,
+    start_ticks: u64,
+    max_ticks: u64,
+    poll_millis: u32
+) -> ProcessRunResult
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let before_bytes: u64 = stdout_buffer.length +% stderr_buffer.length;
+    let wait_state: |console_process|::WaitPollOutcome = |console_process|::ConsoleProcessService::try_wait(move child);
+    let drain_out: DrainStep = blocks? drain_available(stdout_pipe, scratch, move stdout_buffer);
+    let { ok as out_ok, buffer as next_out } = move drain_out;
+    let drain_err: DrainStep = blocks? drain_available(stderr_pipe, scratch, move stderr_buffer);
+    let { ok as err_ok, buffer as next_err } = move drain_err;
+    let after_bytes: u64 = next_out.length +% next_err.length;
+    transition wait_state {
+        |console_process|::WaitPollOutcome::Error { .. } ->
+            ProcessRunResult {
+                ok: false,
+                exited: false,
+                exit_code: 0u32,
+                signaled: false,
+                signal_number: 0u32,
+                stdout_buffer: move next_out,
+                stderr_buffer: move next_err
+            },
+        |console_process|::WaitPollOutcome::Exited { status } -> {
+            let final_out_step: DrainStep = blocks? drain_until_eof(stdout_pipe, scratch, move next_out);
+            let { ok as final_out_ok, buffer as final_out } = move final_out_step;
+            let final_err_step: DrainStep = blocks? drain_until_eof(stderr_pipe, scratch, move next_err);
+            let { ok as final_err_ok, buffer as final_err } = move final_err_step;
+            transition out_ok && err_ok && final_out_ok && final_err_ok {
+                false ->
+                    ProcessRunResult {
+                        ok: false,
+                        exited: false,
+                        exit_code: 0u32,
+                        signaled: false,
+                        signal_number: 0u32,
+                        stdout_buffer: move final_out,
+                        stderr_buffer: move final_err
+                    },
+                true ->
+                    match status {
+                        |console_process|::ExitStatus::Exited { code } ->
+                            ProcessRunResult {
+                                ok: true,
+                                exited: true,
+                                exit_code: code,
+                                signaled: false,
+                                signal_number: 0u32,
+                                stdout_buffer: move final_out,
+                                stderr_buffer: move final_err
+                            },
+                        |console_process|::ExitStatus::Signaled { signal } ->
+                            ProcessRunResult {
+                                ok: true,
+                                exited: false,
+                                exit_code: 0u32,
+                                signaled: true,
+                                signal_number: signal,
+                                stdout_buffer: move final_out,
+                                stderr_buffer: move final_err
+                            },
+                        |console_process|::ExitStatus::Unknown ->
+                            ProcessRunResult {
+                                ok: false,
+                                exited: false,
+                                exit_code: 0u32,
+                                signaled: false,
+                                signal_number: 0u32,
+                                stdout_buffer: move final_out,
+                                stderr_buffer: move final_err
+                            }
+                    }
+            }
+        },
+        |console_process|::WaitPollOutcome::Running { child as live_child } -> {
+            let current_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+            let timed_out: bool = max_ticks > 0u64 && (current_ticks < start_ticks || current_ticks - start_ticks >= max_ticks);
+            transition !out_ok || !err_ok || timed_out {
+                true -> {
+                    _ = blocks? |console_process|::ConsoleProcessService::terminate(move live_child);
+                    ProcessRunResult {
+                        ok: false,
+                        exited: false,
+                        exit_code: 0u32,
+                        signaled: false,
+                        signal_number: 0u32,
+                        stdout_buffer: move next_out,
+                        stderr_buffer: move next_err
+                    }
+                },
+                false -> {
+                    blocks? |time_host|::TimeHost::sleep(poll_millis);
+                    let next_millis: u32 = next_poll_millis(poll_millis, after_bytes > before_bytes);
+                    blocks? poll_child_until_exit(
+                        move live_child,
+                        stdout_pipe,
+                        stderr_pipe,
+                        scratch,
+                        move next_out,
+                        move next_err,
+                        start_ticks,
+                        max_ticks,
+                        next_millis
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine drain_available(
+    pipe: @|console_process|::PipeReader,
+    scratch: @mutable [u8],
+    buffer: |buffer_lib|::ByteBuffer
+) -> DrainStep
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition blocks? |console_process|::PipeProbe::available(pipe) {
+        |console_process|::PipeTransferOutcome::Error { kind } ->
+            match kind {
+                |console_process|::ProcessErrorKind::Interrupted -> DrainStep { ok: true, buffer: move buffer },
+                |console_process|::ProcessErrorKind::BrokenPipe -> DrainStep { ok: true, buffer: move buffer },
+                |console_process|::ProcessErrorKind::Closed -> DrainStep { ok: true, buffer: move buffer },
+                _ -> DrainStep { ok: false, buffer: move buffer }
+            },
+        |console_process|::PipeTransferOutcome::Ok { count } ->
+            match count == 0u64 {
+                true -> DrainStep { ok: true, buffer: move buffer },
+                false -> blocks? read_exact_available(pipe, scratch, move buffer, count)
+            }
+    }
+}
+
+machine drain_until_eof(
+    pipe: @|console_process|::PipeReader,
+    scratch: @mutable [u8],
+    buffer: |buffer_lib|::ByteBuffer
+) -> DrainStep
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, scratch, PIPE_CHUNK_LIMIT) {
+        |console_process|::PipeTransferOutcome::Error { kind } ->
+            match kind {
+                |console_process|::ProcessErrorKind::Interrupted -> blocks? drain_until_eof(pipe, scratch, move buffer),
+                |console_process|::ProcessErrorKind::BrokenPipe -> DrainStep { ok: true, buffer: move buffer },
+                |console_process|::ProcessErrorKind::Closed -> DrainStep { ok: true, buffer: move buffer },
+                _ -> DrainStep { ok: false, buffer: move buffer }
+            },
+        |console_process|::PipeTransferOutcome::Ok { count } ->
+            match count == 0u64 {
+                true -> DrainStep { ok: true, buffer: move buffer },
+                false ->
+                    match count <= PIPE_CHUNK_LIMIT && count <= scratch.length {
+                        false -> DrainStep { ok: false, buffer: move buffer },
+                        true ->
+                            match |buffer_lib|::buffer_push_slice(move buffer, @scratch[0..count]) {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> DrainStep { ok: false, buffer: move kept },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> blocks? drain_until_eof(pipe, scratch, move grown)
+                            }
+                    }
+            }
+    }
+}
+
+machine read_exact_available(
+    pipe: @|console_process|::PipeReader,
+    scratch: @mutable [u8],
+    buffer: |buffer_lib|::ByteBuffer,
+    remaining: u64
+) -> DrainStep
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition remaining == 0u64 {
+        true -> DrainStep { ok: true, buffer: move buffer },
+        false -> {
+            let wanted: u64 = match remaining <= PIPE_CHUNK_LIMIT {
+                true -> remaining,
+                false -> PIPE_CHUNK_LIMIT
+            };
+            transition blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, scratch, wanted) {
+                |console_process|::PipeTransferOutcome::Error { kind } ->
+                    match kind {
+                        |console_process|::ProcessErrorKind::Interrupted -> blocks? read_exact_available(pipe, scratch, move buffer, remaining),
+                        |console_process|::ProcessErrorKind::BrokenPipe -> DrainStep { ok: true, buffer: move buffer },
+                        |console_process|::ProcessErrorKind::Closed -> DrainStep { ok: true, buffer: move buffer },
+                        _ -> DrainStep { ok: false, buffer: move buffer }
+                    },
+                |console_process|::PipeTransferOutcome::Ok { count } ->
+                    match count == 0u64 {
+                        true -> DrainStep { ok: true, buffer: move buffer },
+                        false ->
+                            match count <= remaining && count <= PIPE_CHUNK_LIMIT && count <= scratch.length {
+                                false -> DrainStep { ok: false, buffer: move buffer },
+                                true ->
+                                    match |buffer_lib|::buffer_push_slice(move buffer, @scratch[0..count]) {
+                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> DrainStep { ok: false, buffer: move kept },
+                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } ->
+                                            blocks? read_exact_available(pipe, scratch, move grown, remaining - count)
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine chmod_executable(
+    path: @[u8]
+) -> bool
+    blocks?
+    reaches |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation {
+    transition |byte_observation|::no_nul(path) {
+        false -> false,
+        true -> blocks? apply_permissions(path)
+    }
+
+    machine apply_permissions(
+        path: @[u8]
+    ) -> bool
+        requires |byte_observation|::no_nul(path)
+        blocks?
+        reaches |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation {
+        let permissions_outcome: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::set_permissions(
+            path as + |filesystem_paths|::Path,
+            |filesystem|::Permissions::Posix { mode: 493u32 }
+        );
+        transition permissions_outcome {
+            |filesystem|::UnitResult::Ok -> true,
+            |filesystem|::UnitResult::Error { kind } ->
+                match kind {
+                    |filesystem|::ErrorKind::Unsupported -> {
+                        let windows_outcome: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::set_permissions(
+                            path as + |filesystem_paths|::Path,
+                            |filesystem|::Permissions::Default
+                        );
+                        transition windows_outcome {
+                            |filesystem|::UnitResult::Ok -> true,
+                            |filesystem|::UnitResult::Error { .. } -> false
+                        }
+                    },
+                    _ -> false
+                }
+        }
+    }
+}
+
+public machine replace_file_atomic(
+    destination_path: @[u8],
+    payload: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_observation|::no_nul(destination_path) {
+        false -> false,
+        true -> blocks? write_and_rename(destination_path, payload)
+    }
+
+    machine write_and_rename(
+        destination_path: @[u8],
+        payload: @[u8]
+    ) -> bool
+        requires |byte_observation|::no_nul(destination_path)
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::buffer_open(4096u64) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> false,
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as temp_path } -> {
+                transition |buffer_lib|::buffer_push_two(move temp_path, destination_path, ".tmp") {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        false
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as temp_buffer } -> {
+                        let temp_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@temp_buffer.run);
+                        let result: bool = blocks? finish_temp_file(temp_buffer.length, temp_storage, destination_path, payload);
+                        |buffer_lib|::buffer_close(move temp_buffer);
+                        result
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_temp_file(
+        temp_length: u64,
+        temp_storage: @[u8],
+        destination_path: @[u8],
+        payload: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation {
+        transition temp_length <= temp_storage.length {
+            false -> false,
+            true -> {
+                let temp_slice: @[u8] = @temp_storage[0..temp_length];
+                blocks? commit_temp_file(temp_slice, destination_path, payload)
+            }
+        }
+    }
+
+    machine commit_temp_file(
+        temp_slice: @[u8],
+        destination_path: @[u8],
+        payload: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation {
+        let wrote: bool = blocks? |source_lib|::write_host_file(temp_slice, payload);
+        transition wrote {
+            false -> false,
+            true -> blocks? rename_with_retry(temp_slice, destination_path, 0u64)
+        }
+    }
+
+    machine rename_with_retry(
+        temp_slice: @[u8],
+        destination_path: @[u8],
+        attempt: u64
+    ) -> bool
+        terminates?
+        blocks?
+        reaches |time_host|::TimeHost + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation {
+        transition attempt < 20u64 {
+            false -> false,
+            true -> {
+                let renamed: |filesystem|::UnitResult = blocks? rename_once(temp_slice, destination_path);
+                transition renamed {
+                    |filesystem|::UnitResult::Ok -> true,
+                    |filesystem|::UnitResult::Error { .. } -> {
+                        blocks? |time_host|::TimeHost::sleep(50u32);
+                        blocks? rename_with_retry(temp_slice, destination_path, attempt + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine rename_once(
+        temp_slice: @[u8],
+        destination_path: @[u8]
+    ) -> |filesystem|::UnitResult
+        blocks?
+        reaches |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation {
+        transition |byte_observation|::no_nul(temp_slice) {
+            false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+            true -> blocks? rename_guard_dest(temp_slice, destination_path)
+        }
+    }
+
+    machine rename_guard_dest(
+        temp_slice: @[u8],
+        destination_path: @[u8]
+    ) -> |filesystem|::UnitResult
+        requires |byte_observation|::no_nul(temp_slice)
+        blocks?
+        reaches |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation {
+        transition |byte_observation|::no_nul(destination_path) {
+            false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+            true -> blocks? rename_checked(temp_slice as + |filesystem_paths|::Path, destination_path)
+        }
+    }
+
+    machine rename_checked(
+        from_path: @[u8] in |filesystem_paths|::Path,
+        destination_path: @[u8]
+    ) -> |filesystem|::UnitResult
+        requires |byte_observation|::no_nul(destination_path)
+        blocks?
+        reaches |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation {
+        blocks? |filesystem|::Filesystem::rename(from_path, destination_path as + |filesystem_paths|::Path)
+    }
+}
+
+public machine remove_directory_tree_if_exists(
+    directory_path: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration {
+    transition |byte_observation|::no_nul(directory_path) {
+        false -> false,
+        true -> blocks? delete_if_present(directory_path)
+    }
+
+    machine delete_if_present(
+        directory_path: @[u8]
+    ) -> bool
+        requires |byte_observation|::no_nul(directory_path)
+        blocks?
+        terminates?
+        reaches |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration {
+        let exists: bool = blocks? |filesystem|::Filesystem::exists(directory_path as + |filesystem_paths|::Path);
+        transition exists {
+            false -> true,
+            true -> {
+                let removed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::remove_dir_all(directory_path as + |filesystem_paths|::Path);
+                transition removed {
+                    |filesystem|::UnitResult::Ok -> true,
+                    |filesystem|::UnitResult::Error { .. } -> false
+                }
+            }
+        }
+    }
+}
+
+public data DynamicArgumentOutcome {
+    case End(buffer: |buffer_lib|::ByteBuffer);
+    case Ok(buffer: |buffer_lib|::ByteBuffer);
+    case Error(buffer: |buffer_lib|::ByteBuffer);
+}
+
+public data DynamicEnvironmentOutcome {
+    case Missing(buffer: |buffer_lib|::ByteBuffer);
+    case Ok(buffer: |buffer_lib|::ByteBuffer);
+    case Error(buffer: |buffer_lib|::ByteBuffer);
+}
+
+public machine read_argument_dynamic(
+    argument_index: u64,
+    output: |buffer_lib|::ByteBuffer
+) -> DynamicArgumentOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
+    crashes? Trap
+    crashes? Abort {
+    mutable cleared: |buffer_lib|::ByteBuffer = move output;
+    |buffer_lib|::buffer_clear(@mutable cleared);
+    attempt(argument_index, move cleared)
+
+    machine attempt(
+        argument_index: u64,
+        buffer: |buffer_lib|::ByteBuffer
+    ) -> DynamicArgumentOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
+        mutable active: |buffer_lib|::ByteBuffer = move buffer;
+        let active_slice: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable active.run);
+        let outcome: |arguments_service|::ArgumentRead = |arguments_service|::ProcessArgumentReader::read_argument(argument_index, active_slice);
+        transition outcome {
+            |arguments_service|::ArgumentRead::End -> DynamicArgumentOutcome::End { buffer: move active },
+            |arguments_service|::ArgumentRead::Ok { length } -> {
+                transition length <= active.run.count {
+                    false -> DynamicArgumentOutcome::Error { buffer: move active },
+                    true -> {
+                        active.length = length;
+                        DynamicArgumentOutcome::Ok { buffer: move active }
+                    }
+                }
+            },
+            |arguments_service|::ArgumentRead::InsufficientStorage { required } -> {
+                transition required > active.run.count {
+                    false -> DynamicArgumentOutcome::Error { buffer: move active },
+                    true -> {
+                        transition |buffer_lib|::buffer_ensure_capacity(move active, required) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> DynamicArgumentOutcome::Error { buffer: move kept },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> attempt(argument_index, move grown)
+                        }
+                    }
+                }
+            },
+            |arguments_service|::ArgumentRead::InvalidEncoding { .. } -> DynamicArgumentOutcome::Error { buffer: move active },
+            |arguments_service|::ArgumentRead::Error -> DynamicArgumentOutcome::Error { buffer: move active }
+        }
+    }
+}
+
+public machine read_environment_dynamic(
+    variable_name: @[u8],
+    output: |buffer_lib|::ByteBuffer
+) -> DynamicEnvironmentOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
+    crashes? Trap
+    crashes? Abort {
+    mutable cleared: |buffer_lib|::ByteBuffer = move output;
+    |buffer_lib|::buffer_clear(@mutable cleared);
+    attempt(variable_name, move cleared)
+
+    machine attempt(
+        variable_name: @[u8],
+        buffer: |buffer_lib|::ByteBuffer
+    ) -> DynamicEnvironmentOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
+        mutable active: |buffer_lib|::ByteBuffer = move buffer;
+        let active_slice: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable active.run);
+        let outcome: |arguments_service|::EnvironmentRead = |arguments_service|::ProcessEnvironmentReader::read_variable(variable_name, active_slice);
+        transition outcome {
+            |arguments_service|::EnvironmentRead::Missing -> DynamicEnvironmentOutcome::Missing { buffer: move active },
+            |arguments_service|::EnvironmentRead::Ok { length } -> {
+                transition length <= active.run.count {
+                    false -> DynamicEnvironmentOutcome::Error { buffer: move active },
+                    true -> {
+                        active.length = length;
+                        DynamicEnvironmentOutcome::Ok { buffer: move active }
+                    }
+                }
+            },
+            |arguments_service|::EnvironmentRead::InsufficientStorage { required } -> {
+                transition required > active.run.count {
+                    false -> DynamicEnvironmentOutcome::Error { buffer: move active },
+                    true -> {
+                        transition |buffer_lib|::buffer_ensure_capacity(move active, required) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> DynamicEnvironmentOutcome::Error { buffer: move kept },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> attempt(variable_name, move grown)
+                        }
+                    }
+                }
+            },
+            |arguments_service|::EnvironmentRead::InvalidEncoding -> DynamicEnvironmentOutcome::Error { buffer: move active },
+            |arguments_service|::EnvironmentRead::Unsupported -> DynamicEnvironmentOutcome::Error { buffer: move active }
+        }
+    }
+}
+
+public machine read_host_file_exact(
+    path: @[u8],
+    output: |buffer_lib|::ByteBuffer
+) -> |source_lib|::ReadFileOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    mutable cleared: |buffer_lib|::ByteBuffer = move output;
+    |buffer_lib|::buffer_clear(@mutable cleared);
+    transition |byte_observation|::no_nul(path) {
+        false -> |source_lib|::ReadFileOutcome::Failed { buffer: move cleared },
+        true -> blocks? open_and_stream(path, move cleared)
+    }
+
+    machine open_and_stream(
+        path: @[u8],
+        output: |buffer_lib|::ByteBuffer
+    ) -> |source_lib|::ReadFileOutcome
+        requires |byte_observation|::no_nul(path)
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? |filesystem|::Filesystem::open(path as + |filesystem_paths|::Path) {
+            |filesystem|::OpenResult::Error { .. } -> |source_lib|::ReadFileOutcome::Failed { buffer: move output },
+            |filesystem|::OpenResult::Ok { file } -> {
+                let prepared: |buffer_lib|::BufferGrowOutcome = blocks? reserve_from_metadata(file, move output);
+                transition prepared {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        _ = blocks? |filesystem|::Filesystem::close(file);
+                        |source_lib|::ReadFileOutcome::Failed { buffer: move kept }
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as sized } -> {
+                        transition |buffer_lib|::buffer_open(16384u64) {
+                            |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                _ = blocks? |filesystem|::Filesystem::close(file);
+                                |source_lib|::ReadFileOutcome::Failed { buffer: move sized }
+                            },
+                            |buffer_lib|::BufferOpenOutcome::Ok { buffer as scratch_buffer } -> {
+                                mutable scratch: |buffer_lib|::ByteBuffer = move scratch_buffer;
+                                let outcome: |source_lib|::ReadFileOutcome = blocks? stream_with_scratch_buffer(file, @mutable scratch, move sized);
+                                |buffer_lib|::buffer_close(move scratch);
+                                _ = blocks? |filesystem|::Filesystem::close(file);
+                                move outcome
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine stream_with_scratch_buffer(
+        file: |filesystem|::File,
+        scratch: @mutable |buffer_lib|::ByteBuffer,
+        sized: |buffer_lib|::ByteBuffer
+    ) -> |source_lib|::ReadFileOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead
+        crashes? Trap
+        crashes? Abort {
+        let scratch_slice: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable scratch.run);
+        transition scratch_slice.length < 16384u64 {
+            true -> |source_lib|::ReadFileOutcome::Failed { buffer: move sized },
+            false -> blocks? stream_chunks(file, scratch_slice, move sized)
+        }
+    }
+
+    machine reserve_from_metadata(
+        file: |filesystem|::File,
+        buffer: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::BufferGrowOutcome
+        blocks?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? |filesystem|::Filesystem::metadata(file) {
+            |filesystem|::MetadataResult::Error { .. } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move buffer },
+            |filesystem|::MetadataResult::Ok { meta } -> {
+                transition meta.length > 0i64 {
+                    false -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move buffer },
+                    true -> |buffer_lib|::buffer_ensure_capacity(move buffer, meta.length as u64)
+                }
+            }
+        }
+    }
+
+    machine stream_chunks(
+        file: |filesystem|::File,
+        scratch: @mutable [u8],
+        buffer: |buffer_lib|::ByteBuffer
+    ) -> |source_lib|::ReadFileOutcome
+        requires scratch.length >= 16384u64
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? |filesystem|::Filesystem::read(file, scratch, 16384u64) {
+            |filesystem|::IoResult::Error { kind } ->
+                match kind {
+                    |filesystem|::ErrorKind::Interrupted -> blocks? stream_chunks(file, scratch, move buffer),
+                    _ -> |source_lib|::ReadFileOutcome::Failed { buffer: move buffer }
+                },
+            |filesystem|::IoResult::Ok { count } -> {
+                transition count == 0u64 {
+                    true -> |source_lib|::ReadFileOutcome::Ok { buffer: move buffer },
+                    false -> {
+                        transition count <= 16384u64 && count <= scratch.length {
+                            false -> |source_lib|::ReadFileOutcome::Failed { buffer: move buffer },
+                            true -> {
+                                transition |buffer_lib|::buffer_push_slice(move buffer, @scratch[0..count]) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> blocks? stream_chunks(file, scratch, move grown)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_xtask_binary(
+    repo_root: @[u8],
+    is_windows: bool,
+    output: |buffer_lib|::ByteBuffer
+) -> |source_lib|::ReadFileOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemMetadataQuery
+    crashes? Trap
+    crashes? Abort {
+    transition read_environment_dynamic("OMEGA_XTASK_BIN", move output) {
+        DynamicEnvironmentOutcome::Ok { buffer as env_path } -> {
+            transition env_path.length > 0u64 {
+                true -> |source_lib|::ReadFileOutcome::Ok { buffer: move env_path },
+                false -> blocks? resolve_xtask_under_repo(repo_root, is_windows, move env_path)
+            }
+        },
+        DynamicEnvironmentOutcome::Missing { buffer as kept } -> blocks? resolve_xtask_under_repo(repo_root, is_windows, move kept),
+        DynamicEnvironmentOutcome::Error { buffer as kept } -> blocks? resolve_xtask_under_repo(repo_root, is_windows, move kept)
+    }
+
+    machine resolve_xtask_under_repo(
+        repo_root: @[u8],
+        is_windows: bool,
+        active: |buffer_lib|::ByteBuffer
+    ) -> |source_lib|::ReadFileOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort {
+        let release_relative: @[u8] = match is_windows {
+            true -> "target/release/xtask.exe",
+            false -> "target/release/xtask"
+        };
+        transition |source_lib|::join_path(repo_root, release_relative, move active) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as release_path } -> {
+                let release_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@release_path.run);
+                let release_exists: bool = blocks? check_path_slice(@release_path, release_storage);
+                transition release_exists {
+                    true -> |source_lib|::ReadFileOutcome::Ok { buffer: move release_path },
+                    false -> {
+                        let debug_relative: @[u8] = match is_windows {
+                            true -> "target/debug/xtask.exe",
+                            false -> "target/debug/xtask"
+                        };
+                        transition |source_lib|::join_path(repo_root, debug_relative, move release_path) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as debug_path } -> |source_lib|::ReadFileOutcome::Ok { buffer: move debug_path }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_path_slice(
+        path_buffer: @|buffer_lib|::ByteBuffer,
+        raw_bytes: @[u8]
+    ) -> bool
+        blocks?
+        reaches |filesystem_auth|::FilesystemMetadataQuery {
+        transition path_buffer.length <= raw_bytes.length {
+            false -> false,
+            true -> blocks? |source_lib|::host_path_exists(@raw_bytes[0..path_buffer.length])
+        }
+    }
+}
+
+public machine read_stdin_all(
+    output: |buffer_lib|::ByteBuffer
+) -> |source_lib|::ReadFileOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardInput
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::buffer_open(16384u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> |source_lib|::ReadFileOutcome::Failed { buffer: move output },
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer as scratch_buffer } -> {
+            mutable scratch: |buffer_lib|::ByteBuffer = move scratch_buffer;
+            let outcome: |source_lib|::ReadFileOutcome = blocks? stream_stdin_with_scratch(@mutable scratch, move output);
+            |buffer_lib|::buffer_close(move scratch);
+            move outcome
+        }
+    }
+
+    machine stream_stdin_with_scratch(
+        scratch: @mutable |buffer_lib|::ByteBuffer,
+        output: |buffer_lib|::ByteBuffer
+    ) -> |source_lib|::ReadFileOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardInput
+        crashes? Trap
+        crashes? Abort {
+        let scratch_slice: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable scratch.run);
+        transition scratch_slice.length < 16384u64 {
+            true -> |source_lib|::ReadFileOutcome::Failed { buffer: move output },
+            false -> blocks? read_stdin_loop(scratch_slice, move output)
+        }
+    }
+
+    machine read_stdin_loop(
+        scratch: @mutable [u8],
+        output: |buffer_lib|::ByteBuffer
+    ) -> |source_lib|::ReadFileOutcome
+        requires scratch.length >= 16384u64
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardInput
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? |console|::Console::read_stdin_bytes(scratch) {
+            |filesystem|::IoResult::Error { .. } -> |source_lib|::ReadFileOutcome::Failed { buffer: move output },
+            |filesystem|::IoResult::Ok { count } ->
+                match count == 0u64 {
+                    true -> |source_lib|::ReadFileOutcome::Ok { buffer: move output },
+                    false ->
+                        match count <= scratch.length {
+                            false -> |source_lib|::ReadFileOutcome::Failed { buffer: move output },
+                            true ->
+                                match |buffer_lib|::buffer_push_slice(move output, @scratch[0..count]) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> blocks? read_stdin_loop(scratch, move grown)
+                                }
+                        }
+                }
+        }
+    }
+}
+
+machine clamp_read_limit(
+    requested_limit: u64
+) -> u64
+    ensures result >= 1u64 && result <= PIPE_CHUNK_LIMIT
+    reaches none {
+    match requested_limit == 0u64 || requested_limit > PIPE_CHUNK_LIMIT {
+        true -> PIPE_CHUNK_LIMIT,
+        false -> requested_limit
+    }
+}
+
+machine drain_available_limited(
+    pipe: @|console_process|::PipeReader,
+    scratch: @mutable [u8],
+    buffer: |buffer_lib|::ByteBuffer,
+    read_chunk_limit: u64
+) -> DrainStep
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let step_limit: u64 = clamp_read_limit(read_chunk_limit);
+    transition blocks? |console_process|::PipeProbe::available(pipe) {
+        |console_process|::PipeTransferOutcome::Error { kind } ->
+            match kind {
+                |console_process|::ProcessErrorKind::Interrupted -> DrainStep { ok: true, buffer: move buffer },
+                |console_process|::ProcessErrorKind::BrokenPipe -> DrainStep { ok: true, buffer: move buffer },
+                |console_process|::ProcessErrorKind::Closed -> DrainStep { ok: true, buffer: move buffer },
+                _ -> DrainStep { ok: false, buffer: move buffer }
+            },
+        |console_process|::PipeTransferOutcome::Ok { count } ->
+            match count == 0u64 {
+                true -> DrainStep { ok: true, buffer: move buffer },
+                false -> blocks? read_exact_limited(pipe, scratch, move buffer, count, step_limit)
+            }
+    }
+
+    machine read_exact_limited(
+        pipe: @|console_process|::PipeReader,
+        scratch: @mutable [u8],
+        buffer: |buffer_lib|::ByteBuffer,
+        remaining: u64,
+        step_limit: u64
+    ) -> DrainStep
+        requires scratch.length >= PIPE_CHUNK_LIMIT && step_limit <= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition remaining == 0u64 {
+            true -> DrainStep { ok: true, buffer: move buffer },
+            false -> {
+                let wanted: u64 = match remaining <= step_limit {
+                    true -> remaining,
+                    false -> step_limit
+                };
+                transition blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, scratch, wanted) {
+                    |console_process|::PipeTransferOutcome::Error { kind } ->
+                        match kind {
+                            |console_process|::ProcessErrorKind::Interrupted -> blocks? read_exact_limited(pipe, scratch, move buffer, remaining, step_limit),
+                            |console_process|::ProcessErrorKind::BrokenPipe -> DrainStep { ok: true, buffer: move buffer },
+                            |console_process|::ProcessErrorKind::Closed -> DrainStep { ok: true, buffer: move buffer },
+                            _ -> DrainStep { ok: false, buffer: move buffer }
+                        },
+                    |console_process|::PipeTransferOutcome::Ok { count } ->
+                        match count == 0u64 {
+                            true -> DrainStep { ok: true, buffer: move buffer },
+                            false ->
+                                match count <= remaining && count <= PIPE_CHUNK_LIMIT && count <= scratch.length {
+                                    false -> DrainStep { ok: false, buffer: move buffer },
+                                    true ->
+                                        match |buffer_lib|::buffer_push_slice(move buffer, @scratch[0..count]) {
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> DrainStep { ok: false, buffer: move kept },
+                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } ->
+                                                blocks? read_exact_limited(pipe, scratch, move grown, remaining - count, step_limit)
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine drain_until_eof_limited(
+    pipe: @|console_process|::PipeReader,
+    scratch: @mutable [u8],
+    buffer: |buffer_lib|::ByteBuffer,
+    read_chunk_limit: u64
+) -> DrainStep
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let step_limit: u64 = clamp_read_limit(read_chunk_limit);
+    transition blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, scratch, step_limit) {
+        |console_process|::PipeTransferOutcome::Error { kind } ->
+            match kind {
+                |console_process|::ProcessErrorKind::Interrupted -> blocks? drain_until_eof_limited(pipe, scratch, move buffer, step_limit),
+                |console_process|::ProcessErrorKind::BrokenPipe -> DrainStep { ok: true, buffer: move buffer },
+                |console_process|::ProcessErrorKind::Closed -> DrainStep { ok: true, buffer: move buffer },
+                _ -> DrainStep { ok: false, buffer: move buffer }
+            },
+        |console_process|::PipeTransferOutcome::Ok { count } ->
+            match count == 0u64 {
+                true -> DrainStep { ok: true, buffer: move buffer },
+                false ->
+                    match count <= PIPE_CHUNK_LIMIT && count <= scratch.length {
+                        false -> DrainStep { ok: false, buffer: move buffer },
+                        true ->
+                            match |buffer_lib|::buffer_push_slice(move buffer, @scratch[0..count]) {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> DrainStep { ok: false, buffer: move kept },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } ->
+                                    blocks? drain_until_eof_limited(pipe, scratch, move grown, step_limit)
+                            }
+                    }
+            }
+    }
+}
+
+machine poll_child_limited(
+    child: |console_process|::ChildProcess,
+    stdout_pipe: @|console_process|::PipeReader,
+    stderr_pipe: @|console_process|::PipeReader,
+    scratch: @mutable [u8],
+    stdout_buffer: |buffer_lib|::ByteBuffer,
+    stderr_buffer: |buffer_lib|::ByteBuffer,
+    read_chunk_limit: u64,
+    start_ticks: u64,
+    max_ticks: u64,
+    poll_millis: u32
+) -> ProcessRunResult
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let before_bytes: u64 = stdout_buffer.length +% stderr_buffer.length;
+    let wait_state: |console_process|::WaitPollOutcome = |console_process|::ConsoleProcessService::try_wait(move child);
+    let drain_out: DrainStep = blocks? drain_available_limited(stdout_pipe, scratch, move stdout_buffer, read_chunk_limit);
+    let { ok as out_ok, buffer as next_out } = move drain_out;
+    let drain_err: DrainStep = blocks? drain_available(stderr_pipe, scratch, move stderr_buffer);
+    let { ok as err_ok, buffer as next_err } = move drain_err;
+    let after_bytes: u64 = next_out.length +% next_err.length;
+    transition wait_state {
+        |console_process|::WaitPollOutcome::Error { .. } ->
+            ProcessRunResult {
+                ok: false,
+                exited: false,
+                exit_code: 0u32,
+                signaled: false,
+                signal_number: 0u32,
+                stdout_buffer: move next_out,
+                stderr_buffer: move next_err
+            },
+        |console_process|::WaitPollOutcome::Exited { status } -> {
+            let final_out_step: DrainStep = blocks? drain_until_eof_limited(stdout_pipe, scratch, move next_out, read_chunk_limit);
+            let { ok as final_out_ok, buffer as final_out } = move final_out_step;
+            let final_err_step: DrainStep = blocks? drain_until_eof(stderr_pipe, scratch, move next_err);
+            let { ok as final_err_ok, buffer as final_err } = move final_err_step;
+            transition out_ok && err_ok && final_out_ok && final_err_ok {
+                false ->
+                    ProcessRunResult {
+                        ok: false,
+                        exited: false,
+                        exit_code: 0u32,
+                        signaled: false,
+                        signal_number: 0u32,
+                        stdout_buffer: move final_out,
+                        stderr_buffer: move final_err
+                    },
+                true ->
+                    match status {
+                        |console_process|::ExitStatus::Exited { code } ->
+                            ProcessRunResult {
+                                ok: true,
+                                exited: true,
+                                exit_code: code,
+                                signaled: false,
+                                signal_number: 0u32,
+                                stdout_buffer: move final_out,
+                                stderr_buffer: move final_err
+                            },
+                        |console_process|::ExitStatus::Signaled { signal } ->
+                            ProcessRunResult {
+                                ok: true,
+                                exited: false,
+                                exit_code: 0u32,
+                                signaled: true,
+                                signal_number: signal,
+                                stdout_buffer: move final_out,
+                                stderr_buffer: move final_err
+                            },
+                        |console_process|::ExitStatus::Unknown ->
+                            ProcessRunResult {
+                                ok: false,
+                                exited: false,
+                                exit_code: 0u32,
+                                signaled: false,
+                                signal_number: 0u32,
+                                stdout_buffer: move final_out,
+                                stderr_buffer: move final_err
+                            }
+                    }
+            }
+        },
+        |console_process|::WaitPollOutcome::Running { child as live_child } -> {
+            let current_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+            let timed_out: bool = max_ticks > 0u64 && (current_ticks < start_ticks || current_ticks - start_ticks >= max_ticks);
+            transition !out_ok || !err_ok || timed_out {
+                true -> {
+                    _ = blocks? |console_process|::ConsoleProcessService::terminate(move live_child);
+                    ProcessRunResult {
+                        ok: false,
+                        exited: false,
+                        exit_code: 0u32,
+                        signaled: false,
+                        signal_number: 0u32,
+                        stdout_buffer: move next_out,
+                        stderr_buffer: move next_err
+                    }
+                },
+                false -> {
+                    blocks? |time_host|::TimeHost::sleep(poll_millis);
+                    let next_millis: u32 = next_poll_millis(poll_millis, after_bytes > before_bytes);
+                    blocks? poll_child_limited(
+                        move live_child,
+                        stdout_pipe,
+                        stderr_pipe,
+                        scratch,
+                        move next_out,
+                        move next_err,
+                        read_chunk_limit,
+                        start_ticks,
+                        max_ticks,
+                        next_millis
+                    )
+                }
+            }
+        }
+    }
+}
+
+public machine execute_pipe_chunks(
+    executable: @[u8],
+    chunks: @[@[u8]],
+    read_chunk_limit: u64,
+    timeout_seconds: u64
+) -> ProcessRunResult
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let empty_arguments: [@[u8]; 0] = [];
+    let empty_environment: [@[u8]; 0] = [];
+    let stdio_config: |console_process|::StdioConfig = |console_process|::StdioConfig {
+        stdin: |console_process|::StreamMode::Pipe,
+        stdout: |console_process|::StreamMode::Pipe,
+        stderr: |console_process|::StreamMode::Pipe
+    };
+    transition |buffer_lib|::buffer_open(4096u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed ->
+            ProcessRunResult {
+                ok: false,
+                exited: false,
+                exit_code: 0u32,
+                signaled: false,
+                signal_number: 0u32,
+                stdout_buffer: open_empty_buffer(),
+                stderr_buffer: open_empty_buffer()
+            },
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer as out_buffer } -> {
+            transition |buffer_lib|::buffer_open(4096u64) {
+                |buffer_lib|::BufferOpenOutcome::Failed -> {
+                    |buffer_lib|::buffer_close(move out_buffer);
+                    ProcessRunResult {
+                        ok: false,
+                        exited: false,
+                        exit_code: 0u32,
+                        signaled: false,
+                        signal_number: 0u32,
+                        stdout_buffer: open_empty_buffer(),
+                        stderr_buffer: open_empty_buffer()
+                    }
+                },
+                |buffer_lib|::BufferOpenOutcome::Ok { buffer as err_buffer } -> {
+                    transition blocks? |console_process|::ConsoleProcessService::spawn(
+                            executable,
+                            @empty_arguments[..],
+                            "",
+                            @empty_environment[..],
+                            stdio_config
+                        ) {
+                        |console_process|::SpawnOutcome::Error { .. } ->
+                            ProcessRunResult {
+                                ok: false,
+                                exited: false,
+                                exit_code: 0u32,
+                                signaled: false,
+                                signal_number: 0u32,
+                                stdout_buffer: move out_buffer,
+                                stderr_buffer: move err_buffer
+                            },
+                        |console_process|::SpawnOutcome::Ok { child } ->
+                            blocks? drive_chunked_child(move child, chunks, read_chunk_limit, timeout_seconds, move out_buffer, move err_buffer)
+                    }
+                }
+            }
+        }
+    }
+
+    machine drive_chunked_child(
+        child: |console_process|::SpawnedChild,
+        chunks: @[@[u8]],
+        read_chunk_limit: u64,
+        timeout_seconds: u64,
+        stdout_buffer: |buffer_lib|::ByteBuffer,
+        stderr_buffer: |buffer_lib|::ByteBuffer
+    ) -> ProcessRunResult
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let |console_process|::SpawnedChild {
+            process as process_handle,
+            stdin as stdin_pipe,
+            stdout as stdout_pipe,
+            stderr as stderr_pipe
+        } = move child;
+        let ticks_per_second: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
+        let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+        let max_ticks: u64 = match timeout_seconds == 0u64 {
+            true -> 0u64,
+            false -> ticks_per_second *| timeout_seconds
+        };
+        transition |buffer_lib|::buffer_open(PIPE_CHUNK_LIMIT) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> {
+                _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+                _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
+                _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+                _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+                ProcessRunResult {
+                    ok: false,
+                    exited: false,
+                    exit_code: 0u32,
+                    signaled: false,
+                    signal_number: 0u32,
+                    stdout_buffer: move stdout_buffer,
+                    stderr_buffer: move stderr_buffer
+                }
+            },
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as scratch_buffer } -> {
+                mutable scratch: |buffer_lib|::ByteBuffer = move scratch_buffer;
+                let scratch_slice: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable scratch.run);
+                transition scratch_slice.length < PIPE_CHUNK_LIMIT {
+                    true -> {
+                        |buffer_lib|::buffer_close(move scratch);
+                        _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+                        _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
+                        _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+                        _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+                        ProcessRunResult {
+                            ok: false,
+                            exited: false,
+                            exit_code: 0u32,
+                            signaled: false,
+                            signal_number: 0u32,
+                            stdout_buffer: move stdout_buffer,
+                            stderr_buffer: move stderr_buffer
+                        }
+                    },
+                    false -> {
+                        let streamed: DualDrainResult = blocks? write_chunks_and_drain(
+                            @stdin_pipe,
+                            chunks,
+                            0u64,
+                            @stdout_pipe,
+                            @stderr_pipe,
+                            scratch_slice,
+                            read_chunk_limit,
+                            move stdout_buffer,
+                            move stderr_buffer
+                        );
+                        _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+                        let {
+                            ok as stream_ok,
+                            stdout_buffer as next_out,
+                            stderr_buffer as next_err
+                        } = move streamed;
+                        transition !stream_ok {
+                            true -> {
+                                |buffer_lib|::buffer_close(move scratch);
+                                _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
+                                _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+                                _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+                                ProcessRunResult {
+                                    ok: false,
+                                    exited: false,
+                                    exit_code: 0u32,
+                                    signaled: false,
+                                    signal_number: 0u32,
+                                    stdout_buffer: move next_out,
+                                    stderr_buffer: move next_err
+                                }
+                            },
+                            false -> {
+                                let result: ProcessRunResult = blocks? poll_child_limited(
+                                    move process_handle,
+                                    @stdout_pipe,
+                                    @stderr_pipe,
+                                    scratch_slice,
+                                    move next_out,
+                                    move next_err,
+                                    read_chunk_limit,
+                                    start_ticks,
+                                    max_ticks,
+                                    INITIAL_POLL_MILLIS
+                                );
+                                |buffer_lib|::buffer_close(move scratch);
+                                _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+                                _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+                                result
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_chunks_and_drain(
+        stdin_pipe: @|console_process|::PipeWriter,
+        chunks: @[@[u8]],
+        chunk_index: u64,
+        stdout_pipe: @|console_process|::PipeReader,
+        stderr_pipe: @|console_process|::PipeReader,
+        scratch: @mutable [u8],
+        read_chunk_limit: u64,
+        stdout_buffer: |buffer_lib|::ByteBuffer,
+        stderr_buffer: |buffer_lib|::ByteBuffer
+    ) -> DualDrainResult
+        requires chunk_index <= chunks.length && scratch.length >= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition chunk_index == chunks.length {
+            true -> DualDrainResult {
+                    ok: true,
+                    stdout_buffer: move stdout_buffer,
+                    stderr_buffer: move stderr_buffer
+                },
+            false -> {
+                let write_outcome: WritePipeOutcome = blocks? write_all_pipe(stdin_pipe, chunks[chunk_index], 0u64);
+                let drain_step: DrainStep = blocks? drain_available_limited(stdout_pipe, scratch, move stdout_buffer, read_chunk_limit);
+                let { ok as drain_ok, buffer as next_out } = move drain_step;
+                let drain_err: DrainStep = blocks? drain_available(stderr_pipe, scratch, move stderr_buffer);
+                let { ok as err_ok, buffer as next_err } = move drain_err;
+                transition !write_outcome.ok || !drain_ok || !err_ok {
+                    true -> DualDrainResult {
+                            ok: false,
+                            stdout_buffer: move next_out,
+                            stderr_buffer: move next_err
+                        },
+                    false ->
+                        match write_outcome.broken_pipe {
+                            true -> DualDrainResult {
+                                    ok: true,
+                                    stdout_buffer: move next_out,
+                                    stderr_buffer: move next_err
+                                },
+                            false ->
+                                blocks? write_chunks_and_drain(
+                                    stdin_pipe,
+                                    chunks,
+                                    chunk_index + 1u64,
+                                    stdout_pipe,
+                                    stderr_pipe,
+                                    scratch,
+                                    read_chunk_limit,
+                                    move next_out,
+                                    move next_err
+                                )
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine execute_streaming_repeat(
+    executable: @[u8],
+    prefix_bytes: @[u8],
+    repeat_byte: u8,
+    repeat_count: u64,
+    suffix_bytes: @[u8],
+    timeout_seconds: u64
+) -> ProcessRunResult
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let empty_arguments: [@[u8]; 0] = [];
+    let empty_environment: [@[u8]; 0] = [];
+    let stdio_config: |console_process|::StdioConfig = |console_process|::StdioConfig {
+        stdin: |console_process|::StreamMode::Pipe,
+        stdout: |console_process|::StreamMode::Pipe,
+        stderr: |console_process|::StreamMode::Pipe
+    };
+    transition |buffer_lib|::buffer_open(4096u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed ->
+            ProcessRunResult {
+                ok: false,
+                exited: false,
+                exit_code: 0u32,
+                signaled: false,
+                signal_number: 0u32,
+                stdout_buffer: open_empty_buffer(),
+                stderr_buffer: open_empty_buffer()
+            },
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer as out_buffer } -> {
+            transition |buffer_lib|::buffer_open(4096u64) {
+                |buffer_lib|::BufferOpenOutcome::Failed -> {
+                    |buffer_lib|::buffer_close(move out_buffer);
+                    ProcessRunResult {
+                        ok: false,
+                        exited: false,
+                        exit_code: 0u32,
+                        signaled: false,
+                        signal_number: 0u32,
+                        stdout_buffer: open_empty_buffer(),
+                        stderr_buffer: open_empty_buffer()
+                    }
+                },
+                |buffer_lib|::BufferOpenOutcome::Ok { buffer as err_buffer } -> {
+                    transition blocks? |console_process|::ConsoleProcessService::spawn(
+                            executable,
+                            @empty_arguments[..],
+                            "",
+                            @empty_environment[..],
+                            stdio_config
+                        ) {
+                        |console_process|::SpawnOutcome::Error { .. } ->
+                            ProcessRunResult {
+                                ok: false,
+                                exited: false,
+                                exit_code: 0u32,
+                                signaled: false,
+                                signal_number: 0u32,
+                                stdout_buffer: move out_buffer,
+                                stderr_buffer: move err_buffer
+                            },
+                        |console_process|::SpawnOutcome::Ok { child } ->
+                            blocks? drive_repeat_child(
+                                move child,
+                                prefix_bytes,
+                                repeat_byte,
+                                repeat_count,
+                                suffix_bytes,
+                                timeout_seconds,
+                                move out_buffer,
+                                move err_buffer
+                            )
+                    }
+                }
+            }
+        }
+    }
+
+    machine drive_repeat_child(
+        child: |console_process|::SpawnedChild,
+        prefix_bytes: @[u8],
+        repeat_byte: u8,
+        repeat_count: u64,
+        suffix_bytes: @[u8],
+        timeout_seconds: u64,
+        stdout_buffer: |buffer_lib|::ByteBuffer,
+        stderr_buffer: |buffer_lib|::ByteBuffer
+    ) -> ProcessRunResult
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let |console_process|::SpawnedChild {
+            process as process_handle,
+            stdin as stdin_pipe,
+            stdout as stdout_pipe,
+            stderr as stderr_pipe
+        } = move child;
+        let ticks_per_second: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
+        let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+        let max_ticks: u64 = match timeout_seconds == 0u64 {
+            true -> 0u64,
+            false -> ticks_per_second *| timeout_seconds
+        };
+        transition |buffer_lib|::buffer_open(PIPE_CHUNK_LIMIT) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> {
+                _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+                _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
+                _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+                _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+                ProcessRunResult {
+                    ok: false,
+                    exited: false,
+                    exit_code: 0u32,
+                    signaled: false,
+                    signal_number: 0u32,
+                    stdout_buffer: move stdout_buffer,
+                    stderr_buffer: move stderr_buffer
+                }
+            },
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as scratch_buffer } -> {
+                mutable scratch: |buffer_lib|::ByteBuffer = move scratch_buffer;
+                let scratch_slice: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable scratch.run);
+                transition scratch_slice.length < PIPE_CHUNK_LIMIT {
+                    true -> {
+                        |buffer_lib|::buffer_close(move scratch);
+                        _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+                        _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
+                        _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+                        _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+                        ProcessRunResult {
+                            ok: false,
+                            exited: false,
+                            exit_code: 0u32,
+                            signaled: false,
+                            signal_number: 0u32,
+                            stdout_buffer: move stdout_buffer,
+                            stderr_buffer: move stderr_buffer
+                        }
+                    },
+                    false -> {
+                        let prefix_result: DualDrainResult = blocks? write_stdin_interleaved(
+                            @stdin_pipe,
+                            prefix_bytes,
+                            0u64,
+                            @stdout_pipe,
+                            @stderr_pipe,
+                            scratch_slice,
+                            move stdout_buffer,
+                            move stderr_buffer
+                        );
+                        let {
+                            ok as prefix_ok,
+                            stdout_buffer as out_after_prefix,
+                            stderr_buffer as err_after_prefix
+                        } = move prefix_result;
+                        let repeat_result: DualDrainResult = match prefix_ok {
+                            false -> DualDrainResult {
+                                    ok: false,
+                                    stdout_buffer: move out_after_prefix,
+                                    stderr_buffer: move err_after_prefix
+                                },
+                            true ->
+                                blocks? write_repeated_interleaved(
+                                    @stdin_pipe,
+                                    repeat_byte,
+                                    repeat_count,
+                                    @stdout_pipe,
+                                    @stderr_pipe,
+                                    scratch_slice,
+                                    move out_after_prefix,
+                                    move err_after_prefix
+                                )
+                        };
+                        let {
+                            ok as repeat_ok,
+                            stdout_buffer as out_after_repeat,
+                            stderr_buffer as err_after_repeat
+                        } = move repeat_result;
+                        let suffix_result: DualDrainResult = match repeat_ok {
+                            false -> DualDrainResult {
+                                    ok: false,
+                                    stdout_buffer: move out_after_repeat,
+                                    stderr_buffer: move err_after_repeat
+                                },
+                            true ->
+                                blocks? write_stdin_interleaved(
+                                    @stdin_pipe,
+                                    suffix_bytes,
+                                    0u64,
+                                    @stdout_pipe,
+                                    @stderr_pipe,
+                                    scratch_slice,
+                                    move out_after_repeat,
+                                    move err_after_repeat
+                                )
+                        };
+                        _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+                        let {
+                            ok as write_ok,
+                            stdout_buffer as final_write_out,
+                            stderr_buffer as final_write_err
+                        } = move suffix_result;
+                        transition write_ok {
+                            false -> {
+                                |buffer_lib|::buffer_close(move scratch);
+                                _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
+                                _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+                                _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+                                ProcessRunResult {
+                                    ok: false,
+                                    exited: false,
+                                    exit_code: 0u32,
+                                    signaled: false,
+                                    signal_number: 0u32,
+                                    stdout_buffer: move final_write_out,
+                                    stderr_buffer: move final_write_err
+                                }
+                            },
+                            true -> {
+                                let result: ProcessRunResult = blocks? poll_child_until_exit(
+                                    move process_handle,
+                                    @stdout_pipe,
+                                    @stderr_pipe,
+                                    scratch_slice,
+                                    move final_write_out,
+                                    move final_write_err,
+                                    start_ticks,
+                                    max_ticks,
+                                    INITIAL_POLL_MILLIS
+                                );
+                                |buffer_lib|::buffer_close(move scratch);
+                                _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+                                _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+                                result
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_repeated_interleaved(
+        pipe: @|console_process|::PipeWriter,
+        repeat_byte: u8,
+        remaining_count: u64,
+        stdout_pipe: @|console_process|::PipeReader,
+        stderr_pipe: @|console_process|::PipeReader,
+        scratch: @mutable [u8],
+        stdout_buffer: |buffer_lib|::ByteBuffer,
+        stderr_buffer: |buffer_lib|::ByteBuffer
+    ) -> DualDrainResult
+        requires scratch.length >= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::buffer_open(PIPE_CHUNK_LIMIT) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> DualDrainResult {
+                    ok: false,
+                    stdout_buffer: move stdout_buffer,
+                    stderr_buffer: move stderr_buffer
+                },
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as fill_buffer } -> {
+                mutable fill_buffer: |buffer_lib|::ByteBuffer = move fill_buffer;
+                let fill_slice: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable fill_buffer.run);
+                let result: DualDrainResult = match fill_slice.length < PIPE_CHUNK_LIMIT {
+                    true -> DualDrainResult {
+                            ok: false,
+                            stdout_buffer: move stdout_buffer,
+                            stderr_buffer: move stderr_buffer
+                        },
+                    false -> {
+                        fill_chunk(@mutable fill_slice[0..PIPE_CHUNK_LIMIT], repeat_byte, 0u64);
+                        blocks? stream_repeat(
+                            pipe,
+                            @fill_slice[0..PIPE_CHUNK_LIMIT],
+                            remaining_count,
+                            stdout_pipe,
+                            stderr_pipe,
+                            scratch,
+                            move stdout_buffer,
+                            move stderr_buffer
+                        )
+                    }
+                };
+                |buffer_lib|::buffer_close(move fill_buffer);
+                move result
+            }
+        }
+
+        machine fill_chunk(
+            target: @mutable [u8],
+            fill_byte: u8,
+            fill_index: u64
+        )
+            requires fill_index <= target.length
+            terminates by target.length - fill_index
+            reaches none {
+            transition fill_index == target.length {
+                true -> {},
+                false -> {
+                    target [fill_index] = fill_byte;
+                    fill_chunk(target, fill_byte, fill_index + 1u64)
+                }
+            }
+        }
+
+        machine stream_repeat(
+            pipe: @|console_process|::PipeWriter,
+            chunk_slice: @[u8],
+            remaining: u64,
+            stdout_pipe: @|console_process|::PipeReader,
+            stderr_pipe: @|console_process|::PipeReader,
+            scratch: @mutable [u8],
+            stdout_buffer: |buffer_lib|::ByteBuffer,
+            stderr_buffer: |buffer_lib|::ByteBuffer
+        ) -> DualDrainResult
+            requires scratch.length >= PIPE_CHUNK_LIMIT
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let drain_out: DrainStep = blocks? drain_available(stdout_pipe, scratch, move stdout_buffer);
+            let { ok as out_ok, buffer as next_out } = move drain_out;
+            let drain_err: DrainStep = blocks? drain_available(stderr_pipe, scratch, move stderr_buffer);
+            let { ok as err_ok, buffer as next_err } = move drain_err;
+            transition !out_ok || !err_ok {
+                true -> DualDrainResult {
+                        ok: false,
+                        stdout_buffer: move next_out,
+                        stderr_buffer: move next_err
+                    },
+                false -> {
+                    transition remaining == 0u64 {
+                        true -> DualDrainResult {
+                                ok: true,
+                                stdout_buffer: move next_out,
+                                stderr_buffer: move next_err
+                            },
+                        false -> {
+                            let batch_size: u64 = match remaining <= chunk_slice.length {
+                                true -> remaining,
+                                false -> chunk_slice.length
+                            };
+                            let outcome: WritePipeOutcome = blocks? write_all_pipe(pipe, @chunk_slice[0..batch_size], 0u64);
+                            transition !outcome.ok {
+                                true -> DualDrainResult {
+                                        ok: false,
+                                        stdout_buffer: move next_out,
+                                        stderr_buffer: move next_err
+                                    },
+                                false ->
+                                    match outcome.broken_pipe {
+                                        true -> DualDrainResult {
+                                                ok: true,
+                                                stdout_buffer: move next_out,
+                                                stderr_buffer: move next_err
+                                            },
+                                        false ->
+                                            blocks? stream_repeat(
+                                                pipe,
+                                                chunk_slice,
+                                                remaining - batch_size,
+                                                stdout_pipe,
+                                                stderr_pipe,
+                                                scratch,
+                                                move next_out,
+                                                move next_err
+                                            )
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine execute_streaming_to_file(
+    executable: @[u8],
+    stdin_bytes: @[u8],
+    output_file_path: @[u8],
+    timeout_seconds: u64
+) -> StreamingFileResult
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    transition !|byte_observation|::no_nul(output_file_path) {
+        true ->
+            StreamingFileResult {
+                ok: false,
+                exited: false,
+                exit_code: 0u32,
+                signaled: false,
+                signal_number: 0u32,
+                stdout_byte_count: 0u64,
+                stderr_buffer: open_empty_buffer()
+            },
+        false -> blocks? open_and_stream(executable, stdin_bytes, output_file_path as + |filesystem_paths|::Path, timeout_seconds)
+    }
+
+    machine open_and_stream(
+        executable: @[u8],
+        stdin_bytes: @[u8],
+        output_path: @[u8] in |filesystem_paths|::Path,
+        timeout_seconds: u64
+    ) -> StreamingFileResult
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let empty_arguments: [@[u8]; 0] = [];
+        let empty_environment: [@[u8]; 0] = [];
+        let stdio_config: |console_process|::StdioConfig = |console_process|::StdioConfig {
+            stdin: |console_process|::StreamMode::Pipe,
+            stdout: |console_process|::StreamMode::Pipe,
+            stderr: |console_process|::StreamMode::Pipe
+        };
+        transition blocks? |filesystem|::Filesystem::create(output_path) {
+            |filesystem|::OpenResult::Error { .. } ->
+                StreamingFileResult {
+                    ok: false,
+                    exited: false,
+                    exit_code: 0u32,
+                    signaled: false,
+                    signal_number: 0u32,
+                    stdout_byte_count: 0u64,
+                    stderr_buffer: open_empty_buffer()
+                },
+            |filesystem|::OpenResult::Ok { file as output_file } -> {
+                transition |buffer_lib|::buffer_open(4096u64) {
+                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                        _ = blocks? |filesystem|::Filesystem::close(output_file);
+                        StreamingFileResult {
+                            ok: false,
+                            exited: false,
+                            exit_code: 0u32,
+                            signaled: false,
+                            signal_number: 0u32,
+                            stdout_byte_count: 0u64,
+                            stderr_buffer: open_empty_buffer()
+                        }
+                    },
+                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as err_buffer } -> {
+                        transition blocks? |console_process|::ConsoleProcessService::spawn(
+                                executable,
+                                @empty_arguments[..],
+                                "",
+                                @empty_environment[..],
+                                stdio_config
+                            ) {
+                            |console_process|::SpawnOutcome::Error { .. } -> {
+                                _ = blocks? |filesystem|::Filesystem::close(output_file);
+                                StreamingFileResult {
+                                    ok: false,
+                                    exited: false,
+                                    exit_code: 0u32,
+                                    signaled: false,
+                                    signal_number: 0u32,
+                                    stdout_byte_count: 0u64,
+                                    stderr_buffer: move err_buffer
+                                }
+                            },
+                            |console_process|::SpawnOutcome::Ok { child } -> {
+                                let result: StreamingFileResult = blocks? drive_to_file_child(
+                                    move child,
+                                    stdin_bytes,
+                                    output_file,
+                                    timeout_seconds,
+                                    move err_buffer
+                                );
+                                _ = blocks? |filesystem|::Filesystem::close(output_file);
+                                result
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine drive_to_file_child(
+        child: |console_process|::SpawnedChild,
+        stdin_bytes: @[u8],
+        output_file: |filesystem|::File,
+        timeout_seconds: u64,
+        stderr_buffer: |buffer_lib|::ByteBuffer
+    ) -> StreamingFileResult
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentWrite
+        crashes? Trap
+        crashes? Abort {
+        let |console_process|::SpawnedChild {
+            process as process_handle,
+            stdin as stdin_pipe,
+            stdout as stdout_pipe,
+            stderr as stderr_pipe
+        } = move child;
+        let ticks_per_second: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
+        let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+        let max_ticks: u64 = match timeout_seconds == 0u64 {
+            true -> 0u64,
+            false -> ticks_per_second *| timeout_seconds
+        };
+        transition |buffer_lib|::buffer_open(PIPE_CHUNK_LIMIT) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> {
+                _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+                _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
+                _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+                _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+                StreamingFileResult {
+                    ok: false,
+                    exited: false,
+                    exit_code: 0u32,
+                    signaled: false,
+                    signal_number: 0u32,
+                    stdout_byte_count: 0u64,
+                    stderr_buffer: move stderr_buffer
+                }
+            },
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as scratch_buffer } -> {
+                mutable scratch: |buffer_lib|::ByteBuffer = move scratch_buffer;
+                let scratch_slice: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable scratch.run);
+                transition scratch_slice.length < PIPE_CHUNK_LIMIT {
+                    true -> {
+                        |buffer_lib|::buffer_close(move scratch);
+                        _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+                        _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
+                        _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+                        _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+                        StreamingFileResult {
+                            ok: false,
+                            exited: false,
+                            exit_code: 0u32,
+                            signaled: false,
+                            signal_number: 0u32,
+                            stdout_byte_count: 0u64,
+                            stderr_buffer: move stderr_buffer
+                        }
+                    },
+                    false -> {
+                        let stream_outcome: FileDrainWriteResult = blocks? write_stdin_interleaved_to_file(
+                            @stdin_pipe,
+                            stdin_bytes,
+                            0u64,
+                            @stdout_pipe,
+                            @stderr_pipe,
+                            output_file,
+                            0u64,
+                            scratch_slice,
+                            move stderr_buffer
+                        );
+                        _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+                        let {
+                            ok as write_ok,
+                            byte_count as written_so_far,
+                            stderr_buffer as next_err
+                        } = move stream_outcome;
+                        transition write_ok {
+                            false -> {
+                                |buffer_lib|::buffer_close(move scratch);
+                                _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
+                                _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+                                _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+                                StreamingFileResult {
+                                    ok: false,
+                                    exited: false,
+                                    exit_code: 0u32,
+                                    signaled: false,
+                                    signal_number: 0u32,
+                                    stdout_byte_count: written_so_far,
+                                    stderr_buffer: move next_err
+                                }
+                            },
+                            true -> {
+                                let result: StreamingFileResult = blocks? poll_child_to_file(
+                                    move process_handle,
+                                    @stdout_pipe,
+                                    @stderr_pipe,
+                                    output_file,
+                                    scratch_slice,
+                                    written_so_far,
+                                    move next_err,
+                                    start_ticks,
+                                    max_ticks,
+                                    INITIAL_POLL_MILLIS
+                                );
+                                |buffer_lib|::buffer_close(move scratch);
+                                _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+                                _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+                                result
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_stdin_interleaved_to_file(
+        stdin_pipe: @|console_process|::PipeWriter,
+        stdin_bytes: @[u8],
+        offset: u64,
+        stdout_pipe: @|console_process|::PipeReader,
+        stderr_pipe: @|console_process|::PipeReader,
+        output_file: |filesystem|::File,
+        written_total: u64,
+        scratch: @mutable [u8],
+        stderr_buffer: |buffer_lib|::ByteBuffer
+    ) -> FileDrainWriteResult
+        requires offset <= stdin_bytes.length && scratch.length >= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentWrite
+        crashes? Trap
+        crashes? Abort {
+        let drain_out: DrainFileStep = blocks? drain_pipe_to_file_available(stdout_pipe, output_file, scratch, written_total);
+        let drain_err: DrainStep = blocks? drain_available(stderr_pipe, scratch, move stderr_buffer);
+        let { ok as err_ok, buffer as next_err } = move drain_err;
+        transition !drain_out.ok || !err_ok {
+            true -> FileDrainWriteResult {
+                    ok: false,
+                    byte_count: drain_out.byte_count,
+                    stderr_buffer: move next_err
+                },
+            false -> {
+                transition offset < stdin_bytes.length {
+                    false -> FileDrainWriteResult {
+                            ok: true,
+                            byte_count: drain_out.byte_count,
+                            stderr_buffer: move next_err
+                        },
+                    true -> {
+                        let remaining: u64 = stdin_bytes.length - offset;
+                        let chunk_size: u64 = match remaining <= PIPE_CHUNK_LIMIT {
+                            true -> remaining,
+                            false -> PIPE_CHUNK_LIMIT
+                        };
+                        transition blocks? |console_process|::ConsoleProcessService::write_pipe(stdin_pipe, @stdin_bytes[offset..offset + chunk_size]) {
+                            |console_process|::PipeTransferOutcome::Error { kind } ->
+                                match kind {
+                                    |console_process|::ProcessErrorKind::Interrupted ->
+                                        blocks? write_stdin_interleaved_to_file(
+                                            stdin_pipe,
+                                            stdin_bytes,
+                                            offset,
+                                            stdout_pipe,
+                                            stderr_pipe,
+                                            output_file,
+                                            drain_out.byte_count,
+                                            scratch,
+                                            move next_err
+                                        ),
+                                    |console_process|::ProcessErrorKind::BrokenPipe ->
+                                        FileDrainWriteResult {
+                                            ok: true,
+                                            byte_count: drain_out.byte_count,
+                                            stderr_buffer: move next_err
+                                        },
+                                    |console_process|::ProcessErrorKind::Closed ->
+                                        FileDrainWriteResult {
+                                            ok: true,
+                                            byte_count: drain_out.byte_count,
+                                            stderr_buffer: move next_err
+                                        },
+                                    _ -> FileDrainWriteResult {
+                                            ok: false,
+                                            byte_count: drain_out.byte_count,
+                                            stderr_buffer: move next_err
+                                        }
+                                },
+                            |console_process|::PipeTransferOutcome::Ok { count } ->
+                                match count > 0u64 && count <= remaining {
+                                    false -> FileDrainWriteResult {
+                                            ok: false,
+                                            byte_count: drain_out.byte_count,
+                                            stderr_buffer: move next_err
+                                        },
+                                    true ->
+                                        blocks? write_stdin_interleaved_to_file(
+                                            stdin_pipe,
+                                            stdin_bytes,
+                                            offset + count,
+                                            stdout_pipe,
+                                            stderr_pipe,
+                                            output_file,
+                                            drain_out.byte_count,
+                                            scratch,
+                                            move next_err
+                                        )
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_all_file_bytes(
+        file: |filesystem|::File,
+        bytes: @[u8],
+        offset: u64
+    ) -> bool
+        requires offset <= bytes.length
+        blocks?
+        terminates?
+        reaches |filesystem_auth|::FilesystemContentWrite {
+        transition offset == bytes.length {
+            true -> true,
+            false -> {
+                transition blocks? |filesystem|::Filesystem::write(file, @bytes[offset..bytes.length]) {
+                    |filesystem|::IoResult::Error { .. } -> false,
+                    |filesystem|::IoResult::Ok { count } ->
+                        match count == 0u64 || count > bytes.length - offset {
+                            true -> false,
+                            false -> blocks? write_all_file_bytes(file, bytes, offset + count)
+                        }
+                }
+            }
+        }
+    }
+
+    machine drain_pipe_to_file_available(
+        pipe: @|console_process|::PipeReader,
+        file: |filesystem|::File,
+        scratch: @mutable [u8],
+        written_total: u64
+    ) -> DrainFileStep
+        requires scratch.length >= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |filesystem_auth|::FilesystemContentWrite {
+        transition blocks? |console_process|::PipeProbe::available(pipe) {
+            |console_process|::PipeTransferOutcome::Error { kind } ->
+                match kind {
+                    |console_process|::ProcessErrorKind::Interrupted -> DrainFileStep { ok: true, byte_count: written_total },
+                    |console_process|::ProcessErrorKind::BrokenPipe -> DrainFileStep { ok: true, byte_count: written_total },
+                    |console_process|::ProcessErrorKind::Closed -> DrainFileStep { ok: true, byte_count: written_total },
+                    _ -> DrainFileStep { ok: false, byte_count: written_total }
+                },
+            |console_process|::PipeTransferOutcome::Ok { count } ->
+                match count == 0u64 {
+                    true -> DrainFileStep { ok: true, byte_count: written_total },
+                    false -> blocks? stream_exact_to_file(pipe, file, scratch, count, written_total)
+                }
+        }
+
+        machine stream_exact_to_file(
+            pipe: @|console_process|::PipeReader,
+            file: |filesystem|::File,
+            scratch: @mutable [u8],
+            remaining: u64,
+            written_total: u64
+        ) -> DrainFileStep
+            requires scratch.length >= PIPE_CHUNK_LIMIT
+            blocks?
+            terminates?
+            reaches |filesystem_auth|::FilesystemContentWrite {
+            transition remaining == 0u64 {
+                true -> DrainFileStep { ok: true, byte_count: written_total },
+                false -> {
+                    let wanted: u64 = match remaining <= PIPE_CHUNK_LIMIT {
+                        true -> remaining,
+                        false -> PIPE_CHUNK_LIMIT
+                    };
+                    transition blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, scratch, wanted) {
+                        |console_process|::PipeTransferOutcome::Error { kind } ->
+                            match kind {
+                                |console_process|::ProcessErrorKind::Interrupted -> blocks? stream_exact_to_file(pipe, file, scratch, remaining, written_total),
+                                |console_process|::ProcessErrorKind::BrokenPipe -> DrainFileStep { ok: true, byte_count: written_total },
+                                |console_process|::ProcessErrorKind::Closed -> DrainFileStep { ok: true, byte_count: written_total },
+                                _ -> DrainFileStep { ok: false, byte_count: written_total }
+                            },
+                        |console_process|::PipeTransferOutcome::Ok { count } ->
+                            match count == 0u64 {
+                                true -> DrainFileStep { ok: true, byte_count: written_total },
+                                false ->
+                                    match count <= remaining && count <= PIPE_CHUNK_LIMIT && count <= scratch.length {
+                                        false -> DrainFileStep { ok: false, byte_count: written_total },
+                                        true ->
+                                            match blocks? write_all_file_bytes(file, @scratch[0..count], 0u64) {
+                                                false -> DrainFileStep { ok: false, byte_count: written_total },
+                                                true -> blocks? stream_exact_to_file(pipe, file, scratch, remaining - count, written_total +% count)
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine drain_pipe_to_file_eof(
+        pipe: @|console_process|::PipeReader,
+        file: |filesystem|::File,
+        scratch: @mutable [u8],
+        written_total: u64
+    ) -> DrainFileStep
+        requires scratch.length >= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |filesystem_auth|::FilesystemContentWrite {
+        transition blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, scratch, PIPE_CHUNK_LIMIT) {
+            |console_process|::PipeTransferOutcome::Error { kind } ->
+                match kind {
+                    |console_process|::ProcessErrorKind::Interrupted -> blocks? drain_pipe_to_file_eof(pipe, file, scratch, written_total),
+                    |console_process|::ProcessErrorKind::BrokenPipe -> DrainFileStep { ok: true, byte_count: written_total },
+                    |console_process|::ProcessErrorKind::Closed -> DrainFileStep { ok: true, byte_count: written_total },
+                    _ -> DrainFileStep { ok: false, byte_count: written_total }
+                },
+            |console_process|::PipeTransferOutcome::Ok { count } ->
+                match count == 0u64 {
+                    true -> DrainFileStep { ok: true, byte_count: written_total },
+                    false ->
+                        match count <= PIPE_CHUNK_LIMIT && count <= scratch.length {
+                            false -> DrainFileStep { ok: false, byte_count: written_total },
+                            true ->
+                                match blocks? write_all_file_bytes(file, @scratch[0..count], 0u64) {
+                                    false -> DrainFileStep { ok: false, byte_count: written_total },
+                                    true -> blocks? drain_pipe_to_file_eof(pipe, file, scratch, written_total +% count)
+                                }
+                        }
+                }
+        }
+    }
+
+    machine poll_child_to_file(
+        child: |console_process|::ChildProcess,
+        stdout_pipe: @|console_process|::PipeReader,
+        stderr_pipe: @|console_process|::PipeReader,
+        output_file: |filesystem|::File,
+        scratch: @mutable [u8],
+        written_total: u64,
+        stderr_buffer: |buffer_lib|::ByteBuffer,
+        start_ticks: u64,
+        max_ticks: u64,
+        poll_millis: u32
+    ) -> StreamingFileResult
+        requires scratch.length >= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentWrite
+        crashes? Trap
+        crashes? Abort {
+        let before_bytes: u64 = written_total +% stderr_buffer.length;
+        let wait_state: |console_process|::WaitPollOutcome = |console_process|::ConsoleProcessService::try_wait(move child);
+        let drain_out: DrainFileStep = blocks? drain_pipe_to_file_available(stdout_pipe, output_file, scratch, written_total);
+        let drain_err: DrainStep = blocks? drain_available(stderr_pipe, scratch, move stderr_buffer);
+        let { ok as err_ok, buffer as next_err } = move drain_err;
+        let after_bytes: u64 = drain_out.byte_count +% next_err.length;
+        transition wait_state {
+            |console_process|::WaitPollOutcome::Error { .. } ->
+                StreamingFileResult {
+                    ok: false,
+                    exited: false,
+                    exit_code: 0u32,
+                    signaled: false,
+                    signal_number: 0u32,
+                    stdout_byte_count: drain_out.byte_count,
+                    stderr_buffer: move next_err
+                },
+            |console_process|::WaitPollOutcome::Exited { status } -> {
+                let final_out: DrainFileStep = blocks? drain_pipe_to_file_eof(stdout_pipe, output_file, scratch, drain_out.byte_count);
+                let final_err_step: DrainStep = blocks? drain_until_eof(stderr_pipe, scratch, move next_err);
+                let { ok as final_err_ok, buffer as final_err } = move final_err_step;
+                transition drain_out.ok && err_ok && final_out.ok && final_err_ok {
+                    false ->
+                        StreamingFileResult {
+                            ok: false,
+                            exited: false,
+                            exit_code: 0u32,
+                            signaled: false,
+                            signal_number: 0u32,
+                            stdout_byte_count: final_out.byte_count,
+                            stderr_buffer: move final_err
+                        },
+                    true ->
+                        match status {
+                            |console_process|::ExitStatus::Exited { code } ->
+                                StreamingFileResult {
+                                    ok: true,
+                                    exited: true,
+                                    exit_code: code,
+                                    signaled: false,
+                                    signal_number: 0u32,
+                                    stdout_byte_count: final_out.byte_count,
+                                    stderr_buffer: move final_err
+                                },
+                            |console_process|::ExitStatus::Signaled { signal } ->
+                                StreamingFileResult {
+                                    ok: true,
+                                    exited: false,
+                                    exit_code: 0u32,
+                                    signaled: true,
+                                    signal_number: signal,
+                                    stdout_byte_count: final_out.byte_count,
+                                    stderr_buffer: move final_err
+                                },
+                            |console_process|::ExitStatus::Unknown ->
+                                StreamingFileResult {
+                                    ok: false,
+                                    exited: false,
+                                    exit_code: 0u32,
+                                    signaled: false,
+                                    signal_number: 0u32,
+                                    stdout_byte_count: final_out.byte_count,
+                                    stderr_buffer: move final_err
+                                }
+                        }
+                }
+            },
+            |console_process|::WaitPollOutcome::Running { child as live_child } -> {
+                let current_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+                let timed_out: bool = max_ticks > 0u64 && (current_ticks < start_ticks || current_ticks - start_ticks >= max_ticks);
+                transition !drain_out.ok || !err_ok || timed_out {
+                    true -> {
+                        _ = blocks? |console_process|::ConsoleProcessService::terminate(move live_child);
+                        StreamingFileResult {
+                            ok: false,
+                            exited: false,
+                            exit_code: 0u32,
+                            signaled: false,
+                            signal_number: 0u32,
+                            stdout_byte_count: drain_out.byte_count,
+                            stderr_buffer: move next_err
+                        }
+                    },
+                    false -> {
+                        blocks? |time_host|::TimeHost::sleep(poll_millis);
+                        let next_millis: u32 = next_poll_millis(poll_millis, after_bytes > before_bytes);
+                        blocks? poll_child_to_file(
+                            move live_child,
+                            stdout_pipe,
+                            stderr_pipe,
+                            output_file,
+                            scratch,
+                            drain_out.byte_count,
+                            move next_err,
+                            start_ticks,
+                            max_ticks,
+                            next_millis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

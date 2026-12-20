@@ -19,7 +19,7 @@ tests check zeroed upper bytes, byte and final-word stores, and the unchanged
 first-call return-address slot without triggering bounds traps.
 
 For large compiler tapes, count the four-byte length word separately from the
-payload. The [compiled VM capacity test](../../tests/bootstrap/compiled_vm/test.py)
+payload. The [compiled VM capacity test](../../tests/bootstrap/compiled_vm/test/main.omg)
 calls code ending at the final payload byte and checks that emitting one more
 byte fails. Increasing VM memory cannot enlarge the seed's tape section.
 
@@ -27,8 +27,8 @@ The [Gamma packed route](../../wiki/development/bootstrap/compiled-alpha.md)
 fits its decoder, dictionary and token stream in that same payload. The decoder
 expands ordinary Alpha instructions into the 128 MiB interval
 `[0x28000000, 0x30000000)` between output and heap. It relocates the five jump
-forms and `call`, leaving immediate data intact. Run
-`python3 tests/bootstrap/compiled_vm/source_test.py --compiler-only --large-alpha`
+forms and `call`, leaving immediate data intact. Build and run
+`tests/bootstrap/compiled_vm/source_test/build.omg` with `--compiler-only --large-alpha`
 to exercise code larger than the raw payload and a late source refusal.
 
 The macOS rebuild uses Xcode or `xcrun` CommandLineTools clang and SDK with

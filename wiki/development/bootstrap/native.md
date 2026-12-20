@@ -137,7 +137,7 @@ On the 25,733,081-byte Gamma source for the Epsilon-written Omega compiler at
 process provider dropped from 354,848 to 27,232 KiB, returning the same nine
 bytes reporting the missing provider at source byte 904.
 [Allocation code](../../../bootstrap/gamma/compiler/linux_x86_64/native.gamma) ·
-[Seed-construction tests](../../../tests/bootstrap/linux-seed-construction.py)
+[Seed-construction tests](../../../tests/bootstrap/linux_seed_construction/build.omg)
 
 Storage limits and program traps keep their distinct exit codes. `mmap`, read,
 or write syscall errors exit 3. OS signals still terminate normally (for

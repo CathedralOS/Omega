@@ -136,13 +136,13 @@ tests/bootstrap/linux_x86_64/bootstrap --alpha . /tmp/omega-packed-alpha /path/t
 python3 tests/bootstrap/independent/product/product_wire.py /tmp/omega-packed-wire --constructor /tmp/omega-packed-alpha/program
 ```
 
-To test packed output without building the full Omega constructor, run
-`python3 tests/bootstrap/compiled_vm/source_test.py --compiler-only --large-alpha`.
+To test packed output without building the full Omega constructor, build and run
+`tests/bootstrap/compiled_vm/source_test/build.omg` with `--compiler-only --large-alpha`.
 It compiles 700 unused arithmetic definitions and a forward call (21,467,587
 expanded bytes packed into 5,030,606 bytes), verifying byte output, guest
 refusal, an arithmetic trap, and rejection of an invalid call in the last
 declaration.
-[Source](../../../tests/bootstrap/compiled_vm/source_test.py) ·
+[Source](../../../tests/bootstrap/compiled_vm/source_test/main.omg) ·
 [Whole-constructor input](../../../tests/bootstrap/independent/WHOLE_REQUEST.md)
 
 #### Building the packed constructor entirely on Alpha
@@ -218,8 +218,9 @@ inspector="$inspector_dir/omega-program"
   sha256sum "$inspector_dir/ordinary.alpha"
 ```
 
-Run `python3 tests/bootstrap/compiled_vm/packed_tape/test.py "$inspector"` to
-test every opcode, relocated operands, malformed inputs, and mismatches.
+Build and run `tests/bootstrap/compiled_vm/packed_tape/tests/build.omg` passing
+`"$inspector"` to test every opcode, relocated operands, malformed inputs, and
+mismatches.
 
 The 11,976,860-byte historical tape expanded to 57,004,893 bytes with 3,484,036
 targets (`bc0af6bd305ffc11ab70a416de08811e849a2ddefdb54525472e425ec9fdf66a`).
@@ -238,7 +239,8 @@ source, _ = gamma_backend_source("alpha").rsplit(signature, 1)
 sys.stdout.buffer.write(source + signature + b"\n  (i_output fields size labels size))\n")
 PYCODE
 tests/bootstrap/linux_x86_64/bootstrap . "$audit_dir/native" "$audit_dir/measure.gamma" /path/to/omega.gamma
-python3 tests/bootstrap/compiled_vm/packed_tape.py --inspector "$inspector" \
+omega build --target linux_x86_64 --build-dir "$audit_dir/packed_cli" tests/bootstrap/compiled_vm/packed_tape_cli/build.omg
+"$audit_dir/packed_cli/omega-program" --inspector "$inspector" \
   /tmp/omega-packed-alpha/program.tape "$audit_dir/native/producer.output"
 ```
 
@@ -462,36 +464,40 @@ independent Epsilon model matched both outputs byte for byte.
 
 ## Host checks
 
-On a host that runs the Alpha seed, Python and shell drive the differential
-tests. The [Python Gamma compiler](../../../tests/bootstrap/compiled_vm/gamma.py)
+On a host that runs the Alpha seed, compiled Omega binaries and shell drive
+the differential tests. The [Gamma compiler package](../../../tests/bootstrap/compiled_vm/gamma/cli/build.omg)
 provides an independent comparator and the `--accelerated` dev mode.
 
 ```sh
+# Build the two test runners:
+omega build --build-dir build/source-test-bin tests/bootstrap/compiled_vm/source_test/build.omg
+omega build --build-dir build/compiled-vm-bin tests/bootstrap/compiled_vm/test/build.omg
+
 # Seed construction, compiler fixed point, Delta/Epsilon, and an Omega program.
-python3 tests/bootstrap/compiled_vm/source_test.py --omega
+build/source-test-bin/omega-program --omega
 
 # Recheck construction/rebuilds/controls without repeating larger customers.
-python3 tests/bootstrap/compiled_vm/source_test.py --compiler-only
+build/source-test-bin/omega-program --compiler-only
 
-# Explicit Python-assisted development construction of the same compiler.
-python3 tests/bootstrap/compiled_vm/source_test.py --accelerated --omega
+# Explicit host-compiler-assisted development construction of the same compiler.
+build/source-test-bin/omega-program --accelerated --omega
 
 # Native differential controls and the real Delta Bytes compiler customer.
-python3 tests/bootstrap/compiled_vm/test.py
+build/compiled-vm-bin/omega-program
 
 # Also construct the complete Epsilon evaluator and run its Console boundary.
-python3 tests/bootstrap/compiled_vm/test.py --epsilon
+build/compiled-vm-bin/omega-program --epsilon
 
 # Also feed the complete bootstrap compiler its existing Omega fixture.
-python3 tests/bootstrap/compiled_vm/test.py --omega --omega-timeout 1800
+build/compiled-vm-bin/omega-program --omega --omega-timeout 1800
 
 # Exercise the existing changed-source, rejection, and reset customer too.
-python3 tests/bootstrap/compiled_vm/test.py --omega-controls --omega-timeout 1800
+build/compiled-vm-bin/omega-program --omega-controls --omega-timeout 1800
 ```
 
 Outputs go to ignored `build/source-gamma-reference/`,
-`build/source-gamma-accelerated/`, and `build/compiled-vm/`. `source_test.py --seconds N`
-sets a watchdog timeout (default waits to completion). Rejected source must exit
+`build/source-gamma-accelerated/`, and `build/compiled-vm/`. Adding `--seconds N`
+to `compiled_vm/source_test` sets a watchdog timeout (default waits to completion). Rejected source must exit
 249 with empty output; any other failure fails the test.
 
 Tests reuse the standard closure packer, hash checks, and seed stamper. Host
@@ -616,7 +622,7 @@ bootstrap compiler in 105.255s (50-byte tape -> exit 42; contended timings).
 Full Omega coverage and reproducible Omega self-rebuilds remain open—a Gamma
 fixed point is not an Omega fixed point.
 
-Run `python3 tests/bootstrap/compiled_vm/source_test.py --omega-values` to test
+Run `tests/bootstrap/compiled_vm/source_test` with `--omega-values` to test
 parameter, local, and call lowering and execute emitted tapes. The older
 anonymous modulo/shift/bitwise results above are historical only; those forms
 are now unsupported coverage refusals.
@@ -836,7 +842,7 @@ Checkpoint `8f27a2b7f65f4f8554a2a96d3c4fe014cbfd1408`: 764,081-byte compiler
 Epsilon suite (`8107bea7fa2f8c6370d706037f1cb2418d99493c1239a0201452c957320a9434`),
 12,406-byte Omega source (`7f89108d7c2191eb7a932159dcec418943b37d672beef81843342787e45e01f8`),
 31,279-byte decoder tape (`ea7052722e423ccd4f6133432482879dd725b6f878d896a649181028dcd92af8`).
-Driver framing lives in [test.py](../../../tests/bootstrap/compiled_vm/test.py),
+Driver framing lives in [tests/bootstrap/compiled_vm/test/main.omg](../../../tests/bootstrap/compiled_vm/test/main.omg),
 also exposed as `python3 tests/bootstrap/independent/native/successor_test.py --omega-utf8 --seconds 14400`.
 
 - Batch 0 observation: `169b7abb2b2e44dddb65606f27b3568ed40a6e8116c69e79ee230ae3ba404e58`.

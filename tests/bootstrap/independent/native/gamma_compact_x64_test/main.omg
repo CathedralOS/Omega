@@ -1,0 +1,1118 @@
+use {compiled_bootstrap}/process.omg as process_lib;
+use {compiled_bootstrap}/requests.omg as request_lib;
+use {compiler_cases}/alpha_stamp.omg as stamp_lib;
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {compiler_cases}/sources.omg as source_lib;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/authority/process_authority.omg as process_auth;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg as error_console;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Exercise compact Linux x86-64 encodings in bootstrap/gamma/compiler/linux_x86_64/native.gamma
+// matching `tests/bootstrap/independent/native/gamma_compact_x64_test.py`.
+const COMPACT_COMPILER_MAX_BYTES: u64 = 70000u64;
+const DIFFERENTIAL_TIMEOUT_SECONDS: u64 = 120u64;
+
+data CompactOptions [linear] {
+    valid: bool;
+    exit_code: i32;
+    has_host_directory: bool;
+    host_directory: |buffer_lib|::ByteBuffer;
+}
+
+machine close_compact_options(
+    options: CompactOptions
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let {
+        valid as _,
+        exit_code as _,
+        has_host_directory as _,
+        host_directory
+    } = move options;
+    |buffer_lib|::buffer_close(move host_directory);
+}
+
+machine open_buffer_or_trap(
+    initial_capacity: u64
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::buffer_open(initial_capacity) {
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> move buffer,
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine print_u64_decimal(
+    number_value: u64
+)
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput
+    crashes? Trap
+    crashes? Abort {
+    match |buffer_lib|::buffer_open(64u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> {},
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer as number_empty } -> {
+            match |buffer_lib|::buffer_push_u64_decimal(move number_empty, number_value) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |buffer_lib|::buffer_close(move kept);
+                },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as number_buffer } -> {
+                    let number_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@number_buffer.run);
+                    match number_buffer.length <= number_storage.length {
+                        true -> {
+                            |console|::Console::write(@number_storage[0..number_buffer.length]);
+                        },
+                        false -> {}
+                    };
+                    |buffer_lib|::buffer_close(move number_buffer);
+                }
+            };
+        }
+    };
+}
+
+machine parse_compact_options(
+) -> CompactOptions
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+    crashes? Trap
+    crashes? Abort {
+    parse_step(1u64, false, open_buffer_or_trap(256u64))
+
+    machine bad_compact_options(
+        host_buffer: |buffer_lib|::ByteBuffer,
+        message: @[u8]
+    ) -> CompactOptions
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        |buffer_lib|::buffer_close(move host_buffer);
+        |error_console|::ErrorConsole::write("gamma_compact_x64_test: ");
+        |error_console|::ErrorConsole::write_line(message);
+        CompactOptions {
+            valid: false,
+            exit_code: 2,
+            has_host_directory: false,
+            host_directory: open_buffer_or_trap(64u64)
+        }
+    }
+
+    machine parse_step(
+        argument_index: u64,
+        has_host_directory: bool,
+        host_directory: |buffer_lib|::ByteBuffer
+    ) -> CompactOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        transition |process_lib|::read_argument_dynamic(argument_index, open_buffer_or_trap(256u64)) {
+            |process_lib|::DynamicArgumentOutcome::End { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                CompactOptions {
+                    valid: true,
+                    exit_code: 0,
+                    has_host_directory: has_host_directory,
+                    host_directory: move host_directory
+                }
+            },
+            |process_lib|::DynamicArgumentOutcome::Error { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                bad_compact_options(move host_directory, "failed to read argument")
+            },
+            |process_lib|::DynamicArgumentOutcome::Ok { buffer as argument_buffer } -> {
+                let argument_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@argument_buffer.run);
+                transition argument_buffer.length > 0u64 && argument_buffer.length <= argument_storage.length {
+                    false -> {
+                        |buffer_lib|::buffer_close(move argument_buffer);
+                        bad_compact_options(move host_directory, "empty argument")
+                    },
+                    true -> {
+                        let is_host_flag: bool = |buffer_lib|::bytes_equal(@argument_storage[0..argument_buffer.length], "--host");
+                        |buffer_lib|::buffer_close(move argument_buffer);
+                        transition !is_host_flag {
+                            true -> bad_compact_options(move host_directory, "unrecognized argument"),
+                            false -> {
+                                |buffer_lib|::buffer_close(move host_directory);
+                                transition |process_lib|::read_argument_dynamic(argument_index +% 1u64, open_buffer_or_trap(256u64)) {
+                                    |process_lib|::DynamicArgumentOutcome::Ok { buffer as path_buffer } -> {
+                                        transition path_buffer.length == 0u64 {
+                                            true -> bad_compact_options(move path_buffer, "empty --host path"),
+                                            false -> parse_step(argument_index +% 2u64, true, move path_buffer)
+                                        }
+                                    },
+                                    |process_lib|::DynamicArgumentOutcome::End { buffer as kept } -> bad_compact_options(move kept, "missing --host path"),
+                                    |process_lib|::DynamicArgumentOutcome::Error { buffer as kept } -> bad_compact_options(move kept, "missing --host path")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compile_gamma_binary(
+    compiler_path: @[u8],
+    source_bytes: @[u8],
+    output_path: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    let run_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(compiler_path, source_bytes, DIFFERENTIAL_TIMEOUT_SECONDS);
+    let stdout_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
+    transition run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stderr_buffer.length == 0u64 && run_result.stdout_buffer.length > 0u64
+            && run_result.stdout_buffer.length <= stdout_storage.length {
+        false -> {
+            |process_lib|::process_run_result_close(move run_result);
+            false
+        },
+        true -> {
+            let realized: bool = blocks? |request_lib|::realize_native_executable(
+                |request_lib|::TARGET_LINUX_X64,
+                @stdout_storage[0..run_result.stdout_buffer.length],
+                output_path
+            );
+            |process_lib|::process_run_result_close(move run_result);
+            realized
+        }
+    }
+}
+
+machine run_differential_case(
+    repository_root: @[u8],
+    work_directory: @[u8],
+    gamma_two_path: @[u8],
+    alpha_compiler_path: @[u8],
+    case_name: @[u8],
+    source_bytes: @[u8],
+    payload_bytes: @[u8],
+    expected_exit_code: u32,
+    verify_expected_stdout: bool,
+    expected_stdout: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    transition |source_lib|::join_path(work_directory, case_name, open_buffer_or_trap(256u64)) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            |buffer_lib|::buffer_close(move kept);
+            false
+        },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as prefix_buffer } -> {
+            let prefix_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@prefix_buffer.run);
+            transition prefix_buffer.length <= prefix_storage.length {
+                false -> {
+                    |buffer_lib|::buffer_close(move prefix_buffer);
+                    false
+                },
+                true -> {
+                    let prefix_slice: @[u8] = @prefix_storage[0..prefix_buffer.length];
+                    let passed: bool = blocks? execute_differential_with_prefix(
+                        repository_root,
+                        prefix_slice,
+                        gamma_two_path,
+                        alpha_compiler_path,
+                        case_name,
+                        source_bytes,
+                        payload_bytes,
+                        expected_exit_code,
+                        verify_expected_stdout,
+                        expected_stdout
+                    );
+                    |buffer_lib|::buffer_close(move prefix_buffer);
+                    passed
+                }
+            }
+        }
+    }
+
+    machine execute_differential_with_prefix(
+        repository_root: @[u8],
+        case_prefix: @[u8],
+        gamma_two_path: @[u8],
+        alpha_compiler_path: @[u8],
+        case_name: @[u8],
+        source_bytes: @[u8],
+        payload_bytes: @[u8],
+        expected_exit_code: u32,
+        verify_expected_stdout: bool,
+        expected_stdout: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::buffer_push_two(open_buffer_or_trap(case_prefix.length +% 16u64), case_prefix, "-native") {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                false
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as native_path_buffer } -> {
+                transition |buffer_lib|::buffer_push_two(open_buffer_or_trap(case_prefix.length +% 16u64), case_prefix, "-alpha") {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        |buffer_lib|::buffer_close(move native_path_buffer);
+                        false
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as alpha_path_buffer } -> {
+                        let native_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@native_path_buffer.run);
+                        let alpha_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@alpha_path_buffer.run);
+                        transition native_path_buffer.length <= native_storage.length && alpha_path_buffer.length <= alpha_storage.length {
+                            false -> {
+                                |buffer_lib|::buffer_close(move alpha_path_buffer);
+                                |buffer_lib|::buffer_close(move native_path_buffer);
+                                false
+                            },
+                            true -> {
+                                let ok: bool = blocks? compile_and_compare(
+                                    repository_root,
+                                    gamma_two_path,
+                                    alpha_compiler_path,
+                                    case_name,
+                                    source_bytes,
+                                    payload_bytes,
+                                    expected_exit_code,
+                                    verify_expected_stdout,
+                                    expected_stdout,
+                                    @native_storage[0..native_path_buffer.length],
+                                    @alpha_storage[0..alpha_path_buffer.length]
+                                );
+                                |buffer_lib|::buffer_close(move alpha_path_buffer);
+                                |buffer_lib|::buffer_close(move native_path_buffer);
+                                ok
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine compile_and_compare(
+        repository_root: @[u8],
+        gamma_two_path: @[u8],
+        alpha_compiler_path: @[u8],
+        case_name: @[u8],
+        source_bytes: @[u8],
+        payload_bytes: @[u8],
+        expected_exit_code: u32,
+        verify_expected_stdout: bool,
+        expected_stdout: @[u8],
+        native_executable_path: @[u8],
+        alpha_executable_path: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let native_built: bool = blocks? compile_gamma_binary(gamma_two_path, source_bytes, native_executable_path);
+        transition !native_built {
+            true -> false,
+            false -> {
+                let alpha_tape_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
+                    alpha_compiler_path,
+                    source_bytes,
+                    DIFFERENTIAL_TIMEOUT_SECONDS
+                );
+                let tape_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@alpha_tape_run.stdout_buffer.run);
+                let alpha_compiled: bool = alpha_tape_run.ok && alpha_tape_run.exited && alpha_tape_run.exit_code == 0u32 && alpha_tape_run.stderr_buffer.length == 0u64
+                    && alpha_tape_run.stdout_buffer.length > 0u64 && alpha_tape_run.stdout_buffer.length <= tape_storage.length;
+                transition !alpha_compiled {
+                    true -> {
+                        |process_lib|::process_run_result_close(move alpha_tape_run);
+                        false
+                    },
+                    false -> {
+                        let stamped_ok: bool = blocks? stamp_case_tape(
+                            repository_root,
+                            @tape_storage[0..alpha_tape_run.stdout_buffer.length],
+                            alpha_executable_path
+                        );
+                        |process_lib|::process_run_result_close(move alpha_tape_run);
+                        transition !stamped_ok {
+                            true -> false,
+                            false -> {
+                                let native_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
+                                    native_executable_path,
+                                    payload_bytes,
+                                    DIFFERENTIAL_TIMEOUT_SECONDS
+                                );
+                                let alpha_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
+                                    alpha_executable_path,
+                                    payload_bytes,
+                                    DIFFERENTIAL_TIMEOUT_SECONDS
+                                );
+                                let native_out_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@native_result.stdout_buffer.run);
+                                let native_err_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@native_result.stderr_buffer.run);
+                                let alpha_out_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@alpha_result.stdout_buffer.run);
+                                let alpha_err_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@alpha_result.stderr_buffer.run);
+                                let slices_valid: bool = native_result.stdout_buffer.length <= native_out_storage.length && native_result.stderr_buffer.length <= native_err_storage.length
+                                    && alpha_result.stdout_buffer.length <= alpha_out_storage.length && alpha_result.stderr_buffer.length <= alpha_err_storage.length;
+                                let parity_ok: bool = slices_valid && native_result.ok && alpha_result.ok && native_result.exited && alpha_result.exited
+                                    && native_result.exit_code == alpha_result.exit_code && native_result.exit_code == expected_exit_code && native_result.stderr_buffer.length == 0u64
+                                    && alpha_result.stderr_buffer.length == 0u64 && native_result.stdout_buffer.length == alpha_result.stdout_buffer.length
+                                    && |buffer_lib|::bytes_equal(
+                                    @native_out_storage[0..native_result.stdout_buffer.length],
+                                    @alpha_out_storage[0..alpha_result.stdout_buffer.length]
+                                ) && (!verify_expected_stdout || (native_result.stdout_buffer.length == expected_stdout.length && |buffer_lib|::bytes_equal(
+                                    @native_out_storage[0..native_result.stdout_buffer.length],
+                                    expected_stdout
+                                )));
+                                let output_length: u64 = native_result.stdout_buffer.length;
+                                |process_lib|::process_run_result_close(move alpha_result);
+                                |process_lib|::process_run_result_close(move native_result);
+                                transition !parity_ok {
+                                    true -> false,
+                                    false -> {
+                                        |console|::Console::write("PASS diff-");
+                                        |console|::Console::write(case_name);
+                                        |console|::Console::write(": rc=");
+                                        print_u64_decimal(expected_exit_code as u64);
+                                        |console|::Console::write(" out=");
+                                        print_u64_decimal(output_length);
+                                        |console|::Console::write_line("B");
+                                        true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine stamp_case_tape(
+        repository_root: @[u8],
+        tape_bytes: @[u8],
+        executable_path: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition |stamp_lib|::seed_cache_open() {
+            |stamp_lib|::SeedCacheOutcome::Failed -> false,
+            |stamp_lib|::SeedCacheOutcome::Ok { cache } -> {
+                transition blocks? |request_lib|::stamp_alpha_tape_bytes(repository_root, move cache, tape_bytes, executable_path) {
+                    |stamp_lib|::StampOutcome::Ok { cache as returned } -> {
+                        |stamp_lib|::seed_cache_close(move returned);
+                        true
+                    },
+                    |stamp_lib|::StampOutcome::Failed { cache as returned } -> {
+                        |stamp_lib|::seed_cache_close(move returned);
+                        false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_rejection_check(
+    gamma_two_path: @[u8],
+    label: @[u8],
+    invalid_source: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let run_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(gamma_two_path, invalid_source, DIFFERENTIAL_TIMEOUT_SECONDS);
+    let rejected: bool = run_result.ok && run_result.exited && run_result.exit_code == 249u32 && run_result.stdout_buffer.length == 0u64 && run_result.stderr_buffer.length == 0u64;
+    |process_lib|::process_run_result_close(move run_result);
+    transition !rejected {
+        true -> false,
+        false -> {
+            |console|::Console::write("PASS reject-");
+            |console|::Console::write(label);
+            |console|::Console::write_line(": rc=249");
+            true
+        }
+    }
+}
+
+machine push_i64_le_into(
+    buffer: |buffer_lib|::ByteBuffer,
+    signed_value: i64
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let raw_bits: u64 = match signed_value >= 0 {
+        true -> signed_value as u64,
+        false ->
+            match signed_value == -9223372036854775808 {
+                true -> 9223372036854775808u64,
+                false -> (18446744073709551615u64 - ((-signed_value) as u64)) + 1u64
+            }
+    };
+    let low_half: u32 = (raw_bits & 4294967295u64) as u32;
+    let high_half: u32 = ((raw_bits >> 32u64) & 4294967295u64) as u32;
+    transition |buffer_lib|::buffer_push_u32_le(move buffer, low_half) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } -> |buffer_lib|::buffer_push_u32_le(move step_one, high_half)
+    }
+}
+
+machine build_expected_immediate_output(
+    output: |buffer_lib|::ByteBuffer
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let words: [i64; 12] = [
+        -2147483648,
+        2147483647,
+        -2147483649,
+        2147483648,
+        4294967295,
+        -9223372036854775808,
+        9223372036854775807,
+        -2147483649,
+        2147483648,
+        -4294967296,
+        0,
+        0
+    ];
+    let tail_flags: [u8; 15] = [
+        0u8,
+        1u8,
+        1u8,
+        1u8,
+        1u8,
+        1u8,
+        1u8,
+        1u8,
+        1u8,
+        0u8,
+        0u8,
+        1u8,
+        1u8,
+        1u8,
+        1u8
+    ];
+    append_words(move output, @words[..], @tail_flags[..], 0u64)
+}
+
+machine append_words(
+    buffer: |buffer_lib|::ByteBuffer,
+    words: @[i64],
+    tail_flags: @[u8],
+    word_index: u64
+) -> |buffer_lib|::BufferGrowOutcome
+    requires word_index <= words.length
+    terminates by words.length - word_index
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition word_index == words.length {
+        true -> |buffer_lib|::buffer_push_slice(move buffer, tail_flags),
+        false -> {
+            transition push_i64_le_into(move buffer, words[word_index]) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_buffer } -> append_words(move next_buffer, words, tail_flags, word_index + 1u64)
+            }
+        }
+    }
+}
+
+machine run_compact_suite(
+    repository_root: @[u8],
+    host_directory: @[u8],
+    work_directory: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    transition blocks? |request_lib|::gamma_backend_source(repository_root, "linux", open_buffer_or_trap(65536u64)) {
+        |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+            |buffer_lib|::buffer_close(move kept);
+            false
+        },
+        |source_lib|::ReadFileOutcome::Ok { buffer as native_source_buffer } -> {
+            transition blocks? |request_lib|::gamma_backend_source(repository_root, "alpha", open_buffer_or_trap(65536u64)) {
+                |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                    |buffer_lib|::buffer_close(move kept);
+                    |buffer_lib|::buffer_close(move native_source_buffer);
+                    false
+                },
+                |source_lib|::ReadFileOutcome::Ok { buffer as alpha_source_buffer } -> {
+                    let native_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@native_source_buffer.run);
+                    let alpha_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@alpha_source_buffer.run);
+                    transition native_source_buffer.length <= native_storage.length && alpha_source_buffer.length <= alpha_storage.length {
+                        false -> {
+                            |buffer_lib|::buffer_close(move alpha_source_buffer);
+                            |buffer_lib|::buffer_close(move native_source_buffer);
+                            false
+                        },
+                        true -> {
+                            let ok: bool = blocks? run_suite_with_sources(
+                                repository_root,
+                                host_directory,
+                                work_directory,
+                                @native_storage[0..native_source_buffer.length],
+                                @alpha_storage[0..alpha_source_buffer.length]
+                            );
+                            |buffer_lib|::buffer_close(move alpha_source_buffer);
+                            |buffer_lib|::buffer_close(move native_source_buffer);
+                            ok
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_suite_with_sources(
+        repository_root: @[u8],
+        host_directory: @[u8],
+        work_directory: @[u8],
+        native_source: @[u8],
+        alpha_source: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition |source_lib|::join_path(host_directory, "gamma-compiler", open_buffer_or_trap(256u64)) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                false
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as seed_path_buffer } -> {
+                transition |source_lib|::join_path(work_directory, "gamma-1", open_buffer_or_trap(256u64)) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        |buffer_lib|::buffer_close(move seed_path_buffer);
+                        false
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as gamma_one_buffer } -> {
+                        transition |source_lib|::join_path(work_directory, "gamma-2", open_buffer_or_trap(256u64)) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |buffer_lib|::buffer_close(move kept);
+                                |buffer_lib|::buffer_close(move gamma_one_buffer);
+                                |buffer_lib|::buffer_close(move seed_path_buffer);
+                                false
+                            },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as gamma_two_buffer } -> {
+                                transition |source_lib|::join_path(work_directory, "gamma-3", open_buffer_or_trap(256u64)) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |buffer_lib|::buffer_close(move kept);
+                                        |buffer_lib|::buffer_close(move gamma_two_buffer);
+                                        |buffer_lib|::buffer_close(move gamma_one_buffer);
+                                        |buffer_lib|::buffer_close(move seed_path_buffer);
+                                        false
+                                    },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as gamma_three_buffer } -> {
+                                        transition |source_lib|::join_path(work_directory, "alpha-compiler", open_buffer_or_trap(256u64)) {
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                |buffer_lib|::buffer_close(move kept);
+                                                |buffer_lib|::buffer_close(move gamma_three_buffer);
+                                                |buffer_lib|::buffer_close(move gamma_two_buffer);
+                                                |buffer_lib|::buffer_close(move gamma_one_buffer);
+                                                |buffer_lib|::buffer_close(move seed_path_buffer);
+                                                false
+                                            },
+                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as alpha_path_buffer } -> {
+                                                let seed_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@seed_path_buffer.run);
+                                                let one_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@gamma_one_buffer.run);
+                                                let two_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@gamma_two_buffer.run);
+                                                let three_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@gamma_three_buffer.run);
+                                                let alpha_path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@alpha_path_buffer.run);
+                                                let valid_lengths: bool = seed_path_buffer.length <= seed_storage.length && gamma_one_buffer.length <= one_storage.length
+                                                    && gamma_two_buffer.length <= two_storage.length && gamma_three_buffer.length <= three_storage.length
+                                                    && alpha_path_buffer.length <= alpha_path_storage.length;
+                                                transition !valid_lengths {
+                                                    true -> {
+                                                        |buffer_lib|::buffer_close(move alpha_path_buffer);
+                                                        |buffer_lib|::buffer_close(move gamma_three_buffer);
+                                                        |buffer_lib|::buffer_close(move gamma_two_buffer);
+                                                        |buffer_lib|::buffer_close(move gamma_one_buffer);
+                                                        |buffer_lib|::buffer_close(move seed_path_buffer);
+                                                        false
+                                                    },
+                                                    false -> {
+                                                        let ok: bool = blocks? verify_fixpoint_and_all_cases(
+                                                            repository_root,
+                                                            work_directory,
+                                                            native_source,
+                                                            alpha_source,
+                                                            @seed_storage[0..seed_path_buffer.length],
+                                                            @one_storage[0..gamma_one_buffer.length],
+                                                            @two_storage[0..gamma_two_buffer.length],
+                                                            @three_storage[0..gamma_three_buffer.length],
+                                                            @alpha_path_storage[0..alpha_path_buffer.length]
+                                                        );
+                                                        |buffer_lib|::buffer_close(move alpha_path_buffer);
+                                                        |buffer_lib|::buffer_close(move gamma_three_buffer);
+                                                        |buffer_lib|::buffer_close(move gamma_two_buffer);
+                                                        |buffer_lib|::buffer_close(move gamma_one_buffer);
+                                                        |buffer_lib|::buffer_close(move seed_path_buffer);
+                                                        ok
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_fixpoint_and_all_cases(
+        repository_root: @[u8],
+        work_directory: @[u8],
+        native_source: @[u8],
+        alpha_source: @[u8],
+        seed_gamma_path: @[u8],
+        gamma_one_path: @[u8],
+        gamma_two_path: @[u8],
+        gamma_three_path: @[u8],
+        alpha_compiler_path: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let built_one: bool = blocks? compile_gamma_binary(seed_gamma_path, native_source, gamma_one_path);
+        transition !built_one {
+            true -> false,
+            false -> {
+                let built_two: bool = blocks? compile_gamma_binary(gamma_one_path, native_source, gamma_two_path);
+                transition !built_two {
+                    true -> false,
+                    false -> {
+                        let built_three: bool = blocks? compile_gamma_binary(gamma_two_path, native_source, gamma_three_path);
+                        transition !built_three {
+                            true -> false,
+                            false -> {
+                                transition blocks? |process_lib|::read_host_file_exact(gamma_two_path, open_buffer_or_trap(65536u64)) {
+                                    |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                                        |buffer_lib|::buffer_close(move kept);
+                                        false
+                                    },
+                                    |source_lib|::ReadFileOutcome::Ok { buffer as gamma_two_bytes } -> {
+                                        transition blocks? |process_lib|::read_host_file_exact(gamma_three_path, open_buffer_or_trap(65536u64)) {
+                                            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                                                |buffer_lib|::buffer_close(move kept);
+                                                |buffer_lib|::buffer_close(move gamma_two_bytes);
+                                                false
+                                            },
+                                            |source_lib|::ReadFileOutcome::Ok { buffer as gamma_three_bytes } -> {
+                                                let two_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@gamma_two_bytes.run);
+                                                let three_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@gamma_three_bytes.run);
+                                                let fixpoint_ok: bool = gamma_two_bytes.length < COMPACT_COMPILER_MAX_BYTES && gamma_two_bytes.length == gamma_three_bytes.length
+                                                    && gamma_two_bytes.length <= two_storage.length && gamma_three_bytes.length <= three_storage.length
+                                                    && |buffer_lib|::bytes_equal(
+                                                    @two_storage[0..gamma_two_bytes.length],
+                                                    @three_storage[0..gamma_three_bytes.length]
+                                                );
+                                                let compiler_size: u64 = gamma_two_bytes.length;
+                                                |buffer_lib|::buffer_close(move gamma_three_bytes);
+                                                |buffer_lib|::buffer_close(move gamma_two_bytes);
+                                                transition !fixpoint_ok {
+                                                    true -> false,
+                                                    false -> {
+                                                        |console|::Console::write("PASS fixpoint: ");
+                                                        print_u64_decimal(compiler_size);
+                                                        |console|::Console::write_line(" bytes");
+                                                        let alpha_built: bool = blocks? compile_gamma_binary(gamma_two_path, alpha_source, alpha_compiler_path);
+                                                        transition !alpha_built {
+                                                            true -> false,
+                                                            false ->
+                                                                blocks? run_differential_and_rejection_suite(
+                                                                    repository_root,
+                                                                    work_directory,
+                                                                    gamma_two_path,
+                                                                    alpha_compiler_path
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_differential_and_rejection_suite(
+        repository_root: @[u8],
+        work_directory: @[u8],
+        gamma_two_path: @[u8],
+        alpha_compiler_path: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let immediate_source: @[u8] = "(def $application () Int 1)\n(def emit_u64 ((value Int) (remaining_bytes Int)) Int\n  (if (eq remaining_bytes 0) 0\n    (let ((byte_value Int (% (+ (% value 256) 256) 256))\n          (unit Int (write byte_value)))\n      (emit_u64 (/ (- value byte_value) 256) (- remaining_bytes 1)))))\n(def emit ((value Int)) Int (emit_u64 value 8))\n(def is_nz ((candidate Int)) Int (if candidate 1 0))\n(def main () Int\n  (let ((i32_min Int -2147483648)\n        (i32_max Int 2147483647)\n        (below_i32 Int -2147483649)\n        (above_i32 Int 2147483648)\n        (u32_max Int 4294967295)\n        (i64_min Int -9223372036854775808)\n        (i64_max Int 9223372036854775807)\n        (hi32 Int 4294967296)\n        (neg_hi32 Int -4294967296)\n        (neg1 Int -1)\n        (zero Int 0)\n        (u0 Int (emit i32_min))\n        (u1 Int (emit i32_max))\n        (u2 Int (emit below_i32))\n        (u3 Int (emit above_i32))\n        (u3b Int (emit u32_max))\n        (u4 Int (emit i64_min))\n        (u5 Int (emit i64_max))\n        (u6 Int (emit (- i32_min 1)))\n        (u7 Int (emit (+ i32_max 1)))\n        (u8 Int (emit (+ i32_min i32_min)))\n        (u9 Int (emit (- i32_max i32_max)))\n        (u10 Int (emit (+ neg1 1)))\n        (u11 Int (write (is_nz zero)))\n        (u12 Int (write (is_nz neg1)))\n        (u13 Int (write (is_nz hi32)))\n        (u14 Int (write (is_nz neg_hi32)))\n        (u15 Int (write (is_nz i64_min)))\n        (u16 Int (write (lt i32_min 0)))\n        (u17 Int (write (lt i32_max above_i32)))\n        (u18 Int (write (lt below_i32 i32_min)))\n        (u19 Int (write (lt i64_min i64_max)))\n        (u20 Int (write (lt i64_max i64_min)))\n        (u21 Int (write (eq hi32 0)))\n        (u22 Int (write (eq hi32 4294967296)))\n        (u23 Int (write (eq (- i32_min 1) below_i32)))\n        (u24 Int (write (eq (+ i32_max 1) above_i32)))\n        (u25 Int (write (eq (+ u32_max 1) hi32))))\n    (pair 0 1)))\n";
+        transition build_expected_immediate_output(open_buffer_or_trap(128u64)) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                false
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as expected_imm_buffer } -> {
+                let expected_imm_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@expected_imm_buffer.run);
+                transition expected_imm_buffer.length <= expected_imm_storage.length {
+                    false -> {
+                        |buffer_lib|::buffer_close(move expected_imm_buffer);
+                        false
+                    },
+                    true -> {
+                        let imm_ok: bool = blocks? run_differential_case(
+                            repository_root,
+                            work_directory,
+                            gamma_two_path,
+                            alpha_compiler_path,
+                            "imm-branch-arith",
+                            immediate_source,
+                            "",
+                            0u32,
+                            true,
+                            @expected_imm_storage[0..expected_imm_buffer.length]
+                        );
+                        |buffer_lib|::buffer_close(move expected_imm_buffer);
+                        transition !imm_ok {
+                            true -> false,
+                            false -> blocks? run_remaining_cases(repository_root, work_directory, gamma_two_path, alpha_compiler_path)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_remaining_cases(
+        repository_root: @[u8],
+        work_directory: @[u8],
+        gamma_two_path: @[u8],
+        alpha_compiler_path: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let wide_frame_source: @[u8] = "(def $application () Int 1)\n(def sum20 ((a0 Int) (a1 Int) (a2 Int) (a3 Int) (a4 Int)\n            (a5 Int) (a6 Int) (a7 Int) (a8 Int) (a9 Int)\n            (a10 Int) (a11 Int) (a12 Int) (a13 Int) (a14 Int)\n            (a15 Int) (a16 Int) (a17 Int) (a18 Int) (a19 Int)) Int\n  (let ((sum_low Int (+ (+ (+ (+ a0 a1) (+ a2 a3)) (+ (+ a4 a5) (+ a6 a7))) (+ a8 a9)))\n        (sum_high Int (+ (+ (+ (+ a10 a11) (+ a12 a13)) (+ (+ a14 a15) (+ a16 a17))) (+ a18 a19))))\n    (- (+ sum_low sum_high) a0)))\n(def main () Int\n  (let ((total Int (sum20 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20))\n        (unit Int (write (% total 256))))\n    (pair 0 1)))\n";
+        let wide_expected: [u8; 1] = [209u8];
+        transition !blocks? run_differential_case(
+                repository_root,
+                work_directory,
+                gamma_two_path,
+                alpha_compiler_path,
+                "wide-frame",
+                wide_frame_source,
+                "",
+                0u32,
+                true,
+                @wide_expected[..]
+            ) {
+            true -> false,
+            false -> {
+                let tail_loop_source: @[u8] = "(def $application () Int 1)\n(def zero_tail () Int 77)\n(def loop ((count Int) (accumulator Int)) Int\n  (if (eq count 0)\n    (let ((unit Int (write (% accumulator 256))))\n      (zero_tail))\n    (let ((next Int (+ accumulator 3)))\n      (loop (- count 1) next))))\n(def main () Int\n  (let ((result Int (loop 140000 0))\n        (unit Int (write result)))\n    (pair 0 1)))\n";
+                let tail_expected: [u8; 2] = [160u8, 77u8];
+                let trap_and_reject_ok: bool = blocks? run_differential_case(
+                    repository_root,
+                    work_directory,
+                    gamma_two_path,
+                    alpha_compiler_path,
+                    "tail-loop",
+                    tail_loop_source,
+                    "",
+                    0u32,
+                    true,
+                    @tail_expected[..]
+                ) && blocks? run_differential_case(
+                    repository_root,
+                    work_directory,
+                    gamma_two_path,
+                    alpha_compiler_path,
+                    "trap-call-depth",
+                    "(def sink ((count Int)) Int (if (eq count 0) 0 (+ 1 (sink (- count 1)))))\n(def main () Int (sink 131073))",
+                    "",
+                    3u32,
+                    true,
+                    ""
+                ) && blocks? run_differential_case(
+                    repository_root,
+                    work_directory,
+                    gamma_two_path,
+                    alpha_compiler_path,
+                    "trap-div-zero",
+                    "(def main () Int (/ 10 0))",
+                    "",
+                    2u32,
+                    true,
+                    ""
+                ) && blocks? run_differential_case(
+                    repository_root,
+                    work_directory,
+                    gamma_two_path,
+                    alpha_compiler_path,
+                    "trap-min-div-neg1",
+                    "(def main () Int (/ -9223372036854775808 -1))",
+                    "",
+                    2u32,
+                    true,
+                    ""
+                ) && blocks? run_differential_case(
+                    repository_root,
+                    work_directory,
+                    gamma_two_path,
+                    alpha_compiler_path,
+                    "trap-pair-branch",
+                    "(def main () Int (if (pair 1 2) 3 4))",
+                    "",
+                    2u32,
+                    true,
+                    ""
+                ) && blocks? run_differential_case(
+                    repository_root,
+                    work_directory,
+                    gamma_two_path,
+                    alpha_compiler_path,
+                    "trap-oob-read",
+                    "(def main () Int (read 0))",
+                    "",
+                    2u32,
+                    true,
+                    ""
+                ) && blocks? run_rejection_check(gamma_two_path, "unterminated", "(def main () Int (+ 1 2") && blocks? run_rejection_check(
+                    gamma_two_path,
+                    "unknown-fn",
+                    "(def main () Int (no_such_fn 1))"
+                ) && blocks? run_rejection_check(gamma_two_path, "wrong-arity", "(def f ((param Int)) Int param)\n(def main () Int (f 1 2))");
+                trap_and_reject_ok
+            }
+        }
+    }
+}
+
+machine resolve_work_directory(
+    repository_root: @[u8]
+) -> |buffer_lib|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    let ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+    transition |source_lib|::join_path(repository_root, "build/gamma-compact-x64-", open_buffer_or_trap(256u64)) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as prefixed } -> {
+            transition |buffer_lib|::buffer_push_u64_decimal(move prefixed, ticks) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_path } -> {
+                    let full_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_path.run);
+                    transition full_path.length <= full_storage.length {
+                        false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move full_path },
+                        true -> {
+                            let created: bool = blocks? |source_lib|::host_ensure_dir_all(@full_storage[0..full_path.length]);
+                            transition created {
+                                true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move full_path },
+                                false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move full_path }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_with_options(
+    options: @CompactOptions
+) -> i32
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+    crashes? Trap
+    crashes? Abort {
+    transition blocks? |source_lib|::find_repo_root(open_buffer_or_trap(256u64)) {
+        |source_lib|::RootOutcome::Failed { buffer as kept } -> {
+            |buffer_lib|::buffer_close(move kept);
+            |error_console|::ErrorConsole::write_line("gamma_compact_x64_test: could not locate Omega repository root");
+            1
+        },
+        |source_lib|::RootOutcome::Ok { buffer as repository_buffer } -> {
+            let repository_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@repository_buffer.run);
+            transition repository_buffer.length <= repository_storage.length {
+                false -> {
+                    |buffer_lib|::buffer_close(move repository_buffer);
+                    1
+                },
+                true -> {
+                    let repository_root: @[u8] = @repository_storage[0..repository_buffer.length];
+                    transition blocks? resolve_work_directory(repository_root) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |buffer_lib|::buffer_close(move kept);
+                            |buffer_lib|::buffer_close(move repository_buffer);
+                            1
+                        },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as work_buffer } -> {
+                            let work_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@work_buffer.run);
+                            transition work_buffer.length <= work_storage.length {
+                                false -> {
+                                    |buffer_lib|::buffer_close(move work_buffer);
+                                    |buffer_lib|::buffer_close(move repository_buffer);
+                                    1
+                                },
+                                true -> {
+                                    let work_directory: @[u8] = @work_storage[0..work_buffer.length];
+                                    let ok: bool = blocks? drive_with_host(repository_root, work_directory, options);
+                                    _ = blocks? |process_lib|::remove_directory_tree_if_exists(work_directory);
+                                    |buffer_lib|::buffer_close(move work_buffer);
+                                    |buffer_lib|::buffer_close(move repository_buffer);
+                                    match ok {
+                                        true -> 0,
+                                        false -> 1
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine drive_with_host(
+        repository_root: @[u8],
+        work_directory: @[u8],
+        options: @CompactOptions
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition options.has_host_directory {
+            true -> {
+                let host_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.host_directory.run);
+                transition options.host_directory.length <= host_storage.length {
+                    false -> false,
+                    true -> blocks? run_compact_suite(repository_root, @host_storage[0..options.host_directory.length], work_directory)
+                }
+            },
+            false -> {
+                transition |source_lib|::join_path(repository_root, "tests/bootstrap/linux_x86_64/bootstrap", open_buffer_or_trap(256u64)) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        false
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as bootstrap_buffer } -> {
+                        transition |source_lib|::join_path(work_directory, "host", open_buffer_or_trap(256u64)) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |buffer_lib|::buffer_close(move kept);
+                                |buffer_lib|::buffer_close(move bootstrap_buffer);
+                                false
+                            },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as generated_host_buffer } -> {
+                                let bootstrap_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bootstrap_buffer.run);
+                                let generated_host_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@generated_host_buffer.run);
+                                transition bootstrap_buffer.length <= bootstrap_storage.length && generated_host_buffer.length <= generated_host_storage.length {
+                                    false -> {
+                                        |buffer_lib|::buffer_close(move generated_host_buffer);
+                                        |buffer_lib|::buffer_close(move bootstrap_buffer);
+                                        false
+                                    },
+                                    true -> {
+                                        let host_slice: @[u8] = @generated_host_storage[0..generated_host_buffer.length];
+                                        let command_args: [@[u8]; 3] = ["--delta", repository_root, host_slice];
+                                        let bootstrap_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::invoke_command(
+                                            @bootstrap_storage[0..bootstrap_buffer.length],
+                                            @command_args[..],
+                                            300u64
+                                        );
+                                        let bootstrapped: bool = bootstrap_run.ok && bootstrap_run.exited && bootstrap_run.exit_code == 0u32;
+                                        |process_lib|::process_run_result_close(move bootstrap_run);
+                                        let ok: bool = blocks? finish_bootstrapped_suite(bootstrapped, repository_root, host_slice, work_directory);
+                                        |buffer_lib|::buffer_close(move generated_host_buffer);
+                                        |buffer_lib|::buffer_close(move bootstrap_buffer);
+                                        ok
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_bootstrapped_suite(
+        bootstrapped: bool,
+        repository_root: @[u8],
+        host_slice: @[u8],
+        work_directory: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition bootstrapped {
+            false -> false,
+            true -> blocks? run_compact_suite(repository_root, host_slice, work_directory)
+        }
+    }
+}
+
+public machine main()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+    crashes? Trap
+    crashes? Abort {
+    let options: CompactOptions = parse_compact_options();
+    transition !options.valid {
+        true -> {
+            let status: i32 = options.exit_code;
+            close_compact_options(move options);
+            |process_exit|::ProcessExit::exit_process(status);
+        },
+        false -> {
+            let status: i32 = blocks? run_with_options(@options);
+            close_compact_options(move options);
+            |process_exit|::ProcessExit::exit_process(status);
+        }
+    }
+}

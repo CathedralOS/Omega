@@ -1,0 +1,1123 @@
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Independent Alpha tape emitter and label/fixup patcher for the Omega-written
+// development Gamma compiler and capacity/boundary control suites.
+public const TAPE_CAPACITY: u64 = 16777212u64;
+public const DEFAULT_STACK_BASE: u64 = 0x02000000u64;
+public const DEFAULT_STACK_END: u64 = 0x08000000u64;
+public const DEFAULT_INPUT_BASE: u64 = 0x10000000u64;
+public const DEFAULT_INPUT_END: u64 = 0x18300000u64;
+public const DEFAULT_OUTPUT_BASE: u64 = 0x20000000u64;
+public const DEFAULT_OUTPUT_END: u64 = 0x28000000u64;
+public const DEFAULT_HEAP_BASE: u64 = 0x30000000u64;
+public const DEFAULT_HEAP_END: u64 = 0x2000000000u64;
+public const DEFAULT_MAX_CALL_DEPTH: u64 = 131072u64;
+
+public const REG_SP: u8 = 246u8;
+public const REG_FP: u8 = 247u8;
+public const REG_HP: u8 = 248u8;
+public const REG_IN_LEN: u8 = 249u8;
+public const REG_OUT_LEN: u8 = 250u8;
+public const REG_DEPTH: u8 = 243u8;
+
+public const OP_HALT: u8 = 0u8;
+public const OP_IMM: u8 = 1u8;
+public const OP_MOV: u8 = 2u8;
+public const OP_ADD: u8 = 3u8;
+public const OP_SUB: u8 = 4u8;
+public const OP_MUL: u8 = 5u8;
+public const OP_DIV: u8 = 6u8;
+public const OP_MOD: u8 = 7u8;
+public const OP_LOADB: u8 = 8u8;
+public const OP_STOREB: u8 = 9u8;
+public const OP_LOAD: u8 = 10u8;
+public const OP_STORE: u8 = 11u8;
+public const OP_JMP: u8 = 12u8;
+public const OP_JZ: u8 = 13u8;
+public const OP_JNZ: u8 = 14u8;
+public const OP_JLT: u8 = 15u8;
+public const OP_JEQ: u8 = 16u8;
+public const OP_READ: u8 = 17u8;
+public const OP_WRITE: u8 = 18u8;
+public const OP_CALL: u8 = 19u8;
+public const OP_RET: u8 = 20u8;
+
+public const ERR_NONE: u8 = 0u8;
+public const ERR_ALLOC_FAILED: u8 = 1u8;
+public const ERR_TAPE_CAPACITY: u8 = 2u8;
+public const ERR_DUPLICATE_LABEL: u8 = 3u8;
+public const ERR_UNRESOLVED_LABEL: u8 = 4u8;
+
+public const LABEL_KIND_FRESH: u64 = 0u64;
+public const LABEL_KIND_FUNCTION: u64 = 1u64;
+public const LABEL_KIND_TRAP: u64 = 2u64;
+public const LABEL_KIND_STACK_ERROR: u64 = 3u64;
+public const LABEL_KIND_HEAP_ERROR: u64 = 4u64;
+public const LABEL_KIND_INPUT_ERROR: u64 = 5u64;
+public const LABEL_KIND_OUTPUT_ERROR: u64 = 6u64;
+public const LABEL_KIND_BUFFER_BYTE: u64 = 7u64;
+public const LABEL_KIND_CUSTOM: u64 = 8u64;
+
+public const MISSING_OFFSET: u64 = 0xFFFFFFFFFFFFFFFFu64;
+
+public data GammaLimits [copy] {
+    stack_base: u64;
+    stack_end: u64;
+    input_base: u64;
+    input_end: u64;
+    output_base: u64;
+    output_end: u64;
+    heap_base: u64;
+    heap_end: u64;
+    max_call_depth: u64;
+    tape_capacity: u64;
+}
+
+public machine default_limits(
+) -> GammaLimits
+    reaches none {
+    GammaLimits {
+        stack_base: DEFAULT_STACK_BASE,
+        stack_end: DEFAULT_STACK_END,
+        input_base: DEFAULT_INPUT_BASE,
+        input_end: DEFAULT_INPUT_END,
+        output_base: DEFAULT_OUTPUT_BASE,
+        output_end: DEFAULT_OUTPUT_END,
+        heap_base: DEFAULT_HEAP_BASE,
+        heap_end: DEFAULT_HEAP_END,
+        max_call_depth: DEFAULT_MAX_CALL_DEPTH,
+        tape_capacity: TAPE_CAPACITY
+    }
+}
+
+public data LabelId [copy] {
+    kind: u64;
+    identifier: u64;
+}
+
+public data TapeEmitter [linear] {
+    ok: bool;
+    error_code: u8;
+    capacity: u64;
+    next_serial: u64;
+    code_bytes: |buffer_lib|::ByteBuffer;
+    labels: |buffer_lib|::ByteBuffer;
+    fixups: |buffer_lib|::ByteBuffer;
+}
+
+public data TapeOpenOutcome {
+    case Ok(emitter: TapeEmitter);
+    case Failed;
+}
+
+public data TapeFinishOutcome {
+    case Ok(tape_bytes: |buffer_lib|::ByteBuffer);
+    case Failed(tape_bytes: |buffer_lib|::ByteBuffer, error_code: u8);
+}
+
+public machine error_message(
+    error_code: u8
+) -> @[u8]
+    reaches none {
+    transition error_code {
+        1u8 -> "out of memory allocating tape emitter",
+        2u8 -> "compiled tape exceeds the Alpha seed hole",
+        3u8 -> "duplicate machine label",
+        4u8 -> "unresolved label",
+        _ -> "tape emission error"
+    }
+}
+
+public machine tape_open(
+    capacity: u64
+) -> TapeOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let code_open: |buffer_lib|::BufferOpenOutcome = |buffer_lib|::buffer_open(65536u64);
+    transition code_open {
+        |buffer_lib|::BufferOpenOutcome::Failed -> TapeOpenOutcome::Failed,
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer as code_buffer } -> {
+            transition |buffer_lib|::buffer_open(65536u64) {
+                |buffer_lib|::BufferOpenOutcome::Failed -> {
+                    |buffer_lib|::buffer_close(move code_buffer);
+                    TapeOpenOutcome::Failed
+                },
+                |buffer_lib|::BufferOpenOutcome::Ok { buffer as labels_buffer } -> {
+                    transition |buffer_lib|::buffer_open(65536u64) {
+                        |buffer_lib|::BufferOpenOutcome::Failed -> {
+                            |buffer_lib|::buffer_close(move labels_buffer);
+                            |buffer_lib|::buffer_close(move code_buffer);
+                            TapeOpenOutcome::Failed
+                        },
+                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as fixups_buffer } ->
+                            TapeOpenOutcome::Ok {
+                                emitter: TapeEmitter {
+                                    ok: true,
+                                    error_code: ERR_NONE,
+                                    capacity: capacity,
+                                    next_serial: 0u64,
+                                    code_bytes: move code_buffer,
+                                    labels: move labels_buffer,
+                                    fixups: move fixups_buffer
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine tape_close(
+    emitter: TapeEmitter
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let {
+        ok as _,
+        error_code as _,
+        capacity as _,
+        next_serial as _,
+        code_bytes,
+        labels,
+        fixups
+    } = move emitter;
+    |buffer_lib|::buffer_close(move code_bytes);
+    |buffer_lib|::buffer_close(move labels);
+    |buffer_lib|::buffer_close(move fixups);
+}
+
+machine fail_emitter(
+    emitter: TapeEmitter,
+    error_code: u8
+) -> TapeEmitter
+    reaches none {
+    let {
+        ok as _,
+        error_code as _,
+        capacity,
+        next_serial,
+        code_bytes,
+        labels,
+        fixups
+    } = move emitter;
+    TapeEmitter {
+        ok: false,
+        error_code: error_code,
+        capacity: capacity,
+        next_serial: next_serial,
+        code_bytes: move code_bytes,
+        labels: move labels,
+        fixups: move fixups
+    }
+}
+
+public machine push_u64_le_into(
+    buffer: |buffer_lib|::ByteBuffer,
+    value: u64
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let encoded: [u8; 8] = [
+        (value & 255u64) as u8,
+        ((value >> 8u64) & 255u64) as u8,
+        ((value >> 16u64) & 255u64) as u8,
+        ((value >> 24u64) & 255u64) as u8,
+        ((value >> 32u64) & 255u64) as u8,
+        ((value >> 40u64) & 255u64) as u8,
+        ((value >> 48u64) & 255u64) as u8,
+        ((value >> 56u64) & 255u64) as u8
+    ];
+    |buffer_lib|::buffer_push_slice(move buffer, @encoded[..])
+}
+
+public machine read_u64_le_at(
+    bytes: @[u8],
+    offset: u64
+) -> u64
+    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
+    reaches none {
+    (bytes[offset] as u64) | ((bytes[offset + 1u64] as u64) << 8u64) | ((bytes[offset + 2u64] as u64) << 16u64) | ((bytes[offset + 3u64] as u64) << 24u64) | ((bytes[offset + 4u64] as u64) << 32u64) | ((bytes[offset + 5u64] as u64) << 40u64) | ((bytes[offset + 6u64] as u64) << 48u64) | ((bytes[offset + 7u64] as u64) << 56u64)
+}
+
+public machine write_u64_le_at(
+    buffer: @mutable |buffer_lib|::ByteBuffer,
+    offset: u64,
+    value: u64
+) -> bool
+    reaches none {
+    let encoded: [u8; 8] = [
+        (value & 255u64) as u8,
+        ((value >> 8u64) & 255u64) as u8,
+        ((value >> 16u64) & 255u64) as u8,
+        ((value >> 24u64) & 255u64) as u8,
+        ((value >> 32u64) & 255u64) as u8,
+        ((value >> 40u64) & 255u64) as u8,
+        ((value >> 48u64) & 255u64) as u8,
+        ((value >> 56u64) & 255u64) as u8
+    ];
+    |buffer_lib|::buffer_write_bytes_at(buffer, offset, @encoded[..])
+}
+
+machine find_label_offset(
+    labels_bytes: @[u8],
+    target: LabelId,
+    entry_offset: u64
+) -> u64
+    requires entry_offset <= labels_bytes.length
+    terminates by labels_bytes.length - entry_offset
+    reaches none {
+    transition labels_bytes.length >= 24u64 && entry_offset <= labels_bytes.length - 24u64 {
+        false -> MISSING_OFFSET,
+        true -> {
+            let entry_kind: u64 = read_u64_le_at(labels_bytes, entry_offset);
+            let entry_identifier: u64 = read_u64_le_at(labels_bytes, entry_offset + 8u64);
+            match entry_kind == target.kind && entry_identifier == target.identifier {
+                true -> read_u64_le_at(labels_bytes, entry_offset + 16u64),
+                false -> find_label_offset(labels_bytes, target, entry_offset + 24u64)
+            }
+        }
+    }
+}
+
+public machine tape_fresh_label(
+    emitter: @mutable TapeEmitter
+) -> LabelId
+    reaches none {
+    emitter.next_serial = emitter.next_serial +% 1u64;
+    LabelId { kind: LABEL_KIND_FRESH, identifier: emitter.next_serial }
+}
+
+public machine tape_mark(
+    emitter: TapeEmitter,
+    label: LabelId
+) -> TapeEmitter
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition emitter.ok {
+        false -> move emitter,
+        true -> {
+            let {
+                ok as _,
+                error_code as _,
+                capacity,
+                next_serial,
+                code_bytes,
+                labels,
+                fixups
+            } = move emitter;
+            let labels_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@labels.run);
+            transition labels.length <= labels_storage.length {
+                false ->
+                    TapeEmitter {
+                        ok: false,
+                        error_code: ERR_DUPLICATE_LABEL,
+                        capacity: capacity,
+                        next_serial: next_serial,
+                        code_bytes: move code_bytes,
+                        labels: move labels,
+                        fixups: move fixups
+                    },
+                true -> {
+                    transition find_label_offset(@labels_storage[0..labels.length], label, 0u64) != MISSING_OFFSET {
+                        true ->
+                            TapeEmitter {
+                                ok: false,
+                                error_code: ERR_DUPLICATE_LABEL,
+                                capacity: capacity,
+                                next_serial: next_serial,
+                                code_bytes: move code_bytes,
+                                labels: move labels,
+                                fixups: move fixups
+                            },
+                        false -> {
+                            let record: [u8; 24] = [
+                                (label.kind & 255u64) as u8,
+                                ((label.kind >> 8u64) & 255u64) as u8,
+                                ((label.kind >> 16u64) & 255u64) as u8,
+                                ((label.kind >> 24u64) & 255u64) as u8,
+                                ((label.kind >> 32u64) & 255u64) as u8,
+                                ((label.kind >> 40u64) & 255u64) as u8,
+                                ((label.kind >> 48u64) & 255u64) as u8,
+                                ((label.kind >> 56u64) & 255u64) as u8,
+                                (label.identifier & 255u64) as u8,
+                                ((label.identifier >> 8u64) & 255u64) as u8,
+                                ((label.identifier >> 16u64) & 255u64) as u8,
+                                ((label.identifier >> 24u64) & 255u64) as u8,
+                                ((label.identifier >> 32u64) & 255u64) as u8,
+                                ((label.identifier >> 40u64) & 255u64) as u8,
+                                ((label.identifier >> 48u64) & 255u64) as u8,
+                                ((label.identifier >> 56u64) & 255u64) as u8,
+                                (code_bytes.length & 255u64) as u8,
+                                ((code_bytes.length >> 8u64) & 255u64) as u8,
+                                ((code_bytes.length >> 16u64) & 255u64) as u8,
+                                ((code_bytes.length >> 24u64) & 255u64) as u8,
+                                ((code_bytes.length >> 32u64) & 255u64) as u8,
+                                ((code_bytes.length >> 40u64) & 255u64) as u8,
+                                ((code_bytes.length >> 48u64) & 255u64) as u8,
+                                ((code_bytes.length >> 56u64) & 255u64) as u8
+                            ];
+                            transition |buffer_lib|::buffer_push_slice(move labels, @record[..]) {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_labels } ->
+                                    TapeEmitter {
+                                        ok: false,
+                                        error_code: ERR_ALLOC_FAILED,
+                                        capacity: capacity,
+                                        next_serial: next_serial,
+                                        code_bytes: move code_bytes,
+                                        labels: move kept_labels,
+                                        fixups: move fixups
+                                    },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_labels } ->
+                                    TapeEmitter {
+                                        ok: true,
+                                        error_code: ERR_NONE,
+                                        capacity: capacity,
+                                        next_serial: next_serial,
+                                        code_bytes: move code_bytes,
+                                        labels: move updated_labels,
+                                        fixups: move fixups
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_fixup(
+    fixups: |buffer_lib|::ByteBuffer,
+    tape_offset: u64,
+    label: LabelId
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let record: [u8; 24] = [
+        (tape_offset & 255u64) as u8,
+        ((tape_offset >> 8u64) & 255u64) as u8,
+        ((tape_offset >> 16u64) & 255u64) as u8,
+        ((tape_offset >> 24u64) & 255u64) as u8,
+        ((tape_offset >> 32u64) & 255u64) as u8,
+        ((tape_offset >> 40u64) & 255u64) as u8,
+        ((tape_offset >> 48u64) & 255u64) as u8,
+        ((tape_offset >> 56u64) & 255u64) as u8,
+        (label.kind & 255u64) as u8,
+        ((label.kind >> 8u64) & 255u64) as u8,
+        ((label.kind >> 16u64) & 255u64) as u8,
+        ((label.kind >> 24u64) & 255u64) as u8,
+        ((label.kind >> 32u64) & 255u64) as u8,
+        ((label.kind >> 40u64) & 255u64) as u8,
+        ((label.kind >> 48u64) & 255u64) as u8,
+        ((label.kind >> 56u64) & 255u64) as u8,
+        (label.identifier & 255u64) as u8,
+        ((label.identifier >> 8u64) & 255u64) as u8,
+        ((label.identifier >> 16u64) & 255u64) as u8,
+        ((label.identifier >> 24u64) & 255u64) as u8,
+        ((label.identifier >> 32u64) & 255u64) as u8,
+        ((label.identifier >> 40u64) & 255u64) as u8,
+        ((label.identifier >> 48u64) & 255u64) as u8,
+        ((label.identifier >> 56u64) & 255u64) as u8
+    ];
+    |buffer_lib|::buffer_push_slice(move fixups, @record[..])
+}
+
+machine ensure_room(
+    emitter: @TapeEmitter,
+    width: u64
+) -> bool
+    reaches none {
+    emitter.ok && emitter.code_bytes.length <= emitter.capacity && emitter.capacity - emitter.code_bytes.length >= width
+}
+
+public machine emit_bare(
+    emitter: TapeEmitter,
+    opcode: u8
+) -> TapeEmitter
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition emitter.ok {
+        false -> move emitter,
+        true -> {
+            transition ensure_room(@emitter, 1u64) {
+                false -> fail_emitter(move emitter, ERR_TAPE_CAPACITY),
+                true -> {
+                    let {
+                        ok as _,
+                        error_code as _,
+                        capacity,
+                        next_serial,
+                        code_bytes,
+                        labels,
+                        fixups
+                    } = move emitter;
+                    transition |buffer_lib|::buffer_push_byte(move code_bytes, opcode) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                            TapeEmitter {
+                                ok: false,
+                                error_code: ERR_ALLOC_FAILED,
+                                capacity: capacity,
+                                next_serial: next_serial,
+                                code_bytes: move kept,
+                                labels: move labels,
+                                fixups: move fixups
+                            },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_code } ->
+                            TapeEmitter {
+                                ok: true,
+                                error_code: ERR_NONE,
+                                capacity: capacity,
+                                next_serial: next_serial,
+                                code_bytes: move updated_code,
+                                labels: move labels,
+                                fixups: move fixups
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_r(
+    emitter: TapeEmitter,
+    opcode: u8,
+    register_a: u8
+) -> TapeEmitter
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition emitter.ok {
+        false -> move emitter,
+        true -> {
+            transition ensure_room(@emitter, 2u64) {
+                false -> fail_emitter(move emitter, ERR_TAPE_CAPACITY),
+                true -> {
+                    let {
+                        ok as _,
+                        error_code as _,
+                        capacity,
+                        next_serial,
+                        code_bytes,
+                        labels,
+                        fixups
+                    } = move emitter;
+                    let pair: [u8; 2] = [opcode, register_a];
+                    transition |buffer_lib|::buffer_push_slice(move code_bytes, @pair[..]) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                            TapeEmitter {
+                                ok: false,
+                                error_code: ERR_ALLOC_FAILED,
+                                capacity: capacity,
+                                next_serial: next_serial,
+                                code_bytes: move kept,
+                                labels: move labels,
+                                fixups: move fixups
+                            },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_code } ->
+                            TapeEmitter {
+                                ok: true,
+                                error_code: ERR_NONE,
+                                capacity: capacity,
+                                next_serial: next_serial,
+                                code_bytes: move updated_code,
+                                labels: move labels,
+                                fixups: move fixups
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_rr(
+    emitter: TapeEmitter,
+    opcode: u8,
+    register_a: u8,
+    register_b: u8
+) -> TapeEmitter
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition emitter.ok {
+        false -> move emitter,
+        true -> {
+            transition ensure_room(@emitter, 3u64) {
+                false -> fail_emitter(move emitter, ERR_TAPE_CAPACITY),
+                true -> {
+                    let {
+                        ok as _,
+                        error_code as _,
+                        capacity,
+                        next_serial,
+                        code_bytes,
+                        labels,
+                        fixups
+                    } = move emitter;
+                    let triple: [u8; 3] = [opcode, register_a, register_b];
+                    transition |buffer_lib|::buffer_push_slice(move code_bytes, @triple[..]) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                            TapeEmitter {
+                                ok: false,
+                                error_code: ERR_ALLOC_FAILED,
+                                capacity: capacity,
+                                next_serial: next_serial,
+                                code_bytes: move kept,
+                                labels: move labels,
+                                fixups: move fixups
+                            },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_code } ->
+                            TapeEmitter {
+                                ok: true,
+                                error_code: ERR_NONE,
+                                capacity: capacity,
+                                next_serial: next_serial,
+                                code_bytes: move updated_code,
+                                labels: move labels,
+                                fixups: move fixups
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_ri(
+    emitter: TapeEmitter,
+    opcode: u8,
+    register_a: u8,
+    immediate_value: u64
+) -> TapeEmitter
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition emitter.ok {
+        false -> move emitter,
+        true -> {
+            transition ensure_room(@emitter, 10u64) {
+                false -> fail_emitter(move emitter, ERR_TAPE_CAPACITY),
+                true -> {
+                    let {
+                        ok as _,
+                        error_code as _,
+                        capacity,
+                        next_serial,
+                        code_bytes,
+                        labels,
+                        fixups
+                    } = move emitter;
+                    let encoded: [u8; 10] = [
+                        opcode,
+                        register_a,
+                        (immediate_value & 255u64) as u8,
+                        ((immediate_value >> 8u64) & 255u64) as u8,
+                        ((immediate_value >> 16u64) & 255u64) as u8,
+                        ((immediate_value >> 24u64) & 255u64) as u8,
+                        ((immediate_value >> 32u64) & 255u64) as u8,
+                        ((immediate_value >> 40u64) & 255u64) as u8,
+                        ((immediate_value >> 48u64) & 255u64) as u8,
+                        ((immediate_value >> 56u64) & 255u64) as u8
+                    ];
+                    transition |buffer_lib|::buffer_push_slice(move code_bytes, @encoded[..]) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                            TapeEmitter {
+                                ok: false,
+                                error_code: ERR_ALLOC_FAILED,
+                                capacity: capacity,
+                                next_serial: next_serial,
+                                code_bytes: move kept,
+                                labels: move labels,
+                                fixups: move fixups
+                            },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_code } ->
+                            TapeEmitter {
+                                ok: true,
+                                error_code: ERR_NONE,
+                                capacity: capacity,
+                                next_serial: next_serial,
+                                code_bytes: move updated_code,
+                                labels: move labels,
+                                fixups: move fixups
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_label_i(
+    emitter: TapeEmitter,
+    opcode: u8,
+    label: LabelId
+) -> TapeEmitter
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition emitter.ok {
+        false -> move emitter,
+        true -> {
+            transition ensure_room(@emitter, 9u64) {
+                false -> fail_emitter(move emitter, ERR_TAPE_CAPACITY),
+                true -> {
+                    let {
+                        ok as _,
+                        error_code as _,
+                        capacity,
+                        next_serial,
+                        code_bytes,
+                        labels,
+                        fixups
+                    } = move emitter;
+                    let fixup_offset: u64 = code_bytes.length +% 1u64;
+                    let zeros: [u8; 9] = [opcode, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+                    transition |buffer_lib|::buffer_push_slice(move code_bytes, @zeros[..]) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                            TapeEmitter {
+                                ok: false,
+                                error_code: ERR_ALLOC_FAILED,
+                                capacity: capacity,
+                                next_serial: next_serial,
+                                code_bytes: move kept,
+                                labels: move labels,
+                                fixups: move fixups
+                            },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_code } -> {
+                            transition append_fixup(move fixups, fixup_offset, label) {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_fixups } ->
+                                    TapeEmitter {
+                                        ok: false,
+                                        error_code: ERR_ALLOC_FAILED,
+                                        capacity: capacity,
+                                        next_serial: next_serial,
+                                        code_bytes: move updated_code,
+                                        labels: move labels,
+                                        fixups: move kept_fixups
+                                    },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_fixups } ->
+                                    TapeEmitter {
+                                        ok: true,
+                                        error_code: ERR_NONE,
+                                        capacity: capacity,
+                                        next_serial: next_serial,
+                                        code_bytes: move updated_code,
+                                        labels: move labels,
+                                        fixups: move updated_fixups
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_label_ri(
+    emitter: TapeEmitter,
+    opcode: u8,
+    register_a: u8,
+    label: LabelId
+) -> TapeEmitter
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition emitter.ok {
+        false -> move emitter,
+        true -> {
+            transition ensure_room(@emitter, 10u64) {
+                false -> fail_emitter(move emitter, ERR_TAPE_CAPACITY),
+                true -> {
+                    let {
+                        ok as _,
+                        error_code as _,
+                        capacity,
+                        next_serial,
+                        code_bytes,
+                        labels,
+                        fixups
+                    } = move emitter;
+                    let fixup_offset: u64 = code_bytes.length +% 2u64;
+                    let zeros: [u8; 10] = [opcode, register_a, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+                    transition |buffer_lib|::buffer_push_slice(move code_bytes, @zeros[..]) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                            TapeEmitter {
+                                ok: false,
+                                error_code: ERR_ALLOC_FAILED,
+                                capacity: capacity,
+                                next_serial: next_serial,
+                                code_bytes: move kept,
+                                labels: move labels,
+                                fixups: move fixups
+                            },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_code } -> {
+                            transition append_fixup(move fixups, fixup_offset, label) {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_fixups } ->
+                                    TapeEmitter {
+                                        ok: false,
+                                        error_code: ERR_ALLOC_FAILED,
+                                        capacity: capacity,
+                                        next_serial: next_serial,
+                                        code_bytes: move updated_code,
+                                        labels: move labels,
+                                        fixups: move kept_fixups
+                                    },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_fixups } ->
+                                    TapeEmitter {
+                                        ok: true,
+                                        error_code: ERR_NONE,
+                                        capacity: capacity,
+                                        next_serial: next_serial,
+                                        code_bytes: move updated_code,
+                                        labels: move labels,
+                                        fixups: move updated_fixups
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_label_rri(
+    emitter: TapeEmitter,
+    opcode: u8,
+    register_a: u8,
+    register_b: u8,
+    label: LabelId
+) -> TapeEmitter
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition emitter.ok {
+        false -> move emitter,
+        true -> {
+            transition ensure_room(@emitter, 11u64) {
+                false -> fail_emitter(move emitter, ERR_TAPE_CAPACITY),
+                true -> {
+                    let {
+                        ok as _,
+                        error_code as _,
+                        capacity,
+                        next_serial,
+                        code_bytes,
+                        labels,
+                        fixups
+                    } = move emitter;
+                    let fixup_offset: u64 = code_bytes.length +% 3u64;
+                    let zeros: [u8; 11] = [
+                        opcode,
+                        register_a,
+                        register_b,
+                        0u8,
+                        0u8,
+                        0u8,
+                        0u8,
+                        0u8,
+                        0u8,
+                        0u8,
+                        0u8
+                    ];
+                    transition |buffer_lib|::buffer_push_slice(move code_bytes, @zeros[..]) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                            TapeEmitter {
+                                ok: false,
+                                error_code: ERR_ALLOC_FAILED,
+                                capacity: capacity,
+                                next_serial: next_serial,
+                                code_bytes: move kept,
+                                labels: move labels,
+                                fixups: move fixups
+                            },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_code } -> {
+                            transition append_fixup(move fixups, fixup_offset, label) {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_fixups } ->
+                                    TapeEmitter {
+                                        ok: false,
+                                        error_code: ERR_ALLOC_FAILED,
+                                        capacity: capacity,
+                                        next_serial: next_serial,
+                                        code_bytes: move updated_code,
+                                        labels: move labels,
+                                        fixups: move kept_fixups
+                                    },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_fixups } ->
+                                    TapeEmitter {
+                                        ok: true,
+                                        error_code: ERR_NONE,
+                                        capacity: capacity,
+                                        next_serial: next_serial,
+                                        code_bytes: move updated_code,
+                                        labels: move labels,
+                                        fixups: move updated_fixups
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_add_imm(
+    emitter: TapeEmitter,
+    register_a: u8,
+    immediate_value: u64
+) -> TapeEmitter
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let step1: TapeEmitter = emit_ri(move emitter, OP_IMM, 12u8, immediate_value);
+    emit_rr(move step1, OP_ADD, register_a, 12u8)
+}
+
+public machine emit_bound(
+    emitter: TapeEmitter,
+    register_a: u8,
+    end_limit: u64,
+    error_label: LabelId
+) -> TapeEmitter
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let step1: TapeEmitter = emit_ri(move emitter, OP_IMM, 13u8, end_limit);
+    emit_label_rri(move step1, OP_JLT, 13u8, register_a, error_label)
+}
+
+public machine emit_push(
+    emitter: TapeEmitter,
+    stack_end: u64
+) -> TapeEmitter
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let step1: TapeEmitter = emit_rr(move emitter, OP_MOV, 10u8, REG_SP);
+    let step2: TapeEmitter = emit_add_imm(move step1, 10u8, 16u64);
+    let step3: TapeEmitter = emit_bound(move step2, 10u8, stack_end, LabelId { kind: LABEL_KIND_STACK_ERROR, identifier: 0u64 });
+    let step4: TapeEmitter = emit_rr(move step3, OP_STORE, REG_SP, 0u8);
+    let step5: TapeEmitter = emit_add_imm(move step4, REG_SP, 8u64);
+    let step6: TapeEmitter = emit_rr(move step5, OP_STORE, REG_SP, 1u8);
+    emit_add_imm(move step6, REG_SP, 8u64)
+}
+
+public machine emit_pop(
+    emitter: TapeEmitter,
+    value_register: u8,
+    tag_register: u8
+) -> TapeEmitter
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let neg_eight: u64 = 0u64 -% 8u64;
+    let step1: TapeEmitter = emit_add_imm(move emitter, REG_SP, neg_eight);
+    let step2: TapeEmitter = emit_rr(move step1, OP_LOAD, tag_register, REG_SP);
+    let step3: TapeEmitter = emit_add_imm(move step2, REG_SP, neg_eight);
+    emit_rr(move step3, OP_LOAD, value_register, REG_SP)
+}
+
+public machine emit_slot(
+    emitter: TapeEmitter,
+    slot_offset: u64,
+    is_store: bool
+) -> TapeEmitter
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let step1: TapeEmitter = emit_rr(move emitter, OP_MOV, 10u8, REG_FP);
+    let step2: TapeEmitter = emit_add_imm(move step1, 10u8, slot_offset *% 16u64);
+    transition is_store {
+        true -> {
+            let step3: TapeEmitter = emit_rr(move step2, OP_STORE, 10u8, 0u8);
+            let step4: TapeEmitter = emit_add_imm(move step3, 10u8, 8u64);
+            emit_rr(move step4, OP_STORE, 10u8, 1u8)
+        },
+        false -> {
+            let step3: TapeEmitter = emit_rr(move step2, OP_LOAD, 0u8, 10u8);
+            let step4: TapeEmitter = emit_add_imm(move step3, 10u8, 8u64);
+            emit_rr(move step4, OP_LOAD, 1u8, 10u8)
+        }
+    }
+}
+
+public machine tape_pad_zeros(
+    emitter: TapeEmitter,
+    zero_count: u64
+) -> TapeEmitter
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition emitter.ok {
+        false -> move emitter,
+        true -> {
+            transition ensure_room(@emitter, zero_count) {
+                false -> fail_emitter(move emitter, ERR_TAPE_CAPACITY),
+                true -> {
+                    let {
+                        ok as _,
+                        error_code as _,
+                        capacity,
+                        next_serial,
+                        code_bytes,
+                        labels,
+                        fixups
+                    } = move emitter;
+                    mutable zeros_chunk: [u8; 4096];
+                    match push_zero_chunks(move code_bytes, @zeros_chunk[..], zero_count) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                            TapeEmitter {
+                                ok: false,
+                                error_code: ERR_ALLOC_FAILED,
+                                capacity: capacity,
+                                next_serial: next_serial,
+                                code_bytes: move kept,
+                                labels: move labels,
+                                fixups: move fixups
+                            },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as padded } ->
+                            TapeEmitter {
+                                ok: true,
+                                error_code: ERR_NONE,
+                                capacity: capacity,
+                                next_serial: next_serial,
+                                code_bytes: move padded,
+                                labels: move labels,
+                                fixups: move fixups
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_zero_chunks(
+        buffer: |buffer_lib|::ByteBuffer,
+        zeros_chunk: @[u8],
+        remaining: u64
+    ) -> |buffer_lib|::BufferGrowOutcome
+        requires zeros_chunk.length == 4096u64
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition remaining == 0u64 {
+            true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move buffer },
+            false -> {
+                let slice_len: u64 = match remaining <= 4096u64 {
+                    true -> remaining,
+                    false -> 4096u64
+                };
+                match |buffer_lib|::buffer_push_slice(move buffer, @zeros_chunk[0..slice_len]) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> push_zero_chunks(move grown, zeros_chunk, remaining - slice_len)
+                }
+            }
+        }
+    }
+}
+
+public machine tape_finish(
+    emitter: TapeEmitter
+) -> TapeFinishOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let {
+        ok,
+        error_code,
+        capacity,
+        next_serial as _,
+        code_bytes,
+        labels,
+        fixups
+    } = move emitter;
+    transition !ok {
+        true -> {
+            |buffer_lib|::buffer_close(move labels);
+            |buffer_lib|::buffer_close(move fixups);
+            TapeFinishOutcome::Failed { tape_bytes: move code_bytes, error_code: error_code }
+        },
+        false -> {
+            transition code_bytes.length > capacity {
+                true -> {
+                    |buffer_lib|::buffer_close(move labels);
+                    |buffer_lib|::buffer_close(move fixups);
+                    TapeFinishOutcome::Failed { tape_bytes: move code_bytes, error_code: ERR_TAPE_CAPACITY }
+                },
+                false -> {
+                    let labels_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@labels.run);
+                    let fixups_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@fixups.run);
+                    transition labels.length <= labels_storage.length && fixups.length <= fixups_storage.length {
+                        false -> {
+                            |buffer_lib|::buffer_close(move labels);
+                            |buffer_lib|::buffer_close(move fixups);
+                            TapeFinishOutcome::Failed { tape_bytes: move code_bytes, error_code: ERR_ALLOC_FAILED }
+                        },
+                        true -> {
+                            mutable active_code: |buffer_lib|::ByteBuffer = move code_bytes;
+                            let patched_ok: bool = patch_all_fixups(
+                                @mutable active_code,
+                                @labels_storage[0..labels.length],
+                                @fixups_storage[0..fixups.length],
+                                0u64
+                            );
+                            |buffer_lib|::buffer_close(move labels);
+                            |buffer_lib|::buffer_close(move fixups);
+                            transition patched_ok {
+                                true -> TapeFinishOutcome::Ok { tape_bytes: move active_code },
+                                false -> TapeFinishOutcome::Failed {
+                                        tape_bytes: move active_code,
+                                        error_code: ERR_UNRESOLVED_LABEL
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine patch_all_fixups(
+        code_bytes: @mutable |buffer_lib|::ByteBuffer,
+        labels_bytes: @[u8],
+        fixups_bytes: @[u8],
+        entry_offset: u64
+    ) -> bool
+        requires entry_offset <= fixups_bytes.length
+        terminates by fixups_bytes.length - entry_offset
+        reaches none {
+        transition fixups_bytes.length >= 24u64 && entry_offset <= fixups_bytes.length - 24u64 {
+            false -> true,
+            true -> {
+                let tape_offset: u64 = read_u64_le_at(fixups_bytes, entry_offset);
+                let label_kind: u64 = read_u64_le_at(fixups_bytes, entry_offset + 8u64);
+                let label_id: u64 = read_u64_le_at(fixups_bytes, entry_offset + 16u64);
+                let target_offset: u64 = find_label_offset(labels_bytes, LabelId { kind: label_kind, identifier: label_id }, 0u64);
+                transition target_offset == MISSING_OFFSET {
+                    true -> false,
+                    false -> {
+                        transition write_u64_le_at(code_bytes, tape_offset, target_offset) {
+                            false -> false,
+                            true -> patch_all_fixups(code_bytes, labels_bytes, fixups_bytes, entry_offset + 24u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

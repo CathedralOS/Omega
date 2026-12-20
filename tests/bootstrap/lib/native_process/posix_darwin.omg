@@ -1,0 +1,970 @@
+use native_process.omg as api;
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/calling/calling.omg as abi;
+use {system}/calling/platforms/posix/byte_view_calling.omg as byte_views;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as filesystem_paths;
+use {system}/virtual_memory/virtual_memory.omg;
+
+data DarwinDrainResult {
+    ok: bool;
+    byte_count: u64;
+}
+
+// Shared macOS (`macos_arm64` and `macos_x86_64`) provider implementing
+// `NativeProcessHost` over `/usr/lib/libSystem.B.dylib` with dynamically
+// allocated C-string path buffers and proper `errno` checking (`___error`).
+
+const DARWIN_O_NONBLOCK: i64 = 4i64;
+const DARWIN_F_SETFL: i32 = 4i32;
+const DARWIN_RLIMIT_AS: i32 = 5i32;
+const DARWIN_EINTR: i32 = 4i32;
+const DARWIN_EAGAIN: i32 = 35i32;
+const DARWIN_EPIPE: i32 = 32i32;
+const DARWIN_IO_CHUNK_LIMIT: u64 = 16384u64;
+
+public trait DarwinNativeProcessIo {
+    machine pipe(
+        fds: @mutable [i32; 2]
+    ) -> i32
+        reaches none;
+
+    machine fork(
+    ) -> i32
+        reaches |launch_auth|::ProgramLaunch;
+
+    machine setrlimit(
+        resource: i32,
+        limit: @[u64; 2]
+    ) -> i32
+        reaches none;
+
+    machine dup2(
+        oldfd: i32,
+        newfd: i32
+    ) -> i32
+        reaches none;
+
+    machine fcntl(
+        fd: i32,
+        cmd: i32,
+        arg: i64
+    ) -> i32
+        reaches none;
+
+    machine execve(
+        path: @u8,
+        argv: @[u64; 2],
+        envp: @[u64; 1]
+    ) -> i32
+        reaches |launch_auth|::ProgramLaunch;
+
+    machine wait4(
+        pid: i32,
+        wait_status: @mutable i32,
+        options: i32,
+        rusage: @mutable [u64; 18]
+    ) -> i32
+        reaches none;
+
+    machine read(
+        fd: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        reaches none;
+
+    machine write(
+        fd: i32,
+        bytes: @[u8]
+    ) -> i64
+        reaches none;
+
+    machine close(
+        fd: i32
+    ) -> i32
+        reaches none;
+
+    machine exit_now(
+        status: i32
+    ) -> i32
+        reaches none;
+
+    machine symlink(
+        target: @u8,
+        linkpath: @u8
+    ) -> i32
+        reaches none;
+
+    machine last_errno(
+    ) -> i32
+        reaches none;
+}
+
+public boundary trait DarwinArm64Errno {
+    machine slot(
+    ) -> @i32
+        reaches none;
+}
+
+public boundary trait DarwinX86Errno {
+    machine slot(
+    ) -> @i32
+        reaches none;
+}
+
+public boundary trait DarwinArm64CStringIo: |abi|::Calling<|byte_views|::DarwinArm64ByteViewCalling> {
+    machine execve(
+        path: @u8,
+        argv: @[u64; 2],
+        envp: @[u64; 1]
+    ) -> i32
+        reaches |launch_auth|::ProgramLaunch;
+
+    machine symlink(
+        target: @u8,
+        linkpath: @u8
+    ) -> i32
+        reaches none;
+}
+
+public boundary trait DarwinX86CStringIo: |abi|::Calling<|byte_views|::SystemVByteViewCalling> {
+    machine execve(
+        path: @u8,
+        argv: @[u64; 2],
+        envp: @[u64; 1]
+    ) -> i32
+        reaches |launch_auth|::ProgramLaunch;
+
+    machine symlink(
+        target: @u8,
+        linkpath: @u8
+    ) -> i32
+        reaches none;
+}
+
+public boundary trait DarwinArm64NativeProcessIo: |abi|::Calling<|byte_views|::DarwinArm64ByteViewCalling> {
+    machine pipe(
+        fds: @mutable [i32; 2]
+    ) -> i32
+        reaches none;
+
+    machine fork(
+    ) -> i32
+        reaches |launch_auth|::ProgramLaunch;
+
+    machine setrlimit(
+        resource: i32,
+        limit: @[u64; 2]
+    ) -> i32
+        reaches none;
+
+    machine dup2(
+        oldfd: i32,
+        newfd: i32
+    ) -> i32
+        reaches none;
+
+    machine fcntl(
+        fd: i32,
+        cmd: i32,
+        arg: i64
+    ) -> i32
+        reaches none;
+
+    machine wait4(
+        pid: i32,
+        wait_status: @mutable i32,
+        options: i32,
+        rusage: @mutable [u64; 18]
+    ) -> i32
+        reaches none;
+
+    machine read(
+        fd: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        reaches none;
+
+    machine write(
+        fd: i32,
+        bytes: @[u8]
+    ) -> i64
+        reaches none;
+
+    machine close(
+        fd: i32
+    ) -> i32
+        reaches none;
+
+    machine exit_now(
+        status: i32
+    ) -> i32
+        reaches none;
+}
+
+public boundary trait DarwinX86NativeProcessIo: |abi|::Calling<|byte_views|::SystemVByteViewCalling> {
+    machine pipe(
+        fds: @mutable [i32; 2]
+    ) -> i32
+        reaches none;
+
+    machine fork(
+    ) -> i32
+        reaches |launch_auth|::ProgramLaunch;
+
+    machine setrlimit(
+        resource: i32,
+        limit: @[u64; 2]
+    ) -> i32
+        reaches none;
+
+    machine dup2(
+        oldfd: i32,
+        newfd: i32
+    ) -> i32
+        reaches none;
+
+    machine fcntl(
+        fd: i32,
+        cmd: i32,
+        arg: i64
+    ) -> i32
+        reaches none;
+
+    machine wait4(
+        pid: i32,
+        wait_status: @mutable i32,
+        options: i32,
+        rusage: @mutable [u64; 18]
+    ) -> i32
+        reaches none;
+
+    machine read(
+        fd: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        reaches none;
+
+    machine write(
+        fd: i32,
+        bytes: @[u8]
+    ) -> i64
+        reaches none;
+
+    machine close(
+        fd: i32
+    ) -> i32
+        reaches none;
+
+    machine exit_now(
+        status: i32
+    ) -> i32
+        reaches none;
+}
+
+machine read_errno_slot(
+    slot: @i32
+) -> i32
+    reaches none {
+    $slot
+}
+
+public DarwinArm64NativeProcessAdapter satisfies DarwinNativeProcessIo {
+    machine pipe(
+        fds: @mutable [i32; 2]
+    ) -> i32
+        reaches none {
+        DarwinArm64NativeProcessIo::pipe(fds)
+    }
+
+    machine fork(
+    ) -> i32
+        reaches |launch_auth|::ProgramLaunch {
+        DarwinArm64NativeProcessIo::fork()
+    }
+
+    machine setrlimit(
+        resource: i32,
+        limit: @[u64; 2]
+    ) -> i32
+        reaches none {
+        DarwinArm64NativeProcessIo::setrlimit(resource, limit)
+    }
+
+    machine dup2(
+        oldfd: i32,
+        newfd: i32
+    ) -> i32
+        reaches none {
+        DarwinArm64NativeProcessIo::dup2(oldfd, newfd)
+    }
+
+    machine fcntl(
+        fd: i32,
+        cmd: i32,
+        arg: i64
+    ) -> i32
+        reaches none {
+        DarwinArm64NativeProcessIo::fcntl(fd, cmd, arg)
+    }
+
+    machine execve(
+        path: @u8,
+        argv: @[u64; 2],
+        envp: @[u64; 1]
+    ) -> i32
+        reaches |launch_auth|::ProgramLaunch {
+        DarwinArm64CStringIo::execve(path, argv, envp)
+    }
+
+    machine wait4(
+        pid: i32,
+        wait_status: @mutable i32,
+        options: i32,
+        rusage: @mutable [u64; 18]
+    ) -> i32
+        reaches none {
+        DarwinArm64NativeProcessIo::wait4(pid, wait_status, options, rusage)
+    }
+
+    machine read(
+        fd: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        reaches none {
+        DarwinArm64NativeProcessIo::read(fd, buffer)
+    }
+
+    machine write(
+        fd: i32,
+        bytes: @[u8]
+    ) -> i64
+        reaches none {
+        DarwinArm64NativeProcessIo::write(fd, bytes)
+    }
+
+    machine close(
+        fd: i32
+    ) -> i32
+        reaches none {
+        DarwinArm64NativeProcessIo::close(fd)
+    }
+
+    machine exit_now(
+        status: i32
+    ) -> i32
+        reaches none {
+        DarwinArm64NativeProcessIo::exit_now(status)
+    }
+
+    machine symlink(
+        target: @u8,
+        linkpath: @u8
+    ) -> i32
+        reaches none {
+        DarwinArm64CStringIo::symlink(target, linkpath)
+    }
+
+    machine last_errno(
+    ) -> i32
+        reaches none {
+        read_errno_slot(DarwinArm64Errno::slot())
+    }
+}
+
+public DarwinX86NativeProcessAdapter satisfies DarwinNativeProcessIo {
+    machine pipe(
+        fds: @mutable [i32; 2]
+    ) -> i32
+        reaches none {
+        DarwinX86NativeProcessIo::pipe(fds)
+    }
+
+    machine fork(
+    ) -> i32
+        reaches |launch_auth|::ProgramLaunch {
+        DarwinX86NativeProcessIo::fork()
+    }
+
+    machine setrlimit(
+        resource: i32,
+        limit: @[u64; 2]
+    ) -> i32
+        reaches none {
+        DarwinX86NativeProcessIo::setrlimit(resource, limit)
+    }
+
+    machine dup2(
+        oldfd: i32,
+        newfd: i32
+    ) -> i32
+        reaches none {
+        DarwinX86NativeProcessIo::dup2(oldfd, newfd)
+    }
+
+    machine fcntl(
+        fd: i32,
+        cmd: i32,
+        arg: i64
+    ) -> i32
+        reaches none {
+        DarwinX86NativeProcessIo::fcntl(fd, cmd, arg)
+    }
+
+    machine execve(
+        path: @u8,
+        argv: @[u64; 2],
+        envp: @[u64; 1]
+    ) -> i32
+        reaches |launch_auth|::ProgramLaunch {
+        DarwinX86CStringIo::execve(path, argv, envp)
+    }
+
+    machine wait4(
+        pid: i32,
+        wait_status: @mutable i32,
+        options: i32,
+        rusage: @mutable [u64; 18]
+    ) -> i32
+        reaches none {
+        DarwinX86NativeProcessIo::wait4(pid, wait_status, options, rusage)
+    }
+
+    machine read(
+        fd: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        reaches none {
+        DarwinX86NativeProcessIo::read(fd, buffer)
+    }
+
+    machine write(
+        fd: i32,
+        bytes: @[u8]
+    ) -> i64
+        reaches none {
+        DarwinX86NativeProcessIo::write(fd, bytes)
+    }
+
+    machine close(
+        fd: i32
+    ) -> i32
+        reaches none {
+        DarwinX86NativeProcessIo::close(fd)
+    }
+
+    machine exit_now(
+        status: i32
+    ) -> i32
+        reaches none {
+        DarwinX86NativeProcessIo::exit_now(status)
+    }
+
+    machine symlink(
+        target: @u8,
+        linkpath: @u8
+    ) -> i32
+        reaches none {
+        DarwinX86CStringIo::symlink(target, linkpath)
+    }
+
+    machine last_errno(
+    ) -> i32
+        reaches none {
+        read_errno_slot(DarwinX86Errno::slot())
+    }
+}
+
+machine failed_outcome(
+) -> |api|::SpecialProcessOutcome
+    reaches none {
+    |api|::SpecialProcessOutcome {
+        ok: false,
+        exited: false,
+        exit_code: 0u32,
+        signaled: false,
+        signal_number: 0u32,
+        max_rss_kib: 0u64,
+        stdout_byte_count: 0u64
+    }
+}
+
+machine allocate_darwin_cstr_buffer(
+    source_bytes: @[u8]
+) -> |buffer_lib|::BufferOpenOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition source_bytes.length > 0u64 && source_bytes.length < 18446744073709551615u64 && |byte_observation|::no_nul(source_bytes) {
+        false -> |buffer_lib|::BufferOpenOutcome::Failed,
+        true -> {
+            let needed: u64 = source_bytes.length + 1u64;
+            transition |buffer_lib|::buffer_open(needed) {
+                |buffer_lib|::BufferOpenOutcome::Failed -> |buffer_lib|::BufferOpenOutcome::Failed,
+                |buffer_lib|::BufferOpenOutcome::Ok { buffer as opened } -> {
+                    mutable active: |buffer_lib|::ByteBuffer = move opened;
+                    let destination: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable active.run);
+                    transition destination.length >= needed {
+                        false -> {
+                            |buffer_lib|::buffer_close(move active);
+                            |buffer_lib|::BufferOpenOutcome::Failed
+                        },
+                        true -> {
+                            |buffer_lib|::copy_bytes(destination, 0u64, source_bytes);
+                            destination[source_bytes.length] = 0u8;
+                            active.length = needed;
+                            |buffer_lib|::BufferOpenOutcome::Ok { buffer: move active }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine close_fd_if_open<const Io: DarwinNativeProcessIo>(
+    fd: i32
+)
+    reaches none {
+    transition fd >= 0i32 {
+        true -> {
+            _ = Io::close(fd);
+        },
+        false -> {}
+    }
+}
+
+machine darwin_drain_stdout_until_eof<const Io: DarwinNativeProcessIo>(
+    stdout_fd: i32,
+    io_chunk: @mutable [u8],
+    accumulated_bytes: u64
+) -> DarwinDrainResult
+    requires io_chunk.length >= DARWIN_IO_CHUNK_LIMIT
+    terminates?
+    reaches none {
+    let got: i64 = Io::read(stdout_fd, io_chunk);
+    transition got == 0i64 {
+        true -> {
+            _ = Io::close(stdout_fd);
+            DarwinDrainResult { ok: true, byte_count: accumulated_bytes }
+        },
+        false -> {
+            transition got > 0i64 && (got as u64) <= io_chunk.length {
+                true -> darwin_drain_stdout_until_eof::<Io>(stdout_fd, io_chunk, accumulated_bytes +% (got as u64)),
+                false -> {
+                    let error_number: i32 = Io::last_errno();
+                    transition error_number == DARWIN_EINTR || error_number == DARWIN_EAGAIN {
+                        true -> darwin_drain_stdout_until_eof::<Io>(stdout_fd, io_chunk, accumulated_bytes),
+                        false -> {
+                            _ = Io::close(stdout_fd);
+                            DarwinDrainResult { ok: false, byte_count: accumulated_bytes }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine darwin_pump_parent<const Io: DarwinNativeProcessIo>(
+    stdin_fd: i32,
+    stdin_bytes: @[u8],
+    stdin_offset: u64,
+    stdin_open: bool,
+    stdout_fd: i32,
+    stdout_open: bool,
+    io_chunk: @mutable [u8],
+    stdout_byte_count: u64
+) -> DarwinDrainResult
+    requires io_chunk.length >= DARWIN_IO_CHUNK_LIMIT
+    terminates?
+    reaches none {
+    let still_writing: bool = stdin_open && stdin_offset < stdin_bytes.length;
+    transition !still_writing {
+        true -> {
+            match stdin_open {
+                true -> {
+                    _ = Io::close(stdin_fd);
+                },
+                false -> {}
+            };
+            transition stdout_open {
+                false -> DarwinDrainResult { ok: true, byte_count: stdout_byte_count },
+                true -> {
+                    _ = Io::fcntl(stdout_fd, DARWIN_F_SETFL, 0i64);
+                    darwin_drain_stdout_until_eof::<Io>(stdout_fd, io_chunk, stdout_byte_count)
+                }
+            }
+        },
+        false -> {
+            let remaining: u64 = stdin_bytes.length - stdin_offset;
+            let write_size: u64 = match remaining <= DARWIN_IO_CHUNK_LIMIT {
+                true -> remaining,
+                false -> DARWIN_IO_CHUNK_LIMIT
+            };
+            let wrote: i64 = Io::write(stdin_fd, @stdin_bytes[stdin_offset..stdin_offset + write_size]);
+            let write_errno: i32 = match wrote < 0i64 {
+                true -> Io::last_errno(),
+                false -> 0i32
+            };
+            let write_retryable: bool = wrote < 0i64 && (write_errno == DARWIN_EINTR || write_errno == DARWIN_EAGAIN);
+            let write_broken_pipe: bool = wrote < 0i64 && write_errno == DARWIN_EPIPE;
+            let write_fatal: bool = wrote < 0i64 && !write_retryable && !write_broken_pipe;
+            transition write_fatal {
+                true -> {
+                    _ = Io::close(stdin_fd);
+                    close_fd_if_open::<Io>(stdout_fd);
+                    DarwinDrainResult { ok: false, byte_count: stdout_byte_count }
+                },
+                false -> {
+                    let next_stdin_open: bool = match write_broken_pipe {
+                        true -> {
+                            _ = Io::close(stdin_fd);
+                            false
+                        },
+                        false -> true
+                    };
+                    let next_offset: u64 = match wrote > 0i64 && (wrote as u64) <= remaining {
+                        true -> stdin_offset + (wrote as u64),
+                        false -> stdin_offset
+                    };
+                    transition stdout_open {
+                        false -> darwin_pump_parent::<Io>(stdin_fd, stdin_bytes, next_offset, next_stdin_open, stdout_fd, false, io_chunk, stdout_byte_count),
+                        true -> {
+                            let got: i64 = Io::read(stdout_fd, io_chunk);
+                            transition got == 0i64 {
+                                true -> {
+                                    _ = Io::close(stdout_fd);
+                                    darwin_pump_parent::<Io>(stdin_fd, stdin_bytes, next_offset, next_stdin_open, -1i32, false, io_chunk, stdout_byte_count)
+                                },
+                                false -> {
+                                    transition got > 0i64 && (got as u64) <= io_chunk.length {
+                                        true ->
+                                            darwin_pump_parent::<Io>(
+                                                stdin_fd,
+                                                stdin_bytes,
+                                                next_offset,
+                                                next_stdin_open,
+                                                stdout_fd,
+                                                true,
+                                                io_chunk,
+                                                stdout_byte_count +% (got as u64)
+                                            ),
+                                        false -> {
+                                            let read_errno: i32 = Io::last_errno();
+                                            transition read_errno == DARWIN_EINTR || read_errno == DARWIN_EAGAIN {
+                                                true ->
+                                                    darwin_pump_parent::<Io>(
+                                                        stdin_fd,
+                                                        stdin_bytes,
+                                                        next_offset,
+                                                        next_stdin_open,
+                                                        stdout_fd,
+                                                        true,
+                                                        io_chunk,
+                                                        stdout_byte_count
+                                                    ),
+                                                false -> {
+                                                    match next_stdin_open {
+                                                        true -> {
+                                                            _ = Io::close(stdin_fd);
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    _ = Io::close(stdout_fd);
+                                                    DarwinDrainResult { ok: false, byte_count: stdout_byte_count }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine darwin_run_special<const Io: DarwinNativeProcessIo>(
+    executable: @[u8],
+    stdin_bytes: @[u8],
+    close_stdin: bool,
+    close_stdout: bool,
+    memory_limit_bytes: u64
+) -> |api|::SpecialProcessOutcome
+    blocks?
+    terminates?
+    reaches |launch_auth|::ProgramLaunch + |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition allocate_darwin_cstr_buffer(executable) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> failed_outcome(),
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer as path_buffer } -> {
+            let outcome: |api|::SpecialProcessOutcome = blocks? darwin_run_special_with_path::<Io>(
+                @path_buffer,
+                stdin_bytes,
+                close_stdin,
+                close_stdout,
+                memory_limit_bytes
+            );
+            |buffer_lib|::buffer_close(move path_buffer);
+            outcome
+        }
+    }
+
+    machine darwin_run_special_with_path<const IoInner: DarwinNativeProcessIo>(
+        path_buffer: @|buffer_lib|::ByteBuffer,
+        stdin_bytes: @[u8],
+        close_stdin: bool,
+        close_stdout: bool,
+        memory_limit_bytes: u64
+    ) -> |api|::SpecialProcessOutcome
+        blocks?
+        terminates?
+        reaches |launch_auth|::ProgramLaunch + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+        transition path_buffer.length > 0u64 && path_buffer.length <= path_storage.length {
+            false -> failed_outcome(),
+            true -> {
+                mutable stdin_fds: [i32; 2] = [-1i32, -1i32];
+                mutable stdout_fds: [i32; 2] = [-1i32, -1i32];
+                let stdin_ok: bool = match close_stdin {
+                    true -> true,
+                    false -> IoInner::pipe(@mutable stdin_fds) == 0i32
+                };
+                let stdout_ok: bool = match stdin_ok {
+                    false -> false,
+                    true ->
+                        match close_stdout {
+                            true -> true,
+                            false -> IoInner::pipe(@mutable stdout_fds) == 0i32
+                        }
+                };
+                transition !stdout_ok {
+                    true -> {
+                        close_fd_if_open::<IoInner>(stdin_fds[0]);
+                        close_fd_if_open::<IoInner>(stdin_fds[1]);
+                        close_fd_if_open::<IoInner>(stdout_fds[0]);
+                        close_fd_if_open::<IoInner>(stdout_fds[1]);
+                        failed_outcome()
+                    },
+                    false -> {
+                        match !close_stdin {
+                            true -> {
+                                _ = IoInner::fcntl(stdin_fds[1], DARWIN_F_SETFL, DARWIN_O_NONBLOCK);
+                            },
+                            false -> {}
+                        };
+                        match !close_stdout {
+                            true -> {
+                                _ = IoInner::fcntl(stdout_fds[0], DARWIN_F_SETFL, DARWIN_O_NONBLOCK);
+                            },
+                            false -> {}
+                        };
+                        let child_pid: i32 = IoInner::fork();
+                        transition child_pid < 0i32 {
+                            true -> {
+                                close_fd_if_open::<IoInner>(stdin_fds[0]);
+                                close_fd_if_open::<IoInner>(stdin_fds[1]);
+                                close_fd_if_open::<IoInner>(stdout_fds[0]);
+                                close_fd_if_open::<IoInner>(stdout_fds[1]);
+                                failed_outcome()
+                            },
+                            false -> {
+                                transition child_pid == 0i32 {
+                                    true -> {
+                                        match memory_limit_bytes > 0u64 {
+                                            true -> {
+                                                let limit: [u64; 2] = [memory_limit_bytes, memory_limit_bytes];
+                                                match IoInner::setrlimit(DARWIN_RLIMIT_AS, @limit) == 0i32 {
+                                                    false -> {
+                                                        _ = IoInner::exit_now(126i32);
+                                                    },
+                                                    true -> {}
+                                                };
+                                            },
+                                            false -> {}
+                                        };
+                                        match close_stdin {
+                                            true -> {
+                                                _ = IoInner::close(0i32);
+                                            },
+                                            false -> {
+                                                _ = IoInner::close(stdin_fds[1]);
+                                                _ = IoInner::dup2(stdin_fds[0], 0i32);
+                                                match stdin_fds[0] > 2i32 {
+                                                    true -> {
+                                                        _ = IoInner::close(stdin_fds[0]);
+                                                    },
+                                                    false -> {}
+                                                };
+                                            }
+                                        };
+                                        match close_stdout {
+                                            true -> {
+                                                _ = IoInner::close(1i32);
+                                            },
+                                            false -> {
+                                                _ = IoInner::close(stdout_fds[0]);
+                                                _ = IoInner::dup2(stdout_fds[1], 1i32);
+                                                match stdout_fds[1] > 2i32 {
+                                                    true -> {
+                                                        _ = IoInner::close(stdout_fds[1]);
+                                                    },
+                                                    false -> {}
+                                                };
+                                            }
+                                        };
+                                        let empty_argv: [u64; 2] = [0u64, 0u64];
+                                        let empty_envp: [u64; 1] = [0u64];
+                                        _ = IoInner::execve(@path_storage[0], @empty_argv, @empty_envp);
+                                        _ = IoInner::exit_now(127i32);
+                                        failed_outcome()
+                                    },
+                                    false -> {
+                                        close_fd_if_open::<IoInner>(stdin_fds[0]);
+                                        close_fd_if_open::<IoInner>(stdout_fds[1]);
+                                        mutable io_chunk: [u8; 16384];
+                                        let pumped: DarwinDrainResult = darwin_pump_parent::<IoInner>(
+                                            stdin_fds[1],
+                                            stdin_bytes,
+                                            0u64,
+                                            !close_stdin,
+                                            stdout_fds[0],
+                                            !close_stdout,
+                                            @mutable io_chunk[..],
+                                            0u64
+                                        );
+                                        mutable wait_status: i32 = 0i32;
+                                        mutable rusage: [u64; 18] = [
+                                            0u64,
+                                            0u64,
+                                            0u64,
+                                            0u64,
+                                            0u64,
+                                            0u64,
+                                            0u64,
+                                            0u64,
+                                            0u64,
+                                            0u64,
+                                            0u64,
+                                            0u64,
+                                            0u64,
+                                            0u64,
+                                            0u64,
+                                            0u64,
+                                            0u64,
+                                            0u64
+                                        ];
+                                        let reaped: i32 = IoInner::wait4(child_pid, @mutable wait_status, 0i32, @mutable rusage);
+                                        transition pumped.ok && reaped == child_pid {
+                                            false -> failed_outcome(),
+                                            true -> {
+                                                let raw_status: u32 = (wait_status & 65535i32) as u32;
+                                                let signal_part: u32 = raw_status & 127u32;
+                                                let exited: bool = signal_part == 0u32;
+                                                let exit_code: u32 = match exited {
+                                                    true -> (raw_status >> 8u32) & 255u32,
+                                                    false -> 0u32
+                                                };
+                                                |api|::SpecialProcessOutcome {
+                                                    ok: true,
+                                                    exited: exited,
+                                                    exit_code: exit_code,
+                                                    signaled: !exited,
+                                                    signal_number: signal_part,
+                                                    max_rss_kib: rusage[4] / 1024u64,
+                                                    stdout_byte_count: pumped.byte_count
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine darwin_create_symlink(
+    target_path: @[u8],
+    link_path: @[u8]
+) -> bool
+    blocks?
+    reaches |filesystem_auth|::FilesystemNamespaceMutation {
+    transition |byte_observation|::no_nul(target_path) && |byte_observation|::no_nul(link_path) {
+        false -> false,
+        true ->
+            match blocks? |filesystem|::Filesystem::symlink(target_path as + |filesystem_paths|::Path, link_path as + |filesystem_paths|::Path) {
+                |filesystem|::UnitResult::Ok -> true,
+                |filesystem|::UnitResult::Error { .. } -> false
+            }
+    }
+}
+
+public DarwinArm64NativeProcessHost satisfies |api|::NativeProcessHost {
+    machine run_special(
+        executable: @[u8],
+        stdin_bytes: @[u8],
+        close_stdin: bool,
+        close_stdout: bool,
+        memory_limit_bytes: u64
+    ) -> |api|::SpecialProcessOutcome
+        blocks?
+        terminates?
+        reaches |launch_auth|::ProgramLaunch + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        blocks? darwin_run_special::<DarwinArm64NativeProcessAdapter>(executable, stdin_bytes, close_stdin, close_stdout, memory_limit_bytes)
+    }
+
+    machine create_symlink(
+        target_path: @[u8],
+        link_path: @[u8]
+    ) -> bool
+        blocks?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        blocks? darwin_create_symlink(target_path, link_path)
+    }
+}
+
+public DarwinX86NativeProcessHost satisfies |api|::NativeProcessHost {
+    machine run_special(
+        executable: @[u8],
+        stdin_bytes: @[u8],
+        close_stdin: bool,
+        close_stdout: bool,
+        memory_limit_bytes: u64
+    ) -> |api|::SpecialProcessOutcome
+        blocks?
+        terminates?
+        reaches |launch_auth|::ProgramLaunch + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        blocks? darwin_run_special::<DarwinX86NativeProcessAdapter>(executable, stdin_bytes, close_stdin, close_stdout, memory_limit_bytes)
+    }
+
+    machine create_symlink(
+        target_path: @[u8],
+        link_path: @[u8]
+    ) -> bool
+        blocks?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        blocks? darwin_create_symlink(target_path, link_path)
+    }
+}
