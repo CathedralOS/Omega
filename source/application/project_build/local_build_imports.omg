@@ -87,6 +87,7 @@ public machine read_member<'library>(
             let root: @[u8] = @graph.paths[start..start + length];
             let key: |provenance|::PackageKeyIdentity = |packages|::identity(graph, owner);
             let stored: bool = match location.root {
+                |packages|::Root::Snapshot { .. } -> false,
                 |packages|::Root::Path -> blocks? read_local(root, name, pool, captured, slot),
                 |packages|::Root::Bundled { directory } ->
                     match |bundled|::lookup(library, @key.digest, directory, root, name) {
