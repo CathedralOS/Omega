@@ -162,6 +162,78 @@ machine main()
 }
 
 #[test]
+fn call_markers_follow_the_clauses_that_remain_after_rewriting() {
+    let directory = TemporaryDirectory::create("source-rewrite-waiting", false).unwrap();
+    let path = directory.path().join("main.omg");
+    // The caller precedes both callees. Each published contract still requires one axis.
+    let original = "\
+machine main() blocks? suspends? {
+    let first: u64 = suspends? blocks? read_count();
+    let second: u64 = suspends? blocks? fetch_count();
+}
+machine read_count() -> u64 blocks? { 10u64 }
+machine fetch_count() -> u64 suspends? { 20u64 }
+";
+    fs::write(&path, original).unwrap();
+    let arguments = ["source", "rewrite", "redundant-call-markers", "main.omg"];
+    let applied = run_omega(directory.path(), &arguments);
+    assert!(applied.status.success(), "{applied:?}");
+    let expected = original
+        .replace("suspends? blocks? read_count", "blocks? read_count")
+        .replace("suspends? blocks? fetch_count", "suspends? fetch_count");
+    assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+
+    let repeated = run_omega(directory.path(), &arguments);
+    assert!(repeated.status.success(), "{repeated:?}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+
+    let combined = run_omega(
+        directory.path(),
+        &[
+            "source",
+            "rewrite",
+            "redundant-call-markers",
+            "redundant-effect-clauses",
+            "main.omg",
+        ],
+    );
+    assert!(combined.status.success(), "{combined:?}");
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        expected.replace("suspends? ", "").replace("blocks? ", "")
+    );
+}
+
+#[test]
+fn protected_wait_propagates_through_private_callers() {
+    let directory = TemporaryDirectory::create("source-rewrite-published-wait", false).unwrap();
+    let path = directory.path().join("main.omg");
+    let original = "\
+public machine read_count() -> u64 blocks? { 10u64 }
+machine forward() -> u64 blocks? { suspends? blocks? read_count() }
+machine main() blocks? {
+    let count: u64 = suspends? blocks? forward();
+}
+";
+    fs::write(&path, original).unwrap();
+    let applied = run_omega(
+        directory.path(),
+        &[
+            "source",
+            "rewrite",
+            "redundant-call-markers",
+            "redundant-effect-clauses",
+            "main.omg",
+        ],
+    );
+    assert!(applied.status.success(), "{applied:?}");
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        original.replace("suspends? ", "")
+    );
+}
+
+#[test]
 fn redundant_effect_clauses_and_call_markers_strip_unused_opt_outs_and_keep_reaches() {
     let dir = TemporaryDirectory::create("source-rewrite-effects", false).unwrap();
     let main_path = dir.path().join("main.omg");
