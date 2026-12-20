@@ -1,0 +1,14 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+
+machine build(
+    plan: @mutable BuildPlan
+) {
+    plan.product = BuildProduct::Application { name: "windows_link" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let reach: [BoundaryServiceReference; 1] = [Build::service::<|authority|::FilesystemNamespaceMutation>(plan)];
+    _ = |dependency|::add(plan, system, @reach[..]);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
+}

@@ -1,0 +1,34 @@
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/filesystem/platforms/windows/filesystem_host.omg as win;
+
+public machine main()
+    reaches |authority|::FilesystemNamespaceMutation
+    blocks?
+    crashes? Trap {
+    let file: i32 = blocks? |win|::WindowsFilesystemHost::symlink("missing-f-é" as + |paths|::Path, "link-file" as + |paths|::Path, |win|::SymlinkTarget::File);
+    let directory: i32 = blocks? |win|::WindowsFilesystemHost::symlink(
+        "missing-d" as + |paths|::Path,
+        "link-directory" as + |paths|::Path,
+        |win|::SymlinkTarget::Directory
+    );
+    transition {
+        file == 0 && directory == 0 -> {
+            let duplicate: i32 = blocks? |win|::WindowsFilesystemHost::symlink(
+                "different" as + |paths|::Path,
+                "link-file" as + |paths|::Path,
+                |win|::SymlinkTarget::File
+            );
+            transition duplicate == -183 || duplicate == -80 {
+                true -> {},
+                false -> {
+                    crash Trap;
+                }
+            }
+        },
+        file == -1314 && directory == -1314 -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}

@@ -167,6 +167,69 @@ Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
 }
 
 #[test]
+fn windows_symbolic_links_keep_explicit_kind_for_absent_targets() {
+    let project = Project::new("windows-symbolic-links");
+    let fixture = support::repository_root().join(
+        "source-rust/application/tests/fixtures/filesystem/run/windows_symbolic_link/build.omg",
+    );
+    for target in ["windows_x86_64", "windows_arm64"] {
+        let out = project.0.path().join(target);
+        let built = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .current_dir(project.0.path())
+            .env(
+                "OMEGA_LIBRARY_ROOT",
+                support::repository_root().join("source/library"),
+            )
+            .args(["build", "--target", target, "--build-dir"])
+            .arg(out)
+            .arg(&fixture)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{}", report(&built));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::{FileTypeExt, symlink_file};
+        let root = project.0.path();
+        let supported = match symlink_file("missing", root.join("control")) {
+            Ok(()) => true,
+            Err(error) if error.raw_os_error() == Some(1314) => false,
+            Err(error) => panic!("checking native symlink support: {error}"),
+        };
+        let target = if cfg!(target_arch = "aarch64") {
+            "windows_arm64"
+        } else {
+            "windows_x86_64"
+        };
+        let run = project::observe_command(
+            Command::new(root.join(target).join("omega-program.exe"))
+                .current_dir(root)
+                .stdin(Stdio::null()),
+        );
+        assert!(run.status.success(), "{}", report(&run));
+        for (name, expected, directory) in [
+            ("link-file", "missing-f-é", false),
+            ("link-directory", "missing-d", true),
+        ] {
+            let path = root.join(name);
+            let metadata = std::fs::symlink_metadata(&path);
+            if supported {
+                let kind = metadata.unwrap().file_type();
+                assert!(if directory {
+                    kind.is_symlink_dir()
+                } else {
+                    kind.is_symlink_file()
+                });
+                assert_eq!(std::fs::read_link(path).unwrap(), Path::new(expected));
+            } else {
+                assert_eq!(metadata.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+            }
+        }
+    }
+}
+
+#[test]
 fn raw_windows_filesystem_methods_publish_the_shared_path_domain() {
     let project = Project::new("windows-path-signatures");
     let library = support::repository_root().join("source/library/system");

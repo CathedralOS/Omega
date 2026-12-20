@@ -252,6 +252,16 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         blocks? |control|::windows_filesystem_native_rename_file(from, to)
     }
 
+    machine symlink(
+        target: @[u8] in |paths|::Path,
+        link: @[u8] in |paths|::Path,
+        kind: |win_fs|::SymlinkTarget
+    ) -> i32
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks? {
+        blocks? |control|::windows_filesystem_native_symlink(target, link, kind)
+    }
+
     machine hard_link(
         original: @[u8] in |paths|::Path,
         link: @[u8] in |paths|::Path

@@ -95,6 +95,16 @@ boundary trait WindowsFilesystemIo {
         reaches |authority|::FilesystemNamespaceMutation
         blocks?;
 
+    // Win32 BOOLEAN is a single byte, unlike the four-byte BOOL.
+    machine c_symbolic_link(
+        link: @[u16; 32768] in WindowsNativePath,
+        target: @[u16; 32768] in WindowsNativePath,
+        flags: u32
+    ) -> u8
+        requires flags <= 3
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?;
+
     machine c_hard_link(
         link: @[u16; 32768] in WindowsNativePath,
         original: @[u16; 32768] in WindowsNativePath,
