@@ -1,5 +1,6 @@
 use arguments/cursor.omg;
 use {cli_options}/build_section.omg as section;
+use {cli_options}/test_selection.omg as filters;
 use {cli_options}/build_profile.omg;
 use arguments/invocation.omg as request;
 use arguments/build_inputs.omg as capture;
@@ -39,6 +40,7 @@ machine finish_build(
     terminates?
 {
     options.verbose = verbose;
+    options.has_test_selectors = inputs.test_selection.count != 0;
     let decision: |compile|::BuildDecision = |compile|::finish_build_arguments(options);
     // Build source capture must be valid before querying the host for a root.
     let issue: |capture|::Issue = |capture|::finish(inputs);
@@ -184,6 +186,14 @@ machine build_arguments(
                                         _ -> |request|::Invocation::ReadError
                                     }
                                 },
+                                BuildStep::TestSelector { kind } -> {
+                                    transition |cursor|::take_test_selector(args, output, kind, @mutable inputs.test_selection) {
+                                        |filters|::Result::Accepted -> blocks? build_arguments(args, output, names, inputs, options, false),
+                                        |filters|::Result::InvalidName ->
+                                            |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingTestSelector },
+                                        |filters|::Result::Capacity -> |request|::Invocation::ReadError
+                                    }
+                                },
                                 BuildStep::Section { short } -> {
                                     transition {
                                         options.root_arg_index == 0 ->
@@ -240,9 +250,6 @@ data BuildValue [copy] {
     case DisableOptimization;
     case Validator;
     case Profile;
-    case Group;
-    case Tag;
-    case ExcludeTag;
     case WorkBudget;
     case BuildDirectoryMapping;
     case AllowService;
@@ -307,9 +314,6 @@ machine missing_build_value(
                             true -> |compile|::BuildRefusal::InvalidProfile,
                             false -> |compile|::BuildRefusal::MissingProfile
                         },
-                    BuildValue::Group -> |compile|::BuildRefusal::MissingTestSelector,
-                    BuildValue::Tag -> |compile|::BuildRefusal::MissingTestSelector,
-                    BuildValue::ExcludeTag -> |compile|::BuildRefusal::MissingTestSelector,
                     BuildValue::WorkBudget ->
                         match invalid {
                             true -> |compile|::BuildRefusal::InvalidWorkBudget,
@@ -348,9 +352,6 @@ machine accept_build_value(
         BuildValue::Directory -> |policies|::option_value_admissible(value),
         BuildValue::Report -> |policies|::option_value_admissible(value),
         BuildValue::Profile -> |build_profile|::retain(@mutable inputs.profile, value),
-        BuildValue::Group -> |policies|::option_value_admissible(value),
-        BuildValue::Tag -> |policies|::option_value_admissible(value),
-        BuildValue::ExcludeTag -> |policies|::option_value_admissible(value),
         BuildValue::WorkBudget -> |policies|::option_value_admissible(value),
         BuildValue::BuildDirectoryMapping -> |policies|::option_value_admissible(value),
         BuildValue::BootstrapAssumptions -> |policies|::option_value_admissible(value),
@@ -517,15 +518,6 @@ machine accept_build_value(
                 BuildValue::Profile -> {
                     options.profile_arg_index = index;
                 },
-                BuildValue::Group -> {
-                    options.group_count = options.group_count +| 1u64;
-                },
-                BuildValue::Tag -> {
-                    options.tag_count = options.tag_count +| 1u64;
-                },
-                BuildValue::ExcludeTag -> {
-                    options.exclude_tag_count = options.exclude_tag_count +| 1u64;
-                },
                 BuildValue::NetworkPeer -> {
                     options.grants.has_peer = true;
                     options.grants.peer_arg_index = index;
@@ -546,6 +538,7 @@ machine accept_build_value(
 data BuildStep [copy] {
     case Next;
     case Value(kind: BuildValue);
+    case TestSelector(kind: |filters|::Kind);
     case Program;
     case Section(short: bool);
     case Stop(command: |request|::Invocation);
@@ -608,9 +601,9 @@ machine build_option(
         |tokens|::bytes_equal(token, "--disable-optimization") -> BuildStep::Value { kind: BuildValue::DisableOptimization },
         |tokens|::bytes_equal(token, "--validator") -> BuildStep::Value { kind: BuildValue::Validator },
         !options.bare && |tokens|::bytes_equal(token, "--profile") -> build_value(BuildValue::Profile, options.profile_arg_index != 0, token.length),
-        |tokens|::bytes_equal(token, "--group") -> BuildStep::Value { kind: BuildValue::Group },
-        |tokens|::bytes_equal(token, "--tag") -> BuildStep::Value { kind: BuildValue::Tag },
-        |tokens|::bytes_equal(token, "--exclude-tag") -> BuildStep::Value { kind: BuildValue::ExcludeTag },
+        |tokens|::bytes_equal(token, "--group") -> BuildStep::TestSelector { kind: |filters|::Kind::Group },
+        |tokens|::bytes_equal(token, "--tag") -> BuildStep::TestSelector { kind: |filters|::Kind::Tag },
+        |tokens|::bytes_equal(token, "--exclude-tag") -> BuildStep::TestSelector { kind: |filters|::Kind::ExcludeTag },
         |tokens|::bytes_equal(token, "--psi-work-budget") -> build_value(BuildValue::WorkBudget, options.has_psi_work_budget, token.length),
         |tokens|::bytes_equal(token, "--build-directories-readonly") || |tokens|::bytes_equal(token, "--build-directories-readwrite") ->
             BuildStep::Value { kind: BuildValue::BuildDirectoryMapping },

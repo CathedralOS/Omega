@@ -1,0 +1,134 @@
+use activation/group_catalog.omg as catalog;
+use activation/returned_groups.omg as returned;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {compiler_foundation}/test-selection/selection.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+
+public trait GroupCatalogTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    ensures ok
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_selectors_use_requirement_names_and_interleaved_execution_tags()
+    satisfies GroupCatalogTests::run
+    crashes? Trap
+{
+    mutable events: |returned|::Executed;
+    events.count = 3;
+    events.rows[0].request.subject.name = |symbols|::intern_name(@mutable events.names, "|suite|::Tests::alpha");
+    events.rows[1].request.subject.name = |symbols|::intern_name(@mutable events.names, "Tests::beta");
+    events.rows[2].request.subject.name = |symbols|::intern_name(@mutable events.names, "|other|::Tests::gamma");
+    events.rows[2].disabled = true;
+    events.tags.count = 3;
+    events.tags.used = 3;
+    events.tags.bytes[0] = 97;
+    events.tags.bytes[1] = 98;
+    events.tags.bytes[2] = 99;
+    events.tags.rows[0] = |tickets|::GroupTag { registration: 0, start: 0, length: 1 };
+    events.tags.rows[1] = |tickets|::GroupTag { registration: 1, start: 1, length: 1 };
+    events.tags.rows[2] = |tickets|::GroupTag { registration: 0, start: 2, length: 1 };
+    mutable table: |catalog|::Catalog;
+    check(|catalog|::prepare(@events, "Tests::alphacbTests::gamma", @mutable table));
+    check(table.count == 3 && table.tag_count == 3 && table.used <= table.text.length);
+    check(table.groups[0].first_tag == 0 && table.groups[0].tag_end == 2);
+    check(table.groups[1].first_tag == 2 && table.groups[1].tag_end == 3);
+    check(table.groups[2].first_tag == 3 && table.groups[2].tag_end == 3);
+    check(table.tags[0].start < table.tags[1].start && table.tags[1].start > table.tags[2].start);
+    let filters: [|selection|::Selector; 4] = [
+        |selection|::Selector::GroupName { value: |selection|::Text { start: 0, end: 12 } },
+        |selection|::Selector::Tag { value: |selection|::Text { start: 12, end: 13 } },
+        |selection|::Selector::ExcludeTag { value: |selection|::Text { start: 13, end: 14 } },
+        |selection|::Selector::GroupName { value: |selection|::Text { start: 14, end: 26 } }
+    ];
+    let text: @[u8] = @table.text[..table.used];
+    check(|selection|::select_group(text, @table.groups[..3], @table.tags[..3], @filters[..], 0) in |selection|::Selection::Selected);
+    check(|selection|::select_group(text, @table.groups[..3], @table.tags[..3], @filters[..], 1) in |selection|::Selection::Skipped);
+    check(|selection|::select_group(text, @table.groups[..3], @table.tags[..3], @filters[3..], 2) in |selection|::Selection::Selected);
+}
+
+public machine test_catalog_refuses_invalid_name_and_tag_references_without_a_live_result()
+    satisfies GroupCatalogTests::run
+    crashes? Trap
+{
+    mutable events: |returned|::Executed;
+    mutable table: |catalog|::Catalog;
+    check(|catalog|::prepare(@events, "x", @mutable table));
+    check(table.used == 1 && table.count == 0 && table.tag_count == 0);
+    events.count = 1;
+    check(!|catalog|::prepare(@events, "x", @mutable table));
+    events.rows[0].request.subject.name = |symbols|::intern_name(@mutable events.names, "Tests::");
+    check(!|catalog|::prepare(@events, "x", @mutable table));
+    events.rows[0].request.subject.name = |symbols|::intern_name(@mutable events.names, "Tests::alpha");
+    events.tags.count = 1;
+    events.tags.used = 1;
+    events.tags.bytes[0] = 120;
+    events.tags.rows[0] = |tickets|::GroupTag { registration: 0, start: 0, length: 1 };
+    check(|catalog|::prepare(@events, "x", @mutable table));
+    events.tags.rows[0].registration = 1;
+    check(!|catalog|::prepare(@events, "x", @mutable table));
+    check(table.count == 0 && table.tag_count == 0 && table.used == 0);
+    events.tags.rows[0].registration = 0;
+    events.tags.rows[0].start = 1;
+    check(!|catalog|::prepare(@events, "x", @mutable table));
+    events.tags.rows[0].start = 0;
+    events.count = 513;
+    check(!|catalog|::prepare(@events, "x", @mutable table));
+}
+
+public machine test_selection_preserves_ordinals_and_validates_before_writing()
+    satisfies GroupCatalogTests::run
+    crashes? Trap
+{
+    let text: @[u8] = "A::runB::runfastslowmissing";
+    let groups: [|selection|::Group; 2] = [
+        |selection|::Group {
+            name: |selection|::Text { start: 0, end: 6 },
+            first_tag: 0,
+            tag_end: 1
+        },
+        |selection|::Group {
+            name: |selection|::Text { start: 6, end: 12 },
+            first_tag: 1,
+            tag_end: 2
+        }
+    ];
+    let tags: [|selection|::Text; 2] = [
+        |selection|::Text { start: 12, end: 16 },
+        |selection|::Text { start: 16, end: 20 }
+    ];
+    let filters: [|selection|::Selector; 3] = [
+        |selection|::Selector::GroupName { value: groups[1].name },
+        |selection|::Selector::ExcludeTag { value: tags[1] },
+        |selection|::Selector::Tag { value: |selection|::Text { start: 20, end: 27 } }
+    ];
+    mutable selected: [bool; 2];
+    check(|selection|::select_all(text, @groups[..], @tags[..], @filters[..1], @mutable selected[..]) in |selection|::Selection::Selected);
+    check(!selected[0] && selected[1]);
+    check(|selection|::select_all(text, @groups[..], @tags[..], @filters[..], @mutable selected[..1]) in |selection|::Selection::InvalidRegistration);
+    match |selection|::select_all(text, @groups[..], @tags[..], @filters[..], @mutable selected[..]) {
+        |selection|::Selection::Unknown { operand } -> check(operand == 2),
+        _ -> check(false)
+    };
+    check(!selected[0] && selected[1]);
+    match |selection|::select_all(text, @groups[..0], @tags[..0], @filters[..], @mutable selected[..]) {
+        |selection|::Selection::Unknown { operand } -> check(operand == 0),
+        _ -> check(false)
+    };
+    check(!selected[0] && selected[1]);
+    check(|selection|::select_all(text, @groups[..], @tags[..], @filters[..2], @mutable selected[..]) in |selection|::Selection::Skipped);
+    check(!selected[0] && !selected[1]);
+}

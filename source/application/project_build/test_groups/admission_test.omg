@@ -255,6 +255,57 @@ machine publish(
     )
 }
 
+machine check_selection(
+    session: @|installed|::Session,
+    pool: @[u8],
+    build: @Entry,
+    product: @Entry,
+    selected: @[bool],
+    expected: u64,
+    workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
+    vm: @mutable |storage|::InterpreterState
+)
+    terminates?
+    crashes? Trap
+{
+    mutable bytes: [u8; 32768];
+    mutable identities: [|prefix|::IdentitySlot; 128];
+    mutable declarations: [u8; 65536];
+    mutable metadata: |inspection|::EntryMetadataBuffer;
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let summary: |entries|::GroupRunResult = |entries|::execute_page_groups(
+        session,
+        selected,
+        pool,
+        @build.file,
+        @build.workspace.parsed.roots,
+        @build.workspace.resolved,
+        @build.workspace.typed,
+        pool,
+        @product.file,
+        @product.workspace,
+        @product.binding,
+        @product.page[0],
+        2,
+        workspace,
+        @mutable bytes[..],
+        10000,
+        @mutable identities[..],
+        @mutable declarations[..],
+        @mutable metadata,
+        @mutable tables,
+        vm
+    );
+    match summary {
+        |entries|::GroupRunResult::Completed { admitted_groups, executed_tests, failed_tests, skipped_groups,.. } -> {
+            check(admitted_groups == 2 && executed_tests == expected && failed_tests == 0 && skipped_groups +| expected == 2);
+        },
+        _ -> {
+            check(false);
+        }
+    };
+}
+
 machine check_entries(
     session: @|installed|::Session,
     pool: @[u8],
@@ -311,36 +362,10 @@ machine check_entries(
         @mutable vm
     );
     check(outcome in |engine|::RunEvent::CompleteUnit);
-    let summary: |entries|::GroupRunResult = |entries|::execute_page_groups(
-        session,
-        pool,
-        @build.file,
-        @build.workspace.parsed.roots,
-        @build.workspace.resolved,
-        @build.workspace.typed,
-        pool,
-        @product.file,
-        @product.workspace,
-        @product.binding,
-        @product.page[0],
-        2,
-        @mutable workspace,
-        @mutable bytes[..],
-        10000,
-        @mutable identities[..],
-        @mutable declarations[..],
-        @mutable metadata,
-        @mutable tables,
-        @mutable vm
-    );
-    match summary {
-        |entries|::GroupRunResult::Completed { admitted_groups, executed_tests, failed_tests, skipped_groups,.. } -> {
-            check(admitted_groups == 2 && executed_tests == 2 && failed_tests == 0 && skipped_groups == 0);
-        },
-        _ -> {
-            check(false);
-        }
-    };
+    let both: [bool; 2] = [true, true];
+    let alpha_only: [bool; 2] = [false, true];
+    check_selection(session, pool, build, product, @both[..], 2, @mutable workspace, @mutable vm);
+    check_selection(session, pool, build, product, @alpha_only[..], 1, @mutable workspace, @mutable vm);
     let owner: u32 = product.binding.type_syms[0];
     check(owner != 0);
     product.binding.type_syms[0] = 0;

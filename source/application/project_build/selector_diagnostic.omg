@@ -1,0 +1,147 @@
+// Render only validated catalog spans. The registration table stays in
+// execution order even when the user needs an alphabetic list of choices.
+use {compiler_foundation}/test-selection/selection.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/console/stderr.omg as err;
+
+public machine unknown(
+    text: @[u8],
+    selector: |selection|::Selector,
+    groups: @[|selection|::Group],
+    tags: @[|selection|::Text]
+)
+    reaches |process|::StandardError
+{
+    let span: |selection|::Text = match selector {
+        |selection|::Selector::GroupName { value } -> value,
+        |selection|::Selector::Tag { value } -> value,
+        |selection|::Selector::ExcludeTag { value } -> value
+    };
+    let names: bool = selector in |selection|::Selector::GroupName;
+    |err|::ErrorConsole::write("omega: unknown test ");
+    |err|::ErrorConsole::write(
+        match names {
+            true -> "group ",
+            false -> "tag "
+        }
+    );
+    quoted(text, span);
+    match selector {
+        |selection|::Selector::GroupName { .. } -> |err|::ErrorConsole::write(" for --group; available groups: "),
+        |selection|::Selector::Tag { .. } -> |err|::ErrorConsole::write(" for --tag; available tags: "),
+        |selection|::Selector::ExcludeTag { .. } -> |err|::ErrorConsole::write(" for --exclude-tag; available tags: ")
+    };
+    let count: u64 = match names {
+        true -> groups.length,
+        false -> tags.length
+    };
+    match count == 0 {
+        true -> |err|::ErrorConsole::write_line("(none)"),
+        false -> {
+            available(text, groups, tags, names, |selection|::Text { .. }, count);
+            |err|::ErrorConsole::write_line("");
+        }
+    }
+}
+
+machine quoted(
+    text: @[u8],
+    span: |selection|::Text
+)
+    reaches |process|::StandardError
+{
+    match span.start < span.end && span.end <= text.length {
+        true -> {
+            |err|::ErrorConsole::write("`");
+            |err|::ErrorConsole::write(@text[span.start..span.end]);
+            |err|::ErrorConsole::write("`");
+        },
+        false -> {}
+    }
+}
+
+// Stream the next distinct spelling without sorting or copying live rows.
+machine available(
+    text: @[u8],
+    groups: @[|selection|::Group],
+    tags: @[|selection|::Text],
+    names: bool,
+    previous: |selection|::Text,
+    remaining: u64
+)
+    reaches |process|::StandardError
+    terminates by remaining
+{
+    let count: u64 = match names {
+        true -> groups.length,
+        false -> tags.length
+    };
+    let next: |selection|::Text = least_after(text, groups, tags, names, previous, |selection|::Text { .. }, count);
+    transition remaining > 0 && next.end > next.start {
+        false -> {},
+        true -> {
+            match previous.end != 0 {
+                true -> |err|::ErrorConsole::write(", "),
+                false -> {}
+            };
+            quoted(text, next);
+            available(text, groups, tags, names, next, remaining - 1)
+        }
+    }
+}
+
+machine least_after(
+    text: @[u8],
+    groups: @[|selection|::Group],
+    tags: @[|selection|::Text],
+    names: bool,
+    previous: |selection|::Text,
+    best: |selection|::Text,
+    end: u64
+) -> |selection|::Text
+    terminates by end
+{
+    transition end == 0 {
+        true -> best,
+        false -> {
+            let item: |selection|::Text = match {
+                names && end <= groups.length -> groups[end - 1].name,
+                !names && end <= tags.length -> tags[end - 1],
+                _ -> |selection|::Text { .. }
+            };
+            let take: bool = before(text, previous, item) && (best.end == 0 || before(text, item, best));
+            let candidate: |selection|::Text = match take {
+                true -> item,
+                false -> best
+            };
+            least_after(text, groups, tags, names, previous, candidate, end - 1)
+        }
+    }
+}
+
+machine before(
+    text: @[u8],
+    a: |selection|::Text,
+    b: |selection|::Text
+) -> bool {
+    transition a.start <= a.end && a.end <= text.length && b.start <= b.end && b.end <= text.length {
+        false -> false,
+        true -> less(@text[a.start..a.end], @text[b.start..b.end], 0)
+    }
+
+    machine less(
+        a: @[u8],
+        b: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= a.length
+        terminates by a.length - index
+    {
+        transition {
+            index >= b.length -> false,
+            index == a.length -> true,
+            a[index] != b[index] -> a[index] < b[index],
+            _ -> less(a, b, index + 1)
+        }
+    }
+}

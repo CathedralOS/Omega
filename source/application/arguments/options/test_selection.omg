@@ -1,0 +1,101 @@
+// The command owns these bytes until every target has validated its registrations.
+// Keep one exact spelling per flag in first-seen order, independent of Build arguments.
+use validation.omg;
+use {compiler_foundation}/test-selection/selection.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {wire}/codec_bytes.omg as storage;
+use {wire}/record_views.omg as views;
+
+// One group selector per registration (512 rows, 65535 name bytes), plus
+// each registered tag (1024 rows, 65536 bytes) once for inclusion and once for exclusion.
+public data Request {
+    text: [u8; 196607];
+    used: u64;
+    selectors: [|selection|::Selector; 2560];
+    count: u64;
+}
+
+public data Kind [copy] {
+    case Group;
+    case Tag;
+    case ExcludeTag;
+}
+
+public data Result [copy] {
+    case Accepted;
+    case InvalidName;
+    case Capacity;
+}
+
+public machine push(
+    request: @mutable Request,
+    kind: Kind,
+    value: @[u8]
+) -> Result {
+    let count: u64 = request.count;
+    let used: u64 = request.used;
+    transition {
+        !|validation|::option_value_admissible(value) || !|bytes|::valid_utf8(value) || !|bytes|::no_nul(value) -> Result::InvalidName,
+        count > request.selectors.length || used > request.text.length -> Result::Capacity,
+        already_requested(@request.text[..used], @request.selectors[..count], kind, value, 0) -> Result::Accepted,
+        count >= request.selectors.length -> Result::Capacity,
+        _ -> {
+            let written: |storage|::WriteResult = |storage|::write_bytes(@mutable request.text[..], used, value);
+            transition written.ok {
+                false -> Result::Capacity,
+                true -> {
+                    let span: |selection|::Text = |selection|::Text { start: used, end: written.next_pos };
+                    request.selectors[count] = match kind {
+                        Kind::Group -> |selection|::Selector::GroupName { value: span },
+                        Kind::Tag -> |selection|::Selector::Tag { value: span },
+                        Kind::ExcludeTag -> |selection|::Selector::ExcludeTag { value: span }
+                    };
+                    request.used = written.next_pos;
+                    request.count = count + 1;
+                    Result::Accepted
+                }
+            }
+        }
+    }
+}
+
+machine already_requested(
+    text: @[u8],
+    selectors: @[|selection|::Selector],
+    kind: Kind,
+    value: @[u8],
+    index: u64
+) -> bool
+    requires index <=
+    selectors.length
+    terminates by
+    selectors.length - index
+{
+    transition index < selectors.length {
+        false -> false,
+        true -> {
+            let selector: |selection|::Selector = selectors[index];
+            let hit: bool = match selector {
+                |selection|::Selector::GroupName { value as span } -> kind in Kind::Group && same(text, span, value),
+                |selection|::Selector::Tag { value as span } -> kind in Kind::Tag && same(text, span, value),
+                |selection|::Selector::ExcludeTag { value as span } -> kind in Kind::ExcludeTag && same(text, span, value)
+            };
+            transition hit {
+                true -> true,
+                false -> already_requested(text, selectors, kind, value, index + 1)
+            }
+        }
+    }
+}
+
+machine same(
+    text: @[u8],
+    span: |selection|::Text,
+    value: @[u8]
+) -> bool {
+    span.start < span.end && span.end <= text.length && |views|::view_bytes_equal(
+        text,
+        |views|::FieldSpan { offset: span.start, length: span.end - span.start },
+        value
+    )
+}

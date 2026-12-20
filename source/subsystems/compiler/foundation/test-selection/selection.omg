@@ -147,8 +147,53 @@ machine registered(
     }
 }
 
-// Validate even operands after a successful match or exclusion. A later
-// unknown selector invalidates the entire run before the first test root.
+// Check the entire request before selecting any roots. Keep registration
+// ordinals stable so a selected group still owns its original Build settings.
+public machine select_all(
+    text: @[u8],
+    groups: @[Group],
+    tags: @[Text],
+    selectors: @[Selector],
+    selected: @mutable [bool]
+) -> Selection {
+    transition {
+        groups.length > selected.length || !valid_groups(text, groups, tags, 0) -> Selection::InvalidRegistration,
+        _ -> {
+            let unknown: u64 = first_unknown(text, groups, tags, selectors, 0);
+            transition unknown < selectors.length {
+                true -> Selection::Unknown { operand: unknown },
+                false -> select_rows(text, groups, tags, selectors, selected, 0, false)
+            }
+        }
+    }
+
+    machine select_rows(
+        text: @[u8],
+        groups: @[Group],
+        tags: @[Text],
+        selectors: @[Selector],
+        selected: @mutable [bool],
+        index: u64,
+        any: bool
+    ) -> Selection
+        requires index <= groups.length && groups.length <= selected.length
+        terminates by groups.length - index
+    {
+        transition {
+            index >= groups.length ->
+                match any {
+                    true -> Selection::Selected,
+                    false -> Selection::Skipped
+                },
+            _ -> {
+                let keep: bool = includes(text, groups[index], tags, selectors);
+                selected[index] = keep;
+                select_rows(text, groups, tags, selectors, selected, index + 1, any || keep)
+            }
+        }
+    }
+}
+
 public machine select_group(
     text: @[u8],
     groups: @[Group],
@@ -156,56 +201,76 @@ public machine select_group(
     selectors: @[Selector],
     index: u64
 ) -> Selection {
-    match {
+    transition {
         (index >= groups.length && (index != 0 || groups.length != 0)) || !valid_groups(text, groups, tags, 0) -> Selection::InvalidRegistration,
-        _ -> scan(text, groups, tags, selectors, index, 0, false, false, false, false, false)
+        _ -> {
+            let unknown: u64 = first_unknown(text, groups, tags, selectors, 0);
+            transition {
+                unknown < selectors.length -> Selection::Unknown { operand: unknown },
+                index >= groups.length -> Selection::Skipped,
+                includes(text, groups[index], tags, selectors) -> Selection::Selected,
+                _ -> Selection::Skipped
+            }
+        }
     }
+}
+
+machine first_unknown(
+    text: @[u8],
+    groups: @[Group],
+    tags: @[Text],
+    selectors: @[Selector],
+    i: u64
+) -> u64
+    requires i <=
+    selectors.length
+    terminates by
+    selectors.length - i
+{
+    transition {
+        i >= selectors.length -> i,
+        !registered(text, groups, tags, selectors[i], 0) -> i,
+        _ -> first_unknown(text, groups, tags, selectors, i + 1)
+    }
+}
+
+machine includes(
+    text: @[u8],
+    group: Group,
+    tags: @[Text],
+    selectors: @[Selector]
+) -> bool {
+    scan(text, group, tags, selectors, 0, false, false, false, false)
 
     machine scan(
         text: @[u8],
-        groups: @[Group],
+        group: Group,
         tags: @[Text],
         selectors: @[Selector],
-        index: u64,
         i: u64,
         names: bool,
         name_match: bool,
-        includes: bool,
-        tag_match: bool,
-        excluded: bool
-    ) -> Selection
+        includes_tags: bool,
+        tag_match: bool
+    ) -> bool
         requires i <=
         selectors.length
         terminates by
         selectors.length - i
     {
-        match i < selectors.length {
-            false ->
-                match index < groups.length && (!names || name_match) && (!includes || tag_match) && !excluded {
-                    true -> Selection::Selected,
-                    false -> Selection::Skipped
-                },
-            true -> {
+        transition i >= selectors.length {
+            true -> (!names || name_match) && (!includes_tags || tag_match),
+            false -> {
                 let filter: Selector = selectors[i];
-                match registered(text, groups, tags, filter, 0) && index < groups.length {
-                    false -> Selection::Unknown { operand: i },
-                    true -> {
-                        let hit: bool = matches_group(text, groups[index], tags, filter);
-                        let name: bool = filter in Selector::GroupName;
-                        let include: bool = filter in Selector::Tag;
-                        scan(
-                            text,
-                            groups,
-                            tags,
-                            selectors,
-                            index,
-                            i + 1,
-                            names || name,
-                            name_match || (hit && name),
-                            includes || include,
-                            tag_match || (hit && include),
-                            excluded || (hit && (filter in Selector::ExcludeTag))
-                        )
+                let hit: bool = matches_group(text, group, tags, filter);
+                transition filter {
+                    Selector::GroupName { .. } -> scan(text, group, tags, selectors, i + 1, true, name_match || hit, includes_tags, tag_match),
+                    Selector::Tag { .. } -> scan(text, group, tags, selectors, i + 1, names, name_match, true, tag_match || hit),
+                    Selector::ExcludeTag { .. } -> {
+                        transition hit {
+                            true -> false,
+                            false -> scan(text, group, tags, selectors, i + 1, names, name_match, includes_tags, tag_match)
+                        }
                     }
                 }
             }

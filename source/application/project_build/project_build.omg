@@ -1,3 +1,4 @@
+use project_build/test_selection.omg as filters;
 use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
 use {build_entry}/product/service_declarations.omg;
 use {build_entry}/host/dependency_ceilings.omg as ceilings;
@@ -4436,9 +4437,18 @@ public machine run_registered_test_groups(
             transition result {
                 |initial|::Invocation::Completed { tests_disabled,.. } -> {
                     let group_count: u64 = execution.dependencies.groups.count;
+                    mutable selected: [bool; 512];
+                    let selection: |filters|::Outcome = |filters|::plan(
+                        @inventory.test_selection,
+                        @execution.dependencies.groups,
+                        @mutable execution.test_catalog,
+                        @mutable selected[..]
+                    );
                     transition {
+                        selection in |filters|::Outcome::Failed -> TestGroupOutcome::Failed,
                         group_count == 0 -> TestGroupOutcome::Empty,
-                        tests_disabled -> TestGroupOutcome::Passed {
+                        tests_disabled || selection in |filters|::Outcome::Empty ->
+                            TestGroupOutcome::Passed {
                                 admitted_groups: group_count,
                                 executed_tests: 0,
                                 skipped_groups: group_count
@@ -4447,6 +4457,7 @@ public machine run_registered_test_groups(
                             TestGroupOutcome::Failed,
                         _ -> {
                             let result_run: |test_entries|::GroupRunResult = execute_page_groups_from_slabs(
+                                @selected[..],
                                 @inputs.pool[..],
                                 @inputs.files[0],
                                 @build_workspace.parsed.roots,
@@ -4520,6 +4531,7 @@ public machine run_registered_test_groups(
 }
 
 machine execute_page_groups_from_slabs(
+    selected: @[bool],
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -4544,6 +4556,7 @@ machine execute_page_groups_from_slabs(
         false ->
             |test_entries|::execute_page_groups(
                 @execution.dependencies,
+                selected,
                 build_pool,
                 build,
                 roots,
@@ -4598,9 +4611,18 @@ machine compare_registered_test_groups(
             transition result {
                 |initial|::Invocation::Completed { tests_disabled,.. } -> {
                     let group_count: u64 = execution.dependencies.groups.count;
+                    mutable selected: [bool; 512];
+                    let selection: |filters|::Outcome = |filters|::plan(
+                        @inventory.test_selection,
+                        @execution.dependencies.groups,
+                        @mutable execution.test_catalog,
+                        @mutable selected[..]
+                    );
                     transition {
+                        selection in |filters|::Outcome::Failed -> TestGroupOutcome::Failed,
                         group_count == 0 -> TestGroupOutcome::Empty,
-                        tests_disabled -> TestGroupOutcome::Passed {
+                        tests_disabled || selection in |filters|::Outcome::Empty ->
+                            TestGroupOutcome::Passed {
                                 admitted_groups: group_count,
                                 executed_tests: 0,
                                 skipped_groups: group_count
@@ -4609,6 +4631,7 @@ machine compare_registered_test_groups(
                             TestGroupOutcome::Failed,
                         _ -> {
                             let compared: |test_compare|::CompareGroupResult = blocks? compare_page_groups_from_slabs(
+                                @selected[..],
                                 @inputs.pool[..],
                                 @inputs.files[0],
                                 @build_workspace.parsed.roots,
@@ -4677,6 +4700,7 @@ machine compare_registered_test_groups(
 }
 
 machine compare_page_groups_from_slabs(
+    selected: @[bool],
     build_pool: @[u8],
     build: @|custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
@@ -4704,6 +4728,7 @@ machine compare_page_groups_from_slabs(
         false ->
             blocks? |test_compare|::compare_page_groups(
                 @execution.dependencies,
+                selected,
                 build_pool,
                 build,
                 roots,
@@ -5012,6 +5037,10 @@ public machine plan_target(
                     }
                 }
             }
+        },
+        (request.tests || request.compare_tests) && inventory.test_selection.count != 0 -> {
+            |filters|::report_unregistered(@inventory.test_selection);
+            false
         },
         slot.exists && slot.owner != directory.target -> failure("omega: target entry mismatch"),
         !slot.exists && (!plan_request.check_only || project.roots.free_main_machine_count != 0) -> failure("omega: missing program entry"),
