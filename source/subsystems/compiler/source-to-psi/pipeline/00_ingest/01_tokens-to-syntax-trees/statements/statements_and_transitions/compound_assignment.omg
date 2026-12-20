@@ -90,7 +90,11 @@ machine descend(
         false -> Step::Stop { result: CopyResult::NotPlace },
         true -> {
             let node: |values|::ExpressionNode = table.nodes[index - 1];
-            stack[depth] = Frame { original: current, .. };
+            // A reused frame has no copied collection until the first ascent.
+            stack[depth] = Frame {
+                original: current,
+                collection: |rel|::PageHandle { arena_index: 0, generation: 0 }
+            };
             transition node {
                 |values|::ExpressionNode::Member { value } -> Step::Descend { current: value.receiver, indexing: false, depth: depth + 1 },
                 |values|::ExpressionNode::Indexed { expression } -> {

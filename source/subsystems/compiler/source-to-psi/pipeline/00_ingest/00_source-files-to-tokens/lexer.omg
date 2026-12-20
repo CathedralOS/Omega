@@ -168,20 +168,30 @@ public machine lex_unit_reusing(
             false -> ends
         };
         let first: u8 = source[position];
-        // run_ends excludes lane 63. For every nonzero mask the
-        // first boundary is 1..63 bytes away. A zero mask goes
-        // through the scalar path, including runs spanning windows.
-        let width: u64 = (|int_ops|::trailing_zeros_u64(mask) +% 1u64) % 64u64;
-        let next: u64 = position + width;
         let base: u8 = FAST_KIND[first as u64];
-        let kind: u8 = match base == |tokens_ir|::TAG_INVALID && position + 1u64 < source.length {
+        // Without a boundary mask, scan only runs. FAST_KIND already
+        // identifies single-byte punctuation. Ambiguous prefixes, including
+        // raw quotes starting with r, still need the full scanner.
+        let width: u64 = match mask == 0u64 {
+            true -> 0u64,
+            false -> (|int_ops|::trailing_zeros_u64(mask) +% 1u64) % 64u64
+        };
+        let next: u64 = match {
+            mask != 0u64 -> position + width,
+            base == |tokens_ir|::KIND_WHITESPACE -> whitespace_end(source, position + 1u64),
+            base == |tokens_ir|::KIND_IDENTIFIER || base == 254u8 -> |identifiers|::identifier_end(source, position + 1u64),
+            _ -> position + 1u64
+        };
+        let kind: u8 = match mask != 0u64 && base == |tokens_ir|::TAG_INVALID && position + 1u64 < source.length {
             true -> secondary_kind(source, position, first, source[position + 1u64], width),
             false -> base
         };
-        transition mask != 0u64 && kind != |tokens_ir|::TAG_INVALID && index < |tokens_ir|::COMPACT_MAX_TOKENS && next <= source.length {
+        transition kind != |tokens_ir|::TAG_INVALID && index < |tokens_ir|::COMPACT_MAX_TOKENS && next <= source.length {
             true -> {
-                let code: u8 = match kind == 254u8 {
-                    true ->
+                let code: u8 = match {
+                    kind != 254u8 -> kind,
+                    mask == 0u64 -> identifier_kind(@source[position..next]),
+                    _ ->
                         match width <= 8u64 && source.length >= 8u64 && position <= source.length - 8u64 {
                             true -> {
                                 let word: u64 = |bytes|::load_u64_le(source, position);
@@ -199,8 +209,7 @@ public machine lex_unit_reusing(
                                     true -> identifier_kind(@source[position..next]),
                                     false -> |tokens_ir|::KIND_IDENTIFIER
                                 }
-                        },
-                    false -> kind
+                        }
                 };
                 tokens.kinds[index] = code;
                 tokens.starts[index] = position as u32;
