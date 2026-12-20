@@ -135,8 +135,7 @@ public machine package_review_lookup_toolchain_source(
     package_id: u64,
     file_id: u64
 ) -> u64
-    ensures result <= sorted_sources.length
-{
+    ensures result <= sorted_sources.length {
     |pkg_review|::review_lookup_sorted_toolchain_source(sorted_sources, package_id, file_id)
 }
 
@@ -290,7 +289,7 @@ public machine run_project_build_driver(
             };
         },
         false -> {
-            mutable build_machines: [|execution_inputs|::TypedMachineCandidate; |symbols|::MAX_SYMBOLS];
+            mutable build_machines: [|execution_inputs|::TypedMachineCandidate; 4096];
             let count: u64 = |execution_inputs|::typed_machine_candidates(resolved, typed, selection, @mutable build_machines[..]);
             |project_build_driver|::execute_project_build_pipeline(
                 requested_target_name,

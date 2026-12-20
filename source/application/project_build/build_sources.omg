@@ -1745,7 +1745,7 @@ public machine select_entry(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable
 ) -> |execution|::BuildMachineSelectResult {
-    mutable candidates: [|execution|::TypedMachineCandidate; |symbols|::MAX_SYMBOLS];
+    mutable candidates: [|execution|::TypedMachineCandidate; 4096];
     let count: u64 = |execution|::typed_machine_candidates(resolved, typed, @inputs.selection, @mutable candidates[..]);
     let selected: |execution|::BuildMachineSelectResult = |execution|::select_unique_build_machine(
         @candidates[..],

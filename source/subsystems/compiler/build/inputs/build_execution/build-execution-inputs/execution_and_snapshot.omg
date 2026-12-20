@@ -136,6 +136,7 @@ public machine resolve_compilation_defaults(
         },
         _ -> finish_snapshot(out, has_root_canonical_metadata, has_anonymous_source)
     }
+
     machine finish_snapshot(
         cur: BuildExecutionState,
         has_root_meta: bool,
@@ -171,14 +172,14 @@ public machine product_source_dir_is_canonical(
             }
         }
     }
+
     machine segment_ok(
         bytes: @[u8],
         start: u64,
         end: u64
     ) -> bool
         requires start <= end
-        requires end <= bytes.length
-    {
+        requires end <= bytes.length {
         let seg_len: u64 = end - start;
         transition seg_len == 0u64 {
             true -> false,
@@ -210,6 +211,7 @@ public machine product_source_dir_is_canonical(
             }
         }
     }
+
     machine walk(
         bytes: @[u8],
         idx: u64,
@@ -217,8 +219,7 @@ public machine product_source_dir_is_canonical(
     ) -> bool
         requires seg_start <= idx
         requires idx <= bytes.length
-        terminates by bytes.length - idx
-    {
+        terminates by bytes.length - idx {
         transition idx == bytes.length {
             true -> segment_ok(bytes, seg_start, idx),
             _ -> {
@@ -261,9 +262,9 @@ public machine select_unique_build_machine(
     expected_span_start: u64,
     expected_span_end: u64
 ) -> BuildMachineSelectResult
-    requires cand_len <= candidates.length
-{
+    requires cand_len <= candidates.length {
     walk(candidates, cand_len, expected_source_id, expected_span_start, expected_span_end, 0u64, false, 0u64)
+
     machine walk(
         candidates: @[TypedMachineCandidate],
         cand_len: u64,
@@ -276,8 +277,7 @@ public machine select_unique_build_machine(
     ) -> BuildMachineSelectResult
         requires cand_len <= candidates.length
         requires idx <= cand_len
-        terminates by cand_len - idx
-    {
+        terminates by cand_len - idx {
         transition idx == cand_len {
             true -> {
                 transition found_one {
@@ -320,14 +320,13 @@ public machine typed_machine_candidates(
     selection: @|sources|::SourceSelection,
     output: @mutable [TypedMachineCandidate]
 ) -> u64
-    ensures result <= |symbols|::MAX_SYMBOLS && result <= output.length
-{
+    ensures result <= |symbols|::MAX_SYMBOLS && result <= output.length {
     let count: u64 = resolved.symbol_count as u64;
-    transition !|symbols|::is_ok(resolved) || !|types|::is_ok(typed) || count > |symbols|::MAX_SYMBOLS || count > |types|::MAX_TYPED_SYMBOLS || count > output.length
-            || (typed.pool.count as u64) > |types|::MAX_TYPES {
+    transition !|symbols|::is_ok(resolved) || !|types|::is_ok(typed) || count > |symbols|::MAX_SYMBOLS || count > |types|::MAX_TYPED_SYMBOLS || (typed.pool.count as u64) > |types|::MAX_TYPES {
         true -> 0,
         false -> collect(resolved, typed, selection, output, 0, count, 0)
     }
+
     machine collect(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
@@ -337,11 +336,10 @@ public machine typed_machine_candidates(
         count: u64,
         used: u64
     ) -> u64
-        requires used <= slot && slot <= count
-        requires count <= |symbols|::MAX_SYMBOLS && count <= |types|::MAX_TYPED_SYMBOLS && count <= output.length
+        requires used <= slot && slot <= count && used <= output.length
+        requires count <= |symbols|::MAX_SYMBOLS && count <= |types|::MAX_TYPED_SYMBOLS
         ensures result <= |symbols|::MAX_SYMBOLS && result <= output.length
-        terminates by count - slot
-    {
+        terminates by count - slot {
         transition slot < count {
             false -> used,
             true -> {
@@ -350,17 +348,22 @@ public machine typed_machine_candidates(
                         && name.span.start < name.span.end {
                     false -> collect(resolved, typed, selection, output, slot + 1, count, used),
                     true -> {
-                        let selected: bool = selection.kind == |sources|::SEL_ALL || (selection.kind == |sources|::SEL_EXPLICIT && name.source_id < |sources|::SRC_MAX_FILES
-                            && |sources|::source_selection_includes(selection, name.source_id as u32));
-                        output[used] = TypedMachineCandidate {
-                            symbol_id: slot + 1,
-                            source_is_selected: selected,
-                            has_source_span: true,
-                            source_id: name.source_id,
-                            span_start: name.span.start,
-                            span_end: name.span.end
-                        };
-                        collect(resolved, typed, selection, output, slot + 1, count, used + 1)
+                        transition used < output.length {
+                            false -> 0,
+                            true -> {
+                                let selected: bool = selection.kind == |sources|::SEL_ALL || (selection.kind == |sources|::SEL_EXPLICIT && name.source_id < |sources|::SRC_MAX_FILES
+                                    && |sources|::source_selection_includes(selection, name.source_id as u32));
+                                output[used] = TypedMachineCandidate {
+                                    symbol_id: slot + 1,
+                                    source_is_selected: selected,
+                                    has_source_span: true,
+                                    source_id: name.source_id,
+                                    span_start: name.span.start,
+                                    span_end: name.span.end
+                                };
+                                collect(resolved, typed, selection, output, slot + 1, count, used + 1)
+                            }
+                        }
                     }
                 }
             }
@@ -401,8 +404,7 @@ public machine select_build_machine_from_side_table_interval(
         matched_sym: u64
     ) -> BuildMachineSelectResult
         requires slot <= count && count <= |symbols|::MAX_SYMBOLS && count <= |types|::MAX_TYPED_SYMBOLS
-        terminates by count - slot
-    {
+        terminates by count - slot {
         transition slot == count {
             true ->
                 match found_one {
