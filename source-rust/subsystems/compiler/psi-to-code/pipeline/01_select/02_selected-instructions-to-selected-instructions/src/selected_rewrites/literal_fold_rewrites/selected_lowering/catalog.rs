@@ -71,7 +71,7 @@ const fn structural_row(
 
 /// Catalog order is execution order: the structural rewrites run first,
 /// scalar cleanup, inlining before promotion, then the pair rules fold to a fixed point.
-pub(crate) const SELECTED_LOWERING_RULE_CATALOG: [SelectedLoweringRuleCatalogEntry; 32] = [
+pub(crate) const SELECTED_LOWERING_RULE_CATALOG: [SelectedLoweringRuleCatalogEntry; 33] = [
     structural_row(
         Optimization::SelectedScalarCleanup,
         StructuralRewrite::ScalarCleanup,
@@ -123,6 +123,10 @@ pub(crate) const SELECTED_LOWERING_RULE_CATALOG: [SelectedLoweringRuleCatalogEnt
     structural_row(
         Optimization::SelectedReductionReassociation,
         StructuralRewrite::ReductionReassociation,
+    ),
+    structural_row(
+        Optimization::SelectedLoopOptimization,
+        StructuralRewrite::LoopOptimization,
     ),
     structural_row(
         Optimization::SelectedPressureAwareScheduling,

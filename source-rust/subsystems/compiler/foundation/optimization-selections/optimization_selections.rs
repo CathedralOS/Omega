@@ -219,7 +219,7 @@ macro_rules! optimization_vocabulary {
 }
 
 optimization_vocabulary! {
-    76;
+    77;
     ControlFlowCleanup = 1 => Psi,
     SparseConditionalConstantPropagation = 2 => Psi,
     CopyPropagation = 3 => Psi,
@@ -296,6 +296,7 @@ optimization_vocabulary! {
     ColdCallLiveRangeSplitting = 74 => AllocationRecovery,
     PostColoringCoalescing = 75 => AllocationRecovery,
     TailCallTrampolineBypass = 76 => FunctionRelativeLayout,
+    SelectedLoopOptimization = 77 => SelectedLowering,
 }
 
 impl From<optimization::PsiOptimization> for Optimization {

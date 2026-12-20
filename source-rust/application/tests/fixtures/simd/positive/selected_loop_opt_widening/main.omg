@@ -1,0 +1,468 @@
+use {hardware}/simd/f32x4.omg as f32x4;
+use {hardware}/simd/i16x8.omg as i16x8;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x16.omg as u8x16;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/float/float.omg as flt;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console/console.omg;
+
+machine mix_u64(
+    state: u64,
+    value: u64
+) -> u64 {
+    (state ^ value) *% 0x00000100000001B3u64
+}
+
+machine hex_nibble(
+    nibble: u64
+) -> u8
+    requires nibble < 16u64
+{
+    match nibble < 10u64 {
+        true -> 48u8 +% (nibble as u8),
+        false -> 97u8 +% ((nibble - 10u64) as u8)
+    }
+}
+
+machine emit_digest(
+    label: @[u8],
+    digest: u64
+)
+    reaches |process_authority|::StandardOutput
+{
+    mutable hex: [u8; 16];
+    hex[0] = hex_nibble((digest >> 60u64) & 15u64);
+    hex[1] = hex_nibble((digest >> 56u64) & 15u64);
+    hex[2] = hex_nibble((digest >> 52u64) & 15u64);
+    hex[3] = hex_nibble((digest >> 48u64) & 15u64);
+    hex[4] = hex_nibble((digest >> 44u64) & 15u64);
+    hex[5] = hex_nibble((digest >> 40u64) & 15u64);
+    hex[6] = hex_nibble((digest >> 36u64) & 15u64);
+    hex[7] = hex_nibble((digest >> 32u64) & 15u64);
+    hex[8] = hex_nibble((digest >> 28u64) & 15u64);
+    hex[9] = hex_nibble((digest >> 24u64) & 15u64);
+    hex[10] = hex_nibble((digest >> 20u64) & 15u64);
+    hex[11] = hex_nibble((digest >> 16u64) & 15u64);
+    hex[12] = hex_nibble((digest >> 12u64) & 15u64);
+    hex[13] = hex_nibble((digest >> 8u64) & 15u64);
+    hex[14] = hex_nibble((digest >> 4u64) & 15u64);
+    hex[15] = hex_nibble(digest & 15u64);
+    |console|::Console::write(label);
+    |console|::Console::write("=");
+    |console|::Console::write_line(@hex[..]);
+}
+
+// Clean portable 128-bit u8x16 add loop + scalar odd-count tail.
+machine add_u8_portable(
+    dst: @mutable [u8],
+    src_a: @[u8],
+    src_b: @[u8],
+    count: u64
+)
+    requires count <= dst.length && count <= src_a.length && count <= src_b.length
+{
+    let done: u64 = vec_loop(dst, src_a, src_b, 0u64, count);
+    tail_loop(dst, src_a, src_b, done, count);
+
+    machine vec_loop(
+        dst: @mutable [u8],
+        src_a: @[u8],
+        src_b: @[u8],
+        index: u64,
+        limit: u64
+    ) -> u64
+        requires index <= limit && limit <= dst.length && limit <= src_a.length && limit <= src_b.length
+        ensures result <= limit
+        terminates by limit - index
+    {
+        transition limit - index >= 16u64 {
+            true -> {
+                let va: |simd|::Lanes<u8, 16> = |u8x16|::load(@src_a[index..(index + 16u64)] as @[u8; 16]);
+                let vb: |simd|::Lanes<u8, 16> = |u8x16|::load(@src_b[index..(index + 16u64)] as @[u8; 16]);
+                let sum: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@va, @vb);
+                |u8x16|::store(@mutable dst[index..(index + 16u64)] as @mutable [u8; 16], @sum);
+                vec_loop(dst, src_a, src_b, index + 16u64, limit)
+            },
+            false -> index
+        }
+    }
+
+    machine tail_loop(
+        dst: @mutable [u8],
+        src_a: @[u8],
+        src_b: @[u8],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= dst.length && limit <= src_a.length && limit <= src_b.length
+        terminates by limit - index
+    {
+        transition index < limit {
+            true -> {
+                dst[index] = src_a[index] +% src_b[index];
+                tail_loop(dst, src_a, src_b, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Clean portable 128-bit i16x8 add loop + scalar odd-count tail.
+machine add_i16_portable(
+    dst: @mutable [i16],
+    src_a: @[i16],
+    src_b: @[i16],
+    count: u64
+)
+    requires count <= dst.length && count <= src_a.length && count <= src_b.length
+{
+    let done: u64 = vec_loop(dst, src_a, src_b, 0u64, count);
+    tail_loop(dst, src_a, src_b, done, count);
+
+    machine vec_loop(
+        dst: @mutable [i16],
+        src_a: @[i16],
+        src_b: @[i16],
+        index: u64,
+        limit: u64
+    ) -> u64
+        requires index <= limit && limit <= dst.length && limit <= src_a.length && limit <= src_b.length
+        ensures result <= limit
+        terminates by limit - index
+    {
+        transition limit - index >= 8u64 {
+            true -> {
+                let va: |simd|::Lanes<i16, 8> = |i16x8|::load(@src_a[index..(index + 8u64)] as @[i16; 8]);
+                let vb: |simd|::Lanes<i16, 8> = |i16x8|::load(@src_b[index..(index + 8u64)] as @[i16; 8]);
+                let sum: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@va, @vb);
+                |i16x8|::store(@mutable dst[index..(index + 8u64)] as @mutable [i16; 8], @sum);
+                vec_loop(dst, src_a, src_b, index + 8u64, limit)
+            },
+            false -> index
+        }
+    }
+
+    machine tail_loop(
+        dst: @mutable [i16],
+        src_a: @[i16],
+        src_b: @[i16],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= dst.length && limit <= src_a.length && limit <= src_b.length
+        terminates by limit - index
+    {
+        transition index < limit {
+            true -> {
+                dst[index] = src_a[index] +% src_b[index];
+                tail_loop(dst, src_a, src_b, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Clean portable 128-bit f32x4 add loop + scalar odd-count tail.
+machine add_f32_portable(
+    dst: @mutable [f32],
+    src_a: @[f32],
+    src_b: @[f32],
+    count: u64
+)
+    requires count <= dst.length && count <= src_a.length && count <= src_b.length
+{
+    let done: u64 = vec_loop(dst, src_a, src_b, 0u64, count);
+    tail_loop(dst, src_a, src_b, done, count);
+
+    machine vec_loop(
+        dst: @mutable [f32],
+        src_a: @[f32],
+        src_b: @[f32],
+        index: u64,
+        limit: u64
+    ) -> u64
+        requires index <= limit && limit <= dst.length && limit <= src_a.length && limit <= src_b.length
+        ensures result <= limit
+        terminates by limit - index
+    {
+        transition limit - index >= 4u64 {
+            true -> {
+                let va: |simd|::Lanes<f32, 4> = |f32x4|::load(@src_a[index..(index + 4u64)] as @[f32; 4]);
+                let vb: |simd|::Lanes<f32, 4> = |f32x4|::load(@src_b[index..(index + 4u64)] as @[f32; 4]);
+                let sum: |simd|::Lanes<f32, 4> = |f32x4|::add(@va, @vb);
+                |f32x4|::store(@mutable dst[index..(index + 4u64)] as @mutable [f32; 4], @sum);
+                vec_loop(dst, src_a, src_b, index + 4u64, limit)
+            },
+            false -> index
+        }
+    }
+
+    machine tail_loop(
+        dst: @mutable [f32],
+        src_a: @[f32],
+        src_b: @[f32],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= dst.length && limit <= src_a.length && limit <= src_b.length
+        terminates by limit - index
+    {
+        transition index < limit {
+            true -> {
+                dst[index] = src_a[index] + src_b[index];
+                tail_loop(dst, src_a, src_b, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+const LENGTHS: [u64; 12] = [0u64, 1u64, 2u64, 3u64, 7u64, 15u64, 16u64, 17u64, 31u64, 32u64, 33u64, 65u64];
+
+machine run_u8_suite() -> u64 {
+    mutable src_a: [u8; 80];
+    mutable src_b: [u8; 80];
+    mutable dst: [u8; 80];
+    init(0u64, @mutable src_a, @mutable src_b);
+    sweep(0u64, 0xCBF29CE484222325u64, @mutable dst, @src_a, @src_b)
+
+    machine init(
+        index: u64,
+        src_a: @mutable [u8; 80],
+        src_b: @mutable [u8; 80]
+    )
+        requires index <= 80u64
+        terminates by 80u64 - index
+    {
+        transition index < 80u64 {
+            true -> {
+                src_a[index] = ((index *% 13u64 +% 7u64) & 255u64) as u8;
+                src_b[index] = ((index *% 29u64 +% 3u64) & 255u64) as u8;
+                init(index + 1u64, src_a, src_b)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear(
+        index: u64,
+        dst: @mutable [u8; 80]
+    )
+        requires index <= 80u64
+        terminates by 80u64 - index
+    {
+        transition index < 80u64 {
+            true -> {
+                dst[index] = 0xA5u8;
+                clear(index + 1u64, dst)
+            },
+            false -> {}
+        }
+    }
+
+    machine hash(
+        index: u64,
+        state: u64,
+        dst: @[u8; 80]
+    ) -> u64
+        requires index <= 80u64
+        terminates by 80u64 - index
+    {
+        transition index < 80u64 {
+            true -> hash(index + 1u64, mix_u64(state, dst[index] as u64), dst),
+            false -> state
+        }
+    }
+
+    machine sweep(
+        case_index: u64,
+        state: u64,
+        dst: @mutable [u8; 80],
+        src_a: @[u8; 80],
+        src_b: @[u8; 80]
+    ) -> u64
+        requires case_index <= 12u64
+        terminates by 12u64 - case_index
+    {
+        transition case_index < 12u64 {
+            true -> {
+                let count: u64 = LENGTHS[case_index];
+                clear(0u64, dst);
+                add_u8_portable(@mutable dst[..], @src_a[..], @src_b[..], count);
+                let next_state: u64 = hash(0u64, mix_u64(state, count), dst);
+                sweep(case_index + 1u64, next_state, dst, src_a, src_b)
+            },
+            false -> state
+        }
+    }
+}
+
+machine run_i16_suite() -> u64 {
+    mutable src_a: [i16; 80];
+    mutable src_b: [i16; 80];
+    mutable dst: [i16; 80];
+    init(0u64, @mutable src_a, @mutable src_b);
+    sweep(0u64, 0xCBF29CE484222325u64, @mutable dst, @src_a, @src_b)
+
+    machine init(
+        index: u64,
+        src_a: @mutable [i16; 80],
+        src_b: @mutable [i16; 80]
+    )
+        requires index <= 80u64
+        terminates by 80u64 - index
+    {
+        transition index < 80u64 {
+            true -> {
+                src_a[index] = (((index *% 131u64) & 0x3FFFu64) as i16) - 4096i16;
+                src_b[index] = (((index *% 257u64 +% 11u64) & 0x3FFFu64) as i16) - 2048i16;
+                init(index + 1u64, src_a, src_b)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear(
+        index: u64,
+        dst: @mutable [i16; 80]
+    )
+        requires index <= 80u64
+        terminates by 80u64 - index
+    {
+        transition index < 80u64 {
+            true -> {
+                dst[index] = -1234i16;
+                clear(index + 1u64, dst)
+            },
+            false -> {}
+        }
+    }
+
+    machine hash(
+        index: u64,
+        state: u64,
+        dst: @[i16; 80]
+    ) -> u64
+        requires index <= 80u64
+        terminates by 80u64 - index
+    {
+        transition index < 80u64 {
+            true -> {
+                let shifted: i32 = (dst[index] as i32) + 32768i32;
+                hash(index + 1u64, mix_u64(state, shifted as u64), dst)
+            },
+            false -> state
+        }
+    }
+
+    machine sweep(
+        case_index: u64,
+        state: u64,
+        dst: @mutable [i16; 80],
+        src_a: @[i16; 80],
+        src_b: @[i16; 80]
+    ) -> u64
+        requires case_index <= 12u64
+        terminates by 12u64 - case_index
+    {
+        transition case_index < 12u64 {
+            true -> {
+                let count: u64 = LENGTHS[case_index];
+                clear(0u64, dst);
+                add_i16_portable(@mutable dst[..], @src_a[..], @src_b[..], count);
+                let next_state: u64 = hash(0u64, mix_u64(state, count), dst);
+                sweep(case_index + 1u64, next_state, dst, src_a, src_b)
+            },
+            false -> state
+        }
+    }
+}
+
+machine run_f32_suite() -> u64 {
+    mutable src_a: [f32; 80];
+    mutable src_b: [f32; 80];
+    mutable dst: [f32; 80];
+    init(0u64, @mutable src_a, @mutable src_b);
+    sweep(0u64, 0xCBF29CE484222325u64, @mutable dst, @src_a, @src_b)
+
+    machine init(
+        index: u64,
+        src_a: @mutable [f32; 80],
+        src_b: @mutable [f32; 80]
+    )
+        requires index <= 80u64
+        terminates by 80u64 - index
+    {
+        transition index < 80u64 {
+            true -> {
+                let step_val: f32 = (index as u16) as f32;
+                src_a[index] = step_val * 0.5f32 + 1.25f32;
+                src_b[index] = step_val * -0.25f32 + 3.5f32;
+                init(index + 1u64, src_a, src_b)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear(
+        index: u64,
+        dst: @mutable [f32; 80]
+    )
+        requires index <= 80u64
+        terminates by 80u64 - index
+    {
+        transition index < 80u64 {
+            true -> {
+                dst[index] = -99.5f32;
+                clear(index + 1u64, dst)
+            },
+            false -> {}
+        }
+    }
+
+    machine hash(
+        index: u64,
+        state: u64,
+        dst: @[f32; 80]
+    ) -> u64
+        requires index <= 80u64
+        terminates by 80u64 - index
+    {
+        transition index < 80u64 {
+            true -> hash(index + 1u64, mix_u64(state, |flt|::to_bits(dst[index]) as u64), dst),
+            false -> state
+        }
+    }
+
+    machine sweep(
+        case_index: u64,
+        state: u64,
+        dst: @mutable [f32; 80],
+        src_a: @[f32; 80],
+        src_b: @[f32; 80]
+    ) -> u64
+        requires case_index <= 12u64
+        terminates by 12u64 - case_index
+    {
+        transition case_index < 12u64 {
+            true -> {
+                let count: u64 = LENGTHS[case_index];
+                clear(0u64, dst);
+                add_f32_portable(@mutable dst[..], @src_a[..], @src_b[..], count);
+                let next_state: u64 = hash(0u64, mix_u64(state, count), dst);
+                sweep(case_index + 1u64, next_state, dst, src_a, src_b)
+            },
+            false -> state
+        }
+    }
+}
+
+public machine main()
+    reaches |process_authority|::StandardOutput + |process_exit|::ProcessExit
+{
+    emit_digest("u8x16_add", run_u8_suite());
+    emit_digest("i16x8_add", run_i16_suite());
+    emit_digest("f32x4_add", run_f32_suite());
+    |process_exit|::ProcessExit::exit_process(0);
+}

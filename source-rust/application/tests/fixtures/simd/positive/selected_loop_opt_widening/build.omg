@@ -1,0 +1,57 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/hardware/x86_64.omg as x86;
+use {omega}/language/core/process/process_exit.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    configure(builder, |x86|::Feature::Sse4_1, CpuFeaturePolicy::Disabled);
+}
+
+machine build_profile_avx2(
+    builder: @mutable BuildPlan
+) {
+    configure(builder, |x86|::Feature::Avx2, CpuFeaturePolicy::Guaranteed);
+}
+
+machine configure(
+    builder: @mutable BuildPlan,
+    x86_feature: |x86|::Feature,
+    x86_policy: CpuFeaturePolicy
+) {
+    builder.product = BuildProduct::Application { name: "selected_loop_opt_widening" };
+    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let services: [BoundaryServiceReference; 3] = [
+        Build::service::<|process_authority|::StandardInput>(builder),
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, sys, @services[..]);
+    let hw: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "hardware" });
+    let no_services: [BoundaryServiceReference; 0] = [];
+    _ = |dependency|::add(builder, hw, @no_services[..]);
+
+    builder.cpu_features.linux_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: x86_feature,
+        policy: x86_policy
+    };
+    builder.cpu_features.macos_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: x86_feature,
+        policy: x86_policy
+    };
+    builder.cpu_features.windows_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: x86_feature,
+        policy: x86_policy
+    };
+
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedLoopOptimization);
+
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+}

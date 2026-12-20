@@ -78,6 +78,7 @@ fn classification(rule: Optimization) -> (&'static str, &'static str) {
         | SelectedAcyclicCallInlining
         | SelectedPackedVectorPromotion
         | SelectedReductionReassociation
+        | SelectedLoopOptimization
         | SelectedPressureAwareScheduling
         | AdvancedSpillRecovery
         | RematerializationAlternatives
