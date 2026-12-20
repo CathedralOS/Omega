@@ -4,7 +4,7 @@ use {omega}/language/core/memory/layout.omg;
 // the upper nibble gives the velocity increment in subcells per tick.
 public data Impulse [copy] {
     entity: u3;
-    vertical: bool;
+    vertical: u1;
     strength: u4;
 }
 
@@ -13,7 +13,8 @@ public Packed satisfies |layout|::Layout<Impulse> {
         schema: |layout|::Schema,
         target: |layout|::LayoutTarget
     ) -> |layout|::LayoutPlan
-        reaches none {
+        reaches none
+    {
         mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry {
             key: schema.fields[0].key,

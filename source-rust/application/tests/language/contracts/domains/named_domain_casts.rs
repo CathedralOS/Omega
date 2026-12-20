@@ -938,3 +938,13 @@ machine main() crashes? Trap {
     let (output, report) = check_source(&source.replace("now > 100u32", "now + 1u32 > 100u32"));
     assert_eq!(output.status.code(), Some(1), "{report}");
 }
+
+#[test]
+fn generic_array_fields_keep_distinct_markers_and_leave_plain_fields_alone() {
+    let source = include_str!("../../../fixtures/domains/run/generic_marker_array/main.omg");
+    assert_source_silent_return(source);
+    let wrong_unit = source.replace("= 5u8 as +Speed", "= 5u8 as +Distance");
+    let (output, report) = check_source(&wrong_unit);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("Speed"), "{report}");
+}

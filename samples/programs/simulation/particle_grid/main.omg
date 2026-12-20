@@ -23,7 +23,7 @@ data World {
 
 machine event(
     entity: u3,
-    vertical: bool,
+    vertical: u1,
     strength: u4
 ) -> |layout|::LayoutStorage<|impulse|::Impulse, |impulse|::Packed> {
     mutable pulse: |layout|::LayoutStorage<|impulse|::Impulse, |impulse|::Packed>;
@@ -45,30 +45,31 @@ machine dispatch(
     world: @mutable World,
     slot: u64
 )
-    requires slot < 4 {
+    requires slot < 4
+{
     let pulse: |layout|::LayoutStorage<|impulse|::Impulse, |impulse|::Packed> = world.events[slot];
     let entity: u64 = pulse.entity as u64;
     let strength: u8 = pulse.strength as u8;
-    transition pulse.vertical {
+    transition pulse.vertical == 1u1 {
         true -> vertical(world, entity, strength),
         false -> horizontal(world, entity, strength)
     }
-
     machine vertical(
         world: @mutable World,
         entity: u64,
         strength: u8
     )
-        requires entity < 8 {
+        requires entity < 8
+    {
         world.velocity.vertical[entity] = add_speed(world.velocity.vertical[entity], strength);
     }
-
     machine horizontal(
         world: @mutable World,
         entity: u64,
         strength: u8
     )
-        requires entity < 8 {
+        requires entity < 8
+    {
         world.velocity.horizontal[entity] = add_speed(world.velocity.horizontal[entity], strength);
     }
 }
@@ -78,7 +79,8 @@ machine cell(
     column: u8 in Subcell,
     row: u8 in Subcell
 ) -> u64
-    ensures result < 16 {
+    ensures result < 16
+{
     ((row as - Subcell) as u64 / 64) * 4 + (column as - Subcell) as u64 / 64
 }
 
@@ -105,14 +107,14 @@ machine diffuse(
     index: u64
 )
     requires index < 16
-    terminates by index -> Nat::IncreasingTo(16) {
+    terminates by index -> Nat::IncreasingTo(16)
+{
     let west: u64 = (index / 4) * 4 + (index + 3) % 4;
     next[index] = previous[index] / 4 + previous[west] / 4;
     transition index < 15 {
         true -> diffuse(previous, next, index + 1),
         false -> done()
     }
-
     machine done() {
     }
 }
@@ -123,7 +125,8 @@ machine integrate(
     entity: u64
 )
     requires entity < 8
-    terminates by entity -> Nat::IncreasingTo(8) {
+    terminates by entity -> Nat::IncreasingTo(8)
+{
     let column: u8 in Subcell = world.position.horizontal[entity];
     let row: u8 in Subcell = world.position.vertical[entity];
     let heat: u8 = world.heat[cell(column, row)];
@@ -142,7 +145,6 @@ machine integrate(
         true -> integrate(world, next, entity + 1),
         false -> done()
     }
-
     machine done() {
     }
 }
@@ -153,10 +155,43 @@ machine fold(
     checksum: u32 in |policy|::Wrapping
 ) -> u32 in |policy|::Wrapping
     requires cursor < values.length
-    terminates by (cursor, values.length) -> Nat::BoundedDistance {
+    terminates by (cursor, values.length) -> Nat::BoundedDistance
+{
     let updated: u32 in |policy|::Wrapping = checksum * 31 + (values[cursor] as u32 + |policy|::Wrapping);
     transition cursor + 1 < values.length {
         true -> fold(values, cursor + 1, updated),
+        false -> updated
+    }
+}
+
+machine fold_subcell(
+    values: @[u8 in Subcell; 8],
+    cursor: u64,
+    checksum: u32 in |policy|::Wrapping
+) -> u32 in |policy|::Wrapping
+    requires cursor < 8
+    terminates by cursor -> Nat::IncreasingTo(8)
+{
+    let sample: u8 = values[cursor] as - Subcell;
+    let updated: u32 in |policy|::Wrapping = checksum * 31 + (sample as u32 + |policy|::Wrapping);
+    transition cursor < 7 {
+        true -> fold_subcell(values, cursor + 1, updated),
+        false -> updated
+    }
+}
+
+machine fold_speed(
+    values: @[u8 in Speed; 8],
+    cursor: u64,
+    checksum: u32 in |policy|::Wrapping
+) -> u32 in |policy|::Wrapping
+    requires cursor < 8
+    terminates by cursor -> Nat::IncreasingTo(8)
+{
+    let sample: u8 = values[cursor] as - Speed;
+    let updated: u32 in |policy|::Wrapping = checksum * 31 + (sample as u32 + |policy|::Wrapping);
+    transition cursor < 7 {
+        true -> fold_speed(values, cursor + 1, updated),
         false -> updated
     }
 }
@@ -168,16 +203,17 @@ machine tick(
     checksum: u32 in |policy|::Wrapping
 ) -> u32
     requires remaining > 0 && slot < 4
-    terminates by remaining -> Nat::Descending {
+    terminates by remaining -> Nat::Descending
+{
     dispatch(world, slot);
     mutable next: [u8; 16];
     diffuse(@world.heat, @mutable next, 0);
     integrate(world, @mutable next, 0);
     world.heat = next;
-    let columns: u32 in |policy|::Wrapping = fold(@world.position.horizontal[..] as [-Subcell], 0, checksum);
-    let rows: u32 in |policy|::Wrapping = fold(@world.position.vertical[..] as [-Subcell], 0, columns);
-    let east: u32 in |policy|::Wrapping = fold(@world.velocity.horizontal[..] as [-Speed], 0, rows);
-    let south: u32 in |policy|::Wrapping = fold(@world.velocity.vertical[..] as [-Speed], 0, east);
+    let columns: u32 in |policy|::Wrapping = fold_subcell(@world.position.horizontal, 0, checksum);
+    let rows: u32 in |policy|::Wrapping = fold_subcell(@world.position.vertical, 0, columns);
+    let east: u32 in |policy|::Wrapping = fold_speed(@world.velocity.horizontal, 0, rows);
+    let south: u32 in |policy|::Wrapping = fold_speed(@world.velocity.vertical, 0, east);
     let upper: u32 in |policy|::Wrapping = fold(@world.heat[0..8], 0, south);
     let lower: u32 in |policy|::Wrapping = fold(@world.heat[8..16], 0, upper);
     transition remaining > 1 {
@@ -189,7 +225,8 @@ machine tick(
 machine simulate(
     ticks: u64
 ) -> u32
-    requires ticks > 0 {
+    requires ticks > 0
+{
     mutable world: World;
     world.position.horizontal = [
         4u8 as + Subcell,
@@ -232,10 +269,10 @@ machine simulate(
         13u8 as + Speed
     ];
     world.events = [
-        event(0, false, 11),
-        event(3, true, 7),
-        event(5, false, 13),
-        event(7, true, 9)
+        event(0, 0, 11),
+        event(3, 1, 7),
+        event(5, 0, 13),
+        event(7, 1, 9)
     ];
     tick(@mutable world, ticks, 0, 17u32 as + |policy|::Wrapping)
 }
@@ -246,7 +283,8 @@ machine report(
 )
     requires divisor > 0
     terminates by divisor -> Nat::Descending
-    reaches |process_authority|::StandardOutput {
+    reaches |process_authority|::StandardOutput
+{
     let digits: @[u8] = "0123456789abcdef";
     let digit: u64 = ((checksum / divisor) % 16) as u64;
     |console|::Console::write_byte(digits[digit] as i32);
@@ -254,14 +292,14 @@ machine report(
         true -> report(checksum, divisor / 16),
         false -> newline()
     }
-
     machine newline() {
         |console|::Console::write_line("");
     }
 }
 
 machine entry_start()
-    reaches |process_authority|::StandardOutput {
+    reaches |process_authority|::StandardOutput
+{
     report(simulate(32), 0x10000000);
 }
 
@@ -274,8 +312,9 @@ public trait Checks {
 machine packed_schedule_and_trajectory()
     satisfies Checks::trajectory
     crashes? Trap
-    reaches |process_authority|::StandardOutput {
-    let pulse: |layout|::LayoutStorage<|impulse|::Impulse, |impulse|::Packed> = event(3, true, 7);
+    reaches |process_authority|::StandardOutput
+{
+    let pulse: |layout|::LayoutStorage<|impulse|::Impulse, |impulse|::Packed> = event(3, 1, 7);
     let bytes: @[u8; 1] = @pulse as @[u8; 1];
     let first: u32 = simulate(1);
     let cycle: u32 = simulate(4);
@@ -285,12 +324,11 @@ machine packed_schedule_and_trajectory()
         true -> done(),
         false -> wrong()
     }
-
     machine done() {
     }
-
     machine wrong()
-        crashes Trap {
+        crashes Trap
+    {
         crash Trap;
     }
 }

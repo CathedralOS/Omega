@@ -1,0 +1,23 @@
+domain u8::Distance;
+domain u8::Speed;
+
+data Pair<Value [copy]> {
+    samples: [Value; 2];
+    count: u8;
+}
+
+machine main() crashes? Trap {
+    mutable distances: Pair<u8 in Distance>;
+    mutable speeds: Pair<u8 in Speed>;
+    distances.samples[1] = 27u8 as +Distance;
+    speeds.samples[1] = 5u8 as +Speed;
+    distances.count = 2;
+    let distance: u8 in Distance = distances.samples[1];
+    let speed: u8 in Speed = speeds.samples[1];
+    transition (distance as -Distance) == 27 && (speed as -Speed) == 5 && distances.count == 2 {
+        true -> done(),
+        false -> fail()
+    }
+    machine done() {}
+    machine fail() crashes Trap { crash Trap; }
+}

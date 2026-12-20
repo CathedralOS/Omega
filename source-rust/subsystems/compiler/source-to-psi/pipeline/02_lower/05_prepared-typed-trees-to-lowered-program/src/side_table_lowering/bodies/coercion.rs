@@ -944,10 +944,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             expr.result,
                             Some(ValueType::Scalar(_, qual)) if !qual.is_none()
                         );
-                        let target_qualified = matches!(
-                            target_ty,
-                            ValueType::Scalar(_, qual) if !qual.is_none()
-                        );
                         let inner_target = match target_ty {
                             ValueType::Scalar(scalar, _) => ValueType::plain(scalar),
                             other => other,
@@ -957,7 +953,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                         if let Some(target_scalar) = target_ty.scalar()
                             && inner.result.and_then(ValueType::scalar) == Some(target_scalar)
-                            && (target_qualified || !existing_qualified)
+                            && (!existing_qualified
+                                || expr.result.map(ValueType::qualification)
+                                    == Some(target_ty.qualification()))
                         {
                             expr.result = Some(target_ty);
                         }
