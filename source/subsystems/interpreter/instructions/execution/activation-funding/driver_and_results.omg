@@ -133,7 +133,10 @@ public machine find_lease_reference_type(
     payload_type: u64,
     expected_access: u8
 ) -> ReferenceTypeLookup {
-    find_lease_reference_type_loop(entries, payload_type, expected_access, 0u64, false, 0u64)
+    match expected_access == DRIVER_ACCESS_SHARED_BORROW || expected_access == DRIVER_ACCESS_MUTABLE_BORROW {
+        false -> ReferenceTypeLookup { found: false, type_identity: 0u64 },
+        true -> find_lease_reference_type_loop(entries, payload_type, expected_access, 0u64, false, 0u64)
+    }
 }
 
 public machine classify_step_activation(
@@ -190,7 +193,8 @@ public machine classify_step_activation(
 public machine admit_lease_get_activation(
     lease_input: LeaseGetInput
 ) -> bool {
-    let mode_ok: bool = lease_input.parked_lease_mode == lease_input.shape_lease_mode && (!lease_input.shape_requires_mutable || lease_input.parked_lease_mode == DRIVER_LEASE_MUTABLE);
+    let valid_mode: bool = lease_input.parked_lease_mode == DRIVER_LEASE_SHARED || lease_input.parked_lease_mode == DRIVER_LEASE_MUTABLE;
+    let mode_ok: bool = valid_mode && lease_input.parked_lease_mode == lease_input.shape_lease_mode && (!lease_input.shape_requires_mutable || lease_input.parked_lease_mode == DRIVER_LEASE_MUTABLE);
     borrowed_activation_token_access_admitted(lease_input.argument_access, true) && lease_input.parked_control_state == DRIVER_STEP_LEASED && mode_ok
         && lease_input.dest_type_matches && !lease_input.dest_place_in_use && lease_input.has_referent
 }
@@ -198,11 +202,12 @@ public machine admit_lease_get_activation(
 public machine preflight_complete_activation_output(
     preflight_input: CompletionOutputPreflight
 ) -> bool {
+    let valid_kind: bool = preflight_input.completed_value_kind <= COMPLETED_VALUE_STRUCTURAL;
     let non_structural_metadata_clean: bool = preflight_input.completed_value_kind == COMPLETED_VALUE_STRUCTURAL || (preflight_input.returned_claims_empty
         && !preflight_input.has_byte_sequence && !preflight_input.has_element_view);
     let structural_companion_exclusive: bool = preflight_input.completed_value_kind != COMPLETED_VALUE_STRUCTURAL || !(preflight_input.has_byte_sequence
         && preflight_input.has_element_view);
-    !preflight_input.has_destination && !preflight_input.has_rebound_claims && non_structural_metadata_clean && structural_companion_exclusive
+    valid_kind && !preflight_input.has_destination && !preflight_input.has_rebound_claims && non_structural_metadata_clean && structural_companion_exclusive
 }
 
 // Lockstep-first claim-path multiset match (mirrors `results.rs::publish`).
@@ -536,12 +541,15 @@ public machine flat_claim_spans_is_sorted(
     reaches none {
     transition count <= spans.length {
         false -> false,
-        true -> {
-            transition count <= 1u64 {
-                true -> true,
-                false -> check_sorted(segs, spans, count, 0u64)
+        true ->
+            match claim_spans_in_bounds(segs.length, spans, count, 0u64) {
+                false -> false,
+                true ->
+                    match count <= 1u64 {
+                        true -> true,
+                        false -> check_sorted(segs, spans, count, 0u64)
+                    }
             }
-        }
     }
 
     machine check_sorted(

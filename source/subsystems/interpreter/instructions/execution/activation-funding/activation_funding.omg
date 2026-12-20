@@ -129,7 +129,7 @@ public machine task_value_size(
             },
         2u64 -> size_some(1u64),
         3u64 ->
-            match val.known {
+            match val.known && val.size_or_bits >= 1u64 {
                 true -> size_some(div_ceil_8(val.size_or_bits)),
                 false -> size_none()
             },
@@ -146,7 +146,7 @@ machine entry_param_width(
     match val.kind {
         2u64 -> size_some(1u64),
         3u64 ->
-            match val.known {
+            match val.known && val.size_or_bits >= 1u64 {
                 true -> size_some(div_ceil_8(val.size_or_bits)),
                 false -> size_none()
             },
@@ -371,9 +371,9 @@ public machine find_sorted_frame_slot(
                                                     let offset: u64 = target_id - first_id;
                                                     match last_id >= first_id && last_id - first_id == last_index {
                                                         true ->
-                                                            match offset < frames.length {
+                                                            match offset < frames.length && frames[offset].identity == target_id {
                                                                 true -> SlotOption { found: true, slot: offset },
-                                                                false -> SlotOption { found: false, slot: 0u64 }
+                                                                false -> bsearch(frames, target_id, 1u64, last_index)
                                                             },
                                                         false ->
                                                             match offset < last_index && offset < frames.length {
@@ -683,22 +683,38 @@ public machine path_bound_in_workspace(
     fuel: u64
 ) -> SizeOption
     requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length {
-    let lookup: SlotOption = find_frame_slot(frames, root_id);
-    match lookup.found && lookup.slot < frames.length && lookup.slot < visit_states.length && pending_slot.length > 0u64 {
+    match filter <= FILTER_NON_SUSPENDING_ONLY {
         false -> size_none(),
-        true ->
-            match visit_states[lookup.slot] == STATE_FINISHED {
-                true -> size_some(bounds[lookup.slot]),
-                false -> {
-                    pending_slot[0u64] = lookup.slot;
-                    pending_leaving[0u64] = false;
-                    let ok: bool = path_bound_worklist_loop(frames, sizes, calls, filter, visit_states, bounds, pending_slot, pending_leaving, 1u64, fuel);
-                    match ok && visit_states[lookup.slot] == STATE_FINISHED {
+        true -> {
+            let lookup: SlotOption = find_frame_slot(frames, root_id);
+            match lookup.found && lookup.slot < frames.length && lookup.slot < visit_states.length && pending_slot.length > 0u64 {
+                false -> size_none(),
+                true ->
+                    match visit_states[lookup.slot] == STATE_FINISHED {
                         true -> size_some(bounds[lookup.slot]),
-                        false -> size_none()
+                        false -> {
+                            pending_slot[0u64] = lookup.slot;
+                            pending_leaving[0u64] = false;
+                            let ok: bool = path_bound_worklist_loop(
+                                frames,
+                                sizes,
+                                calls,
+                                filter,
+                                visit_states,
+                                bounds,
+                                pending_slot,
+                                pending_leaving,
+                                1u64,
+                                fuel
+                            );
+                            match ok && visit_states[lookup.slot] == STATE_FINISHED {
+                                true -> size_some(bounds[lookup.slot]),
+                                false -> size_none()
+                            }
+                        }
                     }
-                }
             }
+        }
     }
 }
 
@@ -738,17 +754,22 @@ public machine supports_retained(
     requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length {
     let needed: SizeOption = match storage == STORAGE_FIXED {
         true -> path_bound(root_id, frames, sizes, calls, FILTER_ALL, visit_states, bounds, pending_slot, pending_leaving, fuel),
-        false -> {
-            let lookup: SlotOption = find_frame_slot(frames, root_id);
-            match lookup.found && lookup.slot < frames.length {
+        false ->
+            match storage == STORAGE_SPLIT {
                 false -> size_none(),
-                true ->
-                    match frames[lookup.slot].may_suspend {
-                        true -> path_bound(root_id, frames, sizes, calls, FILTER_SUSPENDING_ONLY, visit_states, bounds, pending_slot, pending_leaving, fuel),
-                        false -> entry_prepare
+                true -> {
+                    let lookup: SlotOption = find_frame_slot(frames, root_id);
+                    match lookup.found && lookup.slot < frames.length {
+                        false -> size_none(),
+                        true ->
+                            match frames[lookup.slot].may_suspend {
+                                true ->
+                                    path_bound(root_id, frames, sizes, calls, FILTER_SUSPENDING_ONLY, visit_states, bounds, pending_slot, pending_leaving, fuel),
+                                false -> entry_prepare
+                            }
                     }
+                }
             }
-        }
     };
     needed.valid && needed.bytes <= backing_len && backing_alignment >= 1u64
 }

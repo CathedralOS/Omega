@@ -88,7 +88,7 @@ public machine step_control_park(
     lease_mode: u8,
     lease_payload_type_identity: u64
 ) -> StepTransitionResult {
-    match current_state.state_kind == STEP_STATE_RUNNING {
+    match current_state.state_kind == STEP_STATE_RUNNING && lease_mode <= LEASE_MODE_MUTABLE {
         false -> StepTransitionResult { accepted: false, next_state: current_state },
         true ->
             StepTransitionResult {
@@ -151,7 +151,8 @@ public machine step_control_open_lease(
     payload_type_identity: u64,
     reply_type_identity: u64
 ) -> StepTransitionResult {
-    let can_open: bool = current_state.state_kind == STEP_STATE_WAITING && lease_mode != LEASE_MODE_NONE && parked_accepts(
+    let valid_lease_mode: bool = lease_mode == LEASE_MODE_SHARED || lease_mode == LEASE_MODE_MUTABLE;
+    let can_open: bool = current_state.state_kind == STEP_STATE_WAITING && valid_lease_mode && parked_accepts(
         current_state,
         occurrence_identity,
         permit_slot_identity,
@@ -180,7 +181,8 @@ public machine step_control_answer_lease(
     payload_type_identity: u64,
     reply_type_identity: u64
 ) -> StepTransitionResult {
-    let can_answer: bool = current_state.state_kind == STEP_STATE_LEASED && lease_mode != LEASE_MODE_NONE && current_state.reply_type_identity == reply_type_identity
+    let valid_lease_mode: bool = lease_mode == LEASE_MODE_SHARED || lease_mode == LEASE_MODE_MUTABLE;
+    let can_answer: bool = current_state.state_kind == STEP_STATE_LEASED && valid_lease_mode && current_state.reply_type_identity == reply_type_identity
         && current_state.lease_mode == lease_mode && current_state.lease_payload_type_identity == payload_type_identity;
     match can_answer {
         false -> StepTransitionResult { accepted: false, next_state: current_state },
@@ -274,17 +276,33 @@ public machine encode_spill_scalar_u64(
     let b7: u8 = ((raw_bits >> 56u64) & 0xffu64) as u8;
     let all_bytes: [u8; 8] = [b0, b1, b2, b3, b4, b5, b6, b7];
     match scalar_kind == SPILL_SCALAR_BOOLEAN {
-        true -> EncodedSpill {
-                should_spill: true,
-                byte_width: 1u64,
-                bytes: [b0, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+        true ->
+            match raw_bits <= 1u64 {
+                true -> EncodedSpill {
+                        should_spill: true,
+                        byte_width: 1u64,
+                        bytes: [b0, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+                    },
+                false -> EncodedSpill {
+                        should_spill: false,
+                        byte_width: 0u64,
+                        bytes: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+                    }
             },
         false ->
             match scalar_kind == SPILL_SCALAR_BINARY32 {
-                true -> EncodedSpill {
-                        should_spill: true,
-                        byte_width: 4u64,
-                        bytes: [b0, b1, b2, b3, 0u8, 0u8, 0u8, 0u8]
+                true ->
+                    match raw_bits <= 0xffff_ffffu64 {
+                        true -> EncodedSpill {
+                                should_spill: true,
+                                byte_width: 4u64,
+                                bytes: [b0, b1, b2, b3, 0u8, 0u8, 0u8, 0u8]
+                            },
+                        false -> EncodedSpill {
+                                should_spill: false,
+                                byte_width: 0u64,
+                                bytes: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+                            }
                     },
                 false ->
                     match scalar_kind == SPILL_SCALAR_BINARY64 {
@@ -364,7 +382,7 @@ public machine decode_spill_scalar_u64(
             let raw_bits: u64 = decode_le_bytes_step(encoded, 0u64, sign_extend, 0u64);
             match scalar_kind == SPILL_SCALAR_BOOLEAN {
                 true ->
-                    match raw_bits <= 1u64 {
+                    match encoded.length == 1u64 && raw_bits <= 1u64 {
                         true -> DecodedSpill {
                                 valid: true,
                                 unsigned_value: raw_bits,
@@ -387,7 +405,7 @@ public machine decode_spill_scalar_u64(
                                 boolean_value: false
                             },
                         false ->
-                            match scalar_kind == SPILL_SCALAR_UNSIGNED_INT || scalar_kind == SPILL_SCALAR_BINARY64 {
+                            match scalar_kind == SPILL_SCALAR_UNSIGNED_INT {
                                 true -> DecodedSpill {
                                         valid: true,
                                         unsigned_value: raw_bits,
@@ -395,18 +413,27 @@ public machine decode_spill_scalar_u64(
                                         boolean_value: false
                                     },
                                 false ->
-                                    match scalar_kind == SPILL_SCALAR_BINARY32 && raw_bits <= 0xffff_ffffu64 {
+                                    match scalar_kind == SPILL_SCALAR_BINARY64 && encoded.length == 8u64 {
                                         true -> DecodedSpill {
                                                 valid: true,
                                                 unsigned_value: raw_bits,
                                                 signed_value: 0i64,
                                                 boolean_value: false
                                             },
-                                        false -> DecodedSpill {
-                                                valid: false,
-                                                unsigned_value: 0u64,
-                                                signed_value: 0i64,
-                                                boolean_value: false
+                                        false ->
+                                            match scalar_kind == SPILL_SCALAR_BINARY32 && encoded.length == 4u64 {
+                                                true -> DecodedSpill {
+                                                        valid: true,
+                                                        unsigned_value: raw_bits,
+                                                        signed_value: 0i64,
+                                                        boolean_value: false
+                                                    },
+                                                false -> DecodedSpill {
+                                                        valid: false,
+                                                        unsigned_value: 0u64,
+                                                        signed_value: 0i64,
+                                                        boolean_value: false
+                                                    }
                                             }
                                     }
                             }

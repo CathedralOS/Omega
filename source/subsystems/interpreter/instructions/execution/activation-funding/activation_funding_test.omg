@@ -784,3 +784,135 @@ public machine test_flat_claim_spans_csr_joined_and_multiset_match()
     |entry|::flat_claim_spans_push_joined(@mutable ovf_span_state, @mutable ok_segs[..], @mutable zero_spans[..], @prefix[..], @suf_a[..]);
     require_true(!ovf_span_state.ok && ovf_span_state.segment_count == 0u64);
 }
+
+public machine test_activation_funding_hardening_tags_bounds_and_spill_widths()
+    satisfies InterpreterActivationFundingTests::run
+    crashes? Trap {
+    // 1. Zero-bit scalar integer fails closed in task_value_size and entry_prepare_bytes.
+    require_true(!|af|::task_value_size(make_val(|af|::VALUE_SCALAR_INT, 0u64, true, false)).valid);
+    let zero_bit_params: [|af|::TaskValueRow; 1] = [make_val(|af|::VALUE_SCALAR_INT, 0u64, true, false)];
+    require_true(!|af|::entry_prepare_bytes(@zero_bit_params[..]).valid);
+
+    // 2. find_sorted_frame_slot verifies identity on dense-endpoint fast path (does not trust duplicate/corrupt interior).
+    let corrupt_dense: [|af|::TaskFrameRow; 4] = [
+        make_frame(10u64, false, 0u64, 0u64),
+        make_frame(10u64, false, 0u64, 0u64),
+        make_frame(12u64, false, 0u64, 0u64),
+        make_frame(13u64, false, 0u64, 0u64)
+    ];
+    require_true(!|af|::find_sorted_frame_slot(@corrupt_dense[..], 11u64).found);
+    let ok_dense_hit: |af|::SlotOption = |af|::find_sorted_frame_slot(@corrupt_dense[..], 12u64);
+    require_true(ok_dense_hit.found && ok_dense_hit.slot == 2u64);
+
+    // 3. Unknown filter and unknown storage fail closed instead of returning 0 bytes / treating as split.
+    let single_frame: [|af|::TaskFrameRow; 1] = [make_frame(1u64, false, 0u64, 0u64)];
+    let single_size: [u64; 1] = [16u64];
+    let no_calls: [u64; 0] = [];
+    mutable visit_states: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable bounds: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable pending_slot: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable pending_leaving: [bool; 4] = zero_value::<[bool; 4]>();
+    require_true(!|af|::path_bound(
+        1u64,
+        @single_frame[..],
+        @single_size[..],
+        @no_calls[..],
+        99u64,
+        @mutable visit_states[..],
+        @mutable bounds[..],
+        @mutable pending_slot[..],
+        @mutable pending_leaving[..],
+        16u64
+    ).valid);
+    let prep_ok: |af|::SizeOption = |af|::SizeOption { valid: true, bytes: 8u64 };
+    require_true(!|af|::supports_retained(
+        99u64,
+        1u64,
+        prep_ok,
+        @single_frame[..],
+        @single_size[..],
+        @no_calls[..],
+        64u64,
+        1u64,
+        @mutable visit_states[..],
+        @mutable bounds[..],
+        @mutable pending_slot[..],
+        @mutable pending_leaving[..],
+        16u64
+    ));
+
+    // 4. driver_and_results: reject non-borrow expected_access, invalid lease_mode, unknown completed_value_kind, and OOB CSR spans.
+    let owned_ref_entries: [|dar|::ReferenceTypeEntry; 1] = [|dar|::ReferenceTypeEntry { type_identity: 5u64, is_reference: true, referent_type: 50u64, access: |dar|::DRIVER_ACCESS_OWNED }];
+    require_true(!|dar|::find_lease_reference_type(@owned_ref_entries[..], 50u64, |dar|::DRIVER_ACCESS_OWNED).found);
+    require_true(!|dar|::find_lease_reference_type(@owned_ref_entries[..], 50u64, 99u8).found);
+
+    let bad_lease_mode: |dar|::LeaseGetInput = |dar|::LeaseGetInput {
+        argument_access: |dar|::DRIVER_ACCESS_SHARED_BORROW,
+        parked_control_state: |dar|::DRIVER_STEP_LEASED,
+        parked_lease_mode: 0u8,
+        shape_lease_mode: 0u8,
+        shape_requires_mutable: false,
+        dest_type_matches: true,
+        dest_place_in_use: false,
+        has_referent: true
+    };
+    require_true(!|dar|::admit_lease_get_activation(bad_lease_mode));
+
+    let bad_completed_kind: |dar|::CompletionOutputPreflight = |dar|::CompletionOutputPreflight {
+        has_destination: false,
+        has_rebound_claims: false,
+        completed_value_kind: 99u8,
+        returned_claims_empty: true,
+        has_byte_sequence: false,
+        has_element_view: false
+    };
+    require_true(!|dar|::preflight_complete_activation_output(bad_completed_kind));
+
+    let one_seg: [|dar|::ActivationPathSegment; 1] = [|dar|::ActivationPathSegment { kind: 1u8, value: 1u64 }];
+    let oob_spans: [|dar|::ActivationPathSpan; 2] = [
+        |dar|::ActivationPathSpan { start: 0u64, len: 5u64 },
+        |dar|::ActivationPathSpan { start: 0u64, len: 1u64 }
+    ];
+    require_true(!|dar|::flat_claim_spans_is_sorted(@one_seg[..], @oob_spans[..], 1u64));
+    require_true(!|dar|::flat_claim_spans_is_sorted(@one_seg[..], @oob_spans[..], 2u64));
+
+    // 5. step_control_and_spills: reject unknown lease modes + invalid spill widths & overflowing boolean/f32 bits.
+    let s0: |scs|::StepControlState = |scs|::step_control_running();
+    require_true(!|scs|::step_control_park(s0, 1u64, 2u64, 3u64, 99u8, 4u64).accepted);
+    let bogus_waiting: |scs|::StepControlState = |scs|::StepControlState {
+        state_kind: |scs|::STEP_STATE_WAITING,
+        suspension_identity: 1u64,
+        publication_slot_identity: 2u64,
+        reply_type_identity: 3u64,
+        lease_mode: 99u8,
+        lease_payload_type_identity: 4u64
+    };
+    require_true(!|scs|::step_control_open_lease(bogus_waiting, 1u64, 2u64, 99u8, 4u64, 3u64).accepted);
+    let bogus_leased: |scs|::StepControlState = |scs|::StepControlState {
+        state_kind: |scs|::STEP_STATE_LEASED,
+        suspension_identity: 1u64,
+        publication_slot_identity: 2u64,
+        reply_type_identity: 3u64,
+        lease_mode: 99u8,
+        lease_payload_type_identity: 4u64
+    };
+    require_true(!|scs|::step_control_answer_lease(bogus_leased, 99u8, 4u64, 3u64).accepted);
+
+    require_true(!|scs|::encode_spill_scalar_u64(|scs|::SPILL_SCALAR_BOOLEAN, 1u64, 2u64).should_spill);
+    require_true(!|scs|::encode_spill_scalar_u64(|scs|::SPILL_SCALAR_BOOLEAN, 1u64, 0x100u64).should_spill);
+    require_true(!|scs|::encode_spill_scalar_u64(|scs|::SPILL_SCALAR_BINARY32, 32u64, 0x1_0000_0000u64).should_spill);
+    let ok_f32_enc: |scs|::EncodedSpill = |scs|::encode_spill_scalar_u64(|scs|::SPILL_SCALAR_BINARY32, 32u64, 0x3f80_0000u64);
+    require_true(ok_f32_enc.should_spill && ok_f32_enc.byte_width == 4u64);
+
+    let wide_bool: [u8; 2] = [1u8, 0u8];
+    require_true(!|scs|::decode_spill_scalar_u64(|scs|::SPILL_SCALAR_BOOLEAN, @wide_bool[..]).valid);
+    let short_f32: [u8; 2] = [0u8, 0u8];
+    require_true(!|scs|::decode_spill_scalar_u64(|scs|::SPILL_SCALAR_BINARY32, @short_f32[..]).valid);
+    let wide_f32: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    require_true(!|scs|::decode_spill_scalar_u64(|scs|::SPILL_SCALAR_BINARY32, @wide_f32[..]).valid);
+    let short_f64: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    require_true(!|scs|::decode_spill_scalar_u64(|scs|::SPILL_SCALAR_BINARY64, @short_f64[..]).valid);
+    let ok_f64: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0xf0u8, 0x3fu8];
+    let decoded_f64: |scs|::DecodedSpill = |scs|::decode_spill_scalar_u64(|scs|::SPILL_SCALAR_BINARY64, @ok_f64[..]);
+    require_true(decoded_f64.valid && decoded_f64.unsigned_value == 0x3ff0_0000_0000_0000u64);
+}
