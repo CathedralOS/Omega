@@ -97,6 +97,7 @@ fn host_meta_to_wasi(meta: &std::fs::Metadata) -> WasiStat {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn path_open(
     state: &mut WasmHostState<'_>,
     dir_fd: u32,
@@ -105,6 +106,7 @@ pub(super) fn path_open(
     read: bool,
     write: bool,
     append: bool,
+    follow_symlinks: bool,
 ) -> Result<u32, i32> {
     let wants_create = (oflags & 1) != 0;
     let wants_dir = (oflags & 2) != 0;
@@ -134,6 +136,9 @@ pub(super) fn path_open(
             if wants_dir {
                 flags |= 0o200000;
             }
+            if !follow_symlinks {
+                flags |= 0o400000;
+            }
             let mode = if wants_dir { 0o755 } else { 0o644 };
             let res = {
                 let fs = state.filesystem.private().ok_or(WASI_EBADF)?;
@@ -151,7 +156,16 @@ pub(super) fn path_open(
             if res < 0 {
                 return Err(linux_errno_to_wasi(res));
             }
-            Ok(state.alloc_fd(OpenEntry::PrivateFd(res as i32)))
+            let pfd = res as i32;
+            match state.alloc_fd(OpenEntry::PrivateFd(pfd)) {
+                Ok(fd) => Ok(fd),
+                Err(error) => {
+                    if let Some(fs) = state.filesystem.private() {
+                        let _ = fs.borrow_mut().close(pfd);
+                    }
+                    Err(error)
+                }
+            }
         }
         ResolvedFsTarget::Host {
             host_path,
@@ -164,7 +178,7 @@ pub(super) fn path_open(
                 if !host_path.is_dir() {
                     return Err(WASI_ENOTDIR);
                 }
-                return Ok(state.alloc_fd(OpenEntry::HostDir { rel_path }));
+                return state.alloc_fd(OpenEntry::HostDir { rel_path });
             }
             let mut opts = OpenOptions::new();
             opts.read(read);
@@ -174,11 +188,13 @@ pub(super) fn path_open(
             opts.truncate(wants_trunc && !append);
             opts.append(append);
             let file = opts.open(&host_path).map_err(|e| io_error_to_wasi(&e))?;
-            Ok(state.alloc_fd(OpenEntry::HostFile {
+            state.alloc_fd(OpenEntry::HostFile {
                 file,
+                readable: read,
+                writable: needs_write,
                 append,
                 offset: 0,
-            }))
+            })
         }
         ResolvedFsTarget::Mapped {
             guest_path,
@@ -192,7 +208,7 @@ pub(super) fn path_open(
                 if !mapping.is_directory(rel).unwrap_or(false) {
                     return Err(WASI_ENOTDIR);
                 }
-                return Ok(state.alloc_fd(OpenEntry::HostDir { rel_path }));
+                return state.alloc_fd(OpenEntry::HostDir { rel_path });
             }
             let file = if needs_write {
                 if wants_create && wants_excl {
@@ -206,11 +222,13 @@ pub(super) fn path_open(
             } else {
                 mapping.open_read(rel).map_err(|e| io_error_to_wasi(&e))?
             };
-            Ok(state.alloc_fd(OpenEntry::HostFile {
+            state.alloc_fd(OpenEntry::HostFile {
                 file,
+                readable: read,
+                writable: needs_write,
                 append,
                 offset: 0,
-            }))
+            })
         }
     }
 }
@@ -245,14 +263,17 @@ pub(super) fn fd_read(
             let rc = {
                 let mut guard = fs.borrow_mut();
                 match offset {
-                    Some(off) => guard.call(
-                        LinuxFilesystemOperation::Pread64,
-                        &mut [
-                            KernelOperand::Descriptor(pfd),
-                            KernelOperand::OutputView(buf),
-                            KernelOperand::Value(off as i64),
-                        ],
-                    ),
+                    Some(off) => {
+                        let off = i64::try_from(off).map_err(|_| WASI_EINVAL)?;
+                        guard.call(
+                            LinuxFilesystemOperation::Pread64,
+                            &mut [
+                                KernelOperand::Descriptor(pfd),
+                                KernelOperand::OutputView(buf),
+                                KernelOperand::Value(off),
+                            ],
+                        )
+                    }
                     None => guard.read(pfd, buf),
                 }
             };
@@ -264,9 +285,13 @@ pub(super) fn fd_read(
         }
         Some(OpenEntry::HostFile {
             file,
+            readable,
             offset: cur_off,
             ..
         }) => {
+            if !*readable {
+                return Err(WASI_EBADF);
+            }
             if let Some(off) = offset {
                 let saved = *cur_off;
                 file.seek(SeekFrom::Start(off))
@@ -297,14 +322,17 @@ pub(super) fn fd_write(
             let rc = {
                 let mut guard = fs.borrow_mut();
                 match offset {
-                    Some(off) => guard.call(
-                        LinuxFilesystemOperation::Pwrite64,
-                        &mut [
-                            KernelOperand::Descriptor(pfd),
-                            KernelOperand::InputView(data),
-                            KernelOperand::Value(off as i64),
-                        ],
-                    ),
+                    Some(off) => {
+                        let off = i64::try_from(off).map_err(|_| WASI_EINVAL)?;
+                        guard.call(
+                            LinuxFilesystemOperation::Pwrite64,
+                            &mut [
+                                KernelOperand::Descriptor(pfd),
+                                KernelOperand::InputView(data),
+                                KernelOperand::Value(off),
+                            ],
+                        )
+                    }
                     None => guard.write(pfd, data),
                 }
             };
@@ -316,20 +344,33 @@ pub(super) fn fd_write(
         }
         Some(OpenEntry::HostFile {
             file,
+            writable,
             append,
             offset: cur_off,
+            ..
         }) => {
-            if let Some(off) = offset {
-                if *append {
-                    file.write(data).map_err(|e| io_error_to_wasi(&e))
-                } else {
-                    let saved = *cur_off;
-                    file.seek(SeekFrom::Start(off))
-                        .map_err(|e| io_error_to_wasi(&e))?;
-                    let res = file.write(data).map_err(|e| io_error_to_wasi(&e));
+            if !*writable {
+                return Err(WASI_EBADF);
+            }
+            if *append {
+                let saved = *cur_off;
+                let end = file
+                    .seek(SeekFrom::End(0))
+                    .map_err(|e| io_error_to_wasi(&e))?;
+                let res = file.write(data).map_err(|e| io_error_to_wasi(&e));
+                if offset.is_some() {
                     let _ = file.seek(SeekFrom::Start(saved));
-                    res
+                } else if let Ok(n) = res {
+                    *cur_off = end.saturating_add(n as u64);
                 }
+                res
+            } else if let Some(off) = offset {
+                let saved = *cur_off;
+                file.seek(SeekFrom::Start(off))
+                    .map_err(|e| io_error_to_wasi(&e))?;
+                let res = file.write(data).map_err(|e| io_error_to_wasi(&e));
+                let _ = file.seek(SeekFrom::Start(saved));
+                res
             } else {
                 let n = file.write(data).map_err(|e| io_error_to_wasi(&e))?;
                 *cur_off = cur_off.saturating_add(n as u64);
@@ -426,9 +467,40 @@ pub(super) fn fd_stat(state: &WasmHostState<'_>, fd: u32) -> Result<WasiStat, i3
             Ok(host_meta_to_wasi(&meta))
         }
         Some(OpenEntry::HostDir { rel_path }) => {
-            let root = state.host_directory.as_ref().ok_or(WASI_EBADF)?;
-            let meta = std::fs::metadata(root.join(rel_path)).map_err(|e| io_error_to_wasi(&e))?;
-            Ok(host_meta_to_wasi(&meta))
+            if let Some(root) = state.host_directory.as_ref() {
+                let meta =
+                    std::fs::metadata(root.join(rel_path)).map_err(|e| io_error_to_wasi(&e))?;
+                return Ok(host_meta_to_wasi(&meta));
+            }
+            if let Some(mappings) = state.mapped_directories.as_ref() {
+                let mut guest_path = String::with_capacity(rel_path.as_os_str().len() + 1);
+                guest_path.push('/');
+                for (component_index, component) in
+                    rel_path.iter().filter_map(|c| c.to_str()).enumerate()
+                {
+                    if component_index > 0 {
+                        guest_path.push('/');
+                    }
+                    guest_path.push_str(component);
+                }
+                let (mapping, tail) = mappings
+                    .resolve_entry(guest_path.as_bytes())
+                    .map_err(|e| io_error_to_wasi(&e))?;
+                if !mapping.is_directory(tail).unwrap_or(false) {
+                    return Err(WASI_ENOTDIR);
+                }
+                return Ok(WasiStat {
+                    dev: 1,
+                    ino: 1,
+                    filetype: WASI_FILETYPE_DIRECTORY,
+                    nlink: 1,
+                    size: 0,
+                    atime_ns: 0,
+                    mtime_ns: 0,
+                    ctime_ns: 0,
+                });
+            }
+            Err(WASI_EBADF)
         }
         None => Err(WASI_EBADF),
     }
@@ -437,13 +509,11 @@ pub(super) fn fd_stat(state: &WasmHostState<'_>, fd: u32) -> Result<WasiStat, i3
 pub(super) fn fd_set_size(state: &mut WasmHostState<'_>, fd: u32, size: u64) -> Result<(), i32> {
     match state.fd_entry(fd) {
         Some(OpenEntry::PrivateFd(pfd)) => {
+            let size = i64::try_from(size).map_err(|_| WASI_EINVAL)?;
             let fs = state.filesystem.private().ok_or(WASI_EBADF)?;
             let rc = fs.borrow_mut().call(
                 LinuxFilesystemOperation::Ftruncate,
-                &mut [
-                    KernelOperand::Descriptor(*pfd),
-                    KernelOperand::Value(size as i64),
-                ],
+                &mut [KernelOperand::Descriptor(*pfd), KernelOperand::Value(size)],
             );
             if rc < 0 {
                 Err(linux_errno_to_wasi(rc))
@@ -451,7 +521,10 @@ pub(super) fn fd_set_size(state: &mut WasmHostState<'_>, fd: u32, size: u64) -> 
                 Ok(())
             }
         }
-        Some(OpenEntry::HostFile { file, .. }) => {
+        Some(OpenEntry::HostFile { file, writable, .. }) => {
+            if !*writable {
+                return Err(WASI_EBADF);
+            }
             file.set_len(size).map_err(|e| io_error_to_wasi(&e))
         }
         _ => Err(WASI_EBADF),
@@ -511,7 +584,12 @@ pub(super) fn fd_set_times(
                 Ok(())
             }
         }
-        Some(OpenEntry::HostFile { .. }) => Ok(()),
+        Some(OpenEntry::HostFile { writable, .. }) => {
+            if !*writable {
+                return Err(WASI_EBADF);
+            }
+            Ok(())
+        }
         _ => Err(WASI_EBADF),
     }
 }
@@ -786,6 +864,7 @@ pub(super) fn path_link(
     old_path: &str,
     new_fd: u32,
     new_path: &str,
+    follow_symlinks: bool,
 ) -> Result<(), i32> {
     let src = host_resolve_path(state, old_fd, old_path, false)?;
     let dst = host_resolve_path(state, new_fd, new_path, true)?;
@@ -801,6 +880,7 @@ pub(super) fn path_link(
             },
         ) => {
             let fs = state.filesystem.private().ok_or(WASI_EBADF)?;
+            let link_flags = if follow_symlinks { 0x400 } else { 0 };
             let rc = fs.borrow_mut().call(
                 LinuxFilesystemOperation::Linkat,
                 &mut [
@@ -808,7 +888,7 @@ pub(super) fn path_link(
                     KernelOperand::Path(&old_c),
                     KernelOperand::Directory(new_at),
                     KernelOperand::Path(&new_c),
-                    KernelOperand::Value(0),
+                    KernelOperand::Value(link_flags),
                 ],
             );
             if rc < 0 {
@@ -850,7 +930,21 @@ pub(super) fn list_directory(
                 }
                 opened as i32
             }
-            Some(OpenEntry::PrivateFd(existing)) => *existing,
+            Some(OpenEntry::PrivateFd(existing)) => {
+                let existing = *existing;
+                let seek_rc = fs.borrow_mut().call(
+                    LinuxFilesystemOperation::Lseek,
+                    &mut [
+                        KernelOperand::Descriptor(existing),
+                        KernelOperand::Value(0),
+                        KernelOperand::Value(0),
+                    ],
+                );
+                if seek_rc < 0 {
+                    return Err(linux_errno_to_wasi(seek_rc));
+                }
+                existing
+            }
             _ => return Err(WASI_EBADF),
         };
         let mut out = Vec::new();
@@ -980,7 +1074,7 @@ pub(super) fn list_directory(
 
 pub(super) fn open_dir_stream(state: &mut WasmHostState<'_>, dir_fd: u32) -> Result<u32, i32> {
     let entries = list_directory(state, dir_fd)?;
-    Ok(state.alloc_dir_stream(entries))
+    state.alloc_dir_stream(entries)
 }
 
 pub(super) fn read_dir_stream(

@@ -51,6 +51,14 @@ pub(in crate::execution::host_imports) use intrinsics::WasmIntrinsicImport;
 const CABI_HEAP_BASE: u32 = 0x4000_0000;
 const CABI_HEAP_LIMIT: u32 = 0x7FFF_FFFF;
 
+// Hard upper bounds on single-call host scratch buffers and open WASI resource
+// tables so untrusted Wasm guests cannot exhaust host memory or descriptors.
+pub(super) const MAXIMUM_WASI_TRANSFER_BYTES: usize = 16 << 20;
+pub(super) const MAXIMUM_WASI_READLINK_BYTES: usize = 4096;
+const MAXIMUM_WASI_OPEN_FDS: usize = 1024;
+const MAXIMUM_WASI_DIR_STREAMS: usize = 1024;
+const MAXIMUM_WASI_POLLABLES: usize = 1024;
+
 pub(in crate::execution::host_imports) struct WasmHostState<'host> {
     pub(super) output: BufferedStreams,
     pub(super) input: Option<Arc<Mutex<Box<dyn Read + Send + 'host>>>>,
@@ -76,6 +84,8 @@ enum OpenEntry {
     },
     HostFile {
         file: File,
+        readable: bool,
+        writable: bool,
         append: bool,
         offset: u64,
     },
@@ -278,10 +288,14 @@ impl<'host> WasmHostState<'host> {
         let Some(input) = self.input.as_ref() else {
             return Ok(Vec::new());
         };
+        let bounded = max.min(MAXIMUM_WASI_TRANSFER_BYTES);
+        if bounded == 0 {
+            return Ok(Vec::new());
+        }
         let mut reader = input
             .lock()
             .map_err(|_| TerminalEffectRejection::new("stdin lock poisoned"))?;
-        let mut buf = vec![0u8; max];
+        let mut buf = vec![0u8; bounded];
         let n = reader
             .read(&mut buf)
             .map_err(|e| TerminalEffectRejection::new(format!("stdin read failed: {e}")))?;
@@ -311,17 +325,34 @@ impl<'host> WasmHostState<'host> {
             .and_then(Option::take)
     }
 
-    fn alloc_fd(&mut self, entry: OpenEntry) -> u32 {
-        let fd = 3u32.saturating_add(u32::try_from(self.fds.len()).unwrap_or(u32::MAX));
+    fn alloc_fd(&mut self, entry: OpenEntry) -> Result<u32, i32> {
+        // Slot 0 (fd 3) stays reserved for the preopened root directory; reuse
+        // freed slots starting at index 1 before growing up to the cap.
+        if let Some(offset) = self.fds[1..].iter().position(Option::is_none) {
+            let slot_index = offset + 1;
+            self.fds[slot_index] = Some(entry);
+            return Ok(3u32 + slot_index as u32);
+        }
+        if self.fds.len() >= MAXIMUM_WASI_OPEN_FDS {
+            return Err(wasi_p1::WASI_EMFILE);
+        }
+        let fd = 3u32 + self.fds.len() as u32;
         self.fds.push(Some(entry));
-        fd
+        Ok(fd)
     }
 
-    fn alloc_dir_stream(&mut self, entries: Vec<(String, u8)>) -> u32 {
-        let id = 1u32.saturating_add(u32::try_from(self.dir_streams.len()).unwrap_or(u32::MAX));
-        self.dir_streams
-            .push(Some(DirStreamState { entries, cursor: 0 }));
-        id
+    fn alloc_dir_stream(&mut self, entries: Vec<(String, u8)>) -> Result<u32, i32> {
+        let state = DirStreamState { entries, cursor: 0 };
+        if let Some(slot_index) = self.dir_streams.iter().position(Option::is_none) {
+            self.dir_streams[slot_index] = Some(state);
+            return Ok(1u32 + slot_index as u32);
+        }
+        if self.dir_streams.len() >= MAXIMUM_WASI_DIR_STREAMS {
+            return Err(wasi_p1::WASI_EMFILE);
+        }
+        let id = 1u32 + self.dir_streams.len() as u32;
+        self.dir_streams.push(Some(state));
+        Ok(id)
     }
 
     fn dir_stream_mut(&mut self, stream: u32) -> Option<&mut DirStreamState> {
@@ -340,10 +371,19 @@ impl<'host> WasmHostState<'host> {
         }
     }
 
-    fn alloc_pollable(&mut self, duration: u64) -> u32 {
-        let id = 1u32.saturating_add(u32::try_from(self.pollables.len()).unwrap_or(u32::MAX));
+    fn alloc_pollable(&mut self, duration: u64) -> Result<u32, TerminalEffectRejection> {
+        if let Some(slot_index) = self.pollables.iter().position(Option::is_none) {
+            self.pollables[slot_index] = Some(duration);
+            return Ok(1u32 + slot_index as u32);
+        }
+        if self.pollables.len() >= MAXIMUM_WASI_POLLABLES {
+            return Err(TerminalEffectRejection::new(
+                "wasm pollable table exhausted",
+            ));
+        }
+        let id = 1u32 + self.pollables.len() as u32;
         self.pollables.push(Some(duration));
-        id
+        Ok(id)
     }
 
     fn pollable(&self, id: u32) -> Option<u64> {
@@ -768,7 +808,12 @@ pub(super) fn linux_errno_to_wasi(err: i64) -> i32 {
         20 => wasi_p1::WASI_ENOTDIR,
         21 => wasi_p1::WASI_EISDIR,
         22 => wasi_p1::WASI_EINVAL,
+        24 => wasi_p1::WASI_EMFILE,
+        27 => wasi_p1::WASI_EFBIG,
+        28 => wasi_p1::WASI_ENOSPC,
+        36 => wasi_p1::WASI_ENAMETOOLONG,
         39 => wasi_p1::WASI_ENOTEMPTY,
+        40 => wasi_p1::WASI_ELOOP,
         _ => wasi_p1::WASI_EIO,
     }
 }
@@ -866,5 +911,171 @@ mod tests {
         assert_eq!(normalize_rel_path("../escape"), Err(wasi_p1::WASI_EACCES));
         assert_eq!(normalize_rel_path("/abs"), Err(wasi_p1::WASI_EACCES));
         assert_eq!(normalize_rel_path("a:b"), Err(wasi_p1::WASI_EACCES));
+    }
+
+    fn private_wasm_state() -> WasmHostState<'static> {
+        let filesystem =
+            FilesystemContext::new(crate::execution::TerminalFilesystemDelegation::Private {
+                initial_files: Default::default(),
+                output_paths: Vec::new(),
+                capture_bytes: 0,
+            })
+            .unwrap();
+        WasmHostState::new(
+            BufferedStreams::new(None),
+            Some(Arc::new(Mutex::new(
+                Box::new(std::io::Cursor::new(b"stdin-ok".to_vec())) as Box<dyn Read + Send>,
+            ))),
+            None,
+            &filesystem,
+            None,
+            None,
+            Vec::new(),
+            Arc::new(Mutex::new(AllocationValues::default())),
+        )
+    }
+
+    #[test]
+    fn private_subdirectory_listing_rewinds_and_symlink_follow_and_bounds_hold() {
+        let mut state = private_wasm_state();
+        fs::path_create_directory(&state, 3, "sub").unwrap();
+        for name in ["sub/a.txt", "sub/b.txt"] {
+            let fd = fs::path_open(&mut state, 3, name, 1, false, true, false, true).unwrap();
+            fs::fd_write(&mut state, fd, b"hi", None).unwrap();
+            fs::fd_close(&mut state, fd).unwrap();
+        }
+
+        // Opening a subdirectory and calling `list_directory` repeatedly must
+        // rewind the private directory descriptor so pagination never loses entries.
+        let dir_fd = fs::path_open(&mut state, 3, "sub", 2, true, false, false, true).unwrap();
+        let expected = vec![
+            ("a.txt".to_owned(), wasi_p1::WASI_FILETYPE_REGULAR_FILE),
+            ("b.txt".to_owned(), wasi_p1::WASI_FILETYPE_REGULAR_FILE),
+        ];
+        assert_eq!(fs::list_directory(&mut state, dir_fd).unwrap(), expected);
+        assert_eq!(fs::list_directory(&mut state, dir_fd).unwrap(), expected);
+        fs::fd_close(&mut state, dir_fd).unwrap();
+
+        // `path_open` must honor `follow_symlinks = false` via `O_NOFOLLOW`
+        // (`ELOOP`) and follow when `follow_symlinks = true`.
+        fs::path_symlink(&state, "sub/a.txt", 3, "alias").unwrap();
+        assert_eq!(
+            fs::path_open(&mut state, 3, "alias", 0, true, false, false, false),
+            Err(wasi_p1::WASI_ELOOP)
+        );
+        let followed = fs::path_open(&mut state, 3, "alias", 0, true, false, false, true).unwrap();
+        let mut buf = [0u8; 8];
+        assert_eq!(
+            fs::fd_read(&mut state, followed, &mut buf, None).unwrap(),
+            2
+        );
+        assert_eq!(&buf[..2], b"hi");
+        // Oversized u64 offsets/sizes must fail with EINVAL instead of wrapping to negative i64.
+        assert_eq!(
+            fs::fd_read(&mut state, followed, &mut buf, Some(u64::MAX)),
+            Err(wasi_p1::WASI_EINVAL)
+        );
+        assert_eq!(
+            fs::fd_set_size(&mut state, followed, u64::MAX),
+            Err(wasi_p1::WASI_EINVAL)
+        );
+        fs::fd_close(&mut state, followed).unwrap();
+
+        // Huge guest stdin read requests must clamp cleanly without OOM or panic.
+        assert_eq!(state.read_stdin_bytes(usize::MAX).unwrap(), b"stdin-ok");
+    }
+
+    #[test]
+    fn wasi_handle_tables_reuse_freed_slots_and_enforce_caps() {
+        let mut state = private_wasm_state();
+        let seed = fs::path_open(&mut state, 3, "seed.txt", 1, false, true, false, true).unwrap();
+        assert_eq!(seed, 4);
+        fs::fd_close(&mut state, seed).unwrap();
+
+        // Closing fd 4 must return slot 4 on the next open instead of growing unboundedly.
+        let reused = fs::path_open(&mut state, 3, "seed.txt", 0, true, false, false, true).unwrap();
+        assert_eq!(reused, 4);
+        fs::fd_close(&mut state, reused).unwrap();
+
+        // Directory stream and pollable tables also reuse freed slots and refuse exhaustion.
+        let stream_one = state.alloc_dir_stream(Vec::new()).unwrap();
+        assert_eq!(stream_one, 1);
+        state.drop_dir_stream(stream_one);
+        assert_eq!(state.alloc_dir_stream(Vec::new()).unwrap(), 1);
+        state.drop_dir_stream(1);
+
+        let poll_one = state.alloc_pollable(10).unwrap();
+        assert_eq!(poll_one, 1);
+        state.drop_pollable(poll_one);
+        assert_eq!(state.alloc_pollable(20).unwrap(), 1);
+        state.drop_pollable(1);
+
+        for _ in 0..MAXIMUM_WASI_POLLABLES {
+            state.alloc_pollable(0).unwrap();
+        }
+        assert!(state.alloc_pollable(0).is_err());
+    }
+
+    #[test]
+    fn mapped_directory_fd_stat_and_host_file_rights_are_enforced() {
+        let temp =
+            platform_custody::temporary_directory::TemporaryDirectory::create("wasi-mapped", false)
+                .unwrap();
+        std::fs::create_dir(temp.path().join("sub")).unwrap();
+        std::fs::write(temp.path().join("sub/note.txt"), b"hello").unwrap();
+
+        let mut mappings = DirectoryMappings::default();
+        mappings
+            .grant(temp.path(), "/", DirectoryAccess::ReadWrite)
+            .unwrap();
+        let filesystem =
+            FilesystemContext::new(crate::execution::TerminalFilesystemDelegation::Unprovided)
+                .unwrap();
+        let mut state = WasmHostState::new(
+            BufferedStreams::new(None),
+            None,
+            None,
+            &filesystem,
+            None,
+            Some(mappings),
+            Vec::new(),
+            Arc::new(Mutex::new(AllocationValues::default())),
+        );
+
+        let dir_fd = fs::path_open(&mut state, 3, "sub", 2, true, false, false, true).unwrap();
+        let stat = fs::fd_stat(&state, dir_fd).unwrap();
+        assert_eq!(stat.filetype, wasi_p1::WASI_FILETYPE_DIRECTORY);
+        fs::fd_close(&mut state, dir_fd).unwrap();
+
+        let ro_fd =
+            fs::path_open(&mut state, 3, "sub/note.txt", 0, true, false, false, true).unwrap();
+        assert_eq!(
+            fs::fd_write(&mut state, ro_fd, b"x", None),
+            Err(wasi_p1::WASI_EBADF)
+        );
+        assert_eq!(
+            fs::fd_set_size(&mut state, ro_fd, 0),
+            Err(wasi_p1::WASI_EBADF)
+        );
+        assert_eq!(
+            fs::fd_set_times(&mut state, ro_fd, 0, 0, 2),
+            Err(wasi_p1::WASI_EBADF)
+        );
+        fs::fd_close(&mut state, ro_fd).unwrap();
+
+        let wo_fd =
+            fs::path_open(&mut state, 3, "sub/out.txt", 1, false, true, true, true).unwrap();
+        let mut buf = [0u8; 4];
+        assert_eq!(
+            fs::fd_read(&mut state, wo_fd, &mut buf, None),
+            Err(wasi_p1::WASI_EBADF)
+        );
+        assert_eq!(fs::fd_write(&mut state, wo_fd, b"ab", None).unwrap(), 2);
+        assert_eq!(fs::fd_write(&mut state, wo_fd, b"cd", None).unwrap(), 2);
+        fs::fd_close(&mut state, wo_fd).unwrap();
+        assert_eq!(
+            std::fs::read(temp.path().join("sub/out.txt")).unwrap(),
+            b"abcd"
+        );
     }
 }

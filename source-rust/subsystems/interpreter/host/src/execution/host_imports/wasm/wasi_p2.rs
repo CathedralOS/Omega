@@ -12,8 +12,8 @@ use super::wasi_p1::{
     WASI_FILETYPE_REGULAR_FILE, WASI_FILETYPE_SYMBOLIC_LINK,
 };
 use super::{
-    WasmHostState, read_guest_utf8, scalar_i32, scalar_u32, scalar_u64, u32_result, u64_result,
-    wasi_clock_now, wasi_sleep_ns,
+    MAXIMUM_WASI_TRANSFER_BYTES, WasmHostState, read_guest_utf8, scalar_i32, scalar_u32,
+    scalar_u64, u32_result, u64_result, wasi_clock_now, wasi_sleep_ns,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -205,7 +205,9 @@ impl WasiP2Op {
             }
             Self::StreamBlockingRead => {
                 let stream = scalar_u32(args, 0)?;
-                let len = scalar_u64(args, 1)? as usize;
+                let len = usize::try_from(scalar_u64(args, 1)?)
+                    .unwrap_or(usize::MAX)
+                    .min(MAXIMUM_WASI_TRANSFER_BYTES);
                 let retptr = scalar_u32(args, 2)?;
                 let mut return_bytes = [0u8; 12];
                 if stream == 0 {
@@ -237,7 +239,7 @@ impl WasiP2Op {
             }
             Self::MonotonicSubscribeDuration => {
                 let duration = scalar_u64(args, 0)?;
-                let id = state.alloc_pollable(duration);
+                let id = state.alloc_pollable(duration)?;
                 u32_result(id)
             }
             Self::WallNow => {
@@ -290,7 +292,7 @@ impl WasiP2Op {
             }
             Self::FsOpenAt => {
                 let dir_desc = scalar_u32(args, 0)?;
-                let _path_flags = scalar_i32(args, 1)?;
+                let path_flags = scalar_i32(args, 1)?;
                 let path_ptr = scalar_u32(args, 2)?;
                 let path_len = scalar_u32(args, 3)?;
                 let open_flags = scalar_i32(args, 4)? as u16;
@@ -298,9 +300,19 @@ impl WasiP2Op {
                 let retptr = scalar_u32(args, 6)?;
                 let read = (desc_flags & 1) != 0;
                 let write = (desc_flags & 2) != 0;
+                let follow_symlinks = (path_flags & 1) != 0;
                 // P2 open-flags: 1=create, 2=directory, 4=exclusive, 8=truncate
                 match read_guest_utf8(state, guest_memory, path_ptr, path_len).and_then(|p| {
-                    fs::path_open(state, dir_desc, &p, open_flags, read, write, false)
+                    fs::path_open(
+                        state,
+                        dir_desc,
+                        &p,
+                        open_flags,
+                        read,
+                        write,
+                        false,
+                        follow_symlinks,
+                    )
                 }) {
                     Ok(fd) => {
                         state.write_u32(guest_memory, u64::from(retptr), 0)?;
@@ -315,7 +327,9 @@ impl WasiP2Op {
             }
             Self::FsRead => {
                 let desc = scalar_u32(args, 0)?;
-                let len = scalar_u64(args, 1)? as usize;
+                let len = usize::try_from(scalar_u64(args, 1)?)
+                    .unwrap_or(usize::MAX)
+                    .min(MAXIMUM_WASI_TRANSFER_BYTES);
                 let offset = scalar_u64(args, 2)?;
                 let retptr = scalar_u32(args, 3)?;
                 let mut buf = vec![0u8; len];
@@ -475,16 +489,18 @@ impl WasiP2Op {
             }
             Self::FsLinkAt => {
                 let old_dir = scalar_u32(args, 0)?;
-                let _old_flags = scalar_i32(args, 1)?;
+                let old_flags = scalar_i32(args, 1)?;
                 let old_ptr = scalar_u32(args, 2)?;
                 let old_len = scalar_u32(args, 3)?;
                 let new_dir = scalar_u32(args, 4)?;
                 let new_ptr = scalar_u32(args, 5)?;
                 let new_len = scalar_u32(args, 6)?;
                 let retptr = scalar_u32(args, 7)?;
+                let follow_symlinks = (old_flags & 1) != 0;
                 let res = read_guest_utf8(state, guest_memory, old_ptr, old_len).and_then(|op| {
-                    read_guest_utf8(state, guest_memory, new_ptr, new_len)
-                        .and_then(|np| fs::path_link(state, old_dir, &op, new_dir, &np))
+                    read_guest_utf8(state, guest_memory, new_ptr, new_len).and_then(|np| {
+                        fs::path_link(state, old_dir, &op, new_dir, &np, follow_symlinks)
+                    })
                 });
                 write_p2_unit_result(state, guest_memory, retptr, res)?;
                 Ok(TerminalEffectResult::Unit)
@@ -524,23 +540,30 @@ impl WasiP2Op {
                 let mod_nsec = scalar_i32(args, 6)?;
                 let retptr = scalar_u32(args, 7)?;
                 let mut fst_flags = 0u16;
-                if acc_tag == 1 {
-                    fst_flags |= 2;
-                } else if acc_tag == 2 {
-                    fst_flags |= 1;
+                let mut valid = true;
+                match acc_tag {
+                    0 => {}
+                    1 => fst_flags |= 2,
+                    2 if (0..1_000_000_000).contains(&acc_nsec) => fst_flags |= 1,
+                    _ => valid = false,
                 }
-                if mod_tag == 1 {
-                    fst_flags |= 8;
-                } else if mod_tag == 2 {
-                    fst_flags |= 4;
+                match mod_tag {
+                    0 => {}
+                    1 => fst_flags |= 8,
+                    2 if (0..1_000_000_000).contains(&mod_nsec) => fst_flags |= 4,
+                    _ => valid = false,
                 }
-                let atime = acc_sec
-                    .saturating_mul(1_000_000_000)
-                    .saturating_add(acc_nsec.max(0) as u64);
-                let mtime = mod_sec
-                    .saturating_mul(1_000_000_000)
-                    .saturating_add(mod_nsec.max(0) as u64);
-                let res = fs::fd_set_times(state, desc, atime, mtime, fst_flags);
+                let res = if !valid {
+                    Err(WASI_EINVAL)
+                } else {
+                    let atime = acc_sec
+                        .saturating_mul(1_000_000_000)
+                        .saturating_add(acc_nsec.max(0) as u64);
+                    let mtime = mod_sec
+                        .saturating_mul(1_000_000_000)
+                        .saturating_add(mod_nsec.max(0) as u64);
+                    fs::fd_set_times(state, desc, atime, mtime, fst_flags)
+                };
                 write_p2_unit_result(state, guest_memory, retptr, res)?;
                 Ok(TerminalEffectResult::Unit)
             }
