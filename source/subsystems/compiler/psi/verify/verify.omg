@@ -602,7 +602,7 @@ machine audit_machine_cfg(
                     |scalar_body|::ScalarExit::Return { .. } -> true,
                     |scalar_body|::ScalarExit::ReturnUnit { .. } -> true,
                     |scalar_body|::ScalarExit::ReturnStructural { .. } -> true,
-                    |scalar_body|::ScalarExit::StructuralCase { .. } -> true,
+                    |scalar_body|::ScalarExit::StructuralCase { dispatch } -> known_case_targets(blocks, body, dispatch.first, dispatch.count),
                     |scalar_body|::ScalarExit::Crash { .. } -> true,
                     |scalar_body|::ScalarExit::ExternalCompletion { .. } -> true
                 };
@@ -611,6 +611,21 @@ machine audit_machine_cfg(
                     false -> false
                 }
             }
+        }
+    }
+
+    machine known_case_targets(
+        blocks: @|scalar_body|::ScalarBlocks,
+        body: @|scalar_body|::ScalarBodyResult,
+        first_arm: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            first_arm >= blocks.cases.count || first_arm >= blocks.cases.arms.length -> false,
+            |scalar_body|::block_index(blocks, body, blocks.cases.arms[first_arm].target, body.block_count) >= |scalar_body|::MAX_BLOCKS -> false,
+            _ -> known_case_targets(blocks, body, first_arm + 1, remaining - 1)
         }
     }
 }

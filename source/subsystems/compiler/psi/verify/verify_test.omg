@@ -6,6 +6,7 @@ use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/machines/structural_cases.omg;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_execution}/reach/roots.omg as execution_roots;
@@ -448,6 +449,75 @@ public machine test_native_audit_keeps_checked_integers_separate_from_leaves(
     op.constant = 0;
     op.kind = |scalar_body|::WRAPPING_INTEGER_ADD;
     require_true(!|verify|::operation_is_admitted(@op, true));
+}
+
+public machine test_audit_machine_cfg_validates_structural_case_targets(
+    buffers: @mutable VerifyTestBuffers
+)
+    satisfies PsiVerifyTests::run
+    crashes? Trap {
+    mutable blocks: |scalar_body|::ScalarBlocks;
+    blocks.count = 2u64;
+    blocks.cases.count = 1u64;
+    blocks.cases.arms[0u64] = |structural_cases|::Arm {
+        edge: 1u64,
+        target: 2u64,
+        tag: 0u64,
+        first: 0u64,
+        count: 0u64
+    };
+    blocks.rows[0u64] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 0u64,
+        exit: |scalar_body|::ScalarExit::StructuralCase {
+            dispatch: |structural_cases|::Dispatch { source: 1u64, first: 0u64, count: 1u64 }
+        }
+    };
+    blocks.rows[1u64] = |scalar_body|::ScalarBlock {
+        id: 2u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 0u64,
+        exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 2u64 }
+    };
+    mutable body: |scalar_body|::ScalarBodyResult;
+    body.first_block = 0u64;
+    body.block_count = 2u64;
+    body.entry_block = 1u64;
+
+    // Positive twin: valid StructuralCase target block passes CFG audit.
+    require_true(|verify|::audit_machine_cfg(@blocks, @body) == |control_graph|::ERR_OK);
+
+    // Negative twin 1: dangling StructuralCase arm target reports ERR_UNKNOWN_TARGET (not ERR_UNREACHABLE_BLOCK).
+    blocks.cases.arms[0u64].target = 99u64;
+    require_true(|verify|::audit_machine_cfg(@blocks, @body) == |control_graph|::ERR_UNKNOWN_TARGET);
+
+    // Negative twin 2: out-of-range StructuralCase dispatch arm span reports ERR_UNKNOWN_TARGET.
+    blocks.cases.arms[0u64].target = 2u64;
+    blocks.rows[0u64].exit = |scalar_body|::ScalarExit::StructuralCase {
+        dispatch: |structural_cases|::Dispatch { source: 1u64, first: 0u64, count: 2u64 }
+    };
+    require_true(|verify|::audit_machine_cfg(@blocks, @body) == |control_graph|::ERR_UNKNOWN_TARGET);
+
+    // Negative twin 3: valid targets with an extra disconnected block still reports ERR_UNREACHABLE_BLOCK.
+    blocks.rows[0u64].exit = |scalar_body|::ScalarExit::StructuralCase {
+        dispatch: |structural_cases|::Dispatch { source: 1u64, first: 0u64, count: 1u64 }
+    };
+    blocks.rows[2u64] = |scalar_body|::ScalarBlock {
+        id: 3u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 0u64,
+        exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 3u64 }
+    };
+    blocks.count = 3u64;
+    body.block_count = 3u64;
+    require_true(|verify|::audit_machine_cfg(@blocks, @body) == |control_graph|::ERR_UNREACHABLE_BLOCK);
 }
 
 // Positive twin tests: real published PSIART v4 modules (arithmetic, diamond CFG
