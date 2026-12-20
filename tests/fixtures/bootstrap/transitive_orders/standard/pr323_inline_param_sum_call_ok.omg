@@ -1,0 +1,52 @@
+machine need(
+    v: u64
+) -> u64
+    requires v <= 2000u64
+    ensures result <= 2000u64 {
+    v
+}
+
+machine pad_up(
+    value: u64,
+    alignment: u64
+) -> u64
+    requires alignment >= 1u64 && alignment <= 65536u64 && value <= 2147483648u64
+    ensures result >= value && result <= value + alignment {
+    let rem: u64 = value % alignment;
+    match rem == 0u64 {
+        true -> value,
+        false -> value + (alignment - rem)
+    }
+}
+
+data Layout [copy] {
+    size: u64;
+}
+
+machine make_layout(
+    value: u64,
+    alignment: u64
+) -> Layout
+    requires alignment >= 1u64 && alignment <= 65536u64 && value <= 1000u64
+    ensures result.size <= 67108864u64 {
+    let x0: u64 = value;
+    let x1: u64 = x0 + 1u64;
+    let x2: u64 = x1 + 1u64;
+    let x3: u64 = x2 + 1u64;
+    let x4: u64 = x3 + 1u64;
+    let x5: u64 = x4 + 1u64;
+    let x6: u64 = x5 + 1u64;
+    let x7: u64 = x6 + 1u64;
+    let aligned: u64 = pad_up(x7, alignment);
+    Layout { size: aligned }
+}
+
+public machine main(
+) -> u8 {
+    let direct: u64 = need(pad_up(100u64, 16u64));
+    let laid: Layout = make_layout(100u64, 16u64);
+    match direct == 112u64 && laid.size == 112u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
