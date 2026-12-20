@@ -19,6 +19,7 @@ use {psi_artifact_wire}/observation_profile.omg as obs;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as service_reach;
 use inspection/observation_operations.omg as operations;
+use inspection/operation_reader.omg as rows;
 use inspection/module_inspection.omg as mi;
 
 public const PROFILE_OK: u8 = 0u8;
@@ -644,7 +645,7 @@ machine collect_ops_values_loop(
     transition remaining_ops == 0 {
         true -> PROFILE_OK,
         false -> {
-            let operation: |operations|::Operation = |operations|::read_operation(reader, semantic);
+            let operation: |rows|::Operation = |rows|::read_operation(reader, semantic);
             let result: |callable_contract|::ScalarDeclaration = operation.scalar;
             let status: u8 = match {
                 operation.identity == 0 -> PROFILE_ERR_MALFORMED_MODULE,
@@ -1411,7 +1412,7 @@ machine emit_ops_loop(
     transition remaining_ops == 0 {
         true -> PROFILE_OK,
         false -> {
-            let operation: |operations|::Operation = |operations|::read_operation(reader, semantic);
+            let operation: |rows|::Operation = |rows|::read_operation(reader, semantic);
             let has_scalar: bool = operation.scalar.identity != 0;
             let emitted: u8 = match |operations|::classify_operation(operation, semantic) {
                 |operations|::Observation::Malformed -> PROFILE_ERR_MALFORMED_MODULE,

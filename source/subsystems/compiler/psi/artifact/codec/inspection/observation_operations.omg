@@ -1,68 +1,12 @@
-// Observation profile passes share the same operation framing. The reader
-// advances to the next operation. Classification sees only the payload span.
+// Classify the payload of one operation for observation profile derivation.
 // Mirrors terminal-wire/src/observation_profile/classification.rs.
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_wire_block_wire}/block_wire.omg as blocks;
 use {psi_wire_call_operations}/call_operations.omg as registers;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
-use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
+use inspection/operation_reader.omg as rows;
 use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as body;
-
-public data Operation [copy] {
-    // Zero is not a wire identity. A failed read has no operation, and
-    // unit and structural results have no scalar declaration.
-    identity: u64;
-    scalar: |contracts|::ScalarDeclaration;
-    tag: u8;
-    payload_start: u64;
-    payload_end: u64;
-}
-
-public machine read_operation(
-    reader: @mutable |wire|::WireReader,
-    semantic: @[u8]
-) -> Operation {
-    let header: |blocks|::DecodeOperationPrefix = |blocks|::decode_operation_prefix(semantic, reader.offset);
-    transition header.code == |blocks|::OK {
-        false -> Operation { .. },
-        true -> {
-            reader.offset = header.offset;
-            let scalar: |contracts|::ScalarDeclaration = match header.value.result_tag {
-                |blocks|::TAG_OP_RESULT_UNIT -> |contracts|::ScalarDeclaration { status: |codec|::CODEC_OK, .. },
-                |blocks|::TAG_OP_RESULT_SCALAR -> |contracts|::decode_value_declaration(reader, semantic),
-                |blocks|::TAG_OP_RESULT_STRUCTURAL ->
-                    |contracts|::ScalarDeclaration {
-                        status: |body|::skip_operation_structural_result_pub(reader, semantic),
-                        ..
-                    },
-                _ -> |contracts|::ScalarDeclaration { status: |codec|::CODEC_ERR_INVALID_TAG, .. }
-            };
-            let kind: |wire|::ReadU8Result = match scalar.status == |codec|::CODEC_OK {
-                true -> |wire|::read_u8(reader, semantic),
-                false -> |wire|::ReadU8Result { status: scalar.status, .. }
-            };
-            let start: u64 = reader.offset;
-            transition {
-                kind.status != |codec|::CODEC_OK -> Operation { .. },
-                |body|::skip_operation_kind_payload_pub(reader, semantic, kind.value) != |codec|::CODEC_OK -> Operation { .. },
-                _ -> {
-                    let end: u64 = reader.offset;
-                    transition |wire|::read_optional_id(reader, semantic).status == |codec|::CODEC_OK {
-                        false -> Operation { .. },
-                        true -> Operation {
-                                identity: header.value.operation_id,
-                                scalar: scalar,
-                                tag: kind.value,
-                                payload_start: start,
-                                payload_end: end
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
 
 public data Observation [copy] {
     case Malformed;
@@ -75,7 +19,7 @@ public data Observation [copy] {
 }
 
 public machine classify_operation(
-    operation: Operation,
+    operation: |rows|::Operation,
     semantic: @[u8]
 ) -> Observation {
     transition {

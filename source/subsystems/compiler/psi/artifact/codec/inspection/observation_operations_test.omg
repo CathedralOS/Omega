@@ -1,5 +1,8 @@
+use inspection/operation_reader.omg as rows;
 use inspection/observation_operations.omg as operations;
 use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/tags.omg as declaration;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_wire_block_wire}/block_wire.omg as blocks;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as tags;
@@ -47,7 +50,7 @@ public machine test_operation_boundaries_and_scalar_result()
     bytes[74] = 1;
     bytes[75] = 8;
     mutable reader: |wire|::WireReader;
-    let port: |operations|::Operation = |operations|::read_operation(@mutable reader, @bytes[..]);
+    let port: |rows|::Operation = |rows|::read_operation(@mutable reader, @bytes[..]);
     require_true(port.identity == 7 && port.scalar.identity == 0 && reader.offset == 32);
     require_true(port.payload_start == 12 && port.payload_end == 23);
     let port_ok: bool = match |operations|::classify_operation(port, @bytes[..]) {
@@ -55,7 +58,7 @@ public machine test_operation_boundaries_and_scalar_result()
         _ -> false
     };
     require_true(port_ok);
-    let float: |operations|::Operation = |operations|::read_operation(@mutable reader, @bytes[..]);
+    let float: |rows|::Operation = |rows|::read_operation(@mutable reader, @bytes[..]);
     require_true(float.identity == 8 && float.scalar.identity == 9 && reader.offset == bytes.length);
     require_true(float.scalar.scalar_type.tag == |places|::SCALAR_IEEE_FLOAT);
     let trap_ok: bool = match |operations|::classify_operation(float, @bytes[..]) {
@@ -64,9 +67,36 @@ public machine test_operation_boundaries_and_scalar_result()
     };
     require_true(trap_ok);
     reader.offset = 0;
-    require_true(|operations|::read_operation(@mutable reader, @bytes[..31]).identity == 0);
+    require_true(|rows|::read_operation(@mutable reader, @bytes[..31]).identity == 0);
     reader.offset = 32;
-    require_true(|operations|::read_operation(@mutable reader, @bytes[..83]).identity == 0);
+    require_true(|rows|::read_operation(@mutable reader, @bytes[..83]).identity == 0);
+    reader.offset = 0;
+    require_true(|rows|::skip_operations(@mutable reader, @bytes[..], 2) == |codec|::CODEC_OK && reader.offset == bytes.length);
+    reader.offset = 0;
+    require_true(|rows|::skip_operations(@mutable reader, @bytes[..83], 2) == |codec|::CODEC_ERR_UNEXPECTED_END);
+}
+
+public machine test_structural_operation_publishes_both_identities_only_when_complete()
+    satisfies ObservationOperationTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 50];
+    bytes[0] = 7;
+    bytes[10] = |blocks|::TAG_OP_RESULT_STRUCTURAL;
+    bytes[11] = 21;
+    bytes[19] = 34;
+    bytes[27] = |declaration|::MULTIPLICITY_AFFINE;
+    // Five empty qualification and claim lists precede the operation tag.
+    bytes[48] = |tags|::OP_ESTABLISH_ZEROED_STRUCTURAL;
+    mutable reader: |wire|::WireReader;
+    let operation: |rows|::Operation = |rows|::read_operation(@mutable reader, @bytes[..]);
+    require_true(operation.identity == 7 && operation.place == 21 && operation.structural_type == 34 && operation.scalar.identity == 0);
+    require_true(operation.payload_start == 49 && operation.payload_end == 49 && reader.offset == bytes.length);
+    reader.offset = 0;
+    let short: |rows|::Operation = |rows|::read_operation(@mutable reader, @bytes[..49]);
+    require_true(short.identity == 0 && short.place == 0 && short.structural_type == 0 && short.error == |codec|::CODEC_ERR_UNEXPECTED_END);
+    reader.offset = 0;
+    bytes[19] = 0;
+    require_true(|rows|::skip_operations(@mutable reader, @bytes[..], 1) == |codec|::CODEC_ERR_ZERO_IDENTITY);
 }
 
 public machine test_internal_hint_unsupported_control_and_malformed_record()
@@ -78,7 +108,7 @@ public machine test_internal_hint_unsupported_control_and_malformed_record()
     bytes[12] = 6;
     bytes[13] = 5;
     mutable reader: |wire|::WireReader;
-    let hint: |operations|::Operation = |operations|::read_operation(@mutable reader, @bytes[..15]);
+    let hint: |rows|::Operation = |rows|::read_operation(@mutable reader, @bytes[..15]);
     let internal: bool = match |operations|::classify_operation(hint, @bytes[..15]) {
         |operations|::Observation::Internal -> true,
         _ -> false
@@ -88,7 +118,7 @@ public machine test_internal_hint_unsupported_control_and_malformed_record()
     bytes[11] = 135; // ReadTaskRegister
     bytes[12] = 1;
     bytes[13] = 0;
-    let control: |operations|::Operation = |operations|::read_operation(@mutable reader, @bytes[..]);
+    let control: |rows|::Operation = |rows|::read_operation(@mutable reader, @bytes[..]);
     let unsupported: bool = match |operations|::classify_operation(control, @bytes[..]) {
         |operations|::Observation::Unsupported -> true,
         _ -> false
@@ -96,7 +126,7 @@ public machine test_internal_hint_unsupported_control_and_malformed_record()
     require_true(unsupported && reader.offset == bytes.length);
     reader.offset = 0;
     bytes[9] = 2;
-    let invalid: |operations|::Operation = |operations|::read_operation(@mutable reader, @bytes[..]);
+    let invalid: |rows|::Operation = |rows|::read_operation(@mutable reader, @bytes[..]);
     let malformed: bool = match |operations|::classify_operation(invalid, @bytes[..]) {
         |operations|::Observation::Malformed -> true,
         _ -> false
@@ -111,7 +141,7 @@ machine check_observation_tag(
 )
     terminates by tag
     crashes? Trap {
-    let operation: |operations|::Operation = |operations|::Operation { identity: 1, tag: tag, .. };
+    let operation: |rows|::Operation = |rows|::Operation { identity: 1, tag: tag, .. };
     let payload_required: bool = tag == |tags|::OP_BOUNDARY_CALL || tag == 36 || tag == |tags|::OP_TRAPPING_INTEGER || tag == |tags|::OP_FLOAT_RESULT_POLICY
         || tag == |blocks|::OP_REGISTER_ACCESS_SERVICE || tag == |blocks|::OP_REGISTER_ACCESS_PLAIN;
     let unsupported: bool = !|blocks|::is_assigned_operation_tag(tag) || tag == |blocks|::OP_ATOMIC_ACCESS || tag == |blocks|::OP_ATOMIC_ACCESS_RESTRICTED

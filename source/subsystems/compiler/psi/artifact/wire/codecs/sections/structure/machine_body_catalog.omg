@@ -214,10 +214,25 @@ public machine skip_operation_structural_result_pub(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {
+    read_structural_result(reader, bytes).status
+}
+
+public data StructuralResult [copy] {
+    status: u8;
+    place: u64;
+    structural_type: u64;
+    // The type schema ends after projected qualifications. Additional
+    // input qualifications, establishments and claims follow it.
+    schema_end: u64;
+}
+
+public machine read_structural_result(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> StructuralResult {
     mutable sites: |evidence|::SiteMatches;
     mutable empty: [|prefix|::IdentitySlot; 1];
-    mutable result: OperationResult;
-    decode_structural_operation_result(reader, bytes, @empty[..0], @mutable sites, @mutable result)
+    decode_structural_operation_result(reader, bytes, @empty[..0], @mutable sites)
 }
 
 public machine skip_operation_kind_payload_pub(
@@ -1411,7 +1426,11 @@ machine decode_operation_result(
             };
             declaration.status
         },
-        result_tag.value == 2u8 -> decode_structural_operation_result(reader, bytes, keys, sites, result),
+        result_tag.value == 2u8 -> {
+            let structural: StructuralResult = decode_structural_operation_result(reader, bytes, keys, sites);
+            result.end = structural.schema_end;
+            structural.status
+        },
         _ -> |codec|::CODEC_ERR_INVALID_TAG
     }
 }
@@ -1420,13 +1439,16 @@ machine decode_structural_operation_result(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches,
-    result: @mutable OperationResult
-) -> u8 {
-    let ids_status: u8 = skip_fixed_ids(reader, bytes, 2u64);
-    let multiplicity_status: u8 = match ids_status == |codec|::CODEC_OK {
+    sites: @mutable |evidence|::SiteMatches
+) -> StructuralResult {
+    let place: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    let structural_type: |wire|::ReadU64Result = match place.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, bytes),
+        false -> |wire|::ReadU64Result { status: place.status, .. }
+    };
+    let multiplicity_status: u8 = match structural_type.status == |codec|::CODEC_OK {
         true -> skip_multiplicity(reader, bytes),
-        false -> ids_status
+        false -> structural_type.status
     };
     let qualifications_status: u8 = match multiplicity_status == |codec|::CODEC_OK {
         true -> skip_counted_ids(reader, bytes),
@@ -1436,7 +1458,7 @@ machine decode_structural_operation_result(
         true -> skip_path_qualifications(reader, bytes, keys, sites),
         false -> qualifications_status
     };
-    result.end = reader.offset;
+    let schema_end: u64 = reader.offset;
     let additional_status: u8 = match projected_status == |codec|::CODEC_OK {
         true -> skip_path_qualifications(reader, bytes, keys, sites),
         false -> projected_status
@@ -1445,9 +1467,18 @@ machine decode_structural_operation_result(
         true -> skip_qualification_establishments(reader, bytes),
         false -> additional_status
     };
-    match establishments_status == |codec|::CODEC_OK {
+    let status: u8 = match establishments_status == |codec|::CODEC_OK {
         true -> skip_claim_bindings(reader, bytes, keys, sites),
         false -> establishments_status
+    };
+    transition status == |codec|::CODEC_OK {
+        true -> StructuralResult {
+                status: status,
+                place: place.value,
+                structural_type: structural_type.value,
+                schema_end: schema_end
+            },
+        false -> StructuralResult { status: status, .. }
     }
 }
 
