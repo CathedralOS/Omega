@@ -711,3 +711,160 @@ fn product_subject_sources_excludes_unregistered_nested_packages() {
     assert!(!subject.contains(&nested_main));
     assert!(!subject.contains(&nested_inner));
 }
+
+#[test]
+fn alternate_build_entry_excludes_sibling_root_build_entry_from_product_scope() {
+    use crate::{BuildDeclarationKind, PackageCompilationInputs, PackageSourceBinding};
+    use semantic_vocabulary::PackageKeyIdentity;
+    use source_provenance::DependencyScope;
+
+    let assemble_case = |label: &str, sibling_build_source: &str, main_source: &str| {
+        let directory =
+            platform_custody::temporary_directory::TemporaryDirectory::create(label, false)
+                .unwrap();
+        let root = directory.path().canonicalize().unwrap().join("app");
+        std::fs::create_dir_all(&root).unwrap();
+
+        let harness = root.join("harness.omg");
+        let sibling_build = root.join("build.omg");
+        let main = root.join("main.omg");
+        let helper = root.join("helper.omg");
+
+        std::fs::write(
+            &harness,
+            "use {omega}/build/dependency.omg;\nmachine build() {}",
+        )
+        .unwrap();
+        std::fs::write(&sibling_build, sibling_build_source).unwrap();
+        std::fs::write(&main, main_source).unwrap();
+        std::fs::write(&helper, "public machine help() {}").unwrap();
+
+        let capture = crate::capture_anonymous_compilation_source(&harness).unwrap();
+        let owner = PackageKeyIdentity::from_digest([41; 32]).unwrap();
+        let package_inputs = PackageCompilationInputs::new(
+            owner,
+            BuildDeclarationKind::Application,
+            vec![
+                PackageSourceBinding::new(owner, "app", root.clone())
+                    .with_captured_source(Arc::clone(capture.tree()))
+                    .unwrap(),
+            ],
+            Vec::new(),
+        )
+        .unwrap();
+
+        let mut timings = CompileTimings::default();
+        let mut catalogue = source_compiler::CompilationSources::default();
+        let checkpoint = ImmutableSourceParseCheckpoint::prepare(
+            super::CapturedBuildEntry::Initial(&harness),
+            None,
+            Some(&capture),
+            &mut timings,
+            &mut catalogue,
+        )
+        .unwrap();
+        let subject = checkpoint
+            .source_storage
+            .product_subject_sources(&mut catalogue)
+            .unwrap();
+        let (_, mut build) = checkpoint
+            .assemble(None, &Default::default(), &mut timings, &mut catalogue)
+            .unwrap();
+        let continuation = build
+            .product_sources
+            .take()
+            .expect("Product stays deferred");
+        let product = continuation.assemble(
+            Some(&package_inputs),
+            Default::default(),
+            &[],
+            &[],
+            &Default::default(),
+            &mut timings,
+            &mut catalogue,
+        );
+        (harness, sibling_build, main, helper, subject, product)
+    };
+
+    let build_import_use = "use {omega}/build/dependency.omg;\nmachine build() {\n    let description: DependencyDescription = |dependency|::from_source(Source::Path { location: \"dep\" });\n}";
+
+    // Positive: an alternate Build entry alongside a sibling `build.omg` Build entry
+    // excludes `build.omg` from Product subject discovery and assembles cleanly.
+    let (harness, sibling_build, main, helper, subject, product) = assemble_case(
+        "sibling-build-entry-excluded",
+        build_import_use,
+        "machine main() {}",
+    );
+    assert!(!subject.contains(&harness));
+    assert!(!subject.contains(&sibling_build));
+    assert!(subject.contains(&main));
+    assert!(subject.contains(&helper));
+    let (_, assembled_product) = product
+        .expect("alternate Build entry should not sweep sibling build.omg into Product scope");
+    assert!(
+        !assembled_product
+            .parsed
+            .files
+            .selected_files()
+            .any(|file| file.path == sibling_build
+                && file.dependency_scope == DependencyScope::Product),
+        "sibling build.omg must not enter Product scope implicitly"
+    );
+
+    // Negative 1: a genuine Product import of an installed Build file is still refused.
+    let (_, _, _, _, _, direct_import_err) = assemble_case(
+        "sibling-build-direct-product-import",
+        build_import_use,
+        "use {omega}/build/dependency.omg;\nmachine main() {\n    let description: DependencyDescription = |dependency|::from_source(Source::Path { location: \"dep\" });\n}",
+    );
+    let Err(diagnostics) = direct_import_err else {
+        panic!("genuine Product import of installed Build file must be refused");
+    };
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic
+                .message
+                .contains("installed Build files are available only in Build scope")
+        }),
+        "{diagnostics:?}"
+    );
+
+    // Negative 2: explicitly importing sibling `build.omg` from Product still enforces
+    // Build-only scope custody on its installed Build imports.
+    let (_, _, _, _, _, explicit_sibling_err) = assemble_case(
+        "sibling-build-explicit-product-import",
+        build_import_use,
+        "use build.omg;\nmachine main() {\n    |build|::build();\n}",
+    );
+    let Err(diagnostics) = explicit_sibling_err else {
+        panic!("explicit Product import of sibling build.omg must still be refused");
+    };
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic
+                .message
+                .contains("installed Build files are available only in Build scope")
+        }),
+        "{diagnostics:?}"
+    );
+
+    // Negative 3: a sibling `build.omg` that does NOT declare a free `build` machine
+    // remains a Product module and is still checked in Product scope.
+    let (_, ordinary_sibling, _, _, ordinary_subject, ordinary_err) = assemble_case(
+        "sibling-ordinary-build-file",
+        "use {omega}/build/dependency.omg;\npublic machine ordinary() {\n    let description: DependencyDescription = |dependency|::from_source(Source::Path { location: \"dep\" });\n}",
+        "machine main() {}",
+    );
+    assert!(ordinary_subject.contains(&ordinary_sibling));
+    let Err(diagnostics) = ordinary_err else {
+        panic!("ordinary root build.omg without a build entry must remain in Product scope");
+    };
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic
+                .message
+                .contains("installed Build files are available only in Build scope")
+        }),
+        "{diagnostics:?}"
+    );
+}

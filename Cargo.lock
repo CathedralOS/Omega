@@ -1587,6 +1587,7 @@ dependencies = [
  "symbols",
  "syntax-trees",
  "target",
+ "terminal-codec",
  "terminal-psi",
  "wire",
  "worker-budget",
