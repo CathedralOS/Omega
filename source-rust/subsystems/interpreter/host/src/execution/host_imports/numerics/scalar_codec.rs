@@ -109,11 +109,11 @@ pub(in crate::execution::host_imports) fn decode(
         return Err(invalid_operands());
     }
     match (storage, logical) {
-        (ScalarType::Boolean, ScalarType::Boolean) => match bytes {
-            [0] => Ok(TerminalScalarValue::Boolean(false)),
-            [1] => Ok(TerminalScalarValue::Boolean(true)),
-            _ => Err(invalid_operands()),
-        },
+        // This carrier has one byte of value bits. Observe truth without
+        // rewriting the native home. Encoding a new assignment writes 0 or 1.
+        (ScalarType::Boolean, ScalarType::Boolean) => {
+            Ok(TerminalScalarValue::Boolean(bytes[0] != 0))
+        }
         (
             ScalarType::IeeeFloat(IeeeFloatFormat::Binary32),
             ScalarType::IeeeFloat(IeeeFloatFormat::Binary32),
