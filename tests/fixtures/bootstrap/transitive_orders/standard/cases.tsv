@@ -671,6 +671,13 @@ match-diff-wrong-subtrahend-refused	refuse	2
 direct-diff-strict-slice-index-refused	refuse	2
 difference-rank-const-missing-requires-refused	refuse	1
 difference-rank-param-missing-requires-refused	refuse	1
+field-successor-recurse	exit	42
+field-successor-nested-exit	exit	42
+field-successor-reversed	exit	42
+field-successor-sibling	refuse	2	0	+ 1u32
+field-successor-equal	refuse	2	0	+ 1u32
+field-successor-too-far	refuse	2	0	+ 2u32
+field-successor-unbounded	refuse	2	0	+ 1u32
 difference-rank-slice-missing-requires-refused	refuse	1
 difference-rank-slice-stalled-refused	refuse	2
 difference-rank-slice-swapped-refused	refuse	2

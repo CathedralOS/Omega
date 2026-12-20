@@ -1,0 +1,17 @@
+data Counts [copy] {
+    other: u32;
+    limit: u32;
+}
+
+machine advance(bounds: Counts, index: u32) -> u32
+    requires index <= bounds.limit {
+    transition bounds.limit != index {
+        false -> index,
+        true -> index + 1u32
+    }
+}
+
+machine main() -> u8 {
+    let bounds: Counts = Counts { other: 0u32, limit: 42u32 };
+    match advance(bounds, 41u32) == 42u32 { true -> 42, false -> 1 }
+}
