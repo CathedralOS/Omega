@@ -18,9 +18,13 @@ use declarations/mathematical_predicates.omg as predicates;
 use types/type_domains_and_patterns.omg as dom_pat;
 use {exhaustiveness}/matrix_search.omg as exh_mat;
 use {exhaustiveness}/subjects_and_stability.omg as exh_subj;
+use {domain_casts_and_queries}/owner_and_step_accounting.omg as dcq_osa;
 
 public trait DeclarationContextTests {
     machine run()
+        crashes? Trap;
+
+    machine wiring()
         crashes? Trap;
 }
 
@@ -514,4 +518,21 @@ public machine test_check_matrix_exhaustiveness_with_scratch_above_caps()
         @mutable typed
     ));
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_NON_EXHAUSTIVE);
+}
+
+// #24323, #24336, #24345, #24349: live Stage 03 driver facade wiring.
+public machine test_wired_domain_cast_and_element_policy_rules()
+    satisfies DeclarationContextTests::wiring
+    crashes? Trap {
+    check(|tsep|::stage03_domain_target_matches_scalar(true, 0u64, 7u64));
+    check(!|tsep|::stage03_domain_target_matches_scalar(false, 7u64, 8u64));
+    check(|tsep|::stage03_should_forward_plain_scalar_expected_type(true, true));
+    check(!|tsep|::stage03_should_forward_plain_scalar_expected_type(true, false));
+    check(|tsep|::stage03_validate_slice_element_domain_cast(true, false, true) == 0u8);
+    check(|tsep|::stage03_validate_slice_element_domain_cast(true, true, true) == 2u8);
+    check(|tsep|::stage03_validate_slice_element_domain_cast(true, false, false) == 3u8);
+    check(|tsep|::stage03_should_preserve_reference_descriptor_in_coercion(true, true));
+    check(!|tsep|::stage03_should_preserve_reference_descriptor_in_coercion(true, false));
+    let split: |dcq_osa|::SplitElementQualification = |tsep|::stage03_split_and_merge_scalar_element_qualification(true, true);
+    check(split.keep_policy_on_primitive_scalar && split.move_domains_to_collection_view && split.merged_has_policy && split.merged_has_domains);
 }

@@ -383,3 +383,34 @@ public machine stage07_plan_published_description_operand(
 ) -> |s7_ap|::DescriptionOperandPlan {
     |s7_ap|::plan_published_description_operand(has_lowered_operand, lowered_operand_valid, lowered_application_id, operand_span_start, operand_span_end)
 }
+
+// Wires `#24385` sealed external-provider target-family filtering and
+// `#24360` non-generic package-owned native service ownership into Stage 07.
+public machine stage07_external_provider_applies_to_target(
+    intrinsic_family: u8,
+    has_pinned_target: bool,
+    pinned_target_matches: bool,
+    target_is_wasm: bool,
+    target_is_fixed_image: bool
+) -> bool
+    reaches none {
+    let target_ok: bool = !has_pinned_target || pinned_target_matches;
+    match intrinsic_family {
+        0u8 -> target_ok,
+        1u8 -> target_ok,
+        2u8 -> target_is_wasm && target_ok,
+        3u8 -> target_is_fixed_image && target_ok,
+        _ -> false
+    }
+}
+
+public machine stage07_native_service_package_owner_id(
+    is_toolchain_trait: bool,
+    declaring_package_id: u64
+) -> u64
+    reaches none {
+    match is_toolchain_trait {
+        true -> 0u64,
+        false -> declaring_package_id
+    }
+}

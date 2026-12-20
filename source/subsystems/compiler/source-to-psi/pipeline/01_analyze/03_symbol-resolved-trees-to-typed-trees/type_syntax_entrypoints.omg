@@ -11,6 +11,8 @@ use types/type_declarations.omg as type_decl;
 use types/type_domains_and_patterns.omg as dom_pat;
 use types/type_packages_and_borrows.omg as pkg_bor;
 use {domain_casts_and_queries}/domain_cast_accounting.omg as cast_acct;
+use {domain_casts_and_queries}/domain_casts_and_queries.omg as dcq_mod;
+use {domain_casts_and_queries}/owner_and_step_accounting.omg as dcq_osa;
 use {exhaustiveness}/matrix_search.omg as exh_mat;
 use {exhaustiveness}/subjects_and_stability.omg as exh_subj;
 use {stage03_package_escapes}/package_escapes.omg as pkg_esc;
@@ -189,4 +191,48 @@ public machine check_matrix_exhaustiveness_with_scratch(
         span_end,
         typed
     )
+}
+
+// Wires Wave 5/6 domain-cast rules (`#24323`, `#24336`, `#24345`, `#24349`)
+// from `domain_casts_and_queries` into the live Stage 03 driver facade.
+public machine stage03_domain_target_matches_scalar(
+    target_is_generic_carrier: bool,
+    target_scalar_type_id: u64,
+    value_scalar_type_id: u64
+) -> bool
+    reaches none {
+    |dcq_mod|::dcq_domain_target_matches_scalar(target_is_generic_carrier, target_scalar_type_id, value_scalar_type_id)
+}
+
+public machine stage03_should_forward_plain_scalar_expected_type(
+    is_entry_cast: bool,
+    expected_is_plain_scalar: bool
+) -> bool
+    reaches none {
+    |dcq_mod|::dcq_should_forward_plain_scalar_expected_type(is_entry_cast, expected_is_plain_scalar)
+}
+
+public machine stage03_validate_slice_element_domain_cast(
+    is_slice_element_cast: bool,
+    removes_cleanup_domain: bool,
+    element_geometry_unchanged: bool
+) -> u8
+    reaches none {
+    |dcq_mod|::dcq_validate_slice_element_domain_cast(is_slice_element_cast, removes_cleanup_domain, element_geometry_unchanged)
+}
+
+public machine stage03_should_preserve_reference_descriptor_in_coercion(
+    expr_is_cast_or_borrow: bool,
+    result_is_reference_descriptor: bool
+) -> bool
+    reaches none {
+    |dcq_mod|::dcq_should_preserve_reference_descriptor_in_coercion(expr_is_cast_or_borrow, result_is_reference_descriptor)
+}
+
+public machine stage03_split_and_merge_scalar_element_qualification(
+    has_arithmetic_policy: bool,
+    has_nominal_or_predicated_domains: bool
+) -> |dcq_osa|::SplitElementQualification
+    reaches none {
+    |dcq_mod|::dcq_split_and_merge_scalar_element_qualification(has_arithmetic_policy, has_nominal_or_predicated_domains)
 }

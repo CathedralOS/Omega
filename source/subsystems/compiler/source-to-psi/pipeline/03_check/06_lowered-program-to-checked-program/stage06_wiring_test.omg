@@ -451,3 +451,23 @@ public machine test_wired_stage06_csr_entrypoints_beyond_64()
     require_ok(scc_id[65u64] == scc_id[66u64] && scc_id[66u64] == scc_id[67u64]);
     require_ok(scc_id[2u64] != scc_id[3u64]);
 }
+
+// #24272 & #24338: live Stage 06 root facade wiring for pointwise byte-array
+// writes and sum-case vacancy equalization.
+public machine test_wired_byte_writes_and_sum_vacancy_rules()
+    satisfies Stage06WiringTests::run
+    crashes? Trap {
+    // AsciiOnly: 65 preserved, 255 opens window; ValidUtf8 requires sibling AsciiOnly & closed window.
+    require_ok(|s6_entrypoints|::stage06_classify_pointwise_byte_element_write(2u64, 65u64, false, false) == 0u8);
+    require_ok(|s6_entrypoints|::stage06_classify_pointwise_byte_element_write(2u64, 255u64, false, false) == 1u8);
+    require_ok(|s6_entrypoints|::stage06_classify_pointwise_byte_element_write(0u64, 65u64, true, false) == 0u8);
+    require_ok(|s6_entrypoints|::stage06_classify_pointwise_byte_element_write(0u64, 65u64, false, false) == 1u8);
+    require_ok(|s6_entrypoints|::stage06_classify_pointwise_byte_element_write(99u64, 65u64, true, false) == 2u8);
+
+    // Sum case vacancy equalization (#24338).
+    require_ok(|s6_entrypoints|::stage06_classify_sum_case_vacancy_equalization(true, true) == 0u8);
+    require_ok(|s6_entrypoints|::stage06_classify_sum_case_vacancy_equalization(true, false) == 1u8);
+    require_ok(|s6_entrypoints|::stage06_classify_sum_case_vacancy_equalization(false, true) == 2u8);
+    require_ok(|s6_entrypoints|::stage06_multi_case_sum_is_fully_vacated(false, 0u64, false, true, 0u64));
+    require_ok(!|s6_entrypoints|::stage06_multi_case_sum_is_fully_vacated(false, 0u64, false, true, 1u64));
+}
