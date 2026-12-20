@@ -470,6 +470,35 @@ machine OmegaParser::retain_unit_namespace(@mutable self, source: @[u8], index: 
 
 }
 
+// The short and applied spellings select the same unqualified atomic
+// residents. Neither arbitrary integer widths nor signed 128 are admitted.
+machine OmegaParser::atomic_shorthand(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
+    transition (end > start + 6) && (self.scan.span_equals(source, start, start + 6, "Atomic") == 1) {
+        true -> self.atomic_resident(source, start + 6, end, 1)
+        _ -> 0
+    }
+}
+
+machine OmegaParser::atomic_resident(@mutable self, source: @[u8], start: i32, end: i32, short: i32) -> i32 {
+    transition short {
+        1 -> spelling('U', 'I', "Bool")
+        _ -> spelling('u', 'i', "bool8")
+    }
+    machine spelling(unsigned: i32, signed: i32, boolean: @[u8]) {
+        transition (start < end) && ((source[start] == unsigned) || (source[start] == signed)) {
+            true -> width(start + 1, source[start] == unsigned)
+            _ -> self.scan.span_equals(source, start, end, boolean)
+        }
+    }
+    machine width(at: i32, unsigned: i32) {
+        return (self.scan.span_equals(source, at, end, "8") == 1) ||
+            (self.scan.span_equals(source, at, end, "16") == 1) ||
+            (self.scan.span_equals(source, at, end, "32") == 1) ||
+            (self.scan.span_equals(source, at, end, "64") == 1) ||
+            ((unsigned == 1) && (self.scan.span_equals(source, at, end, "128") == 1));
+    }
+}
+
 // Type declarations cannot redefine builtin types. The integer family
 // includes bare i/u and every decimal width, even an unsupported width.
 machine OmegaParser::reserved_namespace(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
@@ -500,9 +529,8 @@ machine OmegaParser::reserved_namespace(@mutable self, source: @[u8], start: i32
             (self.scan.span_equals(source, start, end, "Terminal") == 1) ||
             (self.scan.span_equals(source, start, end, "UInt") == 1) ||
             (self.scan.span_equals(source, start, end, "Int") == 1) ||
-            (self.scan.span_equals(source, start, end, "AtomicBool") == 1) ||
-            (self.scan.span_equals(source, start, end, "AtomicU32") == 1) ||
-            (self.scan.span_equals(source, start, end, "AtomicU64") == 1) {
+            (self.scan.span_equals(source, start, end, "Atomic") == 1) ||
+            (self.atomic_shorthand(source, start, end) == 1) {
             true -> 1
             _ -> 0
         }
