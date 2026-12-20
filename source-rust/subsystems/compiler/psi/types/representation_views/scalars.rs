@@ -51,8 +51,8 @@ impl ScalarRepresentationViewPair {
         }
     }
 
-    // `ByteBoolean` is the only partial pair: bit patterns outside `0`/`1` are invalid
-    // booleans, so reading a byte as a boolean requires a runtime landing check.
+    // Reading a byte as truth can lose its original bits. Keep reference
+    // admission separate from observing an already checked value.
     pub const fn requires_landing(self) -> bool {
         matches!(self, Self::ByteBoolean { .. })
     }
@@ -80,15 +80,25 @@ impl ScalarRepresentationViewPair {
             (Self::BooleanByte { integer }, ScalarViewValue::Boolean(value)) => Some(
                 ScalarViewValue::Integer(integer_from_bits(integer, u64::from(value))?),
             ),
-            (Self::ByteBoolean { integer }, ScalarViewValue::Integer(value)) => {
-                match integer_bits(integer, value)? {
-                    0 => Some(ScalarViewValue::Boolean(false)),
-                    1 => Some(ScalarViewValue::Boolean(true)),
-                    _ => None,
-                }
+            (Self::ByteBoolean { integer }, ScalarViewValue::Integer(value))
+                if !integer.is_address() && integer.bits() == Some(8) =>
+            {
+                Some(ScalarViewValue::Boolean(integer_bits(integer, value)? != 0))
             }
             _ => None,
         }
+    }
+
+    /// A replacement through a byte view must retain the requested bits
+    /// when the backing scalar is encoded again.
+    pub fn view_exact(self, value: ScalarViewValue) -> Option<ScalarViewValue> {
+        let viewed = self.view(value)?;
+        if let (Self::ByteBoolean { integer }, ScalarViewValue::Boolean(truth)) = (self, viewed)
+            && value != ScalarViewValue::Integer(integer_from_bits(integer, u64::from(truth))?)
+        {
+            return None;
+        }
+        Some(viewed)
     }
 }
 
@@ -274,6 +284,7 @@ mod tests {
                 let value = ScalarViewValue::Integer(input);
                 let observed = read.view(value).expect("valid byte");
                 assert_eq!(observed, ScalarViewValue::Boolean(bits != 0));
+                assert_eq!(read.view_exact(value), (bits <= 1).then_some(observed));
                 let assigned = IntegerValue::for_sign(sign, i128::from(bits != 0)).unwrap();
                 assert_eq!(
                     write.view(observed),

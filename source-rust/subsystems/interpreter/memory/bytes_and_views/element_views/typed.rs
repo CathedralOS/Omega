@@ -8,7 +8,7 @@ use semantic_vocabulary::{ScalarType, StructuralTypeId};
 use terminal_psi::{StructuralAccess, StructuralArgument, StructuralPathSegment};
 use terminal_semantics::{
     ElementRepresentationLeaf, ElementRepresentationRelation, ScalarRepresentationViewPair,
-    scalar_reference_view_value,
+    ScalarViewValue, scalar_reference_view_value,
 };
 
 pub(crate) struct TypedElementView {
@@ -68,6 +68,7 @@ fn checked_value(value: &TerminalScalarValue, leaf: &ElementRepresentationLeaf) 
 fn reinterpret(
     value: TerminalScalarValue,
     target: ScalarType,
+    apply: impl FnOnce(ScalarRepresentationViewPair, ScalarViewValue) -> Option<ScalarViewValue>,
 ) -> Result<TerminalScalarValue, TerminalInterpretError> {
     if value.scalar_type() == target {
         return Ok(value);
@@ -75,7 +76,10 @@ fn reinterpret(
     let input = crate::boundary::values::scalar_view_value(&value)?;
     let output = scalar_reference_view_value(value.scalar_type(), target, input)
         .or_else(|| {
-            ScalarRepresentationViewPair::classify(value.scalar_type(), target)?.view(input)
+            apply(
+                ScalarRepresentationViewPair::classify(value.scalar_type(), target)?,
+                input,
+            )
         })
         .ok_or(malformed())?;
     crate::boundary::values::scalar_from_view(target, output)
@@ -159,7 +163,11 @@ impl TerminalExecution<'_> {
         if !checked_value(&value, source) {
             return Err(malformed());
         }
-        let result = reinterpret(value, target.scalar_type)?;
+        let result = reinterpret(
+            value,
+            target.scalar_type,
+            ScalarRepresentationViewPair::view,
+        )?;
         if !checked_value(&result, target) {
             return Err(malformed());
         }
@@ -185,7 +193,11 @@ impl TerminalExecution<'_> {
         if !checked_value(&value, target) {
             return Err(malformed());
         }
-        let value = reinterpret(value, source.scalar_type)?;
+        let value = reinterpret(
+            value,
+            source.scalar_type,
+            ScalarRepresentationViewPair::view_exact,
+        )?;
         if !checked_value(&value, source) {
             return Err(malformed());
         }
