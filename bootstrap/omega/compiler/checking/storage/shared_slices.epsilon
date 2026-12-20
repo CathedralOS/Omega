@@ -4846,7 +4846,8 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         }
     }
     machine guard_diff_len_chain(expr: i32, row: OmegaBinaryExpressionSyntax, hi: i32) {
-        transition (hi >= 0) && (self.slice_length_operand(hi, slot) == 1) {
+        transition ((hi >= 0) && (self.slice_length_operand(hi, slot) == 1)) ||
+            (self.prove_sum_under_slice_via_guard_diff(state_index, before, row.left, row.right, slot, guard, truth, strict) == 1) {
             true -> 1
             _ -> sub_offset_len_add(expr, row)
         }

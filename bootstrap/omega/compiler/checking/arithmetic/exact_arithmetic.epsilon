@@ -5543,6 +5543,10 @@ machine OmegaScalarCompiler::guard_idx_cap_for_add(
             (self.guard_diff_for_cap_cell(state, ubase, c_root, c_off, c_fld, width, cond, ctruth, 8) == 1) {
             true -> 1
             _ -> inner_next(c_root, c_off, c_fld, fstmt, self.enclosing_match_edges[test])
+        }
+    }
+}
+
 // Return the statement offset of immutable LocalData declaration `local_idx`
 // at or before `cursor` within `state`, or -1 if not found.
 machine OmegaScalarCompiler::find_local_decl_offset(
@@ -5569,6 +5573,251 @@ machine OmegaScalarCompiler::find_local_decl_offset(
         transition item == local_idx {
             true -> idx
             _ -> scan(base, idx - 1)
+        }
+    }
+}
+
+// Prove `left + right <= slot.length` (or `<` when `need_strict == 1`) when an
+// active or enclosing guard asserts `cap <=/< slot.length - other` (where
+// `other` matches one addend) and the other addend is proved `<= cap` (or `<`
+// when strictness is still needed) transitively across enclosing guards.
+machine OmegaScalarCompiler::prove_sum_under_slice_via_guard_diff(
+    @mutable self, state: i32, before: i32, left: i32, right: i32,
+    slot: i32, guard: i32, truth: i32, need_strict: i32
+) -> i32 {
+    transition (guard >= 0) && (self.gdo_slice_in_expr(state, before, left, right, slot, need_strict, guard, truth, guard, truth, 8) == 1) {
+        true -> 1
+        _ -> enclosing()
+    }
+    machine enclosing() {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> enc_next(body.first_statement, self.enclosing_match_edges[body.first_statement + before])
+            _ -> 0
+        }
+    }
+    machine enc_next(base: i32, edge: i32) {
+        transition edge > 0 { true -> enc_check(base, edge - 1, 1) _ -> enc_neg(base, edge) }
+    }
+    machine enc_neg(base: i32, edge: i32) {
+        transition edge < 0 { true -> enc_check(base, -1 - edge, 0) _ -> 0 }
+    }
+    machine enc_check(base: i32, test: i32, ctruth: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) &&
+            (self.expr_unchanged_between(state, test - base, before, cond) == 1) &&
+            (self.gdo_slice_in_expr(state, before, left, right, slot, need_strict, guard, truth, cond, ctruth, 8) == 1) {
+            true -> 1
+            _ -> enc_next(base, self.enclosing_match_edges[test])
+        }
+    }
+}
+
+machine OmegaScalarCompiler::gdo_slice_in_expr(
+    @mutable self, state: i32, before: i32, left: i32, right: i32,
+    slot: i32, need_strict: i32, guard: i32, truth: i32, g: i32, t: i32, depth: i32
+) -> i32 {
+    transition (g >= 0) && (depth > 0) {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.value_kinds[g] {
+            OmegaCheckedValueKind::LogicalNot -> self.gdo_slice_in_expr(state, before, left, right, slot, need_strict, guard, truth,
+                self.parser.unary_expressions[self.parser.expressions[g].payload0].operand, 1 - t, depth - 1)
+            OmegaCheckedValueKind::BooleanBinary -> bin(self.parser.binary_expressions[self.parser.expressions[g].payload0])
+            _ -> 0
+        }
+    }
+    machine bin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> logic_and(row)
+            OmegaBinaryOperatorKind::Or -> logic_or(row)
+            OmegaBinaryOperatorKind::LessEqual -> cmp_dir(row.left, row.right, 0)
+            OmegaBinaryOperatorKind::Less -> cmp_dir(row.left, row.right, 1)
+            OmegaBinaryOperatorKind::GreaterEqual -> cmp_dir(row.right, row.left, 0)
+            OmegaBinaryOperatorKind::Greater -> cmp_dir(row.right, row.left, 1)
+            _ -> 0
+        }
+    }
+    machine logic_and(row: OmegaBinaryExpressionSyntax) {
+        transition t == 1 {
+            true -> (self.gdo_slice_in_expr(state, before, left, right, slot, need_strict, guard, truth, row.left, t, depth - 1) == 1) ||
+                (self.gdo_slice_in_expr(state, before, left, right, slot, need_strict, guard, truth, row.right, t, depth - 1) == 1)
+            _ -> 0
+        }
+    }
+    machine logic_or(row: OmegaBinaryExpressionSyntax) {
+        transition t == 0 {
+            true -> (self.gdo_slice_in_expr(state, before, left, right, slot, need_strict, guard, truth, row.left, t, depth - 1) == 1) ||
+                (self.gdo_slice_in_expr(state, before, left, right, slot, need_strict, guard, truth, row.right, t, depth - 1) == 1)
+            _ -> 0
+        }
+    }
+    machine cmp_dir(low: i32, high: i32, cmp_strict: i32) {
+        transition t {
+            1 -> cmp_diff(low, self.immutable_value_source(high), cmp_strict)
+            _ -> cmp_diff(high, self.immutable_value_source(low), 1 - cmp_strict)
+        }
+    }
+    machine cmp_diff(cap: i32, diff_expr: i32, have_strict: i32) {
+        transition self.value_kinds[diff_expr] {
+            OmegaCheckedValueKind::ExactSubtraction -> cmp_match(cap, self.parser.binary_expressions[self.value_payloads[diff_expr]], have_strict)
+            OmegaCheckedValueKind::ExactWordArithmetic -> cmp_word(cap, self.parser.binary_expressions[self.parser.expressions[diff_expr].payload0], have_strict)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> cmp_word(cap, self.parser.binary_expressions[self.parser.expressions[diff_expr].payload0], have_strict)
+            _ -> 0
+        }
+    }
+    machine cmp_word(cap: i32, srow: OmegaBinaryExpressionSyntax, have_strict: i32) {
+        transition srow.operator {
+            OmegaBinaryOperatorKind::Subtract -> cmp_match(cap, srow, have_strict)
+            _ -> 0
+        }
+    }
+    machine cmp_match(cap: i32, srow: OmegaBinaryExpressionSyntax, have_strict: i32) {
+        let rem_strict: i32 = (need_strict == 1) && (have_strict == 0);
+        transition self.slice_length_operand(srow.left, slot) == 1 {
+            true -> cmp_sides(cap, srow.right, rem_strict)
+            _ -> 0
+        }
+    }
+    machine cmp_sides(cap: i32, other: i32, rem_strict: i32) {
+        transition (self.same_unsigned_or_place(other, left) == 1) &&
+            (self.prove_local_expr_order_back(state, before, right, cap, rem_strict, guard, truth, 8) == 1) {
+            true -> 1
+            _ -> (self.same_unsigned_or_place(other, right) == 1) &&
+                (self.prove_local_expr_order_back(state, before, left, cap, rem_strict, guard, truth, 8) == 1)
+        }
+    }
+}
+
+// Prove `target <= upper` (or `<` when `need_strict == 1`) by walking backwards
+// from `upper` across active/enclosing `<=`/`<`/`==` guards.
+machine OmegaScalarCompiler::prove_local_expr_order_back(
+    @mutable self, state: i32, before: i32, target: i32, upper: i32,
+    need_strict: i32, guard: i32, truth: i32, depth: i32
+) -> i32 {
+    transition (target >= 0) && (upper >= 0) && (depth >= 0) {
+        true -> check_same()
+        _ -> 0
+    }
+    machine check_same() {
+        transition (need_strict == 0) && (self.same_unsigned_or_place(target, upper) == 1) {
+            true -> 1
+            _ -> try_guard()
+        }
+    }
+    machine try_guard() {
+        transition (depth > 0) && (guard >= 0) &&
+            (self.g_order_step(state, before, target, upper, need_strict, guard, truth, guard, truth, depth, 8) == 1) {
+            true -> 1
+            _ -> enclosing()
+        }
+    }
+    machine enclosing() {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+        transition (depth > 0) && (before >= 0) && (before < body.statement_count) {
+            true -> enc_next(body.first_statement, self.enclosing_match_edges[body.first_statement + before])
+            _ -> 0
+        }
+    }
+    machine enc_next(base: i32, edge: i32) {
+        transition edge > 0 { true -> enc_check(base, edge - 1, 1) _ -> enc_neg(base, edge) }
+    }
+    machine enc_neg(base: i32, edge: i32) {
+        transition edge < 0 { true -> enc_check(base, -1 - edge, 0) _ -> 0 }
+    }
+    machine enc_check(base: i32, test: i32, ctruth: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) &&
+            (self.expr_unchanged_between(state, test - base, before, cond) == 1) &&
+            (self.g_order_step(state, before, target, upper, need_strict, guard, truth, cond, ctruth, depth, 8) == 1) {
+            true -> 1
+            _ -> enc_next(base, self.enclosing_match_edges[test])
+        }
+    }
+}
+
+machine OmegaScalarCompiler::g_order_step(
+    @mutable self, state: i32, before: i32, target: i32, upper: i32,
+    need_strict: i32, guard: i32, truth: i32, g: i32, t: i32, depth: i32, bdepth: i32
+) -> i32 {
+    transition (g >= 0) && (bdepth > 0) && (depth > 0) {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.value_kinds[g] {
+            OmegaCheckedValueKind::LogicalNot -> self.g_order_step(state, before, target, upper, need_strict, guard, truth,
+                self.parser.unary_expressions[self.parser.expressions[g].payload0].operand, 1 - t, depth, bdepth - 1)
+            OmegaCheckedValueKind::BooleanBinary -> bin(self.parser.binary_expressions[self.parser.expressions[g].payload0])
+            _ -> 0
+        }
+    }
+    machine bin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> logic_and(row)
+            OmegaBinaryOperatorKind::Or -> logic_or(row)
+            OmegaBinaryOperatorKind::LessEqual -> cmp_dir(row.left, row.right, 0)
+            OmegaBinaryOperatorKind::Less -> cmp_dir(row.left, row.right, 1)
+            OmegaBinaryOperatorKind::GreaterEqual -> cmp_dir(row.right, row.left, 0)
+            OmegaBinaryOperatorKind::Greater -> cmp_dir(row.right, row.left, 1)
+            OmegaBinaryOperatorKind::Equal -> cmp_eq(row.left, row.right)
+            OmegaBinaryOperatorKind::NotEqual -> cmp_ne(row.left, row.right)
+            _ -> 0
+        }
+    }
+    machine logic_and(row: OmegaBinaryExpressionSyntax) {
+        transition t == 1 {
+            true -> (self.g_order_step(state, before, target, upper, need_strict, guard, truth, row.left, t, depth, bdepth - 1) == 1) ||
+                (self.g_order_step(state, before, target, upper, need_strict, guard, truth, row.right, t, depth, bdepth - 1) == 1)
+            _ -> 0
+        }
+    }
+    machine logic_or(row: OmegaBinaryExpressionSyntax) {
+        transition t == 0 {
+            true -> (self.g_order_step(state, before, target, upper, need_strict, guard, truth, row.left, t, depth, bdepth - 1) == 1) ||
+                (self.g_order_step(state, before, target, upper, need_strict, guard, truth, row.right, t, depth, bdepth - 1) == 1)
+            _ -> 0
+        }
+    }
+    machine cmp_dir(low: i32, high: i32, cmp_strict: i32) {
+        transition t {
+            1 -> try_mid(low, high, cmp_strict)
+            _ -> try_mid(high, low, 1 - cmp_strict)
+        }
+    }
+    machine cmp_eq(a: i32, b: i32) {
+        transition t == 1 {
+            true -> try_eq_pair(a, b)
+            _ -> 0
+        }
+    }
+    machine cmp_ne(a: i32, b: i32) {
+        transition t == 0 {
+            true -> try_eq_pair(a, b)
+            _ -> 0
+        }
+    }
+    machine try_eq_pair(a: i32, b: i32) {
+        transition (self.same_unsigned_or_place(b, upper) == 1) &&
+            (self.same_unsigned_or_place(a, upper) == 0) {
+            true -> try_eq_go(a, b)
+            _ -> try_mid(b, a, 0)
+        }
+    }
+    machine try_eq_go(a: i32, b: i32) {
+        transition self.prove_local_expr_order_back(state, before, target, a, need_strict, guard, truth, depth - 1) {
+            1 -> 1
+            _ -> try_mid(b, a, 0)
+        }
+    }
+    machine try_mid(low: i32, high: i32, have_strict: i32) {
+        let rem_strict: i32 = (need_strict == 1) && (have_strict == 0);
+        transition (self.same_unsigned_or_place(high, upper) == 1) &&
+            (self.same_unsigned_or_place(low, upper) == 0) {
+            true -> self.prove_local_expr_order_back(state, before, target, low, rem_strict, guard, truth, depth - 1)
+            _ -> 0
         }
     }
 }
