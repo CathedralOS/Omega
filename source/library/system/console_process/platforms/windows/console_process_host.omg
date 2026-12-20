@@ -53,7 +53,8 @@ public boundary trait WindowsConsoleProcessHost {
         environment: @[@[u8]],
         stdin_mode: i32,
         stdout_mode: i32,
-        stderr_mode: i32
+        stderr_mode: i32,
+        cpu_seconds: u32
     ) -> WindowsSpawnRaw
         blocks?
         reaches |authority|::ProgramLaunch;

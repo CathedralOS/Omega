@@ -57,6 +57,13 @@ public trait LinuxPosixConsoleProcessIo {
     ) -> i32
         reaches none;
 
+    machine set_cpu_limit(
+        resource: i32,
+        limits: @[u64; 2]
+    ) -> i32
+        requires resource == 0
+        reaches |authority|::ProgramLaunch;
+
     machine chdir(
         path: @[u8; 4096]
     ) -> i32
@@ -417,7 +424,8 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
     environment: @[@[u8]],
     stdin_mode: i32,
     stdout_mode: i32,
-    stderr_mode: i32
+    stderr_mode: i32,
+    cpu_seconds: u32
 ) -> |raw_cp|::PosixSpawnRaw
     reaches |authority|::ProgramLaunch {
     mutable exec_path: [u8; 4096];
@@ -429,7 +437,7 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
         false -> true
     };
     transition ok_exec && ok_cwd && arguments.length <= 127 && environment.length <= MAX_ENVP {
-        true -> pack_and_fork(@exec_path, @cwd_path, has_cwd, executable, arguments, environment, stdin_mode, stdout_mode, stderr_mode),
+        true -> pack_and_fork(@exec_path, @cwd_path, has_cwd, executable, arguments, environment, stdin_mode, stdout_mode, stderr_mode, cpu_seconds),
         false -> fail_spawn(-36)
     }
 
@@ -442,7 +450,8 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
         environment: @[@[u8]],
         stdin_mode: i32,
         stdout_mode: i32,
-        stderr_mode: i32
+        stderr_mode: i32,
+        cpu_seconds: u32
     ) -> |raw_cp|::PosixSpawnRaw
         requires arguments.length <= 127 && environment.length <= MAX_ENVP
         reaches |authority|::ProgramLaunch {
@@ -450,7 +459,21 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
         // Both pointer tables refer to this slab until execve copies them.
         let slab_base: u64 = address_of(@slab[0]) as u64;
         transition slab_base > 0 && slab_base <= MAX_SLAB_BASE {
-            true -> do_pack(exec_path, cwd_path, has_cwd, executable, arguments, environment, stdin_mode, stdout_mode, stderr_mode, @mutable slab, slab_base),
+            true ->
+                do_pack(
+                    exec_path,
+                    cwd_path,
+                    has_cwd,
+                    executable,
+                    arguments,
+                    environment,
+                    stdin_mode,
+                    stdout_mode,
+                    stderr_mode,
+                    cpu_seconds,
+                    @mutable slab,
+                    slab_base
+                ),
             false -> fail_spawn(-22)
         }
     }
@@ -465,6 +488,7 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
         stdin_mode: i32,
         stdout_mode: i32,
         stderr_mode: i32,
+        cpu_seconds: u32,
         slab: @mutable [u8; 32768],
         slab_base: u64
     ) -> |raw_cp|::PosixSpawnRaw
@@ -477,7 +501,7 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
         pack_argv_entries(arguments, slab, @mutable argv_ptrs, @mutable st, slab_base);
         pack_envp_entries(environment, slab, @mutable envp_ptrs, @mutable st, slab_base);
         transition st.ok {
-            true -> open_pipes_and_fork(exec_path, cwd_path, has_cwd, @argv_ptrs, @envp_ptrs, stdin_mode, stdout_mode, stderr_mode),
+            true -> open_pipes_and_fork(exec_path, cwd_path, has_cwd, @argv_ptrs, @envp_ptrs, stdin_mode, stdout_mode, stderr_mode, cpu_seconds),
             false -> fail_spawn(-7) // -E2BIG
         }
     }
@@ -490,7 +514,8 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
         envp_ptrs: @[u64; 65],
         stdin_mode: i32,
         stdout_mode: i32,
-        stderr_mode: i32
+        stderr_mode: i32,
+        cpu_seconds: u32
     ) -> |raw_cp|::PosixSpawnRaw
         reaches |authority|::ProgramLaunch {
         mutable err_pipe: [i32; 2] = [-1, -1];
@@ -513,7 +538,22 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
         };
 
         transition r_err == 0 && r_in == 0 && r_out == 0 && r_se == 0 {
-            true -> do_fork(exec_path, cwd_path, has_cwd, argv_ptrs, envp_ptrs, stdin_mode, stdout_mode, stderr_mode, @err_pipe, @in_pipe, @out_pipe, @se_pipe),
+            true ->
+                do_fork(
+                    exec_path,
+                    cwd_path,
+                    has_cwd,
+                    argv_ptrs,
+                    envp_ptrs,
+                    stdin_mode,
+                    stdout_mode,
+                    stderr_mode,
+                    cpu_seconds,
+                    @err_pipe,
+                    @in_pipe,
+                    @out_pipe,
+                    @se_pipe
+                ),
             false -> {
                 close_pair::<Io>(@err_pipe);
                 close_pair::<Io>(@in_pipe);
@@ -540,6 +580,7 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
         stdin_mode: i32,
         stdout_mode: i32,
         stderr_mode: i32,
+        cpu_seconds: u32,
         err_pipe: @[i32; 2],
         in_pipe: @[i32; 2],
         out_pipe: @[i32; 2],
@@ -549,7 +590,21 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
         let pid: i32 = Io::clone_fork(SIGCHLD_FLAG, 0, 0, 0, 0);
         transition {
             pid == 0 ->
-                child_exec(exec_path, cwd_path, has_cwd, argv_ptrs, envp_ptrs, stdin_mode, stdout_mode, stderr_mode, err_pipe, in_pipe, out_pipe, se_pipe),
+                child_exec(
+                    exec_path,
+                    cwd_path,
+                    has_cwd,
+                    argv_ptrs,
+                    envp_ptrs,
+                    stdin_mode,
+                    stdout_mode,
+                    stderr_mode,
+                    cpu_seconds,
+                    err_pipe,
+                    in_pipe,
+                    out_pipe,
+                    se_pipe
+                ),
             pid > 0 -> parent_finish(pid, err_pipe, in_pipe, out_pipe, se_pipe),
             _ -> {
                 close_pair::<Io>(err_pipe);
@@ -570,19 +625,30 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
         stdin_mode: i32,
         stdout_mode: i32,
         stderr_mode: i32,
+        cpu_seconds: u32,
         err_pipe: @[i32; 2],
         in_pipe: @[i32; 2],
         out_pipe: @[i32; 2],
         se_pipe: @[i32; 2]
     ) -> |raw_cp|::PosixSpawnRaw
         reaches |authority|::ProgramLaunch {
-        _ = Io::setpgid(0, 0);
+        let group_status: i32 = Io::setpgid(0, 0);
+        let policy_status: i32 = match group_status == 0 && cpu_seconds > 0 {
+            true -> {
+                let limits: [u64; 2] = [cpu_seconds as u64, cpu_seconds as u64];
+                Io::set_cpu_limit(0, @limits)
+            },
+            false -> group_status
+        };
         close_if_open::<Io>(err_pipe[0]);
         close_if_open::<Io>(in_pipe[1]);
         close_if_open::<Io>(out_pipe[0]);
         close_if_open::<Io>(se_pipe[0]);
 
-        let s0: i32 = setup_child_stream::<Io>(stdin_mode, in_pipe[0], 0, 0);
+        let s0: i32 = match policy_status == 0 {
+            true -> setup_child_stream::<Io>(stdin_mode, in_pipe[0], 0, 0),
+            false -> policy_status
+        };
         let s1: i32 = match s0 >= 0 {
             true -> setup_child_stream::<Io>(stdout_mode, out_pipe[1], 1, 1),
             false -> s0

@@ -97,6 +97,11 @@ machine configure(
         linux_x86_64,
         |native|::ForeignBinding::Syscall { number: 109 }
     );
+    Build::bind_native::<|linux_x86_64_posix_console_process_impl|::PosixConsoleProcessLinuxX86::set_cpu_limit>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 160 }
+    );
     Build::bind_native::<|linux_x86_64_posix_console_process_impl|::PosixConsoleProcessLinuxX86::exit_group>(
         builder,
         linux_x86_64,
@@ -171,6 +176,11 @@ machine configure(
         builder,
         linux_arm64,
         |native|::ForeignBinding::Syscall { number: 154 }
+    );
+    Build::bind_native::<|linux_arm64_posix_console_process_impl|::PosixConsoleProcessLinuxArm64::set_cpu_limit>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 164 }
     );
     Build::bind_native::<|linux_arm64_posix_console_process_impl|::PosixConsoleProcessLinuxArm64::clone_fork>(
         builder,

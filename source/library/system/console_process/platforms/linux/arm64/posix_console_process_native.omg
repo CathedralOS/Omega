@@ -28,6 +28,13 @@ boundary trait PosixConsoleProcessLinuxArm64: |abi|::Calling<|byte_views|::Linux
     ) -> i32
         reaches none;
 
+    machine set_cpu_limit(
+        resource: i32,
+        limits: @[u64; 2]
+    ) -> i32
+        requires resource == 0
+        reaches |authority|::ProgramLaunch;
+
     machine chdir(
         path: @[u8; 4096]
     ) -> i32
@@ -125,6 +132,15 @@ public LinuxArm64PosixConsoleProcessIo satisfies |linux_cp|::LinuxPosixConsolePr
     ) -> i32
         reaches none {
         PosixConsoleProcessLinuxArm64::setpgid(pid, pgid)
+    }
+
+    machine set_cpu_limit(
+        resource: i32,
+        limits: @[u64; 2]
+    ) -> i32
+        requires resource == 0
+        reaches |authority|::ProgramLaunch {
+        PosixConsoleProcessLinuxArm64::set_cpu_limit(resource, limits)
     }
 
     machine chdir(

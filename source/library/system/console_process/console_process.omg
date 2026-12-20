@@ -125,6 +125,18 @@ public boundary trait ConsoleProcessService {
         blocks?
         reaches |authority|::ProgramLaunch;
 
+    // Per-process CPU seconds. Zero preserves the normal launch policy.
+    machine spawn_limited(
+        executable: @[u8],
+        arguments: @[@[u8]],
+        working_directory: @[u8],
+        environment: @[@[u8]],
+        stdio: StdioConfig,
+        cpu_seconds: u32
+    ) -> SpawnOutcome
+        blocks?
+        reaches |authority|::ProgramLaunch;
+
     machine try_wait(
         child: ChildProcess
     ) -> WaitPollOutcome

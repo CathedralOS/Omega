@@ -133,14 +133,15 @@ machine spawn_checked(
     arguments: @[@[u8]],
     working_directory: @[u8],
     environment: @[@[u8]],
-    stdio: |cp|::StdioConfig
+    stdio: |cp|::StdioConfig,
+    cpu_seconds: u32
 ) -> |cp|::SpawnOutcome
     blocks?
     reaches |authority|::ProgramLaunch {
     let valid: bool = executable.length > 0 && |cp|::has_no_nul(executable) && |cp|::has_no_nul(working_directory) && arguments.length <= |cp|::CONSOLE_MAX_ARGS
         && environment.length <= |cp|::CONSOLE_MAX_ENV && all_slices_no_nul(arguments) && all_slices_no_nul(environment);
     transition valid {
-        true -> blocks? do_spawn(executable, arguments, working_directory, environment, stdio),
+        true -> blocks? do_spawn(executable, arguments, working_directory, environment, stdio, cpu_seconds),
         false -> |cp|::SpawnOutcome::Error { kind: |cp|::ProcessErrorKind::InvalidInput }
     }
 
@@ -149,7 +150,8 @@ machine spawn_checked(
         arguments: @[@[u8]],
         working_directory: @[u8],
         environment: @[@[u8]],
-        stdio: |cp|::StdioConfig
+        stdio: |cp|::StdioConfig,
+        cpu_seconds: u32
     ) -> |cp|::SpawnOutcome
         blocks?
         reaches |authority|::ProgramLaunch {
@@ -160,7 +162,8 @@ machine spawn_checked(
             environment,
             stream_mode_code(stdio.stdin),
             stream_mode_code(stdio.stdout),
-            stream_mode_code(stdio.stderr)
+            stream_mode_code(stdio.stderr),
+            cpu_seconds
         );
         transition raw.pid > 0 {
             true ->
@@ -206,7 +209,7 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
         blocks?
         reaches |authority|::ProgramLaunch {
         let empty: [@[u8]; 0] = [];
-        blocks? spawn_checked(executable, @empty[..], working_directory, @empty[..], stdio)
+        blocks? spawn_checked(executable, @empty[..], working_directory, @empty[..], stdio, 0)
     }
 
     machine spawn(
@@ -218,7 +221,20 @@ public ConsoleProcessPosixProvider satisfies |cp|::ConsoleProcessService {
     ) -> |cp|::SpawnOutcome
         blocks?
         reaches |authority|::ProgramLaunch {
-        blocks? spawn_checked(executable, arguments, working_directory, environment, stdio)
+        blocks? spawn_checked(executable, arguments, working_directory, environment, stdio, 0)
+    }
+
+    machine spawn_limited(
+        executable: @[u8],
+        arguments: @[@[u8]],
+        working_directory: @[u8],
+        environment: @[@[u8]],
+        stdio: |cp|::StdioConfig,
+        cpu_seconds: u32
+    ) -> |cp|::SpawnOutcome
+        blocks?
+        reaches |authority|::ProgramLaunch {
+        blocks? spawn_checked(executable, arguments, working_directory, environment, stdio, cpu_seconds)
     }
 
     machine try_wait(

@@ -75,6 +75,13 @@ public trait DarwinPosixConsoleProcessIo {
     ) -> i32
         reaches none;
 
+    machine set_cpu_limit(
+        resource: i32,
+        limits: @[u64; 2]
+    ) -> i32
+        requires resource == 0
+        reaches |authority|::ProgramLaunch;
+
     machine chdir(
         path: @[u8; 4096]
     ) -> i32
@@ -524,19 +531,30 @@ machine child_exec_sequence<const Io: DarwinPosixConsoleProcessIo>(
     stdin_mode: i32,
     stdout_mode: i32,
     stderr_mode: i32,
+    cpu_seconds: u32,
     in_pipe: @[i32; 2],
     out_pipe: @[i32; 2],
     err_pipe: @[i32; 2],
     status_pipe: @[i32; 2]
 ) -> i32
     reaches |authority|::ProgramLaunch {
-    _ = Io::setpgid(0, 0);
+    let group_status: i32 = settle_i32(Io::setpgid(0, 0));
+    let policy_status: i32 = match group_status == 0 && cpu_seconds > 0 {
+        true -> {
+            let limits: [u64; 2] = [cpu_seconds as u64, cpu_seconds as u64];
+            settle_i32(Io::set_cpu_limit(0, @limits))
+        },
+        false -> group_status
+    };
     close_if_open::<Io>(status_pipe[0]);
     close_if_open::<Io>(in_pipe[1]);
     close_if_open::<Io>(out_pipe[0]);
     close_if_open::<Io>(err_pipe[0]);
 
-    let r0: i32 = child_wire_stream::<Io>(stdin_mode, 0, in_pipe[0], 0);
+    let r0: i32 = match policy_status == 0 {
+        true -> child_wire_stream::<Io>(stdin_mode, 0, in_pipe[0], 0),
+        false -> policy_status
+    };
     let r1: i32 = match r0 == 0 {
         true -> child_wire_stream::<Io>(stdout_mode, 1, out_pipe[1], 1),
         false -> r0
@@ -577,7 +595,8 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
     environment: @[@[u8]],
     stdin_mode: i32,
     stdout_mode: i32,
-    stderr_mode: i32
+    stderr_mode: i32,
+    cpu_seconds: u32
 ) -> |raw_cp|::PosixSpawnRaw
     reaches |authority|::ProgramLaunch {
     mutable exe_buf: [u8; 4096];
@@ -592,7 +611,21 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
     let dummy: [u8; 1] = [0];
     let slab_base: u64 = Io::slab_addr(@mutable slab, @dummy, 0);
     transition exe_ok && cwd_ok && slab_base > 0 && slab_base <= MAX_SLAB_BASE {
-        true -> pack_and_fork(@exe_buf, @cwd_buf, has_cwd, @mutable slab, slab_base, executable, arguments, environment, stdin_mode, stdout_mode, stderr_mode),
+        true ->
+            pack_and_fork(
+                @exe_buf,
+                @cwd_buf,
+                has_cwd,
+                @mutable slab,
+                slab_base,
+                executable,
+                arguments,
+                environment,
+                stdin_mode,
+                stdout_mode,
+                stderr_mode,
+                cpu_seconds
+            ),
         false -> fail_spawn(-22)
     }
 
@@ -607,7 +640,8 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
         environment: @[@[u8]],
         stdin_mode: i32,
         stdout_mode: i32,
-        stderr_mode: i32
+        stderr_mode: i32,
+        cpu_seconds: u32
     ) -> |raw_cp|::PosixSpawnRaw
         requires slab_base <= MAX_SLAB_BASE
         reaches |authority|::ProgramLaunch {
@@ -619,7 +653,7 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
             false -> PackState { ok: false, pos: 0 }
         };
         transition e_st.ok {
-            true -> open_pipes_and_fork(exe_buf, cwd_buf, has_cwd, @argv_ptrs, @envp_ptrs, stdin_mode, stdout_mode, stderr_mode),
+            true -> open_pipes_and_fork(exe_buf, cwd_buf, has_cwd, @argv_ptrs, @envp_ptrs, stdin_mode, stdout_mode, stderr_mode, cpu_seconds),
             false -> fail_spawn(-22)
         }
     }
@@ -632,7 +666,8 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
         envp_ptrs: @[u64; 65],
         stdin_mode: i32,
         stdout_mode: i32,
-        stderr_mode: i32
+        stderr_mode: i32,
+        cpu_seconds: u32
     ) -> |raw_cp|::PosixSpawnRaw
         reaches |authority|::ProgramLaunch {
         mutable status_pipe: [i32; 2] = [-1, -1];
@@ -653,7 +688,22 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
             false -> r_out
         };
         transition r_err == 0 {
-            true -> do_fork(exe_buf, cwd_buf, has_cwd, argv_ptrs, envp_ptrs, stdin_mode, stdout_mode, stderr_mode, @in_pipe, @out_pipe, @err_pipe, @status_pipe),
+            true ->
+                do_fork(
+                    exe_buf,
+                    cwd_buf,
+                    has_cwd,
+                    argv_ptrs,
+                    envp_ptrs,
+                    stdin_mode,
+                    stdout_mode,
+                    stderr_mode,
+                    cpu_seconds,
+                    @in_pipe,
+                    @out_pipe,
+                    @err_pipe,
+                    @status_pipe
+                ),
             false -> {
                 close_pair::<Io>(@status_pipe);
                 close_pair::<Io>(@in_pipe);
@@ -673,6 +723,7 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
         stdin_mode: i32,
         stdout_mode: i32,
         stderr_mode: i32,
+        cpu_seconds: u32,
         in_pipe: @[i32; 2],
         out_pipe: @[i32; 2],
         err_pipe: @[i32; 2],
@@ -691,6 +742,7 @@ public machine darwin_spawn_raw<const Io: DarwinPosixConsoleProcessIo>(
                     stdin_mode,
                     stdout_mode,
                     stderr_mode,
+                    cpu_seconds,
                     in_pipe,
                     out_pipe,
                     err_pipe,

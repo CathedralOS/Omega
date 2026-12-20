@@ -90,6 +90,16 @@ machine configure(
             }
         }
     );
+    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::set_cpu_limit>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_setrlimit"
+            }
+        }
+    );
     Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::chdir>(
         builder,
         macos_arm64,
@@ -217,6 +227,16 @@ machine configure(
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libSystem.B.dylib",
                 symbol: "_setpgid"
+            }
+        }
+    );
+    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::set_cpu_limit>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_setrlimit"
             }
         }
     );
