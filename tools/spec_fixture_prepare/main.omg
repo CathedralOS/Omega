@@ -682,7 +682,13 @@ machine execute_prepare(
                 true -> @linux_env[..],
                 false -> @no_env[..]
             };
-            let c1: CaptureOutcome = blocks? spawn_run(@ws.cc_path[0..clen], @test_argv[..], compiler_env, @mutable ws.stdout_buf[..], @mutable ws.stderr_buf[..]);
+            let c1: CaptureOutcome = blocks? spawn_run(
+                @ws.cc_path[0..clen],
+                @test_argv[..],
+                compiler_env,
+                @mutable ws.stdout_buf[..],
+                @mutable ws.stderr_buf[..]
+            );
             transition !c1.ok || !c1.exited || c1.exit_code != 0 {
                 true -> {
                     |stderr|::ErrorConsole::write_line("C fixture test binary compilation failed");
