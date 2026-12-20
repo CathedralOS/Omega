@@ -345,6 +345,15 @@ pub(crate) fn lower_machine_bodies(
         let plan_arg_refs = context.plan_type_arg_refs(Some(plan));
         let prev_arg_refs =
             std::mem::replace(&mut context.active_spec_type_arg_refs, plan_arg_refs);
+        let prev_witnesses_len = context.active_some_witnesses.len();
+        if let Some((_, witnesses)) = context
+            .template_witness_params
+            .iter()
+            .find(|(id, _)| *id == plan.machine_id)
+            .cloned()
+        {
+            context.active_some_witnesses.extend_from_slice(&witnesses);
+        }
         let lowered_result = lower_single_machine(
             context,
             signatures,
@@ -353,6 +362,7 @@ pub(crate) fn lower_machine_bodies(
             &mut scratch,
             collected_calls,
         );
+        context.active_some_witnesses.truncate(prev_witnesses_len);
         context.active_type_parameters = prev_type_parameters;
         context.active_spec_type_arg_refs = prev_arg_refs;
         context.active_const_overrides = prev_const_overrides;

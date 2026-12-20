@@ -273,10 +273,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             && let Some(predicate) = self.context.whole_byte_predicate(self.machine_id, domain)?
             && !predicate.holds_for(bytes)
         {
+            let predicate_name = match predicate {
+                semantic_vocabulary::ByteSequencePredicate::ValidUtf8 => "valid_utf8",
+                semantic_vocabulary::ByteSequencePredicate::NoNul => "no_nul",
+                semantic_vocabulary::ByteSequencePredicate::AsciiOnly => "ascii_only",
+                semantic_vocabulary::ByteSequencePredicate::NonEmpty => "non_empty",
+            };
             return Err(crate::reject(
                 self.machine_id,
                 source,
-                "a byte literal's contents do not establish its primitive byte-domain qualifications",
+                format!(
+                    "cannot prove the value of this cast is in the domain it adds: a byte literal's contents do not establish its primitive byte-domain qualifications ({predicate_name})"
+                ),
             ));
         }
         let mut operand = self.lower_expression(cast.value)?;

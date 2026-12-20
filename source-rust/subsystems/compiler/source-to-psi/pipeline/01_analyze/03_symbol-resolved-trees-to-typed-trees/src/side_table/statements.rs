@@ -1699,8 +1699,33 @@ impl<'input> SideTableTyper<'input> {
                 {
                     return;
                 }
-                let _ =
-                    self.type_at_destination(value, expected_pattern_type, Destination::Pattern);
+                if (self.resolved_variant(value).is_some()
+                    || matches!(
+                        self.ast.expressions.expression(value),
+                        ExpressionNode::Name {
+                            application: Some(app),
+                            ..
+                        } if app.member.is_valid()
+                    ))
+                    && let Some(expected_subj) = expected_pattern_type
+                {
+                    if let Some(pattern_ty) = self.type_expression(value, None)
+                        && pattern_ty != expected_subj
+                    {
+                        let _ = self.apply_at_destination(
+                            value,
+                            pattern_ty,
+                            expected_subj,
+                            Destination::Pattern,
+                        );
+                    }
+                } else {
+                    let _ = self.type_at_destination(
+                        value,
+                        expected_pattern_type,
+                        Destination::Pattern,
+                    );
+                }
             }
             MatchPattern::Destructure(destructure) => {
                 self.type_destructure_pattern(destructure, subject_type);
@@ -1725,6 +1750,17 @@ impl<'input> SideTableTyper<'input> {
             && let Some(lowered) =
                 self.lower_type_reference(destructure.application_type, SourceSpan::default())
         {
+            if let Some(subject_ty) = subject_type {
+                let peeled_subject = self.typed.type_pool.peel_references(subject_ty);
+                if peeled_subject != lowered && destructure.head.is_valid() {
+                    let _ = self.apply_at_destination(
+                        destructure.head,
+                        lowered,
+                        peeled_subject,
+                        Destination::Pattern,
+                    );
+                }
+            }
             pattern_type = Some(lowered);
         }
         let mut variant_name = None;

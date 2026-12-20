@@ -2098,6 +2098,13 @@ fn index_type_parameters(
         };
         let symbol =
             symbols.insert_symbol(param_kind, Some(owner), name_id, source_id, false, None);
+        if matches!(parameter.kind, TypeParameterKind::Value { .. })
+            && symbols
+                .record(owner)
+                .is_some_and(|record| record.kind == SideTableSymbolKind::Data)
+        {
+            symbols.non_inheritable_data_value_params.push(symbol);
+        }
         sink.side_table
             .parameter_symbols
             .push((parameter.name.source_span(), symbol));

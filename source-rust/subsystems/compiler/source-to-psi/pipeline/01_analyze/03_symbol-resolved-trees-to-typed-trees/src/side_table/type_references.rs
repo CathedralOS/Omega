@@ -906,6 +906,21 @@ impl<'input> SideTableTyper<'input> {
                         } else {
                             Some(gp_type)
                         }
+                    } else if self
+                        .generic_params
+                        .iter()
+                        .any(|param| param.is_existential && param.param_symbol == Some(symbol))
+                    {
+                        self.record_diagnostic(
+                            TypeRefusalKind::UndeclaredType,
+                            identifier.source_span(),
+                            None,
+                            None,
+                            format!(
+                                "unknown type `{spelling}`: a nested declaration does not inherit its owner's existential `some` witness"
+                            ),
+                        );
+                        None
                     } else {
                         let is_data_or_alias = self.find_alias(symbol.raw()).is_some()
                             || self.data_names.contains_key(symbol.raw());
@@ -991,11 +1006,16 @@ impl<'input> SideTableTyper<'input> {
                 if let Some(lt) = lifetime
                     && !self.is_lifetime_in_scope(lt.as_str(self.ast))
                 {
-                    self.record_refusal(
+                    let lt_name = lt.as_str(self.ast);
+                    let lt_display = lt_name.strip_prefix('\'').unwrap_or(lt_name);
+                    self.record_diagnostic(
                         TypeRefusalKind::InvalidLifetimeArgument,
                         lt.source_span(),
                         None,
                         None,
+                        format!(
+                            "this type names the lifetime `'{lt_display}`, which its declaration does not declare"
+                        ),
                     );
                 }
                 let referent_type = self.lower_type_reference(*referee, fallback_span)?;
@@ -1238,11 +1258,16 @@ impl<'input> SideTableTyper<'input> {
                 }
                 for lt in lifetime_arguments {
                     if !self.is_lifetime_in_scope(lt.as_str(self.ast)) {
-                        self.record_refusal(
+                        let lt_name = lt.as_str(self.ast);
+                        let lt_display = lt_name.strip_prefix('\'').unwrap_or(lt_name);
+                        self.record_diagnostic(
                             TypeRefusalKind::InvalidLifetimeArgument,
                             lt.source_span(),
                             None,
                             None,
+                            format!(
+                                "this type names the lifetime `'{lt_display}`, which its declaration does not declare"
+                            ),
                         );
                     }
                 }
@@ -1725,11 +1750,27 @@ impl<'input> SideTableTyper<'input> {
                     if let Some(application) = &argument.application
                         && (!application.arguments.is_empty() || application.member.is_valid())
                     {
+                        for lt in &application.lifetime_arguments {
+                            if !self.is_lifetime_in_scope(lt.as_str(self.ast)) {
+                                self.record_diagnostic(
+                                    TypeRefusalKind::InvalidLifetimeArgument,
+                                    lt.source_span(),
+                                    None,
+                                    None,
+                                    format!(
+                                        "lifetime argument `'{}` must name a lifetime in its supplying declaration",
+                                        lt.as_str(self.ast)
+                                    ),
+                                );
+                            }
+                        }
+                        self.type_argument_depth += 1;
                         let mut lowered_args = Vec::new();
                         for arg in &application.arguments {
                             let Some(argument_type) =
                                 self.lower_static_machine_argument(arg, fallback_span)
                             else {
+                                self.type_argument_depth -= 1;
                                 self.record_refusal(
                                     TypeRefusalKind::UndeclaredType,
                                     fallback_span,
@@ -1740,6 +1781,7 @@ impl<'input> SideTableTyper<'input> {
                             };
                             lowered_args.push(argument_type.raw());
                         }
+                        self.type_argument_depth -= 1;
                         if application.member.is_valid()
                             && let Some(schema) = self.find_trait_schema(symbol.raw())
                         {
@@ -1807,27 +1849,94 @@ impl<'input> SideTableTyper<'input> {
                                 qualified.push_str("::");
                                 qualified.push_str(part.as_str(self.ast));
                             }
-                            let mut nested_symbol = self
-                                .lookup_data_symbol_by_name_in(&qualified, fallback_span.source_id)
-                                .or_else(|| self.lookup_data_symbol_by_name(&qualified));
+                            let lookup_nested = |name: &str| {
+                                self.lookup_data_symbol_by_name_in(name, fallback_span.source_id)
+                                    .or_else(|| self.lookup_data_symbol_by_name(name))
+                                    .or_else(|| {
+                                        self.ast.roots.items.iter().copied().find_map(|item| {
+                                            if let Item::TypeAlias(alias) =
+                                                self.ast.items.item(item)
+                                                && alias.name.as_str(self.ast) == name
+                                                && alias.name.source_span().source_id
+                                                    == fallback_span.source_id
+                                            {
+                                                self.resolved
+                                                    .item_symbol(self.dense_index, item)
+                                                    .map(SymbolId::raw)
+                                            } else {
+                                                None
+                                            }
+                                        })
+                                    })
+                                    .or_else(|| {
+                                        self.ast.roots.items.iter().copied().find_map(|item| {
+                                            if let Item::TypeAlias(alias) =
+                                                self.ast.items.item(item)
+                                                && alias.name.as_str(self.ast) == name
+                                            {
+                                                self.resolved
+                                                    .item_symbol(self.dense_index, item)
+                                                    .map(SymbolId::raw)
+                                            } else {
+                                                None
+                                            }
+                                        })
+                                    })
+                            };
+                            let mut nested_symbol = lookup_nested(&qualified);
                             if nested_symbol.is_none() && member.path.len() >= 2 {
                                 let mut parent_qualified = owner_name.to_owned();
                                 for part in &member.path[..member.path.len() - 1] {
                                     parent_qualified.push_str("::");
                                     parent_qualified.push_str(part.as_str(self.ast));
                                 }
-                                nested_symbol = self
-                                    .lookup_data_symbol_by_name_in(
-                                        &parent_qualified,
-                                        fallback_span.source_id,
-                                    )
-                                    .or_else(|| self.lookup_data_symbol_by_name(&parent_qualified));
+                                nested_symbol = lookup_nested(&parent_qualified);
+                            }
+                            if nested_symbol.is_some() {
+                                let expected_owner_args = self
+                                    .generic_params
+                                    .iter()
+                                    .filter(|param| {
+                                        param.owner_symbol == symbol.raw()
+                                            && !param.is_existential
+                                            && !param.is_value_param
+                                    })
+                                    .count();
+                                if application.arguments.len() != expected_owner_args {
+                                    let received = application.arguments.len();
+                                    self.record_diagnostic(
+                                        TypeRefusalKind::ArityMismatch,
+                                        fallback_span,
+                                        None,
+                                        None,
+                                        format!(
+                                            "nested data path requires {expected_owner_args} argument on `{owner_name}`, received {received}"
+                                        ),
+                                    );
+                                    return None;
+                                }
                             }
                             if let Some(member_app) = &member.application {
+                                for lt in &member_app.lifetime_arguments {
+                                    if !self.is_lifetime_in_scope(lt.as_str(self.ast)) {
+                                        self.record_diagnostic(
+                                            TypeRefusalKind::InvalidLifetimeArgument,
+                                            lt.source_span(),
+                                            None,
+                                            None,
+                                            format!(
+                                                "lifetime argument `{}` must name a lifetime in its supplying declaration",
+                                                lt.as_str(self.ast)
+                                            ),
+                                        );
+                                    }
+                                }
+                                self.type_argument_depth += 1;
                                 for arg in &member_app.arguments {
                                     let Some(arg_ty) =
                                         self.lower_static_machine_argument(arg, fallback_span)
                                     else {
+                                        self.type_argument_depth -= 1;
                                         self.record_refusal(
                                             TypeRefusalKind::UndeclaredType,
                                             fallback_span,
@@ -1838,6 +1947,7 @@ impl<'input> SideTableTyper<'input> {
                                     };
                                     lowered_args.push(arg_ty.raw());
                                 }
+                                self.type_argument_depth -= 1;
                             }
                             if let Some(nested_sym) = nested_symbol {
                                 if self.find_alias(nested_sym).is_some() {

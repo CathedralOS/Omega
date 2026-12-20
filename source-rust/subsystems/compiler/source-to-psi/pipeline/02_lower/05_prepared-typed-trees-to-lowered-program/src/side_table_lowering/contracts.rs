@@ -647,11 +647,6 @@ fn bind_value_indices(
         if !reference.is_valid() {
             return Err(invalid());
         }
-        let TypeReferenceNode::Generic { arguments, .. } =
-            syntax.type_references.type_reference(reference)
-        else {
-            return Err(invalid());
-        };
         let owner = context
             .type_reference_type(reference)
             .and_then(|ty| context.typed.type_pool.row(ty))
@@ -669,36 +664,114 @@ fn bind_value_indices(
         {
             return Err(invalid());
         }
-        let argument = *syntax
-            .type_references
-            .type_reference_handles(*arguments)
-            .get(position)
-            .ok_or_else(invalid)?;
         let ValueType::Scalar(scalar, ..) = field.value_type else {
             return Err(invalid());
         };
-        let expected = match syntax.type_references.type_reference(argument) {
-            TypeReferenceNode::Named(name) => {
-                let slot = scope
-                    .formal_names
-                    .iter()
-                    .position(|formal| formal == name.as_str(syntax))
+        let expected = match syntax.type_references.type_reference(reference) {
+            TypeReferenceNode::Generic { arguments, .. } => {
+                let argument = *syntax
+                    .type_references
+                    .type_reference_handles(*arguments)
+                    .get(position)
                     .ok_or_else(invalid)?;
-                if scope.formal_types.get(slot) != Some(&field.value_type) {
+                match syntax.type_references.type_reference(argument) {
+                    TypeReferenceNode::Named(name) => {
+                        let slot = scope
+                            .formal_names
+                            .iter()
+                            .position(|formal| formal == name.as_str(syntax))
+                            .ok_or_else(invalid)?;
+                        if scope.formal_types.get(slot) != Some(&field.value_type) {
+                            return Err(invalid());
+                        }
+                        ScalarTerm::value(
+                            scope
+                                .formal_values
+                                .get(slot)
+                                .copied()
+                                .flatten()
+                                .ok_or_else(invalid)?,
+                            scalar,
+                        )
+                    }
+                    TypeReferenceNode::ConstExpression(handle) => {
+                        lower_scalar_term(context, scope, *handle, Some(scalar))?.0
+                    }
+                    _ => return Err(invalid()),
+                }
+            }
+            TypeReferenceNode::StaticSelection(selection)
+            | TypeReferenceNode::ConstructorCarrier(selection) => {
+                let mut static_args: Vec<&syntax_trees::expression::StaticMachineArgument> =
+                    Vec::new();
+                if let Some(app) = &selection.application {
+                    static_args.extend(app.arguments.iter());
+                    if app.member.is_valid()
+                        && let Some(member) = syntax.expressions.static_member(app.member)
+                        && let Some(member_app) = &member.application
+                    {
+                        static_args.extend(member_app.arguments.iter());
+                    }
+                }
+                let static_arg = *static_args.get(position).ok_or_else(invalid)?;
+                if let Some(const_lit) = &static_arg.const_literal
+                    && let Some(val) = const_lit.value_u64()
+                {
+                    let ScalarType::Integer(int_ty) = scalar else {
+                        return Err(invalid());
+                    };
+                    ScalarTerm::integer_literal(int_ty, bignum::BigInt::from(val))
+                        .map_err(|_| invalid())?
+                } else if static_arg.type_reference.is_valid() {
+                    match syntax
+                        .type_references
+                        .type_reference(static_arg.type_reference)
+                    {
+                        TypeReferenceNode::ConstExpression(handle) => {
+                            lower_scalar_term(context, scope, *handle, Some(scalar))?.0
+                        }
+                        TypeReferenceNode::Named(name) => {
+                            let slot = scope
+                                .formal_names
+                                .iter()
+                                .position(|formal| formal == name.as_str(syntax))
+                                .ok_or_else(invalid)?;
+                            if scope.formal_types.get(slot) != Some(&field.value_type) {
+                                return Err(invalid());
+                            }
+                            ScalarTerm::value(
+                                scope
+                                    .formal_values
+                                    .get(slot)
+                                    .copied()
+                                    .flatten()
+                                    .ok_or_else(invalid)?,
+                                scalar,
+                            )
+                        }
+                        _ => return Err(invalid()),
+                    }
+                } else if let Some(name) = static_arg.path.last() {
+                    let slot = scope
+                        .formal_names
+                        .iter()
+                        .position(|formal| formal == name.as_str(syntax))
+                        .ok_or_else(invalid)?;
+                    if scope.formal_types.get(slot) != Some(&field.value_type) {
+                        return Err(invalid());
+                    }
+                    ScalarTerm::value(
+                        scope
+                            .formal_values
+                            .get(slot)
+                            .copied()
+                            .flatten()
+                            .ok_or_else(invalid)?,
+                        scalar,
+                    )
+                } else {
                     return Err(invalid());
                 }
-                ScalarTerm::value(
-                    scope
-                        .formal_values
-                        .get(slot)
-                        .copied()
-                        .flatten()
-                        .ok_or_else(invalid)?,
-                    scalar,
-                )
-            }
-            TypeReferenceNode::ConstExpression(handle) => {
-                lower_scalar_term(context, scope, *handle, Some(scalar))?.0
             }
             _ => return Err(invalid()),
         };
