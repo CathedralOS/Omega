@@ -1,14 +1,33 @@
 // Transitive program reachability, compressed sparse-row (`ClosedCallEdges`) call graph, builtin atomic preregistration, and symbol/generic-parameter scans.
 
 use super::*;
+use arena::FlatFnvMap;
+
+impl arena::FnvKey for MachineSource {
+    fn fnv1a_hash(self) -> u64 {
+        let (item, kind, index) = match self {
+            Self::Item(item) => (item, 0, 0),
+            Self::TraitDefault {
+                conformance_item,
+                index,
+            } => (conformance_item, 1, index),
+            Self::ConformanceMember {
+                conformance_item,
+                member_index,
+            } => (conformance_item, 2, member_index),
+        };
+        let owner = (item.arena_index(), item.generation()).fnv1a_hash();
+        arena::fnv1a_mix_u64(arena::fnv1a_mix_u32(owner, kind), index as u64)
+    }
+}
 
 /// Collects all `MachineSource`s transitively reachable from `entry_specialization` so
 /// preloaded bundled `core/` proof-only machines (e.g. `core/math/nat.omg` lemmas) are not
 /// lowered into the user module.
 pub(super) struct ReachableProgramInfo {
     pub(super) inactive_specs: Vec<bool>, // True for closed-call target specs not yet reached from a live root.
-    pub(super) sources: Vec<MachineSource>,
-    pub(super) symbols: Vec<u32>,
+    pub(super) sources: FlatFnvMap<MachineSource, ()>,
+    pub(super) symbols: FlatFnvMap<u32, ()>,
 }
 
 /// Only an operator trait bound to the selected const argument can justify
@@ -52,9 +71,16 @@ pub(super) fn collect_reachable_machine_sources(
     calling_policy_specs: &[super::super::SideTableCallingPolicySpec],
     seed_primary_file: bool,
 ) -> ReachableProgramInfo {
-    let mut reachable: Vec<MachineSource> = Vec::new();
+    let mut reachable = FlatFnvMap::new();
     let mut worklist: Vec<MachineSource> = Vec::new();
-    let mut all_symbols: Vec<u32> = Vec::new();
+    let mut all_symbols = FlatFnvMap::new();
+    let enqueue = |source,
+                   reachable: &mut FlatFnvMap<MachineSource, ()>,
+                   worklist: &mut Vec<MachineSource>| {
+        if reachable.insert(source, ()).is_none() {
+            worklist.push(source);
+        }
+    };
 
     let mut seed_source_id = primary_source_id;
     let mut entry_decl_source_id = None;
@@ -63,8 +89,7 @@ pub(super) fn collect_reachable_machine_sources(
         && let Some(entry_source) =
             context.machine_source_for_symbol(entry_row.declaration_symbol_id)
     {
-        reachable.push(entry_source);
-        worklist.push(entry_source);
+        enqueue(entry_source, &mut reachable, &mut worklist);
         if let Some(entry_decl) = context.machine_decl(entry_source) {
             let sid = entry_decl.name.source_span().source_id;
             entry_decl_source_id = Some(sid);
@@ -73,11 +98,8 @@ pub(super) fn collect_reachable_machine_sources(
             }
         }
         for &argument in context.prepared.specialization_type_args(spec) {
-            if let Some(candidate) = context.static_machine_source(argument)
-                && !reachable.contains(&candidate)
-            {
-                reachable.push(candidate);
-                worklist.push(candidate);
+            if let Some(candidate) = context.static_machine_source(argument) {
+                enqueue(candidate, &mut reachable, &mut worklist);
             }
         }
     }
@@ -103,9 +125,8 @@ pub(super) fn collect_reachable_machine_sources(
                         context, cand_decl,
                     ) || (!context.indexed.records.is_empty()
                         && super::super::indexed::is_theorem(context, cand_decl)));
-                if (in_primary || is_entry_file_law) && !reachable.contains(&candidate) {
-                    reachable.push(candidate);
-                    worklist.push(candidate);
+                if in_primary || is_entry_file_law {
+                    enqueue(candidate, &mut reachable, &mut worklist);
                 }
             }
         }
@@ -114,10 +135,7 @@ pub(super) fn collect_reachable_machine_sources(
     // or constant initializers referencing callable machines).
     for &extra_symbol in extra_root_symbols {
         if let Some(extra_source) = context.machine_source_for_symbol(extra_symbol) {
-            if !reachable.contains(&extra_source) {
-                reachable.push(extra_source);
-                worklist.push(extra_source);
-            }
+            enqueue(extra_source, &mut reachable, &mut worklist);
         } else if let Some(item) = context.item_for_symbol(extra_symbol)
             && let Item::Const(constant) = context.syntax.items.item(item)
         {
@@ -127,10 +145,7 @@ pub(super) fn collect_reachable_machine_sources(
             while let Some(&sym) = const_refs.get(cursor) {
                 cursor += 1;
                 if let Some(target) = context.machine_source_for_symbol(sym) {
-                    if !reachable.contains(&target) {
-                        reachable.push(target);
-                        worklist.push(target);
-                    }
+                    enqueue(target, &mut reachable, &mut worklist);
                 } else if let Some(next_item) = context.item_for_symbol(sym)
                     && let Item::Const(next_const) = context.syntax.items.item(next_item)
                 {
@@ -142,10 +157,8 @@ pub(super) fn collect_reachable_machine_sources(
     for spec in calling_policy_specs {
         if let Some(policy_source) =
             context.machine_source_for_symbol(spec.policy_member_symbol.raw())
-            && !reachable.contains(&policy_source)
         {
-            reachable.push(policy_source);
-            worklist.push(policy_source);
+            enqueue(policy_source, &mut reachable, &mut worklist);
         }
     }
     // Explicit providers are roots. A dependency default enters the worklist
@@ -156,10 +169,7 @@ pub(super) fn collect_reachable_machine_sources(
          candidate: MachineSource,
          requirement: Option<super::super::BoundaryRequirement>| {
             if explicit {
-                if !reachable.contains(&candidate) {
-                    reachable.push(candidate);
-                    worklist.push(candidate);
-                }
+                enqueue(candidate, &mut reachable, &mut worklist);
             } else if let Some(requirement) = requirement
                 && let Some(member) = context.resolved.boundary_member(requirement.signature)
             {
@@ -234,7 +244,7 @@ pub(super) fn collect_reachable_machine_sources(
     for &(symbol, candidate) in all_sources {
         if let Some(cand_decl) = context.machine_decl(candidate)
             && cand_decl.type_parameters.is_empty()
-            && !reachable.contains(&candidate)
+            && !reachable.contains_key(candidate)
         {
             let is_operator_in_primary = cand_decl.spelling.is_some()
                 && (cand_decl.is_public
@@ -244,32 +254,23 @@ pub(super) fn collect_reachable_machine_sources(
                 .iter()
                 .any(|cleanup| cleanup.raw() == symbol);
             if is_operator_in_primary || is_cleanup {
-                reachable.push(candidate);
-                worklist.push(candidate);
+                enqueue(candidate, &mut reachable, &mut worklist);
             }
         }
     }
 
     if reachable.is_empty() {
+        if seed_primary_file {
+            for &(_, source) in all_sources {
+                reachable.insert(source, ());
+            }
+        }
         return ReachableProgramInfo {
             inactive_specs: Vec::new(),
-            sources: if seed_primary_file {
-                all_sources.iter().map(|&(_, src)| src).collect()
-            } else {
-                Vec::new()
-            },
-            symbols: Vec::new(),
+            sources: reachable,
+            symbols: all_symbols,
         };
     }
-
-    let enqueue = |src: MachineSource,
-                   reachable: &mut Vec<MachineSource>,
-                   worklist: &mut Vec<MachineSource>| {
-        if !reachable.contains(&src) {
-            reachable.push(src);
-            worklist.push(src);
-        }
-    };
 
     // A primary helper retained for checking may have received an imported
     // callback only through a now-folded initializer.
@@ -280,7 +281,7 @@ pub(super) fn collect_reachable_machine_sources(
         };
         for &(callee, _, callback) in &context.prepared.initializer_callbacks {
             if let Some(helper) = selected_source(callee)
-                && reachable.contains(&helper)
+                && reachable.contains_key(helper)
                 && let Some(target) = selected_source(callback)
             {
                 enqueue(target, &mut reachable, &mut worklist);
@@ -311,6 +312,15 @@ pub(super) fn collect_reachable_machine_sources(
         }),
         &mut inactive_specs,
     );
+    // Group symbol aliases by the machine source they resolve to.
+    // Link in reverse so each source still visits slots in preparation order.
+    let mut first_slot = FlatFnvMap::new();
+    let mut next_slot = vec![None; context.prepared.specs.len()];
+    for (slot, spec) in context.prepared.specs.iter().enumerate().rev() {
+        if let Some(source) = context.machine_source_for_symbol(spec.declaration_symbol_id) {
+            next_slot[slot] = first_slot.insert(source, slot);
+        }
+    }
     let mut pending: Vec<usize> = Vec::new();
     let mut referenced_symbols: Vec<u32> = Vec::new();
     while let Some(source) = worklist.pop() {
@@ -321,36 +331,23 @@ pub(super) fn collect_reachable_machine_sources(
         // particular, a shared generic helper may have other specializations
         // for defaults selected by entirely different target packages.
         pending.clear();
-        if !inactive_specs.is_empty() {
-            for (slot, spec) in context.prepared.specs.iter().enumerate() {
-                // Only a default-provider roster splits one source across
-                // competing targets. Otherwise every prepared application of
-                // the reachable source contributes its closed calls.
-                if (default_methods.is_empty()
-                    || spec.type_args.is_empty()
-                    || !inactive_specs[slot]
-                    || Some(SpecId::from_zero_based(slot)) == entry_spec)
-                    && context.machine_source_for_symbol(spec.declaration_symbol_id) == Some(source)
-                {
-                    pending.push(slot);
-                }
-            }
-        }
-        // Any static callback machine passed by symbol in a specialization of this
-        // reachable machine (e.g. `scalar_bound::<inspect>`, `compact_length_field::<Measure, Write>`)
-        // is reachable from this machine.
-        for spec_slot in 0..context.prepared.specialization_count() {
+        let mut current = first_slot.get(source).copied();
+        while let Some(spec_slot) = current {
+            current = next_slot[spec_slot];
             let spec_id = SpecId::from_zero_based(spec_slot);
             let spec_entry = context.prepared.specs[spec_slot];
-            if (!default_methods.is_empty()
+            // Only default providers split one source across competing targets.
+            // Test liveness here because earlier worklist entries can activate slots.
+            if !default_methods.is_empty()
                 && !inactive_specs.is_empty()
                 && !spec_entry.type_args.is_empty()
                 && inactive_specs[spec_slot]
-                && Some(spec_id) != entry_spec)
-                || context.machine_source_for_symbol(spec_entry.declaration_symbol_id)
-                    != Some(source)
+                && Some(spec_id) != entry_spec
             {
                 continue;
+            }
+            if !inactive_specs.is_empty() {
+                pending.push(spec_slot);
             }
             // A generic call through an implementation binder names a trait
             // requirement in the syntax. Preparation knows the selected member
@@ -467,10 +464,9 @@ pub(super) fn collect_reachable_machine_sources(
         let mut cursor = 0;
         while let Some(&sym) = referenced_symbols.get(cursor) {
             cursor += 1;
-            if all_symbols.contains(&sym) {
+            if all_symbols.insert(sym, ()).is_some() {
                 continue;
             }
-            all_symbols.push(sym);
             referenced_symbols.extend(
                 context
                     .checked_numeric
@@ -522,8 +518,8 @@ pub(super) fn collect_reachable_machine_sources(
     // Prepared calls may reach a provider implementation directly. Its
     // declared requirement still owns the contract and any issuer routes.
     for (member, implementation) in default_methods {
-        if reachable.contains(&implementation) && !all_symbols.contains(&member) {
-            all_symbols.push(member);
+        if reachable.contains_key(implementation) {
+            all_symbols.insert(member, ());
         }
     }
     ReachableProgramInfo {

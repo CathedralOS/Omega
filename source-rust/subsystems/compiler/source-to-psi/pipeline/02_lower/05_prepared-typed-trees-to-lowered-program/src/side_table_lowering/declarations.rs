@@ -491,13 +491,13 @@ pub(crate) fn lower_declarations_and_signatures(
             && Some(machine_decl.name.source_span().source_id) != primary_source_id;
         if is_imported_boundary
             && let Some(ref info) = reachable_info
-            && !info.symbols.contains(&symbol_id)
+            && !info.symbols.contains_key(symbol_id)
             && !SymbolId::new(symbol_id)
                 .and_then(|symbol| context.resolved.machine_overload(symbol))
                 .is_some_and(|overload| {
                     context.resolved.machine_overloads.iter().any(|member| {
                         member.group == overload.group
-                            && info.symbols.contains(&member.machine_symbol.raw())
+                            && info.symbols.contains_key(member.machine_symbol.raw())
                     })
                 })
         {
@@ -647,7 +647,7 @@ pub(crate) fn lower_declarations_and_signatures(
                         .boundary_member(signature)
                         .is_some_and(|member| {
                             extra_root_symbols.contains(&member.raw())
-                                || info.symbols.contains(&member.raw())
+                                || info.symbols.contains_key(member.raw())
                         })
                 })
         });
@@ -722,7 +722,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 && let Some(ref info) = reachable_info
                 && !member_symbol.is_some_and(|member| {
                     extra_root_symbols.contains(&member.raw())
-                        || info.symbols.contains(&member.raw())
+                        || info.symbols.contains_key(member.raw())
                 })
             {
                 continue;
@@ -1083,7 +1083,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 continue;
             }
             if let Some(reachable) = reachable_sources
-                && !reachable.contains(&source)
+                && !reachable.contains_key(source)
             {
                 continue;
             }
@@ -1167,7 +1167,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 continue;
             }
             if let Some(reachable) = reachable_sources
-                && !reachable.contains(&source)
+                && !reachable.contains_key(source)
             {
                 continue;
             }
@@ -1220,7 +1220,7 @@ pub(crate) fn lower_declarations_and_signatures(
         // not directly registered in `prepared.specs`.
         for &(symbol_id, source) in &machine_sources {
             if let Some(reachable) = reachable_sources
-                && !reachable.contains(&source)
+                && !reachable.contains_key(source)
             {
                 continue;
             }

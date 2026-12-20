@@ -1010,6 +1010,73 @@ fn imported_entry_machine_does_not_prune_primary_source_machines_without_main() 
 }
 
 #[test]
+fn reachability_follows_every_application_of_a_source_and_only_its_callbacks() {
+    use prepared_source::side_table::{PreparedCallTarget, encode_spec_symbol};
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let items = ["apply", "first", "second", "unused", "target"].map(|name| {
+        syntax.push_root_item(Item::Machine(Machine {
+            name: test_ident(name),
+            ..Default::default()
+        }))
+    });
+    let dense = syntax.dense_index();
+    let resolved = ResolvedSideTable::from_dense_index(&dense);
+    let typed = TypedSideTable::from_counts(TypedSideTableCounts {
+        item_count: dense.items.len(),
+        expression_count: 0,
+        statement_count: 0,
+        type_reference_count: 0,
+        symbol_count: items.len() + 1,
+    });
+    for with_closed_call in [false, true] {
+        let mut prepared = PreparedSideTable::new();
+        let entry = prepared
+            .register_specialization(1, 0, false, &[encode_spec_symbol(2).unwrap()], 0, 1)
+            .unwrap();
+        let target = prepared
+            .register_monomorphic_specialization(5, 4, false, 0, 0)
+            .unwrap();
+        let second = prepared
+            .register_specialization(1, 0, false, &[encode_spec_symbol(3).unwrap()], 0, 1)
+            .unwrap();
+        prepared
+            .register_specialization(4, 3, false, &[encode_spec_symbol(5).unwrap()], 0, 1)
+            .unwrap();
+        if with_closed_call {
+            assert!(prepared.record_closed_call(
+                second,
+                0,
+                PreparedCallTarget::Machine { spec_id: target }
+            ));
+        }
+        let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+        let mut sources = Vec::new();
+        for (position, item) in items.into_iter().enumerate() {
+            let symbol = position as u32 + 1;
+            context.bind_symbol_item(symbol, item);
+            sources.push((symbol, MachineSource::Item(item)));
+        }
+        let reached = collect_reachable_machine_sources(
+            &context,
+            Some(entry),
+            None,
+            &sources,
+            &[],
+            &[],
+            &[],
+            false,
+        );
+        for (position, expected) in [true, true, true, false, with_closed_call]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(reached.sources.contains_key(sources[position].1), expected);
+        }
+    }
+}
+
+#[test]
 fn closed_call_edges_csr_preserves_sparse_fanout_and_inactive_marks() {
     let raw_edges = [(0usize, 2usize), (2, 1), (0, 3), (2, 3)];
     let mut inactive = vec![false; 4];
