@@ -224,8 +224,8 @@ machine entry_info(
                                                                                                 move out_name,
                                                                                                 move out_sha,
                                                                                                 "main_ocreq.epsilon",
-                                                                                                18833u64,
-                                                                                                "7844cc632ba0eedc55e8c6f4357b6cc3fedfd65f3be0ee00ca3127794c28f34a"
+                                                                                                19366u64,
+                                                                                                "8c4029b516b5a0e2917f34ee2090d1c4dddcc93e6c74ed90a98303721d9f39d2"
                                                                                             )
                                                                                     }
                                                                             }

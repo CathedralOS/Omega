@@ -12,14 +12,16 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 // the execution adapter, and the Epsilon execution receipt.
 // Matches `tests/bootstrap/interpreted/gate_lib.py`.
 
-public const EPSILON_COMPILER_LEN: u64 = 647998u64;
+public const EPSILON_COMPILER_LEN: u64 = 648065u64;
 public const EXECUTION_ADAPTER_LEN: u64 = 2150u64;
-public const EPSILON_RECEIPT_LEN: u64 = 735571u64;
+// The executable gate uses the profile 2 ConstructionBytesV1 receipt.
+// Rebuild it with the execution adapter when the evaluator closure changes.
+public const EPSILON_RECEIPT_LEN: u64 = 736391u64;
 
 public machine epsilon_compiler_sha256_hex(
 ) -> @[u8]
     reaches none {
-    "8f2bee6d063bc4a3acd3cb2f4019d674c0617d0ab97ca569cea12092c312cff5"
+    "e264686391338b8208e8225161b9442f1c7acd2f4f1d97c44aabc4d340f62869"
 }
 
 public machine execution_adapter_sha256_hex(
@@ -31,7 +33,7 @@ public machine execution_adapter_sha256_hex(
 public machine epsilon_receipt_sha256_hex(
 ) -> @[u8]
     reaches none {
-    "a69cdca52de72141de9e421ddaebfca4ab15bd95eceb68e10ace2b347cdb7126"
+    "b16ce945b5c8771805b72348521528d9cd445e40b9ebcf9727b08e7bef2c7223"
 }
 
 public data CompilerPin [copy] {
