@@ -57,6 +57,32 @@ machine OmegaScalarCompiler::decode_entry_bounds(@mutable self, source: @[u8], s
     }
     machine unsupported_exit(start: i32) { self.record_incomplete(4, start); return 0; }
     machine predicate(offset: i32, expression: i32, site: i32) {
+        transition self.byte_observations[self.state_owners[state_index]] {
+            OmegaByteObservation::LoadU32Le -> word_extent(4, site)
+            OmegaByteObservation::LoadU64Le -> word_extent(8, site)
+            _ -> ordinary(offset, expression, site)
+        }
+    }
+    // Both exact catalog spellings require embed(offset) + width <= embed(bytes.length).
+    // Keep that mathematical sum as a term for substitution at every call.
+    machine word_extent(width: i32, site: i32) {
+        transition (self.bound_total < 16384) && (self.equation_term_count <= 16381) {
+            true -> save_word(width, self.state_first_parameter(state_index), self.equation_term_count)
+            _ -> unsupported_exit(site)
+        }
+    }
+    machine save_word(width: i32, bytes: i32, term: i32) {
+        self.equation_terms[term] = OmegaEquationTerm::Parameter(bytes + 1);
+        self.equation_terms[term + 1] = OmegaEquationTerm::Constant(width);
+        self.equation_terms[term + 2] = OmegaEquationTerm::Addition(term, term + 1);
+        self.equation_term_count = term + 3;
+        self.entry_bounds[self.bound_total].root = bytes;
+        self.entry_bounds[self.bound_total].offset = 8;
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::SliceExtent(term + 2, OmegaSumRelation::AtMost, 64);
+        self.bound_total = self.bound_total + 1;
+        transition true { true -> next(1) }
+    }
+    machine ordinary(offset: i32, expression: i32, site: i32) {
         transition self.decode_entry_predicate(source, state_index, expression, site) {
             1 -> next(offset + 1)
             _ -> 0

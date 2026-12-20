@@ -6,6 +6,8 @@ data OmegaByteObservation {
     case NoNul;
     case AsciiOnly;
     case NonEmpty;
+    case LoadU32Le;
+    case LoadU64Le;
     case TrailingZerosU64;
     case TrailingZerosU32;
     case LeadingZerosU64;
@@ -105,6 +107,31 @@ machine OmegaScalarCompiler::byte_observation(@mutable self, source: @[u8], item
     machine non_empty(name: OmegaRelativeSpan) {
         transition self.span_equals(source, name.start, name.end, "non_empty") {
             1 -> OmegaByteObservation::NonEmpty
+            _ -> word_load(name)
+        }
+    }
+    machine word_load(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "load_u32_le") {
+            1 -> word_signature(OmegaByteObservation::LoadU32Le)
+            _ -> wide_word(name)
+        }
+    }
+    machine wide_word(name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "load_u64_le") {
+            1 -> word_signature(OmegaByteObservation::LoadU64Le)
+            _ -> OmegaByteObservation::Absent
+        }
+    }
+    machine word_signature(kind: OmegaByteObservation) {
+        let state: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(item.first_state)];
+        transition (item.state_count == 1) && (state.parameter_count == 2) && (state.requirement_count == 1) {
+            true -> word_requirement(kind, self.parser.requirements[state.first_requirement])
+            _ -> OmegaByteObservation::Absent
+        }
+    }
+    machine word_requirement(kind: OmegaByteObservation, row: OmegaRequirementSyntax) {
+        transition row.direction {
+            OmegaPredicateDirection::Entry -> kind
             _ -> OmegaByteObservation::Absent
         }
     }

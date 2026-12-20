@@ -10,7 +10,7 @@ use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-// Run the four sealed core byte observations against actual Alpha byte views.
+// Run the sealed core byte operations against actual Alpha byte views.
 machine encode_core_pair(
     state: |run|::StoreAndEncoderOutcome,
     case_name: @[u8],
@@ -607,8 +607,104 @@ machine populate_all(
         false,
         1i32
     );
-    encode_core_pair(
+    let s23: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s22,
+        "load-u64-unaligned",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; match |obs|::load_u64_le(@frame[..9],1u64) == 9801809734754566657u64 {true->42,_->7}}",
+        catalog,
+        "collections/byte_observation.omg",
+        1u32,
+        false,
+        "",
+        true,
+        42i32
+    );
+    let s24: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s23,
+        "load-u32-subview",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; match |obs|::load_u32_le(@frame[1..5],0u64) == 2214789633u32 {true->42,_->7}}",
+        catalog,
+        "collections/byte_observation.omg",
+        1u32,
+        false,
+        "",
+        true,
+        42i32
+    );
+    let s25: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s24,
+        "load-past-view",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; match |obs|::load_u64_le(@frame[..8],1u64) == 9801809734754566657u64 {true->42,_->7}}",
+        catalog,
+        "collections/byte_observation.omg",
+        1u32,
+        false,
+        "",
+        false,
+        2i32
+    );
+    let s26: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s25,
+        "load-u32-past-end",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; match |obs|::load_u32_le(@frame[1..5],1u64) == 2214789633u32 {true->42,_->7}}",
+        catalog,
+        "collections/byte_observation.omg",
+        1u32,
+        false,
+        "",
+        false,
+        2i32
+    );
+    let s27: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s26,
+        "load-offset-overflow",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; match |obs|::load_u64_le(@frame[..],18446744073709551615u64) == 9801809734754566657u64 {true->42,_->7}}",
+        catalog,
+        "collections/byte_observation.omg",
+        1u32,
+        false,
+        "",
+        false,
+        2i32
+    );
+    let s28: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s27,
+        "load-offset-unproved",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine read(bytes:@[u8],offset:u64)->u64 {|obs|::load_u64_le(bytes,offset)}machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; match read(@frame[..9],1u64) == 9801809734754566657u64 {true->42,_->7}}",
+        catalog,
+        "collections/byte_observation.omg",
+        1u32,
+        false,
+        "",
+        false,
+        2i32
+    );
+    let s29: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s28,
+        "load-from-wrong-file",
+        "use {omega}/language/core/other.omg as obs;machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; match |obs|::load_u32_le(@frame[1..5],0u64) == 2214789633u32 {true->42,_->7}}",
+        catalog,
+        "other.omg",
+        1u32,
+        false,
+        "",
+        false,
+        1i32
+    );
+    let s30: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s29,
+        "load-through-proved-offset",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine read(bytes:@[u8],offset:u64)->u64 requires bytes.length >= 8u64, offset <= bytes.length - 8u64 {|obs|::load_u64_le(bytes,offset)}machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; match read(@frame[..9],1u64) == 9801809734754566657u64 {true->42,_->7}}",
+        catalog,
+        "collections/byte_observation.omg",
+        1u32,
+        false,
+        "",
+        true,
+        42i32
+    );
+    encode_core_pair(
+        move s30,
         "integer-primitive-wrong-signature",
         "use {omega}/language/core/numeric/integer.omg as ints;machine main()->u8 { match |ints|::trailing_zeros_u32(1u8) == 0u8 { true -> 42, _ -> 7 } }",
         "public machine trailing_zeros_u32(value: u8) -> u8 reaches none;\n",
