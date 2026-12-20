@@ -214,7 +214,14 @@ machine read_slice(
                     false,
                 branch && !append_slice(out_header, out_edges, index, term.false_target_block, base, count) -> false,
                 _ -> {
-                    nodes[index] = Node { start: start, count: out_header.edge_count -| start, .. };
+                    nodes[index] = Node {
+                        start: start,
+                        count: out_header.edge_count -| start,
+                        discovery: 0,
+                        low: 0,
+                        active: false,
+                        ordered: false
+                    };
                     read_slice(terms, base, count, index + 1, nodes, out_conditional, out_header, out_edges)
                 }
             }
@@ -258,7 +265,7 @@ machine visit_slice(
     transition {
         id >= n || depth >= n -> false,
         _ -> {
-            frames[depth] = Visit { block: id, .. };
+            frames[depth] = Visit { block: id, next: 0 };
             transition {
                 ordering -> {
                     nodes[id].ordered = true;

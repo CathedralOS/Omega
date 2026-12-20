@@ -1037,6 +1037,55 @@ public machine test_call_result_words_interfere_and_reach_return(
     require_ok(|allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound) != |bound_ir|::ALLOC_OK);
 }
 
+public machine test_function_boundaries_retire_parameters_and_sparse_results(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    crashes? Trap {
+    build_two_param_add_and_call(|selected_ir|::SEL_ARCH_AARCH64, @mutable bufs.selected);
+    let last: u64 = |selected_ir|::MAX_SELECTED_VREGS - 1;
+    bufs.selected.vreg_count = last;
+    bufs.selected.instructions[1].high_result_vreg = last;
+    bufs.selected.terminators[0].high_result_vreg = last;
+
+    // The second function redefines the upper result as its only value.
+    bufs.selected.function_count = 2;
+    bufs.selected.block_count = 2;
+    bufs.selected.instruction_count = 3;
+    bufs.selected.functions[1] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 2,
+        entry_block_id: 2,
+        blocks_start: 1,
+        blocks_len: 1,
+        ..
+    };
+    bufs.selected.blocks[1] = |selected_ir|::SelectedBlockEntry { block_id: 2, instructions_start: 2, instructions_len: 1, .. };
+    bufs.selected.instructions[2] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: last,
+        immediate_value: 42,
+        ..
+    };
+    bufs.selected.terminators[1] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: last,
+        ..
+    };
+    let valid: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
+    require_ok(valid == |bound_ir|::ALLOC_OK && bufs.bound.admitted && bufs.bound.allocated_vreg_count == 6);
+    require_ok(bufs.bound.terminators[1].condition_preg == bufs.bound.instructions[2].destination_preg);
+
+    // Neither the previous parameter nor the old upper result is in scope.
+    bufs.selected.terminators[1].condition_vreg = 1;
+    let parameter: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
+    require_ok(parameter == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG && !bufs.bound.admitted && bufs.bound.refusal_site == 1);
+    bufs.selected.terminators[1].condition_vreg = last;
+    bufs.selected.instructions[2].destination_vreg = 1;
+    let upper: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
+    require_ok(upper == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG && !bufs.bound.admitted && bufs.bound.refusal_site == 1);
+}
+
 public machine test_indirect_result_reserves_storage_and_shifts_only_x86_arguments(
     bufs: @mutable AllocateTestBuffers
 )

@@ -113,51 +113,31 @@ public machine test_wired_all_wasm_direct_modules()
 
 machine fill_large_loop_cfg(
     terms: @mutable [|ir|::AbstractTerminatorEntry],
-    i: u64,
+    block_index: u64,
     count: u64
 )
-    requires i <= count && count <= terms.length && count >= 4u64
-    terminates by count - i {
-    transition i < count {
+    requires block_index <= count && count <= terms.length && count >= 4u64
+    terminates by count - block_index {
+    transition block_index < count {
         false -> {},
         true -> {
-            let last: u64 = count - 1u64;
-            let pre_last: u64 = count - 2u64;
-            match i == 0u64 {
-                true -> {
-                    terms[0u64] = |ir|::AbstractTerminatorEntry {
+            let terminator: |ir|::AbstractTerminatorEntry = match {
+                block_index == 0 || block_index == count - 2 ->
+                    |ir|::AbstractTerminatorEntry {
                         terminator_kind: |ir|::ADMIT_TERM_BRANCH,
-                        true_target_block: 2u64,
-                        false_target_block: last + 1u64,
+                        true_target_block: 2,
+                        false_target_block: count,
                         ..
-                    };
-                },
-                false ->
-                    match i == pre_last {
-                        true -> {
-                            terms[i] = |ir|::AbstractTerminatorEntry {
-                                terminator_kind: |ir|::ADMIT_TERM_BRANCH,
-                                true_target_block: 2u64,
-                                false_target_block: last + 1u64,
-                                ..
-                            };
-                        },
-                        false ->
-                            match i == last {
-                                true -> {
-                                    terms[i] = |ir|::AbstractTerminatorEntry { terminator_kind: |ir|::ADMIT_TERM_RETURN_UNIT, .. };
-                                },
-                                false -> {
-                                    terms[i] = |ir|::AbstractTerminatorEntry {
-                                        terminator_kind: |ir|::ADMIT_TERM_JUMP,
-                                        true_target_block: i + 2u64,
-                                        ..
-                                    };
-                                }
-                            }
+                    },
+                block_index == count - 1 -> |ir|::AbstractTerminatorEntry { terminator_kind: |ir|::ADMIT_TERM_RETURN_UNIT, .. },
+                _ -> |ir|::AbstractTerminatorEntry {
+                        terminator_kind: |ir|::ADMIT_TERM_JUMP,
+                        true_target_block: block_index + 2,
+                        ..
                     }
             };
-            fill_large_loop_cfg(terms, i + 1u64, count)
+            terms[block_index] = terminator;
+            fill_large_loop_cfg(terms, block_index + 1, count)
         }
     }
 }

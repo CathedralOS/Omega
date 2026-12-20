@@ -212,7 +212,15 @@ machine install_slices(
     transition i < block_offsets.length {
         true -> {
             let block: u64 = block_offsets[i];
-            plan_rows[i] = Block { offset: block, .. };
+            plan_rows[i] = Block {
+                offset: block,
+                first: 0,
+                opens: 0,
+                closes: 0,
+                depth: 0,
+                forward_height: 0,
+                loop_height: 0
+            };
             match block < plan_position.length {
                 true -> {
                     plan_position[block] = i;
