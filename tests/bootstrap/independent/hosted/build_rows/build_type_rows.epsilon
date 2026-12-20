@@ -51,10 +51,10 @@ machine Main::main(@mutable self) {
     // A reference to a late array must stay in the shared-reference band.
     let borrowed: @[u8] = "machine read(a:@[u8;8]){}";
     self.compiler.parser.sources.single(borrowed.len);
-    self.compiler.parser.type_reference_count = 262141;
+    self.compiler.parser.type_reference_count = 524285;
     self.compiler.parser.append_unit(borrowed, 0);
     self.complete();
-    assert self.compiler.parser.type_reference_count == 262144;
+    assert self.compiler.parser.type_reference_count == 524288;
     let reference: i32 = self.compiler.scalar_type(borrowed, self.compiler.parser.machine_parameters[0].type_reference);
     let second: i32 = omega_array_reference_row(reference);
     assert second == 16385;
@@ -64,10 +64,10 @@ machine Main::main(@mutable self) {
 
     self.compiler.parser.reset_syntax();
     self.compiler.parser.build_type_pool_active = 1;
-    self.compiler.parser.type_reference_count = 262143;
+    self.compiler.parser.type_reference_count = 524287;
     self.compiler.parser.append_unit(source, 0);
-    assert self.compiler.parser.resource_limit == 262144;
-    assert self.compiler.parser.resource_requested == 262145;
+    assert self.compiler.parser.resource_limit == 524288;
+    assert self.compiler.parser.resource_requested == 524289;
 
     self.compiler.parser.reset_syntax();
     self.compiler.parser.build_type_pool_active = 1;
@@ -76,7 +76,10 @@ machine Main::main(@mutable self) {
     let mark: OmegaDeferredExpressionMark = self.compiler.parser.capture_deferred_expression_mark();
     self.compiler.parser.append_unit(source, 0);
     self.complete();
+    // The final Build handle overlaps the final retained parameter shape.
+    self.compiler.construction.arrays[49151].count = 17;
     assert self.compiler.array_count(source, 65535) == 42;
+    assert self.compiler.array_element_kind(source, 65535) == self.compiler.integer_carrier("u16", 0, 3);
     self.compiler.parser.apply_deferred_expression_mark(mark);
     assert self.compiler.parser.build_array_count == 49151;
     self.compiler.parser.append_unit(source, 0);
@@ -86,6 +89,7 @@ machine Main::main(@mutable self) {
     assert self.compiler.parser.resource_requested == 49153;
     self.compiler.parser.reset_syntax();
     assert self.compiler.parser.build_array_count == 0;
+    assert self.compiler.array_count(source, 65535) == 17;
     self.type_edges();
     self.domain_requirement();
     self.console.exit_process(42);
@@ -103,26 +107,41 @@ machine Main::type_edges(@mutable self) {
     assert self.compiler.parser.type_aliases[0].target == 131072;
     assert self.compiler.parser.type_reference_count == 131073;
 
+    // A later file can declare a typed constant past the old shared
+    // ceiling. Its type keeps the original index across the file boundary.
+    let files: @[u8] = "data Byte=u8;public const LIFECYCLE_OP_VIEW: u8 = 2u8;";
+    self.compiler.parser.sources.single(files.len);
+    self.compiler.parser.begin_unit_set(1);
+    self.compiler.parser.type_reference_count = 262143;
+    self.compiler.parser.append_unit(files[0..13], 0);
+    self.complete();
+    self.compiler.parser.root_count = 0;
+    self.compiler.parser.append_unit(files, 13);
+    self.complete();
+    assert self.compiler.parser.type_aliases[0].target == 262143;
+    assert self.compiler.parser.consts[0].type_reference == 262144;
+    assert self.compiler.parser.type_reference_count == 262145;
+
     // A parameter or a case payload can own the final type row. Their
     // backing tables must cover every index admitted by the type guard.
     let param: @[u8] = "machine take(a:u8){}";
     self.compiler.parser.sources.single(param.len);
     self.compiler.parser.begin_unit_set(1);
-    self.compiler.parser.type_reference_count = 262143;
-    self.compiler.parser.machine_parameter_count = 262143;
+    self.compiler.parser.type_reference_count = 524287;
+    self.compiler.parser.machine_parameter_count = 524287;
     self.compiler.parser.append_unit(param, 0);
     self.complete();
-    assert self.compiler.parser.machine_parameter_count == 262144;
-    assert self.compiler.parser.machine_parameters[262143].type_reference == 262143;
+    assert self.compiler.parser.machine_parameter_count == 524288;
+    assert self.compiler.parser.machine_parameters[524287].type_reference == 524287;
     let field: @[u8] = "data Tag { case Value(byte:u8); }";
     self.compiler.parser.sources.single(field.len);
     self.compiler.parser.begin_unit_set(1);
-    self.compiler.parser.type_reference_count = 262143;
-    self.compiler.parser.data_payload_field_count = 262143;
+    self.compiler.parser.type_reference_count = 524287;
+    self.compiler.parser.data_payload_field_count = 524287;
     self.compiler.parser.append_unit(field, 0);
     self.complete();
-    assert self.compiler.parser.data_payload_field_count == 262144;
-    assert self.compiler.parser.data_payload_fields[262143].type_reference == 262143;
+    assert self.compiler.parser.data_payload_field_count == 524288;
+    assert self.compiler.parser.data_payload_fields[524287].type_reference == 524287;
 }
 
 // The Build parser can defer a Product machine body, but a service
