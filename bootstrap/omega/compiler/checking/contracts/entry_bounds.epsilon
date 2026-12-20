@@ -2293,18 +2293,86 @@ machine OmegaScalarCompiler::prove_call_bounds(
     machine field_variable_sum_args(index: i32, bound: OmegaEntryBound, a_arg: i32, b_arg: i32, l_arg: i32, relation: OmegaSumRelation) {
         transition (stable_only == 0) || ((self.stable_bound_argument(state_index, b_arg) == 1) &&
             (self.stable_bound_argument(state_index, l_arg) == 1)) {
-            true -> field_variable_sum_resolve(index, bound, relation,
-                self.resolve_field_arg_root(a_arg, bound.field), self.resolve_field_arg_offset(a_arg, bound.offset, bound.field),
-                self.resolve_field_arg_root(b_arg, bound.right_field), self.resolve_field_arg_offset(b_arg, bound.right_offset, bound.right_field),
-                self.resolve_field_arg_root(l_arg, bound.ceiling_high), self.resolve_field_arg_offset(l_arg, bound.maximum, bound.ceiling_high))
+            true -> field_variable_sum_pick_a(index, bound, a_arg, b_arg, l_arg, relation)
             _ -> unsupported()
         }
     }
+    machine field_variable_sum_pick_a(index: i32, bound: OmegaEntryBound, a_arg: i32, b_arg: i32, l_arg: i32, relation: OmegaSumRelation) {
+        transition (bound.field < 0) && (a_arg >= 0) {
+            true -> field_variable_sum_kind_a(index, bound, a_arg, b_arg, l_arg, relation)
+            _ -> field_variable_sum_pick_b(index, bound, b_arg, l_arg, relation,
+                self.resolve_field_arg_root(a_arg, bound.field),
+                self.resolve_field_arg_offset(a_arg, bound.offset, bound.field),
+                bound.field)
+        }
+    }
+    machine field_variable_sum_kind_a(index: i32, bound: OmegaEntryBound, a_arg: i32, b_arg: i32, l_arg: i32, relation: OmegaSumRelation) {
+        transition self.value_kinds[a_arg] {
+            OmegaCheckedValueKind::Place -> field_variable_sum_place_a(index, bound, a_arg, b_arg, l_arg, relation)
+            _ -> field_variable_sum_pick_b(index, bound, b_arg, l_arg, relation,
+                self.resolve_field_arg_root(a_arg, bound.field),
+                self.resolve_field_arg_offset(a_arg, bound.offset, bound.field),
+                bound.field)
+        }
+    }
+    machine field_variable_sum_place_a(index: i32, bound: OmegaEntryBound, a_arg: i32, b_arg: i32, l_arg: i32, relation: OmegaSumRelation) {
+        transition (self.place_fields[a_arg] >= 0) && (self.place_offsets[a_arg] >= 0) && (self.place_indirect[a_arg] == 0) {
+            true -> field_variable_sum_pick_b(index, bound, b_arg, l_arg, relation,
+                self.place_roots[a_arg], self.place_offsets[a_arg], self.place_fields[a_arg])
+            _ -> field_variable_sum_pick_b(index, bound, b_arg, l_arg, relation,
+                self.resolve_field_arg_root(a_arg, bound.field),
+                self.resolve_field_arg_offset(a_arg, bound.offset, bound.field),
+                bound.field)
+        }
+    }
+    machine field_variable_sum_pick_b(index: i32, bound: OmegaEntryBound, b_arg: i32, l_arg: i32, relation: OmegaSumRelation,
+        a_root: i32, a_off: i32, a_fld: i32) {
+        transition (bound.right_field < 0) && (b_arg >= 0) {
+            true -> field_variable_sum_kind_b(index, bound, b_arg, l_arg, relation, a_root, a_off, a_fld)
+            _ -> field_variable_sum_resolve(index, bound, relation,
+                a_root, a_off, a_fld,
+                self.resolve_field_arg_root(b_arg, bound.right_field),
+                self.resolve_field_arg_offset(b_arg, bound.right_offset, bound.right_field),
+                bound.right_field,
+                self.resolve_field_arg_root(l_arg, bound.ceiling_high),
+                self.resolve_field_arg_offset(l_arg, bound.maximum, bound.ceiling_high))
+        }
+    }
+    machine field_variable_sum_kind_b(index: i32, bound: OmegaEntryBound, b_arg: i32, l_arg: i32, relation: OmegaSumRelation,
+        a_root: i32, a_off: i32, a_fld: i32) {
+        transition self.value_kinds[b_arg] {
+            OmegaCheckedValueKind::Place -> field_variable_sum_place_b(index, bound, b_arg, l_arg, relation, a_root, a_off, a_fld)
+            _ -> field_variable_sum_resolve(index, bound, relation,
+                a_root, a_off, a_fld,
+                self.resolve_field_arg_root(b_arg, bound.right_field),
+                self.resolve_field_arg_offset(b_arg, bound.right_offset, bound.right_field),
+                bound.right_field,
+                self.resolve_field_arg_root(l_arg, bound.ceiling_high),
+                self.resolve_field_arg_offset(l_arg, bound.maximum, bound.ceiling_high))
+        }
+    }
+    machine field_variable_sum_place_b(index: i32, bound: OmegaEntryBound, b_arg: i32, l_arg: i32, relation: OmegaSumRelation,
+        a_root: i32, a_off: i32, a_fld: i32) {
+        transition (self.place_fields[b_arg] >= 0) && (self.place_offsets[b_arg] >= 0) && (self.place_indirect[b_arg] == 0) {
+            true -> field_variable_sum_resolve(index, bound, relation,
+                a_root, a_off, a_fld,
+                self.place_roots[b_arg], self.place_offsets[b_arg], self.place_fields[b_arg],
+                self.resolve_field_arg_root(l_arg, bound.ceiling_high),
+                self.resolve_field_arg_offset(l_arg, bound.maximum, bound.ceiling_high))
+            _ -> field_variable_sum_resolve(index, bound, relation,
+                a_root, a_off, a_fld,
+                self.resolve_field_arg_root(b_arg, bound.right_field),
+                self.resolve_field_arg_offset(b_arg, bound.right_offset, bound.right_field),
+                bound.right_field,
+                self.resolve_field_arg_root(l_arg, bound.ceiling_high),
+                self.resolve_field_arg_offset(l_arg, bound.maximum, bound.ceiling_high))
+        }
+    }
     machine field_variable_sum_resolve(index: i32, bound: OmegaEntryBound, relation: OmegaSumRelation,
-        a_root: i32, a_off: i32, b_root: i32, b_off: i32, l_root: i32, l_off: i32) {
+        a_root: i32, a_off: i32, a_fld: i32, b_root: i32, b_off: i32, b_fld: i32, l_root: i32, l_off: i32) {
         transition (a_root >= 0) && (a_off >= 0) && (b_root >= 0) && (b_off >= 0) && (l_root >= 0) && (l_off >= 0) &&
             (self.prove_field_variable_sum(state_index, before,
-                a_root, a_off, bound.field, b_root, b_off, bound.right_field,
+                a_root, a_off, a_fld, b_root, b_off, b_fld,
                 l_root, l_off, bound.ceiling_high, relation, guard, truth) == 1) {
             true -> requirement(index + 1)
             _ -> unsupported()

@@ -1,0 +1,12 @@
+machine affine_add(offset: i64, lit: i64, coeff: i64) -> i128 {
+    (offset as i128) + ((lit as i128) * (coeff as i128))
+}
+machine affine_sub(offset: i64, lit: i64, coeff: i64) -> i128 {
+    (offset as i128) - ((lit as i128) * (coeff as i128))
+}
+public machine main() -> u8 {
+    let a: i128 = affine_add(2i64, 5i64, 8i64);
+    let b: i128 = affine_sub(50i64, 2i64, 4i64);
+    let _c: i128 = affine_add(9223372036854775807i64, -9223372036854775808i64, -9223372036854775808i64);
+    match a == 42i128 && b == 42i128 { true -> 42u8, false -> 1u8 }
+}

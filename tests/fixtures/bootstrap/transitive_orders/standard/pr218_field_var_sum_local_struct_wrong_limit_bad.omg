@@ -1,0 +1,27 @@
+data Op [copy] {
+    input_start: u64;
+    input_len: u64;
+}
+data Cat [copy] {
+    pos_pool_len: u64;
+    other_len: u64;
+    ops: [Op; 4];
+}
+machine use_slice(cat: @Cat, base: u64, len: u64) -> u64
+    requires cat.pos_pool_len <= 16u64
+    requires base <= cat.pos_pool_len
+    requires len <= cat.pos_pool_len - base {
+    base + len
+}
+machine bad_lim(cat: @Cat, i: u64) -> u64
+    requires cat.pos_pool_len <= 16u64
+    requires i < 4u64 {
+    let op: Op = cat.ops[i];
+    match op.input_start <= cat.other_len && op.input_len <= cat.other_len - op.input_start {
+        true -> use_slice(cat, op.input_start, op.input_len),
+        false -> 0u64
+    }
+}
+public machine main() -> u8 {
+    42u8
+}

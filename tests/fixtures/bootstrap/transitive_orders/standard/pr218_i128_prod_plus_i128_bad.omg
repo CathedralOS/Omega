@@ -1,0 +1,6 @@
+machine bad_wide_offset(offset: i128, lit: i64, coeff: i64) -> i128 {
+    offset + ((lit as i128) * (coeff as i128))
+}
+public machine main() -> u8 {
+    42u8
+}

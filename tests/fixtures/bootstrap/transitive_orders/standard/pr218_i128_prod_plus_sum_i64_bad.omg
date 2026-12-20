@@ -1,0 +1,6 @@
+machine bad_sum_offset(a: i64, b: i64, lit: i64, coeff: i64) -> i128 {
+    ((a as i128) + (b as i128)) + ((lit as i128) * (coeff as i128))
+}
+public machine main() -> u8 {
+    42u8
+}
