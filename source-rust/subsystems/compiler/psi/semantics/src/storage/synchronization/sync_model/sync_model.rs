@@ -13,7 +13,7 @@
 
 // Design reference: `wiki/drafts/designs/unified_synchronization_verifier.md`.
 // Exhaustive unit tests live alongside each submodule (`predicates.rs`,
-// `masked_cycles.rs`, and `kernel.rs`).
+// `masked_cycles.rs`, `kernel.rs`, and `token_wait_dag.rs`).
 
 mod kernel;
 mod masked_cycles;
@@ -29,3 +29,7 @@ pub(in crate::storage::synchronization) use masked_cycles::{
 pub(in crate::storage::synchronization) use predicates::{
     ValuePredicate, WriteEffect, scalar_to_u64,
 };
+
+// Compile the closed-composition checker in tests until the caller cutover.
+#[cfg(test)]
+pub(super) mod token_wait_dag;
