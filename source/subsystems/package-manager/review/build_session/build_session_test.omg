@@ -392,3 +392,105 @@ public machine test_order_heapsort_large_fanout_and_presorted_fast_path(
     assert_true(check_ascending_tens(@out_keys[..], 80u64, 0u64));
     assert_true(out_keys[80u64] == 99999u64);
 }
+
+public machine test_dependency_first_package_order_atomic_output_on_errors(
+    _bufs: @mutable ReviewBuildSessionBufs
+)
+    satisfies ReviewBuildSessionTests::run
+    crashes? Trap {
+    mutable nodes: [|ord|::PackageGraphNode; 3];
+    mutable edges: [u64; 2];
+    mutable sorted_edges: [u64; 2];
+    mutable visited: [bool; 3];
+    mutable stack_node: [u64; 3];
+    mutable stack_child: [u64; 3];
+
+    // 1. Undersized output buffer leaves sentinel values completely untouched.
+    nodes[0u64] = |ord|::PackageGraphNode { package_key: 300u64, edge_start: 0u64, edge_count: 2u64 };
+    nodes[1u64] = |ord|::PackageGraphNode { package_key: 100u64, edge_start: 2u64, edge_count: 0u64 };
+    nodes[2u64] = |ord|::PackageGraphNode { package_key: 200u64, edge_start: 2u64, edge_count: 0u64 };
+    edges[0u64] = 2u64;
+    edges[1u64] = 1u64;
+    mutable short_out: [u64; 2] = [777777u64, 888888u64];
+    let short_stats: |ord|::PackageOrderStats = |ep|::build_session_dependency_first_package_order_with_scratch(
+        @nodes[..],
+        @edges[..],
+        0u64,
+        @mutable sorted_edges[..],
+        @mutable visited[..],
+        @mutable stack_node[..],
+        @mutable stack_child[..],
+        @mutable short_out[..]
+    );
+    assert_true(short_stats.status == |ord|::ORDER_ERR_CAPACITY && short_stats.count == 0u64);
+    assert_true(short_out[0u64] == 777777u64 && short_out[1u64] == 888888u64);
+
+    // 2. Late invalid edge target after valid sibling leaves out_keys untouched.
+    edges[0u64] = 1u64;
+    edges[1u64] = 99u64;
+    mutable out_keys: [u64; 3] = [555555u64, 666666u64, 777777u64];
+    let bad_target: |ord|::PackageOrderStats = |ep|::build_session_dependency_first_package_order_with_scratch(
+        @nodes[..],
+        @edges[..],
+        0u64,
+        @mutable sorted_edges[..],
+        @mutable visited[..],
+        @mutable stack_node[..],
+        @mutable stack_child[..],
+        @mutable out_keys[..]
+    );
+    assert_true(bad_target.status == |ord|::ORDER_ERR_INVALID_ROOT && bad_target.count == 0u64);
+    assert_true(out_keys[0u64] == 555555u64 && out_keys[1u64] == 666666u64 && out_keys[2u64] == 777777u64);
+
+    // 3. Late out-of-bounds edge range on second child leaves out_keys untouched.
+    edges[0u64] = 1u64;
+    edges[1u64] = 2u64;
+    nodes[2u64] = |ord|::PackageGraphNode { package_key: 200u64, edge_start: 1u64, edge_count: 5u64 };
+    let bad_range: |ord|::PackageOrderStats = |ep|::build_session_dependency_first_package_order_with_scratch(
+        @nodes[..],
+        @edges[..],
+        0u64,
+        @mutable sorted_edges[..],
+        @mutable visited[..],
+        @mutable stack_node[..],
+        @mutable stack_child[..],
+        @mutable out_keys[..]
+    );
+    assert_true(bad_range.status == |ord|::ORDER_ERR_CAPACITY && bad_range.count == 0u64);
+    assert_true(out_keys[0u64] == 555555u64 && out_keys[1u64] == 666666u64 && out_keys[2u64] == 777777u64);
+
+    // 4. Partially out-of-bounds edge range fails with ORDER_ERR_CAPACITY before reading trailing invalid targets.
+    nodes[0u64] = |ord|::PackageGraphNode { package_key: 300u64, edge_start: 0u64, edge_count: 3u64 };
+    nodes[2u64] = |ord|::PackageGraphNode { package_key: 200u64, edge_start: 2u64, edge_count: 0u64 };
+    edges[0u64] = 99u64;
+    edges[1u64] = 1u64;
+    let partial_oob: |ord|::PackageOrderStats = |ep|::build_session_dependency_first_package_order_with_scratch(
+        @nodes[..],
+        @edges[..],
+        0u64,
+        @mutable sorted_edges[..],
+        @mutable visited[..],
+        @mutable stack_node[..],
+        @mutable stack_child[..],
+        @mutable out_keys[..]
+    );
+    assert_true(partial_oob.status == |ord|::ORDER_ERR_CAPACITY && partial_oob.count == 0u64);
+    assert_true(out_keys[0u64] == 555555u64 && out_keys[1u64] == 666666u64 && out_keys[2u64] == 777777u64);
+
+    // 5. Valid unsorted graph still emits exact deterministic order and counts sorts once.
+    nodes[0u64] = |ord|::PackageGraphNode { package_key: 300u64, edge_start: 0u64, edge_count: 2u64 };
+    edges[0u64] = 2u64;
+    edges[1u64] = 1u64;
+    let ok_stats: |ord|::PackageOrderStats = |ep|::build_session_dependency_first_package_order_with_scratch(
+        @nodes[..],
+        @edges[..],
+        0u64,
+        @mutable sorted_edges[..],
+        @mutable visited[..],
+        @mutable stack_node[..],
+        @mutable stack_child[..],
+        @mutable out_keys[..]
+    );
+    assert_true(ok_stats.status == |ord|::ORDER_OK && ok_stats.count == 3u64 && ok_stats.sorts_performed == 1u64);
+    assert_true(out_keys[0u64] == 100u64 && out_keys[1u64] == 200u64 && out_keys[2u64] == 300u64);
+}
