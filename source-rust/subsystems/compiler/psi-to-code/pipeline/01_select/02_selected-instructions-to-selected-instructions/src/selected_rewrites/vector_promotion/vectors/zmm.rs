@@ -108,6 +108,22 @@ fn can_advance_load(rows: &[SelectedInstruction], start: usize, load: usize) -> 
         })
 }
 
+fn function_uses_512_bit_vectors(function: &SelectedFunction) -> bool {
+    function.instructions().any(|instruction| {
+        matches!(
+            instruction.kind,
+            Kind::PackedLoad512 { .. }
+                | Kind::PackedStore512 { .. }
+                | Kind::PackedCopy512Reg
+                | Kind::PackedInsertHigh256Of512Reg
+                | Kind::PackedExtract256Of512Reg { .. }
+                | Kind::PackedWidenU8x32ToI16x32Reg
+                | Kind::PackedIntegerBinary512 { .. }
+                | Kind::PackedIntegerUnary512 { .. }
+        )
+    })
+}
+
 pub(super) fn promote(
     functions: &mut [SelectedFunction],
     contracts: &SelectedProgramContracts,
@@ -139,6 +155,7 @@ pub(super) fn promote(
     for ((function, foundation), byte_word) in functions.iter_mut().zip(foundation).zip(byte_word) {
         if is_checked_assembly_function(Some(contracts), function.machine)
             || (!foundation && !function.instructions().any(probes))
+            || !function_uses_512_bit_vectors(function)
         {
             continue;
         }
