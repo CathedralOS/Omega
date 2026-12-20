@@ -8787,7 +8787,45 @@ machine OmegaScalarCompiler::prove_expr_le_slice_minus(
     machine check_match_kind(vsrc: i32) {
         transition self.value_kinds[vsrc] {
             OmegaCheckedValueKind::MatchExpr -> split(self.parser.expressions[vsrc])
+            OmegaCheckedValueKind::Call -> check_call_diff(vsrc, self.value_payloads[vsrc],
+                self.parser.call_expressions[self.parser.expressions[vsrc].payload0])
             _ -> 0
+        }
+    }
+    machine check_call_diff(vsrc: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
+            true -> check_call_diff_scan(vsrc, callee, crow, 0)
+            _ -> 0
+        }
+    }
+    machine check_call_diff_scan(vsrc: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32) {
+        transition offset < self.result_field_bound_count[callee] {
+            true -> check_call_diff_row(vsrc, callee, crow, offset,
+                self.result_field_bounds[self.result_field_bound_first[callee] + offset])
+            _ -> 0
+        }
+    }
+    machine check_call_diff_row(vsrc: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.field == -1) && (b.is_slice_len == 38) &&
+            (b.outer_field >= 0) && (b.outer_field < crow.argument_count) &&
+            (b.param_offset >= 0) && (b.param_offset < crow.argument_count) {
+            true -> check_call_diff_args(vsrc, callee, crow, offset, b,
+                self.parser.call_arguments[crow.first_argument + b.outer_field],
+                self.parser.call_arguments[crow.first_argument + b.param_offset])
+            _ -> check_call_diff_scan(vsrc, callee, crow, offset + 1)
+        }
+    }
+    machine check_call_diff_args(vsrc: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        b: OmegaResultFieldBound, hi_arg: i32, lo_arg: i32) {
+        let hi_ok: i32 = ((b.guard_value == 0) && (self.slice_length_operand(hi_arg, slice_slot) == 1)) ||
+            ((b.guard_value == 1) && (self.arg_forwards_slice(hi_arg, slice_slot) == 1));
+        let lo_ok: i32 = (self.same_unsigned_value(lo_arg, sub_expr) == 1) ||
+            (self.same_scalar_place(lo_arg, sub_expr) == 1);
+        let stable_ok: i32 = (vsrc == val_expr) ||
+            ((self.stable_predicate(state_index, hi_arg) == 1) && (self.stable_predicate(state_index, lo_arg) == 1));
+        transition (hi_ok == 1) && (lo_ok == 1) && (stable_ok == 1) {
+            true -> 1
+            _ -> check_call_diff_scan(vsrc, callee, crow, offset + 1)
         }
     }
     machine split(row: OmegaExpressionSyntax) {
