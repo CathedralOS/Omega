@@ -9102,13 +9102,13 @@ machine OmegaScalarCompiler::prove_add_match_scalar_order(
     machine check_operands(brow: OmegaBinaryExpressionSyntax) {
         let r_d: i32 = self.immutable_value_source(brow.right);
         transition self.value_kinds[r_d] {
-            OmegaCheckedValueKind::MatchExpr -> split_delta(brow.left, self.parser.expressions[r_d], depth)
+            OmegaCheckedValueKind::MatchExpr -> split_delta(brow.left, self.parser.expressions[r_d], 8)
             _ -> try_left_delta(brow.right, self.immutable_value_source(brow.left))
         }
     }
     machine try_left_delta(base: i32, l_d: i32) {
         transition self.value_kinds[l_d] {
-            OmegaCheckedValueKind::MatchExpr -> split_delta(base, self.parser.expressions[l_d], depth)
+            OmegaCheckedValueKind::MatchExpr -> split_delta(base, self.parser.expressions[l_d], 8)
             _ -> 0
         }
     }

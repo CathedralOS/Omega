@@ -2377,7 +2377,10 @@ machine OmegaScalarCompiler::ordered_cell_read(@mutable self, expression: i32, r
     machine place() {
         transition (self.place_roots[expression] == root) &&
             (self.place_offsets[expression] == 0) && (self.place_fields[expression] < 0) &&
-            (self.place_indirect[expression] == 0) && (omega_unsigned_width(self.place_types[expression]) > 0) {
+            (omega_unsigned_width(self.place_types[expression]) > 0) &&
+            ((self.place_indirect[expression] == 0) ||
+             ((self.place_indirect[expression] == 1) && (root >= 0) && (root < 65536) &&
+              (self.scalar_referent(self.parameter_types[root]) > 0))) {
             true -> 1
             _ -> alias(self.immutable_value_source(expression))
         }
