@@ -34,11 +34,16 @@ public const PLAN_ERR_CAPACITY_EXCEEDED: u8 = 9u8;
 public const PLAN_ERR_OUT_OF_BOUNDS: u8 = 10u8;
 public const PLAN_ERR_UNKNOWN_TARGET: u8 = 11u8;
 
+const CLAUSE_SATISFIES: [u8; 9] = "satisfies";
+const CLAUSE_STACK: [u8; 5] = "stack";
+const CLAUSE_BYTES: [u8; 5] = "bytes";
 const CLAUSE_SAME_STACK: [u8; 10] = "same_stack";
 const CLAUSE_REGISTERS: [u8; 9] = "registers";
 const CLAUSE_OUTCOMES: [u8; 8] = "outcomes";
 const CLAUSE_SELECTORS: [u8; 9] = "selectors";
 const CLAUSE_WHERE: [u8; 5] = "where";
+const KW_AS: [u8; 2] = "as";
+const KW_IN: [u8; 2] = "in";
 
 public data ByteSpan [copy] {
     start: u64;
@@ -136,26 +141,148 @@ machine token_text_matches(
     }
 }
 
-machine is_header_clause_start(
+machine token_single_byte(
     source: @[u8],
     token: |lex|::CodeToken
+) -> u8
+    reaches none
+{
+    transition token.len == 1u64 && token.start < source.length {
+        true -> source[token.start],
+        false -> 0u8
+    }
+}
+
+machine is_ascii_digit(
+    byte_value: u8
 ) -> bool
     reaches none
 {
+    byte_value >= 48u8 && byte_value <= 57u8
+}
+
+machine is_stack_demand_clause_start(
+    source: @[u8],
+    tokens: @[|lex|::CodeToken],
+    token_index: u64
+) -> bool
+    requires token_index < tokens.length
+    reaches none
+{
+    transition token_text_matches(source, tokens[token_index], @CLAUSE_STACK[..]) {
+        false -> false,
+        true -> scan_digits(source, tokens, token_index + 1u64, false)
+    }
+
+    machine scan_digits(
+        source: @[u8],
+        tokens: @[|lex|::CodeToken],
+        cursor: u64,
+        saw_digit: bool
+    ) -> bool
+        requires cursor <= tokens.length
+        reaches none
+        terminates by tokens.length - cursor
+    {
+        transition cursor < tokens.length {
+            false -> false,
+            true -> {
+                let current_token: |lex|::CodeToken = tokens[cursor];
+                let byte_value: u8 = token_single_byte(source, current_token);
+                transition is_ascii_digit(byte_value) || (saw_digit && byte_value == 95u8) {
+                    true -> scan_digits(source, tokens, cursor + 1u64, true),
+                    false -> saw_digit && token_text_matches(source, current_token, @CLAUSE_BYTES[..])
+                }
+            }
+        }
+    }
+}
+
+machine clause_word_is_an_operand(
+    source: @[u8],
+    tokens: @[|lex|::CodeToken],
+    token_index: u64
+) -> bool
+    requires token_index < tokens.length
+    reaches none
+{
+    let next_index: u64 = token_index + 1u64;
+    transition next_index < tokens.length {
+        false -> false,
+        true -> {
+            let next_token: |lex|::CodeToken = tokens[next_index];
+            transition next_token.kind == |lex|::TOK_QUESTION {
+                true -> false,
+                false -> {
+                    transition next_token.kind == |lex|::TOK_LBRACKET {
+                        true -> true,
+                        false -> {
+                            let is_as_or_in: bool = next_token.kind == |lex|::TOK_IDENT && (token_text_matches(source, next_token, @KW_AS[..])
+                                || token_text_matches(source, next_token, @KW_IN[..]));
+                            transition is_as_or_in {
+                                true -> true,
+                                false -> {
+                                    let first_byte: u8 = token_single_byte(source, next_token);
+                                    let is_single_op: bool = first_byte == 46u8 || first_byte == 44u8 || first_byte == 43u8 || first_byte == 45u8
+                                        || first_byte == 42u8 || first_byte == 47u8 || first_byte == 37u8 || first_byte == 62u8;
+                                    transition is_single_op {
+                                        true -> true,
+                                        false -> {
+                                            let second_index: u64 = next_index + 1u64;
+                                            let has_adjacent_second: bool = match second_index < tokens.length && next_token.start < source.length {
+                                                true -> tokens[second_index].start == next_token.start + 1u64,
+                                                false -> false
+                                            };
+                                            let second_byte: u8 = match has_adjacent_second && second_index < tokens.length {
+                                                true -> token_single_byte(source, tokens[second_index]),
+                                                false -> 0u8
+                                            };
+                                            transition first_byte == 60u8 {
+                                                true -> !(tokens[token_index].kind == |lex|::TOK_REACHES && second_byte == 61u8),
+                                                false ->
+                                                    (first_byte == 61u8 && second_byte == 61u8) || (first_byte == 33u8 && second_byte == 61u8)
+                                                        || (first_byte == 38u8 && second_byte == 38u8) || (first_byte == 124u8 && second_byte == 124u8)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_header_clause_start(
+    source: @[u8],
+    tokens: @[|lex|::CodeToken],
+    token_index: u64
+) -> bool
+    requires token_index < tokens.length
+    reaches none
+{
+    let token: |lex|::CodeToken = tokens[token_index];
     let kind: u16 = token.kind;
-    let is_keyword_clause: bool = kind == |lex|::TOK_REQUIRES || kind == |lex|::TOK_ENSURES || kind == |lex|::TOK_REACHES || kind == |lex|::TOK_INVOKES
-        || kind == |lex|::TOK_TERMINATES || kind == |lex|::TOK_CRASHES || kind == |lex|::TOK_BLOCKS || kind == |lex|::TOK_SUSPENDS || kind == |lex|::TOK_CLOBBERS;
-    transition is_keyword_clause {
+    let is_always_clause: bool = kind == |lex|::TOK_REQUIRES || kind == |lex|::TOK_ENSURES || kind == |lex|::TOK_CLOBBERS;
+    transition is_always_clause {
         true -> true,
         _ -> {
-            transition kind != |lex|::TOK_IDENT {
-                true -> false,
+            let is_contextual_clause: bool = kind == |lex|::TOK_REACHES || kind == |lex|::TOK_INVOKES || kind == |lex|::TOK_TERMINATES || kind == |lex|::TOK_CRASHES
+                || kind == |lex|::TOK_BLOCKS || kind == |lex|::TOK_SUSPENDS;
+            transition is_contextual_clause {
+                true -> !clause_word_is_an_operand(source, tokens, token_index),
                 _ -> {
-                    token_text_matches(source, token, @CLAUSE_SAME_STACK[..]) || token_text_matches(source, token, @CLAUSE_REGISTERS[..]) || token_text_matches(
-                        source,
-                        token,
-                        @CLAUSE_OUTCOMES[..]
-                    ) || token_text_matches(source, token, @CLAUSE_SELECTORS[..]) || token_text_matches(source, token, @CLAUSE_WHERE[..])
+                    transition kind != |lex|::TOK_IDENT {
+                        true -> false,
+                        _ -> {
+                            token_text_matches(source, token, @CLAUSE_SATISFIES[..]) || token_text_matches(source, token, @CLAUSE_SAME_STACK[..])
+                                || token_text_matches(source, token, @CLAUSE_REGISTERS[..]) || token_text_matches(source, token, @CLAUSE_OUTCOMES[..])
+                                || token_text_matches(source, token, @CLAUSE_SELECTORS[..]) || token_text_matches(source, token, @CLAUSE_WHERE[..])
+                                || is_stack_demand_clause_start(source, tokens, token_index)
+                        }
+                    }
                 }
             }
         }
@@ -723,8 +850,7 @@ machine scan_header_clause_end(
     token_index: u64,
     parenthesis_depth: u64,
     bracket_depth: u64,
-    brace_depth: u64,
-    angle_depth: u64
+    brace_depth: u64
 ) -> u64
     requires token_index <= tokens.length
     ensures result <= tokens.length
@@ -735,8 +861,8 @@ machine scan_header_clause_end(
         true -> {
             let token: |lex|::CodeToken = tokens[token_index];
             let kind: u16 = token.kind;
-            let at_top_level: bool = parenthesis_depth == 0u64 && bracket_depth == 0u64 && brace_depth == 0u64 && angle_depth == 0u64;
-            transition at_top_level && (kind == |lex|::TOK_LBRACE || kind == |lex|::TOK_SEMI || is_header_clause_start(source, token)) {
+            let at_top_level: bool = parenthesis_depth == 0u64 && bracket_depth == 0u64 && brace_depth == 0u64;
+            transition at_top_level && (kind == |lex|::TOK_LBRACE || kind == |lex|::TOK_SEMI || is_header_clause_start(source, tokens, token_index)) {
                 true -> token_index,
                 _ -> {
                     let next_paren: u64 = match kind == |lex|::TOK_LPAREN && parenthesis_depth < tokens.length {
@@ -763,15 +889,7 @@ machine scan_header_clause_end(
                                 false -> brace_depth
                             }
                     };
-                    let next_angle: u64 = match kind == |lex|::TOK_LT && angle_depth < tokens.length {
-                        true -> angle_depth + 1u64,
-                        false ->
-                            match kind == |lex|::TOK_GT && angle_depth > 0u64 {
-                                true -> angle_depth - 1u64,
-                                false -> angle_depth
-                            }
-                    };
-                    scan_header_clause_end(source, tokens, token_index + 1u64, next_paren, next_bracket, next_brace, next_angle)
+                    scan_header_clause_end(source, tokens, token_index + 1u64, next_paren, next_bracket, next_brace)
                 }
             }
         },
@@ -929,7 +1047,7 @@ public machine resolve_crashes_opt_out(
                     },
                 true -> {
                     let payload_start: u64 = question_index + 1u64;
-                    let clause_end: u64 = scan_header_clause_end(source, tokens, payload_start, 0u64, 0u64, 0u64, 0u64);
+                    let clause_end: u64 = scan_header_clause_end(source, tokens, payload_start, 0u64, 0u64, 0u64);
                     transition clause_end <= payload_start {
                         true -> SpanResolveResult {
                                 status: PLAN_ERR_MALFORMED_CLAUSE,
@@ -974,7 +1092,7 @@ public machine resolve_invokes_clause(
             },
         _ -> {
             let payload_start: u64 = invokes_index + 1u64;
-            let clause_end: u64 = scan_header_clause_end(source, tokens, payload_start, 0u64, 0u64, 0u64, 0u64);
+            let clause_end: u64 = scan_header_clause_end(source, tokens, payload_start, 0u64, 0u64, 0u64);
             transition clause_end <= payload_start {
                 true -> SpanResolveResult {
                         status: PLAN_ERR_MALFORMED_CLAUSE,
