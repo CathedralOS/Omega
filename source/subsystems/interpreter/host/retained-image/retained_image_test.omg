@@ -221,4 +221,43 @@ public machine test_retained_image_admission_inspection_and_cohort()
     require_true(is_admitted(|ri|::validate_linked_image_regions(@img_id, @good_regions[..])));
     require_true(is_inspection_error(|ri|::validate_linked_image_regions(@zero_digest, @good_regions[..])));
     require_true(is_inspection_error(|ri|::validate_linked_image_regions(@img_id, @bad_regions[..])));
+
+    // 6. Cohort entry refuses invalid target codes even when host and request agree; linked image refuses overlapping regions.
+    let invalid_host: |ri|::CohortHostProfile = |ri|::CohortHostProfile {
+        artifact_handle: 100u64,
+        terminal_psi_handle: 200u64,
+        target_code: |ri|::TARGET_INVALID,
+        has_provisions: false,
+        provisions_handle: 0u64,
+        x86_flags_fingerprint: 1u64,
+        cpu_features_fingerprint: 2u64,
+        memory_ordering_fingerprint: 3u64
+    };
+    let invalid_req: |ri|::CohortEntryRequest = |ri|::CohortEntryRequest {
+        has_containment: false,
+        has_explicit_entry: false,
+        has_provider_proposal: false,
+        has_private_entry_ram: false,
+        artifact_handle: 100u64,
+        entry_terminal_psi_handle: 200u64,
+        has_target: true,
+        target_code: |ri|::TARGET_INVALID,
+        has_provisions: false,
+        provisions_handle: 0u64,
+        x86_flags_fingerprint: 1u64,
+        cpu_features_fingerprint: 2u64,
+        memory_ordering_fingerprint: 3u64
+    };
+    require_true(is_invalid_provision(|ri|::validate_cohort_entry_request(@invalid_host, @invalid_req)));
+
+    let overlap_regions: [|ri|::NativeCodeRegion; 2] = [
+        |ri|::NativeCodeRegion { base: 4096u64, length: 256u64 },
+        |ri|::NativeCodeRegion { base: 4200u64, length: 128u64 }
+    ];
+    let adjacent_regions: [|ri|::NativeCodeRegion; 2] = [
+        |ri|::NativeCodeRegion { base: 4096u64, length: 256u64 },
+        |ri|::NativeCodeRegion { base: 4352u64, length: 128u64 }
+    ];
+    require_true(is_inspection_error(|ri|::validate_linked_image_regions(@img_id, @overlap_regions[..])));
+    require_true(is_admitted(|ri|::validate_linked_image_regions(@img_id, @adjacent_regions[..])));
 }

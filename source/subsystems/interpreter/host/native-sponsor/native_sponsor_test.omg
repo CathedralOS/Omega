@@ -186,4 +186,26 @@ public machine test_wired_native_worker_entrypoints()
     require_true(|sponsor|::sponsor_worker_classify_request_tag(255u8) == 0u8);
     require_true(!|sponsor|::sponsor_worker_validate_home_pointer_range(64u64, 16u64, 8u64, 0u64));
     require_true(!|sponsor|::sponsor_worker_is_modeled_standard_descriptor(7u8, 3u64));
+
+    // Hardened era zero guard, payload budget saturation, and atomic install-packet encoding.
+    require_true(|sponsor|::allocate_next_sponsor_era(0u64).exhausted);
+    require_true(|sponsor|::install_packet_payload_size(5000000u64, 5000000u64, 5000000u64, 5000000u64) == |wire|::MAXIMUM_PACKET_BYTES + 1u64);
+    require_true(|sponsor|::install_packet_payload_size(|wire|::MAXIMUM_PACKET_BYTES - 32u64, 0u64, 0u64, 0u64) == |wire|::MAXIMUM_PACKET_BYTES + 1u64);
+
+    let export_name: [u8; 4] = [115u8, 121u8, 109u8, 48u8];
+    let contents: [u8; 3] = [144u8, 195u8, 204u8];
+    let digest: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let storage: [u8; 2] = [9u8, 8u8];
+    // Total required is 46 bytes; a 45-byte output buffer must fail closed without mutating output.
+    mutable tight_buf: [u8; 45];
+    tight_buf[0u64] = 222u8;
+    let short_written: |wire|::PacketWriter = |sponsor|::encode_install_image_packet(
+        77u64,
+        @export_name[..],
+        @contents[..],
+        @digest[..],
+        @storage[..],
+        @mutable tight_buf[..]
+    );
+    require_true(short_written.err == |wire|::WIRE_ERR_BUDGET && short_written.len == 0u64 && tight_buf[0u64] == 222u8);
 }

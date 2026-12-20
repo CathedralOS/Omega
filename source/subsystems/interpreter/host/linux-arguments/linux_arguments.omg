@@ -282,6 +282,50 @@ machine find_nul_from(
     }
 }
 
+machine validate_all_arguments(
+    initial_rsp: u64,
+    stack_bytes: @[u8],
+    argc: u64,
+    out_ranges_len: u64,
+    idx: u64
+) -> u8
+    requires idx <= argc
+    terminates by argc - idx {
+    transition idx < argc {
+        false -> ELF_ARGS_OK,
+        true -> {
+            transition idx < MAX_ELF_ARGC && idx < out_ranges_len {
+                false -> ELF_ARGS_ERR_BUFFER_TOO_SMALL,
+                true -> {
+                    let slot_off: u64 = 8u64 + idx * 8u64;
+                    transition 8u64 <= stack_bytes.length && slot_off <= stack_bytes.length - 8u64 {
+                        false -> ELF_ARGS_ERR_TRUNCATED,
+                        true -> {
+                            let ptr: u64 = read_u64_le(stack_bytes, slot_off);
+                            transition ptr < initial_rsp {
+                                true -> ELF_ARGS_ERR_PTR_PRECEDES_RSP,
+                                false -> {
+                                    let start: u64 = ptr - initial_rsp;
+                                    transition start >= stack_bytes.length {
+                                        true -> ELF_ARGS_ERR_PTR_OUT_OF_RANGE,
+                                        false -> {
+                                            let nul_pos: u64 = find_nul_from(stack_bytes, start);
+                                            transition nul_pos >= stack_bytes.length || nul_pos < start {
+                                                true -> ELF_ARGS_ERR_UNTERMINATED,
+                                                false -> validate_all_arguments(initial_rsp, stack_bytes, argc, out_ranges_len, idx + 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine scan_all_arguments(
     initial_rsp: u64,
     stack_bytes: @[u8],
@@ -357,10 +401,16 @@ public machine parse_initial_stack(
                                             transition argc > out_ranges.length {
                                                 true -> ParseStackResult { err: ELF_ARGS_ERR_BUFFER_TOO_SMALL, argc: 0u64 },
                                                 false -> {
-                                                    let scan_err: u8 = scan_all_arguments(initial_rsp, stack_bytes, argc, out_ranges, 0u64);
-                                                    transition scan_err != ELF_ARGS_OK {
-                                                        true -> ParseStackResult { err: scan_err, argc: 0u64 },
-                                                        false -> ParseStackResult { err: ELF_ARGS_OK, argc: argc }
+                                                    let check_err: u8 = validate_all_arguments(initial_rsp, stack_bytes, argc, out_ranges.length, 0u64);
+                                                    transition check_err != ELF_ARGS_OK {
+                                                        true -> ParseStackResult { err: check_err, argc: 0u64 },
+                                                        false -> {
+                                                            let scan_err: u8 = scan_all_arguments(initial_rsp, stack_bytes, argc, out_ranges, 0u64);
+                                                            transition scan_err != ELF_ARGS_OK {
+                                                                true -> ParseStackResult { err: scan_err, argc: 0u64 },
+                                                                false -> ParseStackResult { err: ELF_ARGS_OK, argc: argc }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -383,7 +433,7 @@ public machine argument_span(
     index: u64
 ) -> ArgLookupResult {
     let empty: ArgSpan = ArgSpan { start: 0u64, len: 0u64 };
-    transition index < argc && index < ranges.length {
+    transition argc <= ranges.length && index < argc {
         false -> ArgLookupResult { err: ELF_ARGS_ERR_INDEX_OUT_OF_RANGE, span: empty },
         true -> ArgLookupResult { err: ELF_ARGS_OK, span: ranges[index] }
     }

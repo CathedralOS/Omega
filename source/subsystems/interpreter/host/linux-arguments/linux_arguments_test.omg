@@ -148,4 +148,24 @@ public machine test_refusals_on_malformed_stacks()
     guard_stack[0u64] = 171u8;
     let ov_res: |la|::BuildStackResult = |la|::build_initial_stack(18446744073709551600u64, @spans1[..], @pool_ok[..], @mutable guard_stack[..]);
     require_true(ov_res.err == |la|::ELF_ARGS_ERR_PTR_OUT_OF_RANGE && ov_res.total_bytes == 0u64 && guard_stack[0u64] == 171u8);
+
+    // 9. Atomic parse_initial_stack: a malformed 2nd argument leaves out_ranges untouched.
+    let two_spans: [|la|::ArgSpan; 2] = [
+        |la|::ArgSpan { start: 0u64, len: 1u64 },
+        |la|::ArgSpan { start: 1u64, len: 2u64 }
+    ];
+    mutable two_stack: [u8; 64];
+    let built2: |la|::BuildStackResult = |la|::build_initial_stack(rsp, @two_spans[..], @pool_ok[..], @mutable two_stack[..]);
+    require_true(built2.err == |la|::ELF_ARGS_OK && built2.total_bytes == 37u64);
+    // Corrupt argv[1] NUL terminator at byte 36 so arg 0 is valid and arg 1 is unterminated.
+    two_stack[36u64] = 99u8;
+    mutable preserved_ranges: [|la|::ArgSpan; 2] = [
+        |la|::ArgSpan { start: 555u64, len: 55u64 },
+        |la|::ArgSpan { start: 666u64, len: 66u64 }
+    ];
+    let bad_parse2: |la|::ParseStackResult = |la|::parse_initial_stack(rsp, @two_stack[0..37], @mutable preserved_ranges[..]);
+    require_true(bad_parse2.err == |la|::ELF_ARGS_ERR_UNTERMINATED && bad_parse2.argc == 0u64 && preserved_ranges[0u64].start == 555u64 && preserved_ranges[0u64].len == 55u64);
+
+    // 10. argument_span rejects corrupt argc > ranges.length.
+    require_true(|la|::argument_span(5u64, @preserved_ranges[..], 0u64).err == |la|::ELF_ARGS_ERR_INDEX_OUT_OF_RANGE);
 }
