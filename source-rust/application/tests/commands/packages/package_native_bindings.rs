@@ -1305,7 +1305,7 @@ machine build(plan: @mutable BuildPlan) {{
         "native callback execution failed: {run:?}"
     );
 
-    // 2. Saved Terminal Psi emission succeeds for the closed callback registrar.
+    // 2. Native registration grants no portable execution authority.
     let psi_path = scratch.path().join("program.psi");
     let emitted = omega(
         &consumer,
@@ -1317,14 +1317,15 @@ machine build(plan: @mutable BuildPlan) {{
             "build.omg",
         ],
     );
+    let refusal = String::from_utf8_lossy(&emitted.stderr);
+    assert!(!emitted.status.success(), "unexpected portable callback");
     assert!(
-        emitted.status.success(),
-        "emit-psi failed:\n{}",
-        String::from_utf8_lossy(&emitted.stderr)
+        refusal.contains("Psi synchronization admission refused") && refusal.contains("tag 152"),
+        "{refusal}"
     );
     assert!(
-        !fs::read(&psi_path).unwrap().is_empty(),
-        "emitted Terminal Psi artifact must not be empty"
+        !psi_path.exists(),
+        "refused callback published a Psi artifact"
     );
 
     // 3. Calling the unbound handler `OtherHandler::call` must be refused because

@@ -2100,7 +2100,7 @@ pub(super) fn compile_product_for_extent_target(
             entry_arrivals,
             root_purpose,
         );
-    let (checked, accepted_advisories) = timings.record_scope(stages::JUDGE_SOURCE, |timings| {
+    let judgment = timings.record_scope(stages::JUDGE_SOURCE, |timings| {
         timings.record_result_counted(
             stages::CHECK,
             || {
@@ -2123,6 +2123,30 @@ pub(super) fn compile_product_for_extent_target(
                 ),
             },
         )
+    });
+    let (checked, accepted_advisories) = judgment.map_err(|mut diagnostics| {
+        // The shared judgment includes providers selected only by inactive rows.
+        // Report their selection context without assigning a shared error to one target.
+        for selection in &prepared_product.providers {
+            if let Some(target) = selection.target
+                && !source
+                    .product
+                    .realization_targets
+                    .contains(&target.canonical_name())
+                && source
+                    .product
+                    .calling_targets
+                    .contains(&target.canonical_name())
+            {
+                diagnostics.push(Diagnostic::note(format!(
+                    "the `{}` Build row: checking `{}` as provider of `{}`",
+                    target.canonical_name(),
+                    selection.provider.path,
+                    selection.subject.path
+                )));
+            }
+        }
+        diagnostics
     })?;
     for ((binding, &entry), selected) in test_bindings
         .iter()
