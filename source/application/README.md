@@ -77,12 +77,14 @@ in [psi_tests.omg](project_build/psi_tests.omg) for `run --tests` or
 `build --compare-tests`. Each runner owns its capture buffers and returns
 group totals or a refusal alongside the command's report.
 
-The [roster](project_build/test_groups/roster.omg) walks selected registrations
-in Build order and matching tests in Product source order. Its `next` machine
-returns a test and a cursor or the final totals. Both the
-[interpreter](project_build/test_groups/entries.omg) and the
-[Build runner](project_build/build_tests.omg) pass each verdict to `record`
-before requesting another test. Skipped groups keep their original ordinals.
+[Preflight](project_build/test_groups/preflight.omg) builds one
+[roster](project_build/test_groups/roster.omg) before any test starts.
+Each registration retains its engine choice and the end of its range in
+the ordered test list. Skipped groups keep their original ordinals and
+empty groups have a zero-length range. A refusal clears the entire plan.
+The [interpreter](project_build/test_groups/entries.omg) and the
+[Build runner](project_build/build_tests.omg) call `next` on this roster
+and pass each verdict to `record` before requesting another test.
 The [report](project_build/test_groups/results.omg) retains one row per test,
 including its group ordinal, symbol and engine verdict. The command resolves
 names and writes those rows before reusing the checked Product workspace.
