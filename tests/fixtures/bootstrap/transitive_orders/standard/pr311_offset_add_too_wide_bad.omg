@@ -1,0 +1,15 @@
+const CAP: u64 = 16u64;
+
+machine check_offset(src_idx: u64, dst_idx: u64) -> u64
+    requires dst_idx <= src_idx + 1u64 {
+    dst_idx
+}
+
+machine forward_offset(count: u64, src_idx: u64, dst_idx: u64) -> u64
+    requires count <= CAP && src_idx <= count && dst_idx <= src_idx {
+    check_offset(src_idx + 1u64, dst_idx + 3u64)
+}
+
+public machine main() -> u8 {
+    42u8
+}

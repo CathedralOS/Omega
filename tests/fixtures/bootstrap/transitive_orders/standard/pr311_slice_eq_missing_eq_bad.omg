@@ -1,0 +1,13 @@
+machine need_plus_one(counts: @[u64], offsets: @mutable [u64]) -> u64
+    requires offsets.length == counts.length + 1u64 {
+    offsets.length
+}
+
+machine forward_slices(idom: @[u64], counts: @[u64], offsets: @mutable [u64]) -> u64
+    requires offsets.length == idom.length + 1u64 {
+    need_plus_one(counts, offsets)
+}
+
+public machine main() -> u8 {
+    42u8
+}
