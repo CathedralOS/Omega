@@ -1,774 +1,1166 @@
-// Bounded version of the value-domain solver in psi/semantics/src/proofs/inhabitation.rs.
-// A false requirement or an empty owned field can exclude a type or case.
-// Cycles and sums without cases supply no exclusion by themselves.
+// Incremental type and case emptiness, shared with Stage 05. Only positive
+// ownership edges propagate exclusions. A cycle alone proves nothing.
+// Mirrors psi/semantics/src/proofs/inhabitation.rs.
 
-public const MAX_TYPES: u64 = 64u64;
-public const MAX_CASES: u64 = 128u64;
-public const MAX_EDGES: u64 = 256u64;
-// One-based field positions. A zero-filled head ends the chain.
-public const NO_LINK: u64 = 0u64;
+public const SHAPE_RECORD: u8 = 0u8;
+public const SHAPE_SUM: u8 = 1u8;
+public const SHAPE_FIXED_ARRAY: u8 = 2u8;
+public const SHAPE_OPAQUE_OR_REF: u8 = 3u8;
 
-public const INHAB_OK: u32 = 0u32;
-public const INHAB_ERR_UNORDERED: u32 = 1u32;
-public const INHAB_ERR_MISSING_TYPE: u32 = 2u32;
-public const INHAB_ERR_INVALID_CASE: u32 = 3u32;
-public const INHAB_ERR_CAPACITY: u32 = 4u32;
+public const STATUS_UNKNOWN: u8 = 0u8;
+public const STATUS_PROVED_EMPTY: u8 = 1u8;
 
-public data TypeContractDesc [copy] {
-    id: u64;
-    is_sum: bool;
-    case_count: u64;
+public const EXTEND_OK: u8 = 0u8;
+public const EXTEND_CHANGED_FAMILY: u8 = 1u8;
+public const EXTEND_UNORDERED_ID: u8 = 2u8;
+public const EXTEND_INVALID_CASE: u8 = 3u8;
+public const EXTEND_MISSING_TYPE: u8 = 4u8;
+public const EXTEND_CAPACITY: u8 = 5u8;
+
+// Reverse links are one-based. Zero terminates the chain in fresh storage.
+public const NO_LINK: u32 = 0u32;
+const MAX_TABLE_COUNT: u64 = 4294967295u64;
+
+public data TypeContractRow [copy] {
+    type_id: u64;
+    array_length: u64;
+    element_type_id: u64;
+    case_count: u32;
+    field_start: u32;
+    field_end: u32;
+    shape_kind: u8;
     requires_false: bool;
-    excluded_case_mask: u64;
 }
 
 public data OwnedFieldEdge [copy] {
-    owner_idx: u64;
     is_case: bool;
-    case_idx: u64;
-    child_id: u64;
+    case_index: u32;
+    child_type_id: u64;
 }
 
-public data SolveResult [copy] {
-    status: u32;
-    offending_id: u64;
-    empty_type_mask: u64;
+public data InhabitationMeta [copy] {
+    type_count: u64;
+    case_count: u64;
+    // Scratch slots used by the last successful extension. No links survive it.
+    link_count: u64;
+    // IDs 1..=dense_count need no slots in sparse_ids.
+    dense_count: u64;
+    error_code: u8;
+    error_id: u64;
 }
 
-public machine bit_u64(
-    idx: u64
-) -> u64 {
-    match idx < 64u64 {
-        true -> 1u64 << idx,
-        _ -> 0u64
+public machine empty_inhabitation_meta(
+) -> InhabitationMeta
+    ensures result.type_count == 0u64
+    ensures result.dense_count == 0u64
+    ensures result.case_count == 0u64
+    ensures result.link_count == 0u64 {
+    InhabitationMeta {
+        type_count: 0u64,
+        case_count: 0u64,
+        link_count: 0u64,
+        dense_count: 0u64,
+        error_code: 0u8,
+        error_id: 0u64
     }
 }
 
-/// Resolve an ID in a strictly increasing sequence of nonzero type IDs.
-/// Row position is a lower bound on its one-based ID. A gap can only
-/// move an ID to an earlier slot. `types.length` denotes a miss.
-public machine find_type_index_slice(
-    types: @[TypeContractDesc],
-    id: u64
+machine search_sparse_ids(
+    sparse_ids: @[u64],
+    count: u64,
+    target_id: u64,
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
-    ensures result <= types.length {
-    let num_types: u64 = types.length;
-    transition {
-        num_types == 0u64 || id == 0u64 -> num_types,
-        id <= num_types -> {
-            let slot: u64 = id - 1u64;
-            match types[slot].id == id {
-                true -> slot,
-                false -> search_types(types, id, 0u64, slot)
+    requires count <= sparse_ids.length
+    requires low_index <= count
+    requires remaining_span <= count - low_index
+    ensures result <= count
+    terminates by remaining_span {
+    transition remaining_span == 0u64 {
+        true -> count,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= count - low_index {
+                true -> {
+                    let middle: u64 = low_index + half_span;
+                    let middle_id: u64 = sparse_ids[middle];
+                    match middle_id == target_id {
+                        true -> middle,
+                        false ->
+                            match middle_id < target_id {
+                                true -> search_sparse_ids(sparse_ids, count, target_id, middle + 1u64, (remaining_span - half_span) - 1u64),
+                                false -> search_sparse_ids(sparse_ids, count, target_id, low_index, half_span)
+                            }
+                    }
+                },
+                false -> count
             }
-        },
-        id < types[0u64].id || id > types[num_types - 1u64].id -> num_types,
-        _ -> search_types(types, id, 0u64, num_types)
+        }
     }
+}
 
-    machine search_types(
-        types: @[TypeContractDesc],
-        target_id: u64,
-        first: u64,
-        end: u64
-    ) -> u64
-        requires first <= end && end <= types.length
-        ensures result <= types.length
-        terminates by end - first {
-        transition first == end {
-            true -> types.length,
-            false -> {
-                let middle: u64 = first + (end - first) / 2u64;
-                let middle_id: u64 = types[middle].id;
-                transition {
-                    middle_id == target_id -> middle,
-                    end - (middle + 1u64) >= end - first || middle - first >= end - first -> types.length,
-                    middle_id < target_id -> search_types(types, target_id, middle + 1u64, end),
-                    _ -> search_types(types, target_id, first, middle)
+// IDs 1 through dense_count are implicit. Only the sorted suffix needs
+// storage. Return count when the requested identity is unavailable.
+public machine find_type_index(
+    sparse_ids: @[u64],
+    count: u64,
+    dense_count: u64,
+    target_id: u64
+) -> u64
+    ensures result <= count {
+    transition {
+        dense_count > count || target_id == 0u64 -> count,
+        target_id <= dense_count -> {
+            target_id - 1u64
+        },
+        dense_count == count || count - dense_count > sparse_ids.length -> count,
+        _ -> {
+            let suffix_count: u64 = count - dense_count;
+            let position: u64 = search_sparse_ids(sparse_ids, suffix_count, target_id, 0u64, suffix_count);
+            dense_count + position
+        }
+    }
+}
+
+machine search_contracts(
+    contracts: @[TypeContractRow],
+    total_len: u64,
+    target_id: u64,
+    low_index: u64,
+    remaining_span: u64
+) -> u64
+    requires total_len <= contracts.length
+    requires low_index <= total_len
+    requires remaining_span <= total_len - low_index
+    ensures result <= total_len
+    terminates by remaining_span {
+    transition remaining_span == 0u64 {
+        true -> total_len,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= total_len - low_index {
+                true -> {
+                    let middle: u64 = low_index + half_span;
+                    let middle_id: u64 = contracts[middle].type_id;
+                    match middle_id == target_id {
+                        true -> middle,
+                        false ->
+                            match middle_id < target_id {
+                                true -> search_contracts(contracts, total_len, target_id, middle + 1u64, (remaining_span - half_span) - 1u64),
+                                false -> search_contracts(contracts, total_len, target_id, low_index, half_span)
+                            }
+                    }
+                },
+                false -> total_len
+            }
+        }
+    }
+}
+
+machine find_in_contracts(
+    contracts: @[TypeContractRow],
+    total_len: u64,
+    dense_count: u64,
+    target_id: u64
+) -> u64
+    requires total_len <= contracts.length
+    ensures result <= total_len {
+    transition {
+        dense_count > total_len || target_id == 0u64 -> total_len,
+        target_id <= dense_count -> {
+            target_id - 1u64
+        },
+        dense_count == total_len -> total_len,
+        _ -> search_contracts(contracts, total_len, target_id, dense_count, total_len - dense_count)
+    }
+}
+
+machine exclude_type(
+    type_index: u64,
+    type_empty: @mutable [bool],
+    type_first_link: @[u32],
+    queue: @mutable [u32],
+    queue_length: u64
+) -> u64
+    requires type_index < type_empty.length
+    requires type_empty.length == type_first_link.length
+    requires queue_length <= queue.length
+    ensures queue_length <= result && result <= queue.length {
+    match type_empty[type_index] {
+        true -> queue_length,
+        false -> {
+            type_empty[type_index] = true;
+            // Later fields see this proof immediately. Only existing links need a visit.
+            let first_link: u32 = type_first_link[type_index];
+            match first_link != NO_LINK && queue_length < queue.length {
+                true -> {
+                    queue[queue_length] = first_link;
+                    queue_length + 1u64
+                },
+                false -> queue_length
+            }
+        }
+    }
+}
+
+machine notify_dependent(
+    is_case: bool,
+    dependent_index: u64,
+    type_empty: @mutable [bool],
+    type_cases_left: @mutable [u32],
+    pending_case_owner: @mutable [u32],
+    type_first_link: @[u32],
+    queue: @mutable [u32],
+    queue_length: u64
+) -> u64
+    requires type_empty.length == type_cases_left.length
+    requires type_empty.length == type_first_link.length
+    requires queue_length <= queue.length
+    ensures queue_length <= result && result <= queue.length {
+    transition {
+        !is_case && dependent_index < type_empty.length -> exclude_type(dependent_index, type_empty, type_first_link, queue, queue_length),
+        !is_case || dependent_index >= pending_case_owner.length -> queue_length,
+        pending_case_owner[dependent_index] == 0u32 -> queue_length,
+        _ -> {
+            let owner: u64 = (pending_case_owner[dependent_index] as u64) - 1u64;
+            pending_case_owner[dependent_index] = 0u32;
+            transition {
+                owner >= type_cases_left.length -> queue_length,
+                type_cases_left[owner] == 0u32 -> queue_length,
+                _ -> {
+                    let remaining: u32 = type_cases_left[owner] - 1u32;
+                    type_cases_left[owner] = remaining;
+                    match remaining == 0u32 {
+                        true -> exclude_type(owner, type_empty, type_first_link, queue, queue_length),
+                        false -> queue_length
+                    }
                 }
             }
         }
     }
 }
 
-/// Resolve an ID in a strictly increasing sequence of nonzero type IDs.
-/// Row position is a lower bound on its one-based ID. A gap can only
-/// move an ID to an earlier slot. MAX_TYPES denotes a miss.
-public machine find_type_index(
-    types: @[TypeContractDesc],
-    num_types: u64,
-    id: u64
-) -> u64
-    requires num_types <= MAX_TYPES && num_types <= types.length
-    ensures result <= MAX_TYPES {
-    let idx: u64 = find_type_index_slice(@types[0u64..num_types], id);
-    match idx < num_types {
-        true -> idx,
-        false -> MAX_TYPES
-    }
-}
-
-/// Unbounded slice-backed value-domain inhabitation solver.
-/// Checks every type, edge, and caller-provided scratch capacity before writing
-/// `out_type_empty` or `out_case_empty`. An error leaves both outputs unchanged.
-/// `SolveResult.empty_type_mask` records the low 64 types' emptiness bits while
-/// `out_type_empty[0..types.length]` records emptiness for all types.
-public machine solve_inhabitation_slice(
-    types: @[TypeContractDesc],
-    edges: @[OwnedFieldEdge],
-    out_type_empty: @mutable [bool],
-    out_case_empty: @mutable [bool],
-    first_case: @mutable [u64],
-    cases_left: @mutable [u64],
-    queue: @mutable [u64],
-    first_link: @mutable [u64],
-    previous_link: @mutable [u64]
-) -> SolveResult {
-    let num_types: u64 = types.length;
-    let num_edges: u64 = edges.length;
-    transition out_type_empty.length < num_types || first_case.length <= num_types || cases_left.length < num_types || queue.length < num_types
-            || first_link.length < num_types || previous_link.length < num_edges || num_edges == 18446744073709551615u64 {
-        true -> SolveResult {
-                status: INHAB_ERR_CAPACITY,
-                offending_id: 0u64,
-                empty_type_mask: 0u64
+// Count the complete table, including the immutable prefix. Refuse an
+// unrepresentable slot before writing any of the caller's storage.
+machine check_ids_step(
+    contracts: @[TypeContractRow],
+    total_len: u64,
+    index: u64,
+    previous_id: u64,
+    dense_count: u64,
+    case_count: u64,
+    link_count: u64
+) -> InhabitationMeta
+    requires total_len <= contracts.length
+    requires index <= total_len
+    requires case_count <= MAX_TABLE_COUNT
+    requires link_count <= MAX_TABLE_COUNT
+    terminates by total_len - index {
+    transition index == total_len {
+        true ->
+            InhabitationMeta {
+                type_count: total_len,
+                case_count: case_count,
+                link_count: link_count,
+                dense_count: dense_count,
+                error_code: EXTEND_OK,
+                error_id: 0u64
             },
         false -> {
-            let id_check: SolveResult = index_cases_slice(types, first_case, out_case_empty.length, 0u64, 0u64, 0u64);
-            match id_check.status != INHAB_OK {
-                true -> id_check,
-                _ -> {
-                    let edge_check: SolveResult = check_edges_slice(types, edges, 0u64);
-                    match edge_check.status != INHAB_OK {
-                        true -> edge_check,
-                        _ -> run_solver_slice(types, edges, @first_case[..], out_type_empty, out_case_empty, cases_left, queue, first_link, previous_link)
+            let row: TypeContractRow = contracts[index];
+            match row.type_id <= previous_id {
+                true ->
+                    InhabitationMeta {
+                        type_count: 0u64,
+                        case_count: 0u64,
+                        link_count: 0u64,
+                        dense_count: 0u64,
+                        error_code: EXTEND_UNORDERED_ID,
+                        error_id: row.type_id
+                    },
+                false -> {
+                    let next_dense_count: u64 = match index == dense_count && row.type_id == index + 1u64 {
+                        true -> index + 1u64,
+                        false -> dense_count
+                    };
+                    let added_cases: u64 = match row.shape_kind == SHAPE_SUM {
+                        true -> row.case_count as u64,
+                        false -> 0u64
+                    };
+                    let first_field: u64 = row.field_start as u64;
+                    let field_end: u64 = row.field_end as u64;
+                    // Validating an excluded owner still checks every field.
+                    // Its proof covers all cases without any reverse links.
+                    let added_links: u64 = match {
+                        row.requires_false -> 0u64,
+                        (row.shape_kind == SHAPE_RECORD || row.shape_kind == SHAPE_SUM) && first_field <= field_end -> field_end - first_field,
+                        row.shape_kind == SHAPE_FIXED_ARRAY && row.array_length > 0u64 -> 1u64,
+                        _ -> 0u64
+                    };
+                    match added_cases <= MAX_TABLE_COUNT - case_count && added_links <= MAX_TABLE_COUNT - link_count {
+                        true ->
+                            check_ids_step(
+                                contracts,
+                                total_len,
+                                index + 1u64,
+                                row.type_id,
+                                next_dense_count,
+                                case_count + added_cases,
+                                link_count + added_links
+                            ),
+                        false ->
+                            InhabitationMeta {
+                                type_count: 0u64,
+                                case_count: 0u64,
+                                link_count: 0u64,
+                                dense_count: 0u64,
+                                error_code: EXTEND_CAPACITY,
+                                error_id: row.type_id
+                            }
                     }
                 }
-            }
-        }
-    }
-
-    machine index_cases_slice(
-        types: @[TypeContractDesc],
-        first_case: @mutable [u64],
-        max_cases: u64,
-        index: u64,
-        previous_id: u64,
-        cursor: u64
-    ) -> SolveResult
-        requires first_case.length > types.length
-        requires index <= types.length && cursor <= max_cases
-        terminates by types.length - index {
-        first_case[index] = cursor;
-        transition index == types.length {
-            true -> SolveResult { status: INHAB_OK, offending_id: 0u64, empty_type_mask: 0u64 },
-            false -> {
-                let row: TypeContractDesc = types[index];
-                let count: u64 = match row.is_sum {
-                    true -> row.case_count,
-                    false -> 0u64
-                };
-                transition {
-                    row.id <= previous_id -> SolveResult {
-                            status: INHAB_ERR_UNORDERED,
-                            offending_id: row.id,
-                            empty_type_mask: 0u64
-                        },
-                    count > max_cases - cursor -> SolveResult {
-                            status: INHAB_ERR_CAPACITY,
-                            offending_id: row.id,
-                            empty_type_mask: 0u64
-                        },
-                    _ -> index_cases_slice(types, first_case, max_cases, index + 1u64, row.id, cursor + count)
-                }
-            }
-        }
-    }
-
-    machine check_edges_slice(
-        types: @[TypeContractDesc],
-        edges: @[OwnedFieldEdge],
-        edge_index: u64
-    ) -> SolveResult
-        requires edge_index <= edges.length
-        terminates by edges.length - edge_index {
-        transition edge_index == edges.length {
-            true -> SolveResult { status: INHAB_OK, offending_id: 0u64, empty_type_mask: 0u64 },
-            false -> {
-                let edge: OwnedFieldEdge = edges[edge_index];
-                transition {
-                    edge.owner_idx >= types.length -> SolveResult {
-                            status: INHAB_ERR_MISSING_TYPE,
-                            offending_id: edge.owner_idx,
-                            empty_type_mask: 0u64
-                        },
-                    _ -> {
-                        let owner: TypeContractDesc = types[edge.owner_idx];
-                        transition {
-                            edge.is_case && (!owner.is_sum || edge.case_idx >= owner.case_count) ->
-                                SolveResult {
-                                    status: INHAB_ERR_INVALID_CASE,
-                                    offending_id: owner.id,
-                                    empty_type_mask: 0u64
-                                },
-                            find_type_index_slice(types, edge.child_id) >= types.length ->
-                                SolveResult {
-                                    status: INHAB_ERR_MISSING_TYPE,
-                                    offending_id: edge.child_id,
-                                    empty_type_mask: 0u64
-                                },
-                            _ -> check_edges_slice(types, edges, edge_index + 1u64)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine clear_u64s(
-        buf: @mutable [u64],
-        count: u64,
-        idx: u64
-    )
-        requires count <= buf.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
-            true -> {
-                buf[idx] = 0u64;
-                clear_u64s(buf, count, idx + 1u64)
-            },
-            false -> {}
-        }
-    }
-
-    machine run_solver_slice(
-        types: @[TypeContractDesc],
-        edges: @[OwnedFieldEdge],
-        first_case: @[u64],
-        type_empty: @mutable [bool],
-        case_empty: @mutable [bool],
-        cases_left: @mutable [u64],
-        queue: @mutable [u64],
-        first_link: @mutable [u64],
-        previous_link: @mutable [u64]
-    ) -> SolveResult
-        requires type_empty.length >= types.length
-        requires first_case.length > types.length
-        requires cases_left.length >= types.length
-        requires queue.length >= types.length
-        requires first_link.length >= types.length
-        requires previous_link.length >= edges.length
-        requires edges.length < 18446744073709551615u64 {
-        clear_u64s(cases_left, types.length, 0u64);
-        clear_u64s(first_link, types.length, 0u64);
-        clear_u64s(previous_link, edges.length, 0u64);
-        init_types_slice(types, first_case, type_empty, cases_left, case_empty, 0u64);
-        let wired_length: u64 = wire_edges_slice(types, edges, first_case, type_empty, cases_left, queue, first_link, previous_link, case_empty, 0u64, 0u64);
-        let _: u64 = drain_queue_slice(
-            types.length,
-            edges,
-            first_case,
-            type_empty,
-            cases_left,
-            queue,
-            first_link,
-            @previous_link[..],
-            case_empty,
-            0u64,
-            wired_length
-        );
-        let mask: u64 = publish_exclusions_slice(@type_empty[..], first_case, case_empty, types.length, 0u64, 0u64);
-        SolveResult { status: INHAB_OK, offending_id: 0u64, empty_type_mask: mask }
-    }
-
-    machine exclude_type_slice(
-        num_types: u64,
-        type_index: u64,
-        type_empty: @mutable [bool],
-        first_link: @[u64],
-        queue: @mutable [u64],
-        queue_length: u64
-    ) -> u64
-        requires type_empty.length >= num_types
-        requires first_link.length >= num_types
-        requires queue.length >= num_types
-        requires queue_length <= num_types
-        ensures result <= num_types {
-        transition {
-            type_index >= num_types -> queue_length,
-            type_empty[type_index] -> queue_length,
-            _ -> {
-                type_empty[type_index] = true;
-                // Fields wired after this point see the proof directly.
-                // The queue only needs children with waiting dependents.
-                match first_link[type_index] != NO_LINK && queue_length < num_types {
-                    true -> {
-                        queue[queue_length] = type_index;
-                        queue_length + 1u64
-                    },
-                    false -> queue_length
-                }
-            }
-        }
-    }
-
-    machine notify_case_slice(
-        num_types: u64,
-        owner: u64,
-        case_index: u64,
-        type_empty: @mutable [bool],
-        cases_left: @mutable [u64],
-        first_link: @[u64],
-        queue: @mutable [u64],
-        case_empty: @mutable [bool],
-        queue_length: u64
-    ) -> u64
-        requires type_empty.length >= num_types
-        requires cases_left.length >= num_types
-        requires first_link.length >= num_types
-        requires queue.length >= num_types
-        requires queue_length <= num_types
-        ensures result <= num_types {
-        transition {
-            owner >= num_types || case_index >= case_empty.length -> queue_length,
-            case_empty[case_index] -> queue_length,
-            _ -> {
-                case_empty[case_index] = true;
-                transition {
-                    cases_left[owner] == 0u64 -> queue_length,
-                    _ -> {
-                        let remaining: u64 = cases_left[owner] - 1u64;
-                        cases_left[owner] = remaining;
-                        match remaining == 0u64 {
-                            true -> exclude_type_slice(num_types, owner, type_empty, first_link, queue, queue_length),
-                            false -> queue_length
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Apply one bit per declared case. After the mask runs out every
-    // remaining case is live unless a field later proves it empty.
-    machine initialize_cases_slice(
-        case_empty: @mutable [bool],
-        first: u64,
-        end: u64,
-        mask: u64,
-        remaining: u64
-    ) -> u64
-        requires first <= end && end <= case_empty.length
-        ensures result <= remaining
-        terminates by end - first {
-        transition first == end {
-            true -> remaining,
-            false -> {
-                let excluded: bool = (mask & 1u64) != 0u64;
-                case_empty[first] = excluded;
-                let next: u64 = match excluded && remaining != 0u64 {
-                    true -> remaining - 1u64,
-                    false -> remaining
-                };
-                initialize_cases_slice(case_empty, first + 1u64, end, mask >> 1u64, next)
-            }
-        }
-    }
-
-    machine init_types_slice(
-        types: @[TypeContractDesc],
-        first_case: @[u64],
-        type_empty: @mutable [bool],
-        cases_left: @mutable [u64],
-        case_empty: @mutable [bool],
-        index: u64
-    )
-        requires type_empty.length >= types.length
-        requires cases_left.length >= types.length
-        requires first_case.length > types.length
-        requires index <= types.length
-        terminates by types.length - index {
-        transition index < types.length {
-            true -> {
-                let row: TypeContractDesc = types[index];
-                let first: u64 = first_case[index];
-                let end: u64 = first_case[index + 1u64];
-                type_empty[index] = row.requires_false;
-                match !row.requires_false && first < end && end <= case_empty.length {
-                    true -> {
-                        let remaining: u64 = initialize_cases_slice(case_empty, first, end, row.excluded_case_mask, end - first);
-                        cases_left[index] = remaining;
-                        type_empty[index] = remaining == 0u64;
-                    },
-                    false -> {}
-                };
-                init_types_slice(types, first_case, type_empty, cases_left, case_empty, index + 1u64)
-            },
-            false -> {}
-        }
-    }
-
-    machine case_slot_slice(
-        num_types: u64,
-        case_cap: u64,
-        edge: OwnedFieldEdge,
-        first_case: @[u64]
-    ) -> u64
-        requires edge.owner_idx < num_types && first_case.length > num_types
-        ensures result <= case_cap {
-        let first: u64 = first_case[edge.owner_idx];
-        let end: u64 = first_case[edge.owner_idx + 1u64];
-        let case_idx: u64 = edge.case_idx;
-        transition {
-            first > end || end > case_cap -> case_cap,
-            _ -> offset_within_range(first, end, case_idx, case_cap)
-        }
-
-        machine offset_within_range(
-            start: u64,
-            limit: u64,
-            offset: u64,
-            miss: u64
-        ) -> u64
-            requires start <= limit && limit <= miss
-            ensures result <= miss {
-            transition offset >= limit - start {
-                true -> miss,
-                false -> start + offset
-            }
-        }
-    }
-
-    // A reverse link names the original field edge, including its case.
-    machine notify_edge_slice(
-        num_types: u64,
-        edge: OwnedFieldEdge,
-        first_case: @[u64],
-        type_empty: @mutable [bool],
-        cases_left: @mutable [u64],
-        first_link: @[u64],
-        queue: @mutable [u64],
-        case_empty: @mutable [bool],
-        queue_length: u64
-    ) -> u64
-        requires first_case.length > num_types
-        requires type_empty.length >= num_types
-        requires cases_left.length >= num_types
-        requires first_link.length >= num_types
-        requires queue.length >= num_types
-        requires queue_length <= num_types
-        ensures result <= num_types {
-        transition {
-            edge.owner_idx >= num_types -> queue_length,
-            type_empty[edge.owner_idx] -> queue_length,
-            !edge.is_case -> exclude_type_slice(num_types, edge.owner_idx, type_empty, first_link, queue, queue_length),
-            _ ->
-                notify_case_slice(
-                    num_types,
-                    edge.owner_idx,
-                    case_slot_slice(num_types, case_empty.length, edge, first_case),
-                    type_empty,
-                    cases_left,
-                    first_link,
-                    queue,
-                    case_empty,
-                    queue_length
-                )
-        }
-    }
-
-    machine wire_edge_slice(
-        types: @[TypeContractDesc],
-        edges: @[OwnedFieldEdge],
-        first_case: @[u64],
-        type_empty: @mutable [bool],
-        cases_left: @mutable [u64],
-        queue: @mutable [u64],
-        first_link: @mutable [u64],
-        previous_link: @mutable [u64],
-        case_empty: @mutable [bool],
-        edge_index: u64,
-        queue_length: u64
-    ) -> u64
-        requires type_empty.length >= types.length
-        requires cases_left.length >= types.length
-        requires queue.length >= types.length
-        requires first_link.length >= types.length
-        requires previous_link.length >= edges.length
-        requires first_case.length > types.length
-        requires queue_length <= types.length
-        requires edge_index < edges.length
-        requires edges.length < 18446744073709551615u64
-        ensures result <= types.length {
-        let num_types: u64 = types.length;
-        let edge: OwnedFieldEdge = edges[edge_index];
-        // Validation already checked every child. Resolve it again only
-        // when its exclusion can still change the owner or its case.
-        let pending: bool = match {
-            edge.owner_idx >= num_types -> false,
-            type_empty[edge.owner_idx] -> false,
-            !edge.is_case -> true,
-            _ -> {
-                let slot: u64 = case_slot_slice(num_types, case_empty.length, edge, first_case);
-                slot < case_empty.length && !case_empty[slot]
-            }
-        };
-        let child: u64 = match pending {
-            true -> find_type_index_slice(types, edge.child_id),
-            false -> num_types
-        };
-        transition {
-            child >= num_types -> queue_length,
-            type_empty[child] -> notify_edge_slice(num_types, edge, first_case, type_empty, cases_left, @first_link[..], queue, case_empty, queue_length),
-            _ -> {
-                previous_link[edge_index] = first_link[child];
-                first_link[child] = edge_index + 1u64;
-                queue_length
-            }
-        }
-    }
-
-    machine wire_edges_slice(
-        types: @[TypeContractDesc],
-        edges: @[OwnedFieldEdge],
-        first_case: @[u64],
-        type_empty: @mutable [bool],
-        cases_left: @mutable [u64],
-        queue: @mutable [u64],
-        first_link: @mutable [u64],
-        previous_link: @mutable [u64],
-        case_empty: @mutable [bool],
-        edge_index: u64,
-        queue_length: u64
-    ) -> u64
-        requires type_empty.length >= types.length
-        requires cases_left.length >= types.length
-        requires queue.length >= types.length
-        requires first_link.length >= types.length
-        requires previous_link.length >= edges.length
-        requires first_case.length > types.length
-        requires queue_length <= types.length
-        requires edge_index <= edges.length
-        requires edges.length < 18446744073709551615u64
-        ensures result <= types.length
-        terminates by edges.length - edge_index {
-        transition edge_index == edges.length {
-            true -> queue_length,
-            false -> {
-                let next_length: u64 = wire_edge_slice(
-                    types,
-                    edges,
-                    first_case,
-                    type_empty,
-                    cases_left,
-                    queue,
-                    first_link,
-                    previous_link,
-                    case_empty,
-                    edge_index,
-                    queue_length
-                );
-                wire_edges_slice(types, edges, first_case, type_empty, cases_left, queue, first_link, previous_link, case_empty, edge_index + 1u64, next_length)
-            }
-        }
-    }
-
-    machine walk_links_slice(
-        num_types: u64,
-        link: u64,
-        edges: @[OwnedFieldEdge],
-        first_case: @[u64],
-        type_empty: @mutable [bool],
-        cases_left: @mutable [u64],
-        first_link: @[u64],
-        previous_link: @[u64],
-        queue: @mutable [u64],
-        case_empty: @mutable [bool],
-        queue_length: u64
-    ) -> u64
-        requires first_case.length > num_types
-        requires type_empty.length >= num_types
-        requires cases_left.length >= num_types
-        requires first_link.length >= num_types
-        requires previous_link.length >= edges.length
-        requires queue.length >= num_types
-        requires queue_length <= num_types
-        ensures result <= num_types
-        terminates by link {
-        transition link == NO_LINK || link > edges.length {
-            true -> queue_length,
-            false -> {
-                let edge_index: u64 = link - 1u64;
-                let previous: u64 = previous_link[edge_index];
-                let next_length: u64 = notify_edge_slice(
-                    num_types,
-                    edges[edge_index],
-                    first_case,
-                    type_empty,
-                    cases_left,
-                    first_link,
-                    queue,
-                    case_empty,
-                    queue_length
-                );
-                match previous != NO_LINK && previous < link {
-                    true ->
-                        walk_links_slice(
-                            num_types,
-                            previous,
-                            edges,
-                            first_case,
-                            type_empty,
-                            cases_left,
-                            first_link,
-                            previous_link,
-                            queue,
-                            case_empty,
-                            next_length
-                        ),
-                    false -> next_length
-                }
-            }
-        }
-    }
-
-    machine drain_queue_slice(
-        num_types: u64,
-        edges: @[OwnedFieldEdge],
-        first_case: @[u64],
-        type_empty: @mutable [bool],
-        cases_left: @mutable [u64],
-        queue: @mutable [u64],
-        first_link: @[u64],
-        previous_link: @[u64],
-        case_empty: @mutable [bool],
-        cursor: u64,
-        queue_length: u64
-    ) -> u64
-        requires first_case.length > num_types
-        requires type_empty.length >= num_types
-        requires cases_left.length >= num_types
-        requires queue.length >= num_types
-        requires first_link.length >= num_types
-        requires previous_link.length >= edges.length
-        requires queue_length <= num_types
-        requires cursor <= num_types
-        terminates by num_types - cursor {
-        transition cursor < queue_length {
-            true -> {
-                let child: u64 = queue[cursor];
-                let next_length: u64 = match child < num_types {
-                    true ->
-                        walk_links_slice(
-                            num_types,
-                            first_link[child],
-                            edges,
-                            first_case,
-                            type_empty,
-                            cases_left,
-                            first_link,
-                            previous_link,
-                            queue,
-                            case_empty,
-                            queue_length
-                        ),
-                    false -> queue_length
-                };
-                drain_queue_slice(
-                    num_types,
-                    edges,
-                    first_case,
-                    type_empty,
-                    cases_left,
-                    queue,
-                    first_link,
-                    previous_link,
-                    case_empty,
-                    cursor + 1u64,
-                    next_length
-                )
-            },
-            false -> queue_length
-        }
-    }
-
-    // A proof about the whole owner covers every declared case, including
-    // owners excluded before their payload dependencies were visited.
-    machine mark_empty_cases_slice(
-        case_empty: @mutable [bool],
-        first: u64,
-        end: u64
-    )
-        requires first <= end && end <= case_empty.length
-        terminates by end - first {
-        transition first < end {
-            true -> {
-                case_empty[first] = true;
-                mark_empty_cases_slice(case_empty, first + 1u64, end)
-            },
-            false -> {}
-        }
-    }
-
-    machine publish_exclusions_slice(
-        type_empty: @[bool],
-        first_case: @[u64],
-        case_empty: @mutable [bool],
-        num_types: u64,
-        index: u64,
-        mask: u64
-    ) -> u64
-        requires type_empty.length >= num_types
-        requires first_case.length > num_types
-        requires index <= num_types
-        terminates by num_types - index {
-        transition index == num_types {
-            true -> mask,
-            false -> {
-                let next_mask: u64 = match type_empty[index] {
-                    true -> {
-                        let first: u64 = first_case[index];
-                        let end: u64 = first_case[index + 1u64];
-                        match first < end && end <= case_empty.length {
-                            true -> mark_empty_cases_slice(case_empty, first, end),
-                            false -> {}
-                        };
-                        mask | bit_u64(index)
-                    },
-                    false -> mask
-                };
-                publish_exclusions_slice(type_empty, first_case, case_empty, num_types, index + 1u64, next_mask)
             }
         }
     }
 }
 
-/// Check every type and edge before writing the caller's output.
-/// The active cases are packed in declaration order. A whole-type proof
-/// covers every case in its range. An error leaves the output unchanged.
-public machine solve_inhabitation(
-    types: @[TypeContractDesc],
-    num_types: u64,
-    edges: @[OwnedFieldEdge],
-    num_edges: u64,
-    out_case_empty: @mutable [bool]
-) -> SolveResult
-    requires num_types <= MAX_TYPES && num_types <= types.length && num_edges <= MAX_EDGES && num_edges <= edges.length && out_case_empty.length == MAX_CASES {
-    mutable type_empty: [bool; 64];
-    mutable first_case: [u64; 65];
-    mutable cases_left: [u64; 64];
-    mutable queue: [u64; 64];
-    mutable first_link: [u64; 64];
-    mutable previous_link: [u64; 256];
-    solve_inhabitation_slice(
-        @types[0u64..num_types],
-        @edges[0u64..num_edges],
-        @mutable type_empty[..],
-        out_case_empty,
-        @mutable first_case[..],
-        @mutable cases_left[..],
-        @mutable queue[..],
-        @mutable first_link[..],
-        @mutable previous_link[..]
-    )
+// Edge validation reports only the first error. The old table and its
+// dense prefix stay intact until all incoming identities have been checked.
+data EdgeCheck [copy] {
+    error_code: u8;
+    error_id: u64;
+}
+
+machine check_field_slice(
+    contracts: @[TypeContractRow],
+    total_len: u64,
+    fields: @[OwnedFieldEdge],
+    dense_count: u64,
+    owner_id: u64,
+    case_count: u32,
+    field_index: u64,
+    field_end: u64
+) -> EdgeCheck
+    requires total_len <= contracts.length
+    requires field_end <= fields.length
+    requires field_index <= field_end
+    terminates by field_end - field_index {
+    transition field_index == field_end {
+        true -> EdgeCheck { error_code: EXTEND_OK, error_id: 0u64 },
+        false -> {
+            let field: OwnedFieldEdge = fields[field_index];
+            transition {
+                field.is_case && field.case_index >= case_count -> EdgeCheck { error_code: EXTEND_INVALID_CASE, error_id: owner_id },
+                find_in_contracts(contracts, total_len, dense_count, field.child_type_id) == total_len ->
+                    EdgeCheck {
+                        error_code: EXTEND_MISSING_TYPE,
+                        error_id: field.child_type_id
+                    },
+                _ -> check_field_slice(contracts, total_len, fields, dense_count, owner_id, case_count, field_index + 1u64, field_end)
+            }
+        }
+    }
+}
+
+machine validate_edges_step(
+    contracts: @[TypeContractRow],
+    total_len: u64,
+    fields: @[OwnedFieldEdge],
+    field_count: u64,
+    dense_count: u64,
+    index: u64
+) -> EdgeCheck
+    requires total_len <= contracts.length
+    requires field_count <= fields.length
+    requires index <= total_len
+    terminates by total_len - index {
+    transition index == total_len {
+        true -> EdgeCheck { error_code: EXTEND_OK, error_id: 0u64 },
+        false -> {
+            let row: TypeContractRow = contracts[index];
+            let first: u64 = row.field_start as u64;
+            let end: u64 = row.field_end as u64;
+            let check: EdgeCheck = match {
+                row.shape_kind == SHAPE_RECORD || row.shape_kind == SHAPE_SUM -> {
+                    let case_count: u32 = match row.shape_kind == SHAPE_SUM {
+                        true -> row.case_count,
+                        false -> 0u32
+                    };
+                    match first <= end && end <= field_count {
+                        false -> EdgeCheck { error_code: EXTEND_CAPACITY, error_id: row.type_id },
+                        true -> check_field_slice(contracts, total_len, fields, dense_count, row.type_id, case_count, first, end)
+                    }
+                },
+                row.shape_kind == SHAPE_FIXED_ARRAY && row.array_length > 0u64 && find_in_contracts(contracts, total_len, dense_count, row.element_type_id) == total_len ->
+                    EdgeCheck {
+                        error_code: EXTEND_MISSING_TYPE,
+                        error_id: row.element_type_id
+                    },
+                _ -> EdgeCheck { error_code: EXTEND_OK, error_id: 0u64 }
+            };
+            match check.error_code == EXTEND_OK {
+                true -> validate_edges_step(contracts, total_len, fields, field_count, dense_count, index + 1u64),
+                false -> check
+            }
+        }
+    }
+}
+
+// No reverse links exist during initialization. Install each pending owner
+// once and count the cases that still need a proof.
+machine initialize_cases(
+    owner: u32,
+    first: u64,
+    end: u64,
+    excluded_cases: @[bool],
+    pending_case_owner: @mutable [u32],
+    remaining: u32
+) -> u32
+    requires first <= end && end <= pending_case_owner.length
+    requires end <= excluded_cases.length
+    ensures result <= remaining
+    terminates by end - first {
+    transition first == end {
+        true -> remaining,
+        false -> {
+            let excluded: bool = excluded_cases[first];
+            let next: u32 = match excluded && remaining > 0u32 {
+                true -> {
+                    pending_case_owner[first] = 0u32;
+                    remaining - 1u32
+                },
+                false -> {
+                    pending_case_owner[first] = owner;
+                    remaining
+                }
+            };
+            initialize_cases(owner, first + 1u64, end, excluded_cases, pending_case_owner, next)
+        }
+    }
+}
+
+machine init_types_step(
+    excluded_cases: @[bool],
+    contracts: @[TypeContractRow],
+    total_len: u64,
+    index: u64,
+    first_case: u64,
+    dense_count: u64,
+    sparse_ids: @mutable [u64],
+    type_empty: @mutable [bool],
+    type_cases_left: @mutable [u32],
+    type_first_case: @mutable [u32],
+    type_first_link: @mutable [u32],
+    pending_case_owner: @mutable [u32]
+)
+    requires total_len <= contracts.length
+    requires total_len <= MAX_TABLE_COUNT
+    requires dense_count <= total_len
+    requires total_len - dense_count <= sparse_ids.length
+    requires total_len <= type_empty.length
+    requires type_empty.length == type_cases_left.length
+    requires type_empty.length == type_first_case.length
+    requires type_empty.length == type_first_link.length
+    requires index <= total_len
+    requires first_case <= pending_case_owner.length
+    requires first_case <= excluded_cases.length
+    terminates by total_len - index {
+    transition index == total_len {
+        true -> {},
+        false -> {
+            let row: TypeContractRow = contracts[index];
+            match index >= dense_count && index - dense_count < sparse_ids.length {
+                true -> {
+                    sparse_ids[index - dense_count] = row.type_id;
+                },
+                false -> {}
+            };
+            let is_sum: bool = row.shape_kind == SHAPE_SUM;
+            let declared_cases: u32 = match is_sum {
+                true -> row.case_count,
+                false -> 0u32
+            };
+            let case_start: u32 = match first_case <= 4294967295u64 {
+                true -> first_case as u32,
+                false -> 4294967295u32
+            };
+            type_first_case[index] = case_start;
+            type_first_link[index] = NO_LINK;
+            let case_count: u64 = declared_cases as u64;
+            let end: u64 = match case_count <= pending_case_owner.length - first_case && case_count <= excluded_cases.length - first_case {
+                true -> first_case + case_count,
+                false -> first_case
+            };
+            let remaining: u32 = initialize_cases((index + 1u64) as u32, first_case, end, excluded_cases, pending_case_owner, declared_cases);
+            type_cases_left[index] = remaining;
+            type_empty[index] = row.requires_false || (declared_cases != 0u32 && remaining == 0u32);
+            init_types_step(
+                excluded_cases,
+                contracts,
+                total_len,
+                index + 1u64,
+                end,
+                dense_count,
+                sparse_ids,
+                type_empty,
+                type_cases_left,
+                type_first_case,
+                type_first_link,
+                pending_case_owner
+            )
+        }
+    }
+}
+
+// Only the new rows can acquire exclusions during this extension.
+// Previously completed children supply their final status directly.
+data PropagationState [copy] {
+    link_count: u64;
+    queue_length: u64;
+}
+
+machine wire_dependency(
+    child: u64,
+    type_count: u64,
+    start: u64,
+    is_case: bool,
+    dependent: u64,
+    progress: PropagationState,
+    type_empty: @mutable [bool],
+    type_cases_left: @mutable [u32],
+    type_first_link: @mutable [u32],
+    pending_case_owner: @mutable [u32],
+    link_is_case: @mutable [bool],
+    link_dependent: @mutable [u32],
+    link_next: @mutable [u32],
+    queue: @mutable [u32]
+) -> PropagationState
+    requires type_count <= type_empty.length
+    requires type_empty.length == type_cases_left.length
+    requires type_empty.length == type_first_link.length
+    requires type_empty.length == queue.length
+    requires link_is_case.length == link_dependent.length
+    requires link_is_case.length == link_next.length
+    requires progress.link_count <= link_is_case.length
+    requires progress.queue_length <= queue.length
+    ensures result.link_count <= link_is_case.length
+    ensures result.queue_length <= queue.length {
+    transition {
+        child >= type_count -> progress,
+        type_empty[child] -> {
+            let length: u64 = notify_dependent(
+                is_case,
+                dependent,
+                type_empty,
+                type_cases_left,
+                pending_case_owner,
+                type_first_link,
+                queue,
+                progress.queue_length
+            );
+            PropagationState { link_count: progress.link_count, queue_length: length }
+        },
+        child < start -> progress,
+        progress.link_count < link_is_case.length && dependent <= MAX_TABLE_COUNT && progress.link_count < MAX_TABLE_COUNT -> {
+            let slot: u64 = progress.link_count;
+            link_is_case[slot] = is_case;
+            link_dependent[slot] = dependent as u32;
+            link_next[slot] = type_first_link[child];
+            type_first_link[child] = (slot + 1u64) as u32;
+            PropagationState { link_count: slot + 1u64, queue_length: progress.queue_length }
+        },
+        _ -> progress
+    }
+}
+
+machine wire_fields(
+    fields: @[OwnedFieldEdge],
+    index: u64,
+    end: u64,
+    owner: u64,
+    start: u64,
+    total_len: u64,
+    dense_count: u64,
+    progress: PropagationState,
+    sparse_ids: @[u64],
+    type_empty: @mutable [bool],
+    type_cases_left: @mutable [u32],
+    type_first_case: @[u32],
+    type_first_link: @mutable [u32],
+    pending_case_owner: @mutable [u32],
+    link_is_case: @mutable [bool],
+    link_dependent: @mutable [u32],
+    link_next: @mutable [u32],
+    queue: @mutable [u32]
+) -> PropagationState
+    requires index <= end && end <= fields.length
+    requires owner < total_len
+    requires total_len <= type_empty.length
+    requires type_empty.length == type_cases_left.length
+    requires type_empty.length == type_first_case.length
+    requires type_empty.length == type_first_link.length
+    requires type_empty.length == queue.length
+    requires link_is_case.length == link_dependent.length
+    requires link_is_case.length == link_next.length
+    requires progress.link_count <= link_is_case.length
+    requires progress.queue_length <= queue.length
+    ensures result.link_count <= link_is_case.length
+    ensures result.queue_length <= queue.length
+    terminates by end - index {
+    transition index == end || type_empty[owner] {
+        true -> progress,
+        false -> {
+            let field: OwnedFieldEdge = fields[index];
+            let dependent: u64 = match field.is_case {
+                true -> (type_first_case[owner] as u64) + (field.case_index as u64),
+                false -> owner
+            };
+            // Validation already checked every field. A consumed case
+            // cannot reduce the owner's remaining count a second time.
+            let next: PropagationState = match field.is_case && dependent < pending_case_owner.length && pending_case_owner[dependent] == 0u32 {
+                true -> progress,
+                false -> {
+                    let child: u64 = find_type_index(sparse_ids, total_len, dense_count, field.child_type_id);
+                    wire_dependency(
+                        child,
+                        total_len,
+                        start,
+                        field.is_case,
+                        dependent,
+                        progress,
+                        type_empty,
+                        type_cases_left,
+                        type_first_link,
+                        pending_case_owner,
+                        link_is_case,
+                        link_dependent,
+                        link_next,
+                        queue
+                    )
+                }
+            };
+            wire_fields(
+                fields,
+                index + 1u64,
+                end,
+                owner,
+                start,
+                total_len,
+                dense_count,
+                next,
+                sparse_ids,
+                type_empty,
+                type_cases_left,
+                type_first_case,
+                type_first_link,
+                pending_case_owner,
+                link_is_case,
+                link_dependent,
+                link_next,
+                queue
+            )
+        }
+    }
+}
+
+machine wire_row(
+    contracts: @[TypeContractRow],
+    total_len: u64,
+    fields: @[OwnedFieldEdge],
+    dense_count: u64,
+    start: u64,
+    index: u64,
+    progress: PropagationState,
+    sparse_ids: @[u64],
+    type_empty: @mutable [bool],
+    type_cases_left: @mutable [u32],
+    type_first_case: @[u32],
+    type_first_link: @mutable [u32],
+    pending_case_owner: @mutable [u32],
+    link_is_case: @mutable [bool],
+    link_dependent: @mutable [u32],
+    link_next: @mutable [u32],
+    queue: @mutable [u32]
+) -> PropagationState
+    requires total_len <= contracts.length
+    requires index < total_len
+    requires total_len <= type_empty.length
+    requires type_empty.length == type_cases_left.length
+    requires type_empty.length == type_first_case.length
+    requires type_empty.length == type_first_link.length
+    requires type_empty.length == queue.length
+    requires link_is_case.length == link_dependent.length
+    requires link_is_case.length == link_next.length
+    requires progress.link_count <= link_is_case.length
+    requires progress.queue_length <= queue.length
+    ensures result.link_count <= link_is_case.length
+    ensures result.queue_length <= queue.length {
+    let row: TypeContractRow = contracts[index];
+    let first: u64 = row.field_start as u64;
+    let end: u64 = row.field_end as u64;
+    match {
+        type_empty[index] -> progress,
+        row.shape_kind == SHAPE_FIXED_ARRAY && row.array_length > 0u64 -> {
+            let child: u64 = find_type_index(sparse_ids, total_len, dense_count, row.element_type_id);
+            wire_dependency(
+                child,
+                total_len,
+                start,
+                false,
+                index,
+                progress,
+                type_empty,
+                type_cases_left,
+                type_first_link,
+                pending_case_owner,
+                link_is_case,
+                link_dependent,
+                link_next,
+                queue
+            )
+        },
+        (row.shape_kind == SHAPE_RECORD || row.shape_kind == SHAPE_SUM) && first <= end && end <= fields.length ->
+            wire_fields(
+                fields,
+                first,
+                end,
+                index,
+                start,
+                total_len,
+                dense_count,
+                progress,
+                sparse_ids,
+                type_empty,
+                type_cases_left,
+                type_first_case,
+                type_first_link,
+                pending_case_owner,
+                link_is_case,
+                link_dependent,
+                link_next,
+                queue
+            ),
+        _ -> progress
+    }
+}
+
+machine wire_types_step(
+    contracts: @[TypeContractRow],
+    total_len: u64,
+    fields: @[OwnedFieldEdge],
+    dense_count: u64,
+    start: u64,
+    index: u64,
+    progress: PropagationState,
+    sparse_ids: @[u64],
+    type_empty: @mutable [bool],
+    type_cases_left: @mutable [u32],
+    type_first_case: @[u32],
+    type_first_link: @mutable [u32],
+    pending_case_owner: @mutable [u32],
+    link_is_case: @mutable [bool],
+    link_dependent: @mutable [u32],
+    link_next: @mutable [u32],
+    queue: @mutable [u32]
+) -> PropagationState
+    requires total_len <= contracts.length
+    requires index <= total_len
+    requires total_len <= type_empty.length
+    requires type_empty.length == type_cases_left.length
+    requires type_empty.length == type_first_case.length
+    requires type_empty.length == type_first_link.length
+    requires type_empty.length == queue.length
+    requires link_is_case.length == link_dependent.length
+    requires link_is_case.length == link_next.length
+    requires progress.link_count <= link_is_case.length
+    requires progress.queue_length <= queue.length
+    ensures result.link_count <= link_is_case.length
+    ensures result.queue_length <= queue.length
+    terminates by total_len - index {
+    transition index == total_len {
+        true -> progress,
+        false -> {
+            let next: PropagationState = wire_row(
+                contracts,
+                total_len,
+                fields,
+                dense_count,
+                start,
+                index,
+                progress,
+                sparse_ids,
+                type_empty,
+                type_cases_left,
+                type_first_case,
+                type_first_link,
+                pending_case_owner,
+                link_is_case,
+                link_dependent,
+                link_next,
+                queue
+            );
+            wire_types_step(
+                contracts,
+                total_len,
+                fields,
+                dense_count,
+                start,
+                index + 1u64,
+                next,
+                sparse_ids,
+                type_empty,
+                type_cases_left,
+                type_first_case,
+                type_first_link,
+                pending_case_owner,
+                link_is_case,
+                link_dependent,
+                link_next,
+                queue
+            )
+        }
+    }
+}
+
+machine walk_links_step(
+    link_id: u32,
+    budget: u64,
+    queue_length: u64,
+    type_empty: @mutable [bool],
+    type_cases_left: @mutable [u32],
+    pending_case_owner: @mutable [u32],
+    link_is_case: @[bool],
+    link_dependent: @[u32],
+    link_next: @[u32],
+    type_first_link: @[u32],
+    queue: @mutable [u32]
+) -> u64
+    requires type_empty.length == type_cases_left.length
+    requires link_is_case.length == link_dependent.length
+    requires link_is_case.length == link_next.length
+    requires type_empty.length == type_first_link.length
+    requires queue_length <= queue.length
+    ensures result <= queue.length
+    terminates by budget {
+    transition link_id == NO_LINK || budget == 0u64 {
+        true -> queue_length,
+        false -> {
+            let link_index: u64 = (link_id as u64) - 1u64;
+            match link_index < link_is_case.length {
+                false -> queue_length,
+                true -> {
+                    let is_case: bool = link_is_case[link_index];
+                    let dependent: u64 = link_dependent[link_index] as u64;
+                    let next_link: u32 = link_next[link_index];
+                    let next_length: u64 = notify_dependent(
+                        is_case,
+                        dependent,
+                        type_empty,
+                        type_cases_left,
+                        pending_case_owner,
+                        type_first_link,
+                        queue,
+                        queue_length
+                    );
+                    walk_links_step(
+                        next_link,
+                        budget - 1u64,
+                        next_length,
+                        type_empty,
+                        type_cases_left,
+                        pending_case_owner,
+                        link_is_case,
+                        link_dependent,
+                        link_next,
+                        type_first_link,
+                        queue
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine propagate_exclusions(
+    cursor: u64,
+    queue_length: u64,
+    max_links: u64,
+    type_empty: @mutable [bool],
+    type_cases_left: @mutable [u32],
+    type_first_link: @[u32],
+    pending_case_owner: @mutable [u32],
+    link_is_case: @[bool],
+    link_dependent: @[u32],
+    link_next: @[u32],
+    queue: @mutable [u32]
+) -> u64
+    requires type_empty.length == type_cases_left.length
+    requires type_empty.length == type_first_link.length
+    requires type_empty.length == queue.length
+    requires link_is_case.length == link_dependent.length
+    requires link_is_case.length == link_next.length
+    requires max_links <= link_is_case.length
+    requires cursor <= queue.length
+    requires queue_length <= queue.length
+    terminates by queue.length - cursor {
+    transition max_links == 0u64 || cursor >= queue_length {
+        true -> queue_length,
+        false -> {
+            let next_length: u64 = walk_links_step(
+                queue[cursor],
+                max_links,
+                queue_length,
+                type_empty,
+                type_cases_left,
+                pending_case_owner,
+                link_is_case,
+                link_dependent,
+                link_next,
+                type_first_link,
+                queue
+            );
+            propagate_exclusions(
+                cursor + 1u64,
+                next_length,
+                max_links,
+                type_empty,
+                type_cases_left,
+                type_first_link,
+                pending_case_owner,
+                link_is_case,
+                link_dependent,
+                link_next,
+                queue
+            )
+        }
+    }
+}
+
+machine last_type_id(
+    sparse_ids: @[u64],
+    suffix_count: u64,
+    type_count: u64
+) -> u64
+    requires suffix_count <= sparse_ids.length {
+    match suffix_count > 0u64 {
+        true -> sparse_ids[suffix_count - 1u64],
+        false -> type_count
+    }
+}
+
+// Incremental, transactional extension matching `Inhabitation::extend`.
+// Validates ordering, case indices, missing child types, and buffer capacities
+// before mutating state so a failed extension leaves the table untouched.
+// Keep the first type_count - dense_count sparse IDs between calls, in order.
+// Each pending case stores its one-based owner. Zero marks a case already excluded.
+// Link heads, links and queue are scratch. No later call reads their old values.
+// The exclusion slice follows declaration order, with one element for
+// every case in each sum. Only the new suffix is read on extension.
+public machine extend_inhabitation(
+    meta: InhabitationMeta,
+    contracts: @[TypeContractRow],
+    fields: @[OwnedFieldEdge],
+    excluded_cases: @[bool],
+    sparse_ids: @mutable [u64],
+    type_empty: @mutable [bool],
+    type_cases_left: @mutable [u32],
+    type_first_case: @mutable [u32],
+    type_first_link: @mutable [u32],
+    pending_case_owner: @mutable [u32],
+    link_is_case: @mutable [bool],
+    link_dependent: @mutable [u32],
+    link_next: @mutable [u32],
+    queue: @mutable [u32]
+) -> InhabitationMeta
+    requires type_empty.length == type_cases_left.length
+    requires type_empty.length == type_first_case.length
+    requires type_empty.length == type_first_link.length
+    requires type_empty.length == queue.length
+    requires link_is_case.length == link_dependent.length
+    requires link_is_case.length == link_next.length
+    requires meta.type_count <= type_empty.length
+    requires meta.dense_count <= meta.type_count
+    requires meta.type_count - meta.dense_count <= sparse_ids.length
+    requires meta.case_count <= pending_case_owner.length
+    ensures result.type_count <= type_empty.length
+    ensures result.dense_count <= result.type_count
+    ensures result.type_count - result.dense_count <= sparse_ids.length
+    ensures result.case_count <= pending_case_owner.length
+    ensures result.error_code != EXTEND_OK || result.link_count <= link_is_case.length {
+    let total_len: u64 = contracts.length;
+    let field_count: u64 = fields.length;
+    let start: u64 = meta.type_count;
+    match total_len < start {
+        true ->
+            InhabitationMeta {
+                type_count: meta.type_count,
+                case_count: meta.case_count,
+                link_count: meta.link_count,
+                dense_count: meta.dense_count,
+                error_code: EXTEND_CHANGED_FAMILY,
+                error_id: 0u64
+            },
+        false ->
+            match total_len > type_empty.length || total_len > MAX_TABLE_COUNT || meta.case_count > MAX_TABLE_COUNT {
+                true ->
+                    InhabitationMeta {
+                        type_count: meta.type_count,
+                        case_count: meta.case_count,
+                        link_count: meta.link_count,
+                        dense_count: meta.dense_count,
+                        error_code: EXTEND_CAPACITY,
+                        error_id: 0u64
+                    },
+                false -> {
+                    let previous_id: u64 = last_type_id(sparse_ids, start - meta.dense_count, start);
+                    let id_check: InhabitationMeta = check_ids_step(contracts, total_len, start, previous_id, meta.dense_count, meta.case_count, 0u64);
+                    match id_check.error_code != EXTEND_OK {
+                        true ->
+                            InhabitationMeta {
+                                type_count: meta.type_count,
+                                case_count: meta.case_count,
+                                link_count: meta.link_count,
+                                dense_count: meta.dense_count,
+                                error_code: id_check.error_code,
+                                error_id: id_check.error_id
+                            },
+                        false -> {
+                            let dense_count: u64 = id_check.dense_count;
+                            let capacity_available: bool = dense_count <= total_len && total_len - dense_count <= sparse_ids.length && id_check.case_count <= pending_case_owner.length
+                                && meta.case_count <= excluded_cases.length && id_check.case_count <= excluded_cases.length && id_check.link_count <= link_is_case.length;
+                            match capacity_available {
+                                false ->
+                                    InhabitationMeta {
+                                        type_count: meta.type_count,
+                                        case_count: meta.case_count,
+                                        link_count: meta.link_count,
+                                        dense_count: meta.dense_count,
+                                        error_code: EXTEND_CAPACITY,
+                                        error_id: 0u64
+                                    },
+                                true -> {
+                                    let edge_check: EdgeCheck = validate_edges_step(contracts, total_len, fields, field_count, dense_count, start);
+                                    match edge_check.error_code != EXTEND_OK {
+                                        true ->
+                                            InhabitationMeta {
+                                                type_count: meta.type_count,
+                                                case_count: meta.case_count,
+                                                link_count: meta.link_count,
+                                                dense_count: meta.dense_count,
+                                                error_code: edge_check.error_code,
+                                                error_id: edge_check.error_id
+                                            },
+                                        false -> {
+                                            init_types_step(
+                                                excluded_cases,
+                                                contracts,
+                                                total_len,
+                                                start,
+                                                meta.case_count,
+                                                dense_count,
+                                                sparse_ids,
+                                                type_empty,
+                                                type_cases_left,
+                                                type_first_case,
+                                                type_first_link,
+                                                pending_case_owner
+                                            );
+                                            let wired: PropagationState = wire_types_step(
+                                                contracts,
+                                                total_len,
+                                                fields,
+                                                dense_count,
+                                                start,
+                                                start,
+                                                PropagationState { link_count: 0u64, queue_length: 0u64 },
+                                                sparse_ids,
+                                                type_empty,
+                                                type_cases_left,
+                                                type_first_case,
+                                                type_first_link,
+                                                pending_case_owner,
+                                                link_is_case,
+                                                link_dependent,
+                                                link_next,
+                                                queue
+                                            );
+                                            let _: u64 = propagate_exclusions(
+                                                0u64,
+                                                wired.queue_length,
+                                                wired.link_count,
+                                                type_empty,
+                                                type_cases_left,
+                                                type_first_link,
+                                                pending_case_owner,
+                                                link_is_case,
+                                                link_dependent,
+                                                link_next,
+                                                queue
+                                            );
+                                            InhabitationMeta {
+                                                type_count: total_len,
+                                                case_count: id_check.case_count,
+                                                link_count: wired.link_count,
+                                                dense_count: dense_count,
+                                                error_code: EXTEND_OK,
+                                                error_id: 0u64
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine query_type_status(
+    meta: InhabitationMeta,
+    sparse_ids: @[u64],
+    type_empty: @[bool],
+    type_id: u64
+) -> u8
+    requires meta.type_count <= type_empty.length {
+    let index: u64 = find_type_index(sparse_ids, meta.type_count, meta.dense_count, type_id);
+    transition {
+        index == meta.type_count -> STATUS_UNKNOWN,
+        type_empty[index] -> STATUS_PROVED_EMPTY,
+        _ -> STATUS_UNKNOWN
+    }
+}
+
+// Adjacent starts delimit the declared cases even after every case has
+// been excluded. A record or a sum with no cases has an empty range.
+public machine query_case_status(
+    meta: InhabitationMeta,
+    sparse_ids: @[u64],
+    type_empty: @[bool],
+    type_first_case: @[u32],
+    pending_case_owner: @[u32],
+    owner_id: u64,
+    case_index: u64
+) -> u8
+    requires meta.type_count <= type_empty.length
+    requires type_empty.length == type_first_case.length
+    requires meta.case_count <= pending_case_owner.length {
+    let owner: u64 = find_type_index(sparse_ids, meta.type_count, meta.dense_count, owner_id);
+    transition owner == meta.type_count || case_index > MAX_TABLE_COUNT {
+        true -> STATUS_UNKNOWN,
+        false -> {
+            let first: u64 = type_first_case[owner] as u64;
+            let end: u64 = match owner + 1u64 < meta.type_count {
+                true -> type_first_case[owner + 1u64] as u64,
+                false -> meta.case_count
+            };
+            let slot: u64 = first + case_index;
+            transition {
+                slot >= pending_case_owner.length || end > meta.case_count || slot >= end -> STATUS_UNKNOWN,
+                type_empty[owner] || pending_case_owner[slot] == 0u32 -> STATUS_PROVED_EMPTY,
+                _ -> STATUS_UNKNOWN
+            }
+        }
+    }
 }

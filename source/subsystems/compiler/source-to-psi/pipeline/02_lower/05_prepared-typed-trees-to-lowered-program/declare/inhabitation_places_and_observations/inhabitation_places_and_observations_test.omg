@@ -1,6 +1,5 @@
 use byte_observations.omg as bobs;
 use calls.omg as cal;
-use inhabitation.omg as inh;
 use inhabitation_places_and_observations.omg as entrypoints;
 use places.omg as plc;
 
@@ -19,74 +18,6 @@ machine assert_true(
             crash Trap;
         }
     };
-}
-
-public machine test_inhabitation_propagation_and_descriptor_barrier()
-    satisfies Stage05InhabitationPlacesAndObservationsTests::run
-    crashes? Trap {
-    mutable tbl: |inh|::ContractTable = |inh|::empty_contract_table();
-    // Type 1: Empty sum (0 cases) -> ProvedEmpty
-    mutable t1: |inh|::ContractType = |inh|::empty_contract_type();
-    t1.shape_kind = 1u64;
-    t1.case_count = 0u64;
-    tbl.types[0u64] = t1;
-
-    // Type 2: Record holding Type 1 -> ProvedEmpty
-    mutable t2: |inh|::ContractType = |inh|::empty_contract_type();
-    t2.shape_kind = 0u64;
-    t2.child_count = 1u64;
-    t2.child_record[0u64] = 1u64;
-    tbl.types[1u64] = t2;
-
-    // Type 3: FixedArray [Type 2; 4] (positive length) -> ProvedEmpty
-    mutable t3: |inh|::ContractType = |inh|::empty_contract_type();
-    t3.shape_kind = 2u64;
-    t3.array_element = 2u64;
-    t3.array_length = 4u64;
-    tbl.types[2u64] = t3;
-
-    // Type 4: FixedArray [Type 2; 0] (zero length) -> NOT empty
-    mutable t4: |inh|::ContractType = |inh|::empty_contract_type();
-    t4.shape_kind = 2u64;
-    t4.array_element = 2u64;
-    t4.array_length = 0u64;
-    tbl.types[3u64] = t4;
-
-    // Type 5: Sum with 2 cases: case 0 holds Type 3 (empty), case 1 holds scalar (0) -> NOT empty
-    mutable t5: |inh|::ContractType = |inh|::empty_contract_type();
-    t5.shape_kind = 1u64;
-    t5.case_count = 2u64;
-    t5.child_count = 2u64;
-    t5.child_case[0u64] = 0u64;
-    t5.child_record[0u64] = 3u64;
-    t5.child_case[1u64] = 1u64;
-    t5.child_record[1u64] = 0u64;
-    tbl.types[4u64] = t5;
-
-    // Type 6: Sum with 2 cases where BOTH cases hold empty records (Type 1 and Type 3) -> ProvedEmpty
-    mutable t6: |inh|::ContractType = |inh|::empty_contract_type();
-    t6.shape_kind = 1u64;
-    t6.case_count = 2u64;
-    t6.child_count = 2u64;
-    t6.child_case[0u64] = 0u64;
-    t6.child_record[0u64] = 1u64;
-    t6.child_case[1u64] = 1u64;
-    t6.child_record[1u64] = 3u64;
-    tbl.types[5u64] = t6;
-
-    // Type 7: Descriptor (Reference/View) -> NOT empty
-    tbl.types[6u64] = |inh|::empty_contract_type();
-    tbl.len = 7u64;
-
-    let res: |inh|::InhabitationResult = |inh|::compute_inhabitation(@tbl);
-    assert_true(|inh|::excludes_result(@res, true, 1u64));
-    assert_true(|inh|::excludes_result(@res, true, 2u64));
-    assert_true(|inh|::excludes_result(@res, true, 3u64));
-    assert_true(!|inh|::excludes_result(@res, true, 4u64));
-    assert_true(!|inh|::excludes_result(@res, true, 5u64));
-    assert_true(|inh|::excludes_result(@res, true, 6u64));
-    assert_true(!|inh|::excludes_result(@res, true, 7u64));
-    assert_true(!|inh|::excludes_result(@res, false, 1u64));
 }
 
 public machine test_record_members_fast_path_and_chosen_helpers()
@@ -310,13 +241,6 @@ public machine test_wired_inhabitation_places_and_observations_entrypoints()
 
     assert_true(|entrypoints|::argument_source(true, 0u64, 22u64) == 22u64);
     assert_true(|entrypoints|::argument_source(false, 11u64, 22u64) == 11u64);
-
-    let ct: |inh|::ContractType = |entrypoints|::empty_contract_type();
-    assert_true(ct.case_count == 0u64);
-
-    mutable tbl: |inh|::ContractTable = |inh|::empty_contract_table();
-    let inh_res: |inh|::InhabitationResult = |inh|::compute_inhabitation(@tbl);
-    assert_true(!|entrypoints|::excludes_result(@inh_res, false, 0u64));
 
     let root_a: u64 = |entrypoints|::observed_root(|plc|::ObservedLocation { is_record: true, root: 5u64, place: 9u64, path_len: 1u64 });
     let root_b: u64 = |entrypoints|::observed_root(|plc|::ObservedLocation { is_record: false, root: 12u64, place: 9u64, path_len: 0u64 });

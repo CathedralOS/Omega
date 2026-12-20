@@ -1,0 +1,171 @@
+// Case indices start at zero. The first 64 live in the tracker. Each
+// occupied higher word needs one slot regardless of repeated alternatives.
+public data CaseProgress [copy] {
+    valid: bool;
+    selected: u64;
+    closed: u64;
+    word_count: u64;
+}
+
+public data CaseWord [copy] {
+    index: u32;
+    selected: u64;
+    closed: u64;
+}
+
+machine case_bit(
+    case_index: u32
+) -> u64 {
+    1u64 << ((case_index as u64) & 63u64)
+}
+
+machine case_word_position(
+    words: @[CaseWord],
+    target: u32,
+    start: u64,
+    end: u64
+) -> u64
+    requires start <= end && end <= words.length
+    terminates by end - start {
+    transition start == end {
+        true -> end,
+        false -> {
+            let middle: u64 = start + (end - start) / 2u64;
+            transition middle >= start && middle < end && end - (middle + 1u64) < end - start && middle - start < end - start {
+                false -> words.length,
+                true -> {
+                    transition words[middle].index < target {
+                        true -> case_word_position(words, target, middle + 1u64, end),
+                        false -> case_word_position(words, target, start, middle)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_case_word(
+    words: @mutable [CaseWord],
+    position: u64,
+    remaining: u64,
+    word: CaseWord
+)
+    requires position <= remaining && remaining < words.length
+    terminates by remaining - position {
+    transition remaining == position {
+        true -> {
+            words[position] = word;
+        },
+        false -> {
+            words[remaining] = words[remaining - 1u64];
+            insert_case_word(words, position, remaining - 1u64, word)
+        }
+    }
+}
+
+machine collect_case_words(
+    cases: @[u32],
+    index: u64,
+    selected: u64,
+    words: @mutable [CaseWord],
+    count: u64
+) -> CaseProgress
+    requires index <= cases.length && count <= words.length
+    ensures result.word_count <= words.length
+    terminates by cases.length - index {
+    transition index == cases.length {
+        true -> CaseProgress {
+                valid: true,
+                selected: selected,
+                closed: 0u64,
+                word_count: count
+            },
+        false -> {
+            let case_index: u32 = cases[index];
+            let bit: u64 = case_bit(case_index);
+            transition case_index < 64u32 {
+                true -> collect_case_words(cases, index + 1u64, selected | bit, words, count),
+                false -> {
+                    let target: u32 = case_index >> 6u32;
+                    let position: u64 = case_word_position(words, target, 0u64, count);
+                    transition {
+                        position < count && words[position].index == target -> {
+                            words[position].selected = words[position].selected | bit;
+                            collect_case_words(cases, index + 1u64, selected, words, count)
+                        },
+                        position > count || count == words.length -> CaseProgress { valid: false, selected: 0u64, closed: 0u64, word_count: 0u64 },
+                        _ -> {
+                            let word: CaseWord = CaseWord { index: target, selected: bit, closed: 0u64 };
+                            insert_case_word(words, position, count, word);
+                            collect_case_words(cases, index + 1u64, selected, words, count + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Only the returned prefix of words belongs to this dispatch. A short
+// buffer invalidates the entire tracker, including its inline cases.
+public machine init_case_progress(
+    cases: @[u32],
+    words: @mutable [CaseWord]
+) -> CaseProgress
+    ensures result.word_count <= words.length {
+    collect_case_words(cases, 0u64, 0u64, words, 0u64)
+}
+
+public machine case_progress_is_closed(
+    progress: CaseProgress,
+    words: @[CaseWord],
+    target: u32
+) -> bool {
+    transition {
+        !progress.valid || progress.word_count > words.length -> false,
+        target < 64u32 -> {
+            (progress.closed & case_bit(target)) != 0u64
+        },
+        _ -> {
+            let index: u32 = target >> 6u32;
+            let position: u64 = case_word_position(words, index, 0u64, progress.word_count);
+            transition position < progress.word_count {
+                true -> {
+                    words[position].index == index && (words[position].closed & case_bit(target)) != 0u64
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+public machine case_progress_close(
+    progress: @mutable CaseProgress,
+    words: @mutable [CaseWord],
+    target: u32
+) -> bool {
+    let bit: u64 = case_bit(target);
+    transition {
+        !progress.valid || progress.word_count > words.length -> false,
+        target < 64u32 ->
+            match (progress.selected & bit) != 0u64 {
+                true -> {
+                    progress.closed = progress.closed | bit;
+                    true
+                },
+                false -> false
+            },
+        _ -> {
+            let index: u32 = target >> 6u32;
+            let position: u64 = case_word_position(words, index, 0u64, progress.word_count);
+            transition {
+                position >= progress.word_count -> false,
+                words[position].index != index || (words[position].selected & bit) == 0u64 -> false,
+                _ -> {
+                    words[position].closed = words[position].closed | bit;
+                    true
+                }
+            }
+        }
+    }
+}
