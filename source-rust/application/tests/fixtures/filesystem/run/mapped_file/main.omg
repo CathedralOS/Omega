@@ -27,6 +27,40 @@ machine exercise(
     }
 }
 
+machine update(file: |fs|::File) -> bool
+    blocks?
+    reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery {
+    let invalid: bool = match blocks? |mapping|::map_range(file, 4, 2) {
+        |mapping|::MapResult::Error -> true,
+        |mapping|::MapResult::Ok { mapping } -> {
+            _ = blocks? |mapping|::unmap(mapping);
+            false
+        }
+    };
+    let changed: bool = match blocks? |mapping|::map_writable(file, 1, 2) {
+        |mapping|::MapResult::Ok { mapping } -> {
+            mutable view: |mapping|::Mapping = move mapping;
+            let refused: bool = blocks? |mapping|::write(@mutable view, 1, "XX");
+            let wrote: bool = blocks? |mapping|::write(@mutable view, 0, "ME");
+            let flushed: bool = blocks? |mapping|::flush(@view);
+            let released: bool = blocks? |mapping|::unmap(view);
+            !refused && wrote && flushed && released
+        },
+        _ -> false
+    };
+    transition blocks? |mapping|::map_range(file, 0, 4) {
+        |mapping|::MapResult::Ok { mapping } -> {
+            mutable view: |mapping|::Mapping = move mapping;
+            mutable buffer: [u8; 4];
+            let denied: bool = blocks? |mapping|::write(@mutable view, 0, "x");
+            let read_ok: bool = blocks? |mapping|::read(@view, 0, @mutable buffer[..]);
+            let closed: bool = blocks? |mapping|::unmap(view);
+            !denied && read_ok && closed && changed && invalid && buffer[0] == 111 && buffer[1] == 77 && buffer[2] == 69 && buffer[3] == 103
+        },
+        _ -> false
+    }
+}
+
 public machine main()
     blocks?
     terminates?
@@ -36,8 +70,19 @@ public machine main()
         |fs|::OpenResult::Ok { file } -> blocks? exercise(file),
         _ -> false
     };
+    let options: |fs|::OpenOptions = |fs|::OpenOptions {
+        read: true, write: true, append: false, truncate: false, create: false, create_new: false
+    };
+    let edited: bool = match blocks? |fs|::Filesystem::open_with("mapped.bin" as + |paths|::Path, options) {
+        |fs|::OpenResult::Ok { file } -> {
+            let correct: bool = blocks? update(file);
+            _ = blocks? |fs|::Filesystem::close(file);
+            correct
+        },
+        _ -> false
+    };
     let removed: |fs|::UnitResult = blocks? |fs|::Filesystem::remove("mapped.bin" as + |paths|::Path);
-    transition worked && (written in |fs|::UnitResult::Ok) && (removed in |fs|::UnitResult::Ok) {
+    transition edited && worked && (written in |fs|::UnitResult::Ok) && (removed in |fs|::UnitResult::Ok) {
         true -> |exit|::ProcessExit::exit_process(0),
         false -> |exit|::ProcessExit::exit_process(1)
     }
