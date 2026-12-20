@@ -1,5 +1,6 @@
 use {omega}/language/core/process/external_binding.omg as native;
 use window/platforms/linux/x11.omg;
+use window/platforms/linux/surface.omg;
 
 machine configure(
     builder: @mutable BuildPlan
@@ -208,6 +209,76 @@ machine configure(
         linux_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XStoreName", version: "" }
+        }
+    );
+    Build::bind_native::<|surface|::XImageIo::default_screen>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XDefaultScreen", version: "" }
+        }
+    );
+    Build::bind_native::<|surface|::XImageIo::default_screen>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XDefaultScreen", version: "" }
+        }
+    );
+    Build::bind_native::<|surface|::XImageIo::default_depth>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XDefaultDepth", version: "" }
+        }
+    );
+    Build::bind_native::<|surface|::XImageIo::default_depth>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XDefaultDepth", version: "" }
+        }
+    );
+    Build::bind_native::<|surface|::XImageIo::default_gc>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XDefaultGC", version: "" }
+        }
+    );
+    Build::bind_native::<|surface|::XImageIo::default_gc>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XDefaultGC", version: "" }
+        }
+    );
+    Build::bind_native::<|surface|::XImageIo::init_image>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XInitImage", version: "" }
+        }
+    );
+    Build::bind_native::<|surface|::XImageIo::init_image>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XInitImage", version: "" }
+        }
+    );
+    Build::bind_native::<|surface|::XImageIo::put_image>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XPutImage", version: "" }
+        }
+    );
+    Build::bind_native::<|surface|::XImageIo::put_image>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libX11.so.6", symbol: "XPutImage", version: "" }
         }
     );
 }

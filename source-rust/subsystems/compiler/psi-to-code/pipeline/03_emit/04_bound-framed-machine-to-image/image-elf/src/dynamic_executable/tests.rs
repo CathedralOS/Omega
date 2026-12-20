@@ -372,6 +372,12 @@ fn mixed_versioned_and_component_only_dynamic_executables_emit_cleanly() {
     let emitted = emit_elf_dynamic_executable(image, interp)
         .expect("component-only dynamic ELF executable emits");
     let bytes = &emitted.output().bytes;
+    let section_headers = read_u64(bytes, 40) as usize;
+    let section_count = u16::from_le_bytes(bytes[60..62].try_into().unwrap()) as usize;
+    for index in 0..section_count {
+        let section_type = read_u32(bytes, section_headers + index * 64 + 4);
+        assert_ne!(section_type, 0x6fff_fffe, "unexpected SHT_GNU_VERNEED");
+    }
     // Locate PT_DYNAMIC and verify DT_VERSYM / DT_VERNEED are omitted and DT_FLAGS=DF_BIND_NOW is present.
     let dyn_ph = 64 + 4 * 56;
     assert_eq!(read_u32(bytes, dyn_ph), 2);

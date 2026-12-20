@@ -317,6 +317,16 @@ fn emit_dynamic_bytes(
             })?;
         let mut cursor = SliceWriter::new(shdr_slice);
         for section in &plan.sections {
+            // An empty SHT_GNU_VERNEED is malformed: readers expect an initial
+            // version record. Leave the fixed header slot inactive (SHT_NULL)
+            // without renumbering the sections referenced by other headers.
+            let section = if section.index == DynamicSectionIndex::GnuVersionRequirement as u32
+                && section.byte_size == 0
+            {
+                &plan.sections[DynamicSectionIndex::Null as usize]
+            } else {
+                section
+            };
             cursor.write_u32(section.name_offset);
             cursor.write_u32(section.section_type);
             cursor.write_u64(section.flags);

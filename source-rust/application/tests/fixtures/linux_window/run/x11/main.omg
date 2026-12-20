@@ -1,9 +1,36 @@
+use {system}/window/platforms/linux/surface.omg;
 use {system}/window/platforms/linux/x11.omg;
 use {omega}/language/core/authority/presentation_authority.omg as presentation;
 use {omega}/language/core/process/process_exit.omg;
 
+boundary trait Readback {
+    machine read_image(
+        display: u64,
+        window: u64,
+        left: i32,
+        top: i32,
+        width: u32,
+        height: u32,
+        planes: u64,
+        format: i32
+    ) -> u64
+        reaches |presentation|::SurfacePresentation;
+
+    machine pixel(
+        image: u64,
+        left: i32,
+        top: i32
+    ) -> u64
+        reaches |presentation|::SurfacePresentation;
+
+    machine release(
+        image: u64
+    ) -> i32
+        reaches |presentation|::SurfacePresentation;
+}
+
 public machine main()
-    reaches |presentation|::WindowManagement + |presentation|::WindowEventObservation + |process_exit|::ProcessExit
+    reaches |presentation|::SurfacePresentation + |presentation|::WindowManagement + |presentation|::WindowEventObservation + |process_exit|::ProcessExit
     crashes? Trap {
     check_events();
     let display: u64 = |x11|::Xlib::open_display(0);
@@ -24,8 +51,32 @@ public machine main()
                     _ = |x11|::Xlib::flush(display);
                     _ = |x11|::Xlib::pending(display);
                     wait_for_expose(display, window, 128);
-                    _ = |x11|::Xlib::destroy_window(display, window);
-                    _ = |x11|::Xlib::close_display(display);
+                    let output: |surface|::Surface = |surface|::default_surface(display);
+                    let damage: |surface|::Rectangle = |surface|::Rectangle { left: 1, top: 1, width: 1, height: 1 };
+                    let pixels: [u32; 4] = [0xFFFF00, 0, 0, 0x118844];
+                    let short: bool = |surface|::present(@output, window, @pixels[0..3], 2, 2, @damage);
+                    let outside: |surface|::Rectangle = |surface|::Rectangle { left: 1, top: 1, width: 2, height: 1 };
+                    let overrun: bool = |surface|::present(@output, window, @pixels[..], 2, 2, @outside);
+                    let ok: bool = |surface|::present(@output, window, @pixels[..], 2, 2, @damage);
+                    let image: u64 = Readback::read_image(display, window, 0, 0, 2, 2, 0xFFFF_FFFF, 2);
+                    transition image == 0 {
+                        true -> {
+                            crash Trap;
+                        },
+                        false -> {
+                            let neighbor: u64 = Readback::pixel(image, 0, 0);
+                            let written: u64 = Readback::pixel(image, 1, 1);
+                            _ = Readback::release(image);
+                            _ = |x11|::Xlib::destroy_window(display, window);
+                            _ = |x11|::Xlib::close_display(display);
+                            transition !short && !overrun && ok && neighbor == 0 && written == 0x118844 {
+                                true -> {},
+                                false -> {
+                                    crash Trap;
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
