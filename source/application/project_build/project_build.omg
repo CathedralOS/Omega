@@ -5141,7 +5141,7 @@ machine finish_registered_tests(
     reaches |process|::StandardError {
     transition totals.failed > 0 {
         true -> {
-            mutable reason: [u8; 256];
+            mutable reason: [u8; 768];
             let length: u64 = |comparison_diagnostic|::write(last_failure, @mutable reason[..]);
             test_group_failure(
                 command,
@@ -5200,17 +5200,12 @@ public machine run_registered_test_groups(
         ) {
         TestStart::Complete { result } -> result,
         TestStart::Ready -> {
-            let result_run: |test_entries|::GroupRunResult = execute_page_groups_from_slabs(
+            let result_run: |test_entries|::GroupRunResult = run_psi_suite(
                 @selected[..],
-                @inputs.pool[..],
-                @inputs.files[0],
-                @build_workspace.parsed.roots,
-                @build_workspace.resolved,
-                @build_workspace.typed,
-                @pages.pool[..],
-                @pages.files[0],
-                @product.checked,
-                @pages.entry_binding,
+                inputs,
+                build_workspace,
+                pages,
+                product,
                 |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@page_slabs.typed_pages),
                 target,
                 publication,
@@ -5232,7 +5227,64 @@ data PsiStreams {
     stderr: [u8; |limits|::INSTALLED_STDERR_LIMIT_BYTES];
 }
 
+machine run_psi_suite(
+    selected: @[bool],
+    inputs: @|build_sources|::Workspace,
+    build_workspace: @|frontend|::Stage06Workspace,
+    pages: @|build_sources|::Workspace,
+    product: @|bound|::Workspace,
+    typed_pages: @[|typing|::TypedPage],
+    target: u8,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    work_budget: u64,
+    execution: @mutable |activation|::InterpreterWorkspace
+) -> |test_entries|::GroupRunResult
+    reaches |vm|::OsPageMemory
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let size: u64 = size_of::<PsiStreams>();
+    let capacity: u64 = |vm|::page_round_up_4k(size);
+    transition {
+        capacity < size || capacity == 0 -> |test_entries|::GroupRunResult::DiscoveryFailed,
+        _ -> {
+            transition |vm|::VirtualMemoryHost::try_allocate(capacity) {
+                |vm|::VirtualMemoryResult::Failed { code as _ } -> |test_entries|::GroupRunResult::DiscoveryFailed,
+                |vm|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run|::Run<PsiStreams in PsiStreams::Storage, PsiStreams> in |run|::Run::Live<PsiStreams in PsiStreams::Storage, PsiStreams> = |run|::Run::initialize_zeroed::<PsiStreams in PsiStreams::Storage, PsiStreams>(move extent);
+                    let slots: @mutable [PsiStreams] = |run|::Run::as_mut_slice::<PsiStreams in PsiStreams::Storage, PsiStreams>(@mutable storage);
+                    let result: |test_entries|::GroupRunResult = execute_page_groups_from_slabs(
+                        slots,
+                        selected,
+                        @inputs.pool[..],
+                        @inputs.files[0],
+                        @build_workspace.parsed.roots,
+                        @build_workspace.resolved,
+                        @build_workspace.typed,
+                        @pages.pool[..],
+                        @pages.files[0],
+                        @product.checked,
+                        @pages.entry_binding,
+                        typed_pages,
+                        target,
+                        publication,
+                        artifact,
+                        work_budget,
+                        execution
+                    );
+                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<PsiStreams in PsiStreams::Storage, PsiStreams>(move storage);
+                    |vm|::VirtualMemoryHost::deallocate(move retired);
+                    result
+                }
+            }
+        }
+    }
+}
+
+// Project both slabs only after receiving their original borrows.
 machine execute_page_groups_from_slabs(
+    slots: @mutable [PsiStreams],
     selected: @[bool],
     build_pool: @[u8],
     build: @|custody|::SourceFile,
@@ -5250,55 +5302,36 @@ machine execute_page_groups_from_slabs(
     work_budget: u64,
     execution: @mutable |activation|::InterpreterWorkspace
 ) -> |test_entries|::GroupRunResult
-    reaches |vm|::OsPageMemory
     terminates?
-    crashes? Trap
-    crashes? Abort {
-    let size: u64 = size_of::<PsiStreams>();
-    let capacity: u64 = |vm|::page_round_up_4k(size);
+    crashes? Trap {
     transition {
-        typed_pages.length == 0 || capacity < size || capacity == 0 -> |test_entries|::GroupRunResult::DiscoveryFailed,
-        _ -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(capacity) {
-                |vm|::VirtualMemoryResult::Failed { code as _ } -> |test_entries|::GroupRunResult::DiscoveryFailed,
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run|::Run<PsiStreams in PsiStreams::Storage, PsiStreams> in |run|::Run::Live<PsiStreams in PsiStreams::Storage, PsiStreams> = |run|::Run::initialize_zeroed::<PsiStreams in PsiStreams::Storage, PsiStreams>(move extent);
-                    let slots: @mutable [PsiStreams] = |run|::Run::as_mut_slice::<PsiStreams in PsiStreams::Storage, PsiStreams>(@mutable storage);
-                    let result: |test_entries|::GroupRunResult = match slots.length > 0 {
-                        false -> |test_entries|::GroupRunResult::DiscoveryFailed,
-                        true ->
-                            |test_entries|::execute_page_groups(
-                                @execution.dependencies,
-                                selected,
-                                build_pool,
-                                build,
-                                roots,
-                                resolved,
-                                typed,
-                                product_pool,
-                                file,
-                                product,
-                                binding,
-                                @typed_pages[0],
-                                target,
-                                publication,
-                                artifact,
-                                work_budget,
-                                @mutable execution.identities[..],
-                                @mutable execution.dec_scratch[..],
-                                @mutable execution.metadata,
-                                @mutable execution.tables,
-                                @mutable slots[0].stdout[..],
-                                @mutable slots[0].stderr[..],
-                                @mutable execution.vm
-                            )
-                    };
-                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<PsiStreams in PsiStreams::Storage, PsiStreams>(move storage);
-                    |vm|::VirtualMemoryHost::deallocate(move retired);
-                    result
-                }
-            }
-        }
+        slots.length == 0 || typed_pages.length == 0 -> |test_entries|::GroupRunResult::DiscoveryFailed,
+        _ ->
+            |test_entries|::execute_page_groups(
+                @execution.dependencies,
+                selected,
+                build_pool,
+                build,
+                roots,
+                resolved,
+                typed,
+                product_pool,
+                file,
+                product,
+                binding,
+                @typed_pages[0],
+                target,
+                publication,
+                artifact,
+                work_budget,
+                @mutable execution.identities[..],
+                @mutable execution.dec_scratch[..],
+                @mutable execution.metadata,
+                @mutable execution.tables,
+                @mutable slots[0].stdout[..],
+                @mutable slots[0].stderr[..],
+                @mutable execution.vm
+            )
     }
 }
 
