@@ -1670,3 +1670,83 @@ public machine test_dormant_portable_provider_calls_admission()
     );
     require_true(!psi_bad.admitted && psi_bad.tag == |sync|::TAG_SUSPENSION);
 }
+
+public machine test_cohort_and_serial_entry_dormant_callbacks()
+    satisfies SynchronizationTests::run
+    crashes? Trap {
+    let boundaries: [|sync|::BoundaryDeclRow; 0] = [];
+    let machines: [|sync|::SyncMachineRow; 1] = [|sync|::SyncMachineRow { machine_id: 3u64, block_start: 0u64, block_count: 1u64, published_may_block: false, published_may_suspend: false, declared_must_block: false, declared_must_suspend: false, is_callback_registrar_or_body: false }];
+    let blocks: [|sync|::SyncBlockRow; 1] = [|sync|::SyncBlockRow { op_start: 0u64, op_count: 0u64, terminator_kind: |sync|::TERM_POLICY_ALLOWED, exit_boundary_id: 0u64, has_assembly_exit: false, has_cleanup_invoke: false }];
+    let ops: [|sync|::SyncOperationRow; 0] = [];
+    let reviewed_summary: |sync|::SyncModuleSummary = |sync|::SyncModuleSummary {
+        entry_kind: |sync|::ENTRY_MACHINE,
+        entry_id: 3u64,
+        caller_owned_transfers: false,
+        direct_transfer_closed: false,
+        has_task_activation_demands: false,
+        has_suspension_tables: false,
+        has_callback_applications_or_registrar: true,
+        has_installed_interrupts: false,
+        interrupts_reviewed: false,
+        catalog_all_local: true,
+        registrations_ok: true,
+        has_calling_policy_requests: false
+    };
+    let bad_reg_summary: |sync|::SyncModuleSummary = |sync|::SyncModuleSummary {
+        entry_kind: |sync|::ENTRY_MACHINE,
+        entry_id: 3u64,
+        caller_owned_transfers: false,
+        direct_transfer_closed: false,
+        has_task_activation_demands: false,
+        has_suspension_tables: false,
+        has_callback_applications_or_registrar: true,
+        has_installed_interrupts: false,
+        interrupts_reviewed: false,
+        catalog_all_local: true,
+        registrations_ok: false,
+        has_calling_policy_requests: false
+    };
+
+    // Cohort admission admits reviewed registrars and refuses unreviewed ones at tag 152.
+    require_true(|sync|::admit_psi_cohort(@reviewed_summary, @boundaries[..], @machines[..], @blocks[..], @ops[..]).admitted);
+    let cohort_bad: |sync|::SyncReviewResult = |sync|::admit_psi_cohort(@bad_reg_summary, @boundaries[..], @machines[..], @blocks[..], @ops[..]);
+    require_true(!cohort_bad.admitted && cohort_bad.tag == |sync|::TAG_CALLBACK_REGISTRATION);
+
+    // Portable publication still refuses tag 152 even when registrations are reviewed.
+    let pub_refused: |sync|::SyncReviewResult = |sync|::admit_psi_publication(@reviewed_summary, @boundaries[..], @machines[..], @blocks[..], @ops[..]);
+    require_true(!pub_refused.admitted && pub_refused.tag == |sync|::TAG_CALLBACK_REGISTRATION);
+
+    // Serial installed entry admits dormant reviewed registrars and refuses reachable or unreviewed ones.
+    require_true(|sync|::first_unreviewed_serial_entry_row(
+        @reviewed_summary,
+        @boundaries[..],
+        @machines[..],
+        @blocks[..],
+        @ops[..],
+        |sync|::ENTRY_MACHINE,
+        3u64,
+        true
+    ).admitted);
+    let serial_reached: |sync|::SyncReviewResult = |sync|::first_unreviewed_serial_entry_row(
+        @reviewed_summary,
+        @boundaries[..],
+        @machines[..],
+        @blocks[..],
+        @ops[..],
+        |sync|::ENTRY_MACHINE,
+        3u64,
+        false
+    );
+    require_true(!serial_reached.admitted && serial_reached.tag == |sync|::TAG_CALLBACK_REGISTRATION);
+    let serial_bad: |sync|::SyncReviewResult = |sync|::first_unreviewed_serial_entry_row(
+        @bad_reg_summary,
+        @boundaries[..],
+        @machines[..],
+        @blocks[..],
+        @ops[..],
+        |sync|::ENTRY_MACHINE,
+        3u64,
+        true
+    );
+    require_true(!serial_bad.admitted && serial_bad.tag == |sync|::TAG_CALLBACK_REGISTRATION);
+}

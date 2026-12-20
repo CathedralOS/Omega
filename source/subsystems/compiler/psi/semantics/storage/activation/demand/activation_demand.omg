@@ -14,6 +14,7 @@ public const CALL_DIRECT_MACHINE: u64 = 0u64;
 public const CALL_OWNED_ACTIVATION_BOUNDARY: u64 = 1u64;
 public const CALL_FOREIGN_BOUNDARY: u64 = 2u64;
 public const CALL_DYNAMIC_CONTRACT: u64 = 3u64;
+public const CALL_LOCAL_PROVIDER_BOUNDARY: u64 = 4u64;
 
 public const DEMAND_OK: u64 = 0u64;
 public const DEMAND_ERR_NO_DECL: u64 = 1u64;
@@ -207,14 +208,35 @@ machine collect_frame_calls_loop(
                                 true -> DEMAND_ERR_FOREIGN_BOUNDARY,
                                 false ->
                                     match c.kind == CALL_DYNAMIC_CONTRACT {
-                                        false -> DEMAND_ERR_FOREIGN_BOUNDARY,
                                         true -> {
                                             let st: u64 = push_dynamic_descriptors_loop(descs, c.target_or_contract, 0u64, false, children, children_len);
                                             match st == DEMAND_OK {
                                                 false -> st,
                                                 true -> collect_frame_calls_loop(calls, descs, start, len, off + 1u64, children, children_len)
                                             }
-                                        }
+                                        },
+                                        false ->
+                                            match c.kind == CALL_LOCAL_PROVIDER_BOUNDARY {
+                                                false -> DEMAND_ERR_FOREIGN_BOUNDARY,
+                                                true -> {
+                                                    let st_local: u64 = push_dynamic_descriptors_loop(
+                                                        descs,
+                                                        c.target_or_contract,
+                                                        0u64,
+                                                        false,
+                                                        children,
+                                                        children_len
+                                                    );
+                                                    match st_local == DEMAND_OK {
+                                                        false ->
+                                                            match st_local == DEMAND_ERR_NO_DYNAMIC_DESC {
+                                                                true -> DEMAND_ERR_FOREIGN_BOUNDARY,
+                                                                false -> st_local
+                                                            },
+                                                        true -> collect_frame_calls_loop(calls, descs, start, len, off + 1u64, children, children_len)
+                                                    }
+                                                }
+                                            }
                                     }
                             }
                     }
