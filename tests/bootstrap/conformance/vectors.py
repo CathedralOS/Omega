@@ -1076,8 +1076,8 @@ def ocreq_multifile_cases():
             changed, _ = ocreq_multi_package_request(ordered, [(root, scope, alias, 1 - root)], root)
             yield "refuse-local-build-member-drift", changed, None
 
-    # Ordinary Alpha publication validates a supplier's group declaration
-    # without adding a test entry to the Product.
+    # Validate the same group as a supplier and as the application.
+    # The checks file is only imported by the Build in both requests.
     group = b"_ = builder.tests.group::<|checks|::Checks::run>();"
     for label, declaration, registration, expected in (
         ("local-build-dep-group", b"run() crashes? Trap", group, 42),
@@ -1109,6 +1109,17 @@ def ocreq_multifile_cases():
             edges=[(1, 1, b"pkg", 0)], root_package=1, root_role=2,
         )
         yield label, request, expected
+
+        app_build = (b"use checks.omg; use main.omg; machine build(builder: @mutable BuildPlan) {"
+                     b'builder.product = BuildProduct::Application { name: "app" };' + registration
+                     + b"Build::bind(builder,alpha_bootstrap::ProgramEntry,|main|::start);}")
+        request, _ = ocreq_multi_package_request([
+            dict(name=b"app", lineage_payload=ws_lineage(b"app"), build=1, role=2, snapshots=[
+                (2, b"build.omg", (0, app_build)),
+                (2, b"checks.omg", (0, checks)),
+                (2, b"main.omg", (0, b"public machine start()->u8 { 42 }")),
+            ])])
+        yield label.replace("-dep-group", "-app-group"), request, expected
 
     # Refusal: executable .omg in dependency package.
     req_exec, _ = ocreq_multi_package_request(

@@ -51,6 +51,7 @@ data ConstructionBuildResult {
     // A selected successor remains valid after parser storage is reused.
     successor: OmegaRelativeSpan;
     checking_scope: i32;
+    scope: OmegaBuildScope;
     product_parse_failed: i32;
     // Indexed by the current Build's checked Product implementation rows.
     // A valid ProcessExit signature can have a body the Alpha backend cannot supply.
@@ -704,7 +705,8 @@ machine OmegaScalarCompiler::check_build_scope(@mutable self, source: @[u8], con
     application: i32, target: i32, validation: OmegaBuildScope) -> i32 {
     self.build.checking_scope = 1;
     self.build.join_test_operands = 1;
-    let result: i32 = self.check_ground_application_demanded(source, config, application, target, validation);
+    self.build.scope = validation;
+    let result: i32 = self.check_ground_application_demanded(source, config, application, target);
     self.build.join_test_operands = 0;
     self.build.checking_scope = 0;
     // Sparse file boundaries are meaningful only with this demand set.
@@ -714,7 +716,7 @@ machine OmegaScalarCompiler::check_build_scope(@mutable self, source: @[u8], con
 }
 
 machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, source: @[u8], config: i32,
-    application: i32, selected_target: i32, validation: OmegaBuildScope) -> i32 {
+    application: i32, selected_target: i32) -> i32 {
     // This Build parses its own Product prefix. Neither the per-file syntax
     // nor the declaration buckets from a prior compilation describe it.
     self.construction.active = 0;
@@ -747,7 +749,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
         _ -> 0
     }
     machine validate_scope() {
-        transition validation {
+        transition self.build.scope {
             OmegaBuildScope::Standalone{unit, name} -> pinned(unit, self.parser.sources.valid(source))
             OmegaBuildScope::CheckedProduct{unit, name} -> pinned(unit, self.parser.sources.valid_unit(source,
                 self.parser.sources.units[config - 1].end, self.parser.sources.units[config]))
@@ -870,7 +872,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
         transition application { 1 -> application_root() _ -> self.build.bound_entries[selected_target].end == 0 }
     }
     machine application_root() {
-        transition validation {
+        transition self.build.scope {
             OmegaBuildScope::RequestOwner{package} -> selected(self.build.bound_entries[selected_target])
             OmegaBuildScope::Standalone{unit, name} -> compare_entry(unit, name)
             OmegaBuildScope::CheckedProduct{unit, name} -> compare_entry(unit, name)
@@ -1726,6 +1728,16 @@ machine OmegaScalarCompiler::test_declaration_visible(@mutable self, owner: i32,
     }
 }
 
+// A request can omit even an application's test file from ordinary
+// Product demand. Resolve its requirement while this Build owns the
+// declaration rows. Closed-set publication checks its own Product files.
+machine ConstructionBuildResult::check_group_at_registration(@mutable self, owner_package: i32) -> i32 {
+    transition self.scope {
+        OmegaBuildScope::RequestOwner{package} -> 1
+        _ -> owner_package != self.product_subject_package
+    }
+}
+
 machine OmegaScalarCompiler::test_trait_requirement(@mutable self, source: @[u8], owner: i32, unit: i32,
     name: OmegaRelativeSpan, member: OmegaRelativeSpan, without_adapter: i32, limit: i32) -> i32 {
     transition true { true -> traits(self.file_declaration_boundary(unit, OmegaDeclarationKind::OrdinaryTrait, 0), -1) }
@@ -1763,15 +1775,12 @@ machine OmegaScalarCompiler::test_trait_requirement(@mutable self, source: @[u8]
     machine selected(index: i32, row: i32, end: i32, generics: i32, keyword: OmegaRelativeSpan) {
         let file: i32 = self.parser.sources.unit_at(keyword.start);
         transition (self.build.external_test_trait.end == 0) && (file >= 0) &&
-            (self.parser.sources.units[file].package != self.build.product_subject_package) {
-            true -> supplier(index, row, end, generics, keyword, file, self.parser.callable_signatures[row])
+            (self.build.check_group_at_registration(self.parser.sources.units[file].package) == 1) {
+            true -> requirement(index, row, end, generics, keyword, file, self.parser.callable_signatures[row])
             _ -> members(index, row, row + 1, end, generics)
         }
     }
-    // A supplier's own Build can be the sole reason this file was parsed.
-    // Discharge a fixture-free Unit requirement here only when the entire
-    // declaration is supported. Foreign selections stay pending.
-    machine supplier(index: i32, row: i32, end: i32, generics: i32, keyword: OmegaRelativeSpan, file: i32,
+    machine requirement(index: i32, row: i32, end: i32, generics: i32, keyword: OmegaRelativeSpan, file: i32,
         signature: OmegaCallableSignatureSyntax) {
         transition (without_adapter == 1) && (self.parser.sources.units[file].package == self.parser.sources.units[owner].package) &&
             (signature.parameter_count == 0) && (signature.has_return_type == 0) &&

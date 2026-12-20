@@ -1754,8 +1754,8 @@ machine OmegaScalarCompiler::evaluate_request_build(
         }
     }
     // Ordinary publication does not run tests. The shared Build join has
-    // checked the supplier's local Unit requirement. Do not admit adapters,
-    // extra test authority or application groups through this path.
+    // checked each owner's local Unit requirements. Adapters and extra
+    // test authority still require separate admission.
     machine groups(index: i32) {
         transition index < self.build.test_group_count {
             true -> group(index, self.build.test_groups[index])
@@ -1763,7 +1763,7 @@ machine OmegaScalarCompiler::evaluate_request_build(
         }
     }
     machine group(index: i32, row: GroundTestGroupRequest) {
-        transition (is_application == 0) && (row.requirement_signature >= 0) &&
+        transition (row.requirement_signature >= 0) &&
             (row.adapter_machine < 0) && (row.private_filesystem == 0) {
             true -> groups(index + 1)
             _ -> 0
