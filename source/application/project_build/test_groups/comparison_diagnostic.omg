@@ -7,7 +7,7 @@ use stream_difference.omg as streams;
 
 public data Failure [copy] {
     case None;
-    case PsiCrashed;
+    case PsiInvalid;
     case PsiWorkExhausted;
     case PsiFailed;
     case PsiIncomplete;
@@ -18,7 +18,6 @@ public data Failure [copy] {
     case NativeStageFailed;
     case NativeSpawnFailed;
     case NativeIncomplete;
-    case NativeFailed;
     case TerminationDiffers;
     case StdoutDiffers(offset: u64);
     case StderrDiffers(offset: u64);
@@ -92,7 +91,7 @@ machine description(
     reason: Failure
 ) -> @[u8] {
     match reason {
-        Failure::PsiCrashed -> "registered test crashed on Psi interpreter",
+        Failure::PsiInvalid -> "invalid Psi execution state while running a registered test",
         Failure::PsiWorkExhausted -> "registered test exhausted Psi work budget",
         Failure::PsiIncomplete -> "registered test has an incomplete result on the Psi interpreter",
         Failure::Expectations { .. } -> "registered test failed stream expectations",
@@ -103,7 +102,6 @@ machine description(
         Failure::NativeStageFailed -> "could not stage registered native test executable",
         Failure::NativeSpawnFailed -> "could not start registered native test executable",
         Failure::NativeIncomplete -> "registered test has an incomplete result on the native engine",
-        Failure::NativeFailed -> "registered test failed on the native engine",
         Failure::TerminationDiffers -> "native/Psi comparison differs in termination",
         Failure::StdoutDiffers { .. } -> "native/Psi comparison differs at stdout byte ",
         Failure::StderrDiffers { .. } -> "native/Psi comparison differs at stderr byte ",

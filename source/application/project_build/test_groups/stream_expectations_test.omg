@@ -1,3 +1,4 @@
+use {psi_declaration_encoding}/tags.omg;
 use {build_evaluation_host_results}/group_streams.omg as streams;
 use {omega_interpreter}/engine.omg;
 use {build_registered_tests_observations}/result_assessment.omg as assess;
@@ -158,5 +159,93 @@ public machine both_engines_keep_independent_differences()
     |messages|::verify(
         failure,
         "failed on the Psi interpreter engine: stdout byte 0: expected end of stream, observed 0x00; stderr byte 0: expected 0x61, observed end of stream; failed on the native engine: stdout byte 0: expected end of stream, observed 0x78; stderr byte 0: expected 0x61, observed 0x79"
+    )
+}
+
+machine termination_pair(
+    event: |engine|::RunEvent,
+    can_exit: bool,
+    kind: u8,
+    status: i32,
+    psi_bytes: @[u8],
+    native_bytes: @[u8]
+) -> |diagnostic|::Failure {
+    mutable expected: |streams|::Expectations;
+    |streams|::clear(@mutable expected);
+    let run: |engine|::CapturedExecution = |engine|::CapturedExecution {
+        event: event,
+        can_exit: can_exit,
+        stdout_length: psi_bytes.length,
+        ..
+    };
+    let term: |assess|::NativeTermination = |assess|::NativeTermination {
+        target_profile: |plan|::TARGET_PROFILE_LINUX_X64,
+        status: |assess|::ProcessExitObservation { kind: kind, code_or_signal: status },
+        can_exit: can_exit
+    };
+    |expectations|::pair(true, @expected, 0, run, psi_bytes, "", term, native_bytes.length, 0, native_bytes, "", |plan|::TARGET_PROFILE_LINUX_X64, true)
+}
+
+public machine matching_traps_fail_even_when_the_engines_agree()
+    satisfies StreamExpectationTests::run
+    crashes? Trap {
+    let trap: |engine|::RunEvent = |engine|::RunEvent::Crashed { cause: |tags|::CRASH_CAUSE_TRAP };
+    |messages|::verify(
+        termination_pair(trap, false, |assess|::EXIT_OBS_SIGNALED, 4i32, "", ""),
+        "failed on the Psi interpreter engine: crashed with Trap; failed on the native engine: terminated abnormally: signal 4; native/Psi comparison agrees"
+    );
+    |messages|::verify(
+        termination_pair(trap, false, |assess|::EXIT_OBS_SIGNALED, 4i32, "ab", "a"),
+        "failed on the Psi interpreter engine: crashed with Trap; failed on the native engine: terminated abnormally: signal 4; native/Psi comparison differs at stdout byte 1"
+    );
+    |messages|::verify(
+        termination_pair(trap, false, |assess|::EXIT_OBS_EXITED, 0i32, "", ""),
+        "failed on the Psi interpreter engine: crashed with Trap; passed on native; native/Psi comparison differs in termination"
+    )
+}
+
+public machine exit_presentation_cannot_prove_a_return()
+    satisfies StreamExpectationTests::run
+    crashes? Trap {
+    |messages|::verify(
+        termination_pair(|engine|::RunEvent::ExternalExit { code: -1i32 }, true, |assess|::EXIT_OBS_EXITED, 255i32, "", ""),
+        "failed on the Psi interpreter engine: exited the process with status -1 instead of returning to the runner; failed on the native engine: terminated with status 255 instead of returning normally; native/Psi comparison unavailable because the host cannot distinguish the exact termination"
+    );
+    |messages|::verify(
+        termination_pair(|engine|::RunEvent::CompleteUnit, false, |assess|::EXIT_OBS_EXITED, -2147483648i32, "", ""),
+        "failed on the native engine: terminated with status -2147483648 instead of returning normally; passed on Psi interpreter; native/Psi comparison differs in termination"
+    )
+}
+
+public machine abort_and_invalid_events_are_not_traps()
+    satisfies StreamExpectationTests::run
+    crashes? Trap {
+    let abort: |engine|::RunEvent = |engine|::RunEvent::Crashed { cause: |tags|::CRASH_CAUSE_ABORT };
+    |messages|::verify(
+        termination_pair(abort, false, |assess|::EXIT_OBS_SIGNALED, 4i32, "", ""),
+        "failed on the Psi interpreter engine: crashed with Abort; failed on the native engine: terminated abnormally: signal 4; native/Psi comparison unavailable because the host cannot distinguish the exact termination"
+    );
+    check(termination_pair(|engine|::RunEvent::Crashed { cause: 0u8 }, false, |assess|::EXIT_OBS_SIGNALED, 4i32, "", "") in |diagnostic|::Failure::PsiInvalid);
+    check(termination_pair(|engine|::RunEvent::Malformed { code: 1u8 }, false, |assess|::EXIT_OBS_EXITED, 0i32, "", "") in |diagnostic|::Failure::PsiInvalid)
+}
+
+public machine keep_stream_failures_when_both_engines_trap()
+    satisfies StreamExpectationTests::run
+    crashes? Trap {
+    mutable expected: |streams|::Expectations;
+    |streams|::clear(@mutable expected);
+    check(|streams|::set(@mutable expected, 0, |streams|::STDOUT, "x"));
+    let run: |engine|::CapturedExecution = |engine|::CapturedExecution {
+        event: |engine|::RunEvent::Crashed { cause: |tags|::CRASH_CAUSE_TRAP },
+        ..
+    };
+    let term: |assess|::NativeTermination = |assess|::NativeTermination {
+        target_profile: |plan|::TARGET_PROFILE_LINUX_X64,
+        status: |assess|::trap_presentation(|plan|::TARGET_PROFILE_LINUX_X64),
+        can_exit: false
+    };
+    |messages|::verify(
+        |expectations|::pair(true, @expected, 0, run, "", "", term, 0, 0, "", "", |plan|::TARGET_PROFILE_LINUX_X64, true),
+        "failed on the Psi interpreter engine: stdout byte 0: expected 0x78, observed end of stream; crashed with Trap; failed on the native engine: stdout byte 0: expected 0x78, observed end of stream; terminated abnormally: signal 4; native/Psi comparison agrees"
     )
 }

@@ -67,11 +67,11 @@ public machine optional_does_not_hide_a_started_failure()
     check(outcome(plan, false, returned(), |results|::Native::SpawnFailed) in |diagnostic|::Failure::None);
     check(outcome(plan, false, returned(), |results|::Native::Incomplete) in |diagnostic|::Failure::NativeIncomplete);
     check(outcome(plan, false, returned(), |results|::Native::EmissionFailed) in |diagnostic|::Failure::NativeEmissionFailed);
-    check(outcome(plan, false, returned(), observed(1i32)) in |diagnostic|::Failure::NativeFailed);
+    check(outcome(plan, false, returned(), observed(1i32)) in |diagnostic|::Failure::Expectations);
     let bad: |results|::Psi = |results|::Psi::Ran {
         capture: |engine|::CapturedExecution { event: |engine|::RunEvent::Crashed { cause: 1u8 }, .. }
     };
-    check(outcome(plan, false, bad, observed(0i32)) in |diagnostic|::Failure::PsiCrashed);
+    check(outcome(plan, false, bad, observed(0i32)) in |diagnostic|::Failure::Expectations);
 }
 
 public machine native_only_checks_authored_bytes()

@@ -74,13 +74,13 @@ public machine test_order_and_last_failure_survive_filtered_disabled_and_empty_g
     let first: |roster|::Cursor = |roster|::Cursor { last_failure: passed, .. };
     let a: |roster|::Cursor = expect(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], first), 0, 11, 42, passed);
     let b: |roster|::Cursor = expect(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], a), 0, 11, 44, |diagnostic|::Failure::PsiFailed);
-    let c: |roster|::Cursor = expect(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], b), 4, 9, 31, |diagnostic|::Failure::NativeFailed);
+    let c: |roster|::Cursor = expect(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], b), 4, 9, 31, |diagnostic|::Failure::NativeIncomplete);
     let d: |roster|::Cursor = expect(|roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], c), 4, 9, 33, passed);
     transition |roster|::next(@groups[..], @rows[..], @selected[..], @entries[..], d) {
         |roster|::Step::Done { totals, last_failure } -> {
             check(totals.executed == 4 && totals.failed == 2 && totals.skipped == 2);
             check(!totals.unmatched[0] && !totals.unmatched[1] && !totals.unmatched[2] && totals.unmatched[3] && !totals.unmatched[4]);
-            check(totals.last_failed_group == 4 && totals.last_failed_symbol == 31 && last_failure in |diagnostic|::Failure::NativeFailed)
+            check(totals.last_failed_group == 4 && totals.last_failed_symbol == 31 && last_failure in |diagnostic|::Failure::NativeIncomplete)
         },
         _ -> {
             crash Trap;
