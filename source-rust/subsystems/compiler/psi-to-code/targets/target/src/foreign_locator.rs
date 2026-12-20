@@ -8,7 +8,7 @@ pub use semantic_vocabulary::ForeignLocatorCandidate;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalizedForeignLocator {
     target: TargetProfile,
-    locator: ForeignLocatorCandidate, // Validated against `target` (non-empty, NUL-free, non-zero PE ordinal, UTF-8 for Wasm).
+    locator: ForeignLocatorCandidate, // Validated against `target` (required coordinates non-empty, NUL-free, non-zero PE ordinal, UTF-8 for Wasm).
     identity_digest: ForeignLocatorIdentityDigest, // Domain-separated BLAKE3 digest over target, variant tag, and length-prefixed coordinates.
 }
 
@@ -217,7 +217,11 @@ fn validate_coordinates(
         } => {
             validate_coordinate(locator.case_name(), "object", object)?;
             validate_coordinate(locator.case_name(), "symbol", symbol)?;
-            validate_coordinate(locator.case_name(), "version", version)
+            // Zero bytes select ELF global lookup (VER_NDX_GLOBAL), not a named version.
+            if !version.is_empty() {
+                validate_coordinate(locator.case_name(), "version", version)?;
+            }
+            Ok(())
         }
         ForeignLocatorCandidate::MachODylibSymbol {
             install_name,
@@ -464,6 +468,22 @@ mod tests {
     }
 
     #[test]
+    fn elf_global_lookup_is_distinct_from_requesting_a_specific_version() {
+        for target in [TargetProfile::LinuxX64, TargetProfile::LinuxArm64] {
+            let global = ForeignLocatorCandidate::ElfVersioned {
+                object: b"libc.so.6".to_vec(),
+                symbol: b"memcpy".to_vec(),
+                version: Vec::new(),
+            };
+            let normalized =
+                normalize_foreign_locator(global.clone(), target).expect("global lookup");
+            assert_eq!(normalized.locator(), &global);
+            let pinned = normalize_foreign_locator(elf_versioned(), target).expect("named version");
+            assert_ne!(normalized.identity_digest(), pinned.identity_digest());
+        }
+    }
+
+    #[test]
     fn every_required_coordinate_rejects_empty_or_nul_bytes() {
         let empty_cases = [
             (
@@ -507,15 +527,6 @@ mod tests {
                 },
                 TargetProfile::LinuxX64,
                 "symbol",
-            ),
-            (
-                ForeignLocatorCandidate::ElfVersioned {
-                    object: b"libc.so.6".to_vec(),
-                    symbol: b"memcpy".to_vec(),
-                    version: Vec::new(),
-                },
-                TargetProfile::LinuxX64,
-                "version",
             ),
             (
                 ForeignLocatorCandidate::MachODylibSymbol {

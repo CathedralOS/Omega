@@ -91,6 +91,37 @@ fn build_target(project_dir: &Path, target: &str, out_dir: &Path) -> PathBuf {
 }
 
 #[test]
+fn linux_x11_windows_build_for_both_hosts_and_expose_on_request() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linux_window/run/x11");
+    let scratch = TemporaryDirectory::create("omega_linux_x11", false).unwrap();
+    for target in ["linux_x86_64", "linux_arm64"] {
+        let executable = build_target(&fixture, target, &scratch.path().join(target));
+        let image = fs::read(&executable).unwrap();
+        assert!(
+            image
+                .windows(b"libX11.so.6\0".len())
+                .any(|name| name == b"libX11.so.6\0")
+        );
+        // Opt in on a Linux desktop or Xvfb; ordinary builds need no X server or Xlib installation.
+        if target == host_target() && std::env::var_os("OMEGA_TEST_X11").is_some() {
+            let absent = Command::new(&executable)
+                .env_remove("DISPLAY")
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert_eq!(absent.status.code(), Some(77), "{}", show(&absent));
+            let visible = Command::new("timeout")
+                .args(["-k", "2", "10"])
+                .arg(executable)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert!(visible.status.success(), "{}", show(&visible));
+        }
+    }
+}
+
+#[test]
 fn posix_process_list_publishes_complete_utf8_rows() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/process_list/run/posix_snapshot");

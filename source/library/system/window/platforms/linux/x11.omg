@@ -1,0 +1,189 @@
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+
+// Linux LP64 XEvent is a union padded to 24 longs. Only the first four
+// bytes of type/format are defined. Keep the native event for input clients.
+public data Event {
+    words: [u64; 24];
+}
+
+// Raw Xlib calls use a live Display* on its owning thread. Window IDs and
+// atoms are local to that display. Closing it releases all its windows.
+public boundary trait Xlib {
+    machine open_display(
+        name: u64
+    ) -> u64
+        requires name == 0
+        reaches |presentation|::WindowManagement;
+
+    machine close_display(
+        display: u64
+    ) -> i32
+        reaches |presentation|::WindowManagement;
+
+    machine default_root(
+        display: u64
+    ) -> u64
+        reaches |presentation|::WindowManagement;
+
+    machine create_simple(
+        display: u64,
+        parent: u64,
+        left: i32,
+        top: i32,
+        width: u32,
+        height: u32,
+        border_width: u32,
+        border: u64,
+        background: u64
+    ) -> u64
+        reaches |presentation|::WindowManagement;
+
+    machine select_input(
+        display: u64,
+        window: u64,
+        mask: i64
+    ) -> i32
+        reaches |presentation|::WindowEventObservation;
+
+    machine intern_atom(
+        display: u64,
+        name: @[u8; 32],
+        only_existing: i32
+    ) -> u64
+        requires name[31] == 0
+        reaches |presentation|::WindowManagement;
+
+    machine set_protocol(
+        display: u64,
+        window: u64,
+        protocol: @u64,
+        count: i32
+    ) -> i32
+        requires count == 1
+        reaches |presentation|::WindowManagement;
+
+    machine map_window(
+        display: u64,
+        window: u64
+    ) -> i32
+        reaches |presentation|::WindowManagement;
+
+    machine destroy_window(
+        display: u64,
+        window: u64
+    ) -> i32
+        reaches |presentation|::WindowManagement;
+
+    machine flush(
+        display: u64
+    ) -> i32
+        reaches |presentation|::WindowManagement;
+
+    machine pending(
+        display: u64
+    ) -> i32
+        reaches |presentation|::WindowEventObservation;
+
+    machine next_event(
+        display: u64,
+        event: @mutable Event
+    ) -> i32
+        reaches |presentation|::WindowEventObservation;
+
+    machine store_name(
+        display: u64,
+        window: u64,
+        title: @[u8; 256]
+    ) -> i32
+        requires title[255] == 0
+        reaches |presentation|::WindowManagement;
+}
+
+public machine event_type(
+    event: @Event
+) -> u64 {
+    event.words[0] & 0xFFFF_FFFF
+}
+
+public machine event_window(
+    event: @Event
+) -> u64 {
+    event.words[4]
+}
+
+public machine configure_width(
+    event: @Event
+) -> u64
+    requires event_type(event) == 22 {
+    event.words[7] & 0xFFFF_FFFF
+}
+
+public machine configure_height(
+    event: @Event
+) -> u64
+    requires event_type(event) == 22 {
+    event.words[7] >> 32
+}
+
+// Atoms are cached once per display, never looked up in the event pump.
+public data Protocols {
+    protocols: u64;
+    delete_window: u64;
+}
+
+public machine protocols(
+    display: u64
+) -> Protocols
+    requires display != 0
+    reaches |presentation|::WindowManagement {
+    let protocol_name: [u8; 32] = "WM_PROTOCOLS\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    let delete_name: [u8; 32] = "WM_DELETE_WINDOW\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    Protocols {
+        protocols: Xlib::intern_atom(display, @protocol_name, 0),
+        delete_window: Xlib::intern_atom(display, @delete_name, 0)
+    }
+}
+
+// WM_PROTOCOLS ClientMessage, format 32. On LP64 data.l[] uses native longs.
+public machine close_requested(
+    event: @Event,
+    window: u64,
+    atoms: @Protocols
+) -> bool {
+    event_type(event) == 33 && event_window(event) == window && event.words[5] == atoms.protocols && (event.words[6] & 0xFFFF_FFFF) == 32 && event.words[7] == atoms.delete_window
+}
+
+// Select ExposureMask and StructureNotifyMask before mapping. The caller
+// may replace this subscription to include keyboard or pointer events.
+public machine create_window(
+    display: u64,
+    atoms: @Protocols,
+    width: u32,
+    height: u32
+) -> u64
+    requires display != 0
+    reaches |presentation|::WindowManagement + |presentation|::WindowEventObservation {
+    transition width == 0 || height == 0 || width > 65535 || height > 65535 || atoms.protocols == 0 || atoms.delete_window == 0 {
+        true -> 0,
+        false -> {
+            let root: u64 = Xlib::default_root(display);
+            let window: u64 = Xlib::create_simple(display, root, 0, 0, width, height, 0, 0, 0);
+            transition window == 0 {
+                true -> 0,
+                false -> {
+                    let registered: i32 = Xlib::set_protocol(display, window, @atoms.delete_window, 1);
+                    transition registered == 0 {
+                        true -> {
+                            _ = Xlib::destroy_window(display, window);
+                            0
+                        },
+                        false -> {
+                            _ = Xlib::select_input(display, window, 163840);
+                            window
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
