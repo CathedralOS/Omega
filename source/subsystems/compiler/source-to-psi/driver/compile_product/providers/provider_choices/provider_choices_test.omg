@@ -728,3 +728,16 @@ public machine test_package_review_evidence_service_identities_and_folded_helper
     require_true(|choices_mod|::should_retain_private_generic_helper_in_review(true, false, false, true));
     require_true(|choices_mod|::should_retain_private_generic_helper_in_review(false, false, false, false));
 }
+
+public machine test_target_filtered_explicit_selection_shadows_default()
+    satisfies CompilerDriverProviderChoicesTests::run
+    crashes? Trap {
+    // Mirrors `#24455` `provider_choices.rs`: concrete target filter lets an
+    // applicable explicit choice shadow a target-qualified default for the same slot.
+    require_true(|choices_mod|::explicit_shadows_default_for_target(true, true, true, 2u64, 1u64));
+    require_true(!|choices_mod|::explicit_shadows_default_for_target(true, false, true, 1u64, 1u64));
+    // Without a concrete target filter, mismatched target qualifiers do not shadow.
+    require_true(!|choices_mod|::explicit_shadows_default_for_target(false, true, true, 2u64, 1u64));
+    require_true(|choices_mod|::explicit_shadows_default_for_target(false, true, false, 0u64, 1u64));
+    require_true(|choices_mod|::explicit_shadows_default_for_target(false, true, true, 1u64, 1u64));
+}

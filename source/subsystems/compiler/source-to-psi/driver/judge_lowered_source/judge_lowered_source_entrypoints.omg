@@ -37,3 +37,23 @@ public machine compute_closure_completion_delta(
     reaches none {
     |judge_mod|::compute_closure_completion_delta(prior_instructions, total_instructions)
 }
+
+public machine preserve_stage05_call_refusal_span(
+    has_existing_span: bool,
+    existing_start: u64,
+    existing_end: u64,
+    call_target_start: u64,
+    call_target_end: u64,
+    refusal_kind: u8
+) -> |judge_mod|::Stage05CallRefusal
+    reaches none {
+    |judge_mod|::preserve_stage05_call_refusal_span(has_existing_span, existing_start, existing_end, call_target_start, call_target_end, refusal_kind)
+}
+
+public machine stage05_refusals_match_across_check_and_publish(
+    check_refusal: |judge_mod|::Stage05CallRefusal,
+    publish_refusal: |judge_mod|::Stage05CallRefusal
+) -> bool
+    reaches none {
+    |judge_mod|::stage05_refusals_match_across_check_and_publish(check_refusal, publish_refusal)
+}

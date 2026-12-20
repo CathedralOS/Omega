@@ -158,3 +158,47 @@ public machine test_decide_witness_retry_action_into_exceed_legacy_cap()
         }
     }
 }
+
+public machine test_stage05_call_refusal_span_and_rule_preservation()
+    satisfies CompilerDriverJudgeLoweredSourceTests::run
+    crashes? Trap {
+    // Mirrors `#24258` `contracts/propositions.rs` + `judge_lowered_source.rs`.
+    let attached_call: |judge_mod|::Stage05CallRefusal = |judge_entry|::preserve_stage05_call_refusal_span(
+        false,
+        0u64,
+        0u64,
+        88u64,
+        96u64,
+        |judge_mod|::REFUSAL_KIND_UNSUPPORTED_CONSTRUCT
+    );
+    require_true(attached_call.has_source_span && attached_call.span_start == 88u64 && attached_call.span_end == 96u64);
+    require_true(attached_call.refusal_kind == |judge_mod|::REFUSAL_KIND_UNSUPPORTED_CONSTRUCT);
+
+    // Existing span takes precedence over fallback call target span.
+    let kept_existing: |judge_mod|::Stage05CallRefusal = |judge_entry|::preserve_stage05_call_refusal_span(
+        true,
+        42u64,
+        48u64,
+        88u64,
+        96u64,
+        |judge_mod|::REFUSAL_KIND_RULE_VIOLATION
+    );
+    require_true(kept_existing.has_source_span && kept_existing.span_start == 42u64 && kept_existing.span_end == 48u64);
+    require_true(kept_existing.refusal_kind == |judge_mod|::REFUSAL_KIND_RULE_VIOLATION);
+
+    // Inverted fallback span fails closed as absent rather than publishing bogus offsets.
+    let inverted: |judge_mod|::Stage05CallRefusal = |judge_entry|::preserve_stage05_call_refusal_span(
+        false,
+        0u64,
+        0u64,
+        96u64,
+        88u64,
+        |judge_mod|::REFUSAL_KIND_UNSUPPORTED_CONSTRUCT
+    );
+    require_true(!inverted.has_source_span);
+
+    // Check and publication must match identically on span and refusal kind.
+    require_true(|judge_entry|::stage05_refusals_match_across_check_and_publish(attached_call, attached_call));
+    require_true(!|judge_entry|::stage05_refusals_match_across_check_and_publish(attached_call, kept_existing));
+    require_true(!|judge_entry|::stage05_refusals_match_across_check_and_publish(attached_call, inverted));
+}

@@ -136,3 +136,19 @@ public machine test_entryless_layout_scope_settlement_gate()
     require_true(!|layout|::should_settle_entryless_layout_scope(false, false, false, true));
     require_true(!|layout|::should_settle_entryless_layout_scope(false, false, true, false));
 }
+
+public machine test_entryless_recast_demand_and_scope_activity()
+    satisfies CompilerDriverLayoutScopesAndUnitTableTests::run
+    crashes? Trap {
+    // Mirrors `#24455` `compile_product/execution.rs` and `layout_demand.rs`.
+    require_true(|layout|::should_keep_layout_scope_active(1u64, false, false));
+    require_true(|layout|::should_keep_layout_scope_active(0u64, true, false));
+    require_true(|layout|::should_keep_layout_scope_active(0u64, false, true));
+    require_true(!|layout|::should_keep_layout_scope_active(0u64, false, false));
+
+    // Entryless packages demand only recast endpoints, not arbitrary declarations.
+    require_true(|layout|::should_seed_entryless_recast_endpoints(false, 0u64, true));
+    require_true(!|layout|::should_seed_entryless_recast_endpoints(false, 0u64, false));
+    require_true(!|layout|::should_seed_entryless_recast_endpoints(true, 0u64, true));
+    require_true(!|layout|::should_seed_entryless_recast_endpoints(false, 1u64, true));
+}

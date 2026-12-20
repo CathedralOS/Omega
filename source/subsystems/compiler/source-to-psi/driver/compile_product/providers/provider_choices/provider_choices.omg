@@ -1580,3 +1580,18 @@ public machine should_retain_private_generic_helper_in_review(
         false -> has_runtime_instances || called_by_lowered_machine || referenced_as_initializer_callback
     }
 }
+
+// Mirrors `#24455` `provider_choices.rs::prepare_provider_choices_from_side_tables`:
+// when filtering for a concrete target, both explicit and default selections
+// are already filtered to applicable rows, so any explicit selection for the
+// same slot shadows the default regardless of its own target qualifier.
+public machine explicit_shadows_default_for_target(
+    has_concrete_target: bool,
+    same_slot: bool,
+    existing_has_target: bool,
+    existing_target_id: u64,
+    default_target_id: u64
+) -> bool
+    reaches none {
+    same_slot && (has_concrete_target || !existing_has_target || existing_target_id == default_target_id)
+}

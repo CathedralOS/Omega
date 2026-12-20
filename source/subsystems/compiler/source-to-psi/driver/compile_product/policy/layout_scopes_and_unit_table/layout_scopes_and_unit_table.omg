@@ -339,3 +339,27 @@ public machine should_settle_entryless_layout_scope(
     reaches none {
     !has_roots && !has_entry_spec && checks_subject && has_target_facts
 }
+
+// Mirrors `#24455` `compile_product/execution.rs`: keep a layout scope active
+// whenever it has executable roots, an entry specialization, or checks the
+// subject package itself.
+public machine should_keep_layout_scope_active(
+    root_count: u64,
+    has_entry_spec: bool,
+    checks_subject: bool
+) -> bool
+    reaches none {
+    root_count > 0u64 || has_entry_spec || checks_subject
+}
+
+// Mirrors `#24455` `compile_product/layout_demand.rs`: when checking an
+// entryless package without executable roots, seed both endpoints of storage
+// recast casts rather than forcing every declared layout in the library.
+public machine should_seed_entryless_recast_endpoints(
+    has_entry_specialization: bool,
+    root_count: u64,
+    is_storage_recast_cast: bool
+) -> bool
+    reaches none {
+    !has_entry_specialization && root_count == 0u64 && is_storage_recast_cast
+}
