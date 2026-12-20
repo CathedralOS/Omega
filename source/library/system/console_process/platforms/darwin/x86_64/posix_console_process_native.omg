@@ -1,4 +1,5 @@
 use calling/calling.omg as abi;
+use console_process/platforms/posix/console_process_host.omg as posix;
 use console_process/platforms/darwin/posix_console_process_native.omg as darwin_cp;
 use calling/platforms/posix/byte_view_calling.omg as byte_views;
 use {omega}/language/core/process/program_launch.omg as authority;
@@ -8,6 +9,12 @@ use {omega}/language/core/process/program_launch.omg as authority;
 boundary trait PosixConsoleProcessDarwinX86: |abi|::Calling<|byte_views|::SystemVByteViewCalling> {
     machine pipe(
         fds: @mutable [i32; 2]
+    ) -> i32
+        reaches none;
+    machine ioctl(
+        fd: i32,
+        request: u64,
+        bytes: @mutable i32
     ) -> i32
         reaches none;
     machine fcntl(
@@ -199,5 +206,21 @@ public MacosX8664PosixConsoleProcessIo satisfies |darwin_cp|::DarwinPosixConsole
         reaches none
     {
         PosixConsoleProcessDarwinX86::slab_addr(dst, src, zero_len)
+    }
+}
+
+public MacosX8664PipeProbe satisfies |posix|::PosixPipeProbe {
+    machine available(
+        fd: i32
+    ) -> i64
+        blocks?
+        reaches none
+    {
+        mutable bytes: i32 = 0;
+        let status: i32 = PosixConsoleProcessDarwinX86::ioctl(fd, |darwin_cp|::FIONREAD, @mutable bytes);
+        transition status == 0 && bytes >= 0 {
+            true -> bytes as i64,
+            false -> -1i64
+        }
     }
 }

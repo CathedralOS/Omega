@@ -1,4 +1,5 @@
 use calling/calling.omg as abi;
+use console_process/platforms/posix/console_process_host.omg as posix;
 use console_process/platforms/linux/posix_console_process_native.omg as linux_cp;
 use calling/platforms/posix/byte_view_calling.omg as byte_views;
 use {omega}/language/core/process/program_launch.omg as authority;
@@ -204,5 +205,30 @@ public LinuxX8664PosixConsoleProcessIo satisfies |linux_cp|::LinuxPosixConsolePr
         reaches none
     {
         PosixConsoleProcessLinuxX86::exit_group(status)
+    }
+}
+
+boundary trait LinuxX86PipeIo: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
+    machine ioctl(
+        fd: i32,
+        request: u32,
+        count: @mutable i32
+    ) -> i64
+        reaches none;
+}
+
+public LinuxX86PipeProbe satisfies |posix|::PosixPipeProbe {
+    machine available(
+        fd: i32
+    ) -> i64
+        blocks?
+        reaches none
+    {
+        mutable count: i32 = 0;
+        let status: i64 = LinuxX86PipeIo::ioctl(fd, |linux_cp|::FIONREAD, @mutable count);
+        transition status == 0 && count >= 0 {
+            true -> count as i64,
+            false -> -1i64
+        }
     }
 }

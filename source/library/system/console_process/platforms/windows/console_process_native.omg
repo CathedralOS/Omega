@@ -7,6 +7,7 @@
 // `STARTUPINFOW` (`STARTF_USESTDHANDLES`) with non-inheritable parent pipe
 // ends, and maps pipe-EOF (`ERROR_BROKEN_PIPE`) on `ReadFile` to `0` bytes.
 
+use console_process/console_process.omg as cp;
 use console_process/platforms/windows/console_process_host.omg as raw_cp;
 use filesystem/platforms/windows/raw/paths.omg as win_paths;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
@@ -155,6 +156,18 @@ boundary trait WindowsConsoleProcessIo {
         exit_code: u32
     ) -> i32
         reaches none;
+
+    machine peek_named_pipe(
+        handle: u64,
+        buffer: u64,
+        buffer_size: u32,
+        bytes_read: u64,
+        available: @mutable u32,
+        message_remaining: u64
+    ) -> i32
+        requires buffer == 0 && buffer_size == 0 && bytes_read == 0 && message_remaining == 0
+        reaches none
+        blocks?;
 
     machine read_file(
         handle: u64,
@@ -1516,5 +1529,34 @@ machine finish_exited(
     transition ok != 0 {
         true -> |raw_cp|::WindowsWaitRaw { state: 1, exit_code: code, error_code: 0 },
         false -> |raw_cp|::WindowsWaitRaw { state: -1, exit_code: 0, error_code: e }
+    }
+}
+
+// Query the total buffered byte count without consuming the child's output.
+// A closed writer can still have data in the pipe until the reader drains it.
+public ConsolePipeProbeWindowsProvider satisfies |cp|::PipeProbe {
+    machine available(
+        pipe: @|cp|::PipeReader
+    ) -> |cp|::PipeTransferOutcome
+        blocks?
+        reaches none
+    {
+        transition pipe.handle == 0 {
+            true -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::Closed },
+            false -> {
+                mutable count: u32 = 0;
+                let ok: i32 = blocks? WindowsConsoleProcessIo::peek_named_pipe(pipe.handle, 0, 0, 0, @mutable count, 0);
+                transition ok != 0 {
+                    true -> |cp|::PipeTransferOutcome::Ok { count: count as u64 },
+                    false -> {
+                        let kind: |cp|::ProcessErrorKind = |raw_cp|::windows_process_error_to_kind(WindowsConsoleProcessIo::get_last_error());
+                        match kind {
+                            |cp|::ProcessErrorKind::BrokenPipe -> |cp|::PipeTransferOutcome::Ok { count: 0 },
+                            _ -> |cp|::PipeTransferOutcome::Error { kind: kind }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

@@ -394,3 +394,24 @@ machine close_pipe_handle(
         }
     }
 }
+
+public ConsolePipeProbePosixProvider satisfies |cp|::PipeProbe {
+    machine available(
+        pipe: @|cp|::PipeReader
+    ) -> |cp|::PipeTransferOutcome
+        blocks?
+        reaches none
+    {
+        let fd: i32 = decode_pipe_fd(pipe.handle);
+        transition fd < 0 {
+            true -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::Closed },
+            false -> {
+                let size: i64 = blocks? |raw_cp|::PosixPipeProbe::available(fd);
+                transition size < 0 {
+                    true -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::Other },
+                    false -> |cp|::PipeTransferOutcome::Ok { count: size as u64 }
+                }
+            }
+        }
+    }
+}
