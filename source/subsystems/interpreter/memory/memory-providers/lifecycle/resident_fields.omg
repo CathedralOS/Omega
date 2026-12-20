@@ -1669,6 +1669,11 @@ public machine flat_spans_push_joined(
     }
 }
 
+data SurvivingSpansScan [copy] {
+    valid: bool;
+    live_segments: u64;
+}
+
 // Mirrors `FlatSegmentSpans::swap_remove` (`owned_value.rs`):
 // resets on empty, tail-truncates in O(1) when removing the trailing slice,
 // and lazily compacts live segments when `segment_count > 256` and
@@ -1684,68 +1689,96 @@ public machine flat_spans_swap_remove(
         false -> FlatSpanMutationResult { status: RESIDENT_ERR_MALFORMED, state: state },
         true -> {
             let removed: SegmentSpan = spans[index];
-            let new_span_count: u64 = state.span_count - 1u64;
-            spans[index] = spans[new_span_count];
-            transition new_span_count == 0u64 {
-                true -> FlatSpanMutationResult {
-                        status: RESIDENT_OK,
-                        state: FlatSegmentSpansState { span_count: 0u64, segment_count: 0u64 }
-                    },
-                false -> {
-                    let is_tail: bool = removed.start <= state.segment_count && removed.len == state.segment_count - removed.start;
-                    transition is_tail {
-                        true ->
+            transition removed.start <= state.segment_count && removed.len <= state.segment_count - removed.start {
+                false -> FlatSpanMutationResult { status: RESIDENT_ERR_MALFORMED, state: state },
+                true -> {
+                    let new_span_count: u64 = state.span_count - 1u64;
+                    transition new_span_count == 0u64 {
+                        true -> {
+                            spans[index] = spans[new_span_count];
                             FlatSpanMutationResult {
                                 status: RESIDENT_OK,
-                                state: FlatSegmentSpansState { span_count: new_span_count, segment_count: removed.start }
-                            },
+                                state: FlatSegmentSpansState { span_count: 0u64, segment_count: 0u64 }
+                            }
+                        },
                         false -> {
-                            transition state.segment_count > FLAT_SPANS_COMPACT_THRESHOLD {
-                                false ->
+                            let is_tail: bool = removed.len == state.segment_count - removed.start;
+                            transition is_tail {
+                                true -> {
+                                    spans[index] = spans[new_span_count];
                                     FlatSpanMutationResult {
                                         status: RESIDENT_OK,
-                                        state: FlatSegmentSpansState {
-                                            span_count: new_span_count,
-                                            segment_count: state.segment_count
-                                        }
-                                    },
-                                true -> {
-                                    let live_segments: u64 = sum_live_segments(@spans[..], new_span_count, 0u64, 0u64);
-                                    let should_compact: bool = live_segments <= U64_MAX_RESIDENT / 2u64 && live_segments * 2u64 < state.segment_count
-                                        && live_segments <= compact_scratch.length && live_segments <= segments.length;
-                                    transition should_compact {
-                                        false ->
+                                        state: FlatSegmentSpansState { span_count: new_span_count, segment_count: removed.start }
+                                    }
+                                },
+                                false -> {
+                                    transition state.segment_count > FLAT_SPANS_COMPACT_THRESHOLD {
+                                        false -> {
+                                            spans[index] = spans[new_span_count];
                                             FlatSpanMutationResult {
                                                 status: RESIDENT_OK,
                                                 state: FlatSegmentSpansState {
                                                     span_count: new_span_count,
                                                     segment_count: state.segment_count
                                                 }
-                                            },
+                                            }
+                                        },
                                         true -> {
-                                            let compacted_len: u64 = compact_into_scratch(
-                                                spans,
-                                                new_span_count,
-                                                @segments[..],
+                                            let scan: SurvivingSpansScan = validate_surviving_spans(
+                                                @spans[..],
+                                                state.span_count,
+                                                index,
                                                 state.segment_count,
-                                                compact_scratch,
                                                 0u64,
                                                 0u64
                                             );
-                                            transition compacted_len <= segments.length && compacted_len <= compact_scratch.length {
-                                                false ->
-                                                    FlatSpanMutationResult {
-                                                        status: RESIDENT_ERR_MALFORMED,
-                                                        state: FlatSegmentSpansState {
-                                                            span_count: new_span_count,
-                                                            segment_count: state.segment_count
-                                                        }
-                                                    },
+                                            transition scan.valid {
+                                                false -> FlatSpanMutationResult { status: RESIDENT_ERR_MALFORMED, state: state },
                                                 true -> {
-                                                    copy_segments_loop(@compact_scratch[..], 0u64, segments, 0u64, compacted_len, 0u64);
-                                                    FlatSpanMutationResult {
-                                                        status: RESIDENT_OK,
-                                                        state: FlatSegmentSpansState { span_count: new_span_count, segment_count: compacted_len }
+                                                    spans[index] = spans[new_span_count];
+                                                    let live_segments: u64 = scan.live_segments;
+                                                    let should_compact: bool = live_segments <= U64_MAX_RESIDENT / 2u64 && live_segments * 2u64 < state.segment_count
+                                                        && live_segments <= compact_scratch.length && live_segments <= segments.length;
+                                                    transition should_compact {
+                                                        false ->
+                                                            FlatSpanMutationResult {
+                                                                status: RESIDENT_OK,
+                                                                state: FlatSegmentSpansState {
+                                                                    span_count: new_span_count,
+                                                                    segment_count: state.segment_count
+                                                                }
+                                                            },
+                                                        true -> {
+                                                            let compacted_len: u64 = compact_into_scratch(
+                                                                spans,
+                                                                new_span_count,
+                                                                @segments[..],
+                                                                state.segment_count,
+                                                                compact_scratch,
+                                                                0u64,
+                                                                0u64
+                                                            );
+                                                            transition compacted_len == live_segments && compacted_len <= segments.length && compacted_len <= compact_scratch.length {
+                                                                false ->
+                                                                    FlatSpanMutationResult {
+                                                                        status: RESIDENT_ERR_MALFORMED,
+                                                                        state: FlatSegmentSpansState {
+                                                                            span_count: new_span_count,
+                                                                            segment_count: state.segment_count
+                                                                        }
+                                                                    },
+                                                                true -> {
+                                                                    copy_segments_loop(@compact_scratch[..], 0u64, segments, 0u64, compacted_len, 0u64);
+                                                                    FlatSpanMutationResult {
+                                                                        status: RESIDENT_OK,
+                                                                        state: FlatSegmentSpansState {
+                                                                            span_count: new_span_count,
+                                                                            segment_count: compacted_len
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1760,24 +1793,30 @@ public machine flat_spans_swap_remove(
         }
     }
 
-    machine sum_live_segments(
+    machine validate_surviving_spans(
         sp: @[SegmentSpan],
-        count: u64,
+        span_count: u64,
+        removed_index: u64,
+        segment_limit: u64,
         idx: u64,
         acc: u64
-    ) -> u64
-        requires count <= sp.length
-        requires idx <= count
-        terminates by count - idx {
-        transition idx < count {
-            false -> acc,
+    ) -> SurvivingSpansScan
+        requires span_count <= sp.length
+        requires idx <= span_count
+        terminates by span_count - idx {
+        transition idx < span_count {
+            false -> SurvivingSpansScan { valid: true, live_segments: acc },
             true -> {
-                let slen: u64 = sp[idx].len;
-                let next_acc: u64 = match slen <= U64_MAX_RESIDENT - acc {
-                    true -> acc + slen,
-                    false -> U64_MAX_RESIDENT
-                };
-                sum_live_segments(sp, count, idx + 1u64, next_acc)
+                transition idx == removed_index {
+                    true -> validate_surviving_spans(sp, span_count, removed_index, segment_limit, idx + 1u64, acc),
+                    false -> {
+                        let s: SegmentSpan = sp[idx];
+                        transition s.start <= segment_limit && s.len <= segment_limit - s.start && s.len <= U64_MAX_RESIDENT - acc {
+                            false -> SurvivingSpansScan { valid: false, live_segments: 0u64 },
+                            true -> validate_surviving_spans(sp, span_count, removed_index, segment_limit, idx + 1u64, acc + s.len)
+                        }
+                    }
+                }
             }
         }
     }
