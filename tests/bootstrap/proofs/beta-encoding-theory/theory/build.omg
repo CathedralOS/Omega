@@ -1,0 +1,22 @@
+use fixtures.omg as fix_mod;
+use identity.omg;
+use worksim.omg as work_mod;
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "beta_encoding_theory_fixtures" };
+    let proofs_services: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    let proofs_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../support" });
+    _ = |dependency|::add(builder, proofs_dep, @proofs_services[..]);
+
+    let system_services: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system_dep, @system_services[..]);
+
+    _ = builder.tests.group::<|identity|::IdentityTests::run>();
+    _ = builder.tests.group::<|fix_mod|::VectorTests::run>();
+    _ = builder.tests.group::<|work_mod|::WorksimTests::run>();
+}

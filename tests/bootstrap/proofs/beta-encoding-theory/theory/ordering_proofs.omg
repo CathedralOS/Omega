@@ -1,0 +1,421 @@
+// Fixed closed nibble and byte ordering proof recipes.
+
+use literal_rows.omg;
+use {proofs_support}/wire.omg as wire_mod;
+
+public const ORD_LESS: u32 = 282;
+public const ORD_EQUAL: u32 = 283;
+public const ORD_GREATER: u32 = 284;
+
+// Nibble comparison order: 0=L, 1=E, 2=G.
+public machine nibble_order_kind(
+    left: u64,
+    right: u64
+) -> u64 {
+    transition left < right {
+        true -> 0,
+        false ->
+            match left == right {
+                true -> 1,
+                false -> 2
+            }
+    }
+}
+
+public machine ordering_ctor(
+    kind: u64
+) -> u32 {
+    match kind {
+        0 -> ORD_LESS,
+        1 -> ORD_EQUAL,
+        2 -> ORD_GREATER,
+        _ -> 0u32
+    }
+}
+
+public machine choice_work(
+    kind: u64
+) -> u64 {
+    match kind {
+        0 -> 6,
+        1 -> 9,
+        2 -> 8,
+        _ -> 0
+    }
+}
+
+public machine choice_clause(
+    kind: u64
+) -> u32 {
+    match kind {
+        0 -> 1u32,
+        1 -> 2u32,
+        2 -> 3u32,
+        _ -> 0u32
+    }
+}
+
+public data NibbleResult [copy] {
+    call_term: u32;
+    result_term: u32;
+    final_proof: u32;
+    work: u64;
+}
+
+public data SplitResult [copy] {
+    call_term: u32;
+    result_term: u32;
+    final_proof: u32;
+    work: u64;
+}
+
+public data ByteMarkers [copy] {
+    call_term: u32;
+    result_term: u32;
+    final_proof: u32;
+    work: u64;
+    outcome: u64;
+    choice: u32;
+    normalized: u32;
+    unfold: u32;
+    congruence: u32;
+    selection: u32;
+    high_order: u64;
+    high_term: u32;
+    low_term: u32;
+    high_proof: u32;
+    low_proof: u32;
+}
+
+public machine append_nibble_rows(
+    rows: @mutable |literal_rows|::LiteralRows,
+    left: u64,
+    right: u64
+) -> NibbleResult
+    requires left < 16 && right < 16 {
+    let left_term: u32 = |literal_rows|::intern_term0(rows, 1u32, (259 + left) as u32);
+    let right_term: u32 = |literal_rows|::intern_term0(rows, 1u32, (259 + right) as u32);
+    let call_term: u32 = |literal_rows|::intern_term2(rows, 2u32, 53u32, left_term, right_term);
+    let helper_term: u32 = |literal_rows|::intern_term1(rows, 2u32, (37 + left) as u32, right_term);
+    let kind: u64 = nibble_order_kind(left, right);
+    let result_term: u32 = |literal_rows|::intern_term0(rows, 1u32, ordering_ctor(kind));
+    let first: u32 = |literal_rows|::append_proof1(rows, 5u32, call_term, helper_term, (left + 1) as u32);
+    let second: u32 = |literal_rows|::append_proof1(rows, 5u32, helper_term, result_term, (right + 1) as u32);
+    let final_proof: u32 = |literal_rows|::append_proof2(rows, 3u32, call_term, result_term, first, second);
+    NibbleResult {
+        call_term: call_term,
+        result_term: result_term,
+        final_proof: final_proof,
+        work: left + right + 24
+    }
+}
+
+public machine append_split_rows(
+    rows: @mutable |literal_rows|::LiteralRows,
+    left: u64,
+    right: u64,
+    fn_id: u32
+) -> SplitResult
+    requires left < 256 && right < 256 {
+    let left_nib: u64 = match fn_id == 22u32 {
+        true -> left / 16,
+        false -> left % 16
+    };
+    let right_nib: u64 = match fn_id == 22u32 {
+        true -> right / 16,
+        false -> right % 16
+    };
+    let left_byte: u32 = |literal_rows|::intern_term0(rows, 1u32, (left + 1) as u32);
+    let right_byte: u32 = |literal_rows|::intern_term0(rows, 1u32, (right + 1) as u32);
+    let left_split: u32 = |literal_rows|::intern_term1(rows, 2u32, fn_id, left_byte);
+    let right_split: u32 = |literal_rows|::intern_term1(rows, 2u32, fn_id, right_byte);
+    let left_nib_term: u32 = |literal_rows|::intern_term0(rows, 1u32, (259 + left_nib) as u32);
+    let right_nib_term: u32 = |literal_rows|::intern_term0(rows, 1u32, (259 + right_nib) as u32);
+    let first: u32 = |literal_rows|::append_proof1(rows, 5u32, left_split, left_nib_term, (left + 1) as u32);
+    let second: u32 = |literal_rows|::append_proof1(rows, 5u32, right_split, right_nib_term, (right + 1) as u32);
+    let nib_res: NibbleResult = append_nibble_rows(rows, left_nib, right_nib);
+    let call_term: u32 = |literal_rows|::intern_term2(rows, 2u32, 53u32, left_split, right_split);
+    let cong_fields: [u32; 3] = [2u32, first, second];
+    let cong: u32 = |literal_rows|::append_proof(rows, 4u32, call_term, nib_res.call_term, @cong_fields[..]);
+    let final_proof: u32 = |literal_rows|::append_proof2(rows, 3u32, call_term, nib_res.result_term, cong, nib_res.final_proof);
+    SplitResult {
+        call_term: call_term,
+        result_term: nib_res.result_term,
+        final_proof: final_proof,
+        work: left + right + left_nib + right_nib + 54
+    }
+}
+
+public machine append_byte_rows(
+    rows: @mutable |literal_rows|::LiteralRows,
+    left: u64,
+    right: u64
+) -> ByteMarkers
+    requires left < 256 && right < 256 {
+    let high_res: SplitResult = append_split_rows(rows, left, right, 22u32);
+    let low_res: SplitResult = append_split_rows(rows, left, right, 23u32);
+    let high_order: u64 = nibble_order_kind(left / 16, right / 16);
+    let low_order: u64 = nibble_order_kind(left % 16, right % 16);
+    let outcome: u64 = match high_order == 1 {
+        true -> low_order,
+        false -> high_order
+    };
+
+    let left_byte: u32 = |literal_rows|::intern_term0(rows, 1u32, (left + 1) as u32);
+    let right_byte: u32 = |literal_rows|::intern_term0(rows, 1u32, (right + 1) as u32);
+    let call_term: u32 = |literal_rows|::intern_term2(rows, 2u32, 55u32, left_byte, right_byte);
+    let choice: u32 = |literal_rows|::intern_term2(rows, 2u32, 54u32, high_res.call_term, low_res.call_term);
+    let normalized: u32 = |literal_rows|::intern_term2(rows, 2u32, 54u32, high_res.result_term, low_res.result_term);
+    let result_term: u32 = |literal_rows|::intern_term0(rows, 1u32, ordering_ctor(outcome));
+
+    let unfold: u32 = |literal_rows|::append_proof1(rows, 5u32, call_term, choice, 1u32);
+    let cong_fields: [u32; 3] = [2u32, high_res.final_proof, low_res.final_proof];
+    let cong: u32 = |literal_rows|::append_proof(rows, 4u32, choice, normalized, @cong_fields[..]);
+    let sel: u32 = |literal_rows|::append_proof1(rows, 5u32, normalized, result_term, choice_clause(high_order));
+    let norm_proof: u32 = |literal_rows|::append_proof2(rows, 3u32, call_term, normalized, unfold, cong);
+    let final_proof: u32 = |literal_rows|::append_proof2(rows, 3u32, call_term, result_term, norm_proof, sel);
+
+    let high_work: u64 = high_res.work;
+    let low_work: u64 = low_res.work;
+    let choice_extra: u64 = choice_work(high_order);
+    transition high_work <= 1048576 && low_work <= 1048576 && choice_extra <= 1024 {
+        false -> {
+            rows.overflow = true;
+            ByteMarkers {
+                call_term: call_term,
+                result_term: result_term,
+                final_proof: final_proof,
+                work: 0,
+                outcome: outcome,
+                choice: choice,
+                normalized: normalized,
+                unfold: unfold,
+                congruence: cong,
+                selection: sel,
+                high_order: high_order,
+                high_term: high_res.call_term,
+                low_term: low_res.call_term,
+                high_proof: high_res.final_proof,
+                low_proof: low_res.final_proof
+            }
+        },
+        true -> {
+            let total_work: u64 = high_work + low_work + 38 + 11 + choice_extra + 14;
+            ByteMarkers {
+                call_term: call_term,
+                result_term: result_term,
+                final_proof: final_proof,
+                work: total_work,
+                outcome: outcome,
+                choice: choice,
+                normalized: normalized,
+                unfold: unfold,
+                congruence: cong,
+                selection: sel,
+                high_order: high_order,
+                high_term: high_res.call_term,
+                low_term: low_res.call_term,
+                high_proof: high_res.final_proof,
+                low_proof: low_res.final_proof
+            }
+        }
+    }
+}
+
+public machine emit_diagnostic_envelope(
+    definitions: @[u8],
+    rows: @|literal_rows|::LiteralRows,
+    left_root: u32,
+    right_root: u32,
+    work_before_tail: u64,
+    request_buffer: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState,
+    expected_buffer: @mutable [u8],
+    expected_state: @mutable |wire_mod|::ByteBufferState
+) {
+    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buffer, request_state);
+    let theory_start: u64 = request_state.length;
+    |wire_mod|::push_bytes(request_buffer, request_state, definitions);
+    let theory_bytes: u64 = match request_state.length >= theory_start {
+        true -> request_state.length - theory_start,
+        false -> {
+            request_state.overflow = true;
+            0
+        }
+    };
+
+    let prop_start: u64 = request_state.length;
+    |literal_rows|::write_terms_into_proposition(rows, left_root, right_root, request_buffer, request_state);
+    let prop_bytes: u64 = match request_state.length >= prop_start {
+        true -> request_state.length - prop_start,
+        false -> {
+            request_state.overflow = true;
+            0
+        }
+    };
+
+    let cert_start: u64 = request_state.length;
+    |literal_rows|::write_plain_proofs_into_certificate(rows, request_buffer, request_state);
+    let cert_bytes: u64 = match request_state.length >= cert_start {
+        true -> request_state.length - cert_start,
+        false -> {
+            request_state.overflow = true;
+            0
+        }
+    };
+
+    |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
+
+    transition !rows.overflow && !request_state.overflow && work_before_tail <= 10485760 && rows.proof_count <= |literal_rows|::LIT_MAX_PROOFS {
+        false -> {
+            request_state.overflow = true;
+            expected_state.overflow = true;
+        },
+        true -> |wire_mod|::push_checked_expectation(expected_buffer, expected_state, rows.proof_count, work_before_tail + rows.proof_count + 5)
+    }
+}
+
+public machine emit_mutated_envelope(
+    definitions: @[u8],
+    rows: @mutable |literal_rows|::LiteralRows,
+    left_root: u32,
+    right_root: u32,
+    proof_1based: u64,
+    replacement: @[u32],
+    field_offset: u64,
+    code: u64,
+    request_buffer: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState,
+    expected_buffer: @mutable [u8],
+    expected_state: @mutable |wire_mod|::ByteBufferState
+) {
+    let prefix_bytes: u64 = patch_and_measure_prefix(rows, proof_1based, replacement);
+
+    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buffer, request_state);
+    let theory_start: u64 = request_state.length;
+    |wire_mod|::push_bytes(request_buffer, request_state, definitions);
+    let theory_bytes: u64 = match request_state.length >= theory_start {
+        true -> request_state.length - theory_start,
+        false -> {
+            request_state.overflow = true;
+            0
+        }
+    };
+
+    let prop_start: u64 = request_state.length;
+    |literal_rows|::write_terms_into_proposition(rows, left_root, right_root, request_buffer, request_state);
+    let prop_bytes: u64 = match request_state.length >= prop_start {
+        true -> request_state.length - prop_start,
+        false -> {
+            request_state.overflow = true;
+            0
+        }
+    };
+
+    let cert_start: u64 = request_state.length;
+    |literal_rows|::write_plain_proofs_into_certificate(rows, request_buffer, request_state);
+    let cert_bytes: u64 = match request_state.length >= cert_start {
+        true -> request_state.length - cert_start,
+        false -> {
+            request_state.overflow = true;
+            0
+        }
+    };
+
+    let definitions_ok: bool = definitions.length <= 16777216;
+    let prop_ok: bool = prop_bytes <= 16777216;
+    let prefix_ok: bool = prefix_bytes <= 16777216;
+    let field_ok: bool = field_offset <= 4096;
+    let definitions_bytes: u64 = match definitions_ok {
+        true -> definitions.length,
+        false -> 0
+    };
+    let bounded_prop_bytes: u64 = match prop_ok {
+        true -> prop_bytes,
+        false -> 0
+    };
+    let bounded_prefix_bytes: u64 = match prefix_ok {
+        true -> prefix_bytes,
+        false -> 0
+    };
+    let bounded_field_offset: u64 = match field_ok {
+        true -> field_offset,
+        false -> 0
+    };
+    let coordinate: u64 = 24 + definitions_bytes + bounded_prop_bytes + 12 + bounded_prefix_bytes + bounded_field_offset;
+    |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
+
+    transition !rows.overflow && !request_state.overflow && definitions_ok && prop_ok && prefix_ok && field_ok {
+        false -> {
+            request_state.overflow = true;
+            expected_state.overflow = true;
+        },
+        true -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, code, coordinate, 0u64, 0u64)
+    }
+
+    machine patch_and_measure_prefix(
+        rows: @mutable |literal_rows|::LiteralRows,
+        proof_1based: u64,
+        replacement: @[u32]
+    ) -> u64 {
+        transition proof_1based >= 1 && proof_1based <= rows.proof_count && proof_1based <= |literal_rows|::LIT_MAX_PROOFS && replacement.length >= 3 {
+            false -> {
+                rows.overflow = true;
+                0
+            },
+            true -> {
+                let index: u64 = proof_1based - 1;
+                let offset: u64 = rows.proof_offsets[index] as u64;
+                let old_len: u64 = rows.proof_lengths[index] as u64;
+                transition replacement.length <= old_len && offset <= |literal_rows|::LIT_MAX_PROOF_WORDS && replacement.length <= |literal_rows|::LIT_MAX_PROOF_WORDS - offset {
+                    false -> {
+                        rows.overflow = true;
+                        0
+                    },
+                    true -> {
+                        copy_words(rows, offset, replacement, 0);
+                        rows.proof_lengths[index] = replacement.length as u32;
+                        sum_prefix(rows, index, 0, 0)
+                    }
+                }
+            }
+        }
+
+        machine copy_words(
+            rows: @mutable |literal_rows|::LiteralRows,
+            base: u64,
+            words: @[u32],
+            position: u64
+        )
+            requires base <= |literal_rows|::LIT_MAX_PROOF_WORDS && words.length <= |literal_rows|::LIT_MAX_PROOF_WORDS - base && position <= words.length
+            terminates by words.length - position {
+            transition position < words.length {
+                false -> {},
+                true -> {
+                    rows.proof_words[base + position] = words[position];
+                    copy_words(rows, base, words, position + 1)
+                }
+            }
+        }
+
+        machine sum_prefix(
+            rows: @|literal_rows|::LiteralRows,
+            end_idx: u64,
+            position: u64,
+            accum: u64
+        ) -> u64
+            requires position <= end_idx && end_idx <= |literal_rows|::LIT_MAX_PROOFS
+            terminates by end_idx - position {
+            transition position < end_idx {
+                false -> accum,
+                true -> {
+                    let words: u64 = rows.proof_lengths[position] as u64;
+                    transition words <= 4096 && accum <= 16777216 {
+                        false -> 0xFFFFFFFFFFFFFFFFu64,
+                        true -> sum_prefix(rows, end_idx, position + 1, accum + 4 + (words * 4))
+                    }
+                }
+            }
+        }
+    }
+}

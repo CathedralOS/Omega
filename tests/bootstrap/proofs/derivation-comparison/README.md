@@ -1,14 +1,15 @@
 # Structural comparison gate
 
 Run `sh tests/bootstrap/proofs/derivation-comparison/run.sh` from the repository
-root on macOS arm64, Linux x86-64, or Windows x64 (Git Bash). Python 3 and the
-selected checked-in Alpha seed are required; macOS also requires `codesign`.
+root on macOS arm64, Linux x86-64, or Windows x64 (Git Bash). An `omega`
+compiler binary (`OMEGA_BIN` or `target/release/omega`) and the selected
+checked-in Alpha seed are required; macOS also requires `codesign`.
 Providing a portable entry point does not imply Windows runtime validation.
 
 This gate tests [COMPARISON.md](../checker/COMPARISON.md). It assembles the
 canonical checker implementation once; each test program concatenates
 `diagnostic.gamma`, one file from `entries/`, and that implementation.
-`source.tsv` pins each composition in `fixtures.py` order. The gate-local
+`source.tsv` pins each composition in `fixtures/fixtures.omg` order. The gate-local
 prefix files are pinned in `tests/bootstrap/proofs/sources_env.sh` and verified
 by `require_derivation_comparison_prefixes_identity` before packing:
 

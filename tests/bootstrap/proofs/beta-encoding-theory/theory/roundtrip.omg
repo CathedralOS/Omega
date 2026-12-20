@@ -1,0 +1,246 @@
+// Seven literal proof rows per byte making split/join composition explicit.
+
+use literal_rows.omg;
+use {proofs_support}/wire.omg as wire_mod;
+
+public const ROUNDTRIP_CASE_COUNT: u64 = 3;
+
+public machine roundtrip_case_name(
+    index: u64
+) -> @[u8] {
+    match index {
+        0 -> "all_256_split_join_roundtrips",
+        1 -> "roundtrip_swapped_congruence_premises",
+        2 -> "roundtrip_missing_normalization",
+        _ -> ""
+    }
+}
+
+public machine build_roundtrip_case(
+    index: u64,
+    definitions: @[u8],
+    request_buffer: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState,
+    expected_buffer: @mutable [u8],
+    expected_state: @mutable |wire_mod|::ByteBufferState
+) {
+    mutable rows: |literal_rows|::LiteralRows = |literal_rows|::LiteralRows { .. };
+    |literal_rows|::reset_literal_rows(@mutable rows);
+    add_base_terms(@mutable rows);
+
+    mutable composed_terms: [u32; 256];
+    mutable explicit_terms: [u32; 256];
+    mutable helper_terms: [u32; 256];
+    build_rows(@mutable rows, 0, @mutable composed_terms, @mutable explicit_terms, @mutable helper_terms);
+
+    match index {
+        1 -> {
+            let first: u32 = ((7 * 18) + 1) as u32;
+            patch_proof6(@mutable rows, (7 * 18) + 5, 4u32, composed_terms[18], explicit_terms[18], 2u32, first + 1u32, first);
+        },
+        2 -> {
+            patch_proof4(@mutable rows, (7 * 255) + 2, 5u32, composed_terms[255], helper_terms[255], 16u32);
+        },
+        _ -> {}
+    };
+
+    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buffer, request_state);
+    let theory_start: u64 = request_state.length;
+    |wire_mod|::push_bytes(request_buffer, request_state, definitions);
+    let theory_bytes: u64 = match request_state.length >= theory_start {
+        true -> request_state.length - theory_start,
+        false -> {
+            request_state.overflow = true;
+            0
+        }
+    };
+
+    let prop_start: u64 = request_state.length;
+    |literal_rows|::write_terms_into_proposition(@rows, composed_terms[255], 256u32, request_buffer, request_state);
+    let prop_bytes: u64 = match request_state.length >= prop_start && (request_state.length - prop_start) <= 16777216 {
+        true -> request_state.length - prop_start,
+        false -> {
+            request_state.overflow = true;
+            0
+        }
+    };
+
+    let cert_start: u64 = request_state.length;
+    |literal_rows|::write_plain_proofs_into_certificate(@rows, request_buffer, request_state);
+    let cert_bytes: u64 = match request_state.length >= cert_start {
+        true -> request_state.length - cert_start,
+        false -> {
+            request_state.overflow = true;
+            0
+        }
+    };
+
+    let definitions_bytes: u64 = match definitions.length <= 16777216 {
+        true -> definitions.length,
+        false -> {
+            request_state.overflow = true;
+            0
+        }
+    };
+    let start_coord: u64 = 24 + definitions_bytes + prop_bytes + 12;
+    |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
+
+    transition !rows.overflow && !request_state.overflow {
+        false -> {
+            request_state.overflow = true;
+            expected_state.overflow = true;
+        },
+        true ->
+            match index {
+                0 -> |wire_mod|::push_checked_expectation(expected_buffer, expected_state, 1792u64, 84741u64),
+                1 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, start_coord + (156 * 18) + 104 + 20, 0u64, 0u64),
+                2 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 10u64, start_coord + (156 * 255) + 40 + 16, 0u64, 0u64),
+                _ -> {
+                    request_state.overflow = true;
+                    expected_state.overflow = true;
+                }
+            }
+    }
+
+    machine add_base_terms(
+        rows: @mutable |literal_rows|::LiteralRows
+    ) {
+        bytes_loop(rows, 0);
+        nibbles_loop(rows, 0);
+
+        machine bytes_loop(
+            rows: @mutable |literal_rows|::LiteralRows,
+            byte_value: u64
+        )
+            requires byte_value <= 256
+            terminates by 256 - byte_value {
+            transition byte_value < 256 {
+                false -> {},
+                true -> {
+                    _ = |literal_rows|::intern_term0(rows, 1u32, (byte_value + 1) as u32);
+                    bytes_loop(rows, byte_value + 1)
+                }
+            }
+        }
+
+        machine nibbles_loop(
+            rows: @mutable |literal_rows|::LiteralRows,
+            nibble: u64
+        )
+            requires nibble <= 16
+            terminates by 16 - nibble {
+            transition nibble < 16 {
+                false -> {},
+                true -> {
+                    _ = |literal_rows|::intern_term0(rows, 1u32, (259 + nibble) as u32);
+                    nibbles_loop(rows, nibble + 1)
+                }
+            }
+        }
+    }
+
+    machine build_rows(
+        rows: @mutable |literal_rows|::LiteralRows,
+        byte_value: u64,
+        composed_terms: @mutable [u32; 256],
+        explicit_terms: @mutable [u32; 256],
+        helper_terms: @mutable [u32; 256]
+    )
+        requires byte_value <= 256
+        terminates by 256 - byte_value {
+        transition byte_value < 256 {
+            false -> {},
+            true -> {
+                let high: u64 = byte_value / 16;
+                let low: u64 = byte_value % 16;
+                let byte_term: u32 = (byte_value + 1) as u32;
+                let high_nib: u32 = (257 + high) as u32;
+                let low_nib: u32 = (257 + low) as u32;
+
+                let high_call: u32 = |literal_rows|::intern_term1(rows, 2u32, 22u32, byte_term);
+                let low_call: u32 = |literal_rows|::intern_term1(rows, 2u32, 23u32, byte_term);
+                let composed: u32 = |literal_rows|::intern_term2(rows, 2u32, 21u32, high_call, low_call);
+                let explicit: u32 = |literal_rows|::intern_term2(rows, 2u32, 21u32, high_nib, low_nib);
+                let helper: u32 = |literal_rows|::intern_term1(rows, 2u32, (5 + high) as u32, low_nib);
+
+                let p0: u32 = |literal_rows|::append_proof1(rows, 5u32, high_call, high_nib, byte_term);
+                let p1: u32 = |literal_rows|::append_proof1(rows, 5u32, low_call, low_nib, byte_term);
+                let p2: u32 = |literal_rows|::append_proof1(rows, 5u32, explicit, helper, (high + 1) as u32);
+                let p3: u32 = |literal_rows|::append_proof1(rows, 5u32, helper, byte_term, (low + 1) as u32);
+                let p4: u32 = |literal_rows|::append_proof2(rows, 3u32, explicit, byte_term, p2, p3);
+                let cong_fields: [u32; 3] = [2u32, p0, p1];
+                let p5: u32 = |literal_rows|::append_proof(rows, 4u32, composed, explicit, @cong_fields[..]);
+                _ = |literal_rows|::append_proof2(rows, 3u32, composed, byte_term, p5, p4);
+
+                composed_terms[byte_value] = composed;
+                explicit_terms[byte_value] = explicit;
+                helper_terms[byte_value] = helper;
+                build_rows(rows, byte_value + 1, composed_terms, explicit_terms, helper_terms)
+            }
+        }
+    }
+
+    machine patch_proof4(
+        rows: @mutable |literal_rows|::LiteralRows,
+        proof_idx: u64,
+        w0: u32,
+        w1: u32,
+        w2: u32,
+        w3: u32
+    ) {
+        transition proof_idx < rows.proof_count && proof_idx < |literal_rows|::LIT_MAX_PROOFS {
+            false -> {
+                rows.overflow = true;
+            },
+            true -> {
+                let offset: u64 = rows.proof_offsets[proof_idx] as u64;
+                let length: u64 = rows.proof_lengths[proof_idx] as u64;
+                transition length == 4 && offset <= |literal_rows|::LIT_MAX_PROOF_WORDS - 4 {
+                    false -> {
+                        rows.overflow = true;
+                    },
+                    true -> {
+                        rows.proof_words[offset] = w0;
+                        rows.proof_words[offset + 1] = w1;
+                        rows.proof_words[offset + 2] = w2;
+                        rows.proof_words[offset + 3] = w3;
+                    }
+                }
+            }
+        }
+    }
+
+    machine patch_proof6(
+        rows: @mutable |literal_rows|::LiteralRows,
+        proof_idx: u64,
+        w0: u32,
+        w1: u32,
+        w2: u32,
+        w3: u32,
+        w4: u32,
+        w5: u32
+    ) {
+        transition proof_idx < rows.proof_count && proof_idx < |literal_rows|::LIT_MAX_PROOFS {
+            false -> {
+                rows.overflow = true;
+            },
+            true -> {
+                let offset: u64 = rows.proof_offsets[proof_idx] as u64;
+                let length: u64 = rows.proof_lengths[proof_idx] as u64;
+                transition length == 6 && offset <= |literal_rows|::LIT_MAX_PROOF_WORDS - 6 {
+                    false -> {
+                        rows.overflow = true;
+                    },
+                    true -> {
+                        rows.proof_words[offset] = w0;
+                        rows.proof_words[offset + 1] = w1;
+                        rows.proof_words[offset + 2] = w2;
+                        rows.proof_words[offset + 3] = w3;
+                        rows.proof_words[offset + 4] = w4;
+                        rows.proof_words[offset + 5] = w5;
+                    }
+                }
+            }
+        }
+    }
+}

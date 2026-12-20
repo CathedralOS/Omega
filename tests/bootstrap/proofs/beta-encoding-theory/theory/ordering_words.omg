@@ -1,0 +1,891 @@
+// Literal unsigned Word comparisons and fixed eight-byte proof composition.
+
+use literal_rows.omg;
+use ordering_proofs.omg;
+use {proofs_support}/wire.omg as wire_mod;
+
+public const ORDERING_WORDS_CASE_COUNT: u64 = 49;
+
+data FoldOut [copy] {
+    current: u32;
+    result_term: u32;
+    proof: u32;
+}
+
+public machine ordering_words_case_name(
+    index: u64
+) -> @[u8] {
+    match index {
+        0 -> "ordering_word_zero_equal",
+        1 -> "ordering_word_maximum_equal",
+        2 -> "ordering_word_varied_equal",
+        3 -> "ordering_word_varied_equal_wrong_answer",
+        4 -> "ordering_word_varied_equal_wrong_clause",
+        5 -> "ordering_word_varied_equal_missing_normalization",
+        6 -> "ordering_word_varied_equal_missing_congruence",
+        7 -> "ordering_word_varied_equal_swapped_premises",
+        8 -> "ordering_word_varied_equal_wrong_owner_root",
+        9 -> "ordering_word_zero_maximum",
+        10 -> "ordering_word_maximum_zero",
+        11 -> "ordering_word_unsigned_high_bit",
+        12 -> "ordering_word_unsigned_high_bit_wrong_answer",
+        13 -> "ordering_word_unsigned_high_bit_wrong_clause",
+        14 -> "ordering_word_unsigned_high_bit_missing_normalization",
+        15 -> "ordering_word_unsigned_high_bit_missing_congruence",
+        16 -> "ordering_word_unsigned_high_bit_swapped_premises",
+        17 -> "ordering_word_unsigned_high_bit_wrong_owner_root",
+        18 -> "ordering_word_below_high_bit",
+        19 -> "ordering_word_high_bit_below_maximum",
+        20 -> "ordering_word_highest_difference_0_less",
+        21 -> "ordering_word_highest_difference_1_less",
+        22 -> "ordering_word_highest_difference_2_less",
+        23 -> "ordering_word_highest_difference_3_less",
+        24 -> "ordering_word_highest_difference_4_less",
+        25 -> "ordering_word_highest_difference_5_less",
+        26 -> "ordering_word_highest_difference_6_less",
+        27 -> "ordering_word_highest_difference_7_less",
+        28 -> "ordering_word_highest_difference_7_less_wrong_answer",
+        29 -> "ordering_word_highest_difference_7_less_wrong_clause",
+        30 -> "ordering_word_highest_difference_7_less_missing_normalization",
+        31 -> "ordering_word_highest_difference_7_less_missing_congruence",
+        32 -> "ordering_word_highest_difference_7_less_swapped_premises",
+        33 -> "ordering_word_highest_difference_7_less_wrong_owner_root",
+        34 -> "ordering_word_ignores_highest_byte",
+        35 -> "ordering_word_highest_difference_0_greater",
+        36 -> "ordering_word_highest_difference_1_greater",
+        37 -> "ordering_word_highest_difference_2_greater",
+        38 -> "ordering_word_highest_difference_3_greater",
+        39 -> "ordering_word_highest_difference_4_greater",
+        40 -> "ordering_word_highest_difference_5_greater",
+        41 -> "ordering_word_highest_difference_6_greater",
+        42 -> "ordering_word_highest_difference_7_greater",
+        43 -> "ordering_word_source_limit_below",
+        44 -> "ordering_word_source_limit_exact",
+        45 -> "ordering_word_source_limit_above",
+        46 -> "ordering_word_output_limit_below",
+        47 -> "ordering_word_output_limit_exact",
+        48 -> "ordering_word_output_limit_above",
+        _ -> ""
+    }
+}
+
+machine base_left_byte(
+    base_idx: u64,
+    slot: u64
+) -> u64
+    requires base_idx < 30 {
+    match base_idx {
+        0 -> 0,
+        1 -> 255,
+        2 ->
+            match slot {
+                0 -> 239,
+                1 -> 205,
+                2 -> 171,
+                3 -> 137,
+                4 -> 103,
+                5 -> 69,
+                6 -> 35,
+                7 -> 1,
+                _ -> 0
+            },
+        3 -> 0,
+        4 -> 255,
+        5 ->
+            match slot == 7 {
+                true -> 128,
+                false -> 0
+            },
+        6 ->
+            match slot == 7 {
+                true -> 127,
+                false -> 255
+            },
+        7 ->
+            match slot == 7 {
+                true -> 128,
+                false -> 0
+            },
+        24 ->
+            match slot {
+                0 -> 255,
+                1 -> 255,
+                2 -> 255,
+                3 -> 3,
+                _ -> 0
+            },
+        25 ->
+            match slot == 3 {
+                true -> 4,
+                false -> 0
+            },
+        26 ->
+            match slot {
+                0 -> 1,
+                3 -> 4,
+                _ -> 0
+            },
+        27 ->
+            match slot {
+                0 -> 251,
+                1 -> 255,
+                2 -> 255,
+                _ -> 0
+            },
+        28 ->
+            match slot {
+                0 -> 252,
+                1 -> 255,
+                2 -> 255,
+                _ -> 0
+            },
+        29 ->
+            match slot {
+                0 -> 253,
+                1 -> 255,
+                2 -> 255,
+                _ -> 0
+            },
+        _ ->
+            match base_idx >= 8 && base_idx <= 15 {
+                true -> diff_left_byte(base_idx - 8, slot),
+                false -> diff_right_byte(base_idx - 16, slot)
+            }
+    }
+}
+
+machine base_right_byte(
+    base_idx: u64,
+    slot: u64
+) -> u64
+    requires base_idx < 30 {
+    match base_idx {
+        0 -> 0,
+        1 -> 255,
+        2 ->
+            match slot {
+                0 -> 239,
+                1 -> 205,
+                2 -> 171,
+                3 -> 137,
+                4 -> 103,
+                5 -> 69,
+                6 -> 35,
+                7 -> 1,
+                _ -> 0
+            },
+        3 -> 255,
+        4 -> 0,
+        5 ->
+            match slot == 7 {
+                true -> 127,
+                false -> 255
+            },
+        6 ->
+            match slot == 7 {
+                true -> 128,
+                false -> 0
+            },
+        7 -> 255,
+        24 ->
+            match slot == 3 {
+                true -> 4,
+                false -> 0
+            },
+        25 ->
+            match slot == 3 {
+                true -> 4,
+                false -> 0
+            },
+        26 ->
+            match slot == 3 {
+                true -> 4,
+                false -> 0
+            },
+        27 ->
+            match slot {
+                0 -> 252,
+                1 -> 255,
+                2 -> 255,
+                _ -> 0
+            },
+        28 ->
+            match slot {
+                0 -> 252,
+                1 -> 255,
+                2 -> 255,
+                _ -> 0
+            },
+        29 ->
+            match slot {
+                0 -> 252,
+                1 -> 255,
+                2 -> 255,
+                _ -> 0
+            },
+        _ ->
+            match base_idx >= 8 && base_idx <= 15 {
+                true -> diff_right_byte(base_idx - 8, slot),
+                false -> diff_left_byte(base_idx - 16, slot)
+            }
+    }
+}
+
+machine diff_left_byte(
+    diff_slot: u64,
+    slot: u64
+) -> u64
+    requires diff_slot < 8 {
+    match slot < diff_slot {
+        true -> 255,
+        false ->
+            match slot == diff_slot {
+                true -> 16,
+                false ->
+                    match slot {
+                        1 -> 42,
+                        2 -> 128,
+                        3 -> 254,
+                        4 -> 19,
+                        5 -> 77,
+                        6 -> 201,
+                        7 -> 33,
+                        _ -> 0
+                    }
+            }
+    }
+}
+
+machine diff_right_byte(
+    diff_slot: u64,
+    slot: u64
+) -> u64
+    requires diff_slot < 8 {
+    match slot < diff_slot {
+        true -> 0,
+        false ->
+            match slot == diff_slot {
+                true -> 17,
+                false ->
+                    match slot {
+                        1 -> 42,
+                        2 -> 128,
+                        3 -> 254,
+                        4 -> 19,
+                        5 -> 77,
+                        6 -> 201,
+                        7 -> 33,
+                        _ -> 0
+                    }
+            }
+    }
+}
+
+machine base_expected_kind(
+    base_idx: u64
+) -> u64
+    requires base_idx < 30 {
+    match base_idx {
+        0 -> 1,
+        1 -> 1,
+        2 -> 1,
+        3 -> 0,
+        4 -> 2,
+        5 -> 2,
+        6 -> 0,
+        7 -> 0,
+        24 -> 0,
+        25 -> 1,
+        26 -> 2,
+        27 -> 0,
+        28 -> 1,
+        29 -> 2,
+        _ ->
+            match base_idx >= 8 && base_idx <= 15 {
+                true -> 0,
+                false -> 2
+            }
+    }
+}
+
+public data WordMarkers [copy] {
+    public_term: u32;
+    result_term: u32;
+    final_proof: u32;
+    work: u64;
+    helper_term: u32;
+    helper_unfold: u32;
+    choice: u32;
+    normalized: u32;
+    congruence: u32;
+    selection: u32;
+    high_proof: u32;
+    lower_proof: u32;
+    lower_result: u32;
+    high_outcome: u64;
+}
+
+public machine append_word_rows(
+    rows: @mutable |literal_rows|::LiteralRows,
+    left: @[u64],
+    right: @[u64]
+) -> WordMarkers
+    requires left.length == 8 && right.length == 8 {
+    mutable left_bytes: [u32; 8];
+    mutable right_bytes: [u32; 8];
+    fill_byte_terms(rows, left, right, 0, @mutable left_bytes, @mutable right_bytes);
+
+    let right_word: u32 = |literal_rows|::intern_term(rows, 1u32, 277u32, @right_bytes[..]);
+    let left_word: u32 = |literal_rows|::intern_term(rows, 1u32, 277u32, @left_bytes[..]);
+    let pub_term: u32 = |literal_rows|::intern_term2(rows, 2u32, 57u32, left_word, right_word);
+
+    mutable helper_args: [u32; 9] = [
+        left_bytes[0],
+        left_bytes[1],
+        left_bytes[2],
+        left_bytes[3],
+        left_bytes[4],
+        left_bytes[5],
+        left_bytes[6],
+        left_bytes[7],
+        right_word
+    ];
+    let helper_term: u32 = |literal_rows|::intern_term(rows, 2u32, 56u32, @helper_args[..]);
+    let pub_unfold: u32 = |literal_rows|::append_proof1(rows, 5u32, pub_term, helper_term, 1u32);
+
+    mutable cmp_calls: [u32; 8];
+    mutable cmp_results: [u32; 8];
+    mutable cmp_proofs: [u32; 8];
+    mutable cmp_outcomes: [u64; 8];
+    mutable total_work: u64 = 51 + 128 + 14;
+    build_byte_cmps(rows, left, right, 0, @mutable cmp_calls, @mutable cmp_results, @mutable cmp_proofs, @mutable cmp_outcomes, @mutable total_work);
+
+    mutable markers: WordMarkers = WordMarkers {
+        public_term: pub_term,
+        result_term: cmp_results[0],
+        final_proof: 0u32,
+        work: total_work,
+        helper_term: helper_term,
+        helper_unfold: 0u32,
+        choice: 0u32,
+        normalized: 0u32,
+        congruence: 0u32,
+        selection: 0u32,
+        high_proof: 0u32,
+        lower_proof: 0u32,
+        lower_result: 0u32,
+        high_outcome: 0u64
+    };
+
+    let folded: FoldOut = fold_positions(
+        rows,
+        1,
+        cmp_calls[0],
+        cmp_results[0],
+        cmp_proofs[0],
+        cmp_outcomes[0],
+        @cmp_calls[..],
+        @cmp_results[..],
+        @cmp_proofs[..],
+        @cmp_outcomes[..],
+        @mutable markers
+    );
+
+    let help_unfold: u32 = |literal_rows|::append_proof1(rows, 5u32, helper_term, folded.current, 1u32);
+    let help_proof: u32 = |literal_rows|::append_proof2(rows, 3u32, helper_term, folded.result_term, help_unfold, folded.proof);
+    let final_proof: u32 = |literal_rows|::append_proof2(rows, 3u32, pub_term, folded.result_term, pub_unfold, help_proof);
+
+    markers.result_term = folded.result_term;
+    markers.final_proof = final_proof;
+    markers.helper_unfold = help_unfold;
+    markers
+
+    machine fill_byte_terms(
+        rows: @mutable |literal_rows|::LiteralRows,
+        left: @[u64],
+        right: @[u64],
+        slot: u64,
+        left_bytes: @mutable [u32; 8],
+        right_bytes: @mutable [u32; 8]
+    )
+        requires left.length == 8 && right.length == 8 && slot <= 8
+        terminates by 8 - slot {
+        transition slot < 8 {
+            false -> {},
+            true -> {
+                let left_byte: u64 = left[slot];
+                let right_byte: u64 = right[slot];
+                transition left_byte < 256 && right_byte < 256 {
+                    false -> {
+                        rows.overflow = true;
+                    },
+                    true -> {
+                        left_bytes[slot] = |literal_rows|::intern_term0(rows, 1u32, (left_byte + 1) as u32);
+                        right_bytes[slot] = |literal_rows|::intern_term0(rows, 1u32, (right_byte + 1) as u32);
+                        fill_byte_terms(rows, left, right, slot + 1, left_bytes, right_bytes)
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_byte_cmps(
+        rows: @mutable |literal_rows|::LiteralRows,
+        left: @[u64],
+        right: @[u64],
+        slot: u64,
+        cmp_calls: @mutable [u32; 8],
+        cmp_results: @mutable [u32; 8],
+        cmp_proofs: @mutable [u32; 8],
+        cmp_outcomes: @mutable [u64; 8],
+        total_work: @mutable u64
+    )
+        requires left.length == 8 && right.length == 8 && slot <= 8
+        terminates by 8 - slot {
+        transition slot < 8 {
+            false -> {},
+            true -> {
+                let left_byte: u64 = left[slot];
+                let right_byte: u64 = right[slot];
+                transition left_byte < 256 && right_byte < 256 {
+                    false -> {
+                        rows.overflow = true;
+                    },
+                    true -> {
+                        let byte_markers: |ordering_proofs|::ByteMarkers = |ordering_proofs|::append_byte_rows(rows, left_byte, right_byte);
+                        cmp_calls[slot] = byte_markers.call_term;
+                        cmp_results[slot] = byte_markers.result_term;
+                        cmp_proofs[slot] = byte_markers.final_proof;
+                        cmp_outcomes[slot] = byte_markers.outcome;
+                        transition $total_work <= 16777216 && byte_markers.work <= 1048576 {
+                            false -> {
+                                rows.overflow = true;
+                            },
+                            true -> {
+                                $total_work = $total_work + byte_markers.work;
+                                build_byte_cmps(rows, left, right, slot + 1, cmp_calls, cmp_results, cmp_proofs, cmp_outcomes, total_work)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fold_positions(
+        rows: @mutable |literal_rows|::LiteralRows,
+        position: u64,
+        current: u32,
+        result_term: u32,
+        proof: u32,
+        outcome: u64,
+        cmp_calls: @[u32],
+        cmp_results: @[u32],
+        cmp_proofs: @[u32],
+        cmp_outcomes: @[u64],
+        markers: @mutable WordMarkers
+    ) -> FoldOut
+        requires position >= 1 && position <= 8 && cmp_calls.length == 8 && cmp_results.length == 8 && cmp_proofs.length == 8 && cmp_outcomes.length == 8
+        terminates by 8 - position {
+        transition position < 8 {
+            false -> FoldOut { current: current, result_term: result_term, proof: proof },
+            true -> {
+                let high: u32 = cmp_calls[position];
+                let high_res: u32 = cmp_results[position];
+                let high_proof: u32 = cmp_proofs[position];
+                let high_out: u64 = cmp_outcomes[position];
+
+                let choice: u32 = |literal_rows|::intern_term2(rows, 2u32, 54u32, high, current);
+                let normalized: u32 = |literal_rows|::intern_term2(rows, 2u32, 54u32, high_res, result_term);
+                let next_out: u64 = match high_out == 1 {
+                    true -> outcome,
+                    false -> high_out
+                };
+                let next_res: u32 = |literal_rows|::intern_term0(rows, 1u32, |ordering_proofs|::ordering_ctor(next_out));
+
+                let cong_fields: [u32; 3] = [2u32, high_proof, proof];
+                let cong: u32 = |literal_rows|::append_proof(rows, 4u32, choice, normalized, @cong_fields[..]);
+                let sel: u32 = |literal_rows|::append_proof1(rows, 5u32, normalized, next_res, |ordering_proofs|::choice_clause(high_out));
+                let final_p: u32 = |literal_rows|::append_proof2(rows, 3u32, choice, next_res, cong, sel);
+
+                let choice_extra: u64 = |ordering_proofs|::choice_work(high_out);
+                transition markers.work <= 16777216 && choice_extra <= 1024 {
+                    false -> {
+                        rows.overflow = true;
+                        FoldOut { .. }
+                    },
+                    true -> {
+                        markers.work = markers.work + 18 + choice_extra;
+                        markers.choice = choice;
+                        markers.normalized = normalized;
+                        markers.congruence = cong;
+                        markers.selection = sel;
+                        markers.high_proof = high_proof;
+                        markers.lower_proof = proof;
+                        markers.lower_result = result_term;
+                        markers.high_outcome = high_out;
+                        fold_positions(rows, position + 1, choice, next_res, final_p, next_out, cmp_calls, cmp_results, cmp_proofs, cmp_outcomes, markers)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine build_ordering_words_case(
+    index: u64,
+    definitions: @[u8],
+    request_buffer: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState,
+    expected_buffer: @mutable [u8],
+    expected_state: @mutable |wire_mod|::ByteBufferState
+) {
+    transition index < ORDERING_WORDS_CASE_COUNT {
+        false -> {
+            request_state.overflow = true;
+            expected_state.overflow = true;
+        },
+        true -> run_valid_word_case(index, definitions, request_buffer, request_state, expected_buffer, expected_state)
+    }
+
+    machine run_valid_word_case(
+        index: u64,
+        definitions: @[u8],
+        request_buffer: @mutable [u8],
+        request_state: @mutable |wire_mod|::ByteBufferState,
+        expected_buffer: @mutable [u8],
+        expected_state: @mutable |wire_mod|::ByteBufferState
+    )
+        requires index < ORDERING_WORDS_CASE_COUNT {
+        let base_idx: u64 = match index {
+            0 -> 0,
+            1 -> 1,
+            2 -> 2,
+            3 -> 2,
+            4 -> 2,
+            5 -> 2,
+            6 -> 2,
+            7 -> 2,
+            8 -> 2,
+            9 -> 3,
+            10 -> 4,
+            11 -> 5,
+            12 -> 5,
+            13 -> 5,
+            14 -> 5,
+            15 -> 5,
+            16 -> 5,
+            17 -> 5,
+            18 -> 6,
+            19 -> 7,
+            _ ->
+                match index >= 20 && index <= 27 {
+                    true -> index - 12,
+                    false ->
+                        match index >= 28 && index <= 34 {
+                            true -> 15,
+                            false -> index - 19
+                        }
+                }
+        };
+        let mut_kind: u64 = match index >= 3 && index <= 8 {
+            true -> index - 2,
+            false ->
+                match index >= 12 && index <= 17 {
+                    true -> index - 11,
+                    false ->
+                        match index >= 28 && index <= 34 {
+                            true -> index - 27,
+                            false -> 0
+                        }
+                }
+        };
+
+        transition base_idx < 30 {
+            false -> {
+                request_state.overflow = true;
+                expected_state.overflow = true;
+            },
+            true -> {
+                mutable left: [u64; 8];
+                mutable right: [u64; 8];
+                fill_lr(base_idx, 0, @mutable left, @mutable right);
+                let expected: u64 = base_expected_kind(base_idx);
+
+                mutable rows: |literal_rows|::LiteralRows = |literal_rows|::LiteralRows { .. };
+                |literal_rows|::reset_literal_rows(@mutable rows);
+                let markers: WordMarkers = append_word_rows(@mutable rows, @left[..], @right[..]);
+                let result_term: u32 = |literal_rows|::intern_term0(@mutable rows, 1u32, |ordering_proofs|::ordering_ctor(expected));
+
+                match mut_kind {
+                    0 ->
+                        |ordering_proofs|::emit_diagnostic_envelope(
+                            definitions,
+                            @rows,
+                            markers.public_term,
+                            result_term,
+                            markers.work,
+                            request_buffer,
+                            request_state,
+                            expected_buffer,
+                            expected_state
+                        ),
+                    1 -> {
+                        let wrong_kind: u64 = match expected == 0 {
+                            true -> 2,
+                            false -> 0
+                        };
+                        let wrong: u32 = |literal_rows|::intern_term0(@mutable rows, 1u32, |ordering_proofs|::ordering_ctor(wrong_kind));
+                        let rep: [u32; 4] = [
+                            5u32,
+                            markers.normalized,
+                            wrong,
+                            |ordering_proofs|::choice_clause(markers.high_outcome)
+                        ];
+                        |ordering_proofs|::emit_mutated_envelope(
+                            definitions,
+                            @mutable rows,
+                            markers.public_term,
+                            result_term,
+                            markers.selection as u64,
+                            @rep[..],
+                            12u64,
+                            12u64,
+                            request_buffer,
+                            request_state,
+                            expected_buffer,
+                            expected_state
+                        );
+                    },
+                    2 -> {
+                        let rep: [u32; 4] = [5u32, markers.helper_term, markers.choice, 2u32];
+                        |ordering_proofs|::emit_mutated_envelope(
+                            definitions,
+                            @mutable rows,
+                            markers.public_term,
+                            result_term,
+                            markers.helper_unfold as u64,
+                            @rep[..],
+                            16u64,
+                            10u64,
+                            request_buffer,
+                            request_state,
+                            expected_buffer,
+                            expected_state
+                        );
+                    },
+                    3 -> {
+                        let rep: [u32; 4] = [
+                            5u32,
+                            markers.choice,
+                            result_term,
+                            |ordering_proofs|::choice_clause(markers.high_outcome)
+                        ];
+                        |ordering_proofs|::emit_mutated_envelope(
+                            definitions,
+                            @mutable rows,
+                            markers.public_term,
+                            result_term,
+                            markers.selection as u64,
+                            @rep[..],
+                            16u64,
+                            10u64,
+                            request_buffer,
+                            request_state,
+                            expected_buffer,
+                            expected_state
+                        );
+                    },
+                    4 -> {
+                        let rep: [u32; 3] = [1u32, markers.choice, markers.normalized];
+                        |ordering_proofs|::emit_mutated_envelope(
+                            definitions,
+                            @mutable rows,
+                            markers.public_term,
+                            result_term,
+                            markers.congruence as u64,
+                            @rep[..],
+                            12u64,
+                            12u64,
+                            request_buffer,
+                            request_state,
+                            expected_buffer,
+                            expected_state
+                        );
+                    },
+                    5 -> {
+                        let rep: [u32; 6] = [
+                            4u32,
+                            markers.choice,
+                            markers.normalized,
+                            2u32,
+                            markers.lower_proof,
+                            markers.high_proof
+                        ];
+                        |ordering_proofs|::emit_mutated_envelope(
+                            definitions,
+                            @mutable rows,
+                            markers.public_term,
+                            result_term,
+                            markers.congruence as u64,
+                            @rep[..],
+                            20u64,
+                            12u64,
+                            request_buffer,
+                            request_state,
+                            expected_buffer,
+                            expected_state
+                        );
+                    },
+                    6 -> {
+                        let wrong_kind: u64 = match expected == 0 {
+                            true -> 2,
+                            false -> 0
+                        };
+                        let wrong: u32 = |literal_rows|::intern_term0(@mutable rows, 1u32, |ordering_proofs|::ordering_ctor(wrong_kind));
+                        emit_wrong_owner_word(
+                            definitions,
+                            @rows,
+                            markers.public_term,
+                            wrong,
+                            markers.final_proof as u64,
+                            request_buffer,
+                            request_state,
+                            expected_buffer,
+                            expected_state
+                        );
+                    },
+                    7 -> {
+                        let rep: [u32; 4] = [5u32, markers.normalized, markers.lower_result, 1u32];
+                        |ordering_proofs|::emit_mutated_envelope(
+                            definitions,
+                            @mutable rows,
+                            markers.public_term,
+                            result_term,
+                            markers.selection as u64,
+                            @rep[..],
+                            12u64,
+                            12u64,
+                            request_buffer,
+                            request_state,
+                            expected_buffer,
+                            expected_state
+                        );
+                    },
+                    _ -> {
+                        request_state.overflow = true;
+                        expected_state.overflow = true;
+                    }
+                }
+            }
+        }
+
+        machine fill_lr(
+            base_idx: u64,
+            slot: u64,
+            left: @mutable [u64; 8],
+            right: @mutable [u64; 8]
+        )
+            requires base_idx < 30 && slot <= 8
+            terminates by 8 - slot {
+            transition slot < 8 {
+                false -> {},
+                true -> {
+                    left[slot] = base_left_byte(base_idx, slot);
+                    right[slot] = base_right_byte(base_idx, slot);
+                    fill_lr(base_idx, slot + 1, left, right)
+                }
+            }
+        }
+
+        machine emit_wrong_owner_word(
+            definitions: @[u8],
+            rows: @|literal_rows|::LiteralRows,
+            left_root: u32,
+            right_root: u32,
+            final_1based: u64,
+            request_buffer: @mutable [u8],
+            request_state: @mutable |wire_mod|::ByteBufferState,
+            expected_buffer: @mutable [u8],
+            expected_state: @mutable |wire_mod|::ByteBufferState
+        ) {
+            let prefix_bytes: u64 = sum_prefix_before(rows, final_1based, 0, 0);
+            let envelope_start: u64 = |wire_mod|::begin_envelope(request_buffer, request_state);
+            let theory_start: u64 = request_state.length;
+            |wire_mod|::push_bytes(request_buffer, request_state, definitions);
+            let theory_bytes: u64 = match request_state.length >= theory_start {
+                true -> request_state.length - theory_start,
+                false -> {
+                    request_state.overflow = true;
+                    0
+                }
+            };
+
+            let prop_start: u64 = request_state.length;
+            |literal_rows|::write_terms_into_proposition(rows, left_root, right_root, request_buffer, request_state);
+            let prop_bytes: u64 = match request_state.length >= prop_start {
+                true -> request_state.length - prop_start,
+                false -> {
+                    request_state.overflow = true;
+                    0
+                }
+            };
+
+            let cert_start: u64 = request_state.length;
+            |literal_rows|::write_plain_proofs_into_certificate(rows, request_buffer, request_state);
+            let cert_bytes: u64 = match request_state.length >= cert_start {
+                true -> request_state.length - cert_start,
+                false -> {
+                    request_state.overflow = true;
+                    0
+                }
+            };
+
+            let definitions_ok: bool = definitions.length <= 16777216;
+            let prop_ok: bool = prop_bytes <= 16777216;
+            let prefix_ok: bool = prefix_bytes <= 16777216;
+            let definitions_bytes: u64 = match definitions_ok {
+                true -> definitions.length,
+                false -> 0
+            };
+            let bounded_prop_bytes: u64 = match prop_ok {
+                true -> prop_bytes,
+                false -> 0
+            };
+            let bounded_prefix_bytes: u64 = match prefix_ok {
+                true -> prefix_bytes,
+                false -> 0
+            };
+            let coordinate: u64 = 24 + definitions_bytes + bounded_prop_bytes + 12 + bounded_prefix_bytes + 12;
+            |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
+
+            transition !rows.overflow && !request_state.overflow && definitions_ok && prop_ok && prefix_ok {
+                false -> {
+                    request_state.overflow = true;
+                    expected_state.overflow = true;
+                },
+                true -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, coordinate, 0u64, 0u64)
+            }
+
+            machine sum_prefix_before(
+                rows: @|literal_rows|::LiteralRows,
+                final_1based: u64,
+                position: u64,
+                accum: u64
+            ) -> u64
+                requires position <= |literal_rows|::LIT_MAX_PROOFS
+                terminates by |literal_rows|::LIT_MAX_PROOFS - position {
+                transition final_1based >= 1 && position < final_1based - 1 && position < rows.proof_count && position < |literal_rows|::LIT_MAX_PROOFS {
+                    false -> accum,
+                    true -> {
+                        let words: u64 = rows.proof_lengths[position] as u64;
+                        transition words <= 4096 && accum <= 16777216 {
+                            false -> 0xFFFFFFFFFFFFFFFFu64,
+                            true -> sum_prefix_before(rows, final_1based, position + 1, accum + 4 + (words * 4))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

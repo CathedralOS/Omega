@@ -1,0 +1,111 @@
+// Literal templates, ground rows, and outcomes; no host substitution model.
+
+use {proofs_support}/wire.omg as wire_mod;
+
+public const ENTRY_ROOT: u64 = 0;
+public const ENTRY_CASE: u64 = 1;
+public const ENTRY_CLAUSE: u64 = 2;
+public const ENTRY_INVALID: u64 = 3;
+public const ENTRY_SESSION: u64 = 4;
+public const ENTRY_RETENTION: u64 = 5;
+public const ENTRY_BULK: u64 = 6;
+public const ENTRY_BUDGET: u64 = 7;
+public const ENTRY_WITNESS: u64 = 8;
+
+public machine push_nat_constructors(
+    buffer: @mutable [u8],
+    state: @mutable |wire_mod|::ByteBufferState
+) {
+    |wire_mod|::push_record2(buffer, state, 1u32, 0u32);
+    |wire_mod|::push_record3(buffer, state, 1u32, 1u32, 1u32);
+}
+
+public machine push_zero_term(
+    buffer: @mutable [u8],
+    state: @mutable |wire_mod|::ByteBufferState
+) {
+    |wire_mod|::push_record3(buffer, state, 1u32, 1u32, 0u32);
+}
+
+public machine push_identity_function(
+    buffer: @mutable [u8],
+    state: @mutable |wire_mod|::ByteBufferState
+) {
+    let function_start: u64 = |wire_mod|::begin_length_prefixed(buffer, state);
+    |wire_mod|::push_u32_le(buffer, state, 1u32);
+    |wire_mod|::push_u32_le(buffer, state, 1u32);
+    |wire_mod|::push_u32_le(buffer, state, 1u32);
+    |wire_mod|::push_u32_le(buffer, state, 0u32);
+    |wire_mod|::push_u32_le(buffer, state, 0u32);
+    |wire_mod|::push_u32_le(buffer, state, 1u32);
+    let clause_start: u64 = |wire_mod|::begin_length_prefixed(buffer, state);
+    |wire_mod|::push_u32_le(buffer, state, 0u32);
+    |wire_mod|::push_u32_le(buffer, state, 1u32);
+    |wire_mod|::push_record2(buffer, state, 0u32, 0u32);
+    |wire_mod|::push_u32_le(buffer, state, 1u32);
+    |wire_mod|::end_nested_record(buffer, state, clause_start);
+    |wire_mod|::end_nested_record(buffer, state, function_start);
+}
+
+public machine push_default_theory(
+    buffer: @mutable [u8],
+    state: @mutable |wire_mod|::ByteBufferState
+) {
+    |wire_mod|::push_theory_header(buffer, state, 1u32);
+    |wire_mod|::push_u32_le(buffer, state, 2u32);
+    push_nat_constructors(buffer, state);
+    |wire_mod|::push_u32_le(buffer, state, 1u32);
+    push_identity_function(buffer, state);
+}
+
+public machine push_compared(
+    buffer: @mutable [u8],
+    state: @mutable |wire_mod|::ByteBufferState,
+    equal: u64,
+    steps: u64
+) {
+    |wire_mod|::push_compared_expectation(buffer, state, equal, steps);
+}
+
+public machine push_failure(
+    buffer: @mutable [u8],
+    state: @mutable |wire_mod|::ByteBufferState,
+    coordinate: u64,
+    code: u64,
+    tag: u8,
+    limit: u64,
+    requested: u64
+) {
+    |wire_mod|::push_failure_expectation(buffer, state, tag, code, coordinate, limit, requested);
+}
+
+public machine push_default_failure(
+    buffer: @mutable [u8],
+    state: @mutable |wire_mod|::ByteBufferState,
+    coordinate: u64
+) {
+    |wire_mod|::push_failure_expectation(buffer, state, 1u8, 10u64, coordinate, 0u64, 0u64);
+}
+
+public machine push_empty_certificate(
+    buffer: @mutable [u8],
+    state: @mutable |wire_mod|::ByteBufferState
+) {
+    |wire_mod|::push_certificate_header(buffer, state);
+    |wire_mod|::push_u32_le(buffer, state, 0u32);
+    |wire_mod|::push_u32_le(buffer, state, 0u32);
+}
+
+public machine push_default_owners(
+    buffer: @mutable [u8],
+    state: @mutable |wire_mod|::ByteBufferState,
+    left: u32,
+    right: u32
+) {
+    |wire_mod|::push_proposition_header(buffer, state);
+    |wire_mod|::push_u32_le(buffer, state, 2u32);
+    push_zero_term(buffer, state);
+    |wire_mod|::push_record4(buffer, state, 2u32, 1u32, 1u32, 1u32);
+    |wire_mod|::push_u32_le(buffer, state, left);
+    |wire_mod|::push_u32_le(buffer, state, right);
+}

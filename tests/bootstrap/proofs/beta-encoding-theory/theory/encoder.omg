@@ -1,0 +1,3367 @@
+// Authored encoder equations over functions 58..107 and seven proof mutations.
+
+use encoding.omg;
+use stepper.omg;
+use {proofs_support}/deep_stack.omg as stack_mod;
+use {proofs_support}/wire.omg as wire_mod;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public const ENCODER_GROUP_COUNT: u64 = 15;
+public const ENCODER_MUTATION_COUNT: u64 = 7;
+public const ENCODER_CASE_COUNT: u64 = 22;
+
+public machine encoder_group_name(
+    index: u64
+) -> @[u8] {
+    match index {
+        0 -> "encoder_predicates",
+        1 -> "encoder_choosers",
+        2 -> "encoder_accessors",
+        3 -> "encoder_lists",
+        4 -> "encoder_admission",
+        5 -> "encoder_hexadecimal",
+        6 -> "encoder_dfa_step",
+        7 -> "encoder_dfa_fold_end",
+        8 -> "encoder_classify",
+        9 -> "encoder_emitting",
+        10 -> "encoder_dispatch",
+        11 -> "encoder_flush_scan",
+        12 -> "encoder_finish",
+        13 -> "encoder_encode_positive",
+        14 -> "encoder_encode_negative",
+        _ -> ""
+    }
+}
+
+public machine encoder_pinned_work(
+    index: u64
+) -> u64 {
+    match index {
+        0 -> 913,
+        1 -> 175,
+        2 -> 1696,
+        3 -> 643,
+        4 -> 2551,
+        5 -> 5888,
+        6 -> 15240,
+        7 -> 3892,
+        8 -> 60538,
+        9 -> 7297,
+        10 -> 10978,
+        11 -> 20511,
+        12 -> 13725,
+        13 -> 123466,
+        14 -> 100183,
+        _ -> 0
+    }
+}
+
+public machine encoder_case_name(
+    index: u64
+) -> @[u8] {
+    transition index < ENCODER_GROUP_COUNT {
+        true -> encoder_group_name(index),
+        false ->
+            match index - ENCODER_GROUP_COUNT {
+                0 -> "encoder_unfold_wrong_clause",
+                1 -> "encoder_unfold_wrong_result",
+                2 -> "encoder_forward_premise",
+                3 -> "encoder_swapped_transitivity",
+                4 -> "encoder_congruence_forward_premise",
+                5 -> "encoder_root_not_concluded",
+                6 -> "encoder_zero_proof_rows",
+                _ -> ""
+            }
+    }
+}
+
+public data EquationCheck [copy] {
+    ok: bool;
+    last_left: u32;
+    last_right: u32;
+}
+
+machine verify_eq(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable |stepper|::StepperLayout,
+    left: u32,
+    right: u32,
+    check: @mutable EquationCheck
+) {
+    let prove_result: |stepper|::ProveResult = |stepper|::stepper_prove(catalog, arena_buffer, layout, left);
+    match prove_result.ok && prove_result.value_node == right {
+        true -> {
+            check.last_left = left;
+            check.last_right = right;
+        },
+        false -> {
+            check.ok = false;
+        }
+    }
+}
+
+machine mk_state(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable |stepper|::StepperLayout,
+    comment: bool,
+    pending: u32,
+    expect: u32,
+    count: u64,
+    status: u32,
+    limit: u64
+) -> u32 {
+    let comment_node: u32 = |stepper|::stepper_c0(
+        catalog,
+        arena_buffer,
+        layout,
+        match comment {
+            true -> |encoding|::TRUE_CTOR,
+            false -> |encoding|::FALSE_CTOR
+        }
+    );
+    let pending_node: u32 = match pending == 0u32 {
+        true -> |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::NIL),
+        false -> pending
+    };
+    let expect_node: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, expect);
+    let count_node: u32 = |stepper|::stepper_word(catalog, arena_buffer, layout, count);
+    let status_node: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, status);
+    let limit_node: u32 = |stepper|::stepper_word(catalog, arena_buffer, layout, limit);
+    |stepper|::stepper_c6(catalog, arena_buffer, layout, |encoding|::STATE_C, comment_node, pending_node, expect_node, count_node, status_node, limit_node)
+}
+
+machine mk_sr(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable |stepper|::StepperLayout,
+    state_node: u32,
+    fragment_node: u32
+) -> u32 {
+    |stepper|::stepper_c2(catalog, arena_buffer, layout, |encoding|::SR_C, state_node, fragment_node)
+}
+
+machine mk_mnemonic(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable |stepper|::StepperLayout,
+    opcode: u64,
+    expect: u32
+) -> u32 {
+    let opcode_node: u32 = |stepper|::stepper_byte(catalog, arena_buffer, layout, opcode);
+    let expect_node: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, expect);
+    |stepper|::stepper_c2(catalog, arena_buffer, layout, |encoding|::T_MNEMONIC, opcode_node, expect_node)
+}
+
+machine mk_nib(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable |stepper|::StepperLayout,
+    value: u64
+) -> u32 {
+    transition value < 16 {
+        false -> {
+            layout.overflow = true;
+            0u32
+        },
+        true -> |stepper|::stepper_c0(catalog, arena_buffer, layout, (259 + value) as u32)
+    }
+}
+
+public machine run_encoder_group(
+    group_idx: u64,
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable |stepper|::StepperLayout
+) -> EquationCheck {
+    mutable check: EquationCheck = EquationCheck { ok: true, last_left: 0u32, last_right: 0u32 };
+    match group_idx {
+        0 -> group_predicates(catalog, arena_buffer, layout, @mutable check),
+        1 -> group_choosers(catalog, arena_buffer, layout, @mutable check),
+        2 -> group_accessors(catalog, arena_buffer, layout, @mutable check),
+        3 -> group_lists(catalog, arena_buffer, layout, @mutable check),
+        4 -> group_admission(catalog, arena_buffer, layout, @mutable check),
+        5 -> group_hexadecimal(catalog, arena_buffer, layout, @mutable check),
+        6 -> group_dfa_step(catalog, arena_buffer, layout, @mutable check),
+        7 -> group_dfa_fold_end(catalog, arena_buffer, layout, @mutable check),
+        8 -> group_classify(catalog, arena_buffer, layout, @mutable check),
+        9 -> group_emitting(catalog, arena_buffer, layout, @mutable check),
+        10 -> group_dispatch(catalog, arena_buffer, layout, @mutable check),
+        11 -> group_flush_scan(catalog, arena_buffer, layout, @mutable check),
+        12 -> group_finish(catalog, arena_buffer, layout, @mutable check),
+        13 -> group_encode_positive(catalog, arena_buffer, layout, @mutable check),
+        14 -> group_encode_negative(catalog, arena_buffer, layout, @mutable check),
+        _ -> {
+            check.ok = false;
+        }
+    };
+    check
+}
+
+machine group_predicates(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable |stepper|::StepperLayout,
+    check: @mutable EquationCheck
+) {
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 58u32, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::EQUAL)),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::TRUE_CTOR),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 58u32, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::LESS)),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::FALSE_CTOR),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 59u32, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::LESS)),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::TRUE_CTOR),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 59u32, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::GREATER)),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::FALSE_CTOR),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            60u32,
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 0x61),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 0x61)
+        ),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::TRUE_CTOR),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            60u32,
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 0x61),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 0x62)
+        ),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::FALSE_CTOR),
+        check
+    );
+}
+
+machine group_choosers(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable |stepper|::StepperLayout,
+    check: @mutable EquationCheck
+) {
+    let true_node: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::TRUE_CTOR);
+    let false_node: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::FALSE_CTOR);
+    let nil_node: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::NIL);
+    let result_invalid: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::R_INVALID);
+    let result_exhausted: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::R_EXHAUSTED);
+    let result_success: u32 = |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::R_SUCCESS, nil_node);
+    let dfa_r1: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_R1);
+    let dfa_bad: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_BAD);
+
+    verify_eq(catalog, arena_buffer, layout, |stepper|::stepper_f3(catalog, arena_buffer, layout, 62u32, true_node, dfa_r1, dfa_bad), dfa_r1, check);
+    verify_eq(catalog, arena_buffer, layout, |stepper|::stepper_f3(catalog, arena_buffer, layout, 92u32, false_node, true_node, false_node), false_node, check);
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(catalog, arena_buffer, layout, 95u32, true_node, result_invalid, result_exhausted),
+        result_invalid,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f4(
+            catalog,
+            arena_buffer,
+            layout,
+            96u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::ST_OK),
+            result_invalid,
+            result_exhausted,
+            result_success
+        ),
+        result_invalid,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f4(
+            catalog,
+            arena_buffer,
+            layout,
+            96u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::ST_INVALID),
+            result_invalid,
+            result_exhausted,
+            result_success
+        ),
+        result_exhausted,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f4(
+            catalog,
+            arena_buffer,
+            layout,
+            96u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::ST_EXHAUSTED),
+            result_invalid,
+            result_exhausted,
+            result_success
+        ),
+        result_success,
+        check
+    );
+
+    let empty_frag: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::F_EMPTY);
+    let state_pair_a: u32 = mk_sr(
+        catalog,
+        arena_buffer,
+        layout,
+        mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_READY, 0, |encoding|::ST_OK, 0),
+        empty_frag
+    );
+    let state_pair_b: u32 = mk_sr(
+        catalog,
+        arena_buffer,
+        layout,
+        mk_state(catalog, arena_buffer, layout, true, 0u32, |encoding|::E_READY, 0, |encoding|::ST_OK, 0),
+        empty_frag
+    );
+    let eq_node: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::EQUAL);
+    let lt_node: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::LESS);
+    let gt_node: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::GREATER);
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(catalog, arena_buffer, layout, 63u32, true_node, state_pair_a, state_pair_b),
+        state_pair_a,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(catalog, arena_buffer, layout, 63u32, false_node, state_pair_a, state_pair_b),
+        state_pair_b,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(catalog, arena_buffer, layout, 64u32, eq_node, state_pair_a, state_pair_b),
+        state_pair_a,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(catalog, arena_buffer, layout, 64u32, lt_node, state_pair_a, state_pair_b),
+        state_pair_b,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(catalog, arena_buffer, layout, 65u32, gt_node, state_pair_a, state_pair_b),
+        state_pair_a,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(catalog, arena_buffer, layout, 65u32, eq_node, state_pair_a, state_pair_b),
+        state_pair_b,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(catalog, arena_buffer, layout, 66u32, gt_node, result_exhausted, result_success),
+        result_exhausted,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(catalog, arena_buffer, layout, 66u32, lt_node, result_exhausted, result_success),
+        result_success,
+        check
+    );
+
+    let admitted_node: u32 = |stepper|::stepper_c1(
+        catalog,
+        arena_buffer,
+        layout,
+        |encoding|::A_ADMITTED,
+        |stepper|::stepper_word(catalog, arena_buffer, layout, 7)
+    );
+    let rejected_node: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::A_REJECTED);
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(catalog, arena_buffer, layout, 67u32, true_node, admitted_node, rejected_node),
+        admitted_node,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(catalog, arena_buffer, layout, 67u32, false_node, admitted_node, rejected_node),
+        rejected_node,
+        check
+    );
+
+    _ = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::T_DW);
+    _ = |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::T_WORD, |stepper|::stepper_word(catalog, arena_buffer, layout, 0));
+
+    let state_ready: u32 = mk_sr(
+        catalog,
+        arena_buffer,
+        layout,
+        mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_READY, 0, |encoding|::ST_OK, 0),
+        empty_frag
+    );
+    let state_reg: u32 = mk_sr(
+        catalog,
+        arena_buffer,
+        layout,
+        mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_R, 0, |encoding|::ST_OK, 0),
+        empty_frag
+    );
+    let state_word: u32 = mk_sr(
+        catalog,
+        arena_buffer,
+        layout,
+        mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_X, 0, |encoding|::ST_OK, 0),
+        empty_frag
+    );
+    let state_rr: u32 = mk_sr(
+        catalog,
+        arena_buffer,
+        layout,
+        mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_RR, 0, |encoding|::ST_OK, 0),
+        empty_frag
+    );
+    let state_rx: u32 = mk_sr(
+        catalog,
+        arena_buffer,
+        layout,
+        mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_RX, 0, |encoding|::ST_OK, 0),
+        empty_frag
+    );
+    let state_rrx: u32 = mk_sr(
+        catalog,
+        arena_buffer,
+        layout,
+        mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_RRX, 0, |encoding|::ST_OK, 0),
+        empty_frag
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f7(
+            catalog,
+            arena_buffer,
+            layout,
+            99u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::E_RX),
+            state_ready,
+            state_reg,
+            state_word,
+            state_rr,
+            state_rx,
+            state_rrx
+        ),
+        state_rx,
+        check
+    );
+}
+
+machine group_accessors(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable |stepper|::StepperLayout,
+    check: @mutable EquationCheck
+) {
+    let true_node: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::TRUE_CTOR);
+    let false_node: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::FALSE_CTOR);
+    let nil_node: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::NIL);
+    let b5: [u8; 1] = [5u8];
+    let byte_1: [u8; 1] = [1u8];
+    let byte_7: [u8; 1] = [7u8];
+
+    verify_eq(catalog, arena_buffer, layout, |stepper|::stepper_f1(catalog, arena_buffer, layout, 61u32, nil_node), true_node, check);
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 61u32, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b5[..])),
+        false_node,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(
+            catalog,
+            arena_buffer,
+            layout,
+            68u32,
+            |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::WORDVALUE, |stepper|::stepper_word(catalog, arena_buffer, layout, 9))
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::A_ADMITTED, |stepper|::stepper_word(catalog, arena_buffer, layout, 9)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 68u32, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::OVERFLOW)),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::A_EXHAUSTED),
+        check
+    );
+
+    let state_node: u32 = mk_state(catalog, arena_buffer, layout, true, 0u32, |encoding|::E_RRX, 5, |encoding|::ST_INVALID, 99);
+    verify_eq(catalog, arena_buffer, layout, |stepper|::stepper_f1(catalog, arena_buffer, layout, 85u32, state_node), state_node, check);
+    let state_node2: u32 = mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_X, 2, |encoding|::ST_OK, 8);
+    let state_node2_comm: u32 = mk_state(catalog, arena_buffer, layout, true, 0u32, |encoding|::E_X, 2, |encoding|::ST_OK, 8);
+    verify_eq(catalog, arena_buffer, layout, |stepper|::stepper_f1(catalog, arena_buffer, layout, 85u32, state_node2), state_node2_comm, check);
+    let chunk_one: u32 = |stepper|::stepper_c1(
+        catalog,
+        arena_buffer,
+        layout,
+        |encoding|::F_CHUNK,
+        |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @byte_1[..])
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 86u32, mk_sr(catalog, arena_buffer, layout, state_node2, chunk_one)),
+        mk_sr(catalog, arena_buffer, layout, state_node2_comm, chunk_one),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(
+            catalog,
+            arena_buffer,
+            layout,
+            87u32,
+            |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::WORDVALUE, |stepper|::stepper_word(catalog, arena_buffer, layout, 1))
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::WORDVALUE, |stepper|::stepper_word(catalog, arena_buffer, layout, 2)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 87u32, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::OVERFLOW)),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::OVERFLOW),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 93u32, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::ST_OK)),
+        true_node,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 93u32, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::ST_INVALID)),
+        false_node,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 93u32, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::ST_EXHAUSTED)),
+        false_node,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 94u32, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::E_READY)),
+        true_node,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 94u32, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::E_RX)),
+        false_node,
+        check
+    );
+
+    let chunk_seven: u32 = |stepper|::stepper_c1(
+        catalog,
+        arena_buffer,
+        layout,
+        |encoding|::F_CHUNK,
+        |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @byte_7[..])
+    );
+    let pair: u32 = mk_sr(catalog, arena_buffer, layout, state_node, chunk_seven);
+    verify_eq(catalog, arena_buffer, layout, |stepper|::stepper_f1(catalog, arena_buffer, layout, 97u32, pair), state_node, check);
+    verify_eq(catalog, arena_buffer, layout, |stepper|::stepper_f1(catalog, arena_buffer, layout, 98u32, pair), chunk_seven, check);
+}
+
+machine group_lists(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable |stepper|::StepperLayout,
+    check: @mutable EquationCheck
+) {
+    let nil_node: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::NIL);
+    let b123: [u8; 3] = [1u8, 2u8, 3u8];
+    let b321: [u8; 3] = [3u8, 2u8, 1u8];
+    let b9: [u8; 1] = [9u8];
+    let b1: [u8; 1] = [1u8];
+    let b19: [u8; 2] = [1u8, 9u8];
+    let b12: [u8; 2] = [1u8, 2u8];
+    let b129: [u8; 3] = [1u8, 2u8, 9u8];
+    let b7: [u8; 1] = [7u8];
+    let b2: [u8; 1] = [2u8];
+    let b3: [u8; 1] = [3u8];
+
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(catalog, arena_buffer, layout, 69u32, nil_node, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b123[..])),
+        |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b321[..]),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            69u32,
+            |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b9[..]),
+            |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b1[..])
+        ),
+        |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b19[..]),
+        check
+    );
+    verify_eq(catalog, arena_buffer, layout, |stepper|::stepper_f2(catalog, arena_buffer, layout, 69u32, nil_node, nil_node), nil_node, check);
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            70u32,
+            |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b12[..]),
+            |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b9[..])
+        ),
+        |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b129[..]),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(catalog, arena_buffer, layout, 70u32, nil_node, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b7[..])),
+        |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b7[..]),
+        check
+    );
+
+    let frag: u32 = |stepper|::stepper_c2(
+        catalog,
+        arena_buffer,
+        layout,
+        |encoding|::F_JOIN,
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::F_CHUNK, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b1[..])),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::F_CHUNK, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b2[..]))
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(catalog, arena_buffer, layout, 71u32, frag, nil_node),
+        |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b12[..]),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            71u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::F_EMPTY),
+            |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b9[..])
+        ),
+        |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b9[..]),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            71u32,
+            |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::F_CHUNK, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b12[..])),
+            |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b3[..])
+        ),
+        |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b123[..]),
+        check
+    );
+}
+
+machine group_admission(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable |stepper|::StepperLayout,
+    check: @mutable EquationCheck
+) {
+    let adm: u32 = |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::A_ADMITTED, |stepper|::stepper_word(catalog, arena_buffer, layout, 0));
+    let rej: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::A_REJECTED);
+    let exh: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::A_EXHAUSTED);
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(catalog, arena_buffer, layout, 72u32, |stepper|::stepper_byte(catalog, arena_buffer, layout, 32), adm),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::A_ADMITTED, |stepper|::stepper_word(catalog, arena_buffer, layout, 1)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(catalog, arena_buffer, layout, 72u32, |stepper|::stepper_byte(catalog, arena_buffer, layout, 0), adm),
+        rej,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(catalog, arena_buffer, layout, 72u32, |stepper|::stepper_byte(catalog, arena_buffer, layout, 32), rej),
+        rej,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(catalog, arena_buffer, layout, 72u32, |stepper|::stepper_byte(catalog, arena_buffer, layout, 32), exh),
+        exh,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(catalog, arena_buffer, layout, 72u32, |stepper|::stepper_byte(catalog, arena_buffer, layout, 127), adm),
+        rej,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(catalog, arena_buffer, layout, 73u32, adm, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::S_EMPTY)),
+        adm,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(catalog, arena_buffer, layout, 73u32, adm, |stepper|::stepper_source(catalog, arena_buffer, layout, " !")),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::A_ADMITTED, |stepper|::stepper_word(catalog, arena_buffer, layout, 2)),
+        check
+    );
+    let zero_src: [u8; 1] = [0u8];
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(catalog, arena_buffer, layout, 73u32, adm, |stepper|::stepper_source(catalog, arena_buffer, layout, @zero_src[..])),
+        rej,
+        check
+    );
+}
+
+machine group_hexadecimal(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable |stepper|::StepperLayout,
+    check: @mutable EquationCheck
+) {
+    let no_hex: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::NO_HEX);
+    let bad: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_BAD);
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            74u32,
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0),
+            mk_nib(catalog, arena_buffer, layout, 5)
+        ),
+        |stepper|::stepper_word(catalog, arena_buffer, layout, 5),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            74u32,
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0x0123456789ABCDEFu64),
+            mk_nib(catalog, arena_buffer, layout, 0)
+        ),
+        |stepper|::stepper_word(catalog, arena_buffer, layout, 0x123456789ABCDEF0u64),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            74u32,
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0xF123456789ABCDEFu64),
+            mk_nib(catalog, arena_buffer, layout, 5)
+        ),
+        |stepper|::stepper_word(catalog, arena_buffer, layout, 0x123456789ABCDEF5u64),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(
+            catalog,
+            arena_buffer,
+            layout,
+            75u32,
+            |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::HEX_CTOR, mk_nib(catalog, arena_buffer, layout, 3))
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::D_RD1, mk_nib(catalog, arena_buffer, layout, 3)),
+        check
+    );
+    verify_eq(catalog, arena_buffer, layout, |stepper|::stepper_f1(catalog, arena_buffer, layout, 75u32, no_hex), bad, check);
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(
+            catalog,
+            arena_buffer,
+            layout,
+            76u32,
+            |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::HEX_CTOR, mk_nib(catalog, arena_buffer, layout, 9))
+        ),
+        |stepper|::stepper_c2(
+            catalog,
+            arena_buffer,
+            layout,
+            |encoding|::D_REG2,
+            mk_nib(catalog, arena_buffer, layout, 0xE),
+            mk_nib(catalog, arena_buffer, layout, 9)
+        ),
+        check
+    );
+    verify_eq(catalog, arena_buffer, layout, |stepper|::stepper_f1(catalog, arena_buffer, layout, 76u32, no_hex), bad, check);
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            77u32,
+            |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::HEX_CTOR, mk_nib(catalog, arena_buffer, layout, 5)),
+            mk_nib(catalog, arena_buffer, layout, 1)
+        ),
+        |stepper|::stepper_c2(
+            catalog,
+            arena_buffer,
+            layout,
+            |encoding|::D_REG2,
+            mk_nib(catalog, arena_buffer, layout, 1),
+            mk_nib(catalog, arena_buffer, layout, 5)
+        ),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(catalog, arena_buffer, layout, 77u32, no_hex, mk_nib(catalog, arena_buffer, layout, 1)),
+        bad,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(
+            catalog,
+            arena_buffer,
+            layout,
+            78u32,
+            |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::HEX_CTOR, mk_nib(catalog, arena_buffer, layout, 0))
+        ),
+        |stepper|::stepper_c2(
+            catalog,
+            arena_buffer,
+            layout,
+            |encoding|::D_ZGO,
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 1)
+        ),
+        check
+    );
+    verify_eq(catalog, arena_buffer, layout, |stepper|::stepper_f1(catalog, arena_buffer, layout, 78u32, no_hex), bad, check);
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f4(
+            catalog,
+            arena_buffer,
+            layout,
+            79u32,
+            |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::HEX_CTOR, mk_nib(catalog, arena_buffer, layout, 2)),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 50),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 1),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 1)
+        ),
+        |stepper|::stepper_c2(
+            catalog,
+            arena_buffer,
+            layout,
+            |encoding|::D_ZGO,
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0x12),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 2)
+        ),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f4(
+            catalog,
+            arena_buffer,
+            layout,
+            79u32,
+            |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::HEX_CTOR, mk_nib(catalog, arena_buffer, layout, 2)),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 50),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 1),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 16)
+        ),
+        bad,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f4(
+            catalog,
+            arena_buffer,
+            layout,
+            79u32,
+            no_hex,
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 58),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 7),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 3)
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::D_ZDONE, |stepper|::stepper_word(catalog, arena_buffer, layout, 7)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f4(
+            catalog,
+            arena_buffer,
+            layout,
+            79u32,
+            no_hex,
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 122),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 7),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 3)
+        ),
+        bad,
+        check
+    );
+}
+
+machine group_dfa_step(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable |stepper|::StepperLayout,
+    check: @mutable EquationCheck
+) {
+    let bad: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_BAD);
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_R1),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 101)
+        ),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_RE),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_R1),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 53)
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::D_RD1, mk_nib(catalog, arena_buffer, layout, 5)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_R1),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 120)
+        ),
+        bad,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_RE),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 116)
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::D_DONE, mk_mnemonic(catalog, arena_buffer, layout, 0x14, |encoding|::E_READY)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_RE),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 97)
+        ),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_REA),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_RE),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 98)
+        ),
+        |stepper|::stepper_c2(
+            catalog,
+            arena_buffer,
+            layout,
+            |encoding|::D_REG2,
+            mk_nib(catalog, arena_buffer, layout, 0xE),
+            mk_nib(catalog, arena_buffer, layout, 0xB)
+        ),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_REA),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 100)
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::D_DONE, mk_mnemonic(catalog, arena_buffer, layout, 0x11, |encoding|::E_R)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_REA),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 102)
+        ),
+        bad,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_Z1),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 120)
+        ),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_ZX),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_Z1),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 48)
+        ),
+        bad,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_ZX),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 97)
+        ),
+        |stepper|::stepper_c2(
+            catalog,
+            arena_buffer,
+            layout,
+            |encoding|::D_ZGO,
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0xA),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 1)
+        ),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_ZX),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 58)
+        ),
+        bad,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_LODB),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 120)
+        ),
+        bad,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_A1),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 100)
+        ),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_A2),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_A2),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 100)
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::D_DONE, mk_mnemonic(catalog, arena_buffer, layout, 0x03, |encoding|::E_RR)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_I2),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 109)
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::D_DONE, mk_mnemonic(catalog, arena_buffer, layout, 0x01, |encoding|::E_RX)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_I2),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 112)
+        ),
+        bad,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_J1),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 122)
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::D_DONE, mk_mnemonic(catalog, arena_buffer, layout, 0x0D, |encoding|::E_RX)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_M1),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 111)
+        ),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_MO),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_MO),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 100)
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::D_DONE, mk_mnemonic(catalog, arena_buffer, layout, 0x07, |encoding|::E_RR)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_MO),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 118)
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::D_DONE, mk_mnemonic(catalog, arena_buffer, layout, 0x02, |encoding|::E_RR)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_S1),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 116)
+        ),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_ST),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_STREB),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 120)
+        ),
+        bad,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_W4),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 101)
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::D_DONE, mk_mnemonic(catalog, arena_buffer, layout, 0x12, |encoding|::E_R)),
+        check
+    );
+
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::D_DONE, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::T_DW)),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 97)
+        ),
+        bad,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::D_RD1, mk_nib(catalog, arena_buffer, layout, 7)),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 97)
+        ),
+        |stepper|::stepper_c2(
+            catalog,
+            arena_buffer,
+            layout,
+            |encoding|::D_REG2,
+            mk_nib(catalog, arena_buffer, layout, 7),
+            mk_nib(catalog, arena_buffer, layout, 0xA)
+        ),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::D_RD1, mk_nib(catalog, arena_buffer, layout, 7)),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 122)
+        ),
+        bad,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c2(
+                catalog,
+                arena_buffer,
+                layout,
+                |encoding|::D_ZGO,
+                |stepper|::stepper_word(catalog, arena_buffer, layout, 0xF),
+                |stepper|::stepper_byte(catalog, arena_buffer, layout, 1)
+            ),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 53)
+        ),
+        |stepper|::stepper_c2(
+            catalog,
+            arena_buffer,
+            layout,
+            |encoding|::D_ZGO,
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0xF5),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 2)
+        ),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            80u32,
+            |stepper|::stepper_c2(
+                catalog,
+                arena_buffer,
+                layout,
+                |encoding|::D_ZGO,
+                |stepper|::stepper_word(catalog, arena_buffer, layout, 0xF),
+                |stepper|::stepper_byte(catalog, arena_buffer, layout, 1)
+            ),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 58)
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::D_ZDONE, |stepper|::stepper_word(catalog, arena_buffer, layout, 0xF)),
+        check
+    );
+}
+
+machine group_dfa_fold_end(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable |stepper|::StepperLayout,
+    check: @mutable EquationCheck
+) {
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            81u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_I1),
+            |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "mm")
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::D_DONE, mk_mnemonic(catalog, arena_buffer, layout, 0x01, |encoding|::E_RX)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            81u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_R1),
+            |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "et")
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::D_DONE, mk_mnemonic(catalog, arena_buffer, layout, 0x14, |encoding|::E_READY)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            81u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_LOD),
+            |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "b")
+        ),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_LODB),
+        check
+    );
+    let zgo9: u32 = |stepper|::stepper_c2(
+        catalog,
+        arena_buffer,
+        layout,
+        |encoding|::D_ZGO,
+        |stepper|::stepper_word(catalog, arena_buffer, layout, 9),
+        |stepper|::stepper_byte(catalog, arena_buffer, layout, 1)
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(catalog, arena_buffer, layout, 81u32, zgo9, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::NIL)),
+        zgo9,
+        check
+    );
+
+    let inv: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::T_INVALID);
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(
+            catalog,
+            arena_buffer,
+            layout,
+            82u32,
+            |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::D_DONE, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::T_DW))
+        ),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::T_DW),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 82u32, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_RE)),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::T_REGISTER, |stepper|::stepper_byte(catalog, arena_buffer, layout, 0x0E)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 82u32, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_REA)),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::T_REGISTER, |stepper|::stepper_byte(catalog, arena_buffer, layout, 0xEA)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(
+            catalog,
+            arena_buffer,
+            layout,
+            82u32,
+            |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::D_RD1, mk_nib(catalog, arena_buffer, layout, 7))
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::T_REGISTER, |stepper|::stepper_byte(catalog, arena_buffer, layout, 7)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(
+            catalog,
+            arena_buffer,
+            layout,
+            82u32,
+            |stepper|::stepper_c2(
+                catalog,
+                arena_buffer,
+                layout,
+                |encoding|::D_REG2,
+                mk_nib(catalog, arena_buffer, layout, 0xA),
+                mk_nib(catalog, arena_buffer, layout, 0xB)
+            )
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::T_REGISTER, |stepper|::stepper_byte(catalog, arena_buffer, layout, 0xAB)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(
+            catalog,
+            arena_buffer,
+            layout,
+            82u32,
+            |stepper|::stepper_c2(
+                catalog,
+                arena_buffer,
+                layout,
+                |encoding|::D_ZGO,
+                |stepper|::stepper_word(catalog, arena_buffer, layout, 0x1F),
+                |stepper|::stepper_byte(catalog, arena_buffer, layout, 2)
+            )
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::T_WORD, |stepper|::stepper_word(catalog, arena_buffer, layout, 0x1F)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(
+            catalog,
+            arena_buffer,
+            layout,
+            82u32,
+            |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::D_ZDONE, |stepper|::stepper_word(catalog, arena_buffer, layout, 0x40))
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::T_ASSERT, |stepper|::stepper_word(catalog, arena_buffer, layout, 0x40)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 82u32, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_LOD)),
+        mk_mnemonic(catalog, arena_buffer, layout, 0x0A, |encoding|::E_RR),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 82u32, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_LODB)),
+        mk_mnemonic(catalog, arena_buffer, layout, 0x08, |encoding|::E_RR),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 82u32, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_STRE)),
+        mk_mnemonic(catalog, arena_buffer, layout, 0x0B, |encoding|::E_RR),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 82u32, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_STREB)),
+        mk_mnemonic(catalog, arena_buffer, layout, 0x09, |encoding|::E_RR),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 82u32, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_BAD)),
+        inv,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 82u32, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_R1)),
+        inv,
+        check
+    );
+}
+
+machine group_classify(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable |stepper|::StepperLayout,
+    check: @mutable EquationCheck
+) {
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 83u32, |stepper|::stepper_byte(catalog, arena_buffer, layout, 114)),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_R1),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 83u32, |stepper|::stepper_byte(catalog, arena_buffer, layout, 48)),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_Z1),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 83u32, |stepper|::stepper_byte(catalog, arena_buffer, layout, 97)),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_A1),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 83u32, |stepper|::stepper_byte(catalog, arena_buffer, layout, 122)),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_BAD),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 83u32, |stepper|::stepper_byte(catalog, arena_buffer, layout, 59)),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_BAD),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 83u32, |stepper|::stepper_byte(catalog, arena_buffer, layout, 32)),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_BAD),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 83u32, |stepper|::stepper_byte(catalog, arena_buffer, layout, 119)),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_W1),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 83u32, |stepper|::stepper_byte(catalog, arena_buffer, layout, 106)),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::D_J1),
+        check
+    );
+
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 84u32, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::NIL)),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::T_EMPTY),
+        check
+    );
+    let inv: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::T_INVALID);
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 84u32, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "r5")),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::T_REGISTER, |stepper|::stepper_byte(catalog, arena_buffer, layout, 5)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 84u32, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "rff")),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::T_REGISTER, |stepper|::stepper_byte(catalog, arena_buffer, layout, 0xFF)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 84u32, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "0x1f")),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::T_WORD, |stepper|::stepper_word(catalog, arena_buffer, layout, 0x1F)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 84u32, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "0x1f:")),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::T_ASSERT, |stepper|::stepper_word(catalog, arena_buffer, layout, 0x1F)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 84u32, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "dw")),
+        |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::T_DW),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 84u32, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "halt")),
+        mk_mnemonic(catalog, arena_buffer, layout, 0x00, |encoding|::E_R),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 84u32, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "imm")),
+        mk_mnemonic(catalog, arena_buffer, layout, 0x01, |encoding|::E_RX),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 84u32, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "imp")),
+        inv,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 84u32, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "loadb")),
+        mk_mnemonic(catalog, arena_buffer, layout, 0x08, |encoding|::E_RR),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 84u32, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "store")),
+        mk_mnemonic(catalog, arena_buffer, layout, 0x0B, |encoding|::E_RR),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 84u32, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "zz")),
+        inv,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 84u32, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "rabc")),
+        inv,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 84u32, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "0x")),
+        inv,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 84u32, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "ret")),
+        mk_mnemonic(catalog, arena_buffer, layout, 0x14, |encoding|::E_READY),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 84u32, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "re")),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::T_REGISTER, |stepper|::stepper_byte(catalog, arena_buffer, layout, 0x0E)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 84u32, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "rea")),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::T_REGISTER, |stepper|::stepper_byte(catalog, arena_buffer, layout, 0xEA)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 84u32, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "read")),
+        mk_mnemonic(catalog, arena_buffer, layout, 0x11, |encoding|::E_R),
+        check
+    );
+}
+
+machine group_emitting(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable |stepper|::StepperLayout,
+    check: @mutable EquationCheck
+) {
+    let baa: [u8; 1] = [0xAAu8];
+    let b7: [u8; 1] = [7u8];
+    let frag: u32 = |stepper|::stepper_c1(
+        catalog,
+        arena_buffer,
+        layout,
+        |encoding|::F_CHUNK,
+        |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @baa[..])
+    );
+    let kept: u32 = mk_sr(
+        catalog,
+        arena_buffer,
+        layout,
+        mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_R, 1, |encoding|::ST_OK, 8),
+        |stepper|::stepper_c2(
+            catalog,
+            arena_buffer,
+            layout,
+            |encoding|::F_JOIN,
+            frag,
+            |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::F_CHUNK, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b7[..]))
+        )
+    );
+    let f_node: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::FALSE_CTOR);
+    let expect_reg: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::E_R);
+    let erdy: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::E_READY);
+    let expect_word: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::E_X);
+    let st_ok: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::ST_OK);
+    let st_exh: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::ST_EXHAUSTED);
+
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f9(
+            catalog,
+            arena_buffer,
+            layout,
+            88u32,
+            |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::WORDVALUE, |stepper|::stepper_word(catalog, arena_buffer, layout, 1)),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 7),
+            expect_reg,
+            f_node,
+            erdy,
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0),
+            st_ok,
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 8),
+            frag
+        ),
+        kept,
+        check
+    );
+    let over_limit: u32 = mk_sr(
+        catalog,
+        arena_buffer,
+        layout,
+        mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_READY, 0, |encoding|::ST_EXHAUSTED, 0),
+        frag
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f9(
+            catalog,
+            arena_buffer,
+            layout,
+            88u32,
+            |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::WORDVALUE, |stepper|::stepper_word(catalog, arena_buffer, layout, 1)),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 7),
+            expect_reg,
+            f_node,
+            erdy,
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0),
+            st_ok,
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0),
+            frag
+        ),
+        over_limit,
+        check
+    );
+    let stuck: u32 = mk_sr(
+        catalog,
+        arena_buffer,
+        layout,
+        mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_READY, 0, |encoding|::ST_EXHAUSTED, 8),
+        frag
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f9(
+            catalog,
+            arena_buffer,
+            layout,
+            88u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::OVERFLOW),
+            |stepper|::stepper_byte(catalog, arena_buffer, layout, 7),
+            expect_reg,
+            f_node,
+            erdy,
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0),
+            st_exh,
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 8),
+            frag
+        ),
+        stuck,
+        check
+    );
+
+    let state_node: u32 = mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_X, 0, |encoding|::ST_OK, 8);
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f4(catalog, arena_buffer, layout, 89u32, |stepper|::stepper_byte(catalog, arena_buffer, layout, 7), expect_reg, state_node, frag),
+        kept,
+        check
+    );
+
+    let wb: [u8; 8] = [0x22u8, 0x11u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let word_frag: u32 = |stepper|::stepper_c2(
+        catalog,
+        arena_buffer,
+        layout,
+        |encoding|::F_JOIN,
+        frag,
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::F_CHUNK, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @wb[..]))
+    );
+    let word_ok_sr: u32 = mk_sr(
+        catalog,
+        arena_buffer,
+        layout,
+        mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_READY, 8, |encoding|::ST_OK, 8),
+        word_frag
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f9(
+            catalog,
+            arena_buffer,
+            layout,
+            90u32,
+            |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::WORDVALUE, |stepper|::stepper_word(catalog, arena_buffer, layout, 8)),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0x1122),
+            erdy,
+            f_node,
+            expect_word,
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0),
+            st_ok,
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 8),
+            frag
+        ),
+        word_ok_sr,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f9(
+            catalog,
+            arena_buffer,
+            layout,
+            90u32,
+            |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::WORDVALUE, |stepper|::stepper_word(catalog, arena_buffer, layout, 9)),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0x1122),
+            erdy,
+            f_node,
+            expect_word,
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0),
+            st_ok,
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 8),
+            frag
+        ),
+        mk_sr(catalog, arena_buffer, layout, mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_X, 0, |encoding|::ST_EXHAUSTED, 8), frag),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f4(catalog, arena_buffer, layout, 91u32, |stepper|::stepper_word(catalog, arena_buffer, layout, 0x1122), erdy, state_node, frag),
+        word_ok_sr,
+        check
+    );
+}
+
+machine group_dispatch(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable |stepper|::StepperLayout,
+    check: @mutable EquationCheck
+) {
+    let f_node: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::FALSE_CTOR);
+    let f_empty: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::F_EMPTY);
+    let w8: u32 = |stepper|::stepper_word(catalog, arena_buffer, layout, 8);
+    let st_ok: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::ST_OK);
+
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f6(
+            catalog,
+            arena_buffer,
+            layout,
+            100u32,
+            f_node,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::E_READY),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0),
+            st_ok,
+            w8,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::T_DW)
+        ),
+        mk_sr(catalog, arena_buffer, layout, mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_X, 0, |encoding|::ST_OK, 8), f_empty),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f6(
+            catalog,
+            arena_buffer,
+            layout,
+            100u32,
+            f_node,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::E_X),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0),
+            st_ok,
+            w8,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::T_DW)
+        ),
+        mk_sr(catalog, arena_buffer, layout, mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_X, 0, |encoding|::ST_INVALID, 8), f_empty),
+        check
+    );
+
+    let reg5: u32 = |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::T_REGISTER, |stepper|::stepper_byte(catalog, arena_buffer, layout, 5));
+    let b5: [u8; 1] = [5u8];
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f6(
+            catalog,
+            arena_buffer,
+            layout,
+            100u32,
+            f_node,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::E_RX),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0),
+            st_ok,
+            w8,
+            reg5
+        ),
+        mk_sr(
+            catalog,
+            arena_buffer,
+            layout,
+            mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_X, 1, |encoding|::ST_OK, 8),
+            |stepper|::stepper_c2(
+                catalog,
+                arena_buffer,
+                layout,
+                |encoding|::F_JOIN,
+                f_empty,
+                |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::F_CHUNK, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b5[..]))
+            )
+        ),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f6(
+            catalog,
+            arena_buffer,
+            layout,
+            100u32,
+            f_node,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::E_READY),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0),
+            st_ok,
+            w8,
+            reg5
+        ),
+        mk_sr(catalog, arena_buffer, layout, mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_READY, 0, |encoding|::ST_INVALID, 8), f_empty),
+        check
+    );
+
+    let b2a: [u8; 8] = [0x2Au8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let frag8: u32 = |stepper|::stepper_c2(
+        catalog,
+        arena_buffer,
+        layout,
+        |encoding|::F_JOIN,
+        f_empty,
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::F_CHUNK, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b2a[..]))
+    );
+    let tw2a: u32 = |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::T_WORD, |stepper|::stepper_word(catalog, arena_buffer, layout, 0x2A));
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f6(
+            catalog,
+            arena_buffer,
+            layout,
+            100u32,
+            f_node,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::E_X),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0),
+            st_ok,
+            w8,
+            tw2a
+        ),
+        mk_sr(catalog, arena_buffer, layout, mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_READY, 8, |encoding|::ST_OK, 8), frag8),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f6(
+            catalog,
+            arena_buffer,
+            layout,
+            100u32,
+            f_node,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::E_READY),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0),
+            st_ok,
+            w8,
+            tw2a
+        ),
+        mk_sr(catalog, arena_buffer, layout, mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_READY, 0, |encoding|::ST_INVALID, 8), f_empty),
+        check
+    );
+
+    let ta0: u32 = |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::T_ASSERT, |stepper|::stepper_word(catalog, arena_buffer, layout, 0));
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f6(
+            catalog,
+            arena_buffer,
+            layout,
+            100u32,
+            f_node,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::E_READY),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0),
+            st_ok,
+            w8,
+            ta0
+        ),
+        mk_sr(catalog, arena_buffer, layout, mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_READY, 0, |encoding|::ST_OK, 8), f_empty),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f6(
+            catalog,
+            arena_buffer,
+            layout,
+            100u32,
+            f_node,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::E_READY),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 1),
+            st_ok,
+            w8,
+            ta0
+        ),
+        mk_sr(catalog, arena_buffer, layout, mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_READY, 1, |encoding|::ST_INVALID, 8), f_empty),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f6(
+            catalog,
+            arena_buffer,
+            layout,
+            100u32,
+            f_node,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::E_X),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0),
+            st_ok,
+            w8,
+            ta0
+        ),
+        mk_sr(catalog, arena_buffer, layout, mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_X, 0, |encoding|::ST_INVALID, 8), f_empty),
+        check
+    );
+
+    let b0: [u8; 1] = [0u8];
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f6(
+            catalog,
+            arena_buffer,
+            layout,
+            100u32,
+            f_node,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::E_READY),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0),
+            st_ok,
+            w8,
+            mk_mnemonic(catalog, arena_buffer, layout, 0x00, |encoding|::E_R)
+        ),
+        mk_sr(
+            catalog,
+            arena_buffer,
+            layout,
+            mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_R, 1, |encoding|::ST_OK, 8),
+            |stepper|::stepper_c2(
+                catalog,
+                arena_buffer,
+                layout,
+                |encoding|::F_JOIN,
+                f_empty,
+                |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::F_CHUNK, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b0[..]))
+            )
+        ),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f6(
+            catalog,
+            arena_buffer,
+            layout,
+            100u32,
+            f_node,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::E_R),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0),
+            st_ok,
+            w8,
+            mk_mnemonic(catalog, arena_buffer, layout, 0x14, |encoding|::E_READY)
+        ),
+        mk_sr(catalog, arena_buffer, layout, mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_R, 0, |encoding|::ST_INVALID, 8), f_empty),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f6(
+            catalog,
+            arena_buffer,
+            layout,
+            100u32,
+            f_node,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::E_READY),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0),
+            st_ok,
+            w8,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::T_INVALID)
+        ),
+        mk_sr(catalog, arena_buffer, layout, mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_READY, 0, |encoding|::ST_INVALID, 8), f_empty),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f6(
+            catalog,
+            arena_buffer,
+            layout,
+            100u32,
+            f_node,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::E_READY),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0),
+            st_ok,
+            w8,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::T_EMPTY)
+        ),
+        mk_sr(catalog, arena_buffer, layout, mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_READY, 0, |encoding|::ST_INVALID, 8), f_empty),
+        check
+    );
+}
+
+machine group_flush_scan(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable |stepper|::StepperLayout,
+    check: @mutable EquationCheck
+) {
+    let f_empty: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::F_EMPTY);
+    let state_node: u32 = mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_READY, 3, |encoding|::ST_OK, 8);
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 101u32, state_node),
+        mk_sr(catalog, arena_buffer, layout, state_node, f_empty),
+        check
+    );
+
+    let pending: u32 = |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "ter");
+    let st2: u32 = mk_state(catalog, arena_buffer, layout, false, pending, |encoding|::E_READY, 0, |encoding|::ST_OK, 8);
+    let b14: [u8; 1] = [0x14u8];
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 101u32, st2),
+        mk_sr(
+            catalog,
+            arena_buffer,
+            layout,
+            mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_READY, 1, |encoding|::ST_OK, 8),
+            |stepper|::stepper_c2(
+                catalog,
+                arena_buffer,
+                layout,
+                |encoding|::F_JOIN,
+                f_empty,
+                |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::F_CHUNK, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b14[..]))
+            )
+        ),
+        check
+    );
+
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(catalog, arena_buffer, layout, 102u32, state_node, |stepper|::stepper_byte(catalog, arena_buffer, layout, 32)),
+        mk_sr(catalog, arena_buffer, layout, state_node, f_empty),
+        check
+    );
+    let st_tok: u32 = mk_state(
+        catalog,
+        arena_buffer,
+        layout,
+        false,
+        |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "r"),
+        |encoding|::E_READY,
+        3,
+        |encoding|::ST_OK,
+        8
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(catalog, arena_buffer, layout, 102u32, st_tok, |stepper|::stepper_byte(catalog, arena_buffer, layout, 53)),
+        mk_sr(
+            catalog,
+            arena_buffer,
+            layout,
+            mk_state(
+                catalog,
+                arena_buffer,
+                layout,
+                false,
+                |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "5r"),
+                |encoding|::E_READY,
+                3,
+                |encoding|::ST_OK,
+                8
+            ),
+            f_empty
+        ),
+        check
+    );
+
+    let st_ret: u32 = mk_state(catalog, arena_buffer, layout, false, pending, |encoding|::E_READY, 3, |encoding|::ST_OK, 8);
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(catalog, arena_buffer, layout, 102u32, st_ret, |stepper|::stepper_byte(catalog, arena_buffer, layout, 59)),
+        mk_sr(
+            catalog,
+            arena_buffer,
+            layout,
+            mk_state(catalog, arena_buffer, layout, true, 0u32, |encoding|::E_READY, 4, |encoding|::ST_OK, 8),
+            |stepper|::stepper_c2(
+                catalog,
+                arena_buffer,
+                layout,
+                |encoding|::F_JOIN,
+                f_empty,
+                |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::F_CHUNK, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b14[..]))
+            )
+        ),
+        check
+    );
+
+    let st_c: u32 = mk_state(catalog, arena_buffer, layout, true, 0u32, |encoding|::E_READY, 4, |encoding|::ST_OK, 8);
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(catalog, arena_buffer, layout, 102u32, st_c, |stepper|::stepper_byte(catalog, arena_buffer, layout, 120)),
+        mk_sr(catalog, arena_buffer, layout, st_c, f_empty),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(catalog, arena_buffer, layout, 102u32, st_c, |stepper|::stepper_byte(catalog, arena_buffer, layout, 10)),
+        mk_sr(catalog, arena_buffer, layout, mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_READY, 4, |encoding|::ST_OK, 8), f_empty),
+        check
+    );
+
+    let st_bad: u32 = mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_READY, 4, |encoding|::ST_INVALID, 8);
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(catalog, arena_buffer, layout, 102u32, st_bad, |stepper|::stepper_byte(catalog, arena_buffer, layout, 32)),
+        mk_sr(catalog, arena_buffer, layout, st_bad, f_empty),
+        check
+    );
+
+    let two: u32 = |stepper|::stepper_c2(
+        catalog,
+        arena_buffer,
+        layout,
+        |encoding|::S_JOIN,
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::S_LEAF, |stepper|::stepper_byte(catalog, arena_buffer, layout, 114)),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::S_LEAF, |stepper|::stepper_byte(catalog, arena_buffer, layout, 53))
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            103u32,
+            mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_READY, 0, |encoding|::ST_OK, 8),
+            two
+        ),
+        mk_sr(
+            catalog,
+            arena_buffer,
+            layout,
+            mk_state(
+                catalog,
+                arena_buffer,
+                layout,
+                false,
+                |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "5r"),
+                |encoding|::E_READY,
+                0,
+                |encoding|::ST_OK,
+                8
+            ),
+            |stepper|::stepper_c2(catalog, arena_buffer, layout, |encoding|::F_JOIN, f_empty, f_empty)
+        ),
+        check
+    );
+}
+
+machine group_finish(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable |stepper|::StepperLayout,
+    check: @mutable EquationCheck
+) {
+    let f_empty: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::F_EMPTY);
+    let b14: [u8; 1] = [0x14u8];
+    let list14: u32 = |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @b14[..]);
+    let chunk14: u32 = |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::F_CHUNK, list14);
+    let r_inv: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::R_INVALID);
+    let r_exh: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::R_EXHAUSTED);
+
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            104u32,
+            mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_READY, 1, |encoding|::ST_OK, 8),
+            chunk14
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::R_SUCCESS, list14),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            104u32,
+            mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_RX, 1, |encoding|::ST_OK, 8),
+            chunk14
+        ),
+        r_inv,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            104u32,
+            mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_READY, 1, |encoding|::ST_INVALID, 8),
+            f_empty
+        ),
+        r_inv,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f2(
+            catalog,
+            arena_buffer,
+            layout,
+            104u32,
+            mk_state(catalog, arena_buffer, layout, false, 0u32, |encoding|::E_READY, 1, |encoding|::ST_EXHAUSTED, 8),
+            f_empty
+        ),
+        r_exh,
+        check
+    );
+
+    let scanned: u32 = mk_sr(
+        catalog,
+        arena_buffer,
+        layout,
+        mk_state(
+            catalog,
+            arena_buffer,
+            layout,
+            false,
+            |stepper|::stepper_byte_list(catalog, arena_buffer, layout, "ter"),
+            |encoding|::E_READY,
+            0,
+            |encoding|::ST_OK,
+            8
+        ),
+        f_empty
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f1(catalog, arena_buffer, layout, 105u32, scanned),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::R_SUCCESS, list14),
+        check
+    );
+
+    let adm0: u32 = |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::A_ADMITTED, |stepper|::stepper_word(catalog, arena_buffer, layout, 0));
+    let s_empty: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::S_EMPTY);
+    let w0: u32 = |stepper|::stepper_word(catalog, arena_buffer, layout, 0);
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f4(
+            catalog,
+            arena_buffer,
+            layout,
+            106u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::A_REJECTED),
+            s_empty,
+            w0,
+            w0
+        ),
+        r_inv,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f4(
+            catalog,
+            arena_buffer,
+            layout,
+            106u32,
+            |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::A_EXHAUSTED),
+            s_empty,
+            w0,
+            w0
+        ),
+        r_exh,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f4(catalog, arena_buffer, layout, 106u32, adm0, s_empty, w0, w0),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::R_SUCCESS, |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::NIL)),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f4(
+            catalog,
+            arena_buffer,
+            layout,
+            106u32,
+            |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::A_ADMITTED, |stepper|::stepper_word(catalog, arena_buffer, layout, 1)),
+            s_empty,
+            w0,
+            w0
+        ),
+        r_exh,
+        check
+    );
+}
+
+machine group_encode_positive(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable |stepper|::StepperLayout,
+    check: @mutable EquationCheck
+) {
+    let nil_node: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::NIL);
+    let r_nil: u32 = |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::R_SUCCESS, nil_node);
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(
+            catalog,
+            arena_buffer,
+            layout,
+            107u32,
+            |stepper|::stepper_source(catalog, arena_buffer, layout, ""),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0)
+        ),
+        r_nil,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(
+            catalog,
+            arena_buffer,
+            layout,
+            107u32,
+            |stepper|::stepper_source(catalog, arena_buffer, layout, " "),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 1),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0)
+        ),
+        r_nil,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(
+            catalog,
+            arena_buffer,
+            layout,
+            107u32,
+            |stepper|::stepper_source(catalog, arena_buffer, layout, ";c"),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 2),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0)
+        ),
+        r_nil,
+        check
+    );
+    let o_ret: [u8; 1] = [0x14u8];
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(
+            catalog,
+            arena_buffer,
+            layout,
+            107u32,
+            |stepper|::stepper_source(catalog, arena_buffer, layout, "ret"),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 3),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 1)
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::R_SUCCESS, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @o_ret[..])),
+        check
+    );
+    let o_halt: [u8; 2] = [0x00u8, 0x09u8];
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(
+            catalog,
+            arena_buffer,
+            layout,
+            107u32,
+            |stepper|::stepper_source(catalog, arena_buffer, layout, "halt r9"),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 7),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 2)
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::R_SUCCESS, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @o_halt[..])),
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(
+            catalog,
+            arena_buffer,
+            layout,
+            107u32,
+            |stepper|::stepper_source(catalog, arena_buffer, layout, "0x0:"),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 4),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0)
+        ),
+        r_nil,
+        check
+    );
+    let o_dw: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(
+            catalog,
+            arena_buffer,
+            layout,
+            107u32,
+            |stepper|::stepper_source(catalog, arena_buffer, layout, "dw 0x0"),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 6),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 8)
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::R_SUCCESS, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @o_dw[..])),
+        check
+    );
+    let o_imm: [u8; 10] = [0x01u8, 0x05u8, 0x10u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(
+            catalog,
+            arena_buffer,
+            layout,
+            107u32,
+            |stepper|::stepper_source(catalog, arena_buffer, layout, "imm r5 0x10"),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 11),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 10)
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::R_SUCCESS, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @o_imm[..])),
+        check
+    );
+    let o_rr: [u8; 2] = [0x14u8, 0x14u8];
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(
+            catalog,
+            arena_buffer,
+            layout,
+            107u32,
+            |stepper|::stepper_source(catalog, arena_buffer, layout, "ret 0x1: ret"),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 13),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 2)
+        ),
+        |stepper|::stepper_c1(catalog, arena_buffer, layout, |encoding|::R_SUCCESS, |stepper|::stepper_byte_list(catalog, arena_buffer, layout, @o_rr[..])),
+        check
+    );
+}
+
+machine group_encode_negative(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable |stepper|::StepperLayout,
+    check: @mutable EquationCheck
+) {
+    let r_inv: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::R_INVALID);
+    let r_exh: u32 = |stepper|::stepper_c0(catalog, arena_buffer, layout, |encoding|::R_EXHAUSTED);
+    let z0: [u8; 1] = [0u8];
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(
+            catalog,
+            arena_buffer,
+            layout,
+            107u32,
+            |stepper|::stepper_source(catalog, arena_buffer, layout, @z0[..]),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 1),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0)
+        ),
+        r_inv,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(
+            catalog,
+            arena_buffer,
+            layout,
+            107u32,
+            |stepper|::stepper_source(catalog, arena_buffer, layout, "zz"),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 2),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0)
+        ),
+        r_inv,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(
+            catalog,
+            arena_buffer,
+            layout,
+            107u32,
+            |stepper|::stepper_source(catalog, arena_buffer, layout, "imp"),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 3),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0)
+        ),
+        r_inv,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(
+            catalog,
+            arena_buffer,
+            layout,
+            107u32,
+            |stepper|::stepper_source(catalog, arena_buffer, layout, "ret 0x2: ret"),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 13),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 2)
+        ),
+        r_inv,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(
+            catalog,
+            arena_buffer,
+            layout,
+            107u32,
+            |stepper|::stepper_source(catalog, arena_buffer, layout, "r5"),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 2),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0)
+        ),
+        r_inv,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(
+            catalog,
+            arena_buffer,
+            layout,
+            107u32,
+            |stepper|::stepper_source(catalog, arena_buffer, layout, "imm r5"),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 6),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 2)
+        ),
+        r_inv,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(
+            catalog,
+            arena_buffer,
+            layout,
+            107u32,
+            |stepper|::stepper_source(catalog, arena_buffer, layout, "ret"),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 2),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 1)
+        ),
+        r_exh,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(
+            catalog,
+            arena_buffer,
+            layout,
+            107u32,
+            |stepper|::stepper_source(catalog, arena_buffer, layout, "dw 0x0"),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 6),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 7)
+        ),
+        r_exh,
+        check
+    );
+    verify_eq(
+        catalog,
+        arena_buffer,
+        layout,
+        |stepper|::stepper_f3(
+            catalog,
+            arena_buffer,
+            layout,
+            107u32,
+            |stepper|::stepper_source(catalog, arena_buffer, layout, "ret"),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 3),
+            |stepper|::stepper_word(catalog, arena_buffer, layout, 0)
+        ),
+        r_exh,
+        check
+    );
+}
+
+public machine build_encoder_case(
+    index: u64,
+    definitions: @[u8],
+    request_buffer: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState,
+    expected_buffer: @mutable [u8],
+    expected_state: @mutable |wire_mod|::ByteBufferState
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable catalog: |encoding|::TheoryCatalog = |encoding|::TheoryCatalog { .. };
+    transition |stepper|::parse_gth1(definitions, @mutable catalog) {
+        false -> {
+            expected_state.overflow = true;
+        },
+        true -> {
+            mutable layout: |stepper|::StepperLayout = |stepper|::compute_stepper_layout(65536u64, 262144u64, 131072u64, 131072u64, 1048576u64, 131072u64);
+            transition |stack_mod|::allocate_secondary_byte_arena(layout.total_bytes_needed) {
+                |stack_mod|::SecondaryByteArenaOutcome::Failed -> {
+                    expected_state.overflow = true;
+                },
+                |stack_mod|::SecondaryByteArenaOutcome::Ok { arena } -> {
+                    mutable secondary_arena: |stack_mod|::SecondaryByteArena = move arena;
+                    let arena_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::SecondaryArenaMemory, u8>(@mutable secondary_arena.storage);
+                    |stepper|::reset_stepper(arena_buffer, @mutable layout);
+                    let group_idx: u64 = match index < ENCODER_GROUP_COUNT {
+                        true -> index,
+                        false -> 0
+                    };
+                    let check: EquationCheck = run_encoder_group(group_idx, @catalog, arena_buffer, @mutable layout);
+                    transition index < ENCODER_CASE_COUNT && check.ok && !layout.overflow {
+                        false -> {
+                            |stack_mod|::release_secondary_byte_arena(move secondary_arena);
+                            expected_state.overflow = true;
+                        },
+                        true -> {
+                            emit_case(index, arena_buffer, @mutable layout, definitions, check, request_buffer, request_state, expected_buffer, expected_state);
+                            |stack_mod|::release_secondary_byte_arena(move secondary_arena);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_case(
+        index: u64,
+        arena_buffer: @mutable [u8],
+        layout: @mutable |stepper|::StepperLayout,
+        definitions: @[u8],
+        check: EquationCheck,
+        request_buffer: @mutable [u8],
+        request_state: @mutable |wire_mod|::ByteBufferState,
+        expected_buffer: @mutable [u8],
+        expected_state: @mutable |wire_mod|::ByteBufferState
+    ) {
+        transition index < ENCODER_GROUP_COUNT {
+            true -> {
+                mutable unused_coord: u64 = 0;
+                let empty_words: [u32; 0] = [];
+                let ok_emit: bool = |stepper|::stepper_encode_mutated(
+                    arena_buffer,
+                    layout,
+                    definitions,
+                    check.last_left,
+                    check.last_right,
+                    0u64,
+                    0u64,
+                    @empty_words[..],
+                    0u64,
+                    request_buffer,
+                    request_state,
+                    @mutable unused_coord
+                );
+                match ok_emit {
+                    true -> |wire_mod|::push_checked_expectation(expected_buffer, expected_state, layout.proof_count, encoder_pinned_work(index)),
+                    false -> {
+                        expected_state.overflow = true;
+                    }
+                };
+            },
+            false -> {
+                let mut_idx: u64 = index - ENCODER_GROUP_COUNT;
+                mutable coord: u64 = 0;
+                let empty_words: [u32; 0] = [];
+                let mut_wrong_clause: [u32; 4] = [5u32, 16u32, 21u32, 97u32];
+                let mut_wrong_result: [u32; 4] = [5u32, 6u32, 1u32, 2u32];
+                let mut_forward_premise: [u32; 5] = [3u32, 22u32, 5u32, 9u32, 99u32];
+                let mut_swapped_transitivity: [u32; 5] = [3u32, 22u32, 5u32, 10u32, 9u32];
+                let mut_cong_forward_premise: [u32; 6] = [4u32, 17u32, 22u32, 2u32, 7u32, 40u32];
+                let ok_mut: bool = match mut_idx {
+                    0 ->
+                        |stepper|::stepper_encode_mutated(
+                            arena_buffer,
+                            layout,
+                            definitions,
+                            check.last_left,
+                            check.last_right,
+                            1u64,
+                            7u64,
+                            @mut_wrong_clause[..],
+                            16u64,
+                            request_buffer,
+                            request_state,
+                            @mutable coord
+                        ),
+                    1 ->
+                        |stepper|::stepper_encode_mutated(
+                            arena_buffer,
+                            layout,
+                            definitions,
+                            check.last_left,
+                            check.last_right,
+                            1u64,
+                            1u64,
+                            @mut_wrong_result[..],
+                            12u64,
+                            request_buffer,
+                            request_state,
+                            @mutable coord
+                        ),
+                    2 ->
+                        |stepper|::stepper_encode_mutated(
+                            arena_buffer,
+                            layout,
+                            definitions,
+                            check.last_left,
+                            check.last_right,
+                            1u64,
+                            11u64,
+                            @mut_forward_premise[..],
+                            20u64,
+                            request_buffer,
+                            request_state,
+                            @mutable coord
+                        ),
+                    3 ->
+                        |stepper|::stepper_encode_mutated(
+                            arena_buffer,
+                            layout,
+                            definitions,
+                            check.last_left,
+                            check.last_right,
+                            1u64,
+                            11u64,
+                            @mut_swapped_transitivity[..],
+                            8u64,
+                            request_buffer,
+                            request_state,
+                            @mutable coord
+                        ),
+                    4 ->
+                        |stepper|::stepper_encode_mutated(
+                            arena_buffer,
+                            layout,
+                            definitions,
+                            check.last_left,
+                            check.last_right,
+                            1u64,
+                            8u64,
+                            @mut_cong_forward_premise[..],
+                            24u64,
+                            request_buffer,
+                            request_state,
+                            @mutable coord
+                        ),
+                    5 ->
+                        |stepper|::stepper_encode_mutated(
+                            arena_buffer,
+                            layout,
+                            definitions,
+                            check.last_left,
+                            check.last_right,
+                            2u64,
+                            11u64,
+                            @empty_words[..],
+                            8u64,
+                            request_buffer,
+                            request_state,
+                            @mutable coord
+                        ),
+                    6 ->
+                        |stepper|::stepper_encode_mutated(
+                            arena_buffer,
+                            layout,
+                            definitions,
+                            check.last_left,
+                            check.last_right,
+                            3u64,
+                            0u64,
+                            @empty_words[..],
+                            0u64,
+                            request_buffer,
+                            request_state,
+                            @mutable coord
+                        ),
+                    _ -> false
+                };
+                let code: u64 = match mut_idx == 0 {
+                    true -> 10u64,
+                    false -> 12u64
+                };
+                match ok_mut {
+                    true -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, code, coord, 0u64, 0u64),
+                    false -> {
+                        expected_state.overflow = true;
+                    }
+                };
+            }
+        }
+    }
+}

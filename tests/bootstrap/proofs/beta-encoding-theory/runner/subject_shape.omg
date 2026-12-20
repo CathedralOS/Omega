@@ -1,0 +1,419 @@
+// Full-subject storage/comparison probe over raw source and tape ByteLists.
+
+use gate.omg as runner_gate;
+use {proofs_support}/deep_stack.omg as stack_mod;
+use {proofs_support}/derivation_gate.omg as gate_mod;
+use {proofs_support}/wire.omg as wire_mod;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/console/console.omg;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public machine run_subject_shape(
+    prepared_dir: @[u8],
+    gate_dir: @[u8],
+    checking_dir: @[u8],
+    source_path: @[u8],
+    tape_path: @[u8]
+) -> i32
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    transition blocks? |runner_gate|::prepare_and_emit_dynamic(prepared_dir, gate_dir, checking_dir, false) {
+        |runner_gate|::PreparedGateDynamic::Failed -> 1,
+        |runner_gate|::PreparedGateDynamic::Ok { eval_path, checker, definitions } -> {
+            mutable live_prep: |runner_gate|::PreparedGateDynamic = |runner_gate|::PreparedGateDynamic::Ok {
+                eval_path: move eval_path,
+                checker: move checker,
+                definitions: move definitions
+            };
+            let exit_code: i32 = match blocks? |gate_mod|::read_file_dynamic(source_path) {
+                |stack_mod|::DynamicBufferOutcome::Failed -> 1,
+                |stack_mod|::DynamicBufferOutcome::Ok { buffer as source_buffer } -> {
+                    mutable live_src: |stack_mod|::DynamicBuffer = move source_buffer;
+                    let inner_rc: i32 = match blocks? |gate_mod|::read_file_dynamic(tape_path) {
+                        |stack_mod|::DynamicBufferOutcome::Failed -> 1,
+                        |stack_mod|::DynamicBufferOutcome::Ok { buffer as tape_buffer } -> {
+                            mutable live_tape: |stack_mod|::DynamicBuffer = move tape_buffer;
+                            let run_rc: i32 = blocks? run_loaded(@live_prep, @live_src, @live_tape, source_path, tape_path);
+                            |stack_mod|::release_dynamic_buffer(move live_tape);
+                            run_rc
+                        }
+                    };
+                    |stack_mod|::release_dynamic_buffer(move live_src);
+                    inner_rc
+                }
+            };
+            |runner_gate|::release_prepared_gate(move live_prep);
+            exit_code
+        }
+    }
+
+    machine run_loaded(
+        prep: @|runner_gate|::PreparedGateDynamic,
+        source_buffer: @|stack_mod|::DynamicBuffer,
+        tape_buffer: @|stack_mod|::DynamicBuffer,
+        source_path: @[u8],
+        tape_path: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        match prep {
+            |runner_gate|::PreparedGateDynamic::Failed -> 1,
+            |runner_gate|::PreparedGateDynamic::Ok { eval_path, checker, definitions } -> {
+                let eval_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@eval_path.arena.storage);
+                let chk_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@checker.arena.storage);
+                let defs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@definitions.arena.storage);
+                let src_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@source_buffer.arena.storage);
+                let tape_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@tape_buffer.arena.storage);
+                transition eval_path.length <= eval_raw.length && checker.length <= chk_raw.length && definitions.length <= defs_raw.length && source_buffer.length >= 1
+                        && source_buffer.length <= src_raw.length && tape_buffer.length >= 1 && tape_buffer.length <= tape_raw.length {
+                    false -> 1,
+                    true -> {
+                        let src_slice: @[u8] = src_raw[0..source_buffer.length];
+                        let tape_slice: @[u8] = tape_raw[0..tape_buffer.length];
+                        log_subject_file(source_path, src_slice);
+                        log_subject_file(tape_path, tape_slice);
+                        blocks? with_arena(eval_raw[0..eval_path.length], chk_raw[0..checker.length], defs_raw[0..definitions.length], src_slice, tape_slice)
+                    }
+                }
+            }
+        }
+    }
+
+    machine log_subject_file(
+        path: @[u8],
+        bytes: @[u8]
+    )
+        reaches |proc_auth|::StandardOutput {
+        mutable hex: [u8; 64];
+        let ok_sha: bool = |gate_mod|::sha256_hex(bytes, @mutable hex);
+        |console|::Console::write("subject shape: ");
+        |console|::Console::write(path);
+        |console|::Console::write(" bytes=");
+        |runner_gate|::console_write_u64(bytes.length);
+        |console|::Console::write(" sha256=");
+        match ok_sha {
+            true -> |console|::Console::write_line(@hex[..]),
+            false -> |console|::Console::write_line("error")
+        };
+    }
+
+    machine with_arena(
+        eval_path: @[u8],
+        checker: @[u8],
+        defs: @[u8],
+        source_bytes: @[u8],
+        tape_bytes: @[u8]
+    ) -> i32
+        requires source_bytes.length >= 1 && tape_bytes.length >= 1
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        transition defs.length <= 0xFFFFFFFFu64 && source_bytes.length <= 0xFFFFFFFFu64 && tape_bytes.length <= 0xFFFFFFFFu64 {
+            false -> 1,
+            true -> {
+                let estimated_bytes: u64 = defs.length + ((source_bytes.length + tape_bytes.length) * 64) + 65536;
+                let initial_bytes: u64 = match estimated_bytes < 131072 {
+                    true -> 131072,
+                    false -> estimated_bytes
+                };
+                transition |stack_mod|::allocate_tertiary_byte_arena(initial_bytes) {
+                    |stack_mod|::TertiaryByteArenaOutcome::Failed -> 1,
+                    |stack_mod|::TertiaryByteArenaOutcome::Ok { arena } ->
+                        blocks? run_pair_with_arena(eval_path, checker, defs, source_bytes, tape_bytes, move arena)
+                }
+            }
+        }
+    }
+
+    machine run_pair_with_arena(
+        eval_path: @[u8],
+        checker: @[u8],
+        defs: @[u8],
+        source_bytes: @[u8],
+        tape_bytes: @[u8],
+        arena: |stack_mod|::TertiaryByteArena
+    ) -> i32
+        requires source_bytes.length >= 1 && tape_bytes.length >= 1
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        mutable live_arena: |stack_mod|::TertiaryByteArena = move arena;
+        transition blocks? run_one_growing(eval_path, checker, defs, source_bytes, tape_bytes, false, move live_arena) {
+            |stack_mod|::TertiaryByteArenaOutcome::Failed -> 1,
+            |stack_mod|::TertiaryByteArenaOutcome::Ok { arena as after_first } -> {
+                transition blocks? run_one_growing(eval_path, checker, defs, source_bytes, tape_bytes, true, move after_first) {
+                    |stack_mod|::TertiaryByteArenaOutcome::Failed -> 1,
+                    |stack_mod|::TertiaryByteArenaOutcome::Ok { arena as final_arena } -> {
+                        |stack_mod|::release_tertiary_byte_arena(move final_arena);
+                        |console|::Console::write_line("subject shape: complete raw-byte list comparison only; no encoding proof or artifact admission");
+                        0
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_one_growing(
+        eval_path: @[u8],
+        checker: @[u8],
+        defs: @[u8],
+        source_bytes: @[u8],
+        tape_bytes: @[u8],
+        corrupt: bool,
+        arena: |stack_mod|::TertiaryByteArena
+    ) -> |stack_mod|::TertiaryByteArenaOutcome
+        requires source_bytes.length >= 1 && tape_bytes.length >= 1
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        mutable live_arena: |stack_mod|::TertiaryByteArena = move arena;
+        mutable need_grow: bool = false;
+        let ok: bool = blocks? run_one(eval_path, checker, defs, source_bytes, tape_bytes, corrupt, @mutable live_arena, @mutable need_grow);
+        match ok {
+            true -> |stack_mod|::TertiaryByteArenaOutcome::Ok { arena: move live_arena },
+            false ->
+                match need_grow {
+                    false -> {
+                        |stack_mod|::release_tertiary_byte_arena(move live_arena);
+                        |stack_mod|::TertiaryByteArenaOutcome::Failed
+                    },
+                    true -> {
+                        let next_capacity: u64 = match live_arena.capacity <= 0x7FFFFFFFFFFFFFFFu64 {
+                            true -> live_arena.capacity * 2,
+                            false -> 0
+                        };
+                        transition next_capacity > live_arena.capacity {
+                            false -> {
+                                |stack_mod|::release_tertiary_byte_arena(move live_arena);
+                                |stack_mod|::TertiaryByteArenaOutcome::Failed
+                            },
+                            true -> {
+                                transition |stack_mod|::grow_tertiary_byte_arena(move live_arena, 0u64, next_capacity) {
+                                    |stack_mod|::TertiaryByteArenaOutcome::Failed -> |stack_mod|::TertiaryByteArenaOutcome::Failed,
+                                    |stack_mod|::TertiaryByteArenaOutcome::Ok { arena as grown } ->
+                                        blocks? run_one_growing(eval_path, checker, defs, source_bytes, tape_bytes, corrupt, move grown)
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine run_one(
+        eval_path: @[u8],
+        checker: @[u8],
+        defs: @[u8],
+        source_bytes: @[u8],
+        tape_bytes: @[u8],
+        corrupt: bool,
+        tertiary_arena: @mutable |stack_mod|::TertiaryByteArena,
+        need_grow: @mutable bool
+    ) -> bool
+        requires source_bytes.length >= 1 && tape_bytes.length >= 1
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        let request_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::TertiaryArenaMemory, u8>(@mutable tertiary_arena.storage);
+        mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+        let env_start: u64 = |wire_mod|::begin_envelope(request_buffer, @mutable state);
+        |wire_mod|::push_bytes(request_buffer, @mutable state, defs);
+
+        let prop_start: u64 = state.length;
+        |wire_mod|::push_proposition_header(request_buffer, @mutable state);
+        let owner_count_off: u64 = state.length;
+        |wire_mod|::push_u32_le(request_buffer, @mutable state, 0u32);
+        emit_byte_ctors(request_buffer, @mutable state, 0);
+        |wire_mod|::push_record3(request_buffer, @mutable state, 1u32, 278u32, 0u32);
+        mutable owner_count: u64 = 257;
+        let source_root: u32 = emit_byte_list(request_buffer, @mutable state, source_bytes, false, 0, @mutable owner_count);
+        let tape_root: u32 = emit_byte_list(request_buffer, @mutable state, tape_bytes, false, 0, @mutable owner_count);
+        |wire_mod|::end_table_count(request_buffer, @mutable state, owner_count_off, owner_count);
+        |wire_mod|::push_u32_le(request_buffer, @mutable state, tape_root);
+        |wire_mod|::push_u32_le(request_buffer, @mutable state, tape_root);
+        let prop_bytes: u64 = match
+        state.length >= prop_start {
+            true ->
+            state.length - prop_start, false -> {
+                state.overflow = true;
+                0
+            }
+        }
+        ;
+
+        let cert_start: u64 = state.length;
+        |wire_mod|::push_certificate_header(request_buffer, @mutable state);
+        let witness_count_off: u64 = state.length;
+        |wire_mod|::push_u32_le(request_buffer, @mutable state, 0u32);
+        let witness_terms_start: u64 = state.length;
+        mutable witness_count: u64 = 0;
+        let source_witness: u32 = emit_byte_list(request_buffer, @mutable state, source_bytes, corrupt, owner_count, @mutable witness_count);
+        let tape_witness: u32 = emit_byte_list(request_buffer, @mutable state, tape_bytes, false, owner_count, @mutable witness_count);
+        let witness_terms_bytes: u64 = match
+        state.length >= witness_terms_start {
+            true ->
+            state.length - witness_terms_start, false -> {
+                state.overflow = true;
+                0
+            }
+        }
+        ;
+        |wire_mod|::end_table_count(request_buffer, @mutable state, witness_count_off, witness_count);
+
+        |wire_mod|::push_u32_le(request_buffer, @mutable state, 2u32);
+        |wire_mod|::push_record3(request_buffer, @mutable state, 1u32, source_root, source_witness);
+        |wire_mod|::push_record3(request_buffer, @mutable state, 1u32, tape_root, tape_witness);
+        let cert_bytes: u64 = match
+        state.length >= cert_start {
+            true ->
+            state.length - cert_start, false -> {
+                state.overflow = true;
+                0
+            }
+        }
+        ;
+
+        |wire_mod|::finish_envelope(request_buffer, @mutable state, env_start, defs.length, prop_bytes, cert_bytes);
+
+        transition state.overflow {
+            true -> {
+                $need_grow = true;
+                false
+            },
+            false -> {
+                mutable expected_buffer: [u8; 64];
+                mutable exp_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+                let case_name: @[u8] = match corrupt {
+                    false -> "complete_separate_spines",
+                    true -> "changed_source_head"
+                };
+                match corrupt {
+                    false -> {
+                        match source_bytes.length <= 0xFFFFFFFFu64 && tape_bytes.length <= 0xFFFFFFFFu64 {
+                            true -> {
+                                let sum_len: u64 = source_bytes.length + tape_bytes.length;
+                                let raw_sum: u64 = (4 * sum_len) + 13;
+                                |wire_mod|::push_checked_expectation(@mutable expected_buffer[..], @mutable exp_state, 2u64, raw_sum);
+                            },
+                            false -> {
+                                exp_state.overflow = true;
+                            }
+                        };
+                    },
+                    true -> {
+                        match defs.length <= 0xFFFFFFFFu64 && prop_bytes <= 0xFFFFFFFFu64 && witness_terms_bytes <= 0xFFFFFFFFu64 {
+                            true -> {
+                                let first_right: u64 = 24 + defs.length + prop_bytes + 12 + witness_terms_bytes + 12;
+                                |wire_mod|::push_failure_expectation(@mutable expected_buffer[..], @mutable exp_state, 0x01u8, 12u64, first_right, 0u64, 0u64);
+                            },
+                            false -> {
+                                exp_state.overflow = true;
+                            }
+                        };
+                    }
+                };
+
+                let request_length: u64 = state.length;
+                let exp_len: u64 = exp_state.length;
+                transition !exp_state.overflow && request_length <= request_buffer.length && exp_len <= 64 {
+                    false -> false,
+                    true ->
+                        blocks? |gate_mod|::verify_and_log_case_dynamic(
+                            "subject shape",
+                            "checker",
+                            case_name,
+                            eval_path,
+                            checker,
+                            request_buffer[0..request_length],
+                            @expected_buffer[0..exp_len],
+                            900u64
+                        )
+                }
+            }
+        }
+    }
+
+    machine emit_byte_ctors(
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState,
+        byte_index: u64
+    )
+        requires byte_index <= 256
+        terminates by 256 - byte_index {
+        transition byte_index < 256 {
+            false -> {},
+            true -> {
+                |wire_mod|::push_record3(buffer, state, 1u32, (byte_index + 1) as u32, 0u32);
+                emit_byte_ctors(buffer, state, byte_index + 1)
+            }
+        }
+    }
+
+    machine emit_byte_list(
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState,
+        raw: @[u8],
+        flip_first: bool,
+        offset: u64,
+        term_count: @mutable u64
+    ) -> u32 {
+        emit_step(buffer, state, raw, flip_first, offset, term_count, raw.length, 257u32)
+
+        machine emit_step(
+            buffer: @mutable [u8],
+            state: @mutable |wire_mod|::ByteBufferState,
+            raw: @[u8],
+            flip_first: bool,
+            offset: u64,
+            term_count: @mutable u64,
+            remaining: u64,
+            tail: u32
+        ) -> u32
+            requires remaining <= raw.length
+            terminates by remaining {
+            transition remaining == 0 {
+                true -> tail,
+                false -> {
+                    let index: u64 = remaining - 1;
+                    let raw_byte: u8 = raw[index];
+                    let byte_value: u64 = match flip_first && index == 0 {
+                        true -> (raw_byte ^ 1u8) as u64,
+                        false -> raw_byte as u64
+                    };
+                    |wire_mod|::push_record5(buffer, state, 1u32, 279u32, 2u32, (byte_value + 1) as u32, tail);
+                    let current_count: u64 = $term_count;
+                    transition current_count < 0xFFFFFFFFu64 && offset <= 0xFFFFFFFFu64 - (current_count + 1) {
+                        false -> {
+                            state.overflow = true;
+                            0u32
+                        },
+                        true -> {
+                            let next_count: u64 = current_count + 1;
+                            $term_count = next_count;
+                            let next_tail: u32 = (offset + next_count) as u32;
+                            emit_step(buffer, state, raw, flip_first, offset, term_count, index, next_tail)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

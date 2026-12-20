@@ -1,0 +1,127 @@
+// Every finite nibble pair with explicit public/helper composition.
+
+use literal_rows.omg;
+use ordering_proofs.omg;
+use {proofs_support}/wire.omg as wire_mod;
+
+public const ORDERING_NIBBLES_CASE_COUNT: u64 = 4;
+
+public machine ordering_nibbles_case_name(
+    index: u64
+) -> @[u8] {
+    match index {
+        0 -> "ordering_all_256_nibble_pairs",
+        1 -> "ordering_nibble_wrong_clause",
+        2 -> "ordering_nibble_reversed",
+        3 -> "ordering_nibble_missing_helper",
+        _ -> ""
+    }
+}
+
+public machine build_ordering_nibbles_case(
+    index: u64,
+    definitions: @[u8],
+    request_buffer: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState,
+    expected_buffer: @mutable [u8],
+    expected_state: @mutable |wire_mod|::ByteBufferState
+) {
+    mutable rows: |literal_rows|::LiteralRows = |literal_rows|::LiteralRows { .. };
+    |literal_rows|::reset_literal_rows(@mutable rows);
+    mutable last_call: u32 = 0u32;
+    mutable last_result: u32 = 0u32;
+    populate_pairs(@mutable rows, 0, @mutable last_call, @mutable last_result);
+
+    match index {
+        0 ->
+            |ordering_proofs|::emit_diagnostic_envelope(
+                definitions,
+                @rows,
+                last_call,
+                last_result,
+                9984u64,
+                request_buffer,
+                request_state,
+                expected_buffer,
+                expected_state
+            ),
+        1 -> {
+            let helper_term: u32 = |literal_rows|::intern_term1(@mutable rows, 2u32, 52u32, |literal_rows|::intern_term0(@mutable rows, 1u32, 274u32));
+            let rep: [u32; 4] = [5u32, helper_term, last_result, 15u32];
+            |ordering_proofs|::emit_mutated_envelope(
+                definitions,
+                @mutable rows,
+                last_call,
+                last_result,
+                767u64,
+                @rep[..],
+                16u64,
+                10u64,
+                request_buffer,
+                request_state,
+                expected_buffer,
+                expected_state
+            );
+        },
+        2 -> {
+            let helper_term: u32 = |literal_rows|::intern_term1(@mutable rows, 2u32, 37u32, |literal_rows|::intern_term0(@mutable rows, 1u32, 260u32));
+            let gt_term: u32 = |literal_rows|::intern_term0(@mutable rows, 1u32, 284u32);
+            let rep: [u32; 4] = [5u32, helper_term, gt_term, 2u32];
+            |ordering_proofs|::emit_mutated_envelope(
+                definitions,
+                @mutable rows,
+                last_call,
+                last_result,
+                5u64,
+                @rep[..],
+                12u64,
+                12u64,
+                request_buffer,
+                request_state,
+                expected_buffer,
+                expected_state
+            );
+        },
+        3 -> {
+            let rep: [u32; 4] = [5u32, last_call, last_result, 16u32];
+            |ordering_proofs|::emit_mutated_envelope(
+                definitions,
+                @mutable rows,
+                last_call,
+                last_result,
+                766u64,
+                @rep[..],
+                12u64,
+                12u64,
+                request_buffer,
+                request_state,
+                expected_buffer,
+                expected_state
+            );
+        },
+        _ -> {
+            expected_state.overflow = true;
+        }
+    }
+
+    machine populate_pairs(
+        rows: @mutable |literal_rows|::LiteralRows,
+        pair_idx: u64,
+        last_call: @mutable u32,
+        last_result: @mutable u32
+    )
+        requires pair_idx <= 256
+        terminates by 256 - pair_idx {
+        transition pair_idx < 256 {
+            false -> {},
+            true -> {
+                let left: u64 = pair_idx / 16;
+                let right: u64 = pair_idx % 16;
+                let nibble_result: |ordering_proofs|::NibbleResult = |ordering_proofs|::append_nibble_rows(rows, left, right);
+                $last_call = nibble_result.call_term;
+                $last_result = nibble_result.result_term;
+                populate_pairs(rows, pair_idx + 1, last_call, last_result)
+            }
+        }
+    }
+}

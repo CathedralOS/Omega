@@ -100,7 +100,7 @@ generic tests alone do not finish P1.
 ## Rule census on the complete certificate
 
 `tests/bootstrap/proofs/beta-encoding-theory/run.sh --full-subject` reproduces
-the full derivation on any python3 host and counts emitted rows per rule:
+the full derivation via Omega and counts emitted rows per rule:
 1,018,733 unfolding, 1,157,751 transitivity, 936,662 congruence, 69,828
 reflexivity, and 0 symmetry rows, with maximum premise depth 204 against the 256
 limit.

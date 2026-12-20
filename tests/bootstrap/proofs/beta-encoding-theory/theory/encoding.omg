@@ -1,0 +1,2497 @@
+// Independent reconstruction of the complete Beta encoder theory section.
+// Builds GTH1 records (constructors 285..361, functions 58..107) in an explicit
+// TheoryCatalog so both `identity.omg` (116,900-byte GTH1 wire section) and
+// `emit_gamma.omg` (Gamma sources under definitions/encoding/) derive from the
+// exact same declarations.
+
+use {proofs_support}/wire.omg as wire_mod;
+
+public const MAX_CTORS: u64 = 512;
+public const MAX_CTOR_ARGS: u64 = 4096;
+public const MAX_FUNCS: u64 = 128;
+public const MAX_FN_ARGS: u64 = 2048;
+public const MAX_CLAUSES: u64 = 3200;
+public const MAX_TEMPLATES: u64 = 16384;
+public const MAX_TEMPLATE_CHILDREN: u64 = 32768;
+
+// Sort identities 1..18.
+public const BYTE: u32 = 1;
+public const BOOL: u32 = 2;
+public const NIBBLE: u32 = 3;
+public const HEXRESULT: u32 = 4;
+public const WORD: u32 = 5;
+public const BYTELIST: u32 = 6;
+public const WORDRESULT: u32 = 7;
+public const ORDERING: u32 = 8;
+public const SOURCE: u32 = 9;
+public const EXPECT: u32 = 10;
+public const STATUS: u32 = 11;
+public const STATE: u32 = 12;
+public const FRAGMENT: u32 = 13;
+public const SCANRESULT: u32 = 14;
+public const ADMISSION: u32 = 15;
+public const DSTATE: u32 = 16;
+public const TOKENCLASS: u32 = 17;
+public const ENCODERESULT: u32 = 18;
+
+// Existing constructor identities 257..284.
+public const FALSE_CTOR: u32 = 257;
+public const TRUE_CTOR: u32 = 258;
+public const NO_HEX: u32 = 275;
+public const HEX_CTOR: u32 = 276;
+public const WORD_C: u32 = 277;
+public const NIL: u32 = 278;
+public const CONS: u32 = 279;
+public const OVERFLOW: u32 = 280;
+public const WORDVALUE: u32 = 281;
+public const LESS: u32 = 282;
+public const EQUAL: u32 = 283;
+public const GREATER: u32 = 284;
+
+// Existing function identities 1..57 referenced by encoder definitions.
+public const F_SOURCE_BYTE: u32 = 1;
+public const F_SEPARATOR: u32 = 2;
+public const F_COMMENT_END: u32 = 3;
+public const F_HEX_DIGIT: u32 = 4;
+public const F_JOIN_NIBBLES: u32 = 21;
+public const F_HIGH_NIBBLE: u32 = 22;
+public const F_LOW_NIBBLE: u32 = 23;
+public const F_WORD_BYTES: u32 = 24;
+public const F_BYTE_INCREMENT: u32 = 25;
+public const F_IS_MAX_BYTE: u32 = 26;
+public const F_BYTE_CHOOSE: u32 = 27;
+public const F_WORD_SUCCESSOR: u32 = 36;
+public const F_BYTE_COMPARE: u32 = 55;
+public const F_WORD_COMPARE: u32 = 57;
+
+// New constructor identities 285..361.
+public const S_EMPTY: u32 = 285;
+public const S_LEAF: u32 = 286;
+public const S_JOIN: u32 = 287;
+public const E_READY: u32 = 288;
+public const E_R: u32 = 289;
+public const E_X: u32 = 290;
+public const E_RR: u32 = 291;
+public const E_RX: u32 = 292;
+public const E_RRX: u32 = 293;
+public const ST_OK: u32 = 294;
+public const ST_INVALID: u32 = 295;
+public const ST_EXHAUSTED: u32 = 296;
+public const STATE_C: u32 = 297;
+public const F_EMPTY: u32 = 298;
+public const F_CHUNK: u32 = 299;
+public const F_JOIN: u32 = 300;
+public const SR_C: u32 = 301;
+public const A_REJECTED: u32 = 302;
+public const A_EXHAUSTED: u32 = 303;
+public const A_ADMITTED: u32 = 304;
+
+public const D_BAD: u32 = 305;
+public const D_DONE: u32 = 306;
+public const D_R1: u32 = 307;
+public const D_RE: u32 = 308;
+public const D_REA: u32 = 309;
+public const D_RD1: u32 = 310;
+public const D_REG2: u32 = 311;
+public const D_Z1: u32 = 312;
+public const D_ZX: u32 = 313;
+public const D_ZGO: u32 = 314;
+public const D_ZDONE: u32 = 315;
+public const D_A1: u32 = 316;
+public const D_A2: u32 = 317;
+public const D_C1: u32 = 318;
+public const D_C2: u32 = 319;
+public const D_C3: u32 = 320;
+public const D_D1: u32 = 321;
+public const D_DIV: u32 = 322;
+public const D_H1: u32 = 323;
+public const D_H2: u32 = 324;
+public const D_H3: u32 = 325;
+public const D_I1: u32 = 326;
+public const D_I2: u32 = 327;
+public const D_J1: u32 = 328;
+public const D_JMP: u32 = 329;
+public const D_JNZ: u32 = 330;
+public const D_JLT: u32 = 331;
+public const D_JEQ: u32 = 332;
+public const D_L1: u32 = 333;
+public const D_LO: u32 = 334;
+public const D_LOA: u32 = 335;
+public const D_LOD: u32 = 336;
+public const D_LODB: u32 = 337;
+public const D_M1: u32 = 338;
+public const D_MO: u32 = 339;
+public const D_MU: u32 = 340;
+public const D_S1: u32 = 341;
+public const D_SU: u32 = 342;
+public const D_ST: u32 = 343;
+public const D_STO: u32 = 344;
+public const D_STR: u32 = 345;
+public const D_STRE: u32 = 346;
+public const D_STREB: u32 = 347;
+public const D_W1: u32 = 348;
+public const D_W2: u32 = 349;
+public const D_W3: u32 = 350;
+public const D_W4: u32 = 351;
+
+public const T_EMPTY: u32 = 352;
+public const T_INVALID: u32 = 353;
+public const T_DW: u32 = 354;
+public const T_REGISTER: u32 = 355;
+public const T_WORD: u32 = 356;
+public const T_ASSERT: u32 = 357;
+public const T_MNEMONIC: u32 = 358;
+public const R_INVALID: u32 = 359;
+public const R_EXHAUSTED: u32 = 360;
+public const R_SUCCESS: u32 = 361;
+
+public data TheoryCatalog {
+    overflow: bool;
+    sort_count: u32;
+    ctor_count: u64;
+    ctor_arg_used: u64;
+    ctor_sort: [u32; 512];
+    ctor_arity: [u32; 512];
+    ctor_arg_start: [u32; 512];
+    ctor_args: [u32; 4096];
+
+    fn_count: u64;
+    fn_arg_used: u64;
+    fn_result: [u32; 128];
+    fn_argc: [u32; 128];
+    fn_arg_start: [u32; 128];
+    fn_mode: [u32; 128];
+    fn_selected: [u32; 128];
+    fn_clause_start: [u32; 128];
+    fn_clause_count: [u32; 128];
+    fn_args: [u32; 2048];
+
+    clause_count: u64;
+    clause_ctor: [u32; 3200];
+    clause_tmpl_start: [u32; 3200];
+    clause_tmpl_count: [u32; 3200];
+    clause_body: [u32; 3200];
+
+    tmpl_count: u64;
+    tmpl_child_used: u64;
+    tmpl_tag: [u32; 16384];
+    tmpl_sym: [u32; 16384];
+    tmpl_child_start: [u32; 16384];
+    tmpl_child_count: [u32; 16384];
+    tmpl_children: [u32; 32768];
+}
+
+public machine reset_catalog(
+    catalog: @mutable TheoryCatalog
+) {
+    catalog.overflow = false;
+    catalog.sort_count = 0u32;
+    catalog.ctor_count = 0;
+    catalog.ctor_arg_used = 0;
+    catalog.fn_count = 0;
+    catalog.fn_arg_used = 0;
+    catalog.clause_count = 0;
+    catalog.tmpl_count = 0;
+    catalog.tmpl_child_used = 0;
+}
+
+public machine add_constructor(
+    catalog: @mutable TheoryCatalog,
+    sort_id: u32,
+    args: @[u32]
+) {
+    transition !catalog.overflow && catalog.ctor_count < MAX_CTORS && args.length <= MAX_CTOR_ARGS && catalog.ctor_arg_used <= MAX_CTOR_ARGS - args.length {
+        false -> {
+            catalog.overflow = true;
+        },
+        true -> {
+            let index: u64 = catalog.ctor_count;
+            let base: u64 = catalog.ctor_arg_used;
+            copy_u32_to_ctor_args(catalog, base, args, 0);
+            catalog.ctor_sort[index] = sort_id;
+            catalog.ctor_arity[index] = args.length as u32;
+            catalog.ctor_arg_start[index] = base as u32;
+            catalog.ctor_arg_used = base + args.length;
+            catalog.ctor_count = index + 1;
+        }
+    }
+
+    machine copy_u32_to_ctor_args(
+        catalog: @mutable TheoryCatalog,
+        base: u64,
+        args: @[u32],
+        index: u64
+    )
+        requires base <= MAX_CTOR_ARGS && args.length <= MAX_CTOR_ARGS - base && index <= args.length
+        terminates by args.length - index {
+        transition index < args.length {
+            false -> {},
+            true -> {
+                catalog.ctor_args[base + index] = args[index];
+                copy_u32_to_ctor_args(catalog, base, args, index + 1)
+            }
+        }
+    }
+}
+
+public machine add_ctor0(
+    catalog: @mutable TheoryCatalog,
+    sort_id: u32
+) {
+    let empty: [u32; 0] = [];
+    add_constructor(catalog, sort_id, @empty[..]);
+}
+
+public machine add_ctor1(
+    catalog: @mutable TheoryCatalog,
+    sort_id: u32,
+    arg0: u32
+) {
+    let args: [u32; 1] = [arg0];
+    add_constructor(catalog, sort_id, @args[..]);
+}
+
+public machine add_ctor2(
+    catalog: @mutable TheoryCatalog,
+    sort_id: u32,
+    arg0: u32,
+    arg1: u32
+) {
+    let args: [u32; 2] = [arg0, arg1];
+    add_constructor(catalog, sort_id, @args[..]);
+}
+
+public machine add_ctor8_same(
+    catalog: @mutable TheoryCatalog,
+    sort_id: u32,
+    arg_sort: u32
+) {
+    let args: [u32; 8] = [
+        arg_sort,
+        arg_sort,
+        arg_sort,
+        arg_sort,
+        arg_sort,
+        arg_sort,
+        arg_sort,
+        arg_sort
+    ];
+    add_constructor(catalog, sort_id, @args[..]);
+}
+
+public machine begin_function(
+    catalog: @mutable TheoryCatalog,
+    result_sort: u32,
+    args: @[u32],
+    mode: u32,
+    selected: u32
+) -> u64 {
+    transition !catalog.overflow && catalog.fn_count < MAX_FUNCS && args.length <= MAX_FN_ARGS && catalog.fn_arg_used <= MAX_FN_ARGS - args.length
+            && catalog.clause_count <= MAX_CLAUSES {
+        false -> {
+            catalog.overflow = true;
+            0
+        },
+        true -> {
+            let function_index: u64 = catalog.fn_count;
+            let base: u64 = catalog.fn_arg_used;
+            copy_fn_args(catalog, base, args, 0);
+            catalog.fn_result[function_index] = result_sort;
+            catalog.fn_argc[function_index] = args.length as u32;
+            catalog.fn_arg_start[function_index] = base as u32;
+            catalog.fn_mode[function_index] = mode;
+            catalog.fn_selected[function_index] = selected;
+            catalog.fn_clause_start[function_index] = catalog.clause_count as u32;
+            catalog.fn_clause_count[function_index] = 0u32;
+            catalog.fn_arg_used = base + args.length;
+            catalog.fn_count = function_index + 1;
+            function_index
+        }
+    }
+
+    machine copy_fn_args(
+        catalog: @mutable TheoryCatalog,
+        base: u64,
+        args: @[u32],
+        index: u64
+    )
+        requires base <= MAX_FN_ARGS && args.length <= MAX_FN_ARGS - base && index <= args.length
+        terminates by args.length - index {
+        transition index < args.length {
+            false -> {},
+            true -> {
+                catalog.fn_args[base + index] = args[index];
+                copy_fn_args(catalog, base, args, index + 1)
+            }
+        }
+    }
+}
+
+public machine begin_clause(
+    catalog: @mutable TheoryCatalog,
+    function_index: u64,
+    constructor_id: u32
+) -> u64 {
+    transition !catalog.overflow && function_index < catalog.fn_count && function_index < MAX_FUNCS && catalog.clause_count < MAX_CLAUSES && catalog.tmpl_count <= MAX_TEMPLATES
+            && catalog.fn_clause_count[function_index] < 3200u32 {
+        false -> {
+            catalog.overflow = true;
+            0
+        },
+        true -> {
+            let clause_idx: u64 = catalog.clause_count;
+            catalog.clause_ctor[clause_idx] = constructor_id;
+            catalog.clause_tmpl_start[clause_idx] = catalog.tmpl_count as u32;
+            catalog.clause_tmpl_count[clause_idx] = 0u32;
+            catalog.clause_body[clause_idx] = 0u32;
+            catalog.clause_count = clause_idx + 1;
+            catalog.fn_clause_count[function_index] = catalog.fn_clause_count[function_index] + 1u32;
+            clause_idx
+        }
+    }
+}
+
+public machine finish_clause(
+    catalog: @mutable TheoryCatalog,
+    clause_idx: u64,
+    body_row: u32
+) {
+    transition !catalog.overflow && clause_idx < catalog.clause_count && clause_idx < MAX_CLAUSES && catalog.tmpl_count <= MAX_TEMPLATES {
+        false -> {
+            catalog.overflow = true;
+        },
+        true -> {
+            let start: u64 = catalog.clause_tmpl_start[clause_idx] as u64;
+            transition start <= catalog.tmpl_count {
+                false -> {
+                    catalog.overflow = true;
+                },
+                true -> {
+                    catalog.clause_tmpl_count[clause_idx] = (catalog.tmpl_count - start) as u32;
+                    catalog.clause_body[clause_idx] = body_row;
+                }
+            }
+        }
+    }
+}
+
+public machine row_push(
+    catalog: @mutable TheoryCatalog,
+    clause_idx: u64,
+    tag: u32,
+    symbol: u32,
+    children: @[u32]
+) -> u32 {
+    transition !catalog.overflow && clause_idx < catalog.clause_count && clause_idx < MAX_CLAUSES && catalog.tmpl_count < MAX_TEMPLATES && children.length <= MAX_TEMPLATE_CHILDREN
+            && catalog.tmpl_child_used <= MAX_TEMPLATE_CHILDREN - children.length {
+        false -> {
+            catalog.overflow = true;
+            0u32
+        },
+        true -> {
+            let tmpl_idx: u64 = catalog.tmpl_count;
+            let start: u64 = catalog.clause_tmpl_start[clause_idx] as u64;
+            let child_base: u64 = catalog.tmpl_child_used;
+            copy_children(catalog, child_base, children, 0);
+            catalog.tmpl_tag[tmpl_idx] = tag;
+            catalog.tmpl_sym[tmpl_idx] = symbol;
+            catalog.tmpl_child_start[tmpl_idx] = child_base as u32;
+            catalog.tmpl_child_count[tmpl_idx] = children.length as u32;
+            catalog.tmpl_child_used = child_base + children.length;
+            catalog.tmpl_count = tmpl_idx + 1;
+            transition tmpl_idx >= start {
+                true -> ((tmpl_idx - start) + 1) as u32,
+                false -> {
+                    catalog.overflow = true;
+                    0u32
+                }
+            }
+        }
+    }
+
+    machine copy_children(
+        catalog: @mutable TheoryCatalog,
+        base: u64,
+        children: @[u32],
+        index: u64
+    )
+        requires base <= MAX_TEMPLATE_CHILDREN && children.length <= MAX_TEMPLATE_CHILDREN - base && index <= children.length
+        terminates by children.length - index {
+        transition index < children.length {
+            false -> {},
+            true -> {
+                catalog.tmpl_children[base + index] = children[index];
+                copy_children(catalog, base, children, index + 1)
+            }
+        }
+    }
+}
+
+public machine row_var(
+    catalog: @mutable TheoryCatalog,
+    clause_idx: u64,
+    slot: u32
+) -> u32 {
+    let empty: [u32; 0] = [];
+    row_push(catalog, clause_idx, 0u32, slot, @empty[..])
+}
+
+public machine row_const(
+    catalog: @mutable TheoryCatalog,
+    clause_idx: u64,
+    ctor: u32
+) -> u32 {
+    let empty: [u32; 0] = [];
+    row_push(catalog, clause_idx, 1u32, ctor, @empty[..])
+}
+
+public machine row_capp1(
+    catalog: @mutable TheoryCatalog,
+    clause_idx: u64,
+    ctor: u32,
+    c0: u32
+) -> u32 {
+    let children: [u32; 1] = [c0];
+    row_push(catalog, clause_idx, 1u32, ctor, @children[..])
+}
+
+public machine row_capp2(
+    catalog: @mutable TheoryCatalog,
+    clause_idx: u64,
+    ctor: u32,
+    c0: u32,
+    c1: u32
+) -> u32 {
+    let children: [u32; 2] = [c0, c1];
+    row_push(catalog, clause_idx, 1u32, ctor, @children[..])
+}
+
+public machine row_capp6(
+    catalog: @mutable TheoryCatalog,
+    clause_idx: u64,
+    ctor: u32,
+    c0: u32,
+    c1: u32,
+    c2: u32,
+    c3: u32,
+    c4: u32,
+    c5: u32
+) -> u32 {
+    let children: [u32; 6] = [c0, c1, c2, c3, c4, c5];
+    row_push(catalog, clause_idx, 1u32, ctor, @children[..])
+}
+
+public machine row_capp8(
+    catalog: @mutable TheoryCatalog,
+    clause_idx: u64,
+    ctor: u32,
+    c0: u32,
+    c1: u32,
+    c2: u32,
+    c3: u32,
+    c4: u32,
+    c5: u32,
+    c6: u32,
+    c7: u32
+) -> u32 {
+    let children: [u32; 8] = [c0, c1, c2, c3, c4, c5, c6, c7];
+    row_push(catalog, clause_idx, 1u32, ctor, @children[..])
+}
+
+public machine row_fapp1(
+    catalog: @mutable TheoryCatalog,
+    clause_idx: u64,
+    fn_sym: u32,
+    a0: u32
+) -> u32 {
+    let args: [u32; 1] = [a0];
+    row_push(catalog, clause_idx, 2u32, fn_sym, @args[..])
+}
+
+public machine row_fapp2(
+    catalog: @mutable TheoryCatalog,
+    clause_idx: u64,
+    fn_sym: u32,
+    a0: u32,
+    a1: u32
+) -> u32 {
+    let args: [u32; 2] = [a0, a1];
+    row_push(catalog, clause_idx, 2u32, fn_sym, @args[..])
+}
+
+public machine row_fapp3(
+    catalog: @mutable TheoryCatalog,
+    clause_idx: u64,
+    fn_sym: u32,
+    a0: u32,
+    a1: u32,
+    a2: u32
+) -> u32 {
+    let args: [u32; 3] = [a0, a1, a2];
+    row_push(catalog, clause_idx, 2u32, fn_sym, @args[..])
+}
+
+public machine row_fapp4(
+    catalog: @mutable TheoryCatalog,
+    clause_idx: u64,
+    fn_sym: u32,
+    a0: u32,
+    a1: u32,
+    a2: u32,
+    a3: u32
+) -> u32 {
+    let args: [u32; 4] = [a0, a1, a2, a3];
+    row_push(catalog, clause_idx, 2u32, fn_sym, @args[..])
+}
+
+public machine row_fapp6(
+    catalog: @mutable TheoryCatalog,
+    clause_idx: u64,
+    fn_sym: u32,
+    a0: u32,
+    a1: u32,
+    a2: u32,
+    a3: u32,
+    a4: u32,
+    a5: u32
+) -> u32 {
+    let args: [u32; 6] = [a0, a1, a2, a3, a4, a5];
+    row_push(catalog, clause_idx, 2u32, fn_sym, @args[..])
+}
+
+public machine row_fapp7(
+    catalog: @mutable TheoryCatalog,
+    clause_idx: u64,
+    fn_sym: u32,
+    a0: u32,
+    a1: u32,
+    a2: u32,
+    a3: u32,
+    a4: u32,
+    a5: u32,
+    a6: u32
+) -> u32 {
+    let args: [u32; 7] = [a0, a1, a2, a3, a4, a5, a6];
+    row_push(catalog, clause_idx, 2u32, fn_sym, @args[..])
+}
+
+public machine row_fapp9(
+    catalog: @mutable TheoryCatalog,
+    clause_idx: u64,
+    fn_sym: u32,
+    a0: u32,
+    a1: u32,
+    a2: u32,
+    a3: u32,
+    a4: u32,
+    a5: u32,
+    a6: u32,
+    a7: u32,
+    a8: u32
+) -> u32 {
+    let args: [u32; 9] = [a0, a1, a2, a3, a4, a5, a6, a7, a8];
+    row_push(catalog, clause_idx, 2u32, fn_sym, @args[..])
+}
+
+// Deduplicated Byte constructor row within the current clause (matching Rows.byte).
+public machine row_byte(
+    catalog: @mutable TheoryCatalog,
+    clause_idx: u64,
+    byte_value: u32
+) -> u32 {
+    transition clause_idx < catalog.clause_count && clause_idx < MAX_CLAUSES && byte_value <= 255u32 {
+        false -> {
+            catalog.overflow = true;
+            0u32
+        },
+        true -> {
+            let start: u64 = catalog.clause_tmpl_start[clause_idx] as u64;
+            let found: u32 = match start <= MAX_TEMPLATES {
+                true -> find_byte_row(catalog, start, start, byte_value + 1u32),
+                false -> 0u32
+            };
+            transition found != 0u32 {
+                true -> found,
+                false -> row_const(catalog, clause_idx, byte_value + 1u32)
+            }
+        }
+    }
+
+    machine find_byte_row(
+        catalog: @TheoryCatalog,
+        start: u64,
+        cursor: u64,
+        target_sym: u32
+    ) -> u32
+        requires cursor <= MAX_TEMPLATES
+        terminates by MAX_TEMPLATES - cursor {
+        transition cursor < catalog.tmpl_count && cursor < MAX_TEMPLATES && cursor >= start {
+            false -> 0u32,
+            true -> {
+                transition catalog.tmpl_tag[cursor] == 1u32 && catalog.tmpl_sym[cursor] == target_sym && catalog.tmpl_child_count[cursor] == 0u32 {
+                    true -> ((cursor - start) + 1) as u32,
+                    false -> find_byte_row(catalog, start, cursor + 1, target_sym)
+                }
+            }
+        }
+    }
+}
+
+public machine add_const_clause(
+    catalog: @mutable TheoryCatalog,
+    function_index: u64,
+    ctor: u32,
+    result_ctor: u32
+) {
+    let clause_idx: u64 = begin_clause(catalog, function_index, ctor);
+    let body: u32 = row_const(catalog, clause_idx, result_ctor);
+    finish_clause(catalog, clause_idx, body);
+}
+
+public machine add_var_clause(
+    catalog: @mutable TheoryCatalog,
+    function_index: u64,
+    ctor: u32,
+    var_slot: u32
+) {
+    let clause_idx: u64 = begin_clause(catalog, function_index, ctor);
+    let body: u32 = row_var(catalog, clause_idx, var_slot);
+    finish_clause(catalog, clause_idx, body);
+}
+
+// Emit GTH1 wire section bytes for the entire catalog.
+public machine emit_section_bytes(
+    catalog: @TheoryCatalog,
+    buffer: @mutable [u8],
+    state: @mutable |wire_mod|::ByteBufferState
+) {
+    transition catalog.ctor_count <= MAX_CTORS && catalog.fn_count <= MAX_FUNCS {
+        false -> {
+            state.overflow = true;
+        },
+        true -> {
+            |wire_mod|::push_theory_header(buffer, state, catalog.sort_count);
+            |wire_mod|::push_u32_le(buffer, state, catalog.ctor_count as u32);
+            emit_ctors(catalog, 0, buffer, state);
+            |wire_mod|::push_u32_le(buffer, state, catalog.fn_count as u32);
+            emit_fns(catalog, 0, buffer, state);
+        }
+    }
+
+    machine emit_ctors(
+        catalog: @TheoryCatalog,
+        index: u64,
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState
+    )
+        requires index <= MAX_CTORS
+        terminates by MAX_CTORS - index {
+        transition !state.overflow && index < catalog.ctor_count && index < MAX_CTORS {
+            false -> {},
+            true -> {
+                let sort_id: u32 = catalog.ctor_sort[index];
+                let arity: u32 = catalog.ctor_arity[index];
+                let arg_start: u64 = catalog.ctor_arg_start[index] as u64;
+                let record_start: u64 = |wire_mod|::begin_length_prefixed(buffer, state);
+                |wire_mod|::push_u32_le(buffer, state, sort_id);
+                |wire_mod|::push_u32_le(buffer, state, arity);
+                transition arg_start <= MAX_CTOR_ARGS && (arity as u64) <= MAX_CTOR_ARGS - arg_start {
+                    false -> {
+                        state.overflow = true;
+                    },
+                    true -> {
+                        |wire_mod|::push_u32_slice(buffer, state, @catalog.ctor_args[arg_start..(arg_start + (arity as u64))]);
+                        |wire_mod|::end_nested_record(buffer, state, record_start);
+                        emit_ctors(catalog, index + 1, buffer, state)
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_fns(
+        catalog: @TheoryCatalog,
+        function_index: u64,
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState
+    )
+        requires function_index <= MAX_FUNCS
+        terminates by MAX_FUNCS - function_index {
+        transition !state.overflow && function_index < catalog.fn_count && function_index < MAX_FUNCS {
+            false -> {},
+            true -> {
+                let fn_start: u64 = |wire_mod|::begin_length_prefixed(buffer, state);
+                let argc: u32 = catalog.fn_argc[function_index];
+                let arg_start: u64 = catalog.fn_arg_start[function_index] as u64;
+                |wire_mod|::push_u32_le(buffer, state, catalog.fn_result[function_index]);
+                |wire_mod|::push_u32_le(buffer, state, argc);
+                transition arg_start <= MAX_FN_ARGS && (argc as u64) <= MAX_FN_ARGS - arg_start {
+                    false -> {
+                        state.overflow = true;
+                    },
+                    true -> {
+                        |wire_mod|::push_u32_slice(buffer, state, @catalog.fn_args[arg_start..(arg_start + (argc as u64))]);
+                        |wire_mod|::push_u32_le(buffer, state, catalog.fn_mode[function_index]);
+                        |wire_mod|::push_u32_le(buffer, state, catalog.fn_selected[function_index]);
+                        let clause_start: u64 = catalog.fn_clause_start[function_index] as u64;
+                        let clause_count: u64 = catalog.fn_clause_count[function_index] as u64;
+                        |wire_mod|::push_u32_le(buffer, state, clause_count as u32);
+                        transition clause_start <= MAX_CLAUSES && clause_count <= MAX_CLAUSES - clause_start {
+                            false -> {
+                                state.overflow = true;
+                            },
+                            true -> {
+                                emit_clauses(catalog, clause_start, clause_start + clause_count, buffer, state);
+                                |wire_mod|::end_nested_record(buffer, state, fn_start);
+                                emit_fns(catalog, function_index + 1, buffer, state)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_clauses(
+        catalog: @TheoryCatalog,
+        clause_idx: u64,
+        clause_end: u64,
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState
+    )
+        requires clause_idx <= MAX_CLAUSES
+        terminates by MAX_CLAUSES - clause_idx {
+        transition !state.overflow && clause_idx < clause_end && clause_idx < catalog.clause_count && clause_idx < MAX_CLAUSES {
+            false -> {},
+            true -> {
+                let c_start: u64 = |wire_mod|::begin_length_prefixed(buffer, state);
+                |wire_mod|::push_u32_le(buffer, state, catalog.clause_ctor[clause_idx]);
+                let tmpl_start: u64 = catalog.clause_tmpl_start[clause_idx] as u64;
+                let tmpl_count: u64 = catalog.clause_tmpl_count[clause_idx] as u64;
+                |wire_mod|::push_u32_le(buffer, state, tmpl_count as u32);
+                transition tmpl_start <= MAX_TEMPLATES && tmpl_count <= MAX_TEMPLATES - tmpl_start {
+                    false -> {
+                        state.overflow = true;
+                    },
+                    true -> {
+                        emit_tmpls(catalog, tmpl_start, tmpl_start + tmpl_count, buffer, state);
+                        |wire_mod|::push_u32_le(buffer, state, catalog.clause_body[clause_idx]);
+                        |wire_mod|::end_nested_record(buffer, state, c_start);
+                        emit_clauses(catalog, clause_idx + 1, clause_end, buffer, state)
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_tmpls(
+        catalog: @TheoryCatalog,
+        tmpl_idx: u64,
+        tmpl_end: u64,
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState
+    )
+        requires tmpl_idx <= MAX_TEMPLATES
+        terminates by MAX_TEMPLATES - tmpl_idx {
+        transition !state.overflow && tmpl_idx < tmpl_end && tmpl_idx < catalog.tmpl_count && tmpl_idx < MAX_TEMPLATES {
+            false -> {},
+            true -> {
+                let tag: u32 = catalog.tmpl_tag[tmpl_idx];
+                let sym: u32 = catalog.tmpl_sym[tmpl_idx];
+                match tag == 0u32 {
+                    true -> |wire_mod|::push_record2(buffer, state, 0u32, sym),
+                    false -> {
+                        let c_count: u32 = catalog.tmpl_child_count[tmpl_idx];
+                        let c_start: u64 = catalog.tmpl_child_start[tmpl_idx] as u64;
+                        match c_start <= MAX_TEMPLATE_CHILDREN && (c_count as u64) <= MAX_TEMPLATE_CHILDREN - c_start {
+                            false -> {
+                                state.overflow = true;
+                            },
+                            true -> {
+                                let t_start: u64 = |wire_mod|::begin_length_prefixed(buffer, state);
+                                |wire_mod|::push_u32_le(buffer, state, tag);
+                                |wire_mod|::push_u32_le(buffer, state, sym);
+                                |wire_mod|::push_u32_le(buffer, state, c_count);
+                                |wire_mod|::push_u32_slice(buffer, state, @catalog.tmpl_children[c_start..(c_start + (c_count as u64))]);
+                                |wire_mod|::end_nested_record(buffer, state, t_start);
+                            }
+                        }
+                    }
+                };
+                emit_tmpls(catalog, tmpl_idx + 1, tmpl_end, buffer, state)
+            }
+        }
+    }
+}
+
+// Append constructor records 285..361 for sorts 9..18.
+public machine add_new_constructors(
+    catalog: @mutable TheoryCatalog
+) {
+    // Sort 9 (Source): Empty, Leaf(Byte), Join(Source, Source)
+    add_ctor0(catalog, SOURCE);
+    add_ctor1(catalog, SOURCE, BYTE);
+    add_ctor2(catalog, SOURCE, SOURCE, SOURCE);
+    // Sort 10 (Expect): 6 nullaries
+    add_ctor0(catalog, EXPECT);
+    add_ctor0(catalog, EXPECT);
+    add_ctor0(catalog, EXPECT);
+    add_ctor0(catalog, EXPECT);
+    add_ctor0(catalog, EXPECT);
+    add_ctor0(catalog, EXPECT);
+    // Sort 11 (Status): 3 nullaries
+    add_ctor0(catalog, STATUS);
+    add_ctor0(catalog, STATUS);
+    add_ctor0(catalog, STATUS);
+    // Sort 12 (State): 6 fields (Bool, ByteList, Expect, Word, Status, Word)
+    let state_args: [u32; 6] = [BOOL, BYTELIST, EXPECT, WORD, STATUS, WORD];
+    add_constructor(catalog, STATE, @state_args[..]);
+    // Sort 13 (Fragment): Empty, Chunk(ByteList), Join(Fragment, Fragment)
+    add_ctor0(catalog, FRAGMENT);
+    add_ctor1(catalog, FRAGMENT, BYTELIST);
+    add_ctor2(catalog, FRAGMENT, FRAGMENT, FRAGMENT);
+    // Sort 14 (ScanResult): 2 fields (State, Fragment)
+    add_ctor2(catalog, SCANRESULT, STATE, FRAGMENT);
+    // Sort 15 (Admission): Rejected, Exhausted, Admitted(Word)
+    add_ctor0(catalog, ADMISSION);
+    add_ctor0(catalog, ADMISSION);
+    add_ctor1(catalog, ADMISSION, WORD);
+    // Sort 16 (DState): DBad..DW4
+    add_ctor0(catalog, DSTATE);
+    add_ctor1(catalog, DSTATE, TOKENCLASS);
+    add_ctor0(catalog, DSTATE);
+    add_ctor0(catalog, DSTATE);
+    add_ctor0(catalog, DSTATE);
+    add_ctor1(catalog, DSTATE, NIBBLE);
+    add_ctor2(catalog, DSTATE, NIBBLE, NIBBLE);
+    add_ctor0(catalog, DSTATE);
+    add_ctor0(catalog, DSTATE);
+    add_ctor2(catalog, DSTATE, WORD, BYTE);
+    add_ctor1(catalog, DSTATE, WORD);
+    add_nullary_loop(catalog, DSTATE, (D_W4 - D_A1) + 1u32);
+    // Sort 17 (TokenClass): 3 nullaries, Register(Byte), Word(Word), Assert(Word), Mnemonic(Byte, Expect)
+    add_ctor0(catalog, TOKENCLASS);
+    add_ctor0(catalog, TOKENCLASS);
+    add_ctor0(catalog, TOKENCLASS);
+    add_ctor1(catalog, TOKENCLASS, BYTE);
+    add_ctor1(catalog, TOKENCLASS, WORD);
+    add_ctor1(catalog, TOKENCLASS, WORD);
+    add_ctor2(catalog, TOKENCLASS, BYTE, EXPECT);
+    // Sort 18 (EncodeResult): Invalid, Exhausted, Success(ByteList)
+    add_ctor0(catalog, ENCODERESULT);
+    add_ctor0(catalog, ENCODERESULT);
+    add_ctor1(catalog, ENCODERESULT, BYTELIST);
+
+    machine add_nullary_loop(
+        catalog: @mutable TheoryCatalog,
+        sort_id: u32,
+        remaining: u32
+    )
+        terminates by remaining {
+        transition remaining > 0u32 {
+            false -> {},
+            true -> {
+                add_ctor0(catalog, sort_id);
+                add_nullary_loop(catalog, sort_id, remaining - 1u32)
+            }
+        }
+    }
+}
+
+machine add_ordering_predicate(
+    catalog: @mutable TheoryCatalog,
+    match_ctor: u32
+) {
+    let args: [u32; 1] = [ORDERING];
+    let function_index: u64 = begin_function(catalog, BOOL, @args[..], 1u32, 0u32);
+    add_const_clause(
+        catalog,
+        function_index,
+        LESS,
+        match LESS == match_ctor {
+            true -> TRUE_CTOR,
+            false -> FALSE_CTOR
+        }
+    );
+    add_const_clause(
+        catalog,
+        function_index,
+        EQUAL,
+        match EQUAL == match_ctor {
+            true -> TRUE_CTOR,
+            false -> FALSE_CTOR
+        }
+    );
+    add_const_clause(
+        catalog,
+        function_index,
+        GREATER,
+        match GREATER == match_ctor {
+            true -> TRUE_CTOR,
+            false -> FALSE_CTOR
+        }
+    );
+}
+
+machine add_choose_bool(
+    catalog: @mutable TheoryCatalog,
+    result_sort: u32
+) {
+    let args: [u32; 3] = [BOOL, result_sort, result_sort];
+    let function_index: u64 = begin_function(catalog, result_sort, @args[..], 1u32, 0u32);
+    add_var_clause(catalog, function_index, FALSE_CTOR, 2u32);
+    add_var_clause(catalog, function_index, TRUE_CTOR, 1u32);
+}
+
+machine add_choose_order(
+    catalog: @mutable TheoryCatalog,
+    result_sort: u32,
+    on_less: u32,
+    on_equal: u32,
+    on_greater: u32
+) {
+    let args: [u32; 3] = [ORDERING, result_sort, result_sort];
+    let function_index: u64 = begin_function(catalog, result_sort, @args[..], 1u32, 0u32);
+    add_var_clause(catalog, function_index, LESS, on_less);
+    add_var_clause(catalog, function_index, EQUAL, on_equal);
+    add_var_clause(catalog, function_index, GREATER, on_greater);
+}
+
+machine add_choose_expect(
+    catalog: @mutable TheoryCatalog,
+    result_sort: u32
+) {
+    let args: [u32; 7] = [
+        EXPECT,
+        result_sort,
+        result_sort,
+        result_sort,
+        result_sort,
+        result_sort,
+        result_sort
+    ];
+    let function_index: u64 = begin_function(catalog, result_sort, @args[..], 1u32, 0u32);
+    add_var_clause(catalog, function_index, E_READY, 1u32);
+    add_var_clause(catalog, function_index, E_R, 2u32);
+    add_var_clause(catalog, function_index, E_X, 3u32);
+    add_var_clause(catalog, function_index, E_RR, 4u32);
+    add_var_clause(catalog, function_index, E_RX, 5u32);
+    add_var_clause(catalog, function_index, E_RRX, 6u32);
+}
+
+machine row_mnemonic(
+    catalog: @mutable TheoryCatalog,
+    clause_idx: u64,
+    opcode: u32,
+    expect_ctor: u32
+) -> u32 {
+    let opcode_row: u32 = row_byte(catalog, clause_idx, opcode);
+    let exp_row: u32 = row_const(catalog, clause_idx, expect_ctor);
+    row_capp2(catalog, clause_idx, T_MNEMONIC, opcode_row, exp_row)
+}
+
+machine row_zero_word(
+    catalog: @mutable TheoryCatalog,
+    clause_idx: u64
+) -> u32 {
+    let zero_byte: u32 = row_byte(catalog, clause_idx, 0u32);
+    row_capp8(catalog, clause_idx, WORD_C, zero_byte, zero_byte, zero_byte, zero_byte, zero_byte, zero_byte, zero_byte, zero_byte)
+}
+
+machine row_letter_step(
+    catalog: @mutable TheoryCatalog,
+    clause_idx: u64,
+    byte_row: u32,
+    letter: u32,
+    target_row: u32,
+    fallback_row: u32
+) -> u32 {
+    let l_byte: u32 = row_byte(catalog, clause_idx, letter);
+    let cond: u32 = row_fapp2(catalog, clause_idx, 60u32, byte_row, l_byte);
+    row_fapp3(catalog, clause_idx, 62u32, cond, target_row, fallback_row)
+}
+
+machine row_done_mnemonic(
+    catalog: @mutable TheoryCatalog,
+    clause_idx: u64,
+    opcode: u32,
+    expect_ctor: u32
+) -> u32 {
+    let mn: u32 = row_mnemonic(catalog, clause_idx, opcode, expect_ctor);
+    row_capp1(catalog, clause_idx, D_DONE, mn)
+}
+
+machine build_emit_count_overflow(
+    catalog: @mutable TheoryCatalog,
+    function_index: u64
+) {
+    let clause_idx: u64 = begin_clause(catalog, function_index, OVERFLOW);
+    let comment: u32 = row_var(catalog, clause_idx, 3u32);
+    let expect: u32 = row_var(catalog, clause_idx, 4u32);
+    let count: u32 = row_var(catalog, clause_idx, 5u32);
+    let limit: u32 = row_var(catalog, clause_idx, 7u32);
+    let fragment: u32 = row_var(catalog, clause_idx, 8u32);
+    let pending: u32 = row_const(catalog, clause_idx, NIL);
+    let failed: u32 = row_const(catalog, clause_idx, ST_EXHAUSTED);
+    let exhausted: u32 = row_capp6(catalog, clause_idx, STATE_C, comment, pending, expect, count, failed, limit);
+    let body: u32 = row_capp2(catalog, clause_idx, SR_C, exhausted, fragment);
+    finish_clause(catalog, clause_idx, body);
+}
+
+machine build_emit_count_body(
+    catalog: @mutable TheoryCatalog,
+    function_index: u64,
+    is_word: bool
+) {
+    let clause_idx: u64 = begin_clause(catalog, function_index, WORDVALUE);
+    let emitted_value: u32 = row_var(catalog, clause_idx, 1u32);
+    let nxt: u32 = row_var(catalog, clause_idx, 2u32);
+    let comment: u32 = row_var(catalog, clause_idx, 3u32);
+    let expect: u32 = row_var(catalog, clause_idx, 4u32);
+    let count: u32 = row_var(catalog, clause_idx, 5u32);
+    let status: u32 = row_var(catalog, clause_idx, 6u32);
+    let limit: u32 = row_var(catalog, clause_idx, 7u32);
+    let fragment: u32 = row_var(catalog, clause_idx, 8u32);
+    let new_count: u32 = row_var(catalog, clause_idx, 9u32);
+    let compared: u32 = row_fapp2(catalog, clause_idx, F_WORD_COMPARE, new_count, limit);
+    let pending: u32 = row_const(catalog, clause_idx, NIL);
+    let failed: u32 = row_const(catalog, clause_idx, ST_EXHAUSTED);
+    let exhausted: u32 = row_capp6(catalog, clause_idx, STATE_C, comment, pending, expect, count, failed, limit);
+    let exhausted_result: u32 = row_capp2(catalog, clause_idx, SR_C, exhausted, fragment);
+    let kept: u32 = row_capp6(catalog, clause_idx, STATE_C, comment, pending, nxt, new_count, status, limit);
+    let chunk: u32 = match is_word {
+        false -> {
+            let nil_row: u32 = row_const(catalog, clause_idx, NIL);
+            let list_row: u32 = row_capp2(catalog, clause_idx, CONS, emitted_value, nil_row);
+            row_capp1(catalog, clause_idx, F_CHUNK, list_row)
+        },
+        true -> {
+            let bytes_row: u32 = row_fapp1(catalog, clause_idx, F_WORD_BYTES, emitted_value);
+            row_capp1(catalog, clause_idx, F_CHUNK, bytes_row)
+        }
+    };
+    let grown: u32 = row_capp2(catalog, clause_idx, F_JOIN, fragment, chunk);
+    let kept_result: u32 = row_capp2(catalog, clause_idx, SR_C, kept, grown);
+    let body: u32 = row_fapp3(catalog, clause_idx, 65u32, compared, exhausted_result, kept_result);
+    finish_clause(catalog, clause_idx, body);
+}
+
+// Append encoder function declarations 58..107 in exact wire order.
+public machine add_new_functions(
+    catalog: @mutable TheoryCatalog
+) {
+    // 58, 59
+    add_ordering_predicate(catalog, EQUAL);
+    add_ordering_predicate(catalog, LESS);
+
+    // 60 byte_equal
+    match true {
+        true -> {
+            let args60: [u32; 2] = [BYTE, BYTE];
+            let f60: u64 = begin_function(catalog, BOOL, @args60[..], 0u32, 0u32);
+            let c60: u64 = begin_clause(catalog, f60, 0u32);
+            let left: u32 = row_var(catalog, c60, 0u32);
+            let right: u32 = row_var(catalog, c60, 1u32);
+            let cmp: u32 = row_fapp2(catalog, c60, F_BYTE_COMPARE, left, right);
+            let body60: u32 = row_fapp1(catalog, c60, 58u32, cmp);
+            finish_clause(catalog, c60, body60);
+        }
+    };
+
+    // 61 is_nil
+    match true {
+        true -> {
+            let args61: [u32; 1] = [BYTELIST];
+            let f61: u64 = begin_function(catalog, BOOL, @args61[..], 1u32, 0u32);
+            add_const_clause(catalog, f61, NIL, TRUE_CTOR);
+            add_const_clause(catalog, f61, CONS, FALSE_CTOR);
+        }
+    };
+
+    // 62..67
+    add_choose_bool(catalog, DSTATE);
+    add_choose_bool(catalog, SCANRESULT);
+    add_choose_order(catalog, SCANRESULT, 2u32, 1u32, 2u32);
+    add_choose_order(catalog, SCANRESULT, 2u32, 2u32, 1u32);
+    add_choose_order(catalog, ENCODERESULT, 2u32, 2u32, 1u32);
+    add_choose_bool(catalog, ADMISSION);
+
+    // 68 adm_of_word
+    match true {
+        true -> {
+            let args68: [u32; 1] = [WORDRESULT];
+            let f68: u64 = begin_function(catalog, ADMISSION, @args68[..], 1u32, 0u32);
+            add_const_clause(catalog, f68, OVERFLOW, A_EXHAUSTED);
+            let c68: u64 = begin_clause(catalog, f68, WORDVALUE);
+            let v68: u32 = row_var(catalog, c68, 1u32);
+            let b68: u32 = row_capp1(catalog, c68, A_ADMITTED, v68);
+            finish_clause(catalog, c68, b68);
+        }
+    };
+
+    // 69 rev_onto
+    match true {
+        true -> {
+            let args69: [u32; 2] = [BYTELIST, BYTELIST];
+            let f69: u64 = begin_function(catalog, BYTELIST, @args69[..], 1u32, 1u32);
+            add_var_clause(catalog, f69, NIL, 0u32);
+            let c69: u64 = begin_clause(catalog, f69, CONS);
+            let acc69: u32 = row_var(catalog, c69, 0u32);
+            let head69: u32 = row_var(catalog, c69, 2u32);
+            let tail69: u32 = row_var(catalog, c69, 3u32);
+            let pushed69: u32 = row_capp2(catalog, c69, CONS, head69, acc69);
+            let b69: u32 = row_fapp2(catalog, c69, 69u32, pushed69, tail69);
+            finish_clause(catalog, c69, b69);
+        }
+    };
+
+    // 70 append
+    match true {
+        true -> {
+            let args70: [u32; 2] = [BYTELIST, BYTELIST];
+            let f70: u64 = begin_function(catalog, BYTELIST, @args70[..], 1u32, 0u32);
+            add_var_clause(catalog, f70, NIL, 1u32);
+            let c70: u64 = begin_clause(catalog, f70, CONS);
+            let tail70: u32 = row_var(catalog, c70, 1u32);
+            let head70: u32 = row_var(catalog, c70, 2u32);
+            let rest70: u32 = row_var(catalog, c70, 3u32);
+            let app70: u32 = row_fapp2(catalog, c70, 70u32, rest70, tail70);
+            let b70: u32 = row_capp2(catalog, c70, CONS, head70, app70);
+            finish_clause(catalog, c70, b70);
+        }
+    };
+
+    // 71 flatten
+    match true {
+        true -> {
+            let args71: [u32; 2] = [FRAGMENT, BYTELIST];
+            let f71: u64 = begin_function(catalog, BYTELIST, @args71[..], 1u32, 0u32);
+            add_var_clause(catalog, f71, F_EMPTY, 1u32);
+            let c71a: u64 = begin_clause(catalog, f71, F_CHUNK);
+            let t71a: u32 = row_var(catalog, c71a, 1u32);
+            let ch71a: u32 = row_var(catalog, c71a, 2u32);
+            let b71a: u32 = row_fapp2(catalog, c71a, 70u32, ch71a, t71a);
+            finish_clause(catalog, c71a, b71a);
+            let c71b: u64 = begin_clause(catalog, f71, F_JOIN);
+            let t71b: u32 = row_var(catalog, c71b, 1u32);
+            let l71b: u32 = row_var(catalog, c71b, 2u32);
+            let r71b: u32 = row_var(catalog, c71b, 3u32);
+            let in71b: u32 = row_fapp2(catalog, c71b, 71u32, r71b, t71b);
+            let b71b: u32 = row_fapp2(catalog, c71b, 71u32, l71b, in71b);
+            finish_clause(catalog, c71b, b71b);
+        }
+    };
+
+    // 72 admit_leaf
+    match true {
+        true -> {
+            let args72: [u32; 2] = [BYTE, ADMISSION];
+            let f72: u64 = begin_function(catalog, ADMISSION, @args72[..], 1u32, 1u32);
+            add_const_clause(catalog, f72, A_REJECTED, A_REJECTED);
+            add_const_clause(catalog, f72, A_EXHAUSTED, A_EXHAUSTED);
+            let c72: u64 = begin_clause(catalog, f72, A_ADMITTED);
+            let b72: u32 = row_var(catalog, c72, 0u32);
+            let cnt72: u32 = row_var(catalog, c72, 2u32);
+            let adm72: u32 = row_fapp1(catalog, c72, F_SOURCE_BYTE, b72);
+            let succ72: u32 = row_fapp1(catalog, c72, F_WORD_SUCCESSOR, cnt72);
+            let cntd72: u32 = row_fapp1(catalog, c72, 68u32, succ72);
+            let rej72: u32 = row_const(catalog, c72, A_REJECTED);
+            let body72: u32 = row_fapp3(catalog, c72, 67u32, adm72, cntd72, rej72);
+            finish_clause(catalog, c72, body72);
+        }
+    };
+
+    // 73 admit
+    match true {
+        true -> {
+            let args73: [u32; 2] = [ADMISSION, SOURCE];
+            let f73: u64 = begin_function(catalog, ADMISSION, @args73[..], 1u32, 1u32);
+            add_var_clause(catalog, f73, S_EMPTY, 0u32);
+            let c73a: u64 = begin_clause(catalog, f73, S_LEAF);
+            let acc73a: u32 = row_var(catalog, c73a, 0u32);
+            let lb73a: u32 = row_var(catalog, c73a, 2u32);
+            let leaf73a: u32 = row_fapp2(catalog, c73a, 72u32, lb73a, acc73a);
+            finish_clause(catalog, c73a, leaf73a);
+            let c73b: u64 = begin_clause(catalog, f73, S_JOIN);
+            let acc73b: u32 = row_var(catalog, c73b, 0u32);
+            let l73b: u32 = row_var(catalog, c73b, 2u32);
+            let r73b: u32 = row_var(catalog, c73b, 3u32);
+            let first73b: u32 = row_fapp2(catalog, c73b, 73u32, acc73b, l73b);
+            let joined73b: u32 = row_fapp2(catalog, c73b, 73u32, first73b, r73b);
+            finish_clause(catalog, c73b, joined73b);
+        }
+    };
+
+    // 74 shift_in
+    match true {
+        true -> {
+            let args74: [u32; 2] = [WORD, NIBBLE];
+            let f74: u64 = begin_function(catalog, WORD, @args74[..], 1u32, 0u32);
+            let c74: u64 = begin_clause(catalog, f74, WORD_C);
+            let d2: u32 = row_var(catalog, c74, 2u32);
+            let d3: u32 = row_var(catalog, c74, 3u32);
+            let d4: u32 = row_var(catalog, c74, 4u32);
+            let d5: u32 = row_var(catalog, c74, 5u32);
+            let d6: u32 = row_var(catalog, c74, 6u32);
+            let d7: u32 = row_var(catalog, c74, 7u32);
+            let d8: u32 = row_var(catalog, c74, 8u32);
+            let d9: u32 = row_var(catalog, c74, 9u32);
+            let nib74: u32 = row_var(catalog, c74, 1u32);
+            let lo0: u32 = row_fapp1(catalog, c74, F_LOW_NIBBLE, d2);
+            let lo1: u32 = row_fapp1(catalog, c74, F_LOW_NIBBLE, d3);
+            let lo2: u32 = row_fapp1(catalog, c74, F_LOW_NIBBLE, d4);
+            let lo3: u32 = row_fapp1(catalog, c74, F_LOW_NIBBLE, d5);
+            let lo4: u32 = row_fapp1(catalog, c74, F_LOW_NIBBLE, d6);
+            let lo5: u32 = row_fapp1(catalog, c74, F_LOW_NIBBLE, d7);
+            let lo6: u32 = row_fapp1(catalog, c74, F_LOW_NIBBLE, d8);
+            let lo7: u32 = row_fapp1(catalog, c74, F_LOW_NIBBLE, d9);
+            let hi0: u32 = row_fapp1(catalog, c74, F_HIGH_NIBBLE, d2);
+            let hi1: u32 = row_fapp1(catalog, c74, F_HIGH_NIBBLE, d3);
+            let hi2: u32 = row_fapp1(catalog, c74, F_HIGH_NIBBLE, d4);
+            let hi3: u32 = row_fapp1(catalog, c74, F_HIGH_NIBBLE, d5);
+            let hi4: u32 = row_fapp1(catalog, c74, F_HIGH_NIBBLE, d6);
+            let hi5: u32 = row_fapp1(catalog, c74, F_HIGH_NIBBLE, d7);
+            let hi6: u32 = row_fapp1(catalog, c74, F_HIGH_NIBBLE, d8);
+            let j0: u32 = row_fapp2(catalog, c74, F_JOIN_NIBBLES, lo0, nib74);
+            let j1: u32 = row_fapp2(catalog, c74, F_JOIN_NIBBLES, lo1, hi0);
+            let j2: u32 = row_fapp2(catalog, c74, F_JOIN_NIBBLES, lo2, hi1);
+            let j3: u32 = row_fapp2(catalog, c74, F_JOIN_NIBBLES, lo3, hi2);
+            let j4: u32 = row_fapp2(catalog, c74, F_JOIN_NIBBLES, lo4, hi3);
+            let j5: u32 = row_fapp2(catalog, c74, F_JOIN_NIBBLES, lo5, hi4);
+            let j6: u32 = row_fapp2(catalog, c74, F_JOIN_NIBBLES, lo6, hi5);
+            let j7: u32 = row_fapp2(catalog, c74, F_JOIN_NIBBLES, lo7, hi6);
+            let b74: u32 = row_capp8(catalog, c74, WORD_C, j0, j1, j2, j3, j4, j5, j6, j7);
+            finish_clause(catalog, c74, b74);
+        }
+    };
+
+    // 75 dr1_hex
+    match true {
+        true -> {
+            let args75: [u32; 1] = [HEXRESULT];
+            let f75: u64 = begin_function(catalog, DSTATE, @args75[..], 1u32, 0u32);
+            add_const_clause(catalog, f75, NO_HEX, D_BAD);
+            let c75: u64 = begin_clause(catalog, f75, HEX_CTOR);
+            let n75: u32 = row_var(catalog, c75, 1u32);
+            let b75: u32 = row_capp1(catalog, c75, D_RD1, n75);
+            finish_clause(catalog, c75, b75);
+        }
+    };
+
+    // 76 dre_hex
+    match true {
+        true -> {
+            let args76: [u32; 1] = [HEXRESULT];
+            let f76: u64 = begin_function(catalog, DSTATE, @args76[..], 1u32, 0u32);
+            add_const_clause(catalog, f76, NO_HEX, D_BAD);
+            let c76: u64 = begin_clause(catalog, f76, HEX_CTOR);
+            let first76: u32 = row_const(catalog, c76, 259u32 + 14u32);
+            let n76: u32 = row_var(catalog, c76, 1u32);
+            let b76: u32 = row_capp2(catalog, c76, D_REG2, first76, n76);
+            finish_clause(catalog, c76, b76);
+        }
+    };
+
+    // 77 drd1_hex
+    match true {
+        true -> {
+            let args77: [u32; 2] = [HEXRESULT, NIBBLE];
+            let f77: u64 = begin_function(catalog, DSTATE, @args77[..], 1u32, 0u32);
+            add_const_clause(catalog, f77, NO_HEX, D_BAD);
+            let c77: u64 = begin_clause(catalog, f77, HEX_CTOR);
+            let first77: u32 = row_var(catalog, c77, 1u32);
+            let second77: u32 = row_var(catalog, c77, 2u32);
+            let b77: u32 = row_capp2(catalog, c77, D_REG2, first77, second77);
+            finish_clause(catalog, c77, b77);
+        }
+    };
+
+    // 78 dzx_hex
+    match true {
+        true -> {
+            let args78: [u32; 1] = [HEXRESULT];
+            let f78: u64 = begin_function(catalog, DSTATE, @args78[..], 1u32, 0u32);
+            add_const_clause(catalog, f78, NO_HEX, D_BAD);
+            let c78: u64 = begin_clause(catalog, f78, HEX_CTOR);
+            let zw78: u32 = row_zero_word(catalog, c78);
+            let nib78: u32 = row_var(catalog, c78, 1u32);
+            let shifted78: u32 = row_fapp2(catalog, c78, 74u32, zw78, nib78);
+            let one78: u32 = row_byte(catalog, c78, 1u32);
+            let b78: u32 = row_capp2(catalog, c78, D_ZGO, shifted78, one78);
+            finish_clause(catalog, c78, b78);
+        }
+    };
+
+    // 79 dzgo_hex
+    match true {
+        true -> {
+            let args79: [u32; 4] = [HEXRESULT, BYTE, WORD, BYTE];
+            let f79: u64 = begin_function(catalog, DSTATE, @args79[..], 1u32, 0u32);
+            let c79a: u64 = begin_clause(catalog, f79, NO_HEX);
+            let scanned79: u32 = row_var(catalog, c79a, 1u32);
+            let word79: u32 = row_var(catalog, c79a, 2u32);
+            let count79: u32 = row_var(catalog, c79a, 3u32);
+            let colon_b: u32 = row_byte(catalog, c79a, 58u32);
+            let colon: u32 = row_fapp2(catalog, c79a, 60u32, scanned79, colon_b);
+            let done79: u32 = row_capp1(catalog, c79a, D_ZDONE, word79);
+            let bad79: u32 = row_const(catalog, c79a, D_BAD);
+            let no_hex79: u32 = row_fapp3(catalog, c79a, 62u32, colon, done79, bad79);
+            finish_clause(catalog, c79a, no_hex79);
+            let c79b: u64 = begin_clause(catalog, f79, HEX_CTOR);
+            let word79b: u32 = row_var(catalog, c79b, 2u32);
+            let count79b: u32 = row_var(catalog, c79b, 3u32);
+            let nib79b: u32 = row_var(catalog, c79b, 4u32);
+            let sixteen79: u32 = row_byte(catalog, c79b, 16u32);
+            let below79: u32 = row_fapp2(catalog, c79b, F_BYTE_COMPARE, count79b, sixteen79);
+            let is_less79: u32 = row_fapp1(catalog, c79b, 59u32, below79);
+            let shifted79b: u32 = row_fapp2(catalog, c79b, 74u32, word79b, nib79b);
+            let bumped79: u32 = row_fapp1(catalog, c79b, F_BYTE_INCREMENT, count79b);
+            let again79: u32 = row_capp2(catalog, c79b, D_ZGO, shifted79b, bumped79);
+            let bad79b: u32 = row_const(catalog, c79b, D_BAD);
+            let hex79: u32 = row_fapp3(catalog, c79b, 62u32, is_less79, again79, bad79b);
+            finish_clause(catalog, c79b, hex79);
+        }
+    };
+
+    // 80 dfa_step
+    build_dfa_step(catalog);
+
+    // 81 dfa_fold
+    match true {
+        true -> {
+            let args81: [u32; 2] = [DSTATE, BYTELIST];
+            let f81: u64 = begin_function(catalog, DSTATE, @args81[..], 1u32, 1u32);
+            add_var_clause(catalog, f81, NIL, 0u32);
+            let c81: u64 = begin_clause(catalog, f81, CONS);
+            let st81: u32 = row_var(catalog, c81, 0u32);
+            let h81: u32 = row_var(catalog, c81, 2u32);
+            let t81: u32 = row_var(catalog, c81, 3u32);
+            let stepped81: u32 = row_fapp2(catalog, c81, 80u32, st81, h81);
+            let b81: u32 = row_fapp2(catalog, c81, 81u32, stepped81, t81);
+            finish_clause(catalog, c81, b81);
+        }
+    };
+
+    // 82 dfa_end
+    build_dfa_end(catalog);
+
+    // 83 classify_first
+    build_classify_first(catalog);
+
+    // 84 classify
+    match true {
+        true -> {
+            let args84: [u32; 1] = [BYTELIST];
+            let f84: u64 = begin_function(catalog, TOKENCLASS, @args84[..], 1u32, 0u32);
+            add_const_clause(catalog, f84, NIL, T_EMPTY);
+            let c84: u64 = begin_clause(catalog, f84, CONS);
+            let h84: u32 = row_var(catalog, c84, 1u32);
+            let t84: u32 = row_var(catalog, c84, 2u32);
+            let started84: u32 = row_fapp1(catalog, c84, 83u32, h84);
+            let folded84: u32 = row_fapp2(catalog, c84, 81u32, started84, t84);
+            let b84: u32 = row_fapp1(catalog, c84, 82u32, folded84);
+            finish_clause(catalog, c84, b84);
+        }
+    };
+
+    // 85 state_comment_true
+    match true {
+        true -> {
+            let args85: [u32; 1] = [STATE];
+            let f85: u64 = begin_function(catalog, STATE, @args85[..], 1u32, 0u32);
+            let c85: u64 = begin_clause(catalog, f85, STATE_C);
+            let v1: u32 = row_var(catalog, c85, 1u32);
+            let v2: u32 = row_var(catalog, c85, 2u32);
+            let v3: u32 = row_var(catalog, c85, 3u32);
+            let v4: u32 = row_var(catalog, c85, 4u32);
+            let v5: u32 = row_var(catalog, c85, 5u32);
+            let v6: u32 = row_var(catalog, c85, 6u32);
+            let tr85: u32 = row_const(catalog, c85, TRUE_CTOR);
+            let b85: u32 = row_capp6(catalog, c85, STATE_C, tr85, v2, v3, v4, v5, v6);
+            finish_clause(catalog, c85, b85);
+        }
+    };
+
+    // 86 sr_comment_true
+    match true {
+        true -> {
+            let args86: [u32; 1] = [SCANRESULT];
+            let f86: u64 = begin_function(catalog, SCANRESULT, @args86[..], 1u32, 0u32);
+            let c86: u64 = begin_clause(catalog, f86, SR_C);
+            let st86: u32 = row_var(catalog, c86, 1u32);
+            let fr86: u32 = row_var(catalog, c86, 2u32);
+            let cmt86: u32 = row_fapp1(catalog, c86, 85u32, st86);
+            let b86: u32 = row_capp2(catalog, c86, SR_C, cmt86, fr86);
+            finish_clause(catalog, c86, b86);
+        }
+    };
+
+    // 87 wr_succ
+    match true {
+        true -> {
+            let args87: [u32; 1] = [WORDRESULT];
+            let f87: u64 = begin_function(catalog, WORDRESULT, @args87[..], 1u32, 0u32);
+            add_const_clause(catalog, f87, OVERFLOW, OVERFLOW);
+            let c87: u64 = begin_clause(catalog, f87, WORDVALUE);
+            let w87: u32 = row_var(catalog, c87, 1u32);
+            let b87: u32 = row_fapp1(catalog, c87, F_WORD_SUCCESSOR, w87);
+            finish_clause(catalog, c87, b87);
+        }
+    };
+
+    // 88 emit_byte_count
+    match true {
+        true -> {
+            let args88: [u32; 9] = [
+                WORDRESULT,
+                BYTE,
+                EXPECT,
+                BOOL,
+                EXPECT,
+                WORD,
+                STATUS,
+                WORD,
+                FRAGMENT
+            ];
+            let f88: u64 = begin_function(catalog, SCANRESULT, @args88[..], 1u32, 0u32);
+            build_emit_count_overflow(catalog, f88);
+            build_emit_count_body(catalog, f88, false);
+        }
+    };
+
+    // 89 emit_byte
+    match true {
+        true -> {
+            let args89: [u32; 4] = [BYTE, EXPECT, STATE, FRAGMENT];
+            let f89: u64 = begin_function(catalog, SCANRESULT, @args89[..], 1u32, 2u32);
+            let c89: u64 = begin_clause(catalog, f89, STATE_C);
+            let byte89: u32 = row_var(catalog, c89, 0u32);
+            let nxt89: u32 = row_var(catalog, c89, 1u32);
+            let frag89: u32 = row_var(catalog, c89, 3u32);
+            let s4: u32 = row_var(catalog, c89, 4u32);
+            let s5: u32 = row_var(catalog, c89, 5u32);
+            let s6: u32 = row_var(catalog, c89, 6u32);
+            let s7: u32 = row_var(catalog, c89, 7u32);
+            let s8: u32 = row_var(catalog, c89, 8u32);
+            let s9: u32 = row_var(catalog, c89, 9u32);
+            let succ89: u32 = row_fapp1(catalog, c89, F_WORD_SUCCESSOR, s7);
+            let b89: u32 = row_fapp9(catalog, c89, 88u32, succ89, byte89, nxt89, s4, s6, s7, s8, s9, frag89);
+            finish_clause(catalog, c89, b89);
+        }
+    };
+
+    // 90 emit_word_count
+    match true {
+        true -> {
+            let args90: [u32; 9] = [
+                WORDRESULT,
+                WORD,
+                EXPECT,
+                BOOL,
+                EXPECT,
+                WORD,
+                STATUS,
+                WORD,
+                FRAGMENT
+            ];
+            let f90: u64 = begin_function(catalog, SCANRESULT, @args90[..], 1u32, 0u32);
+            build_emit_count_overflow(catalog, f90);
+            build_emit_count_body(catalog, f90, true);
+        }
+    };
+
+    // 91 emit_word
+    match true {
+        true -> {
+            let args91: [u32; 4] = [WORD, EXPECT, STATE, FRAGMENT];
+            let f91: u64 = begin_function(catalog, SCANRESULT, @args91[..], 1u32, 2u32);
+            let c91: u64 = begin_clause(catalog, f91, STATE_C);
+            let word91: u32 = row_var(catalog, c91, 0u32);
+            let nxt91: u32 = row_var(catalog, c91, 1u32);
+            let frag91: u32 = row_var(catalog, c91, 3u32);
+            let w4: u32 = row_var(catalog, c91, 4u32);
+            let w5: u32 = row_var(catalog, c91, 5u32);
+            let w6: u32 = row_var(catalog, c91, 6u32);
+            let w7: u32 = row_var(catalog, c91, 7u32);
+            let w8: u32 = row_var(catalog, c91, 8u32);
+            let w9: u32 = row_var(catalog, c91, 9u32);
+            let ch0: u32 = row_fapp1(catalog, c91, F_WORD_SUCCESSOR, w7);
+            let ch1: u32 = row_fapp1(catalog, c91, 87u32, ch0);
+            let ch2: u32 = row_fapp1(catalog, c91, 87u32, ch1);
+            let ch3: u32 = row_fapp1(catalog, c91, 87u32, ch2);
+            let ch4: u32 = row_fapp1(catalog, c91, 87u32, ch3);
+            let ch5: u32 = row_fapp1(catalog, c91, 87u32, ch4);
+            let ch6: u32 = row_fapp1(catalog, c91, 87u32, ch5);
+            let ch7: u32 = row_fapp1(catalog, c91, 87u32, ch6);
+            let b91: u32 = row_fapp9(catalog, c91, 90u32, ch7, word91, nxt91, w4, w6, w7, w8, w9, frag91);
+            finish_clause(catalog, c91, b91);
+        }
+    };
+
+    // 92 bool_choose
+    add_choose_bool(catalog, BOOL);
+    // 93 status_ok
+    match true {
+        true -> {
+            let args93: [u32; 1] = [STATUS];
+            let f93: u64 = begin_function(catalog, BOOL, @args93[..], 1u32, 0u32);
+            add_const_clause(catalog, f93, ST_OK, TRUE_CTOR);
+            add_const_clause(catalog, f93, ST_INVALID, FALSE_CTOR);
+            add_const_clause(catalog, f93, ST_EXHAUSTED, FALSE_CTOR);
+        }
+    };
+    // 94 expect_ready
+    match true {
+        true -> {
+            let args94: [u32; 1] = [EXPECT];
+            let f94: u64 = begin_function(catalog, BOOL, @args94[..], 1u32, 0u32);
+            add_const_clause(catalog, f94, E_READY, TRUE_CTOR);
+            add_const_clause(catalog, f94, E_R, FALSE_CTOR);
+            add_const_clause(catalog, f94, E_X, FALSE_CTOR);
+            add_const_clause(catalog, f94, E_RR, FALSE_CTOR);
+            add_const_clause(catalog, f94, E_RX, FALSE_CTOR);
+            add_const_clause(catalog, f94, E_RRX, FALSE_CTOR);
+        }
+    };
+    // 95 enc_choose
+    add_choose_bool(catalog, ENCODERESULT);
+    // 96 enc_choose_status
+    match true {
+        true -> {
+            let args96: [u32; 4] = [STATUS, ENCODERESULT, ENCODERESULT, ENCODERESULT];
+            let f96: u64 = begin_function(catalog, ENCODERESULT, @args96[..], 1u32, 0u32);
+            add_var_clause(catalog, f96, ST_OK, 1u32);
+            add_var_clause(catalog, f96, ST_INVALID, 2u32);
+            add_var_clause(catalog, f96, ST_EXHAUSTED, 3u32);
+        }
+    };
+    // 97 sr_state, 98 sr_fragment
+    match true {
+        true -> {
+            let args97: [u32; 1] = [SCANRESULT];
+            let f97: u64 = begin_function(catalog, STATE, @args97[..], 1u32, 0u32);
+            add_var_clause(catalog, f97, SR_C, 1u32);
+            let f98: u64 = begin_function(catalog, FRAGMENT, @args97[..], 1u32, 0u32);
+            add_var_clause(catalog, f98, SR_C, 2u32);
+        }
+    };
+    // 99 sr_choose_expect
+    add_choose_expect(catalog, SCANRESULT);
+
+    // 100 dispatch
+    build_dispatch(catalog);
+
+    // 101 flush
+    match true {
+        true -> {
+            let args101: [u32; 1] = [STATE];
+            let f101: u64 = begin_function(catalog, SCANRESULT, @args101[..], 1u32, 0u32);
+            let c101: u64 = begin_clause(catalog, f101, STATE_C);
+            let comment101: u32 = row_var(catalog, c101, 1u32);
+            let pending101: u32 = row_var(catalog, c101, 2u32);
+            let expect101: u32 = row_var(catalog, c101, 3u32);
+            let count101: u32 = row_var(catalog, c101, 4u32);
+            let status101: u32 = row_var(catalog, c101, 5u32);
+            let limit101: u32 = row_var(catalog, c101, 6u32);
+            let empty101: u32 = row_const(catalog, c101, F_EMPTY);
+            let same101: u32 = row_capp6(catalog, c101, STATE_C, comment101, pending101, expect101, count101, status101, limit101);
+            let nothing101: u32 = row_capp2(catalog, c101, SR_C, same101, empty101);
+            let nil101: u32 = row_const(catalog, c101, NIL);
+            let rev101: u32 = row_fapp2(catalog, c101, 69u32, nil101, pending101);
+            let class101: u32 = row_fapp1(catalog, c101, 84u32, rev101);
+            let disp101: u32 = row_fapp6(catalog, c101, 100u32, comment101, expect101, count101, status101, limit101, class101);
+            let isempty101: u32 = row_fapp1(catalog, c101, 61u32, pending101);
+            let b101: u32 = row_fapp3(catalog, c101, 63u32, isempty101, nothing101, disp101);
+            finish_clause(catalog, c101, b101);
+        }
+    };
+
+    // 102 scan_byte
+    match true {
+        true -> {
+            let args102: [u32; 2] = [STATE, BYTE];
+            let f102: u64 = begin_function(catalog, SCANRESULT, @args102[..], 1u32, 0u32);
+            let c102: u64 = begin_clause(catalog, f102, STATE_C);
+            let byte102: u32 = row_var(catalog, c102, 1u32);
+            let comment102: u32 = row_var(catalog, c102, 2u32);
+            let pending102: u32 = row_var(catalog, c102, 3u32);
+            let expect102: u32 = row_var(catalog, c102, 4u32);
+            let count102: u32 = row_var(catalog, c102, 5u32);
+            let status102: u32 = row_var(catalog, c102, 6u32);
+            let limit102: u32 = row_var(catalog, c102, 7u32);
+            let same102: u32 = row_capp6(catalog, c102, STATE_C, comment102, pending102, expect102, count102, status102, limit102);
+            let empty102: u32 = row_const(catalog, c102, F_EMPTY);
+            let sticky102: u32 = row_capp2(catalog, c102, SR_C, same102, empty102);
+            let ok102: u32 = row_fapp1(catalog, c102, 93u32, status102);
+            let ended102: u32 = row_fapp1(catalog, c102, F_COMMENT_END, byte102);
+            let fls102: u32 = row_const(catalog, c102, FALSE_CTOR);
+            let tr102: u32 = row_const(catalog, c102, TRUE_CTOR);
+            let stays102: u32 = row_fapp3(catalog, c102, 92u32, ended102, fls102, tr102);
+            let commented102: u32 = row_capp6(catalog, c102, STATE_C, stays102, pending102, expect102, count102, status102, limit102);
+            let in_comment102: u32 = row_capp2(catalog, c102, SR_C, commented102, empty102);
+            let pushed102: u32 = row_capp2(catalog, c102, CONS, byte102, pending102);
+            let fls102b: u32 = row_const(catalog, c102, FALSE_CTOR);
+            let adv102: u32 = row_capp6(catalog, c102, STATE_C, fls102b, pushed102, expect102, count102, status102, limit102);
+            let pushing102: u32 = row_capp2(catalog, c102, SR_C, adv102, empty102);
+            let sep102: u32 = row_fapp1(catalog, c102, F_SEPARATOR, byte102);
+            let flushed102: u32 = row_fapp1(catalog, c102, 101u32, same102);
+            let f_or_p102: u32 = row_fapp3(catalog, c102, 63u32, sep102, flushed102, pushing102);
+            let semi_b102: u32 = row_byte(catalog, c102, 59u32);
+            let semi102: u32 = row_fapp2(catalog, c102, 60u32, byte102, semi_b102);
+            let fl_cmt102: u32 = row_fapp1(catalog, c102, 86u32, flushed102);
+            let in_tok102: u32 = row_fapp3(catalog, c102, 63u32, semi102, fl_cmt102, f_or_p102);
+            let proceed102: u32 = row_fapp3(catalog, c102, 63u32, comment102, in_comment102, in_tok102);
+            let b102: u32 = row_fapp3(catalog, c102, 63u32, ok102, proceed102, sticky102);
+            finish_clause(catalog, c102, b102);
+        }
+    };
+
+    // 103 scan
+    match true {
+        true -> {
+            let args103: [u32; 2] = [STATE, SOURCE];
+            let f103: u64 = begin_function(catalog, SCANRESULT, @args103[..], 1u32, 1u32);
+            let c103a: u64 = begin_clause(catalog, f103, S_EMPTY);
+            let st103a: u32 = row_var(catalog, c103a, 0u32);
+            let emp103a: u32 = row_const(catalog, c103a, F_EMPTY);
+            let b103a: u32 = row_capp2(catalog, c103a, SR_C, st103a, emp103a);
+            finish_clause(catalog, c103a, b103a);
+            let c103b: u64 = begin_clause(catalog, f103, S_LEAF);
+            let st103b: u32 = row_var(catalog, c103b, 0u32);
+            let lb103b: u32 = row_var(catalog, c103b, 2u32);
+            let b103b: u32 = row_fapp2(catalog, c103b, 102u32, st103b, lb103b);
+            finish_clause(catalog, c103b, b103b);
+            let c103c: u64 = begin_clause(catalog, f103, S_JOIN);
+            let st103c: u32 = row_var(catalog, c103c, 0u32);
+            let l103c: u32 = row_var(catalog, c103c, 2u32);
+            let r103c: u32 = row_var(catalog, c103c, 3u32);
+            let fst103c: u32 = row_fapp2(catalog, c103c, 103u32, st103c, l103c);
+            let fs103c: u32 = row_fapp1(catalog, c103c, 97u32, fst103c);
+            let ff103c: u32 = row_fapp1(catalog, c103c, 98u32, fst103c);
+            let snd103c: u32 = row_fapp2(catalog, c103c, 103u32, fs103c, r103c);
+            let ss103c: u32 = row_fapp1(catalog, c103c, 97u32, snd103c);
+            let sf103c: u32 = row_fapp1(catalog, c103c, 98u32, snd103c);
+            let comb103c: u32 = row_capp2(catalog, c103c, F_JOIN, ff103c, sf103c);
+            let b103c: u32 = row_capp2(catalog, c103c, SR_C, ss103c, comb103c);
+            finish_clause(catalog, c103c, b103c);
+        }
+    };
+
+    // 104 finish_state
+    match true {
+        true -> {
+            let args104: [u32; 2] = [STATE, FRAGMENT];
+            let f104: u64 = begin_function(catalog, ENCODERESULT, @args104[..], 1u32, 0u32);
+            let c104: u64 = begin_clause(catalog, f104, STATE_C);
+            let frag104: u32 = row_var(catalog, c104, 1u32);
+            let exp104: u32 = row_var(catalog, c104, 4u32);
+            let stat104: u32 = row_var(catalog, c104, 6u32);
+            let rdy104: u32 = row_fapp1(catalog, c104, 94u32, exp104);
+            let nil104: u32 = row_const(catalog, c104, NIL);
+            let flat104: u32 = row_fapp2(catalog, c104, 71u32, frag104, nil104);
+            let succ104: u32 = row_capp1(catalog, c104, R_SUCCESS, flat104);
+            let rej104: u32 = row_const(catalog, c104, R_INVALID);
+            let exh104: u32 = row_const(catalog, c104, R_EXHAUSTED);
+            let dec104: u32 = row_fapp3(catalog, c104, 95u32, rdy104, succ104, rej104);
+            let b104: u32 = row_fapp4(catalog, c104, 96u32, stat104, dec104, rej104, exh104);
+            finish_clause(catalog, c104, b104);
+        }
+    };
+
+    // 105 finish
+    match true {
+        true -> {
+            let args105: [u32; 1] = [SCANRESULT];
+            let f105: u64 = begin_function(catalog, ENCODERESULT, @args105[..], 1u32, 0u32);
+            let c105: u64 = begin_clause(catalog, f105, SR_C);
+            let st105: u32 = row_var(catalog, c105, 1u32);
+            let frag105: u32 = row_var(catalog, c105, 2u32);
+            let fl105: u32 = row_fapp1(catalog, c105, 101u32, st105);
+            let fs105: u32 = row_fapp1(catalog, c105, 97u32, fl105);
+            let ff105: u32 = row_fapp1(catalog, c105, 98u32, fl105);
+            let comb105: u32 = row_capp2(catalog, c105, F_JOIN, frag105, ff105);
+            let b105: u32 = row_fapp2(catalog, c105, 104u32, fs105, comb105);
+            finish_clause(catalog, c105, b105);
+        }
+    };
+
+    // 106 encode_admitted
+    match true {
+        true -> {
+            let args106: [u32; 4] = [ADMISSION, SOURCE, WORD, WORD];
+            let f106: u64 = begin_function(catalog, ENCODERESULT, @args106[..], 1u32, 0u32);
+            add_const_clause(catalog, f106, A_REJECTED, R_INVALID);
+            add_const_clause(catalog, f106, A_EXHAUSTED, R_EXHAUSTED);
+            let c106: u64 = begin_clause(catalog, f106, A_ADMITTED);
+            let src106: u32 = row_var(catalog, c106, 1u32);
+            let slim106: u32 = row_var(catalog, c106, 2u32);
+            let olim106: u32 = row_var(catalog, c106, 3u32);
+            let cnt106: u32 = row_var(catalog, c106, 4u32);
+            let cmp106: u32 = row_fapp2(catalog, c106, F_WORD_COMPARE, cnt106, slim106);
+            let over106: u32 = row_const(catalog, c106, R_EXHAUSTED);
+            let fls106: u32 = row_const(catalog, c106, FALSE_CTOR);
+            let nil106: u32 = row_const(catalog, c106, NIL);
+            let rdy106: u32 = row_const(catalog, c106, E_READY);
+            let zw106: u32 = row_zero_word(catalog, c106);
+            let ok106: u32 = row_const(catalog, c106, ST_OK);
+            let init106: u32 = row_capp6(catalog, c106, STATE_C, fls106, nil106, rdy106, zw106, ok106, olim106);
+            let scan106: u32 = row_fapp2(catalog, c106, 103u32, init106, src106);
+            let fin106: u32 = row_fapp1(catalog, c106, 105u32, scan106);
+            let b106: u32 = row_fapp3(catalog, c106, 66u32, cmp106, over106, fin106);
+            finish_clause(catalog, c106, b106);
+        }
+    };
+
+    // 107 encode
+    match true {
+        true -> {
+            let args107: [u32; 3] = [SOURCE, WORD, WORD];
+            let f107: u64 = begin_function(catalog, ENCODERESULT, @args107[..], 0u32, 0u32);
+            let c107: u64 = begin_clause(catalog, f107, 0u32);
+            let src107: u32 = row_var(catalog, c107, 0u32);
+            let slim107: u32 = row_var(catalog, c107, 1u32);
+            let olim107: u32 = row_var(catalog, c107, 2u32);
+            let zw107: u32 = row_zero_word(catalog, c107);
+            let init_adm: u32 = row_capp1(catalog, c107, A_ADMITTED, zw107);
+            let adm107: u32 = row_fapp2(catalog, c107, 73u32, init_adm, src107);
+            let b107: u32 = row_fapp4(catalog, c107, 106u32, adm107, src107, slim107, olim107);
+            finish_clause(catalog, c107, b107);
+        }
+    };
+}
+
+machine build_dfa_step(
+    catalog: @mutable TheoryCatalog
+) {
+    let args80: [u32; 2] = [DSTATE, BYTE];
+    let f80: u64 = begin_function(catalog, DSTATE, @args80[..], 1u32, 0u32);
+    loop_states(catalog, f80, D_BAD as u64);
+
+    machine loop_states(
+        catalog: @mutable TheoryCatalog,
+        function_index: u64,
+        state_ctor: u64
+    )
+        requires state_ctor >= D_BAD as u64 && state_ctor <= 352
+        terminates by 352 - state_ctor {
+        transition state_ctor <= D_W4 as u64 {
+            false -> {},
+            true -> {
+                build_one_dfa_clause(catalog, function_index, state_ctor as u32);
+                loop_states(catalog, function_index, state_ctor + 1)
+            }
+        }
+    }
+
+    machine build_one_dfa_clause(
+        catalog: @mutable TheoryCatalog,
+        function_index: u64,
+        state_ctor: u32
+    ) {
+        let clause_idx: u64 = begin_clause(catalog, function_index, state_ctor);
+        let byte: u32 = row_var(catalog, clause_idx, 1u32);
+        let body: u32 = match state_ctor {
+            305u32 -> row_const(catalog, clause_idx, D_BAD),
+            306u32 -> row_const(catalog, clause_idx, D_BAD),
+            311u32 -> row_const(catalog, clause_idx, D_BAD),
+            315u32 -> row_const(catalog, clause_idx, D_BAD),
+            337u32 -> row_const(catalog, clause_idx, D_BAD),
+            347u32 -> row_const(catalog, clause_idx, D_BAD),
+            307u32 -> {
+                let re_st: u32 = row_const(catalog, clause_idx, D_RE);
+                let digits: u32 = row_fapp1(catalog, clause_idx, F_HEX_DIGIT, byte);
+                let reg: u32 = row_fapp1(catalog, clause_idx, 75u32, digits);
+                let is_e: u32 = row_fapp2(catalog, clause_idx, 60u32, byte, row_byte(catalog, clause_idx, 101u32));
+                row_fapp3(catalog, clause_idx, 62u32, is_e, re_st, reg)
+            },
+            308u32 -> {
+                let rea: u32 = row_const(catalog, clause_idx, D_REA);
+                let ret_node: u32 = row_done_mnemonic(catalog, clause_idx, 0x14u32, E_READY);
+                let digits: u32 = row_fapp1(catalog, clause_idx, F_HEX_DIGIT, byte);
+                let reg: u32 = row_fapp1(catalog, clause_idx, 76u32, digits);
+                let is_t: u32 = row_fapp2(catalog, clause_idx, 60u32, byte, row_byte(catalog, clause_idx, 116u32));
+                let inner: u32 = row_fapp3(catalog, clause_idx, 62u32, is_t, ret_node, reg);
+                let is_a: u32 = row_fapp2(catalog, clause_idx, 60u32, byte, row_byte(catalog, clause_idx, 97u32));
+                row_fapp3(catalog, clause_idx, 62u32, is_a, rea, inner)
+            },
+            309u32 -> {
+                let read_node: u32 = row_done_mnemonic(catalog, clause_idx, 0x11u32, E_R);
+                let is_d: u32 = row_fapp2(catalog, clause_idx, 60u32, byte, row_byte(catalog, clause_idx, 100u32));
+                let bad: u32 = row_const(catalog, clause_idx, D_BAD);
+                row_fapp3(catalog, clause_idx, 62u32, is_d, read_node, bad)
+            },
+            310u32 -> {
+                let first: u32 = row_var(catalog, clause_idx, 2u32);
+                let digits: u32 = row_fapp1(catalog, clause_idx, F_HEX_DIGIT, byte);
+                row_fapp2(catalog, clause_idx, 77u32, digits, first)
+            },
+            312u32 -> {
+                let zx: u32 = row_const(catalog, clause_idx, D_ZX);
+                let is_x: u32 = row_fapp2(catalog, clause_idx, 60u32, byte, row_byte(catalog, clause_idx, 120u32));
+                let bad: u32 = row_const(catalog, clause_idx, D_BAD);
+                row_fapp3(catalog, clause_idx, 62u32, is_x, zx, bad)
+            },
+            313u32 -> {
+                let digits: u32 = row_fapp1(catalog, clause_idx, F_HEX_DIGIT, byte);
+                row_fapp1(catalog, clause_idx, 78u32, digits)
+            },
+            314u32 -> {
+                let word: u32 = row_var(catalog, clause_idx, 2u32);
+                let count: u32 = row_var(catalog, clause_idx, 3u32);
+                let digits: u32 = row_fapp1(catalog, clause_idx, F_HEX_DIGIT, byte);
+                row_fapp4(catalog, clause_idx, 79u32, digits, byte, word, count)
+            },
+            316u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_const(catalog, clause_idx, D_A2);
+                row_letter_step(catalog, clause_idx, byte, 100u32, target, leaf)
+            },
+            317u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_done_mnemonic(catalog, clause_idx, 0x03u32, E_RR);
+                row_letter_step(catalog, clause_idx, byte, 100u32, target, leaf)
+            },
+            318u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_const(catalog, clause_idx, D_C2);
+                row_letter_step(catalog, clause_idx, byte, 97u32, target, leaf)
+            },
+            319u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_const(catalog, clause_idx, D_C3);
+                row_letter_step(catalog, clause_idx, byte, 108u32, target, leaf)
+            },
+            320u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_done_mnemonic(catalog, clause_idx, 0x13u32, E_X);
+                row_letter_step(catalog, clause_idx, byte, 108u32, target, leaf)
+            },
+            321u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let dw_done: u32 = row_capp1(catalog, clause_idx, D_DONE, row_const(catalog, clause_idx, T_DW));
+                let n1: u32 = row_letter_step(catalog, clause_idx, byte, 119u32, dw_done, leaf);
+                let div_st: u32 = row_const(catalog, clause_idx, D_DIV);
+                row_letter_step(catalog, clause_idx, byte, 105u32, div_st, n1)
+            },
+            322u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_done_mnemonic(catalog, clause_idx, 0x06u32, E_RR);
+                row_letter_step(catalog, clause_idx, byte, 118u32, target, leaf)
+            },
+            323u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_const(catalog, clause_idx, D_H2);
+                row_letter_step(catalog, clause_idx, byte, 97u32, target, leaf)
+            },
+            324u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_const(catalog, clause_idx, D_H3);
+                row_letter_step(catalog, clause_idx, byte, 108u32, target, leaf)
+            },
+            325u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_done_mnemonic(catalog, clause_idx, 0x00u32, E_R);
+                row_letter_step(catalog, clause_idx, byte, 116u32, target, leaf)
+            },
+            326u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_const(catalog, clause_idx, D_I2);
+                row_letter_step(catalog, clause_idx, byte, 109u32, target, leaf)
+            },
+            327u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_done_mnemonic(catalog, clause_idx, 0x01u32, E_RX);
+                row_letter_step(catalog, clause_idx, byte, 109u32, target, leaf)
+            },
+            328u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let second_value: u32 = row_done_mnemonic(catalog, clause_idx, 0x0Du32, E_RX);
+                let n1: u32 = row_letter_step(catalog, clause_idx, byte, 122u32, second_value, leaf);
+                let t2: u32 = row_const(catalog, clause_idx, D_JEQ);
+                let n2: u32 = row_letter_step(catalog, clause_idx, byte, 101u32, t2, n1);
+                let t3: u32 = row_const(catalog, clause_idx, D_JLT);
+                let n3: u32 = row_letter_step(catalog, clause_idx, byte, 108u32, t3, n2);
+                let t4: u32 = row_const(catalog, clause_idx, D_JNZ);
+                let n4: u32 = row_letter_step(catalog, clause_idx, byte, 110u32, t4, n3);
+                let t5: u32 = row_const(catalog, clause_idx, D_JMP);
+                row_letter_step(catalog, clause_idx, byte, 109u32, t5, n4)
+            },
+            329u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_done_mnemonic(catalog, clause_idx, 0x0Cu32, E_X);
+                row_letter_step(catalog, clause_idx, byte, 112u32, target, leaf)
+            },
+            330u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_done_mnemonic(catalog, clause_idx, 0x0Eu32, E_RX);
+                row_letter_step(catalog, clause_idx, byte, 122u32, target, leaf)
+            },
+            331u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_done_mnemonic(catalog, clause_idx, 0x0Fu32, E_RRX);
+                row_letter_step(catalog, clause_idx, byte, 116u32, target, leaf)
+            },
+            332u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_done_mnemonic(catalog, clause_idx, 0x10u32, E_RRX);
+                row_letter_step(catalog, clause_idx, byte, 113u32, target, leaf)
+            },
+            333u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_const(catalog, clause_idx, D_LO);
+                row_letter_step(catalog, clause_idx, byte, 111u32, target, leaf)
+            },
+            334u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_const(catalog, clause_idx, D_LOA);
+                row_letter_step(catalog, clause_idx, byte, 97u32, target, leaf)
+            },
+            335u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_const(catalog, clause_idx, D_LOD);
+                row_letter_step(catalog, clause_idx, byte, 100u32, target, leaf)
+            },
+            336u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_const(catalog, clause_idx, D_LODB);
+                row_letter_step(catalog, clause_idx, byte, 98u32, target, leaf)
+            },
+            338u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let second_value: u32 = row_const(catalog, clause_idx, D_MU);
+                let n1: u32 = row_letter_step(catalog, clause_idx, byte, 117u32, second_value, leaf);
+                let t2: u32 = row_const(catalog, clause_idx, D_MO);
+                row_letter_step(catalog, clause_idx, byte, 111u32, t2, n1)
+            },
+            339u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let second_value: u32 = row_done_mnemonic(catalog, clause_idx, 0x07u32, E_RR);
+                let n1: u32 = row_letter_step(catalog, clause_idx, byte, 100u32, second_value, leaf);
+                let t2: u32 = row_done_mnemonic(catalog, clause_idx, 0x02u32, E_RR);
+                row_letter_step(catalog, clause_idx, byte, 118u32, t2, n1)
+            },
+            340u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_done_mnemonic(catalog, clause_idx, 0x05u32, E_RR);
+                row_letter_step(catalog, clause_idx, byte, 108u32, target, leaf)
+            },
+            341u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let second_value: u32 = row_const(catalog, clause_idx, D_ST);
+                let n1: u32 = row_letter_step(catalog, clause_idx, byte, 116u32, second_value, leaf);
+                let t2: u32 = row_const(catalog, clause_idx, D_SU);
+                row_letter_step(catalog, clause_idx, byte, 117u32, t2, n1)
+            },
+            342u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_done_mnemonic(catalog, clause_idx, 0x04u32, E_RR);
+                row_letter_step(catalog, clause_idx, byte, 98u32, target, leaf)
+            },
+            343u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_const(catalog, clause_idx, D_STO);
+                row_letter_step(catalog, clause_idx, byte, 111u32, target, leaf)
+            },
+            344u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_const(catalog, clause_idx, D_STR);
+                row_letter_step(catalog, clause_idx, byte, 114u32, target, leaf)
+            },
+            345u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_const(catalog, clause_idx, D_STRE);
+                row_letter_step(catalog, clause_idx, byte, 101u32, target, leaf)
+            },
+            346u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_const(catalog, clause_idx, D_STREB);
+                row_letter_step(catalog, clause_idx, byte, 98u32, target, leaf)
+            },
+            348u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_const(catalog, clause_idx, D_W2);
+                row_letter_step(catalog, clause_idx, byte, 114u32, target, leaf)
+            },
+            349u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_const(catalog, clause_idx, D_W3);
+                row_letter_step(catalog, clause_idx, byte, 105u32, target, leaf)
+            },
+            350u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_const(catalog, clause_idx, D_W4);
+                row_letter_step(catalog, clause_idx, byte, 116u32, target, leaf)
+            },
+            351u32 -> {
+                let leaf: u32 = row_const(catalog, clause_idx, D_BAD);
+                let target: u32 = row_done_mnemonic(catalog, clause_idx, 0x12u32, E_R);
+                row_letter_step(catalog, clause_idx, byte, 101u32, target, leaf)
+            },
+            _ -> {
+                catalog.overflow = true;
+                0u32
+            }
+        };
+        finish_clause(catalog, clause_idx, body);
+    }
+}
+
+machine build_dfa_end(
+    catalog: @mutable TheoryCatalog
+) {
+    let args82: [u32; 1] = [DSTATE];
+    let f82: u64 = begin_function(catalog, TOKENCLASS, @args82[..], 1u32, 0u32);
+    loop_end_states(catalog, f82, D_BAD as u64);
+
+    machine loop_end_states(
+        catalog: @mutable TheoryCatalog,
+        function_index: u64,
+        state_ctor: u64
+    )
+        requires state_ctor >= D_BAD as u64 && state_ctor <= 352
+        terminates by 352 - state_ctor {
+        transition state_ctor <= D_W4 as u64 {
+            false -> {},
+            true -> {
+                build_one_end_clause(catalog, function_index, state_ctor as u32);
+                loop_end_states(catalog, function_index, state_ctor + 1)
+            }
+        }
+    }
+
+    machine build_one_end_clause(
+        catalog: @mutable TheoryCatalog,
+        function_index: u64,
+        state_ctor: u32
+    ) {
+        let clause_idx: u64 = begin_clause(catalog, function_index, state_ctor);
+        let body: u32 = match state_ctor {
+            306u32 -> row_var(catalog, clause_idx, 1u32),
+            308u32 -> row_capp1(catalog, clause_idx, T_REGISTER, row_byte(catalog, clause_idx, 0x0Eu32)),
+            309u32 -> row_capp1(catalog, clause_idx, T_REGISTER, row_byte(catalog, clause_idx, 0xEAu32)),
+            310u32 -> {
+                let z_nib: u32 = row_const(catalog, clause_idx, 259u32);
+                let v1: u32 = row_var(catalog, clause_idx, 1u32);
+                let joined: u32 = row_fapp2(catalog, clause_idx, F_JOIN_NIBBLES, z_nib, v1);
+                row_capp1(catalog, clause_idx, T_REGISTER, joined)
+            },
+            311u32 -> {
+                let v1: u32 = row_var(catalog, clause_idx, 1u32);
+                let v2: u32 = row_var(catalog, clause_idx, 2u32);
+                let joined: u32 = row_fapp2(catalog, clause_idx, F_JOIN_NIBBLES, v1, v2);
+                row_capp1(catalog, clause_idx, T_REGISTER, joined)
+            },
+            314u32 -> row_capp1(catalog, clause_idx, T_WORD, row_var(catalog, clause_idx, 1u32)),
+            315u32 -> row_capp1(catalog, clause_idx, T_ASSERT, row_var(catalog, clause_idx, 1u32)),
+            336u32 -> row_mnemonic(catalog, clause_idx, 0x0Au32, E_RR),
+            337u32 -> row_mnemonic(catalog, clause_idx, 0x08u32, E_RR),
+            346u32 -> row_mnemonic(catalog, clause_idx, 0x0Bu32, E_RR),
+            347u32 -> row_mnemonic(catalog, clause_idx, 0x09u32, E_RR),
+            305u32 -> row_const(catalog, clause_idx, T_INVALID),
+            307u32 -> row_const(catalog, clause_idx, T_INVALID),
+            312u32 -> row_const(catalog, clause_idx, T_INVALID),
+            313u32 -> row_const(catalog, clause_idx, T_INVALID),
+            316u32 -> row_const(catalog, clause_idx, T_INVALID),
+            317u32 -> row_const(catalog, clause_idx, T_INVALID),
+            318u32 -> row_const(catalog, clause_idx, T_INVALID),
+            319u32 -> row_const(catalog, clause_idx, T_INVALID),
+            320u32 -> row_const(catalog, clause_idx, T_INVALID),
+            321u32 -> row_const(catalog, clause_idx, T_INVALID),
+            322u32 -> row_const(catalog, clause_idx, T_INVALID),
+            323u32 -> row_const(catalog, clause_idx, T_INVALID),
+            324u32 -> row_const(catalog, clause_idx, T_INVALID),
+            325u32 -> row_const(catalog, clause_idx, T_INVALID),
+            326u32 -> row_const(catalog, clause_idx, T_INVALID),
+            327u32 -> row_const(catalog, clause_idx, T_INVALID),
+            328u32 -> row_const(catalog, clause_idx, T_INVALID),
+            329u32 -> row_const(catalog, clause_idx, T_INVALID),
+            330u32 -> row_const(catalog, clause_idx, T_INVALID),
+            331u32 -> row_const(catalog, clause_idx, T_INVALID),
+            332u32 -> row_const(catalog, clause_idx, T_INVALID),
+            333u32 -> row_const(catalog, clause_idx, T_INVALID),
+            334u32 -> row_const(catalog, clause_idx, T_INVALID),
+            335u32 -> row_const(catalog, clause_idx, T_INVALID),
+            338u32 -> row_const(catalog, clause_idx, T_INVALID),
+            339u32 -> row_const(catalog, clause_idx, T_INVALID),
+            340u32 -> row_const(catalog, clause_idx, T_INVALID),
+            341u32 -> row_const(catalog, clause_idx, T_INVALID),
+            342u32 -> row_const(catalog, clause_idx, T_INVALID),
+            343u32 -> row_const(catalog, clause_idx, T_INVALID),
+            344u32 -> row_const(catalog, clause_idx, T_INVALID),
+            345u32 -> row_const(catalog, clause_idx, T_INVALID),
+            348u32 -> row_const(catalog, clause_idx, T_INVALID),
+            349u32 -> row_const(catalog, clause_idx, T_INVALID),
+            350u32 -> row_const(catalog, clause_idx, T_INVALID),
+            351u32 -> row_const(catalog, clause_idx, T_INVALID),
+            _ -> {
+                catalog.overflow = true;
+                0u32
+            }
+        };
+        finish_clause(catalog, clause_idx, body);
+    }
+}
+
+machine build_classify_first(
+    catalog: @mutable TheoryCatalog
+) {
+    let args83: [u32; 1] = [BYTE];
+    let f83: u64 = begin_function(catalog, DSTATE, @args83[..], 0u32, 0u32);
+    let c83: u64 = begin_clause(catalog, f83, 0u32);
+    let byte: u32 = row_var(catalog, c83, 0u32);
+    let n0: u32 = row_const(catalog, c83, D_BAD);
+    let n1: u32 = row_letter_step(catalog, c83, byte, 119u32, row_const(catalog, c83, D_W1), n0);
+    let n2: u32 = row_letter_step(catalog, c83, byte, 115u32, row_const(catalog, c83, D_S1), n1);
+    let n3: u32 = row_letter_step(catalog, c83, byte, 109u32, row_const(catalog, c83, D_M1), n2);
+    let n4: u32 = row_letter_step(catalog, c83, byte, 108u32, row_const(catalog, c83, D_L1), n3);
+    let n5: u32 = row_letter_step(catalog, c83, byte, 106u32, row_const(catalog, c83, D_J1), n4);
+    let n6: u32 = row_letter_step(catalog, c83, byte, 105u32, row_const(catalog, c83, D_I1), n5);
+    let n7: u32 = row_letter_step(catalog, c83, byte, 104u32, row_const(catalog, c83, D_H1), n6);
+    let n8: u32 = row_letter_step(catalog, c83, byte, 100u32, row_const(catalog, c83, D_D1), n7);
+    let n9: u32 = row_letter_step(catalog, c83, byte, 99u32, row_const(catalog, c83, D_C1), n8);
+    let n10: u32 = row_letter_step(catalog, c83, byte, 97u32, row_const(catalog, c83, D_A1), n9);
+    let n11: u32 = row_letter_step(catalog, c83, byte, 48u32, row_const(catalog, c83, D_Z1), n10);
+    let n12: u32 = row_letter_step(catalog, c83, byte, 114u32, row_const(catalog, c83, D_R1), n11);
+    finish_clause(catalog, c83, n12);
+}
+
+machine build_dispatch(
+    catalog: @mutable TheoryCatalog
+) {
+    let args100: [u32; 6] = [BOOL, EXPECT, WORD, STATUS, WORD, TOKENCLASS];
+    let f100: u64 = begin_function(catalog, SCANRESULT, @args100[..], 1u32, 5u32);
+
+    // T_EMPTY
+    match true {
+        true -> {
+            let clause_idx: u64 = begin_clause(catalog, f100, T_EMPTY);
+            let comment_flag: u32 = row_var(catalog, clause_idx, 0u32);
+            let expect_kind: u32 = row_var(catalog, clause_idx, 1u32);
+            let counter_word: u32 = row_var(catalog, clause_idx, 2u32);
+            let status_code: u32 = row_var(catalog, clause_idx, 3u32);
+            let limit_word: u32 = row_var(catalog, clause_idx, 4u32);
+            let empty_form: u32 = row_const(catalog, clause_idx, F_EMPTY);
+            let _cleared: u32 = row_capp6(
+                catalog,
+                clause_idx,
+                STATE_C,
+                comment_flag,
+                row_const(catalog, clause_idx, NIL),
+                expect_kind,
+                counter_word,
+                status_code,
+                limit_word
+            );
+            let failed_state: u32 = row_capp6(
+                catalog,
+                clause_idx,
+                STATE_C,
+                comment_flag,
+                row_const(catalog, clause_idx, NIL),
+                expect_kind,
+                counter_word,
+                row_const(catalog, clause_idx, ST_INVALID),
+                limit_word
+            );
+            let invalid_result: u32 = row_capp2(catalog, clause_idx, SR_C, failed_state, empty_form);
+            finish_clause(catalog, clause_idx, invalid_result);
+        }
+    };
+
+    // T_INVALID
+    match true {
+        true -> {
+            let clause_idx: u64 = begin_clause(catalog, f100, T_INVALID);
+            let comment_flag: u32 = row_var(catalog, clause_idx, 0u32);
+            let expect_kind: u32 = row_var(catalog, clause_idx, 1u32);
+            let counter_word: u32 = row_var(catalog, clause_idx, 2u32);
+            let status_code: u32 = row_var(catalog, clause_idx, 3u32);
+            let limit_word: u32 = row_var(catalog, clause_idx, 4u32);
+            let empty_form: u32 = row_const(catalog, clause_idx, F_EMPTY);
+            let _cleared: u32 = row_capp6(
+                catalog,
+                clause_idx,
+                STATE_C,
+                comment_flag,
+                row_const(catalog, clause_idx, NIL),
+                expect_kind,
+                counter_word,
+                status_code,
+                limit_word
+            );
+            let failed_state: u32 = row_capp6(
+                catalog,
+                clause_idx,
+                STATE_C,
+                comment_flag,
+                row_const(catalog, clause_idx, NIL),
+                expect_kind,
+                counter_word,
+                row_const(catalog, clause_idx, ST_INVALID),
+                limit_word
+            );
+            let invalid_result: u32 = row_capp2(catalog, clause_idx, SR_C, failed_state, empty_form);
+            finish_clause(catalog, clause_idx, invalid_result);
+        }
+    };
+
+    // T_DW
+    match true {
+        true -> {
+            let clause_idx: u64 = begin_clause(catalog, f100, T_DW);
+            let comment_flag: u32 = row_var(catalog, clause_idx, 0u32);
+            let expect_kind: u32 = row_var(catalog, clause_idx, 1u32);
+            let counter_word: u32 = row_var(catalog, clause_idx, 2u32);
+            let status_code: u32 = row_var(catalog, clause_idx, 3u32);
+            let limit_word: u32 = row_var(catalog, clause_idx, 4u32);
+            let empty_form: u32 = row_const(catalog, clause_idx, F_EMPTY);
+            let _cleared: u32 = row_capp6(
+                catalog,
+                clause_idx,
+                STATE_C,
+                comment_flag,
+                row_const(catalog, clause_idx, NIL),
+                expect_kind,
+                counter_word,
+                status_code,
+                limit_word
+            );
+            let failed_state: u32 = row_capp6(
+                catalog,
+                clause_idx,
+                STATE_C,
+                comment_flag,
+                row_const(catalog, clause_idx, NIL),
+                expect_kind,
+                counter_word,
+                row_const(catalog, clause_idx, ST_INVALID),
+                limit_word
+            );
+            let invalid_result: u32 = row_capp2(catalog, clause_idx, SR_C, failed_state, empty_form);
+            let next_state: u32 = row_capp6(
+                catalog,
+                clause_idx,
+                STATE_C,
+                comment_flag,
+                row_const(catalog, clause_idx, NIL),
+                row_const(catalog, clause_idx, E_X),
+                counter_word,
+                status_code,
+                limit_word
+            );
+            let ok_result: u32 = row_capp2(catalog, clause_idx, SR_C, next_state, empty_form);
+            let body: u32 = row_fapp7(
+                catalog,
+                clause_idx,
+                99u32,
+                expect_kind,
+                ok_result,
+                invalid_result,
+                invalid_result,
+                invalid_result,
+                invalid_result,
+                invalid_result
+            );
+            finish_clause(catalog, clause_idx, body);
+        }
+    };
+
+    // T_REGISTER
+    match true {
+        true -> {
+            let clause_idx: u64 = begin_clause(catalog, f100, T_REGISTER);
+            let comment_flag: u32 = row_var(catalog, clause_idx, 0u32);
+            let expect_kind: u32 = row_var(catalog, clause_idx, 1u32);
+            let counter_word: u32 = row_var(catalog, clause_idx, 2u32);
+            let status_code: u32 = row_var(catalog, clause_idx, 3u32);
+            let limit_word: u32 = row_var(catalog, clause_idx, 4u32);
+            let empty_form: u32 = row_const(catalog, clause_idx, F_EMPTY);
+            let cleared_state: u32 = row_capp6(
+                catalog,
+                clause_idx,
+                STATE_C,
+                comment_flag,
+                row_const(catalog, clause_idx, NIL),
+                expect_kind,
+                counter_word,
+                status_code,
+                limit_word
+            );
+            let failed_state: u32 = row_capp6(
+                catalog,
+                clause_idx,
+                STATE_C,
+                comment_flag,
+                row_const(catalog, clause_idx, NIL),
+                expect_kind,
+                counter_word,
+                row_const(catalog, clause_idx, ST_INVALID),
+                limit_word
+            );
+            let invalid_result: u32 = row_capp2(catalog, clause_idx, SR_C, failed_state, empty_form);
+            let reg: u32 = row_var(catalog, clause_idx, 6u32);
+            let res_rr: u32 = row_fapp4(catalog, clause_idx, 89u32, reg, row_const(catalog, clause_idx, E_READY), cleared_state, empty_form);
+            let res_r1: u32 = row_fapp4(catalog, clause_idx, 89u32, reg, row_const(catalog, clause_idx, E_R), cleared_state, empty_form);
+            let res_x1: u32 = row_fapp4(catalog, clause_idx, 89u32, reg, row_const(catalog, clause_idx, E_X), cleared_state, empty_form);
+            let res_rx: u32 = row_fapp4(catalog, clause_idx, 89u32, reg, row_const(catalog, clause_idx, E_RX), cleared_state, empty_form);
+            let body: u32 = row_fapp7(catalog, clause_idx, 99u32, expect_kind, invalid_result, res_rr, invalid_result, res_r1, res_x1, res_rx);
+            finish_clause(catalog, clause_idx, body);
+        }
+    };
+
+    // T_WORD
+    match true {
+        true -> {
+            let clause_idx: u64 = begin_clause(catalog, f100, T_WORD);
+            let comment_flag: u32 = row_var(catalog, clause_idx, 0u32);
+            let expect_kind: u32 = row_var(catalog, clause_idx, 1u32);
+            let counter_word: u32 = row_var(catalog, clause_idx, 2u32);
+            let status_code: u32 = row_var(catalog, clause_idx, 3u32);
+            let limit_word: u32 = row_var(catalog, clause_idx, 4u32);
+            let empty_form: u32 = row_const(catalog, clause_idx, F_EMPTY);
+            let cleared_state: u32 = row_capp6(
+                catalog,
+                clause_idx,
+                STATE_C,
+                comment_flag,
+                row_const(catalog, clause_idx, NIL),
+                expect_kind,
+                counter_word,
+                status_code,
+                limit_word
+            );
+            let failed_state: u32 = row_capp6(
+                catalog,
+                clause_idx,
+                STATE_C,
+                comment_flag,
+                row_const(catalog, clause_idx, NIL),
+                expect_kind,
+                counter_word,
+                row_const(catalog, clause_idx, ST_INVALID),
+                limit_word
+            );
+            let invalid_result: u32 = row_capp2(catalog, clause_idx, SR_C, failed_state, empty_form);
+            let word_operand: u32 = row_var(catalog, clause_idx, 6u32);
+            let ok_result: u32 = row_fapp4(catalog, clause_idx, 91u32, word_operand, row_const(catalog, clause_idx, E_READY), cleared_state, empty_form);
+            let body: u32 = row_fapp7(
+                catalog,
+                clause_idx,
+                99u32,
+                expect_kind,
+                invalid_result,
+                invalid_result,
+                ok_result,
+                invalid_result,
+                invalid_result,
+                invalid_result
+            );
+            finish_clause(catalog, clause_idx, body);
+        }
+    };
+
+    // T_ASSERT
+    match true {
+        true -> {
+            let clause_idx: u64 = begin_clause(catalog, f100, T_ASSERT);
+            let comment_flag: u32 = row_var(catalog, clause_idx, 0u32);
+            let expect_kind: u32 = row_var(catalog, clause_idx, 1u32);
+            let counter_word: u32 = row_var(catalog, clause_idx, 2u32);
+            let status_code: u32 = row_var(catalog, clause_idx, 3u32);
+            let limit_word: u32 = row_var(catalog, clause_idx, 4u32);
+            let empty_form: u32 = row_const(catalog, clause_idx, F_EMPTY);
+            let cleared_state: u32 = row_capp6(
+                catalog,
+                clause_idx,
+                STATE_C,
+                comment_flag,
+                row_const(catalog, clause_idx, NIL),
+                expect_kind,
+                counter_word,
+                status_code,
+                limit_word
+            );
+            let failed_state: u32 = row_capp6(
+                catalog,
+                clause_idx,
+                STATE_C,
+                comment_flag,
+                row_const(catalog, clause_idx, NIL),
+                expect_kind,
+                counter_word,
+                row_const(catalog, clause_idx, ST_INVALID),
+                limit_word
+            );
+            let invalid_result: u32 = row_capp2(catalog, clause_idx, SR_C, failed_state, empty_form);
+            let addr: u32 = row_var(catalog, clause_idx, 6u32);
+            let kept: u32 = row_capp2(catalog, clause_idx, SR_C, cleared_state, empty_form);
+            let match_order: u32 = row_fapp2(catalog, clause_idx, F_WORD_COMPARE, addr, counter_word);
+            let checked_result: u32 = row_fapp3(catalog, clause_idx, 64u32, match_order, kept, invalid_result);
+            let body: u32 = row_fapp7(
+                catalog,
+                clause_idx,
+                99u32,
+                expect_kind,
+                checked_result,
+                invalid_result,
+                invalid_result,
+                invalid_result,
+                invalid_result,
+                invalid_result
+            );
+            finish_clause(catalog, clause_idx, body);
+        }
+    };
+
+    // T_MNEMONIC
+    match true {
+        true -> {
+            let clause_idx: u64 = begin_clause(catalog, f100, T_MNEMONIC);
+            let comment_flag: u32 = row_var(catalog, clause_idx, 0u32);
+            let expect_kind: u32 = row_var(catalog, clause_idx, 1u32);
+            let counter_word: u32 = row_var(catalog, clause_idx, 2u32);
+            let status_code: u32 = row_var(catalog, clause_idx, 3u32);
+            let limit_word: u32 = row_var(catalog, clause_idx, 4u32);
+            let empty_form: u32 = row_const(catalog, clause_idx, F_EMPTY);
+            let cleared_state: u32 = row_capp6(
+                catalog,
+                clause_idx,
+                STATE_C,
+                comment_flag,
+                row_const(catalog, clause_idx, NIL),
+                expect_kind,
+                counter_word,
+                status_code,
+                limit_word
+            );
+            let failed_state: u32 = row_capp6(
+                catalog,
+                clause_idx,
+                STATE_C,
+                comment_flag,
+                row_const(catalog, clause_idx, NIL),
+                expect_kind,
+                counter_word,
+                row_const(catalog, clause_idx, ST_INVALID),
+                limit_word
+            );
+            let invalid_result: u32 = row_capp2(catalog, clause_idx, SR_C, failed_state, empty_form);
+            let opcode: u32 = row_var(catalog, clause_idx, 6u32);
+            let follow_expect: u32 = row_var(catalog, clause_idx, 7u32);
+            let emitted_result: u32 = row_fapp4(catalog, clause_idx, 89u32, opcode, follow_expect, cleared_state, empty_form);
+            let body: u32 = row_fapp7(
+                catalog,
+                clause_idx,
+                99u32,
+                expect_kind,
+                emitted_result,
+                invalid_result,
+                invalid_result,
+                invalid_result,
+                invalid_result,
+                invalid_result
+            );
+            finish_clause(catalog, clause_idx, body);
+        }
+    };
+}

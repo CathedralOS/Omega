@@ -1,0 +1,1294 @@
+// Fixed closed carry derivations and counter byte-helper tests.
+
+use literal_rows.omg;
+use {proofs_support}/wire.omg as wire_mod;
+
+public const COUNTERS_CASE_COUNT: u64 = 55;
+
+data MutationCoord [copy] {
+    byte_offset: u64;
+    code: u64;
+}
+
+public data SuccessorMarkers [copy] {
+    public_term: u32;
+    output_term: u32;
+    work: u64;
+    choice: u32;
+    normalized: u32;
+    selection: u32;
+    congruence: u32;
+    success_reflexive: u32;
+    predicate: u32;
+    selected: u32;
+    pending_word: u32;
+    final_word: u32;
+    word_congruence: u32;
+    increment_proof: u32;
+    increment_term: u32;
+    incremented_term: u32;
+}
+
+public machine successor_case_count(
+) -> u64 {
+    19
+}
+
+public machine successor_name(
+    index: u64
+) -> @[u8] {
+    match index {
+        0 -> "zero",
+        1 -> "varied",
+        2 -> "carry_1",
+        3 -> "carry_2",
+        4 -> "carry_3",
+        5 -> "carry_4",
+        6 -> "carry_5",
+        7 -> "carry_6",
+        8 -> "carry_7",
+        9 -> "carry_1_alt",
+        10 -> "carry_2_alt",
+        11 -> "carry_3_alt",
+        12 -> "carry_4_alt",
+        13 -> "carry_5_alt",
+        14 -> "carry_6_alt",
+        15 -> "carry_7_alt",
+        16 -> "highest_bit_crossing",
+        17 -> "maximum_minus_one",
+        18 -> "maximum_overflow",
+        _ -> ""
+    }
+}
+
+public machine successor_carries(
+    index: u64
+) -> u64 {
+    match index {
+        0 -> 0,
+        1 -> 0,
+        2 -> 1,
+        3 -> 2,
+        4 -> 3,
+        5 -> 4,
+        6 -> 5,
+        7 -> 6,
+        8 -> 7,
+        9 -> 1,
+        10 -> 2,
+        11 -> 3,
+        12 -> 4,
+        13 -> 5,
+        14 -> 6,
+        15 -> 7,
+        16 -> 7,
+        17 -> 0,
+        18 -> 8,
+        _ -> 0
+    }
+}
+
+public machine successor_input_byte(
+    index: u64,
+    slot: u64
+) -> u64 {
+    match index {
+        0 -> 0,
+        1 ->
+            match slot {
+                0 -> 42,
+                1 -> 17,
+                2 -> 239,
+                3 -> 128,
+                4 -> 0,
+                5 -> 254,
+                6 -> 31,
+                7 -> 65,
+                _ -> 0
+            },
+        2 ->
+            match slot {
+                0 -> 255,
+                1 -> 17,
+                2 -> 239,
+                3 -> 128,
+                4 -> 0,
+                5 -> 254,
+                6 -> 31,
+                7 -> 65,
+                _ -> 0
+            },
+        3 ->
+            match slot {
+                0 -> 255,
+                1 -> 255,
+                2 -> 239,
+                3 -> 128,
+                4 -> 0,
+                5 -> 254,
+                6 -> 31,
+                7 -> 65,
+                _ -> 0
+            },
+        4 ->
+            match slot {
+                0 -> 255,
+                1 -> 255,
+                2 -> 255,
+                3 -> 128,
+                4 -> 0,
+                5 -> 254,
+                6 -> 31,
+                7 -> 65,
+                _ -> 0
+            },
+        5 ->
+            match slot {
+                0 -> 255,
+                1 -> 255,
+                2 -> 255,
+                3 -> 255,
+                4 -> 0,
+                5 -> 254,
+                6 -> 31,
+                7 -> 65,
+                _ -> 0
+            },
+        6 ->
+            match slot {
+                0 -> 255,
+                1 -> 255,
+                2 -> 255,
+                3 -> 255,
+                4 -> 255,
+                5 -> 254,
+                6 -> 31,
+                7 -> 65,
+                _ -> 0
+            },
+        7 ->
+            match slot {
+                0 -> 255,
+                1 -> 255,
+                2 -> 255,
+                3 -> 255,
+                4 -> 255,
+                5 -> 255,
+                6 -> 31,
+                7 -> 65,
+                _ -> 0
+            },
+        8 ->
+            match slot {
+                0 -> 255,
+                1 -> 255,
+                2 -> 255,
+                3 -> 255,
+                4 -> 255,
+                5 -> 255,
+                6 -> 255,
+                7 -> 65,
+                _ -> 0
+            },
+        9 ->
+            match slot {
+                0 -> 255,
+                1 -> 0,
+                2 -> 128,
+                3 -> 254,
+                4 -> 19,
+                5 -> 1,
+                6 -> 255,
+                7 -> 127,
+                _ -> 0
+            },
+        10 ->
+            match slot {
+                0 -> 255,
+                1 -> 255,
+                2 -> 0,
+                3 -> 254,
+                4 -> 19,
+                5 -> 1,
+                6 -> 255,
+                7 -> 127,
+                _ -> 0
+            },
+        11 ->
+            match slot {
+                0 -> 255,
+                1 -> 255,
+                2 -> 255,
+                3 -> 254,
+                4 -> 19,
+                5 -> 1,
+                6 -> 255,
+                7 -> 127,
+                _ -> 0
+            },
+        12 ->
+            match slot {
+                0 -> 255,
+                1 -> 255,
+                2 -> 255,
+                3 -> 255,
+                4 -> 19,
+                5 -> 1,
+                6 -> 255,
+                7 -> 127,
+                _ -> 0
+            },
+        13 ->
+            match slot {
+                0 -> 255,
+                1 -> 255,
+                2 -> 255,
+                3 -> 255,
+                4 -> 255,
+                5 -> 1,
+                6 -> 255,
+                7 -> 127,
+                _ -> 0
+            },
+        14 ->
+            match slot {
+                0 -> 255,
+                1 -> 255,
+                2 -> 255,
+                3 -> 255,
+                4 -> 255,
+                5 -> 255,
+                6 -> 0,
+                7 -> 127,
+                _ -> 0
+            },
+        15 ->
+            match slot {
+                0 -> 255,
+                1 -> 255,
+                2 -> 255,
+                3 -> 255,
+                4 -> 255,
+                5 -> 255,
+                6 -> 255,
+                7 -> 0,
+                _ -> 0
+            },
+        16 ->
+            match slot {
+                0 -> 255,
+                1 -> 255,
+                2 -> 255,
+                3 -> 255,
+                4 -> 255,
+                5 -> 255,
+                6 -> 255,
+                7 -> 127,
+                _ -> 0
+            },
+        17 ->
+            match slot == 0 {
+                true -> 254,
+                false -> 255
+            },
+        18 -> 255,
+        _ -> 0
+    }
+}
+
+public machine successor_expected_byte(
+    index: u64,
+    slot: u64
+) -> u64
+    requires index < 19 && slot < 8 {
+    let carries: u64 = successor_carries(index);
+    let raw_orig: u64 = successor_input_byte(index, slot);
+    let orig: u64 = match raw_orig < 256 {
+        true -> raw_orig,
+        false -> 0
+    };
+    match slot < carries {
+        true -> 0,
+        false ->
+            match slot == carries {
+                true -> (orig + 1) % 256,
+                false -> orig
+            }
+    }
+}
+
+public machine build_successor_rows(
+    rows: @mutable |literal_rows|::LiteralRows,
+    values: @[u64],
+    expected_present: bool,
+    expected: @[u64],
+    carries: u64
+) -> SuccessorMarkers
+    requires values.length == 8 && expected.length == 8 && carries <= 8 {
+    |literal_rows|::reset_literal_rows(rows);
+
+    mutable inputs: [u32; 8];
+    fill_input_terms(rows, values, 0, @mutable inputs);
+
+    let in_word: u32 = |literal_rows|::intern_term(rows, 1u32, 277u32, @inputs[..]);
+    let pub_term: u32 = |literal_rows|::intern_term1(rows, 2u32, 36u32, in_word);
+
+    let out_term: u32 = match expected_present {
+        false -> |literal_rows|::intern_term0(rows, 1u32, 280u32),
+        true -> {
+            mutable exp_bytes: [u32; 8];
+            fill_input_terms(rows, expected, 0, @mutable exp_bytes);
+            let exp_word: u32 = |literal_rows|::intern_term(rows, 1u32, 277u32, @exp_bytes[..]);
+            |literal_rows|::intern_term1(rows, 1u32, 281u32, exp_word)
+        }
+    };
+
+    let current_init: u32 = |literal_rows|::intern_term(rows, 2u32, 35u32, @inputs[..]);
+    let chain_init: u32 = |literal_rows|::append_proof1(rows, 5u32, pub_term, current_init, 1u32);
+
+    mutable markers: SuccessorMarkers = SuccessorMarkers {
+        public_term: pub_term,
+        output_term: out_term,
+        work: 46u64,
+        choice: 0u32,
+        normalized: 0u32,
+        selection: 0u32,
+        congruence: 0u32,
+        success_reflexive: 0u32,
+        predicate: 0u32,
+        selected: 0u32,
+        pending_word: 0u32,
+        final_word: 0u32,
+        word_congruence: 0u32,
+        increment_proof: 0u32,
+        increment_term: 0u32,
+        incremented_term: 0u32
+    };
+
+    let step_limit: u64 = match carries < 8 {
+        true -> carries + 1,
+        false -> 8
+    };
+    mutable current_values: [u64; 8] = [
+        values[0],
+        values[1],
+        values[2],
+        values[3],
+        values[4],
+        values[5],
+        values[6],
+        values[7]
+    ];
+    let chain_after: u32 = step_positions(rows, 0, step_limit, carries, @mutable current_values, @mutable inputs, current_init, chain_init, @mutable markers);
+
+    match expected_present && carries < 8 {
+        false -> {},
+        true -> finish_expected(rows, carries, expected, @current_values[..], @inputs[..], pub_term, out_term, chain_after, @mutable markers)
+    };
+
+    let current_work: u64 = markers.work;
+    let current_proofs: u64 = rows.proof_count;
+    match current_work <= 16777216 && current_proofs <= 32768 {
+        true -> {
+            markers.work = current_work + current_proofs + 5;
+        },
+        false -> {
+            rows.overflow = true;
+        }
+    };
+    markers
+
+    machine fill_input_terms(
+        rows: @mutable |literal_rows|::LiteralRows,
+        byte_inputs: @[u64],
+        slot: u64,
+        out_terms: @mutable [u32; 8]
+    )
+        requires byte_inputs.length == 8 && slot <= 8
+        terminates by 8 - slot {
+        transition slot < 8 {
+            false -> {},
+            true -> {
+                let byte_value: u64 = byte_inputs[slot];
+                transition byte_value < 256 {
+                    false -> {
+                        rows.overflow = true;
+                    },
+                    true -> {
+                        out_terms[slot] = |literal_rows|::intern_term0(rows, 1u32, (byte_value + 1) as u32);
+                        fill_input_terms(rows, byte_inputs, slot + 1, out_terms)
+                    }
+                }
+            }
+        }
+    }
+
+    machine step_positions(
+        rows: @mutable |literal_rows|::LiteralRows,
+        position: u64,
+        step_limit: u64,
+        carries: u64,
+        current_values: @mutable [u64; 8],
+        inputs: @mutable [u32; 8],
+        current: u32,
+        chain: u32,
+        markers: @mutable SuccessorMarkers
+    ) -> u32
+        requires position <= step_limit && step_limit <= 8 && carries <= 8
+        terminates by step_limit - position {
+        transition position < step_limit {
+            false -> chain,
+            true -> {
+                let cond: u32 = |literal_rows|::intern_term1(rows, 2u32, 26u32, inputs[position]);
+                let inc: u32 = |literal_rows|::intern_term1(rows, 2u32, 25u32, inputs[position]);
+                mutable next_children: [u32; 8] = [
+                    inputs[0],
+                    inputs[1],
+                    inputs[2],
+                    inputs[3],
+                    inputs[4],
+                    inputs[5],
+                    inputs[6],
+                    inputs[7]
+                ];
+                next_children[position] = inc;
+                let pend_word: u32 = |literal_rows|::intern_term(rows, 1u32, 277u32, @next_children[..]);
+                let succ_term: u32 = |literal_rows|::intern_term1(rows, 1u32, 281u32, pend_word);
+
+                mutable carried: [u32; 8] = [
+                    inputs[0],
+                    inputs[1],
+                    inputs[2],
+                    inputs[3],
+                    inputs[4],
+                    inputs[5],
+                    inputs[6],
+                    inputs[7]
+                ];
+                carried[position] = |literal_rows|::intern_term0(rows, 1u32, 1u32);
+                let fallback: u32 = match position == 7 {
+                    true -> |literal_rows|::intern_term0(rows, 1u32, 280u32),
+                    false -> |literal_rows|::intern_term(rows, 2u32, (34 - position) as u32, @carried[..])
+                };
+                let choice: u32 = |literal_rows|::intern_term3(rows, 2u32, 27u32, cond, succ_term, fallback);
+                let is_carry: bool = position < carries;
+                let bool_ctor: u32 = match is_carry {
+                    true -> 258u32,
+                    false -> 257u32
+                };
+                let bool_term: u32 = |literal_rows|::intern_term0(rows, 1u32, bool_ctor);
+                let normalized: u32 = |literal_rows|::intern_term3(rows, 2u32, 27u32, bool_term, succ_term, fallback);
+                let selected: u32 = match is_carry {
+                    true -> fallback,
+                    false -> succ_term
+                };
+
+                let unfold: u32 = |literal_rows|::append_proof1(rows, 5u32, current, choice, 1u32);
+                let byte_value: u64 = current_values[position];
+                transition byte_value <= 255 {
+                    false -> {
+                        rows.overflow = true;
+                        chain
+                    },
+                    true -> {
+                        let pred: u32 = |literal_rows|::append_proof1(rows, 5u32, cond, bool_term, (byte_value + 1) as u32);
+                        let succ_ref: u32 = |literal_rows|::append_proof0(rows, 1u32, succ_term, succ_term);
+                        let fall_ref: u32 = |literal_rows|::append_proof0(rows, 1u32, fallback, fallback);
+                        let cong_args: [u32; 4] = [3u32, pred, succ_ref, fall_ref];
+                        let cong: u32 = |literal_rows|::append_proof(rows, 4u32, choice, normalized, @cong_args[..]);
+                        let sel_clause: u32 = match is_carry {
+                            true -> 2u32,
+                            false -> 1u32
+                        };
+                        let sel: u32 = |literal_rows|::append_proof1(rows, 5u32, normalized, selected, sel_clause);
+                        let norm_step: u32 = |literal_rows|::append_proof2(rows, 3u32, current, normalized, unfold, cong);
+                        let sel_step: u32 = |literal_rows|::append_proof2(rows, 3u32, current, selected, norm_step, sel);
+                        let next_chain: u32 = |literal_rows|::append_proof2(rows, 3u32, markers.public_term, selected, chain, sel_step);
+
+                        let helper_cost: u64 = match position == 7 {
+                            true -> 63,
+                            false -> 80
+                        };
+                        let choose_cost: u64 = match is_carry {
+                            true -> 9,
+                            false -> 8
+                        };
+                        transition markers.work <= 16777216 {
+                            false -> {
+                                rows.overflow = true;
+                                next_chain
+                            },
+                            true -> {
+                                markers.work = markers.work + helper_cost + byte_value + 6 + 6 + 16 + choose_cost + 14 + 7;
+                                markers.choice = choice;
+                                markers.normalized = normalized;
+                                markers.selection = sel;
+                                markers.congruence = cong;
+                                markers.success_reflexive = succ_ref;
+                                markers.predicate = pred;
+                                markers.selected = selected;
+                                markers.pending_word = pend_word;
+                                markers.increment_term = inc;
+
+                                match is_carry {
+                                    true -> {
+                                        current_values[position] = 0;
+                                        inputs[0] = carried[0];
+                                        inputs[1] = carried[1];
+                                        inputs[2] = carried[2];
+                                        inputs[3] = carried[3];
+                                        inputs[4] = carried[4];
+                                        inputs[5] = carried[5];
+                                        inputs[6] = carried[6];
+                                        inputs[7] = carried[7];
+                                    },
+                                    false -> {}
+                                };
+                                let next_current: u32 = match is_carry {
+                                    true -> fallback,
+                                    false -> current
+                                };
+                                step_positions(rows, position + 1, step_limit, carries, current_values, inputs, next_current, next_chain, markers)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_expected(
+        rows: @mutable |literal_rows|::LiteralRows,
+        carries: u64,
+        expected: @[u64],
+        current_values: @[u64],
+        inputs: @[u32],
+        pub_term: u32,
+        out_term: u32,
+        chain: u32,
+        markers: @mutable SuccessorMarkers
+    )
+        requires carries < 8 && expected.length == 8 && current_values.length == 8 && inputs.length == 8 {
+        let expected_byte: u64 = expected[carries];
+        let current_byte: u64 = current_values[carries];
+        transition expected_byte < 256 && current_byte <= 255 {
+            false -> {
+                rows.overflow = true;
+            },
+            true -> {
+                let incremented: u32 = |literal_rows|::intern_term0(rows, 1u32, (expected_byte + 1) as u32);
+                let inc_proof: u32 = |literal_rows|::append_proof1(rows, 5u32, markers.increment_term, incremented, (current_byte + 1) as u32);
+                mutable premises: [u32; 9];
+                premises[0] = 8u32;
+                fill_word_premises(rows, 0, carries, inputs, inc_proof, @mutable premises);
+
+                mutable final_children: [u32; 8] = [
+                    inputs[0],
+                    inputs[1],
+                    inputs[2],
+                    inputs[3],
+                    inputs[4],
+                    inputs[5],
+                    inputs[6],
+                    inputs[7]
+                ];
+                final_children[carries] = incremented;
+                let final_word: u32 = |literal_rows|::intern_term(rows, 1u32, 277u32, @final_children[..]);
+                let word_cong: u32 = |literal_rows|::append_proof(rows, 4u32, markers.pending_word, final_word, @premises[..]);
+                let value_congruence: u32 = |literal_rows|::append_proof2(rows, 4u32, markers.selected, out_term, 1u32, word_cong);
+                _ = |literal_rows|::append_proof2(rows, 3u32, pub_term, out_term, chain, value_congruence);
+
+                transition markers.work <= 16777216 {
+                    false -> {
+                        rows.overflow = true;
+                    },
+                    true -> {
+                        markers.work = markers.work + current_byte + 81;
+                        markers.final_word = final_word;
+                        markers.word_congruence = word_cong;
+                        markers.increment_proof = inc_proof;
+                        markers.incremented_term = incremented;
+                    }
+                }
+            }
+        }
+
+        machine fill_word_premises(
+            rows: @mutable |literal_rows|::LiteralRows,
+            slot: u64,
+            carries: u64,
+            inputs: @[u32],
+            inc_proof: u32,
+            premises: @mutable [u32; 9]
+        )
+            requires slot <= 8 && carries < 8 && inputs.length == 8
+            terminates by 8 - slot {
+            transition slot < 8 {
+                false -> {},
+                true -> {
+                    premises[1 + slot] = match slot == carries {
+                        true -> inc_proof,
+                        false -> |literal_rows|::append_proof0(rows, 1u32, inputs[slot], inputs[slot])
+                    };
+                    fill_word_premises(rows, slot + 1, carries, inputs, inc_proof, premises)
+                }
+            }
+        }
+    }
+}
+
+public machine build_counters_case(
+    index: u64,
+    definitions: @[u8],
+    request_buffer: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState,
+    expected_buffer: @mutable [u8],
+    expected_state: @mutable |wire_mod|::ByteBufferState
+) {
+    transition index < 8 {
+        true -> build_byte_case(index, definitions, request_buffer, request_state, expected_buffer, expected_state),
+        false -> build_successor_case(index, definitions, request_buffer, request_state, expected_buffer, expected_state)
+    }
+
+    machine build_byte_case(
+        index: u64,
+        definitions: @[u8],
+        request_buffer: @mutable [u8],
+        request_state: @mutable |wire_mod|::ByteBufferState,
+        expected_buffer: @mutable [u8],
+        expected_state: @mutable |wire_mod|::ByteBufferState
+    )
+        requires index < 8 {
+        let fn_id: u64 = match index < 4 {
+            true -> 25,
+            false -> 26
+        };
+        let lower: u64 = match (index % 4) < 2 {
+            true -> 0,
+            false -> 128
+        };
+        let is_wrong: bool = (index % 2) == 1;
+
+        mutable rows: |literal_rows|::LiteralRows = |literal_rows|::LiteralRows { .. };
+        |literal_rows|::reset_literal_rows(@mutable rows);
+        mutable last_left: u32 = 0u32;
+        mutable last_right: u32 = 0u32;
+        mutable work_acc: u64 = 133;
+        fill_byte_rows(@mutable rows, fn_id, lower, 0, @mutable last_left, @mutable last_right, @mutable work_acc);
+
+        match is_wrong {
+            false -> {},
+            true -> replace_proof_last(@mutable rows, 5u32, last_left, last_right, (lower + 127) as u32)
+        };
+
+        let envelope_start: u64 = |wire_mod|::begin_envelope(request_buffer, request_state);
+        let theory_start: u64 = request_state.length;
+        |wire_mod|::push_bytes(request_buffer, request_state, definitions);
+        let theory_bytes: u64 = match request_state.length >= theory_start {
+            true -> request_state.length - theory_start,
+            false -> {
+                request_state.overflow = true;
+                0
+            }
+        };
+
+        let prop_start: u64 = request_state.length;
+        |literal_rows|::write_terms_into_proposition(@rows, last_left, last_right, request_buffer, request_state);
+        let prop_bytes: u64 = match request_state.length >= prop_start {
+            true -> request_state.length - prop_start,
+            false -> {
+                request_state.overflow = true;
+                0
+            }
+        };
+
+        let cert_start: u64 = request_state.length;
+        |literal_rows|::write_plain_proofs_into_certificate(@rows, request_buffer, request_state);
+        let cert_bytes: u64 = match request_state.length >= cert_start {
+            true -> request_state.length - cert_start,
+            false -> {
+                request_state.overflow = true;
+                0
+            }
+        };
+
+        let definitions_ok: bool = definitions.length <= 16777216;
+        let prop_ok: bool = prop_bytes <= 16777216;
+        let definitions_bytes: u64 = match definitions_ok {
+            true -> definitions.length,
+            false -> 0
+        };
+        let bounded_prop_bytes: u64 = match prop_ok {
+            true -> prop_bytes,
+            false -> 0
+        };
+        let proof_start: u64 = 24 + definitions_bytes + bounded_prop_bytes + 12;
+        |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
+
+        transition !rows.overflow && !request_state.overflow && definitions_ok && prop_ok {
+            false -> {
+                request_state.overflow = true;
+                expected_state.overflow = true;
+            },
+            true ->
+                match is_wrong {
+                    false -> |wire_mod|::push_checked_expectation(expected_buffer, expected_state, 128u64, work_acc),
+                    true -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 10u64, proof_start + (127 * 20) + 16, 0u64, 0u64)
+                }
+        }
+
+        machine fill_byte_rows(
+            rows: @mutable |literal_rows|::LiteralRows,
+            fn_id: u64,
+            lower: u64,
+            offset: u64,
+            last_left: @mutable u32,
+            last_right: @mutable u32,
+            work_acc: @mutable u64
+        )
+            requires offset <= 128 && lower <= 128
+            terminates by 128 - offset {
+            transition offset < 128 {
+                false -> {},
+                true -> {
+                    let value: u64 = lower + offset;
+                    let source_term: u32 = |literal_rows|::intern_term0(rows, 1u32, (value + 1) as u32);
+                    let target_ctor: u32 = match fn_id == 25 {
+                        true -> (((value + 1) % 256) + 1) as u32,
+                        false ->
+                            match value == 255 {
+                                true -> 258u32,
+                                false -> 257u32
+                            }
+                    };
+                    let target_term: u32 = |literal_rows|::intern_term0(rows, 1u32, target_ctor);
+                    transition fn_id == 25 || fn_id == 26 {
+                        false -> {
+                            rows.overflow = true;
+                        },
+                        true -> {
+                            let left: u32 = |literal_rows|::intern_term1(rows, 2u32, fn_id as u32, source_term);
+                            _ = |literal_rows|::append_proof1(rows, 5u32, left, target_term, (value + 1) as u32);
+                            $last_left = left;
+                            $last_right = target_term;
+                            transition $work_acc <= 16777216 {
+                                false -> {
+                                    rows.overflow = true;
+                                },
+                                true -> {
+                                    $work_acc = $work_acc + value + 6;
+                                    fill_byte_rows(rows, fn_id, lower, offset + 1, last_left, last_right, work_acc)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine replace_proof_last(
+            rows: @mutable |literal_rows|::LiteralRows,
+            w0: u32,
+            w1: u32,
+            w2: u32,
+            w3: u32
+        ) {
+            transition rows.proof_count > 0 && rows.proof_count <= |literal_rows|::LIT_MAX_PROOFS {
+                false -> {
+                    rows.overflow = true;
+                },
+                true -> {
+                    let index: u64 = rows.proof_count - 1;
+                    let offset: u64 = rows.proof_offsets[index] as u64;
+                    let length: u64 = rows.proof_lengths[index] as u64;
+                    transition length == 4 && offset <= |literal_rows|::LIT_MAX_PROOF_WORDS - 4 {
+                        false -> {
+                            rows.overflow = true;
+                        },
+                        true -> {
+                            rows.proof_words[offset] = w0;
+                            rows.proof_words[offset + 1] = w1;
+                            rows.proof_words[offset + 2] = w2;
+                            rows.proof_words[offset + 3] = w3;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_successor_case(
+        index: u64,
+        definitions: @[u8],
+        request_buffer: @mutable [u8],
+        request_state: @mutable |wire_mod|::ByteBufferState,
+        expected_buffer: @mutable [u8],
+        expected_state: @mutable |wire_mod|::ByteBufferState
+    ) {
+        // Map global index 8..54 -> (succ_idx, mut_kind 0=positive, 1..=12=mutations).
+        transition index >= 8 && index < COUNTERS_CASE_COUNT {
+            false -> {
+                request_state.overflow = true;
+                expected_state.overflow = true;
+            },
+            true -> run_valid_successor_case(index, definitions, request_buffer, request_state, expected_buffer, expected_state)
+        }
+
+        machine run_valid_successor_case(
+            index: u64,
+            definitions: @[u8],
+            request_buffer: @mutable [u8],
+            request_state: @mutable |wire_mod|::ByteBufferState,
+            expected_buffer: @mutable [u8],
+            expected_state: @mutable |wire_mod|::ByteBufferState
+        )
+            requires index >= 8 && index < COUNTERS_CASE_COUNT {
+            let succ_idx: u64 = match index {
+                8 -> 0,
+                9 -> 1,
+                10 -> 2,
+                11 -> 3,
+                49 -> 17,
+                50 -> 18,
+                51 -> 18,
+                52 -> 18,
+                53 -> 18,
+                54 -> 18,
+                _ ->
+                    match index >= 12 && index <= 24 {
+                        true -> 4,
+                        false ->
+                            match index >= 25 && index <= 35 {
+                                true -> index - 20,
+                                false -> 16
+                            }
+                    }
+            };
+            let mut_kind: u64 = match index >= 13 && index <= 24 {
+                true -> index - 12,
+                false ->
+                    match index >= 37 && index <= 48 {
+                        true -> index - 36,
+                        false ->
+                            match index >= 51 && index <= 54 {
+                                true -> index - 50,
+                                false -> 0
+                            }
+                    }
+            };
+
+            mutable values: [u64; 8];
+            mutable expected: [u64; 8];
+            fill_succ_arrays(succ_idx, 0, @mutable values, @mutable expected);
+            let carries: u64 = successor_carries(succ_idx);
+            transition carries <= 8 {
+                false -> {
+                    request_state.overflow = true;
+                    expected_state.overflow = true;
+                },
+                true -> {
+                    let expected_present: bool = carries < 8;
+                    mutable rows: |literal_rows|::LiteralRows = |literal_rows|::LiteralRows { .. };
+                    let markers: SuccessorMarkers = build_successor_rows(@mutable rows, @values[..], expected_present, @expected[..], carries);
+
+                    let mut_result: MutationCoord = apply_succ_mutation(mut_kind, expected_present, carries, @values[..], @expected[..], @mutable rows, markers);
+
+                    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buffer, request_state);
+                    let theory_start: u64 = request_state.length;
+                    |wire_mod|::push_bytes(request_buffer, request_state, definitions);
+                    let theory_bytes: u64 = match request_state.length >= theory_start {
+                        true -> request_state.length - theory_start,
+                        false -> {
+                            request_state.overflow = true;
+                            0
+                        }
+                    };
+
+                    let prop_start: u64 = request_state.length;
+                    |literal_rows|::write_terms_into_proposition(@rows, markers.public_term, markers.output_term, request_buffer, request_state);
+                    let prop_bytes: u64 = match request_state.length >= prop_start {
+                        true -> request_state.length - prop_start,
+                        false -> {
+                            request_state.overflow = true;
+                            0
+                        }
+                    };
+
+                    let cert_start: u64 = request_state.length;
+                    |literal_rows|::write_plain_proofs_into_certificate(@rows, request_buffer, request_state);
+                    let cert_bytes: u64 = match request_state.length >= cert_start {
+                        true -> request_state.length - cert_start,
+                        false -> {
+                            request_state.overflow = true;
+                            0
+                        }
+                    };
+
+                    let definitions_ok: bool = definitions.length <= 16777216;
+                    let prop_ok: bool = prop_bytes <= 16777216;
+                    let offset_ok: bool = mut_result.byte_offset <= 16777216;
+                    let definitions_bytes: u64 = match definitions_ok {
+                        true -> definitions.length,
+                        false -> 0
+                    };
+                    let bounded_prop_bytes: u64 = match prop_ok {
+                        true -> prop_bytes,
+                        false -> 0
+                    };
+                    let proof_start: u64 = 24 + definitions_bytes + bounded_prop_bytes + 12;
+                    |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
+
+                    transition !rows.overflow && !request_state.overflow && definitions_ok && prop_ok && offset_ok {
+                        false -> {
+                            request_state.overflow = true;
+                            expected_state.overflow = true;
+                        },
+                        true ->
+                            match mut_kind == 0 {
+                                true -> |wire_mod|::push_checked_expectation(expected_buffer, expected_state, rows.proof_count, markers.work),
+                                false ->
+                                    |wire_mod|::push_failure_expectation(
+                                        expected_buffer,
+                                        expected_state,
+                                        0x01u8,
+                                        mut_result.code,
+                                        proof_start + mut_result.byte_offset,
+                                        0u64,
+                                        0u64
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+
+        machine fill_succ_arrays(
+            succ_idx: u64,
+            slot: u64,
+            values: @mutable [u64; 8],
+            expected: @mutable [u64; 8]
+        )
+            requires succ_idx < 19 && slot <= 8
+            terminates by 8 - slot {
+            transition slot < 8 {
+                false -> {},
+                true -> {
+                    values[slot] = successor_input_byte(succ_idx, slot);
+                    expected[slot] = successor_expected_byte(succ_idx, slot);
+                    fill_succ_arrays(succ_idx, slot + 1, values, expected)
+                }
+            }
+        }
+
+        machine proof_prefix_bytes(
+            rows: @mutable |literal_rows|::LiteralRows,
+            end_count: u64,
+            index: u64,
+            accum: u64
+        ) -> u64
+            requires index <= end_count && end_count <= |literal_rows|::LIT_MAX_PROOFS
+            terminates by end_count - index {
+            transition index < end_count {
+                false -> accum,
+                true -> {
+                    let words: u64 = rows.proof_lengths[index] as u64;
+                    transition words <= 4096 && accum <= 16777216 {
+                        false -> {
+                            rows.overflow = true;
+                            0
+                        },
+                        true -> proof_prefix_bytes(rows, end_count, index + 1, accum + 4 + (words * 4))
+                    }
+                }
+            }
+        }
+
+        machine replace_proof_row(
+            rows: @mutable |literal_rows|::LiteralRows,
+            proof_1based: u64,
+            fields: @[u32]
+        ) -> u64 {
+            // Note: python replaces proof_idx = proof_1based - 1; record size may change!
+            // Shift subsequent proof_words in place ONLY if same length, or rebuild tail?
+            // Simpler: in these 12 mutations, let's check if length changes:
+            // missing_normalization: len=4 -> replaces len=4 (5, norm, sel, c)
+            // wrong_condition_premise: len=7 -> replaces len=7 (4, choice, norm, 3, ...)
+            // missing_congruence: len=7 -> len=3 (1, choice, norm)!
+            // wraps_maximum (overflow mut 4): len=4 -> len=4
+            // missing_increment_norm: len=4 -> len=3 (1, inc, inced)
+            // wrong_slot_k: len=5 (4, sel, out, 1, word_cong) -> len=5
+            // Because we ONLY inspect bytes before proof_1based - 1, wait: proof_prefix_bytes
+            // ONLY depends on proofs BEFORE proof_1based - 1, AND write_proofs_into_certificate
+            // reads proof_offsets / proof_lengths! So if new len <= old len, in-place shrink works;
+            // here every replacement has new len <= old len (3<=7, 3<=4, 4<=4, 5<=5, 7<=7)!
+            transition proof_1based >= 1 && proof_1based <= rows.proof_count && proof_1based <= |literal_rows|::LIT_MAX_PROOFS && fields.length >= 3 {
+                false -> {
+                    rows.overflow = true;
+                    0
+                },
+                true -> {
+                    let index: u64 = proof_1based - 1;
+                    let offset: u64 = rows.proof_offsets[index] as u64;
+                    let old_len: u64 = rows.proof_lengths[index] as u64;
+                    transition fields.length <= old_len {
+                        true -> {
+                            transition offset <= |literal_rows|::LIT_MAX_PROOF_WORDS && fields.length <= 32768 && fields.length <= |literal_rows|::LIT_MAX_PROOF_WORDS - offset {
+                                false -> {
+                                    rows.overflow = true;
+                                    0
+                                },
+                                true -> {
+                                    copy_new_words(rows, offset, fields, 0);
+                                    rows.proof_lengths[index] = fields.length as u32;
+                                    proof_prefix_bytes(rows, index, 0, 0)
+                                }
+                            }
+                        },
+                        false -> {
+                            let new_off: u64 = rows.proof_words_used;
+                            transition new_off <= |literal_rows|::LIT_MAX_PROOF_WORDS && fields.length <= |literal_rows|::LIT_MAX_PROOF_WORDS - new_off {
+                                false -> {
+                                    rows.overflow = true;
+                                    0
+                                },
+                                true -> {
+                                    copy_new_words(rows, new_off, fields, 0);
+                                    rows.proof_offsets[index] = new_off as u32;
+                                    rows.proof_lengths[index] = fields.length as u32;
+                                    rows.proof_words_used = new_off + fields.length;
+                                    proof_prefix_bytes(rows, index, 0, 0)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            machine copy_new_words(
+                rows: @mutable |literal_rows|::LiteralRows,
+                base: u64,
+                fields: @[u32],
+                position: u64
+            )
+                requires base <= |literal_rows|::LIT_MAX_PROOF_WORDS && fields.length <= |literal_rows|::LIT_MAX_PROOF_WORDS - base && position <= fields.length
+                terminates by fields.length - position {
+                transition position < fields.length {
+                    false -> {},
+                    true -> {
+                        rows.proof_words[base + position] = fields[position];
+                        copy_new_words(rows, base, fields, position + 1)
+                    }
+                }
+            }
+        }
+
+        machine apply_succ_mutation(
+            mut_kind: u64,
+            expected_present: bool,
+            carries: u64,
+            values: @[u64],
+            expected: @[u64],
+            rows: @mutable |literal_rows|::LiteralRows,
+            markers: SuccessorMarkers
+        ) -> MutationCoord
+            requires values.length == 8 && expected.length == 8 {
+            match mut_kind {
+                0 -> MutationCoord { byte_offset: 0, code: 0 },
+                1 -> {
+                    let clause_number: u32 = match carries == 8 {
+                        true -> 2u32,
+                        false -> 1u32
+                    };
+                    let rec: [u32; 4] = [5u32, markers.choice, markers.selected, clause_number];
+                    let prefix: u64 = replace_proof_row(rows, markers.selection as u64, @rec[..]);
+                    transition prefix <= 16777216 {
+                        true -> MutationCoord { byte_offset: prefix + 16, code: 10 },
+                        false -> {
+                            rows.overflow = true;
+                            MutationCoord { byte_offset: 0, code: 0 }
+                        }
+                    }
+                },
+                2 -> {
+                    let sr: u32 = markers.success_reflexive;
+                    let rec: [u32; 7] = [4u32, markers.choice, markers.normalized, 3u32, sr, sr, sr];
+                    let prefix: u64 = replace_proof_row(rows, markers.congruence as u64, @rec[..]);
+                    transition prefix <= 16777216 {
+                        true -> MutationCoord { byte_offset: prefix + 20, code: 12 },
+                        false -> {
+                            rows.overflow = true;
+                            MutationCoord { byte_offset: 0, code: 0 }
+                        }
+                    }
+                },
+                3 -> {
+                    let rec: [u32; 3] = [1u32, markers.choice, markers.normalized];
+                    let prefix: u64 = replace_proof_row(rows, markers.congruence as u64, @rec[..]);
+                    transition prefix <= 16777216 {
+                        true -> MutationCoord { byte_offset: prefix + 12, code: 12 },
+                        false -> {
+                            rows.overflow = true;
+                            MutationCoord { byte_offset: 0, code: 0 }
+                        }
+                    }
+                },
+                4 ->
+                    match expected_present {
+                        false -> {
+                            let one_b: u32 = |literal_rows|::intern_term0(rows, 1u32, 1u32);
+                            let zero_args: [u32; 8] = [one_b, one_b, one_b, one_b, one_b, one_b, one_b, one_b];
+                            let zero_word: u32 = |literal_rows|::intern_term(rows, 1u32, 277u32, @zero_args[..]);
+                            let wrapped: u32 = |literal_rows|::intern_term1(rows, 1u32, 281u32, zero_word);
+                            let rec: [u32; 4] = [5u32, markers.normalized, wrapped, 2u32];
+                            let prefix: u64 = replace_proof_row(rows, markers.selection as u64, @rec[..]);
+                            transition prefix <= 16777216 {
+                                true -> MutationCoord { byte_offset: prefix + 12, code: 12 },
+                                false -> {
+                                    rows.overflow = true;
+                                    MutationCoord { byte_offset: 0, code: 0 }
+                                }
+                            }
+                        },
+                        true -> {
+                            let rec: [u32; 3] = [1u32, markers.increment_term, markers.incremented_term];
+                            let prefix: u64 = replace_proof_row(rows, markers.increment_proof as u64, @rec[..]);
+                            transition prefix <= 16777216 {
+                                true -> MutationCoord { byte_offset: prefix + 12, code: 12 },
+                                false -> {
+                                    rows.overflow = true;
+                                    MutationCoord { byte_offset: 0, code: 0 }
+                                }
+                            }
+                        }
+                    },
+                _ ->
+                    match mut_kind >= 5 && mut_kind <= 12 {
+                        false -> {
+                            rows.overflow = true;
+                            MutationCoord { byte_offset: 0, code: 0 }
+                        },
+                        true -> {
+                            let slot: u64 = mut_kind - 5;
+                            mutable wrong_bytes: [u32; 8];
+                            build_wrong_word_terms(rows, slot, carries, values, expected, 0, @mutable wrong_bytes);
+                            let c_word: u32 = |literal_rows|::intern_term(rows, 1u32, 277u32, @wrong_bytes[..]);
+                            let corrupted: u32 = |literal_rows|::intern_term1(rows, 1u32, 281u32, c_word);
+                            let rec: [u32; 5] = [
+                                4u32,
+                                markers.selected,
+                                corrupted,
+                                1u32,
+                                markers.word_congruence
+                            ];
+                            let prefix: u64 = replace_proof_row(rows, (markers.word_congruence as u64) + 1, @rec[..]);
+                            transition prefix <= 16777216 {
+                                true -> MutationCoord { byte_offset: prefix + 20, code: 12 },
+                                false -> {
+                                    rows.overflow = true;
+                                    MutationCoord { byte_offset: 0, code: 0 }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+
+        machine build_wrong_word_terms(
+            rows: @mutable |literal_rows|::LiteralRows,
+            mut_slot: u64,
+            carries: u64,
+            values: @[u64],
+            expected: @[u64],
+            position: u64,
+            out_terms: @mutable [u32; 8]
+        )
+            requires position <= 8 && values.length == 8 && expected.length == 8
+            terminates by 8 - position {
+            transition position < 8 {
+                false -> {},
+                true -> {
+                    let byte_value: u64 = match position == mut_slot {
+                        true ->
+                            match position <= carries {
+                                true -> values[position],
+                                false -> expected[position] ^ 1
+                            },
+                        false -> expected[position]
+                    };
+                    transition byte_value < 256 {
+                        false -> {
+                            rows.overflow = true;
+                        },
+                        true -> {
+                            out_terms[position] = |literal_rows|::intern_term0(rows, 1u32, (byte_value + 1) as u32);
+                            build_wrong_word_terms(rows, mut_slot, carries, values, expected, position + 1, out_terms)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine counters_case_name(
+    index: u64
+) -> @[u8] {
+    match index {
+        0 -> "counter_byte_25_0",
+        1 -> "counter_byte_25_0_wrong_clause",
+        2 -> "counter_byte_25_128",
+        3 -> "counter_byte_25_128_wrong_clause",
+        4 -> "counter_byte_26_0",
+        5 -> "counter_byte_26_0_wrong_clause",
+        6 -> "counter_byte_26_128",
+        7 -> "counter_byte_26_128_wrong_clause",
+        8 -> "counter_zero",
+        9 -> "counter_varied",
+        10 -> "counter_carry_1",
+        11 -> "counter_carry_2",
+        12 -> "counter_carry_3",
+        13 -> "counter_carry_3_missing_normalization",
+        14 -> "counter_carry_3_wrong_condition_premise",
+        15 -> "counter_carry_3_missing_congruence",
+        16 -> "counter_carry_3_missing_increment_normalization",
+        17 -> "counter_carry_3_wrong_slot_0",
+        18 -> "counter_carry_3_wrong_slot_1",
+        19 -> "counter_carry_3_wrong_slot_2",
+        20 -> "counter_carry_3_wrong_slot_3",
+        21 -> "counter_carry_3_wrong_slot_4",
+        22 -> "counter_carry_3_wrong_slot_5",
+        23 -> "counter_carry_3_wrong_slot_6",
+        24 -> "counter_carry_3_wrong_slot_7",
+        25 -> "counter_carry_4",
+        26 -> "counter_carry_5",
+        27 -> "counter_carry_6",
+        28 -> "counter_carry_7",
+        29 -> "counter_carry_1_alt",
+        30 -> "counter_carry_2_alt",
+        31 -> "counter_carry_3_alt",
+        32 -> "counter_carry_4_alt",
+        33 -> "counter_carry_5_alt",
+        34 -> "counter_carry_6_alt",
+        35 -> "counter_carry_7_alt",
+        36 -> "counter_highest_bit_crossing",
+        37 -> "counter_highest_bit_crossing_missing_normalization",
+        38 -> "counter_highest_bit_crossing_wrong_condition_premise",
+        39 -> "counter_highest_bit_crossing_missing_congruence",
+        40 -> "counter_highest_bit_crossing_missing_increment_normalization",
+        41 -> "counter_highest_bit_crossing_wrong_slot_0",
+        42 -> "counter_highest_bit_crossing_wrong_slot_1",
+        43 -> "counter_highest_bit_crossing_wrong_slot_2",
+        44 -> "counter_highest_bit_crossing_wrong_slot_3",
+        45 -> "counter_highest_bit_crossing_wrong_slot_4",
+        46 -> "counter_highest_bit_crossing_wrong_slot_5",
+        47 -> "counter_highest_bit_crossing_wrong_slot_6",
+        48 -> "counter_highest_bit_crossing_wrong_slot_7",
+        49 -> "counter_maximum_minus_one",
+        50 -> "counter_maximum_overflow",
+        51 -> "counter_maximum_overflow_missing_normalization",
+        52 -> "counter_maximum_overflow_wrong_condition_premise",
+        53 -> "counter_maximum_overflow_missing_congruence",
+        54 -> "counter_maximum_overflow_wraps_maximum",
+        _ -> ""
+    }
+}

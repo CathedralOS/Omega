@@ -1,0 +1,3982 @@
+// Shared diagnostic-vector gates and process/filesystem helpers for the
+// derivation-* and beta-encoding-theory suites: framed sources through the
+// selected evaluator, exact bytes expected.
+
+use deep_stack.omg as stack_mod;
+use wire.omg as wire_mod;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/cryptography/sha256.omg;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/arguments/arguments.omg as args_svc;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
+use {system}/console_process/console_process.omg as cp;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public const EVALUATOR_FRAME_LIMIT: u64 = 137363456;
+const WRITE_CHUNK_BYTES: u64 = 32768;
+const POLL_SLEEP_MILLIS: u32 = 2;
+
+public data ArgumentDynamicOutcome {
+    case End;
+    case Failed;
+    case Ok(buffer: |stack_mod|::DynamicBuffer);
+}
+
+public data PreparedEntriesDynamicOutcome {
+    case Failed;
+    case Ok(entries_arena: |stack_mod|::ByteArena);
+}
+
+public data EvaluatorDynamicResult {
+    case Failed;
+    case Completed(
+        ok: bool,
+        timed_out: bool,
+        exited: bool,
+        exit_code: u32,
+        stdout_buffer: |stack_mod|::DynamicBuffer,
+        stderr_buffer: |stack_mod|::DynamicBuffer,
+        elapsed_millis: u64
+    );
+}
+
+public data EvaluatorOutcome [copy] {
+    ok: bool;
+    timed_out: bool;
+    exited: bool;
+    exit_code: u32;
+    stdout_len: u64;
+    stderr_len: u64;
+    elapsed_millis: u64;
+}
+
+data DrainProgress [copy] {
+    ok: bool;
+    length: u64;
+}
+
+data WriteProgress [copy] {
+    ok: bool;
+    timed_out: bool;
+    broken_pipe: bool;
+    stdout_len: u64;
+    stderr_len: u64;
+}
+
+public machine slices_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length == right.length {
+        false -> false,
+        true -> compare_bytes(left, right, 0)
+    }
+
+    machine compare_bytes(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool
+        requires left.length == right.length && index <= left.length
+        terminates by left.length - index {
+        transition index < left.length {
+            true -> {
+                transition left[index] == right[index] {
+                    true -> compare_bytes(left, right, index + 1),
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+public machine slice_ends_with(
+    text: @[u8],
+    suffix: @[u8]
+) -> bool
+    ensures !result || text.length >= suffix.length {
+    transition text.length >= suffix.length {
+        false -> false,
+        true -> slices_equal(text[(text.length - suffix.length)..text.length], suffix)
+    }
+}
+
+public machine slice_starts_with(
+    text: @[u8],
+    prefix: @[u8]
+) -> bool {
+    transition text.length >= prefix.length {
+        false -> false,
+        true -> slices_equal(text[0..prefix.length], prefix)
+    }
+}
+
+// Match Python `len(data.splitlines())` for ASCII/UTF-8 text:
+// counts lines separated by `\n`, `\r\n`, or `\r`, without adding an extra
+// empty line after a trailing newline.
+public machine count_splitlines(
+    data: @[u8]
+) -> u64 {
+    transition data.length == 0 {
+        true -> 0,
+        false -> scan(data, 0, 0, false)
+    }
+
+    machine scan(
+        data: @[u8],
+        index: u64,
+        lines: u64,
+        in_line: bool
+    ) -> u64
+        requires index <= data.length && lines <= index
+        terminates by data.length - index {
+        transition index < data.length {
+            false -> {
+                match in_line {
+                    true -> {
+                        transition lines < data.length {
+                            true -> lines + 1,
+                            false -> lines
+                        }
+                    },
+                    false -> lines
+                }
+            },
+            true -> {
+                let current: u8 = data [index];
+                transition current == 13u8 {
+                    true -> {
+                        let next_index: u64 = match index + 1 <
+                        data.length {
+                            true -> {
+                                match data [index + 1] == 10u8 {
+                                    true -> index + 2,
+                                    false -> index + 1
+                                }
+                            }, false -> index + 1
+                        }
+                        ;
+                        scan(data, next_index, lines + 1, false)
+                    },
+                    false -> {
+                        transition current == 10u8 {
+                            true -> scan(data, index + 1, lines + 1, false),
+                            false -> scan(data, index + 1, lines, true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine sha256_hex(
+    data: @[u8],
+    out_hex: @mutable [u8; 64]
+) -> bool {
+    transition data.length <= 2305843009213693951u64 {
+        false -> false,
+        true -> {
+            mutable state: |sha256|::Sha256;
+            |sha256|::digest_slice(@mutable state, data);
+            transition state.bad {
+                true -> false,
+                false -> {
+                    encode_hex(@state.out32, out_hex, 0);
+                    true
+                }
+            }
+        }
+    }
+
+    machine encode_hex(
+        digest: @[u8; 32],
+        out_hex: @mutable [u8; 64],
+        index: u64
+    )
+        requires index <= 32
+        terminates by 32 - index {
+        transition index < 32 {
+            true -> {
+                let hex_digits: [u8; 16] = [
+                    48u8,
+                    49u8,
+                    50u8,
+                    51u8,
+                    52u8,
+                    53u8,
+                    54u8,
+                    55u8,
+                    56u8,
+                    57u8,
+                    97u8,
+                    98u8,
+                    99u8,
+                    100u8,
+                    101u8,
+                    102u8
+                ];
+                let value: u64 = digest[index] as u64;
+                let high: u64 = (value >> 4) & 15;
+                let low: u64 = value & 15;
+                out_hex[index * 2] = hex_digits[high];
+                out_hex[index * 2 + 1] = hex_digits[low];
+                encode_hex(digest, out_hex, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine parse_u64_decimal(
+    text: @[u8],
+    out_value: @mutable u64
+) -> bool {
+    transition text.length > 0 {
+        false -> false,
+        true -> step(text, 0, 0, out_value)
+    }
+
+    machine step(
+        text: @[u8],
+        index: u64,
+        accumulated: u64,
+        out_value: @mutable u64
+    ) -> bool
+        requires index <= text.length
+        terminates by text.length - index {
+        transition index < text.length {
+            false -> {
+                $out_value = accumulated;
+                true
+            },
+            true -> {
+                let byte_value: u8 = text[index];
+                transition byte_value >= 48u8 && byte_value <= 57u8 {
+                    false -> false,
+                    true -> {
+                        let digit: u64 = (byte_value - 48u8) as u64;
+                        transition accumulated < 1844674407370955161u64 || (accumulated == 1844674407370955161u64 && digit <= 5u64) {
+                            false -> false,
+                            true -> step_next(text, index, accumulated, digit, out_value)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine step_next(
+        text: @[u8],
+        index: u64,
+        accumulated: u64,
+        digit: u64,
+        out_value: @mutable u64
+    ) -> bool
+        requires index < text.length && digit <= 9u64 && (accumulated < 1844674407370955161u64 || (accumulated == 1844674407370955161u64 && digit <= 5u64))
+        terminates by text.length - index {
+        let scaled: u64 = accumulated * 10u64;
+        step(text, index + 1, scaled + digit, out_value)
+    }
+}
+
+public machine write_u64_decimal(
+    value: u64,
+    buffer: @mutable [u8],
+    state: @mutable |wire_mod|::ByteBufferState
+) {
+    transition value == 0 {
+        true -> |wire_mod|::push_byte(buffer, state, 48u8),
+        false -> emit_digits(value, buffer, state)
+    }
+
+    machine emit_digits(
+        remaining_value: u64,
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState
+    ) {
+        mutable digits: [u8; 20];
+        let count: u64 = collect(remaining_value, @mutable digits, 0);
+        emit_rev(@digits, count, buffer, state);
+    }
+
+    machine collect(
+        remaining_value: u64,
+        digits: @mutable [u8; 20],
+        count: u64
+    ) -> u64
+        requires count <= 20
+        ensures result <= 20
+        terminates by 20 - count {
+        transition remaining_value > 0 && count < 20 {
+            true -> {
+                digits[count] = ((remaining_value % 10u64) + 48u64) as u8;
+                collect(remaining_value / 10u64, digits, count + 1)
+            },
+            false -> count
+        }
+    }
+
+    machine emit_rev(
+        digits: @[u8; 20],
+        remaining: u64,
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState
+    )
+        requires remaining <= 20
+        terminates by remaining {
+        transition remaining > 0 {
+            true -> {
+                |wire_mod|::push_byte(buffer, state, digits[remaining - 1]);
+                emit_rev(digits, remaining - 1, buffer, state)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine write_hex_bytes(
+    data: @[u8],
+    buffer: @mutable [u8],
+    state: @mutable |wire_mod|::ByteBufferState
+) {
+    loop_bytes(data, 0, buffer, state);
+
+    machine loop_bytes(
+        data: @[u8],
+        index: u64,
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState
+    )
+        requires index <= data.length
+        terminates by data.length - index {
+        transition index < data.length {
+            true -> {
+                let hex_digits: [u8; 16] = [
+                    48u8,
+                    49u8,
+                    50u8,
+                    51u8,
+                    52u8,
+                    53u8,
+                    54u8,
+                    55u8,
+                    56u8,
+                    57u8,
+                    97u8,
+                    98u8,
+                    99u8,
+                    100u8,
+                    101u8,
+                    102u8
+                ];
+                let byte_value: u64 = data [index] as u64;
+                |wire_mod|::push_byte(buffer, state, hex_digits[(byte_value >> 4) & 15]);
+                |wire_mod|::push_byte(buffer, state, hex_digits[byte_value & 15]);
+                loop_bytes(data, index + 1, buffer, state)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine write_millis_seconds(
+    elapsed_millis: u64,
+    buffer: @mutable [u8],
+    state: @mutable |wire_mod|::ByteBufferState
+) {
+    let whole_seconds: u64 = elapsed_millis / 1000u64;
+    let frac_millis: u64 = elapsed_millis % 1000u64;
+    write_u64_decimal(whole_seconds, buffer, state);
+    |wire_mod|::push_byte(buffer, state, 46u8);
+    |wire_mod|::push_byte(buffer, state, ((frac_millis / 100u64) + 48u64) as u8);
+    |wire_mod|::push_byte(buffer, state, (((frac_millis / 10u64) % 10u64) + 48u64) as u8);
+    |wire_mod|::push_byte(buffer, state, ((frac_millis % 10u64) + 48u64) as u8);
+}
+
+machine path_separator_for(
+    directory: @[u8]
+) -> u8 {
+    scan_backslash(directory, 0)
+
+    machine scan_backslash(
+        bytes: @[u8],
+        index: u64
+    ) -> u8
+        requires index <= bytes.length
+        terminates by bytes.length - index {
+        transition index < bytes.length {
+            false -> 47u8,
+            true ->
+                match bytes[index] == 92u8 {
+                    true -> 92u8,
+                    false -> scan_backslash(bytes, index + 1)
+                }
+        }
+    }
+}
+
+public machine join_path2(
+    directory: @[u8],
+    child: @[u8],
+    out_buffer: @mutable [u8]
+) -> u64
+    ensures result <= out_buffer.length {
+    mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+    let separator: u8 = path_separator_for(directory);
+    |wire_mod|::push_bytes(out_buffer, @mutable state, directory);
+    match directory.length > 0 && directory[directory.length - 1] != 47u8 && directory[directory.length - 1] != 92u8 {
+        true -> |wire_mod|::push_byte(out_buffer, @mutable state, separator),
+        false -> {}
+    };
+    |wire_mod|::push_bytes(out_buffer, @mutable state, child);
+    match state.overflow || state.length > out_buffer.length {
+        true -> 0,
+        false -> state.length
+    }
+}
+
+public machine check_no_extra_argument(
+    index: u64
+) -> bool
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |vm|::OsPageMemory {
+    match read_argument_dynamic(index) {
+        ArgumentDynamicOutcome::End -> true,
+        ArgumentDynamicOutcome::Failed -> false,
+        ArgumentDynamicOutcome::Ok { buffer } -> {
+            mutable extra: |stack_mod|::DynamicBuffer = move buffer;
+            |stack_mod|::release_dynamic_buffer(move extra);
+            |stderr|::ErrorConsole::write_line("unexpected extra command-line argument");
+            false
+        }
+    }
+}
+
+public machine read_argument_dynamic(
+    index: u64
+) -> ArgumentDynamicOutcome
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |vm|::OsPageMemory {
+    transition |stack_mod|::allocate_byte_arena(4096u64) {
+        |stack_mod|::ByteArenaOutcome::Failed -> ArgumentDynamicOutcome::Failed,
+        |stack_mod|::ByteArenaOutcome::Ok { arena } -> try_read_arg(index, move arena)
+    }
+
+    machine try_read_arg(
+        index: u64,
+        arena: |stack_mod|::ByteArena
+    ) -> ArgumentDynamicOutcome
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::ProcessArguments + |vm|::OsPageMemory {
+        mutable live_arena: |stack_mod|::ByteArena = move arena;
+        let previous_capacity: u64 = live_arena.capacity;
+        let read_result: |args_svc|::ArgumentRead = probe_argument(index, @mutable live_arena);
+        transition read_result {
+            |args_svc|::ArgumentRead::End -> {
+                |stack_mod|::release_byte_arena(move live_arena);
+                ArgumentDynamicOutcome::End
+            },
+            |args_svc|::ArgumentRead::Ok { length } -> {
+                transition length <= live_arena.capacity {
+                    true -> ArgumentDynamicOutcome::Ok {
+                            buffer: |stack_mod|::DynamicBuffer { arena: move live_arena, length: length }
+                        },
+                    false -> {
+                        |stack_mod|::release_byte_arena(move live_arena);
+                        ArgumentDynamicOutcome::Failed
+                    }
+                }
+            },
+            |args_svc|::ArgumentRead::InsufficientStorage { required } -> {
+                |stack_mod|::release_byte_arena(move live_arena);
+                let doubled: u64 = match previous_capacity <= 0x7FFFFFFFFFFFFFFFu64 {
+                    true -> previous_capacity * 2,
+                    false -> 0
+                };
+                let needed: u64 = match required < 0xFFFFFFFFFFFFFFFFu64 {
+                    true -> required + 1,
+                    false -> required
+                };
+                let target: u64 = match needed >= doubled {
+                    true -> needed,
+                    false -> doubled
+                };
+                transition target > previous_capacity {
+                    false -> ArgumentDynamicOutcome::Failed,
+                    true -> {
+                        transition |stack_mod|::allocate_byte_arena(target) {
+                            |stack_mod|::ByteArenaOutcome::Failed -> ArgumentDynamicOutcome::Failed,
+                            |stack_mod|::ByteArenaOutcome::Ok { arena as next_arena } -> try_read_arg(index, move next_arena)
+                        }
+                    }
+                }
+            },
+            |args_svc|::ArgumentRead::InvalidEncoding { index as _ } -> {
+                |stack_mod|::release_byte_arena(move live_arena);
+                ArgumentDynamicOutcome::Failed
+            },
+            |args_svc|::ArgumentRead::Error -> {
+                |stack_mod|::release_byte_arena(move live_arena);
+                ArgumentDynamicOutcome::Failed
+            }
+        }
+    }
+
+    machine probe_argument(
+        index: u64,
+        arena: @mutable |stack_mod|::ByteArena
+    ) -> |args_svc|::ArgumentRead
+        reaches |proc_auth|::ProcessArguments {
+        let slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable arena.storage);
+        |args_svc|::ProcessArgumentReader::read_argument(index, slice)
+    }
+}
+
+public machine join_path2_dynamic(
+    directory: @[u8],
+    child: @[u8]
+) -> |stack_mod|::DynamicBufferOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory {
+    let separator: u8 = path_separator_for(directory);
+    let needs_separator: bool = directory.length > 0 && directory[directory.length - 1] != 47u8 && directory[directory.length - 1] != 92u8;
+    let extra: u64 = match needs_separator {
+        true -> 1,
+        false -> 0
+    };
+    transition directory.length <= 0xFFFFFFFFFFFFFFFFu64 - extra && child.length <= 0xFFFFFFFFFFFFFFFFu64 - (directory.length + extra) {
+        false -> |stack_mod|::DynamicBufferOutcome::Failed,
+        true -> {
+            let total_bytes: u64 = directory.length + extra + child.length;
+            let alloc_bytes: u64 = match total_bytes > 0 {
+                true -> total_bytes,
+                false -> 1
+            };
+            transition |stack_mod|::allocate_byte_arena(alloc_bytes) {
+                |stack_mod|::ByteArenaOutcome::Failed -> |stack_mod|::DynamicBufferOutcome::Failed,
+                |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
+                    mutable live_arena: |stack_mod|::ByteArena = move arena;
+                    mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+                    fill_path2(@mutable live_arena, @mutable state, directory, child, needs_separator, separator);
+                    transition !state.overflow && state.length <= live_arena.capacity {
+                        true -> |stack_mod|::DynamicBufferOutcome::Ok {
+                                buffer: |stack_mod|::DynamicBuffer { arena: move live_arena, length: state.length }
+                            },
+                        false -> {
+                            |stack_mod|::release_byte_arena(move live_arena);
+                            |stack_mod|::DynamicBufferOutcome::Failed
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_path2(
+        arena: @mutable |stack_mod|::ByteArena,
+        state: @mutable |wire_mod|::ByteBufferState,
+        directory: @[u8],
+        child: @[u8],
+        needs_separator: bool,
+        separator: u8
+    ) {
+        let buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable arena.storage);
+        |wire_mod|::push_bytes(buffer, state, directory);
+        match needs_separator {
+            true -> |wire_mod|::push_byte(buffer, state, separator),
+            false -> {}
+        };
+        |wire_mod|::push_bytes(buffer, state, child);
+    }
+}
+
+public machine join_path4_dynamic(
+    part0: @[u8],
+    part1: @[u8],
+    part2: @[u8],
+    part3: @[u8]
+) -> |stack_mod|::DynamicBufferOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory {
+    transition part0.length <= 0xFFFFFFFFFFFFFFFFu64 - part1.length && part2.length <= 0xFFFFFFFFFFFFFFFFu64 - (part0.length + part1.length) && part3.length <= 0xFFFFFFFFFFFFFFFFu64 - (part0.length + part1.length + part2.length) {
+        false -> |stack_mod|::DynamicBufferOutcome::Failed,
+        true -> {
+            let total_bytes: u64 = part0.length + part1.length + part2.length + part3.length;
+            let alloc_bytes: u64 = match total_bytes > 0 {
+                true -> total_bytes,
+                false -> 1
+            };
+            transition |stack_mod|::allocate_byte_arena(alloc_bytes) {
+                |stack_mod|::ByteArenaOutcome::Failed -> |stack_mod|::DynamicBufferOutcome::Failed,
+                |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
+                    mutable live_arena: |stack_mod|::ByteArena = move arena;
+                    mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+                    fill_path4(@mutable live_arena, @mutable state, part0, part1, part2, part3);
+                    transition !state.overflow && state.length <= live_arena.capacity {
+                        true -> |stack_mod|::DynamicBufferOutcome::Ok {
+                                buffer: |stack_mod|::DynamicBuffer { arena: move live_arena, length: state.length }
+                            },
+                        false -> {
+                            |stack_mod|::release_byte_arena(move live_arena);
+                            |stack_mod|::DynamicBufferOutcome::Failed
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_path4(
+        arena: @mutable |stack_mod|::ByteArena,
+        state: @mutable |wire_mod|::ByteBufferState,
+        part0: @[u8],
+        part1: @[u8],
+        part2: @[u8],
+        part3: @[u8]
+    ) {
+        let buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable arena.storage);
+        |wire_mod|::push_bytes(buffer, state, part0);
+        |wire_mod|::push_bytes(buffer, state, part1);
+        |wire_mod|::push_bytes(buffer, state, part2);
+        |wire_mod|::push_bytes(buffer, state, part3);
+    }
+}
+
+machine join_entry_gamma_path(
+    gate_dir: @[u8],
+    name: @[u8]
+) -> |stack_mod|::DynamicBufferOutcome
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory {
+    transition join_path2_dynamic(gate_dir, "entries") {
+        |stack_mod|::DynamicBufferOutcome::Failed -> |stack_mod|::DynamicBufferOutcome::Failed,
+        |stack_mod|::DynamicBufferOutcome::Ok { buffer as entries_dir_buffer } -> {
+            mutable live_entries_dir: |stack_mod|::DynamicBuffer = move entries_dir_buffer;
+            let dir_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_entries_dir.arena.storage);
+            let separator_slice: [u8; 1] = [path_separator_for(gate_dir)];
+            transition live_entries_dir.length <= dir_slice.length {
+                false -> {
+                    |stack_mod|::release_dynamic_buffer(move live_entries_dir);
+                    |stack_mod|::DynamicBufferOutcome::Failed
+                },
+                true -> {
+                    let joined: |stack_mod|::DynamicBufferOutcome = join_path4_dynamic(
+                        dir_slice[0..live_entries_dir.length],
+                        @separator_slice[..],
+                        name,
+                        ".gamma"
+                    );
+                    |stack_mod|::release_dynamic_buffer(move live_entries_dir);
+                    joined
+                }
+            }
+        }
+    }
+}
+
+public machine read_file_from_dynamic_path(
+    path_buffer: |stack_mod|::DynamicBuffer
+) -> |stack_mod|::DynamicBufferOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    mutable live_path: |stack_mod|::DynamicBuffer = move path_buffer;
+    let outcome: |stack_mod|::DynamicBufferOutcome = blocks? read_from_path_arena(@live_path.arena, live_path.length);
+    |stack_mod|::release_dynamic_buffer(move live_path);
+    outcome
+
+    machine read_from_path_arena(
+        arena: @|stack_mod|::ByteArena,
+        path_length: u64
+    ) -> |stack_mod|::DynamicBufferOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        let path_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@arena.storage);
+        transition path_length <= path_slice.length {
+            true -> blocks? read_file_dynamic(path_slice[0..path_length]),
+            false -> |stack_mod|::DynamicBufferOutcome::Failed
+        }
+    }
+}
+
+public machine read_file_dynamic(
+    path: @[u8]
+) -> |stack_mod|::DynamicBufferOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    transition |byte_obs|::no_nul(path) {
+        false -> |stack_mod|::DynamicBufferOutcome::Failed,
+        true -> blocks? read_checked_path(path)
+    }
+
+    machine read_checked_path(
+        path: @[u8]
+    ) -> |stack_mod|::DynamicBufferOutcome
+        requires |byte_obs|::no_nul(path)
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        match blocks? |fs|::Filesystem::metadata_path(path as + |paths|::Path) {
+            |fs|::MetadataResult::Error { .. } -> |stack_mod|::DynamicBufferOutcome::Failed,
+            |fs|::MetadataResult::Ok { meta } -> {
+                transition !|fs|::metadata_is_dir(@meta) && meta.length >= 0 {
+                    false -> |stack_mod|::DynamicBufferOutcome::Failed,
+                    true -> {
+                        let predicted_size: u64 = meta.length as u64;
+                        let initial_cap: u64 = match predicted_size <= 0xFFFFFFFFFFFFFFFFu64 - 4096u64 {
+                            true -> predicted_size + 4096u64,
+                            false -> predicted_size
+                        };
+                        transition |stack_mod|::allocate_byte_arena(initial_cap) {
+                            |stack_mod|::ByteArenaOutcome::Failed -> |stack_mod|::DynamicBufferOutcome::Failed,
+                            |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
+                                match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
+                                    |fs|::OpenResult::Error { .. } -> {
+                                        |stack_mod|::release_byte_arena(move arena);
+                                        |stack_mod|::DynamicBufferOutcome::Failed
+                                    },
+                                    |fs|::OpenResult::Ok { file } -> blocks? read_eof_loop(file, move arena, 0)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_eof_loop(
+        file: |fs|::File,
+        arena: |stack_mod|::ByteArena,
+        offset: u64
+    ) -> |stack_mod|::DynamicBufferOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead {
+        transition offset <= arena.capacity {
+            false -> {
+                _ = blocks? |fs|::Filesystem::close(file);
+                |stack_mod|::release_byte_arena(move arena);
+                |stack_mod|::DynamicBufferOutcome::Failed
+            },
+            true -> {
+                transition offset == arena.capacity {
+                    true -> {
+                        transition arena.capacity <= 0xFFFFFFFFFFFFFFFFu64 - 4096u64 {
+                            false -> {
+                                _ = blocks? |fs|::Filesystem::close(file);
+                                |stack_mod|::release_byte_arena(move arena);
+                                |stack_mod|::DynamicBufferOutcome::Failed
+                            },
+                            true -> {
+                                let next_min: u64 = arena.capacity + 4096u64;
+                                transition |stack_mod|::grow_byte_arena(move arena, offset, next_min) {
+                                    |stack_mod|::ByteArenaOutcome::Failed -> {
+                                        _ = blocks? |fs|::Filesystem::close(file);
+                                        |stack_mod|::DynamicBufferOutcome::Failed
+                                    },
+                                    |stack_mod|::ByteArenaOutcome::Ok { arena as grown } -> blocks? read_eof_loop(file, move grown, offset)
+                                }
+                            }
+                        }
+                    },
+                    false -> {
+                        mutable live_arena: |stack_mod|::ByteArena = move arena;
+                        let cap: u64 = live_arena.capacity;
+                        let read_outcome: |fs|::IoResult = blocks? read_chunk_into(file, @mutable live_arena, offset, cap);
+                        match read_outcome {
+                            |fs|::IoResult::Error { .. } -> {
+                                _ = blocks? |fs|::Filesystem::close(file);
+                                |stack_mod|::release_byte_arena(move live_arena);
+                                |stack_mod|::DynamicBufferOutcome::Failed
+                            },
+                            |fs|::IoResult::Ok { count } -> {
+                                transition count == 0 {
+                                    true -> {
+                                        _ = blocks? |fs|::Filesystem::close(file);
+                                        |stack_mod|::DynamicBufferOutcome::Ok {
+                                            buffer: |stack_mod|::DynamicBuffer { arena: move live_arena, length: offset }
+                                        }
+                                    },
+                                    false -> {
+                                        transition offset <= cap && count <= cap - offset {
+                                            true -> blocks? read_eof_loop(file, move live_arena, offset + count),
+                                            false -> {
+                                                _ = blocks? |fs|::Filesystem::close(file);
+                                                |stack_mod|::release_byte_arena(move live_arena);
+                                                |stack_mod|::DynamicBufferOutcome::Failed
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_chunk_into(
+        file: |fs|::File,
+        arena: @mutable |stack_mod|::ByteArena,
+        offset: u64,
+        cap: u64
+    ) -> |fs|::IoResult
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead {
+        let slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable arena.storage);
+        transition cap <= slice.length && offset < cap {
+            false -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
+            true -> blocks? |fs|::Filesystem::read(file, @mutable slice[offset..cap], cap - offset)
+        }
+    }
+}
+
+public machine read_file_into(
+    path: @[u8],
+    buffer: @mutable [u8]
+) -> |fs|::IoResult
+    blocks?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    transition |byte_obs|::no_nul(path) {
+        false -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
+        true -> blocks? do_read(path, buffer)
+    }
+
+    machine do_read(
+        path: @[u8],
+        buffer: @mutable [u8]
+    ) -> |fs|::IoResult
+        requires |byte_obs|::no_nul(path)
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        blocks? |fs|::Filesystem::read_all(path as + |paths|::Path, buffer, buffer.length)
+    }
+}
+
+public machine ensure_directory_all(
+    path: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
+    transition path.length > 0 && |byte_obs|::no_nul(path) {
+        false -> false,
+        true ->
+            match blocks? |fs|::Filesystem::create_dir_all(path as + |paths|::Path) {
+                |fs|::UnitResult::Ok -> true,
+                |fs|::UnitResult::Error { kind as _ } -> false
+            }
+    }
+}
+
+public machine write_file_atomic(
+    path: @[u8],
+    bytes: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    transition path.length > 0 && path.length <= 0xFFFFFFFFFFFFFFFFu64 - 8 && |byte_obs|::no_nul(path) {
+        false -> false,
+        true -> blocks? do_write(path, bytes)
+    }
+
+    machine do_write(
+        path: @[u8],
+        bytes: @[u8]
+    ) -> bool
+        requires path.length > 0 && path.length <= 0xFFFFFFFFFFFFFFFFu64 - 8 && |byte_obs|::no_nul(path)
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        transition |stack_mod|::allocate_byte_arena(path.length + 8) {
+            |stack_mod|::ByteArenaOutcome::Failed -> false,
+            |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
+                mutable staging_arena: |stack_mod|::ByteArena = move arena;
+                let ok: bool = blocks? do_write_from_arena(@mutable staging_arena, path, bytes);
+                |stack_mod|::release_byte_arena(move staging_arena);
+                ok
+            }
+        }
+    }
+
+    machine do_write_from_arena(
+        staging_arena: @mutable |stack_mod|::ByteArena,
+        path: @[u8],
+        bytes: @[u8]
+    ) -> bool
+        requires |byte_obs|::no_nul(path)
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        let staging: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable staging_arena.storage);
+        mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+        |wire_mod|::push_bytes(staging, @mutable state, path);
+        |wire_mod|::push_bytes(staging, @mutable state, ".partial");
+        transition !state.overflow && state.length <= staging.length {
+            false -> false,
+            true -> blocks? do_write_and_rename(path, @staging[0..state.length], bytes)
+        }
+    }
+
+    machine do_write_and_rename(
+        path: @[u8],
+        staging_path: @[u8],
+        bytes: @[u8]
+    ) -> bool
+        requires |byte_obs|::no_nul(path)
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        transition |byte_obs|::no_nul(staging_path) {
+            false -> false,
+            true -> blocks? do_checked(path, staging_path, bytes)
+        }
+    }
+
+    machine do_checked(
+        path: @[u8],
+        staging_path: @[u8],
+        bytes: @[u8]
+    ) -> bool
+        requires |byte_obs|::no_nul(path) && |byte_obs|::no_nul(staging_path)
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        match blocks? |fs|::Filesystem::write_all(staging_path as + |paths|::Path, bytes) {
+            |fs|::UnitResult::Ok -> {
+                match blocks? |fs|::Filesystem::rename(staging_path as + |paths|::Path, path as + |paths|::Path) {
+                    |fs|::UnitResult::Ok -> true,
+                    |fs|::UnitResult::Error { .. } -> false
+                }
+            },
+            |fs|::UnitResult::Error { .. } -> false
+        }
+    }
+}
+
+machine find_line_end(
+    data: @[u8],
+    start: u64
+) -> u64
+    requires start <= data.length
+    ensures result >= start && result <= data.length
+    terminates by data.length - start {
+    transition start < data.length {
+        false -> start,
+        true -> {
+            let current: u8 = data [start];
+            transition current == 10u8 || current == 13u8 {
+                true -> start,
+                false -> find_line_end(data, start + 1)
+            }
+        }
+    }
+}
+
+machine advance_past_eol(
+    data: @[u8],
+    pos: u64
+) -> u64
+    requires pos <= data.length
+    ensures result >= pos && result <= data.length {
+    transition pos < data.length {
+        false -> pos,
+        true -> {
+            transition data [pos] == 13u8 {
+                true -> {
+                    transition pos + 1 < data.length && data [pos + 1] == 10u8 {
+                        true -> pos + 2,
+                        false -> pos + 1
+                    }
+                },
+                false -> {
+                    transition data [pos] == 10u8 {
+                        true -> pos + 1,
+                        false -> pos
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_tab(
+    line: @[u8],
+    start: u64
+) -> u64
+    requires start <= line.length
+    ensures result >= start && result <= line.length
+    terminates by line.length - start {
+    transition start < line.length {
+        false -> start,
+        true -> {
+            transition line[start] == 9u8 {
+                true -> start,
+                false -> find_tab(line, start + 1)
+            }
+        }
+    }
+}
+
+// Verify a single-row TSV (`lines\tbytes\tsha256`) against `source`.
+public machine verify_single_source_tsv(
+    label: @[u8],
+    source: @[u8],
+    tsv_bytes: @[u8]
+) -> bool
+    reaches |proc_auth|::StandardError {
+    let line0_end: u64 = find_line_end(tsv_bytes, 0);
+    let header: @[u8] = tsv_bytes[0..line0_end];
+    transition slices_equal(header, "lines\tbytes\tsha256") {
+        false -> {
+            |stderr|::ErrorConsole::write(label);
+            |stderr|::ErrorConsole::write_line(": wrong identity header");
+            false
+        },
+        true -> {
+            let line1_start: u64 = advance_past_eol(tsv_bytes, line0_end);
+            transition line1_start < tsv_bytes.length {
+                false -> {
+                    |stderr|::ErrorConsole::write(label);
+                    |stderr|::ErrorConsole::write_line(": expected one diagnostic source identity");
+                    false
+                },
+                true -> {
+                    let line1_end: u64 = find_line_end(tsv_bytes, line1_start);
+                    let rest_start: u64 = advance_past_eol(tsv_bytes, line1_end);
+                    transition rest_start < tsv_bytes.length {
+                        true -> {
+                            |stderr|::ErrorConsole::write(label);
+                            |stderr|::ErrorConsole::write_line(": expected one diagnostic source identity");
+                            false
+                        },
+                        false -> verify_row(label, source, tsv_bytes[line1_start..line1_end])
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_row(
+        label: @[u8],
+        source: @[u8],
+        row: @[u8]
+    ) -> bool
+        reaches |proc_auth|::StandardError {
+        let tab1: u64 = find_tab(row, 0);
+        transition tab1 < row.length {
+            false -> fail_identity(label),
+            true -> {
+                let tab2: u64 = find_tab(row, tab1 + 1);
+                transition tab2 < row.length {
+                    false -> fail_identity(label),
+                    true -> {
+                        let tab3: u64 = find_tab(row, tab2 + 1);
+                        transition tab3 == row.length {
+                            false -> fail_identity(label),
+                            true -> compare_values(label, source, row[0..tab1], row[(tab1 + 1)..tab2], row[(tab2 + 1)..tab3])
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine compare_values(
+        label: @[u8],
+        source: @[u8],
+        lines_field: @[u8],
+        bytes_field: @[u8],
+        sha_field: @[u8]
+    ) -> bool
+        reaches |proc_auth|::StandardError {
+        mutable expected_lines: u64 = 0;
+        mutable expected_bytes: u64 = 0;
+        transition parse_u64_decimal(lines_field, @mutable expected_lines) && parse_u64_decimal(bytes_field, @mutable expected_bytes) {
+            false -> fail_identity(label),
+            true -> {
+                mutable actual_hex: [u8; 64];
+                transition sha256_hex(source, @mutable actual_hex) {
+                    false -> fail_identity(label),
+                    true -> {
+                        let actual_lines: u64 = count_splitlines(source);
+                        transition actual_lines == expected_lines && source.length == expected_bytes && slices_equal(@actual_hex[..], sha_field) {
+                            true -> true,
+                            false -> fail_identity(label)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fail_identity(
+        label: @[u8]
+    ) -> bool
+        reaches |proc_auth|::StandardError {
+        |stderr|::ErrorConsole::write(label);
+        |stderr|::ErrorConsole::write_line(": source identity changed");
+        false
+    }
+}
+
+// Helper for `prepare_entry_sources`: loads one `entries/<name>.gamma`, packs
+// `shared + entry + impl` into `entries_arena` starting at `arena_pos`, checks
+// `lines/bytes/sha256`, and returns the new `arena_pos` (or `u64::MAX` on error).
+machine load_one_entry_source(
+    label: @[u8],
+    gate_dir: @[u8],
+    entries_arena: @mutable [u8],
+    arena_pos: u64,
+    name: @[u8],
+    shared_bytes: @[u8],
+    impl_bytes: @[u8],
+    lines_field: @[u8],
+    bytes_field: @[u8],
+    sha_field: @[u8]
+) -> u64
+    requires arena_pos <= entries_arena.length
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    transition join_entry_gamma_path(gate_dir, name) {
+        |stack_mod|::DynamicBufferOutcome::Failed -> 0xFFFFFFFFFFFFFFFFu64,
+        |stack_mod|::DynamicBufferOutcome::Ok { buffer as path_buffer } -> {
+            match blocks? read_file_from_dynamic_path(move path_buffer) {
+                |stack_mod|::DynamicBufferOutcome::Failed -> 0xFFFFFFFFFFFFFFFFu64,
+                |stack_mod|::DynamicBufferOutcome::Ok { buffer as entry_buffer } -> {
+                    mutable live_entry_buffer: |stack_mod|::DynamicBuffer = move entry_buffer;
+                    let result_pos: u64 = verify_entry_arena(
+                        label,
+                        entries_arena,
+                        arena_pos,
+                        name,
+                        shared_bytes,
+                        @live_entry_buffer.arena,
+                        live_entry_buffer.length,
+                        impl_bytes,
+                        lines_field,
+                        bytes_field,
+                        sha_field
+                    );
+                    |stack_mod|::release_dynamic_buffer(move live_entry_buffer);
+                    result_pos
+                }
+            }
+        }
+    }
+
+    machine verify_entry_arena(
+        label: @[u8],
+        entries_arena: @mutable [u8],
+        arena_pos: u64,
+        name: @[u8],
+        shared_bytes: @[u8],
+        entry_arena: @|stack_mod|::ByteArena,
+        entry_length: u64,
+        impl_bytes: @[u8],
+        lines_field: @[u8],
+        bytes_field: @[u8],
+        sha_field: @[u8]
+    ) -> u64
+        requires arena_pos <= entries_arena.length
+        reaches |proc_auth|::StandardError {
+        let entry_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@entry_arena.storage);
+        transition entry_length <= entry_slice.length {
+            false -> 0xFFFFFFFFFFFFFFFFu64,
+            true ->
+                pack_and_verify_entry(
+                    label,
+                    entries_arena,
+                    arena_pos,
+                    name,
+                    shared_bytes,
+                    entry_slice[0..entry_length],
+                    impl_bytes,
+                    lines_field,
+                    bytes_field,
+                    sha_field
+                )
+        }
+    }
+
+    machine pack_and_verify_entry(
+        label: @[u8],
+        entries_arena: @mutable [u8],
+        arena_pos: u64,
+        name: @[u8],
+        shared_bytes: @[u8],
+        entry_bytes: @[u8],
+        impl_bytes: @[u8],
+        lines_field: @[u8],
+        bytes_field: @[u8],
+        sha_field: @[u8]
+    ) -> u64
+        requires arena_pos <= entries_arena.length
+        reaches |proc_auth|::StandardError {
+        mutable pack_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: arena_pos, overflow: false };
+        |wire_mod|::push_bytes(entries_arena, @mutable pack_state, shared_bytes);
+        |wire_mod|::push_bytes(entries_arena, @mutable pack_state, entry_bytes);
+        |wire_mod|::push_bytes(entries_arena, @mutable pack_state, impl_bytes);
+        transition !pack_state.overflow && pack_state.length >= arena_pos && pack_state.length <= entries_arena.length {
+            false -> 0xFFFFFFFFFFFFFFFFu64,
+            true -> {
+                let total_len: u64 = pack_state.length - arena_pos;
+                let packed: @[u8] = @entries_arena[arena_pos..pack_state.length];
+                mutable expected_lines: u64 = 0;
+                mutable expected_bytes: u64 = 0;
+                mutable actual_hex: [u8; 64];
+                transition parse_u64_decimal(lines_field, @mutable expected_lines) && parse_u64_decimal(bytes_field, @mutable expected_bytes)
+                        && sha256_hex(packed, @mutable actual_hex) {
+                    false -> 0xFFFFFFFFFFFFFFFFu64,
+                    true -> {
+                        let actual_lines: u64 = count_splitlines(packed);
+                        transition actual_lines == expected_lines && total_len == expected_bytes && slices_equal(@actual_hex[..], sha_field) {
+                            false -> {
+                                |stderr|::ErrorConsole::write(label);
+                                |stderr|::ErrorConsole::write(" ");
+                                |stderr|::ErrorConsole::write(name);
+                                |stderr|::ErrorConsole::write_line(": source identity changed");
+                                0xFFFFFFFFFFFFFFFFu64
+                            },
+                            true -> pack_state.length
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine load_one_tsv_row(
+    label: @[u8],
+    gate_dir: @[u8],
+    expected_name: @[u8],
+    entries_arena: @mutable [u8],
+    arena_pos: u64,
+    tsv_bytes: @[u8],
+    tsv_cursor: u64,
+    shared_bytes: @[u8],
+    impl_bytes: @[u8],
+    out_next_cursor: @mutable u64,
+    out_next_arena_pos: @mutable u64
+) -> bool
+    requires arena_pos <= entries_arena.length && tsv_cursor < tsv_bytes.length
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    let line_end: u64 = find_line_end(tsv_bytes, tsv_cursor);
+    let row: @[u8] = tsv_bytes[tsv_cursor..line_end];
+    let next_cursor: u64 = advance_past_eol(tsv_bytes, line_end);
+    let tab1: u64 = find_tab(row, 0);
+    transition tab1 < row.length {
+        false -> false,
+        true ->
+            blocks? after_tab1(
+                label,
+                gate_dir,
+                expected_name,
+                entries_arena,
+                arena_pos,
+                row,
+                next_cursor,
+                shared_bytes,
+                impl_bytes,
+                out_next_cursor,
+                out_next_arena_pos,
+                tab1
+            )
+    }
+
+    machine after_tab1(
+        label: @[u8],
+        gate_dir: @[u8],
+        expected_name: @[u8],
+        entries_arena: @mutable [u8],
+        arena_pos: u64,
+        row: @[u8],
+        next_cursor: u64,
+        shared_bytes: @[u8],
+        impl_bytes: @[u8],
+        out_next_cursor: @mutable u64,
+        out_next_arena_pos: @mutable u64,
+        tab1: u64
+    ) -> bool
+        requires arena_pos <= entries_arena.length && tab1 < row.length
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        let tab2: u64 = find_tab(row, tab1 + 1);
+        transition tab2 < row.length {
+            false -> false,
+            true ->
+                blocks? after_tab2(
+                    label,
+                    gate_dir,
+                    expected_name,
+                    entries_arena,
+                    arena_pos,
+                    row,
+                    next_cursor,
+                    shared_bytes,
+                    impl_bytes,
+                    out_next_cursor,
+                    out_next_arena_pos,
+                    tab1,
+                    tab2
+                )
+        }
+    }
+
+    machine after_tab2(
+        label: @[u8],
+        gate_dir: @[u8],
+        expected_name: @[u8],
+        entries_arena: @mutable [u8],
+        arena_pos: u64,
+        row: @[u8],
+        next_cursor: u64,
+        shared_bytes: @[u8],
+        impl_bytes: @[u8],
+        out_next_cursor: @mutable u64,
+        out_next_arena_pos: @mutable u64,
+        tab1: u64,
+        tab2: u64
+    ) -> bool
+        requires arena_pos <= entries_arena.length && tab1 < tab2 && tab2 < row.length
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        let tab3: u64 = find_tab(row, tab2 + 1);
+        transition tab3 < row.length {
+            false -> false,
+            true ->
+                blocks? after_tab3(
+                    label,
+                    gate_dir,
+                    expected_name,
+                    entries_arena,
+                    arena_pos,
+                    row,
+                    next_cursor,
+                    shared_bytes,
+                    impl_bytes,
+                    out_next_cursor,
+                    out_next_arena_pos,
+                    tab1,
+                    tab2,
+                    tab3
+                )
+        }
+    }
+
+    machine after_tab3(
+        label: @[u8],
+        gate_dir: @[u8],
+        expected_name: @[u8],
+        entries_arena: @mutable [u8],
+        arena_pos: u64,
+        row: @[u8],
+        next_cursor: u64,
+        shared_bytes: @[u8],
+        impl_bytes: @[u8],
+        out_next_cursor: @mutable u64,
+        out_next_arena_pos: @mutable u64,
+        tab1: u64,
+        tab2: u64,
+        tab3: u64
+    ) -> bool
+        requires arena_pos <= entries_arena.length && tab1 < tab2 && tab2 < tab3 && tab3 < row.length
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        let tab4: u64 = find_tab(row, tab3 + 1);
+        transition tab4 == row.length {
+            false -> false,
+            true -> {
+                let name: @[u8] = row[0..tab1];
+                transition slices_equal(name, expected_name) {
+                    false -> {
+                        |stderr|::ErrorConsole::write(label);
+                        |stderr|::ErrorConsole::write_line(": entry identity inventory changed");
+                        false
+                    },
+                    true -> {
+                        let next_arena_pos: u64 = blocks? load_one_entry_source(
+                            label,
+                            gate_dir,
+                            entries_arena,
+                            arena_pos,
+                            name,
+                            shared_bytes,
+                            impl_bytes,
+                            row[(tab1 + 1)..tab2],
+                            row[(tab2 + 1)..tab3],
+                            row[(tab3 + 1)..tab4]
+                        );
+                        transition next_arena_pos <= entries_arena.length && next_arena_pos >= arena_pos {
+                            false -> false,
+                            true -> {
+                                $out_next_cursor = next_cursor;
+                                $out_next_arena_pos = next_arena_pos;
+                                true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Verify multi-entry `source.tsv` (`entry\tlines\tbytes\tsha256`), verify the
+// `entries/*.gamma` directory inventory matches `expected_entries`, and pack
+// `diagnostic.gamma + entries/<entry>.gamma + implementation.gamma` into
+// `entries_arena` for each entry in order.
+public machine prepare_entry_sources_dynamic(
+    label: @[u8],
+    gate_dir: @[u8],
+    impl_path: @[u8],
+    expected_entries: @[@[u8]],
+    entry_offsets: @mutable [u64],
+    entry_lengths: @mutable [u64]
+) -> PreparedEntriesDynamicOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
+    transition expected_entries.length <= entry_offsets.length && expected_entries.length <= entry_lengths.length {
+        false -> PreparedEntriesDynamicOutcome::Failed,
+        true -> blocks? do_prepare_dynamic(label, gate_dir, impl_path, expected_entries, entry_offsets, entry_lengths)
+    }
+
+    machine do_prepare_dynamic(
+        label: @[u8],
+        gate_dir: @[u8],
+        impl_path: @[u8],
+        expected_entries: @[@[u8]],
+        entry_offsets: @mutable [u64],
+        entry_lengths: @mutable [u64]
+    ) -> PreparedEntriesDynamicOutcome
+        requires expected_entries.length <= entry_offsets.length && expected_entries.length <= entry_lengths.length
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
+        transition join_path2_dynamic(gate_dir, "source.tsv") {
+            |stack_mod|::DynamicBufferOutcome::Failed -> PreparedEntriesDynamicOutcome::Failed,
+            |stack_mod|::DynamicBufferOutcome::Ok { buffer as path_buffer } -> {
+                match blocks? read_file_from_dynamic_path(move path_buffer) {
+                    |stack_mod|::DynamicBufferOutcome::Failed -> {
+                        |stderr|::ErrorConsole::write(label);
+                        |stderr|::ErrorConsole::write_line(": cannot read source.tsv");
+                        PreparedEntriesDynamicOutcome::Failed
+                    },
+                    |stack_mod|::DynamicBufferOutcome::Ok { buffer as tsv_buffer } -> {
+                        mutable live_tsv: |stack_mod|::DynamicBuffer = move tsv_buffer;
+                        let alloc_size: u64 = compute_alloc_from_tsv(@live_tsv.arena, live_tsv.length);
+                        |stack_mod|::release_dynamic_buffer(move live_tsv);
+                        transition alloc_size > 0 {
+                            false -> PreparedEntriesDynamicOutcome::Failed,
+                            true -> {
+                                transition |stack_mod|::allocate_byte_arena(alloc_size) {
+                                    |stack_mod|::ByteArenaOutcome::Failed -> PreparedEntriesDynamicOutcome::Failed,
+                                    |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
+                                        mutable entries_arena: |stack_mod|::ByteArena = move arena;
+                                        let ok: bool = blocks? prepare_into_arena(
+                                            label,
+                                            gate_dir,
+                                            impl_path,
+                                            expected_entries,
+                                            @mutable entries_arena,
+                                            entry_offsets,
+                                            entry_lengths
+                                        );
+                                        match ok {
+                                            true -> PreparedEntriesDynamicOutcome::Ok { entries_arena: move entries_arena },
+                                            false -> {
+                                                |stack_mod|::release_byte_arena(move entries_arena);
+                                                PreparedEntriesDynamicOutcome::Failed
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine compute_alloc_from_tsv(
+        tsv_arena: @|stack_mod|::ByteArena,
+        tsv_length: u64
+    ) -> u64 {
+        let tsv_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@tsv_arena.storage);
+        transition tsv_length <= tsv_slice.length {
+            false -> 0,
+            true -> {
+                let tsv_bytes: @[u8] = tsv_slice[0..tsv_length];
+                let line0_end: u64 = find_line_end(tsv_bytes, 0);
+                let total_needed: u64 = sum_tsv_expected_bytes(tsv_bytes, advance_past_eol(tsv_bytes, line0_end), 0);
+                match total_needed <= 0xFFFFFFFFFFFFFFFFu64 - 4096u64 {
+                    true -> total_needed + 4096u64,
+                    false -> total_needed
+                }
+            }
+        }
+    }
+
+    machine prepare_into_arena(
+        label: @[u8],
+        gate_dir: @[u8],
+        impl_path: @[u8],
+        expected_entries: @[@[u8]],
+        entries_arena: @mutable |stack_mod|::ByteArena,
+        entry_offsets: @mutable [u64],
+        entry_lengths: @mutable [u64]
+    ) -> bool
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
+        let entries_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable entries_arena.storage);
+        blocks? prepare_entry_sources(label, gate_dir, impl_path, expected_entries, entries_slice, entry_offsets, entry_lengths)
+    }
+
+    machine sum_tsv_expected_bytes(
+        tsv_bytes: @[u8],
+        cursor: u64,
+        accum: u64
+    ) -> u64
+        requires cursor <= tsv_bytes.length
+        terminates by tsv_bytes.length - cursor {
+        transition cursor < tsv_bytes.length {
+            false -> accum,
+            true -> {
+                let line_end: u64 = find_line_end(tsv_bytes, cursor);
+                let row: @[u8] = tsv_bytes[cursor..line_end];
+                let next_cursor: u64 = advance_past_eol(tsv_bytes, line_end);
+                let tab1: u64 = find_tab(row, 0);
+                let row_bytes: u64 = parse_third_column_bytes(row, tab1);
+                let next_accum: u64 = match row_bytes <= 0xFFFFFFFFFFFFFFFFu64 - accum {
+                    true -> accum + row_bytes,
+                    false -> 0xFFFFFFFFFFFFFFFFu64
+                };
+                transition next_cursor > cursor && next_cursor <= tsv_bytes.length {
+                    true -> sum_tsv_expected_bytes(tsv_bytes, next_cursor, next_accum),
+                    false -> next_accum
+                }
+            }
+        }
+    }
+
+    machine parse_third_column_bytes(
+        row: @[u8],
+        tab1: u64
+    ) -> u64 {
+        transition tab1 < row.length {
+            false -> 0,
+            true -> {
+                let tab2: u64 = find_tab(row, tab1 + 1);
+                transition tab2 < row.length {
+                    false -> 0,
+                    true -> {
+                        let tab3: u64 = find_tab(row, tab2 + 1);
+                        transition tab3 < row.length {
+                            false -> 0,
+                            true -> {
+                                mutable parsed: u64 = 0;
+                                match parse_u64_decimal(row[(tab2 + 1)..tab3], @mutable parsed) {
+                                    true -> parsed,
+                                    false -> 0
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine prepare_entry_sources(
+    label: @[u8],
+    gate_dir: @[u8],
+    impl_path: @[u8],
+    expected_entries: @[@[u8]],
+    entries_arena: @mutable [u8],
+    entry_offsets: @mutable [u64],
+    entry_lengths: @mutable [u64]
+) -> bool
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
+    transition expected_entries.length <= entry_offsets.length && expected_entries.length <= entry_lengths.length {
+        false -> false,
+        true -> blocks? do_prepare(label, gate_dir, impl_path, expected_entries, entries_arena, entry_offsets, entry_lengths)
+    }
+
+    machine do_prepare(
+        label: @[u8],
+        gate_dir: @[u8],
+        impl_path: @[u8],
+        expected_entries: @[@[u8]],
+        entries_arena: @mutable [u8],
+        entry_offsets: @mutable [u64],
+        entry_lengths: @mutable [u64]
+    ) -> bool
+        requires expected_entries.length <= entry_offsets.length && expected_entries.length <= entry_lengths.length
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
+        transition join_path2_dynamic(gate_dir, "source.tsv") {
+            |stack_mod|::DynamicBufferOutcome::Failed -> false,
+            |stack_mod|::DynamicBufferOutcome::Ok { buffer as path_buffer } -> {
+                match blocks? read_file_from_dynamic_path(move path_buffer) {
+                    |stack_mod|::DynamicBufferOutcome::Failed -> {
+                        |stderr|::ErrorConsole::write(label);
+                        |stderr|::ErrorConsole::write_line(": cannot read source.tsv");
+                        false
+                    },
+                    |stack_mod|::DynamicBufferOutcome::Ok { buffer as tsv_buffer } -> {
+                        mutable live_tsv: |stack_mod|::DynamicBuffer = move tsv_buffer;
+                        let ok: bool = blocks? after_tsv_arena(
+                            label,
+                            gate_dir,
+                            impl_path,
+                            expected_entries,
+                            entries_arena,
+                            entry_offsets,
+                            entry_lengths,
+                            @live_tsv.arena,
+                            live_tsv.length
+                        );
+                        |stack_mod|::release_dynamic_buffer(move live_tsv);
+                        ok
+                    }
+                }
+            }
+        }
+    }
+
+    machine after_tsv_arena(
+        label: @[u8],
+        gate_dir: @[u8],
+        impl_path: @[u8],
+        expected_entries: @[@[u8]],
+        entries_arena: @mutable [u8],
+        entry_offsets: @mutable [u64],
+        entry_lengths: @mutable [u64],
+        tsv_arena: @|stack_mod|::ByteArena,
+        tsv_length: u64
+    ) -> bool
+        requires expected_entries.length <= entry_offsets.length && expected_entries.length <= entry_lengths.length
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
+        let tsv_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@tsv_arena.storage);
+        transition tsv_length <= tsv_slice.length {
+            false -> false,
+            true -> blocks? after_tsv(label, gate_dir, impl_path, expected_entries, entries_arena, entry_offsets, entry_lengths, tsv_slice[0..tsv_length])
+        }
+    }
+
+    machine after_tsv(
+        label: @[u8],
+        gate_dir: @[u8],
+        impl_path: @[u8],
+        expected_entries: @[@[u8]],
+        entries_arena: @mutable [u8],
+        entry_offsets: @mutable [u64],
+        entry_lengths: @mutable [u64],
+        tsv_bytes: @[u8]
+    ) -> bool
+        requires expected_entries.length <= entry_offsets.length && expected_entries.length <= entry_lengths.length
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
+        let line0_end: u64 = find_line_end(tsv_bytes, 0);
+        transition slices_equal(tsv_bytes[0..line0_end], "entry\tlines\tbytes\tsha256") {
+            false -> {
+                |stderr|::ErrorConsole::write(label);
+                |stderr|::ErrorConsole::write_line(": wrong identity header");
+                false
+            },
+            true -> {
+                transition blocks? check_authored_dir(label, gate_dir, expected_entries) {
+                    false -> false,
+                    true ->
+                        blocks? load_shared_and_impl(
+                            label,
+                            gate_dir,
+                            impl_path,
+                            expected_entries,
+                            entries_arena,
+                            entry_offsets,
+                            entry_lengths,
+                            tsv_bytes,
+                            advance_past_eol(tsv_bytes, line0_end)
+                        )
+                }
+            }
+        }
+    }
+
+    machine check_authored_dir(
+        label: @[u8],
+        gate_dir: @[u8],
+        expected_entries: @[@[u8]]
+    ) -> bool
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
+        transition join_path2_dynamic(gate_dir, "entries") {
+            |stack_mod|::DynamicBufferOutcome::Failed -> false,
+            |stack_mod|::DynamicBufferOutcome::Ok { buffer as dir_buffer } -> {
+                mutable live_dir: |stack_mod|::DynamicBuffer = move dir_buffer;
+                let ok: bool = blocks? check_dir_arena(label, @live_dir.arena, live_dir.length, expected_entries);
+                |stack_mod|::release_dynamic_buffer(move live_dir);
+                ok
+            }
+        }
+    }
+
+    machine check_dir_arena(
+        label: @[u8],
+        dir_arena: @|stack_mod|::ByteArena,
+        dir_length: u64,
+        expected_entries: @[@[u8]]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
+        let dir_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@dir_arena.storage);
+        transition dir_length <= dir_slice.length {
+            false -> false,
+            true -> blocks? open_entries_dir_checked(label, dir_slice[0..dir_length], expected_entries)
+        }
+    }
+
+    machine open_entries_dir_checked(
+        label: @[u8],
+        entries_dir_path: @[u8],
+        expected_entries: @[@[u8]]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
+        transition |byte_obs|::no_nul(entries_dir_path) {
+            false -> false,
+            true -> blocks? open_entries_dir(label, entries_dir_path, expected_entries)
+        }
+    }
+
+    machine open_entries_dir(
+        label: @[u8],
+        entries_dir: @[u8],
+        expected_entries: @[@[u8]]
+    ) -> bool
+        requires |byte_obs|::no_nul(entries_dir)
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
+        match blocks? |fs|::Filesystem::read_dir_count(entries_dir as + |paths|::Path) {
+            |fs|::IoResult::Error { .. } -> {
+                |stderr|::ErrorConsole::write(label);
+                |stderr|::ErrorConsole::write_line(": cannot read entries directory");
+                false
+            },
+            |fs|::IoResult::Ok { count as total_entries } -> {
+                mutable seen_mask: u64 = 0;
+                mutable gamma_count: u64 = 0;
+                let scan_ok: bool = blocks? scan_dir_loop(entries_dir, 0, total_entries, expected_entries, @mutable seen_mask, @mutable gamma_count);
+                let expected_mask: u64 = match expected_entries.length < 64 {
+                    true -> (1u64 << expected_entries.length) - 1u64,
+                    false -> 0u64
+                };
+                transition scan_ok && expected_entries.length < 64 && gamma_count == expected_entries.length && seen_mask == expected_mask {
+                    true -> true,
+                    false -> {
+                        |stderr|::ErrorConsole::write(label);
+                        |stderr|::ErrorConsole::write_line(": authored entry inventory changed");
+                        false
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_dir_loop(
+        entries_dir: @[u8],
+        entry_index: u64,
+        total_entries: u64,
+        expected_entries: @[@[u8]],
+        seen_mask: @mutable u64,
+        gamma_count: @mutable u64
+    ) -> bool
+        requires |byte_obs|::no_nul(entries_dir) && entry_index <= total_entries
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
+        transition entry_index < total_entries {
+            false -> true,
+            true -> {
+                match blocks? |fs|::Filesystem::read_dir_nth(entries_dir as + |paths|::Path, entry_index) {
+                    |fs|::DirEntryResult::Error { .. } -> false,
+                    |fs|::DirEntryResult::End -> true,
+                    |fs|::DirEntryResult::Ok { entry } -> {
+                        transition entry.name_len <= 765 {
+                            false -> false,
+                            true -> {
+                                let name: @[u8] = @entry.name[0..entry.name_len];
+                                match name.length >= 6 && slice_ends_with(name, ".gamma") {
+                                    false -> blocks? scan_dir_loop(entries_dir, entry_index + 1, total_entries, expected_entries, seen_mask, gamma_count),
+                                    true -> {
+                                        let stem: @[u8] = name[0..(name.length - 6)];
+                                        let found_index: u64 = find_entry_index(stem, expected_entries, 0);
+                                        transition found_index < expected_entries.length && found_index < 64 && $gamma_count < 64 {
+                                            false -> false,
+                                            true -> {
+                                                $seen_mask = $seen_mask | (1u64 << found_index);
+                                                $gamma_count = $gamma_count + 1;
+                                                blocks? scan_dir_loop(entries_dir, entry_index + 1, total_entries, expected_entries, seen_mask, gamma_count)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_entry_index(
+        stem: @[u8],
+        expected_entries: @[@[u8]],
+        index: u64
+    ) -> u64
+        requires index <= expected_entries.length
+        ensures result <= expected_entries.length
+        terminates by expected_entries.length - index {
+        transition index < expected_entries.length {
+            false -> expected_entries.length,
+            true -> {
+                transition slices_equal(stem, expected_entries[index]) {
+                    true -> index,
+                    false -> find_entry_index(stem, expected_entries, index + 1)
+                }
+            }
+        }
+    }
+
+    machine load_shared_and_impl(
+        label: @[u8],
+        gate_dir: @[u8],
+        impl_path: @[u8],
+        expected_entries: @[@[u8]],
+        entries_arena: @mutable [u8],
+        entry_offsets: @mutable [u64],
+        entry_lengths: @mutable [u64],
+        tsv_bytes: @[u8],
+        tsv_cursor: u64
+    ) -> bool
+        requires expected_entries.length <= entry_offsets.length && expected_entries.length <= entry_lengths.length && tsv_cursor <= tsv_bytes.length
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        transition join_path2_dynamic(gate_dir, "diagnostic.gamma") {
+            |stack_mod|::DynamicBufferOutcome::Failed -> false,
+            |stack_mod|::DynamicBufferOutcome::Ok { buffer as path_buffer } -> {
+                match blocks? read_file_from_dynamic_path(move path_buffer) {
+                    |stack_mod|::DynamicBufferOutcome::Failed -> false,
+                    |stack_mod|::DynamicBufferOutcome::Ok { buffer as shared_buffer } -> {
+                        mutable live_shared: |stack_mod|::DynamicBuffer = move shared_buffer;
+                        let ok: bool = blocks? load_impl_with_shared_arena(
+                            label,
+                            gate_dir,
+                            impl_path,
+                            expected_entries,
+                            entries_arena,
+                            entry_offsets,
+                            entry_lengths,
+                            tsv_bytes,
+                            tsv_cursor,
+                            @live_shared.arena,
+                            live_shared.length
+                        );
+                        |stack_mod|::release_dynamic_buffer(move live_shared);
+                        ok
+                    }
+                }
+            }
+        }
+    }
+
+    machine load_impl_with_shared_arena(
+        label: @[u8],
+        gate_dir: @[u8],
+        impl_path: @[u8],
+        expected_entries: @[@[u8]],
+        entries_arena: @mutable [u8],
+        entry_offsets: @mutable [u64],
+        entry_lengths: @mutable [u64],
+        tsv_bytes: @[u8],
+        tsv_cursor: u64,
+        shared_arena: @|stack_mod|::ByteArena,
+        shared_length: u64
+    ) -> bool
+        requires expected_entries.length <= entry_offsets.length && expected_entries.length <= entry_lengths.length && tsv_cursor <= tsv_bytes.length
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        let shared_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@shared_arena.storage);
+        transition shared_length <= shared_slice.length {
+            false -> false,
+            true ->
+                blocks? load_impl(
+                    label,
+                    gate_dir,
+                    impl_path,
+                    expected_entries,
+                    entries_arena,
+                    entry_offsets,
+                    entry_lengths,
+                    tsv_bytes,
+                    tsv_cursor,
+                    shared_slice[0..shared_length]
+                )
+        }
+    }
+
+    machine load_impl(
+        label: @[u8],
+        gate_dir: @[u8],
+        impl_path: @[u8],
+        expected_entries: @[@[u8]],
+        entries_arena: @mutable [u8],
+        entry_offsets: @mutable [u64],
+        entry_lengths: @mutable [u64],
+        tsv_bytes: @[u8],
+        tsv_cursor: u64,
+        shared_bytes: @[u8]
+    ) -> bool
+        requires expected_entries.length <= entry_offsets.length && expected_entries.length <= entry_lengths.length && tsv_cursor <= tsv_bytes.length
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        match blocks? read_file_dynamic(impl_path) {
+            |stack_mod|::DynamicBufferOutcome::Failed -> false,
+            |stack_mod|::DynamicBufferOutcome::Ok { buffer as impl_buffer } -> {
+                mutable live_impl: |stack_mod|::DynamicBuffer = move impl_buffer;
+                let ok: bool = blocks? load_entries_with_impl_arena(
+                    label,
+                    gate_dir,
+                    expected_entries,
+                    entries_arena,
+                    entry_offsets,
+                    entry_lengths,
+                    tsv_bytes,
+                    tsv_cursor,
+                    shared_bytes,
+                    @live_impl.arena,
+                    live_impl.length
+                );
+                |stack_mod|::release_dynamic_buffer(move live_impl);
+                ok
+            }
+        }
+    }
+
+    machine load_entries_with_impl_arena(
+        label: @[u8],
+        gate_dir: @[u8],
+        expected_entries: @[@[u8]],
+        entries_arena: @mutable [u8],
+        entry_offsets: @mutable [u64],
+        entry_lengths: @mutable [u64],
+        tsv_bytes: @[u8],
+        tsv_cursor: u64,
+        shared_bytes: @[u8],
+        impl_arena: @|stack_mod|::ByteArena,
+        impl_length: u64
+    ) -> bool
+        requires expected_entries.length <= entry_offsets.length && expected_entries.length <= entry_lengths.length && tsv_cursor <= tsv_bytes.length
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        let impl_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@impl_arena.storage);
+        transition impl_length <= impl_slice.length {
+            false -> false,
+            true ->
+                blocks? load_entries_loop(
+                    label,
+                    gate_dir,
+                    expected_entries,
+                    entries_arena,
+                    entry_offsets,
+                    entry_lengths,
+                    tsv_bytes,
+                    tsv_cursor,
+                    shared_bytes,
+                    impl_slice[0..impl_length],
+                    0,
+                    0
+                )
+        }
+    }
+
+    machine load_entries_loop(
+        label: @[u8],
+        gate_dir: @[u8],
+        expected_entries: @[@[u8]],
+        entries_arena: @mutable [u8],
+        entry_offsets: @mutable [u64],
+        entry_lengths: @mutable [u64],
+        tsv_bytes: @[u8],
+        tsv_cursor: u64,
+        shared_bytes: @[u8],
+        impl_bytes: @[u8],
+        entry_index: u64,
+        arena_pos: u64
+    ) -> bool
+        requires expected_entries.length <= entry_offsets.length
+            && expected_entries.length <= entry_lengths.length
+            && entry_index <= expected_entries.length
+            && tsv_cursor <= tsv_bytes.length
+            && arena_pos <= entries_arena.length
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        transition entry_index == expected_entries.length {
+            true -> {
+                transition tsv_cursor == tsv_bytes.length {
+                    true -> true,
+                    false -> {
+                        |stderr|::ErrorConsole::write(label);
+                        |stderr|::ErrorConsole::write_line(": entry identity inventory changed");
+                        false
+                    }
+                }
+            },
+            false -> {
+                transition tsv_cursor < tsv_bytes.length {
+                    false -> {
+                        |stderr|::ErrorConsole::write(label);
+                        |stderr|::ErrorConsole::write_line(": entry identity inventory changed");
+                        false
+                    },
+                    true -> {
+                        mutable next_cursor: u64 = tsv_cursor;
+                        mutable next_arena_pos: u64 = arena_pos;
+                        let loaded_ok: bool = blocks? load_one_tsv_row(
+                            label,
+                            gate_dir,
+                            expected_entries[entry_index],
+                            entries_arena,
+                            arena_pos,
+                            tsv_bytes,
+                            tsv_cursor,
+                            shared_bytes,
+                            impl_bytes,
+                            @mutable next_cursor,
+                            @mutable next_arena_pos
+                        );
+                        transition loaded_ok && next_cursor <= tsv_bytes.length && next_arena_pos <= entries_arena.length && next_arena_pos >= arena_pos {
+                            false -> false,
+                            true -> {
+                                entry_offsets[entry_index] = arena_pos;
+                                entry_lengths[entry_index] = next_arena_pos - arena_pos;
+                                blocks? load_entries_loop(
+                                    label,
+                                    gate_dir,
+                                    expected_entries,
+                                    entries_arena,
+                                    entry_offsets,
+                                    entry_lengths,
+                                    tsv_bytes,
+                                    next_cursor,
+                                    shared_bytes,
+                                    impl_bytes,
+                                    entry_index + 1,
+                                    next_arena_pos
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine invoke_evaluator_framed(
+    evaluator_path: @[u8],
+    source_bytes: @[u8],
+    request_bytes: @[u8],
+    timeout_secs: u64,
+    stdout_buffer: @mutable [u8],
+    stderr_buffer: @mutable [u8]
+) -> EvaluatorOutcome
+    blocks?
+    terminates?
+    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    transition source_bytes.length <= 0xFFFFFFFFu64 && request_bytes.length <= EVALUATOR_FRAME_LIMIT && 4 + source_bytes.length + request_bytes.length <= EVALUATOR_FRAME_LIMIT {
+        false -> EvaluatorOutcome { .. },
+        true -> blocks? do_spawn(evaluator_path, source_bytes, request_bytes, timeout_secs, stdout_buffer, stderr_buffer)
+    }
+
+    machine do_spawn(
+        evaluator_path: @[u8],
+        source_bytes: @[u8],
+        request_bytes: @[u8],
+        timeout_secs: u64,
+        stdout_buffer: @mutable [u8],
+        stderr_buffer: @mutable [u8]
+    ) -> EvaluatorOutcome
+        requires source_bytes.length <= 0xFFFFFFFFu64
+        blocks?
+        terminates?
+        reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+        let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
+            stdin: |cp|::StreamMode::Pipe,
+            stdout: |cp|::StreamMode::Pipe,
+            stderr: |cp|::StreamMode::Pipe
+        };
+        transition blocks? |cp|::ConsoleProcessService::spawn_empty(evaluator_path, "", stdio) {
+            |cp|::SpawnOutcome::Error { .. } -> EvaluatorOutcome { .. },
+            |cp|::SpawnOutcome::Ok { child } -> blocks? drive_child(move child, source_bytes, request_bytes, timeout_secs, stdout_buffer, stderr_buffer)
+        }
+    }
+
+    machine drive_child(
+        child: |cp|::SpawnedChild,
+        source_bytes: @[u8],
+        request_bytes: @[u8],
+        timeout_secs: u64,
+        stdout_buffer: @mutable [u8],
+        stderr_buffer: @mutable [u8]
+    ) -> EvaluatorOutcome
+        requires source_bytes.length <= 0xFFFFFFFFu64
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost {
+        let |cp|::SpawnedChild {
+            process as running,
+            stdin as input_pipe,
+            stdout as out_pipe,
+            stderr as err_pipe
+        } = move child;
+        let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
+        let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+        let max_ticks: u64 = match timeout_secs <= 0xFFFFFFFFu64 && freq <= 0xFFFFFFFFu64 {
+            true -> freq * timeout_secs,
+            false -> 0xFFFFFFFFFFFFFFFFu64
+        };
+        mutable header: [u8; 4];
+        let source_len_u64: u64 = source_bytes.length;
+        header[0] = (source_len_u64 & 0xFF) as u8;
+        header[1] = ((source_len_u64 >> 8) & 0xFF) as u8;
+        header[2] = ((source_len_u64 >> 16) & 0xFF) as u8;
+        header[3] = ((source_len_u64 >> 24) & 0xFF) as u8;
+
+        let write_hdr: WriteProgress = blocks? write_all_chunks(
+            @input_pipe,
+            @header[..],
+            @out_pipe,
+            @err_pipe,
+            stdout_buffer,
+            stderr_buffer,
+            0,
+            0,
+            start_ticks,
+            max_ticks
+        );
+        let write_src: WriteProgress = match write_hdr.ok && !write_hdr.timed_out && !write_hdr.broken_pipe {
+            true ->
+                blocks? write_all_chunks(
+                    @input_pipe,
+                    source_bytes,
+                    @out_pipe,
+                    @err_pipe,
+                    stdout_buffer,
+                    stderr_buffer,
+                    write_hdr.stdout_len,
+                    write_hdr.stderr_len,
+                    start_ticks,
+                    max_ticks
+                ),
+            false -> write_hdr
+        };
+        let write_req: WriteProgress = match write_src.ok && !write_src.timed_out && !write_src.broken_pipe {
+            true ->
+                blocks? write_all_chunks(
+                    @input_pipe,
+                    request_bytes,
+                    @out_pipe,
+                    @err_pipe,
+                    stdout_buffer,
+                    stderr_buffer,
+                    write_src.stdout_len,
+                    write_src.stderr_len,
+                    start_ticks,
+                    max_ticks
+                ),
+            false -> write_src
+        };
+        _ = |cp|::ConsoleProcessService::close_writer(move input_pipe);
+
+        let outcome: EvaluatorOutcome = match write_req.timed_out {
+            true -> {
+                _ = blocks? |cp|::ConsoleProcessService::terminate(move running);
+                let end_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+                EvaluatorOutcome {
+                    ok: false,
+                    timed_out: true,
+                    exited: false,
+                    exit_code: 0,
+                    stdout_len: write_req.stdout_len,
+                    stderr_len: write_req.stderr_len,
+                    elapsed_millis: compute_elapsed_millis(start_ticks, end_ticks, freq)
+                }
+            },
+            false -> {
+                match write_req.ok || write_req.broken_pipe {
+                    false -> {
+                        _ = blocks? |cp|::ConsoleProcessService::terminate(move running);
+                        EvaluatorOutcome { .. }
+                    },
+                    true ->
+                        blocks? poll_wait(
+                            move running,
+                            @out_pipe,
+                            @err_pipe,
+                            stdout_buffer,
+                            stderr_buffer,
+                            write_req.stdout_len,
+                            write_req.stderr_len,
+                            start_ticks,
+                            max_ticks,
+                            freq
+                        )
+                }
+            }
+        };
+        _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
+        _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
+        outcome
+    }
+
+    machine write_all_chunks(
+        input_pipe: @|cp|::PipeWriter,
+        data: @[u8],
+        out_pipe: @|cp|::PipeReader,
+        err_pipe: @|cp|::PipeReader,
+        stdout_buffer: @mutable [u8],
+        stderr_buffer: @mutable [u8],
+        out_len: u64,
+        err_len: u64,
+        start_ticks: u64,
+        max_ticks: u64
+    ) -> WriteProgress
+        blocks?
+        terminates?
+        requires out_len <= stdout_buffer.length && err_len <= stderr_buffer.length
+        ensures result.stdout_len <= stdout_buffer.length && result.stderr_len <= stderr_buffer.length
+        reaches |time_host|::TimeHost {
+        blocks? write_loop(input_pipe, data, 0, out_pipe, err_pipe, stdout_buffer, stderr_buffer, out_len, err_len, start_ticks, max_ticks)
+    }
+
+    machine write_loop(
+        input_pipe: @|cp|::PipeWriter,
+        data: @[u8],
+        offset: u64,
+        out_pipe: @|cp|::PipeReader,
+        err_pipe: @|cp|::PipeReader,
+        stdout_buffer: @mutable [u8],
+        stderr_buffer: @mutable [u8],
+        out_len: u64,
+        err_len: u64,
+        start_ticks: u64,
+        max_ticks: u64
+    ) -> WriteProgress
+        blocks?
+        terminates?
+        requires offset <= data.length && out_len <= stdout_buffer.length && err_len <= stderr_buffer.length
+        ensures result.stdout_len <= stdout_buffer.length && result.stderr_len <= stderr_buffer.length
+        reaches |time_host|::TimeHost {
+        transition offset == data.length {
+            true -> WriteProgress {
+                    ok: true,
+                    timed_out: false,
+                    broken_pipe: false,
+                    stdout_len: out_len,
+                    stderr_len: err_len
+                },
+            false -> {
+                let now_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+                transition now_ticks < start_ticks || now_ticks - start_ticks >= max_ticks {
+                    true -> WriteProgress {
+                            ok: false,
+                            timed_out: true,
+                            broken_pipe: false,
+                            stdout_len: out_len,
+                            stderr_len: err_len
+                        },
+                    false -> {
+                        let out_prog: DrainProgress = blocks? drain_available(out_pipe, stdout_buffer, out_len);
+                        let err_prog: DrainProgress = blocks? drain_available(err_pipe, stderr_buffer, err_len);
+                        transition out_prog.ok && err_prog.ok {
+                            false -> WriteProgress {
+                                    ok: false,
+                                    timed_out: false,
+                                    broken_pipe: false,
+                                    stdout_len: out_prog.length,
+                                    stderr_len: err_prog.length
+                                },
+                            true -> {
+                                let remaining: u64 = data.length - offset;
+                                let chunk_len: u64 = match remaining > WRITE_CHUNK_BYTES {
+                                    true -> WRITE_CHUNK_BYTES,
+                                    false -> remaining
+                                };
+                                transition blocks? |cp|::ConsoleProcessService::write_pipe(input_pipe, data [offset..(offset + chunk_len)]) {
+                                    |cp|::PipeTransferOutcome::Ok { count } -> {
+                                        transition count > 0 && count <= remaining {
+                                            true ->
+                                                blocks? write_loop(
+                                                    input_pipe,
+                                                    data,
+                                                    offset + count,
+                                                    out_pipe,
+                                                    err_pipe,
+                                                    stdout_buffer,
+                                                    stderr_buffer,
+                                                    out_prog.length,
+                                                    err_prog.length,
+                                                    start_ticks,
+                                                    max_ticks
+                                                ),
+                                            false ->
+                                                WriteProgress {
+                                                    ok: false,
+                                                    timed_out: false,
+                                                    broken_pipe: false,
+                                                    stdout_len: out_prog.length,
+                                                    stderr_len: err_prog.length
+                                                }
+                                        }
+                                    },
+                                    |cp|::PipeTransferOutcome::Error { kind } -> {
+                                        match kind {
+                                            |cp|::ProcessErrorKind::BrokenPipe ->
+                                                WriteProgress {
+                                                    ok: true,
+                                                    timed_out: false,
+                                                    broken_pipe: true,
+                                                    stdout_len: out_prog.length,
+                                                    stderr_len: err_prog.length
+                                                },
+                                            _ ->
+                                                WriteProgress {
+                                                    ok: false,
+                                                    timed_out: false,
+                                                    broken_pipe: false,
+                                                    stdout_len: out_prog.length,
+                                                    stderr_len: err_prog.length
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine poll_wait(
+        child: |cp|::ChildProcess,
+        out_pipe: @|cp|::PipeReader,
+        err_pipe: @|cp|::PipeReader,
+        stdout_buffer: @mutable [u8],
+        stderr_buffer: @mutable [u8],
+        out_len: u64,
+        err_len: u64,
+        start_ticks: u64,
+        max_ticks: u64,
+        freq: u64
+    ) -> EvaluatorOutcome
+        blocks?
+        terminates?
+        requires out_len <= stdout_buffer.length && err_len <= stderr_buffer.length
+        reaches |time_host|::TimeHost {
+        let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
+        let out_prog: DrainProgress = blocks? drain_available(out_pipe, stdout_buffer, out_len);
+        let err_prog: DrainProgress = blocks? drain_available(err_pipe, stderr_buffer, err_len);
+        let both_ok: bool = out_prog.ok && err_prog.ok;
+        transition state {
+            |cp|::WaitPollOutcome::Error { .. } -> EvaluatorOutcome { .. },
+            |cp|::WaitPollOutcome::Exited { status } -> {
+                let end_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+                let elapsed: u64 = compute_elapsed_millis(start_ticks, end_ticks, freq);
+                match both_ok {
+                    false -> EvaluatorOutcome { .. },
+                    true -> {
+                        match status {
+                            |cp|::ExitStatus::Exited { code } ->
+                                EvaluatorOutcome {
+                                    ok: true,
+                                    timed_out: false,
+                                    exited: true,
+                                    exit_code: code,
+                                    stdout_len: out_prog.length,
+                                    stderr_len: err_prog.length,
+                                    elapsed_millis: elapsed
+                                },
+                            |cp|::ExitStatus::Signaled { signal } ->
+                                EvaluatorOutcome {
+                                    ok: true,
+                                    timed_out: false,
+                                    exited: false,
+                                    exit_code: signal,
+                                    stdout_len: out_prog.length,
+                                    stderr_len: err_prog.length,
+                                    elapsed_millis: elapsed
+                                },
+                            |cp|::ExitStatus::Unknown -> EvaluatorOutcome { .. }
+                        }
+                    }
+                }
+            },
+            |cp|::WaitPollOutcome::Running { child as live } -> {
+                let now_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+                transition !both_ok || now_ticks < start_ticks || now_ticks - start_ticks >= max_ticks {
+                    true -> {
+                        _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
+                        let end_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+                        EvaluatorOutcome {
+                            ok: false,
+                            timed_out: both_ok,
+                            exited: false,
+                            exit_code: 0,
+                            stdout_len: out_prog.length,
+                            stderr_len: err_prog.length,
+                            elapsed_millis: compute_elapsed_millis(start_ticks, end_ticks, freq)
+                        }
+                    },
+                    false -> {
+                        match out_prog.length == out_len && err_prog.length == err_len {
+                            true -> blocks? |time_host|::TimeHost::sleep(POLL_SLEEP_MILLIS),
+                            false -> {}
+                        };
+                        blocks? poll_wait(
+                            move live,
+                            out_pipe,
+                            err_pipe,
+                            stdout_buffer,
+                            stderr_buffer,
+                            out_prog.length,
+                            err_prog.length,
+                            start_ticks,
+                            max_ticks,
+                            freq
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine drain_available(
+        pipe: @|cp|::PipeReader,
+        buffer: @mutable [u8],
+        offset: u64
+    ) -> DrainProgress
+        blocks?
+        requires offset <= buffer.length
+        ensures result.length <= buffer.length {
+        transition blocks? |cp|::PipeProbe::available(pipe) {
+            |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { .. },
+            |cp|::PipeTransferOutcome::Ok { count } -> {
+                transition count <= buffer.length - offset {
+                    false -> DrainProgress { .. },
+                    true -> blocks? read_exact(pipe, buffer, offset + count, count)
+                }
+            }
+        }
+    }
+
+    machine read_exact(
+        pipe: @|cp|::PipeReader,
+        buffer: @mutable [u8],
+        end: u64,
+        remaining: u64
+    ) -> DrainProgress
+        blocks?
+        requires remaining <= end && end <= buffer.length
+        ensures result.length <= buffer.length
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> DrainProgress { ok: true, length: end },
+            false -> {
+                let offset: u64 = end - remaining;
+                transition blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable buffer[offset..end], remaining) {
+                    |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { .. },
+                    |cp|::PipeTransferOutcome::Ok { count } -> {
+                        transition count > 0 && count <= remaining {
+                            true -> blocks? read_exact(pipe, buffer, end, remaining - count),
+                            false -> DrainProgress { .. }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine compute_elapsed_millis(
+        start_ticks: u64,
+        end_ticks: u64,
+        freq: u64
+    ) -> u64 {
+        transition freq > 0 && end_ticks >= start_ticks {
+            false -> 0,
+            true -> {
+                let delta: u64 = end_ticks - start_ticks;
+                let whole: u64 = delta / freq;
+                let remainder: u64 = delta % freq;
+                transition whole <= 0xFFFFFFFFFFFFu64 && remainder <= 0xFFFFFFFFFFFFu64 {
+                    true -> (whole * 1000u64) + ((remainder * 1000u64) / freq),
+                    false -> 0xFFFFFFFFFFFFFFFFu64
+                }
+            }
+        }
+    }
+}
+
+data DynamicDrainOutcome {
+    ok: bool;
+    arena: |stack_mod|::ByteArena;
+    length: u64;
+}
+
+data DynamicWriteOutcome {
+    ok: bool;
+    timed_out: bool;
+    broken_pipe: bool;
+    stdout_arena: |stack_mod|::ByteArena;
+    stdout_len: u64;
+    stderr_arena: |stack_mod|::ByteArena;
+    stderr_len: u64;
+}
+
+machine drain_available_dynamic(
+    pipe: @|cp|::PipeReader,
+    arena: |stack_mod|::ByteArena,
+    offset: u64
+) -> DynamicDrainOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory {
+    transition blocks? |cp|::PipeProbe::available(pipe) {
+        |cp|::PipeTransferOutcome::Error { .. } -> DynamicDrainOutcome { ok: false, arena: move arena, length: offset },
+        |cp|::PipeTransferOutcome::Ok { count } -> {
+            transition count == 0 {
+                true -> DynamicDrainOutcome { ok: true, arena: move arena, length: offset },
+                false -> {
+                    transition offset <= arena.capacity && count <= 0xFFFFFFFFFFFFFFFFu64 - offset {
+                        false -> DynamicDrainOutcome { ok: false, arena: move arena, length: offset },
+                        true -> {
+                            let needed: u64 = offset + count;
+                            transition needed <= arena.capacity {
+                                true -> blocks? read_exact_arena(pipe, move arena, needed, count),
+                                false -> {
+                                    transition |stack_mod|::grow_byte_arena(move arena, offset, needed) {
+                                        |stack_mod|::ByteArenaOutcome::Failed -> {
+                                            // Re-allocate minimal dummy arena if growth failed is not needed: return failed via abort/fresh?
+                                            // Note: DynamicDrainOutcome holds a ByteArena; on Failed growth, allocate 4k sentinel or handle via outcome.
+                                            // Allocate 4k placeholder only on fatal OOM so linear return stays clean with ok=false.
+                                            match |stack_mod|::allocate_byte_arena(4096u64) {
+                                                |stack_mod|::ByteArenaOutcome::Ok { arena as fallback } ->
+                                                    DynamicDrainOutcome { ok: false, arena: move fallback, length: 0 },
+                                                |stack_mod|::ByteArenaOutcome::Failed -> {
+                                                    crash Abort;
+                                                }
+                                            }
+                                        },
+                                        |stack_mod|::ByteArenaOutcome::Ok { arena as grown } -> blocks? read_exact_arena(pipe, move grown, needed, count)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_exact_arena(
+        pipe: @|cp|::PipeReader,
+        arena: |stack_mod|::ByteArena,
+        end: u64,
+        remaining: u64
+    ) -> DynamicDrainOutcome
+        blocks?
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> DynamicDrainOutcome { ok: true, arena: move arena, length: end },
+            false -> {
+                transition remaining <= end && end <= arena.capacity {
+                    false -> DynamicDrainOutcome { ok: false, arena: move arena, length: 0 },
+                    true -> {
+                        mutable live_arena: |stack_mod|::ByteArena = move arena;
+                        let cap: u64 = live_arena.capacity;
+                        let read_res: |cp|::PipeTransferOutcome = blocks? read_exact_step(pipe, @mutable live_arena, end, remaining, cap);
+                        match read_res {
+                            |cp|::PipeTransferOutcome::Error { .. } -> DynamicDrainOutcome { ok: false, arena: move live_arena, length: end - remaining },
+                            |cp|::PipeTransferOutcome::Ok { count } -> {
+                                transition count > 0 && count <= remaining {
+                                    true -> blocks? read_exact_arena(pipe, move live_arena, end, remaining - count),
+                                    false -> DynamicDrainOutcome { ok: false, arena: move live_arena, length: end - remaining }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_exact_step(
+        pipe: @|cp|::PipeReader,
+        arena: @mutable |stack_mod|::ByteArena,
+        end: u64,
+        remaining: u64,
+        cap: u64
+    ) -> |cp|::PipeTransferOutcome
+        requires remaining <= end && end <= cap
+        blocks? {
+        let buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable arena.storage);
+        transition end <= buffer.length {
+            false -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::InvalidInput },
+            true -> {
+                let offset: u64 = end - remaining;
+                blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable buffer[offset..end], remaining)
+            }
+        }
+    }
+}
+
+machine drain_until_empty_dynamic(
+    pipe: @|cp|::PipeReader,
+    arena: |stack_mod|::ByteArena,
+    offset: u64
+) -> DynamicDrainOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory {
+    let step: DynamicDrainOutcome = blocks? drain_available_dynamic(pipe, move arena, offset);
+    let DynamicDrainOutcome { ok, arena as next_arena, length as next_length } = move step;
+    transition ok && next_length > offset {
+        true -> blocks? drain_until_empty_dynamic(pipe, move next_arena, next_length),
+        false -> DynamicDrainOutcome { ok: ok, arena: move next_arena, length: next_length }
+    }
+}
+
+machine elapsed_millis_safe(
+    start_ticks: u64,
+    end_ticks: u64,
+    freq: u64
+) -> u64 {
+    transition freq > 0 && end_ticks >= start_ticks {
+        false -> 0,
+        true -> {
+            let delta: u64 = end_ticks - start_ticks;
+            let whole: u64 = delta / freq;
+            let remainder: u64 = delta % freq;
+            transition whole <= 0xFFFFFFFFFFFFu64 && remainder <= 0xFFFFFFFFFFFFu64 {
+                true -> (whole * 1000u64) + ((remainder * 1000u64) / freq),
+                false -> 0xFFFFFFFFFFFFFFFFu64
+            }
+        }
+    }
+}
+
+public machine invoke_evaluator_framed_dynamic(
+    evaluator_path: @[u8],
+    source_bytes: @[u8],
+    request_bytes: @[u8],
+    timeout_secs: u64
+) -> EvaluatorDynamicResult
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    transition |byte_obs|::no_nul(evaluator_path) && source_bytes.length <= 0xFFFFFFFFu64 && request_bytes.length <= EVALUATOR_FRAME_LIMIT && 4 + source_bytes.length + request_bytes.length <= EVALUATOR_FRAME_LIMIT {
+        false -> EvaluatorDynamicResult::Failed,
+        true -> blocks? do_spawn_dynamic(evaluator_path, source_bytes, request_bytes, timeout_secs)
+    }
+
+    machine do_spawn_dynamic(
+        evaluator_path: @[u8],
+        source_bytes: @[u8],
+        request_bytes: @[u8],
+        timeout_secs: u64
+    ) -> EvaluatorDynamicResult
+        requires source_bytes.length <= 0xFFFFFFFFu64
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+        let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
+            stdin: |cp|::StreamMode::Pipe,
+            stdout: |cp|::StreamMode::Pipe,
+            stderr: |cp|::StreamMode::Pipe
+        };
+        transition blocks? |cp|::ConsoleProcessService::spawn_empty(evaluator_path, "", stdio) {
+            |cp|::SpawnOutcome::Error { .. } -> EvaluatorDynamicResult::Failed,
+            |cp|::SpawnOutcome::Ok { child } -> blocks? drive_child_dynamic(move child, source_bytes, request_bytes, timeout_secs)
+        }
+    }
+
+    machine drive_child_dynamic(
+        child: |cp|::SpawnedChild,
+        source_bytes: @[u8],
+        request_bytes: @[u8],
+        timeout_secs: u64
+    ) -> EvaluatorDynamicResult
+        requires source_bytes.length <= 0xFFFFFFFFu64
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |time_host|::TimeHost {
+        let |cp|::SpawnedChild {
+            process as running,
+            stdin as input_pipe,
+            stdout as out_pipe,
+            stderr as err_pipe
+        } = move child;
+        match |stack_mod|::allocate_byte_arena(4096u64) {
+            |stack_mod|::ByteArenaOutcome::Failed -> {
+                _ = |cp|::ConsoleProcessService::close_writer(move input_pipe);
+                _ = blocks? |cp|::ConsoleProcessService::terminate(move running);
+                _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
+                _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
+                EvaluatorDynamicResult::Failed
+            },
+            |stack_mod|::ByteArenaOutcome::Ok { arena as initial_stdout } -> {
+                match |stack_mod|::allocate_byte_arena(4096u64) {
+                    |stack_mod|::ByteArenaOutcome::Failed -> {
+                        |stack_mod|::release_byte_arena(move initial_stdout);
+                        _ = |cp|::ConsoleProcessService::close_writer(move input_pipe);
+                        _ = blocks? |cp|::ConsoleProcessService::terminate(move running);
+                        _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
+                        _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
+                        EvaluatorDynamicResult::Failed
+                    },
+                    |stack_mod|::ByteArenaOutcome::Ok { arena as initial_stderr } -> {
+                        let result: EvaluatorDynamicResult = blocks? drive_streams_dynamic(
+                            move running,
+                            move input_pipe,
+                            @out_pipe,
+                            @err_pipe,
+                            source_bytes,
+                            request_bytes,
+                            timeout_secs,
+                            move initial_stdout,
+                            move initial_stderr
+                        );
+                        _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
+                        _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
+                        result
+                    }
+                }
+            }
+        }
+    }
+
+    machine drive_streams_dynamic(
+        running: |cp|::ChildProcess,
+        input_pipe: |cp|::PipeWriter,
+        out_pipe: @|cp|::PipeReader,
+        err_pipe: @|cp|::PipeReader,
+        source_bytes: @[u8],
+        request_bytes: @[u8],
+        timeout_secs: u64,
+        initial_stdout: |stack_mod|::ByteArena,
+        initial_stderr: |stack_mod|::ByteArena
+    ) -> EvaluatorDynamicResult
+        requires source_bytes.length <= 0xFFFFFFFFu64
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |time_host|::TimeHost {
+        let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
+        let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+        let max_ticks: u64 = match timeout_secs <= 0xFFFFFFFFu64 && freq <= 0xFFFFFFFFu64 {
+            true -> freq * timeout_secs,
+            false -> 0xFFFFFFFFFFFFFFFFu64
+        };
+        mutable header: [u8; 4];
+        let source_len_u64: u64 = source_bytes.length;
+        header[0] = (source_len_u64 & 0xFF) as u8;
+        header[1] = ((source_len_u64 >> 8) & 0xFF) as u8;
+        header[2] = ((source_len_u64 >> 16) & 0xFF) as u8;
+        header[3] = ((source_len_u64 >> 24) & 0xFF) as u8;
+
+        let write_hdr: DynamicWriteOutcome = blocks? write_chunks_dynamic(
+            @input_pipe,
+            @header[..],
+            0,
+            out_pipe,
+            err_pipe,
+            move initial_stdout,
+            0,
+            move initial_stderr,
+            0,
+            start_ticks,
+            max_ticks
+        );
+        let DynamicWriteOutcome {
+            ok as hdr_ok,
+            timed_out as hdr_to,
+            broken_pipe as hdr_bp,
+            stdout_arena as hdr_out,
+            stdout_len as hdr_out_len,
+            stderr_arena as hdr_err,
+            stderr_len as hdr_err_len
+        } = move write_hdr;
+        transition hdr_ok && !hdr_to && !hdr_bp {
+            false ->
+                blocks? finish_writes_dynamic(
+                    move running,
+                    move input_pipe,
+                    out_pipe,
+                    err_pipe,
+                    hdr_ok,
+                    hdr_to,
+                    hdr_bp,
+                    move hdr_out,
+                    hdr_out_len,
+                    move hdr_err,
+                    hdr_err_len,
+                    start_ticks,
+                    max_ticks,
+                    freq
+                ),
+            true -> {
+                let write_src: DynamicWriteOutcome = blocks? write_chunks_dynamic(
+                    @input_pipe,
+                    source_bytes,
+                    0,
+                    out_pipe,
+                    err_pipe,
+                    move hdr_out,
+                    hdr_out_len,
+                    move hdr_err,
+                    hdr_err_len,
+                    start_ticks,
+                    max_ticks
+                );
+                let DynamicWriteOutcome {
+                    ok as src_ok,
+                    timed_out as src_to,
+                    broken_pipe as src_bp,
+                    stdout_arena as src_out,
+                    stdout_len as src_out_len,
+                    stderr_arena as src_err,
+                    stderr_len as src_err_len
+                } = move write_src;
+                transition src_ok && !src_to && !src_bp {
+                    false ->
+                        blocks? finish_writes_dynamic(
+                            move running,
+                            move input_pipe,
+                            out_pipe,
+                            err_pipe,
+                            src_ok,
+                            src_to,
+                            src_bp,
+                            move src_out,
+                            src_out_len,
+                            move src_err,
+                            src_err_len,
+                            start_ticks,
+                            max_ticks,
+                            freq
+                        ),
+                    true -> {
+                        let write_req: DynamicWriteOutcome = blocks? write_chunks_dynamic(
+                            @input_pipe,
+                            request_bytes,
+                            0,
+                            out_pipe,
+                            err_pipe,
+                            move src_out,
+                            src_out_len,
+                            move src_err,
+                            src_err_len,
+                            start_ticks,
+                            max_ticks
+                        );
+                        let DynamicWriteOutcome {
+                            ok as req_ok,
+                            timed_out as req_to,
+                            broken_pipe as req_bp,
+                            stdout_arena as req_out,
+                            stdout_len as req_out_len,
+                            stderr_arena as req_err,
+                            stderr_len as req_err_len
+                        } = move write_req;
+                        blocks? finish_writes_dynamic(
+                            move running,
+                            move input_pipe,
+                            out_pipe,
+                            err_pipe,
+                            req_ok,
+                            req_to,
+                            req_bp,
+                            move req_out,
+                            req_out_len,
+                            move req_err,
+                            req_err_len,
+                            start_ticks,
+                            max_ticks,
+                            freq
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_writes_dynamic(
+        running: |cp|::ChildProcess,
+        input_pipe: |cp|::PipeWriter,
+        out_pipe: @|cp|::PipeReader,
+        err_pipe: @|cp|::PipeReader,
+        write_ok: bool,
+        write_timed_out: bool,
+        write_broken_pipe: bool,
+        stdout_arena: |stack_mod|::ByteArena,
+        stdout_len: u64,
+        stderr_arena: |stack_mod|::ByteArena,
+        stderr_len: u64,
+        start_ticks: u64,
+        max_ticks: u64,
+        freq: u64
+    ) -> EvaluatorDynamicResult
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |time_host|::TimeHost {
+        _ = |cp|::ConsoleProcessService::close_writer(move input_pipe);
+        transition write_timed_out {
+            true -> {
+                _ = blocks? |cp|::ConsoleProcessService::terminate(move running);
+                let end_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+                EvaluatorDynamicResult::Completed {
+                    ok: false,
+                    timed_out: true,
+                    exited: false,
+                    exit_code: 0,
+                    stdout_buffer: |stack_mod|::DynamicBuffer { arena: move stdout_arena, length: stdout_len },
+                    stderr_buffer: |stack_mod|::DynamicBuffer { arena: move stderr_arena, length: stderr_len },
+                    elapsed_millis: elapsed_millis_safe(start_ticks, end_ticks, freq)
+                }
+            },
+            false -> {
+                match write_ok || write_broken_pipe {
+                    false -> {
+                        _ = blocks? |cp|::ConsoleProcessService::terminate(move running);
+                        |stack_mod|::release_byte_arena(move stdout_arena);
+                        |stack_mod|::release_byte_arena(move stderr_arena);
+                        EvaluatorDynamicResult::Failed
+                    },
+                    true ->
+                        blocks? poll_wait_dynamic(
+                            move running,
+                            out_pipe,
+                            err_pipe,
+                            move stdout_arena,
+                            stdout_len,
+                            move stderr_arena,
+                            stderr_len,
+                            start_ticks,
+                            max_ticks,
+                            freq
+                        )
+                }
+            }
+        }
+    }
+
+    machine write_chunks_dynamic(
+        input_pipe: @|cp|::PipeWriter,
+        data: @[u8],
+        offset: u64,
+        out_pipe: @|cp|::PipeReader,
+        err_pipe: @|cp|::PipeReader,
+        stdout_arena: |stack_mod|::ByteArena,
+        out_len: u64,
+        stderr_arena: |stack_mod|::ByteArena,
+        err_len: u64,
+        start_ticks: u64,
+        max_ticks: u64
+    ) -> DynamicWriteOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        requires offset <= data.length
+        reaches |vm|::OsPageMemory + |time_host|::TimeHost {
+        transition offset == data.length {
+            true ->
+                DynamicWriteOutcome {
+                    ok: true,
+                    timed_out: false,
+                    broken_pipe: false,
+                    stdout_arena: move stdout_arena,
+                    stdout_len: out_len,
+                    stderr_arena: move stderr_arena,
+                    stderr_len: err_len
+                },
+            false -> {
+                let now_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+                transition now_ticks < start_ticks || now_ticks - start_ticks >= max_ticks {
+                    true ->
+                        DynamicWriteOutcome {
+                            ok: false,
+                            timed_out: true,
+                            broken_pipe: false,
+                            stdout_arena: move stdout_arena,
+                            stdout_len: out_len,
+                            stderr_arena: move stderr_arena,
+                            stderr_len: err_len
+                        },
+                    false -> {
+                        let out_prog: DynamicDrainOutcome = blocks? drain_available_dynamic(out_pipe, move stdout_arena, out_len);
+                        let DynamicDrainOutcome {
+                            ok as out_ok,
+                            arena as next_out_arena,
+                            length as next_out_len
+                        } = move out_prog;
+                        let err_prog: DynamicDrainOutcome = blocks? drain_available_dynamic(err_pipe, move stderr_arena, err_len);
+                        let DynamicDrainOutcome {
+                            ok as err_ok,
+                            arena as next_err_arena,
+                            length as next_err_len
+                        } = move err_prog;
+                        transition out_ok && err_ok {
+                            false ->
+                                DynamicWriteOutcome {
+                                    ok: false,
+                                    timed_out: false,
+                                    broken_pipe: false,
+                                    stdout_arena: move next_out_arena,
+                                    stdout_len: next_out_len,
+                                    stderr_arena: move next_err_arena,
+                                    stderr_len: next_err_len
+                                },
+                            true -> {
+                                let remaining: u64 = data.length - offset;
+                                let chunk_len: u64 = match remaining > WRITE_CHUNK_BYTES {
+                                    true -> WRITE_CHUNK_BYTES,
+                                    false -> remaining
+                                };
+                                transition blocks? |cp|::ConsoleProcessService::write_pipe(input_pipe, data [offset..(offset + chunk_len)]) {
+                                    |cp|::PipeTransferOutcome::Ok { count } -> {
+                                        transition count > 0 && count <= remaining {
+                                            true ->
+                                                blocks? write_chunks_dynamic(
+                                                    input_pipe,
+                                                    data,
+                                                    offset + count,
+                                                    out_pipe,
+                                                    err_pipe,
+                                                    move next_out_arena,
+                                                    next_out_len,
+                                                    move next_err_arena,
+                                                    next_err_len,
+                                                    start_ticks,
+                                                    max_ticks
+                                                ),
+                                            false ->
+                                                DynamicWriteOutcome {
+                                                    ok: false,
+                                                    timed_out: false,
+                                                    broken_pipe: false,
+                                                    stdout_arena: move next_out_arena,
+                                                    stdout_len: next_out_len,
+                                                    stderr_arena: move next_err_arena,
+                                                    stderr_len: next_err_len
+                                                }
+                                        }
+                                    },
+                                    |cp|::PipeTransferOutcome::Error { kind } -> {
+                                        match kind {
+                                            |cp|::ProcessErrorKind::BrokenPipe ->
+                                                DynamicWriteOutcome {
+                                                    ok: true,
+                                                    timed_out: false,
+                                                    broken_pipe: true,
+                                                    stdout_arena: move next_out_arena,
+                                                    stdout_len: next_out_len,
+                                                    stderr_arena: move next_err_arena,
+                                                    stderr_len: next_err_len
+                                                },
+                                            _ ->
+                                                DynamicWriteOutcome {
+                                                    ok: false,
+                                                    timed_out: false,
+                                                    broken_pipe: false,
+                                                    stdout_arena: move next_out_arena,
+                                                    stdout_len: next_out_len,
+                                                    stderr_arena: move next_err_arena,
+                                                    stderr_len: next_err_len
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine poll_wait_dynamic(
+        child: |cp|::ChildProcess,
+        out_pipe: @|cp|::PipeReader,
+        err_pipe: @|cp|::PipeReader,
+        stdout_arena: |stack_mod|::ByteArena,
+        out_len: u64,
+        stderr_arena: |stack_mod|::ByteArena,
+        err_len: u64,
+        start_ticks: u64,
+        max_ticks: u64,
+        freq: u64
+    ) -> EvaluatorDynamicResult
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |time_host|::TimeHost {
+        let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
+        transition state {
+            |cp|::WaitPollOutcome::Error { .. } -> {
+                |stack_mod|::release_byte_arena(move stdout_arena);
+                |stack_mod|::release_byte_arena(move stderr_arena);
+                EvaluatorDynamicResult::Failed
+            },
+            |cp|::WaitPollOutcome::Exited { status } -> {
+                let end_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+                let elapsed: u64 = elapsed_millis_safe(start_ticks, end_ticks, freq);
+                let out_final: DynamicDrainOutcome = blocks? drain_until_empty_dynamic(out_pipe, move stdout_arena, out_len);
+                let DynamicDrainOutcome {
+                    ok as out_ok,
+                    arena as final_out_arena,
+                    length as final_out_len
+                } = move out_final;
+                let err_final: DynamicDrainOutcome = blocks? drain_until_empty_dynamic(err_pipe, move stderr_arena, err_len);
+                let DynamicDrainOutcome {
+                    ok as err_ok,
+                    arena as final_err_arena,
+                    length as final_err_len
+                } = move err_final;
+                match out_ok && err_ok {
+                    false -> {
+                        |stack_mod|::release_byte_arena(move final_out_arena);
+                        |stack_mod|::release_byte_arena(move final_err_arena);
+                        EvaluatorDynamicResult::Failed
+                    },
+                    true -> {
+                        match status {
+                            |cp|::ExitStatus::Exited { code } ->
+                                EvaluatorDynamicResult::Completed {
+                                    ok: true,
+                                    timed_out: false,
+                                    exited: true,
+                                    exit_code: code,
+                                    stdout_buffer: |stack_mod|::DynamicBuffer { arena: move final_out_arena, length: final_out_len },
+                                    stderr_buffer: |stack_mod|::DynamicBuffer { arena: move final_err_arena, length: final_err_len },
+                                    elapsed_millis: elapsed
+                                },
+                            |cp|::ExitStatus::Signaled { signal } ->
+                                EvaluatorDynamicResult::Completed {
+                                    ok: true,
+                                    timed_out: false,
+                                    exited: false,
+                                    exit_code: signal,
+                                    stdout_buffer: |stack_mod|::DynamicBuffer { arena: move final_out_arena, length: final_out_len },
+                                    stderr_buffer: |stack_mod|::DynamicBuffer { arena: move final_err_arena, length: final_err_len },
+                                    elapsed_millis: elapsed
+                                },
+                            |cp|::ExitStatus::Unknown -> {
+                                |stack_mod|::release_byte_arena(move final_out_arena);
+                                |stack_mod|::release_byte_arena(move final_err_arena);
+                                EvaluatorDynamicResult::Failed
+                            }
+                        }
+                    }
+                }
+            },
+            |cp|::WaitPollOutcome::Running { child as live } -> {
+                let out_prog: DynamicDrainOutcome = blocks? drain_available_dynamic(out_pipe, move stdout_arena, out_len);
+                let DynamicDrainOutcome {
+                    ok as out_ok,
+                    arena as next_out_arena,
+                    length as next_out_len
+                } = move out_prog;
+                let err_prog: DynamicDrainOutcome = blocks? drain_available_dynamic(err_pipe, move stderr_arena, err_len);
+                let DynamicDrainOutcome {
+                    ok as err_ok,
+                    arena as next_err_arena,
+                    length as next_err_len
+                } = move err_prog;
+                let both_ok: bool = out_ok && err_ok;
+                let now_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+                transition !both_ok || now_ticks < start_ticks || now_ticks - start_ticks >= max_ticks {
+                    true -> {
+                        _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
+                        let end_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+                        match both_ok {
+                            false -> {
+                                |stack_mod|::release_byte_arena(move next_out_arena);
+                                |stack_mod|::release_byte_arena(move next_err_arena);
+                                EvaluatorDynamicResult::Failed
+                            },
+                            true ->
+                                EvaluatorDynamicResult::Completed {
+                                    ok: false,
+                                    timed_out: true,
+                                    exited: false,
+                                    exit_code: 0,
+                                    stdout_buffer: |stack_mod|::DynamicBuffer { arena: move next_out_arena, length: next_out_len },
+                                    stderr_buffer: |stack_mod|::DynamicBuffer { arena: move next_err_arena, length: next_err_len },
+                                    elapsed_millis: elapsed_millis_safe(start_ticks, end_ticks, freq)
+                                }
+                        }
+                    },
+                    false -> {
+                        match next_out_len == out_len && next_err_len == err_len {
+                            true -> blocks? |time_host|::TimeHost::sleep(POLL_SLEEP_MILLIS),
+                            false -> {}
+                        };
+                        blocks? poll_wait_dynamic(
+                            move live,
+                            out_pipe,
+                            err_pipe,
+                            move next_out_arena,
+                            next_out_len,
+                            move next_err_arena,
+                            next_err_len,
+                            start_ticks,
+                            max_ticks,
+                            freq
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine spawn_capture_stdout_dynamic(
+    executable: @[u8],
+    arguments: @[@[u8]],
+    timeout_secs: u64
+) -> |stack_mod|::DynamicBufferOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
+        stdin: |cp|::StreamMode::Null,
+        stdout: |cp|::StreamMode::Pipe,
+        stderr: |cp|::StreamMode::Pipe
+    };
+    let empty_env: [@[u8]; 0] = [];
+    transition blocks? |cp|::ConsoleProcessService::spawn(executable, arguments, "", @empty_env[..], stdio) {
+        |cp|::SpawnOutcome::Error { .. } -> |stack_mod|::DynamicBufferOutcome::Failed,
+        |cp|::SpawnOutcome::Ok { child } -> {
+            let |cp|::SpawnedChild {
+                process as running,
+                stdin as input_pipe,
+                stdout as out_pipe,
+                stderr as err_pipe
+            } = move child;
+            _ = |cp|::ConsoleProcessService::close_writer(move input_pipe);
+            let outcome: |stack_mod|::DynamicBufferOutcome = blocks? run_capture(move running, @out_pipe, @err_pipe, timeout_secs);
+            _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
+            _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
+            outcome
+        }
+    }
+
+    machine run_capture(
+        running: |cp|::ChildProcess,
+        out_pipe: @|cp|::PipeReader,
+        err_pipe: @|cp|::PipeReader,
+        timeout_secs: u64
+    ) -> |stack_mod|::DynamicBufferOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |time_host|::TimeHost {
+        match |stack_mod|::allocate_byte_arena(4096u64) {
+            |stack_mod|::ByteArenaOutcome::Failed -> {
+                _ = blocks? |cp|::ConsoleProcessService::terminate(move running);
+                |stack_mod|::DynamicBufferOutcome::Failed
+            },
+            |stack_mod|::ByteArenaOutcome::Ok { arena as initial_stdout } -> {
+                match |stack_mod|::allocate_byte_arena(4096u64) {
+                    |stack_mod|::ByteArenaOutcome::Failed -> {
+                        |stack_mod|::release_byte_arena(move initial_stdout);
+                        _ = blocks? |cp|::ConsoleProcessService::terminate(move running);
+                        |stack_mod|::DynamicBufferOutcome::Failed
+                    },
+                    |stack_mod|::ByteArenaOutcome::Ok { arena as initial_stderr } -> {
+                        let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
+                        let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+                        let max_ticks: u64 = match timeout_secs <= 0xFFFFFFFFu64 && freq <= 0xFFFFFFFFu64 {
+                            true -> freq * timeout_secs,
+                            false -> 0xFFFFFFFFFFFFFFFFu64
+                        };
+                        blocks? poll_capture(move running, out_pipe, err_pipe, move initial_stdout, 0, move initial_stderr, 0, start_ticks, max_ticks)
+                    }
+                }
+            }
+        }
+    }
+
+    machine poll_capture(
+        child: |cp|::ChildProcess,
+        out_pipe: @|cp|::PipeReader,
+        err_pipe: @|cp|::PipeReader,
+        stdout_arena: |stack_mod|::ByteArena,
+        out_len: u64,
+        stderr_arena: |stack_mod|::ByteArena,
+        err_len: u64,
+        start_ticks: u64,
+        max_ticks: u64
+    ) -> |stack_mod|::DynamicBufferOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |time_host|::TimeHost {
+        let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
+        transition state {
+            |cp|::WaitPollOutcome::Error { .. } -> {
+                |stack_mod|::release_byte_arena(move stdout_arena);
+                |stack_mod|::release_byte_arena(move stderr_arena);
+                |stack_mod|::DynamicBufferOutcome::Failed
+            },
+            |cp|::WaitPollOutcome::Exited { status } -> {
+                let out_final: DynamicDrainOutcome = blocks? drain_until_empty_dynamic(out_pipe, move stdout_arena, out_len);
+                let DynamicDrainOutcome {
+                    ok as out_ok,
+                    arena as final_out_arena,
+                    length as final_out_len
+                } = move out_final;
+                let err_final: DynamicDrainOutcome = blocks? drain_until_empty_dynamic(err_pipe, move stderr_arena, err_len);
+                let DynamicDrainOutcome { ok as err_ok, arena as final_err_arena, length as _ } = move err_final;
+                |stack_mod|::release_byte_arena(move final_err_arena);
+                match out_ok && err_ok {
+                    false -> {
+                        |stack_mod|::release_byte_arena(move final_out_arena);
+                        |stack_mod|::DynamicBufferOutcome::Failed
+                    },
+                    true -> {
+                        match status {
+                            |cp|::ExitStatus::Exited { code } -> {
+                                transition code == 0u32 {
+                                    true ->
+                                        |stack_mod|::DynamicBufferOutcome::Ok {
+                                            buffer: |stack_mod|::DynamicBuffer { arena: move final_out_arena, length: final_out_len }
+                                        },
+                                    false -> {
+                                        |stack_mod|::release_byte_arena(move final_out_arena);
+                                        |stack_mod|::DynamicBufferOutcome::Failed
+                                    }
+                                }
+                            },
+                            |cp|::ExitStatus::Signaled { signal as _ } -> {
+                                |stack_mod|::release_byte_arena(move final_out_arena);
+                                |stack_mod|::DynamicBufferOutcome::Failed
+                            },
+                            |cp|::ExitStatus::Unknown -> {
+                                |stack_mod|::release_byte_arena(move final_out_arena);
+                                |stack_mod|::DynamicBufferOutcome::Failed
+                            }
+                        }
+                    }
+                }
+            },
+            |cp|::WaitPollOutcome::Running { child as live } -> {
+                let out_prog: DynamicDrainOutcome = blocks? drain_available_dynamic(out_pipe, move stdout_arena, out_len);
+                let DynamicDrainOutcome {
+                    ok as out_ok,
+                    arena as next_out_arena,
+                    length as next_out_len
+                } = move out_prog;
+                let err_prog: DynamicDrainOutcome = blocks? drain_available_dynamic(err_pipe, move stderr_arena, err_len);
+                let DynamicDrainOutcome {
+                    ok as err_ok,
+                    arena as next_err_arena,
+                    length as next_err_len
+                } = move err_prog;
+                let both_ok: bool = out_ok && err_ok;
+                let now_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+                transition !both_ok || now_ticks < start_ticks || now_ticks - start_ticks >= max_ticks {
+                    true -> {
+                        _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
+                        |stack_mod|::release_byte_arena(move next_out_arena);
+                        |stack_mod|::release_byte_arena(move next_err_arena);
+                        |stack_mod|::DynamicBufferOutcome::Failed
+                    },
+                    false -> {
+                        match next_out_len == out_len && next_err_len == err_len {
+                            true -> blocks? |time_host|::TimeHost::sleep(POLL_SLEEP_MILLIS),
+                            false -> {}
+                        };
+                        blocks? poll_capture(
+                            move live,
+                            out_pipe,
+                            err_pipe,
+                            move next_out_arena,
+                            next_out_len,
+                            move next_err_arena,
+                            next_err_len,
+                            start_ticks,
+                            max_ticks
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_u64_to_stdout(
+    value: u64
+)
+    reaches |proc_auth|::StandardOutput {
+    mutable digits: [u8; 32];
+    mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+    write_u64_decimal(value, @mutable digits[..], @mutable state);
+    match !state.overflow && state.length <= 32 {
+        true -> |console|::Console::write(@digits[0..state.length]),
+        false -> {}
+    }
+}
+
+machine write_millis_to_stdout(
+    elapsed_millis: u64
+)
+    reaches |proc_auth|::StandardOutput {
+    mutable digits: [u8; 40];
+    mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+    write_millis_seconds(elapsed_millis, @mutable digits[..], @mutable state);
+    match !state.overflow && state.length <= 40 {
+        true -> |console|::Console::write(@digits[0..state.length]),
+        false -> {}
+    }
+}
+
+machine write_hex_to_stdout(
+    bytes: @[u8]
+)
+    terminates by bytes.length
+    reaches |proc_auth|::StandardOutput {
+    write_hex_loop(bytes, 0);
+
+    machine write_hex_loop(
+        bytes: @[u8],
+        index: u64
+    )
+        requires index <= bytes.length
+        terminates by bytes.length - index
+        reaches |proc_auth|::StandardOutput {
+        transition index < bytes.length {
+            true -> {
+                mutable pair: [u8; 2];
+                mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+                write_hex_bytes(bytes[index..(index + 1)], @mutable pair[..], @mutable state);
+                match !state.overflow && state.length == 2 {
+                    true -> |console|::Console::write(@pair[..]),
+                    false -> {}
+                };
+                write_hex_loop(bytes, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine write_u64_to_stderr(
+    value: u64
+)
+    reaches |proc_auth|::StandardError {
+    mutable digits: [u8; 32];
+    mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+    write_u64_decimal(value, @mutable digits[..], @mutable state);
+    match !state.overflow && state.length <= 32 {
+        true -> |stderr|::ErrorConsole::write(@digits[0..state.length]),
+        false -> {}
+    }
+}
+
+machine write_millis_to_stderr(
+    elapsed_millis: u64
+)
+    reaches |proc_auth|::StandardError {
+    mutable digits: [u8; 40];
+    mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+    write_millis_seconds(elapsed_millis, @mutable digits[..], @mutable state);
+    match !state.overflow && state.length <= 40 {
+        true -> |stderr|::ErrorConsole::write(@digits[0..state.length]),
+        false -> {}
+    }
+}
+
+machine write_hex_to_stderr(
+    bytes: @[u8]
+)
+    terminates by bytes.length
+    reaches |proc_auth|::StandardError {
+    write_hex_loop(bytes, 0);
+
+    machine write_hex_loop(
+        bytes: @[u8],
+        index: u64
+    )
+        requires index <= bytes.length
+        terminates by bytes.length - index
+        reaches |proc_auth|::StandardError {
+        transition index < bytes.length {
+            true -> {
+                mutable pair: [u8; 2];
+                mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+                write_hex_bytes(bytes[index..(index + 1)], @mutable pair[..], @mutable state);
+                match !state.overflow && state.length == 2 {
+                    true -> |stderr|::ErrorConsole::write(@pair[..]),
+                    false -> {}
+                };
+                write_hex_loop(bytes, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine verify_and_log_case_dynamic(
+    label: @[u8],
+    result_word: @[u8],
+    name: @[u8],
+    evaluator_path: @[u8],
+    source_bytes: @[u8],
+    request_bytes: @[u8],
+    expected_bytes: @[u8],
+    timeout_secs: u64
+) -> bool
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    transition blocks? invoke_evaluator_framed_dynamic(evaluator_path, source_bytes, request_bytes, timeout_secs) {
+        EvaluatorDynamicResult::Failed -> {
+            |stderr|::ErrorConsole::write(label);
+            |stderr|::ErrorConsole::write(" ");
+            |stderr|::ErrorConsole::write(name);
+            |stderr|::ErrorConsole::write_line(": evaluator spawn or pipe transfer failed");
+            false
+        },
+        EvaluatorDynamicResult::Completed { ok, timed_out, exited, exit_code, stdout_buffer, stderr_buffer, elapsed_millis } -> {
+            mutable live_stdout: |stack_mod|::DynamicBuffer = move stdout_buffer;
+            mutable live_stderr: |stack_mod|::DynamicBuffer = move stderr_buffer;
+            let stdout_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_stdout.arena.storage);
+            let stderr_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_stderr.arena.storage);
+            let result_ok: bool = verify_completed_buffers(
+                label,
+                result_word,
+                name,
+                request_bytes.length,
+                expected_bytes,
+                timeout_secs,
+                ok,
+                timed_out,
+                exited,
+                exit_code,
+                elapsed_millis,
+                stdout_slice,
+                live_stdout.length,
+                stderr_slice,
+                live_stderr.length
+            );
+            |stack_mod|::release_dynamic_buffer(move live_stdout);
+            |stack_mod|::release_dynamic_buffer(move live_stderr);
+            result_ok
+        }
+    }
+
+    machine verify_completed_buffers(
+        label: @[u8],
+        result_word: @[u8],
+        name: @[u8],
+        request_len: u64,
+        expected_bytes: @[u8],
+        timeout_secs: u64,
+        ok: bool,
+        timed_out: bool,
+        exited: bool,
+        exit_code: u32,
+        elapsed_millis: u64,
+        stdout_slice: @[u8],
+        stdout_len: u64,
+        stderr_slice: @[u8],
+        stderr_len: u64
+    ) -> bool
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError {
+        transition timed_out {
+            true -> {
+                |stderr|::ErrorConsole::write(label);
+                |stderr|::ErrorConsole::write(" ");
+                |stderr|::ErrorConsole::write(name);
+                |stderr|::ErrorConsole::write(": host timeout ");
+                write_u64_to_stderr(timeout_secs);
+                |stderr|::ErrorConsole::write("s; no ");
+                |stderr|::ErrorConsole::write(result_word);
+                |stderr|::ErrorConsole::write_line(" result");
+                false
+            },
+            false -> {
+                let stdout_valid: @[u8] = match stdout_len <= stdout_slice.length {
+                    true -> stdout_slice[0..stdout_len],
+                    false -> stdout_slice[0..0]
+                };
+                let stderr_valid: @[u8] = match stderr_len <= stderr_slice.length {
+                    true -> stderr_slice[0..stderr_len],
+                    false -> stderr_slice[0..0]
+                };
+                transition ok && exited && exit_code == 0 && stdout_len <= stdout_slice.length && stderr_len == 0 {
+                    true -> check_stdout_dynamic(label, name, request_len, expected_bytes, timeout_secs, stdout_valid, exit_code, elapsed_millis),
+                    false -> report_mismatch_dynamic(label, name, expected_bytes, stdout_valid, stderr_valid, exit_code, elapsed_millis)
+                }
+            }
+        }
+    }
+
+    machine check_stdout_dynamic(
+        label: @[u8],
+        name: @[u8],
+        request_len: u64,
+        expected_bytes: @[u8],
+        timeout_secs: u64,
+        stdout_valid: @[u8],
+        exit_code: u32,
+        elapsed_millis: u64
+    ) -> bool
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError {
+        transition slices_equal(stdout_valid, expected_bytes) {
+            false -> report_mismatch_dynamic(label, name, expected_bytes, stdout_valid, stdout_valid[0..0], exit_code, elapsed_millis),
+            true -> {
+                transition timeout_secs > 60 {
+                    true -> {
+                        |console|::Console::write(label);
+                        |console|::Console::write(" ");
+                        |console|::Console::write(name);
+                        |console|::Console::write(": ");
+                        write_u64_to_stdout(request_len);
+                        |console|::Console::write(" bytes, ");
+                        write_millis_to_stdout(elapsed_millis);
+                        |console|::Console::write("s, exact ");
+                        write_hex_to_stdout(expected_bytes);
+                        |console|::Console::write_line("");
+                        true
+                    },
+                    false -> true
+                }
+            }
+        }
+    }
+
+    machine report_mismatch_dynamic(
+        label: @[u8],
+        name: @[u8],
+        expected_bytes: @[u8],
+        stdout_valid: @[u8],
+        stderr_valid: @[u8],
+        exit_code: u32,
+        elapsed_millis: u64
+    ) -> bool
+        reaches |proc_auth|::StandardError {
+        |stderr|::ErrorConsole::write(label);
+        |stderr|::ErrorConsole::write(" ");
+        |stderr|::ErrorConsole::write(name);
+        |stderr|::ErrorConsole::write(": expected 0/");
+        write_hex_to_stderr(expected_bytes);
+        |stderr|::ErrorConsole::write(", got ");
+        write_u64_to_stderr(exit_code as u64);
+        |stderr|::ErrorConsole::write("/");
+        write_hex_to_stderr(stdout_valid);
+        |stderr|::ErrorConsole::write(", stderr_len=");
+        write_u64_to_stderr(stderr_valid.length);
+        |stderr|::ErrorConsole::write(", elapsed=");
+        write_millis_to_stderr(elapsed_millis);
+        |stderr|::ErrorConsole::write_line("s");
+        match stderr_valid.length > 0 {
+            true -> |stderr|::ErrorConsole::write_line(stderr_valid),
+            false -> {}
+        };
+        false
+    }
+}
+
+public machine verify_and_log_case(
+    label: @[u8],
+    result_word: @[u8],
+    name: @[u8],
+    evaluator_path: @[u8],
+    source_bytes: @[u8],
+    request_bytes: @[u8],
+    expected_bytes: @[u8],
+    timeout_secs: u64,
+    stdout_buffer: @mutable [u8],
+    stderr_buffer: @mutable [u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    let outcome: EvaluatorOutcome = blocks? invoke_evaluator_framed(evaluator_path, source_bytes, request_bytes, timeout_secs, stdout_buffer, stderr_buffer);
+    transition outcome.timed_out {
+        true -> {
+            mutable msg: [u8; 512];
+            mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+            |wire_mod|::push_bytes(@mutable msg[..], @mutable state, label);
+            |wire_mod|::push_bytes(@mutable msg[..], @mutable state, " ");
+            |wire_mod|::push_bytes(@mutable msg[..], @mutable state, name);
+            |wire_mod|::push_bytes(@mutable msg[..], @mutable state, ": host timeout ");
+            write_u64_decimal(timeout_secs, @mutable msg[..], @mutable state);
+            |wire_mod|::push_bytes(@mutable msg[..], @mutable state, "s; no ");
+            |wire_mod|::push_bytes(@mutable msg[..], @mutable state, result_word);
+            |wire_mod|::push_bytes(@mutable msg[..], @mutable state, " result");
+            match !state.overflow && state.length <= 512 {
+                true -> |stderr|::ErrorConsole::write_line(@msg[0..state.length]),
+                false -> |stderr|::ErrorConsole::write_line("evaluator host timeout")
+            };
+            false
+        },
+        false -> {
+            transition outcome.ok && outcome.exited && outcome.exit_code == 0 && outcome.stdout_len <= stdout_buffer.length && outcome.stderr_len == 0 {
+                true -> check_stdout(label, name, request_bytes.length, expected_bytes, timeout_secs, stdout_buffer, outcome),
+                false -> report_mismatch(label, name, expected_bytes, stdout_buffer, stderr_buffer, outcome)
+            }
+        }
+    }
+
+    machine check_stdout(
+        label: @[u8],
+        name: @[u8],
+        request_len: u64,
+        expected_bytes: @[u8],
+        timeout_secs: u64,
+        stdout_buffer: @[u8],
+        outcome: EvaluatorOutcome
+    ) -> bool
+        requires outcome.stdout_len <= stdout_buffer.length
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError {
+        transition slices_equal(stdout_buffer[0..outcome.stdout_len], expected_bytes) {
+            false -> report_mismatch(label, name, expected_bytes, stdout_buffer, stdout_buffer[0..0], outcome),
+            true -> {
+                transition timeout_secs > 60 {
+                    true -> {
+                        mutable msg: [u8; 512];
+                        mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+                        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, label);
+                        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, " ");
+                        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, name);
+                        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, ": ");
+                        write_u64_decimal(request_len, @mutable msg[..], @mutable state);
+                        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, " bytes, ");
+                        write_millis_seconds(outcome.elapsed_millis, @mutable msg[..], @mutable state);
+                        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, "s, exact ");
+                        write_hex_bytes(expected_bytes, @mutable msg[..], @mutable state);
+                        match !state.overflow && state.length <= 512 {
+                            true -> |console|::Console::write_line(@msg[0..state.length]),
+                            false -> {}
+                        };
+                        true
+                    },
+                    false -> true
+                }
+            }
+        }
+    }
+
+    machine report_mismatch(
+        label: @[u8],
+        name: @[u8],
+        expected_bytes: @[u8],
+        stdout_buffer: @[u8],
+        stderr_buffer: @[u8],
+        outcome: EvaluatorOutcome
+    ) -> bool
+        reaches |proc_auth|::StandardError {
+        mutable msg: [u8; 1024];
+        mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, label);
+        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, " ");
+        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, name);
+        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, ": expected 0/");
+        write_hex_bytes(expected_bytes, @mutable msg[..], @mutable state);
+        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, ", got ");
+        write_u64_decimal(outcome.exit_code as u64, @mutable msg[..], @mutable state);
+        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, "/");
+        match outcome.stdout_len <= stdout_buffer.length {
+            true -> write_hex_bytes(stdout_buffer[0..outcome.stdout_len], @mutable msg[..], @mutable state),
+            false -> {}
+        };
+        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, ", stderr_len=");
+        write_u64_decimal(outcome.stderr_len, @mutable msg[..], @mutable state);
+        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, ", elapsed=");
+        write_millis_seconds(outcome.elapsed_millis, @mutable msg[..], @mutable state);
+        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, "s");
+        match !state.overflow && state.length <= 1024 {
+            true -> |stderr|::ErrorConsole::write_line(@msg[0..state.length]),
+            false -> |stderr|::ErrorConsole::write_line("evaluator result mismatch")
+        };
+        match outcome.stderr_len > 0 && outcome.stderr_len <= stderr_buffer.length {
+            true -> |stderr|::ErrorConsole::write_line(stderr_buffer[0..outcome.stderr_len]),
+            false -> {}
+        };
+        false
+    }
+}
+
+public trait GateHelpersTests {
+    machine run()
+        reaches |proc_auth|::StandardError
+        crashes? Trap;
+}
+
+public machine test_gate_helpers()
+    satisfies GateHelpersTests::run
+    reaches |proc_auth|::StandardError
+    crashes? Trap {
+    check(count_splitlines("") == 0);
+    check(count_splitlines("a\nb\n") == 2);
+    check(count_splitlines("a\r\nb") == 2);
+
+    mutable parsed: u64 = 0;
+    check(parse_u64_decimal("12345", @mutable parsed));
+    check(parsed == 12345);
+    check(!parse_u64_decimal("12x", @mutable parsed));
+
+    mutable hex_out: [u8; 64];
+    check(sha256_hex("abc", @mutable hex_out));
+    check(slices_equal(@hex_out[..], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+
+    let tsv: @[u8] = "lines\tbytes\tsha256\n1\t3\tba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n";
+    check(verify_single_source_tsv("test", "abc", tsv));
+
+    machine check(
+        ok: bool
+    )
+        crashes? Trap {
+        transition ok {
+            true -> {},
+            false -> {
+                crash Trap;
+            }
+        }
+    }
+}

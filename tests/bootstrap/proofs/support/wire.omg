@@ -1,0 +1,590 @@
+// Literal wire field encoders and diagnostic expectations; no wire decoder.
+
+public const REQUEST_LIMIT: u64 = 136314880;
+public const REQUEST_HEADER_BYTES: u64 = 24;
+
+public data ByteBufferState [copy] {
+    length: u64;
+    overflow: bool;
+}
+
+public machine push_byte(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState,
+    value: u8
+) {
+    let position: u64 = state.length;
+    transition !state.overflow && position < buffer.length {
+        true -> {
+            buffer[position] = value;
+            state.length = position + 1;
+        },
+        false -> {
+            state.overflow = true;
+        }
+    }
+}
+
+public machine push_bytes(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState,
+    source: @[u8]
+) {
+    transition !state.overflow && source.length <= buffer.length && state.length <= buffer.length - source.length {
+        true -> copy_loop(buffer, state, source, 0, state.length),
+        false -> {
+            state.overflow = true;
+        }
+    }
+
+    machine copy_loop(
+        buffer: @mutable [u8],
+        state: @mutable ByteBufferState,
+        source: @[u8],
+        index: u64,
+        base: u64
+    )
+        requires base <= buffer.length && source.length <= buffer.length - base && index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
+            true -> {
+                buffer[base + index] = source[index];
+                copy_loop(buffer, state, source, index + 1, base)
+            },
+            false -> {
+                state.length = base + source.length;
+            }
+        }
+    }
+}
+
+public machine push_u32_le(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState,
+    value: u32
+) {
+    let position: u64 = state.length;
+    transition !state.overflow && buffer.length >= 4 && position <= buffer.length - 4 {
+        true -> {
+            let word: u64 = value as u64;
+            buffer[position] = (word & 0xFF) as u8;
+            buffer[position + 1] = ((word >> 8) & 0xFF) as u8;
+            buffer[position + 2] = ((word >> 16) & 0xFF) as u8;
+            buffer[position + 3] = ((word >> 24) & 0xFF) as u8;
+            state.length = position + 4;
+        },
+        false -> {
+            state.overflow = true;
+        }
+    }
+}
+
+public machine patch_u32_le(
+    buffer: @mutable [u8],
+    offset: u64,
+    value: u32
+) -> bool {
+    transition buffer.length >= 4 && offset <= buffer.length - 4 {
+        true -> {
+            let word: u64 = value as u64;
+            buffer[offset] = (word & 0xFF) as u8;
+            buffer[offset + 1] = ((word >> 8) & 0xFF) as u8;
+            buffer[offset + 2] = ((word >> 16) & 0xFF) as u8;
+            buffer[offset + 3] = ((word >> 24) & 0xFF) as u8;
+            true
+        },
+        false -> false
+    }
+}
+
+public machine read_u32_le(
+    buffer: @[u8],
+    offset: u64
+) -> u32
+    requires buffer.length >= 4 && offset <= buffer.length - 4 {
+    let byte0: u64 = buffer[offset] as u64;
+    let byte1: u64 = buffer[offset + 1] as u64;
+    let byte2: u64 = buffer[offset + 2] as u64;
+    let byte3: u64 = buffer[offset + 3] as u64;
+    let combined: u64 = (byte0 | (byte1 << 8) | (byte2 << 16) | (byte3 << 24)) & 0xFFFFFFFFu64;
+    combined as u32
+}
+
+public machine push_u64_le(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState,
+    value: u64
+) {
+    let position: u64 = state.length;
+    transition !state.overflow && buffer.length >= 8 && position <= buffer.length - 8 {
+        true -> {
+            buffer[position] = (value & 0xFF) as u8;
+            buffer[position + 1] = ((value >> 8) & 0xFF) as u8;
+            buffer[position + 2] = ((value >> 16) & 0xFF) as u8;
+            buffer[position + 3] = ((value >> 24) & 0xFF) as u8;
+            buffer[position + 4] = ((value >> 32) & 0xFF) as u8;
+            buffer[position + 5] = ((value >> 40) & 0xFF) as u8;
+            buffer[position + 6] = ((value >> 48) & 0xFF) as u8;
+            buffer[position + 7] = ((value >> 56) & 0xFF) as u8;
+            state.length = position + 8;
+        },
+        false -> {
+            state.overflow = true;
+        }
+    }
+}
+
+public machine push_u32_slice(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState,
+    words: @[u32]
+) {
+    loop_words(buffer, state, words, 0);
+
+    machine loop_words(
+        buffer: @mutable [u8],
+        state: @mutable ByteBufferState,
+        words: @[u32],
+        index: u64
+    )
+        requires index <= words.length
+        terminates by words.length - index {
+        transition !state.overflow && index < words.length {
+            true -> {
+                push_u32_le(buffer, state, words[index]);
+                loop_words(buffer, state, words, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine push_record_slice(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState,
+    fields: @[u32]
+) {
+    transition fields.length <= 0xFFFFFFFFu64 {
+        true -> {
+            push_u32_le(buffer, state, fields.length as u32);
+            push_u32_slice(buffer, state, fields);
+        },
+        false -> {
+            state.overflow = true;
+        }
+    }
+}
+
+public machine push_record1(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState,
+    field0: u32
+) {
+    push_u32_le(buffer, state, 1u32);
+    push_u32_le(buffer, state, field0);
+}
+
+public machine push_record2(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState,
+    field0: u32,
+    field1: u32
+) {
+    push_u32_le(buffer, state, 2u32);
+    push_u32_le(buffer, state, field0);
+    push_u32_le(buffer, state, field1);
+}
+
+public machine push_record3(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState,
+    field0: u32,
+    field1: u32,
+    field2: u32
+) {
+    push_u32_le(buffer, state, 3u32);
+    push_u32_le(buffer, state, field0);
+    push_u32_le(buffer, state, field1);
+    push_u32_le(buffer, state, field2);
+}
+
+public machine push_record4(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState,
+    field0: u32,
+    field1: u32,
+    field2: u32,
+    field3: u32
+) {
+    push_u32_le(buffer, state, 4u32);
+    push_u32_le(buffer, state, field0);
+    push_u32_le(buffer, state, field1);
+    push_u32_le(buffer, state, field2);
+    push_u32_le(buffer, state, field3);
+}
+
+public machine push_record5(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState,
+    field0: u32,
+    field1: u32,
+    field2: u32,
+    field3: u32,
+    field4: u32
+) {
+    push_u32_le(buffer, state, 5u32);
+    push_u32_le(buffer, state, field0);
+    push_u32_le(buffer, state, field1);
+    push_u32_le(buffer, state, field2);
+    push_u32_le(buffer, state, field3);
+    push_u32_le(buffer, state, field4);
+}
+
+public machine begin_length_prefixed(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState
+) -> u64 {
+    let header_offset: u64 = state.length;
+    push_u32_le(buffer, state, 0u32);
+    header_offset
+}
+
+public machine end_nested_record(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState,
+    header_offset: u64
+) {
+    transition !state.overflow && header_offset <= state.length {
+        true -> check_header_extent(buffer, state, header_offset),
+        false -> {
+            state.overflow = true;
+        }
+    }
+
+    machine check_header_extent(
+        buffer: @mutable [u8],
+        state: @mutable ByteBufferState,
+        header_offset: u64
+    )
+        requires header_offset <= state.length {
+        let span: u64 = state.length - header_offset;
+        transition span >= 4 {
+            true -> write_word_count(buffer, state, header_offset, span - 4),
+            false -> {
+                state.overflow = true;
+            }
+        }
+    }
+
+    machine write_word_count(
+        buffer: @mutable [u8],
+        state: @mutable ByteBufferState,
+        header_offset: u64,
+        payload_bytes: u64
+    ) {
+        transition payload_bytes % 4 == 0 && (payload_bytes / 4) <= 0xFFFFFFFFu64 {
+            true -> {
+                let word_count: u32 = (payload_bytes / 4) as u32;
+                transition patch_u32_le(buffer, header_offset, word_count) {
+                    true -> {},
+                    false -> {
+                        state.overflow = true;
+                    }
+                }
+            },
+            false -> {
+                state.overflow = true;
+            }
+        }
+    }
+}
+
+public machine end_table_count(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState,
+    header_offset: u64,
+    record_count: u64
+) {
+    transition !state.overflow && record_count <= 0xFFFFFFFFu64 {
+        true -> {
+            transition patch_u32_le(buffer, header_offset, record_count as u32) {
+                true -> {},
+                false -> {
+                    state.overflow = true;
+                }
+            }
+        },
+        false -> {
+            state.overflow = true;
+        }
+    }
+}
+
+public machine push_theory_header(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState,
+    sort_count: u32
+) {
+    push_bytes(buffer, state, "GTH1");
+    push_u32_le(buffer, state, sort_count);
+}
+
+public machine push_proposition_header(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState
+) {
+    push_bytes(buffer, state, "GPR1");
+}
+
+public machine push_certificate_header(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState
+) {
+    push_bytes(buffer, state, "GCE1");
+}
+
+public machine begin_envelope(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState
+) -> u64 {
+    let header_offset: u64 = state.length;
+    let magic: [u8; 8] = [0x47u8, 0x44u8, 0x52u8, 0x45u8, 0x51u8, 0x01u8, 0x00u8, 0x00u8];
+    push_bytes(buffer, state, @magic[..]);
+    push_u32_le(buffer, state, 0u32);
+    push_u32_le(buffer, state, 0u32);
+    push_u32_le(buffer, state, 0u32);
+    push_u32_le(buffer, state, 0u32);
+    header_offset
+}
+
+public machine finish_envelope(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState,
+    header_offset: u64,
+    theory_bytes: u64,
+    proposition_bytes: u64,
+    certificate_bytes: u64
+) {
+    transition !state.overflow && header_offset <= 0xFFFFFFFFFFFFFFE0u64 && theory_bytes <= 0xFFFFFFFFu64 && proposition_bytes <= 0xFFFFFFFFu64
+            && certificate_bytes <= 0xFFFFFFFFu64 {
+        true -> patch_header(buffer, state, header_offset, theory_bytes, proposition_bytes, certificate_bytes),
+        false -> {
+            state.overflow = true;
+        }
+    }
+
+    machine patch_header(
+        buffer: @mutable [u8],
+        state: @mutable ByteBufferState,
+        header_offset: u64,
+        theory_bytes: u64,
+        proposition_bytes: u64,
+        certificate_bytes: u64
+    )
+        requires header_offset <= 0xFFFFFFFFFFFFFFE0u64, theory_bytes <= 0xFFFFFFFFu64, proposition_bytes <= 0xFFFFFFFFu64, certificate_bytes <= 0xFFFFFFFFu64 {
+        let ok0: bool = patch_u32_le(buffer, header_offset + 8, theory_bytes as u32);
+        let ok1: bool = patch_u32_le(buffer, header_offset + 12, proposition_bytes as u32);
+        let ok2: bool = patch_u32_le(buffer, header_offset + 16, certificate_bytes as u32);
+        let ok3: bool = patch_u32_le(buffer, header_offset + 20, 0u32);
+        transition ok0 && ok1 && ok2 && ok3 {
+            true -> {},
+            false -> {
+                state.overflow = true;
+            }
+        }
+    }
+}
+
+public machine push_layout_expectation(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState,
+    theory_bytes: u64,
+    proposition_bytes: u64,
+    certificate_bytes: u64
+) {
+    transition theory_bytes <= 0x3FFFFFFFu64 && proposition_bytes <= 0x3FFFFFFFu64 && certificate_bytes <= 0x3FFFFFFFu64 {
+        true -> write_layout(buffer, state, theory_bytes, proposition_bytes, certificate_bytes),
+        false -> {
+            state.overflow = true;
+        }
+    }
+
+    machine write_layout(
+        buffer: @mutable [u8],
+        state: @mutable ByteBufferState,
+        theory_bytes: u64,
+        proposition_bytes: u64,
+        certificate_bytes: u64
+    )
+        requires theory_bytes <= 0x3FFFFFFFu64, proposition_bytes <= 0x3FFFFFFFu64, certificate_bytes <= 0x3FFFFFFFu64 {
+        let first: u64 = 24 + theory_bytes;
+        let second: u64 = first + proposition_bytes;
+        let third: u64 = second + certificate_bytes;
+        push_byte(buffer, state, 0x03u8);
+        push_u32_le(buffer, state, first as u32);
+        push_u32_le(buffer, state, second as u32);
+        push_u32_le(buffer, state, third as u32);
+    }
+}
+
+public machine push_wire_rejected(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState,
+    coordinate: u32,
+    code: u32
+) {
+    push_byte(buffer, state, 0x01u8);
+    push_u32_le(buffer, state, code);
+    push_u32_le(buffer, state, coordinate);
+    push_u32_le(buffer, state, 0u32);
+    push_u32_le(buffer, state, 0u32);
+}
+
+public machine push_compared_expectation(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState,
+    equal: u64,
+    steps: u64
+) {
+    push_byte(buffer, state, 0x06u8);
+    push_u64_le(buffer, state, equal);
+    push_u64_le(buffer, state, steps);
+}
+
+public machine push_checked_expectation(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState,
+    count: u64,
+    work: u64
+) {
+    push_byte(buffer, state, 0x07u8);
+    push_u64_le(buffer, state, count);
+    push_u64_le(buffer, state, work);
+}
+
+public machine push_failure_expectation(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState,
+    tag: u8,
+    code: u64,
+    coordinate: u64,
+    limit: u64,
+    requested: u64
+) {
+    push_byte(buffer, state, tag);
+    push_u64_le(buffer, state, code);
+    push_u64_le(buffer, state, coordinate);
+    push_u64_le(buffer, state, limit);
+    push_u64_le(buffer, state, requested);
+}
+
+// Hand-worked FORMAT.md example: identity(next(zero)) = next(zero).
+// Emits the three sections into `buffer` and checks (100, 72, 32) and 228 bytes.
+public machine push_format_example_envelope(
+    buffer: @mutable [u8],
+    state: @mutable ByteBufferState
+) {
+    let envelope_start: u64 = begin_envelope(buffer, state);
+
+    // Theory section (100 bytes): 2 constructors, 1 function.
+    let theory_start: u64 = state.length;
+    push_theory_header(buffer, state, 1u32);
+    push_u32_le(buffer, state, 2u32);
+    push_record2(buffer, state, 1u32, 0u32);
+    push_record3(buffer, state, 1u32, 1u32, 1u32);
+    push_u32_le(buffer, state, 1u32);
+    let function_start: u64 = begin_length_prefixed(buffer, state);
+    push_u32_le(buffer, state, 1u32);
+    push_u32_le(buffer, state, 1u32);
+    push_u32_le(buffer, state, 1u32);
+    push_u32_le(buffer, state, 0u32);
+    push_u32_le(buffer, state, 0u32);
+    push_u32_le(buffer, state, 1u32);
+    let clause_start: u64 = begin_length_prefixed(buffer, state);
+    push_u32_le(buffer, state, 0u32);
+    push_u32_le(buffer, state, 1u32);
+    push_record2(buffer, state, 0u32, 0u32);
+    push_u32_le(buffer, state, 1u32);
+    end_nested_record(buffer, state, clause_start);
+    end_nested_record(buffer, state, function_start);
+    let theory_bytes: u64 = match
+    state.length >= theory_start {
+        true -> state.length - theory_start, false -> 0
+    }
+    ;
+
+    // Proposition section (72 bytes): 3 terms, left=3, right=2.
+    let proposition_start: u64 = state.length;
+    push_proposition_header(buffer, state);
+    push_u32_le(buffer, state, 3u32);
+    push_record3(buffer, state, 1u32, 1u32, 0u32);
+    push_record4(buffer, state, 1u32, 2u32, 1u32, 1u32);
+    push_record4(buffer, state, 2u32, 1u32, 1u32, 2u32);
+    push_u32_le(buffer, state, 3u32);
+    push_u32_le(buffer, state, 2u32);
+    let proposition_bytes: u64 = match
+    state.length >= proposition_start {
+        true -> state.length - proposition_start, false -> 0
+    }
+    ;
+
+    // Certificate section (32 bytes): 0 terms, 1 proof.
+    let certificate_start: u64 = state.length;
+    push_certificate_header(buffer, state);
+    push_u32_le(buffer, state, 0u32);
+    push_u32_le(buffer, state, 1u32);
+    push_record4(buffer, state, 5u32, 3u32, 2u32, 1u32);
+    let certificate_bytes: u64 = match
+    state.length >= certificate_start {
+        true -> state.length - certificate_start, false -> 0
+    }
+    ;
+
+    transition !state.overflow && theory_bytes == 100 && proposition_bytes == 72 && certificate_bytes == 32 {
+        true -> finish_envelope(buffer, state, envelope_start, theory_bytes, proposition_bytes, certificate_bytes),
+        false -> {
+            state.overflow = true;
+        }
+    }
+}
+
+public trait WireTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_wire_format_example()
+    satisfies WireTests::run
+    crashes? Trap {
+    mutable scratch: [u8; 512];
+    mutable state: ByteBufferState = ByteBufferState { length: 0, overflow: false };
+    push_format_example_envelope(@mutable scratch[..], @mutable state);
+    check(!state.overflow);
+    check(state.length == 228);
+    check(read_u32_le(@scratch[..], 8) == 100u32);
+    check(read_u32_le(@scratch[..], 12) == 72u32);
+    check(read_u32_le(@scratch[..], 16) == 32u32);
+    check(read_u32_le(@scratch[..], 20) == 0u32);
+
+    mutable layout_buffer: [u8; 32];
+    mutable layout_state: ByteBufferState = ByteBufferState { length: 0, overflow: false };
+    push_layout_expectation(@mutable layout_buffer[..], @mutable layout_state, 100, 72, 32);
+    check(!layout_state.overflow);
+    check(layout_state.length == 13);
+    check(layout_buffer[0] == 0x03u8);
+    check(read_u32_le(@layout_buffer[..], 1) == 124u32);
+    check(read_u32_le(@layout_buffer[..], 5) == 196u32);
+    check(read_u32_le(@layout_buffer[..], 9) == 228u32);
+
+    machine check(
+        ok: bool
+    )
+        crashes? Trap {
+        transition ok {
+            true -> {},
+            false -> {
+                crash Trap;
+            }
+        }
+    }
+}

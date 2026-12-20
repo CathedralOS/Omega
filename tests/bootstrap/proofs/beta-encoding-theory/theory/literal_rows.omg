@@ -1,0 +1,484 @@
+// Physical row construction shared by finite authored diagnostic recipes.
+// Interns physical terms via an open-addressed FNV-1a hash table and appends
+// authored proof rows; no rule inference.
+
+use {proofs_support}/wire.omg as wire_mod;
+
+public const LIT_MAX_TERMS: u64 = 4096;
+public const LIT_MAX_TERM_WORDS: u64 = 32768;
+public const LIT_HASH_CAP: u64 = 8192;
+public const LIT_MAX_PROOFS: u64 = 4096;
+public const LIT_MAX_PROOF_WORDS: u64 = 32768;
+
+public data LiteralRows {
+    overflow: bool;
+    term_count: u64;
+    term_words_used: u64;
+    term_offsets: [u32; 4096];
+    term_lengths: [u32; 4096];
+    term_words: [u32; 32768];
+    hash_slots: [u32; 8192];
+
+    proof_count: u64;
+    proof_words_used: u64;
+    proof_offsets: [u32; 4096];
+    proof_lengths: [u32; 4096];
+    proof_words: [u32; 32768];
+}
+
+public machine reset_literal_rows(
+    rows: @mutable LiteralRows
+) {
+    rows.overflow = false;
+    rows.term_count = 0;
+    rows.term_words_used = 0;
+    rows.proof_count = 0;
+    rows.proof_words_used = 0;
+    clear_hash(rows, 0);
+
+    machine clear_hash(
+        rows: @mutable LiteralRows,
+        index: u64
+    )
+        requires index <= LIT_HASH_CAP
+        terminates by LIT_HASH_CAP - index {
+        transition index < LIT_HASH_CAP {
+            false -> {},
+            true -> {
+                rows.hash_slots[index] = 0u32;
+                clear_hash(rows, index + 1)
+            }
+        }
+    }
+}
+
+machine fnv1a_term_hash(
+    tag: u32,
+    symbol: u32,
+    children: @[u32]
+) -> u64 {
+    let h0: u64 = mix_u32(14695981039346656037u64, tag);
+    let h1: u64 = mix_u32(h0, symbol);
+    let h2: u64 = mix_u32(h1, (children.length & 0xFFFFFFFFu64) as u32);
+    loop_children(h2, children, 0)
+
+    machine mix_u32(
+        state: u64,
+        word: u32
+    ) -> u64 {
+        let word_bits: u64 = word as u64;
+        let b0: u64 = (state ^ (word_bits & 0xFFu64)) *% 1099511628211u64;
+        let b1: u64 = (b0 ^ ((word_bits >> 8) & 0xFFu64)) *% 1099511628211u64;
+        let b2: u64 = (b1 ^ ((word_bits >> 16) & 0xFFu64)) *% 1099511628211u64;
+        (b2 ^ ((word_bits >> 24) & 0xFFu64)) *% 1099511628211u64
+    }
+
+    machine loop_children(
+        state: u64,
+        children: @[u32],
+        index: u64
+    ) -> u64
+        requires index <= children.length
+        terminates by children.length - index {
+        transition index < children.length {
+            false -> state,
+            true -> loop_children(mix_u32(state, children[index]), children, index + 1)
+        }
+    }
+}
+
+machine term_matches(
+    rows: @LiteralRows,
+    term_id: u32,
+    tag: u32,
+    symbol: u32,
+    children: @[u32]
+) -> bool {
+    transition term_id >= 1u32 && (term_id as u64) <= rows.term_count && rows.term_count <= LIT_MAX_TERMS {
+        false -> false,
+        true -> {
+            let slot_idx: u64 = (term_id as u64) - 1;
+            let offset: u64 = rows.term_offsets[slot_idx] as u64;
+            let word_len: u64 = rows.term_lengths[slot_idx] as u64;
+            let arity: u64 = children.length;
+            transition arity <= 1024 && offset <= LIT_MAX_TERM_WORDS - 3 && arity <= LIT_MAX_TERM_WORDS - (offset + 3) && word_len == 3 + arity {
+                false -> false,
+                true -> {
+                    transition rows.term_words[offset] == tag && rows.term_words[offset + 1] == symbol && (rows.term_words[offset + 2] as u64) == arity {
+                        false -> false,
+                        true -> compare_children(rows, offset + 3, children, 0)
+                    }
+                }
+            }
+        }
+    }
+
+    machine compare_children(
+        rows: @LiteralRows,
+        base: u64,
+        children: @[u32],
+        index: u64
+    ) -> bool
+        requires base <= LIT_MAX_TERM_WORDS && children.length <= LIT_MAX_TERM_WORDS - base && index <= children.length
+        terminates by children.length - index {
+        transition index < children.length {
+            false -> true,
+            true -> {
+                transition rows.term_words[base + index] == children[index] {
+                    false -> false,
+                    true -> compare_children(rows, base, children, index + 1)
+                }
+            }
+        }
+    }
+}
+
+public machine intern_term(
+    rows: @mutable LiteralRows,
+    tag: u32,
+    symbol: u32,
+    children: @[u32]
+) -> u32 {
+    transition !rows.overflow && children.length <= 1024 && rows.term_count < LIT_MAX_TERMS {
+        false -> {
+            rows.overflow = true;
+            0u32
+        },
+        true -> {
+            let term_hash: u64 = fnv1a_term_hash(tag, symbol, children);
+            let start_slot: u64 = term_hash & (LIT_HASH_CAP - 1);
+            probe(rows, tag, symbol, children, start_slot, 0)
+        }
+    }
+
+    machine probe(
+        rows: @mutable LiteralRows,
+        tag: u32,
+        symbol: u32,
+        children: @[u32],
+        slot: u64,
+        steps: u64
+    ) -> u32
+        requires slot < LIT_HASH_CAP && steps <= LIT_HASH_CAP && children.length <= 1024 && rows.term_count < LIT_MAX_TERMS
+        terminates by LIT_HASH_CAP - steps {
+        transition steps < LIT_HASH_CAP {
+            false -> {
+                rows.overflow = true;
+                0u32
+            },
+            true -> {
+                let existing: u32 = rows.hash_slots[slot];
+                transition existing == 0u32 {
+                    true -> insert_new(rows, tag, symbol, children, slot),
+                    false -> {
+                        transition term_matches(rows, existing, tag, symbol, children) {
+                            true -> existing,
+                            false -> {
+                                let next_slot: u64 = (slot + 1) & (LIT_HASH_CAP - 1);
+                                probe(rows, tag, symbol, children, next_slot, steps + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine insert_new(
+        rows: @mutable LiteralRows,
+        tag: u32,
+        symbol: u32,
+        children: @[u32],
+        slot: u64
+    ) -> u32
+        requires slot < LIT_HASH_CAP && children.length <= 1024 && rows.term_count < LIT_MAX_TERMS {
+        let word_len: u64 = 3 + children.length;
+        transition rows.term_words_used <= LIT_MAX_TERM_WORDS - 3 && children.length <= LIT_MAX_TERM_WORDS - (rows.term_words_used + 3) {
+            false -> {
+                rows.overflow = true;
+                0u32
+            },
+            true -> {
+                let base: u64 = rows.term_words_used;
+                let term_idx: u64 = rows.term_count;
+                rows.term_words[base] = tag;
+                rows.term_words[base + 1] = symbol;
+                rows.term_words[base + 2] = children.length as u32;
+                copy_children(rows, base + 3, children, 0);
+                rows.term_offsets[term_idx] = base as u32;
+                rows.term_lengths[term_idx] = word_len as u32;
+                rows.term_words_used = base + word_len;
+                rows.term_count = term_idx + 1;
+                let new_id: u32 = (term_idx + 1) as u32;
+                rows.hash_slots[slot] = new_id;
+                new_id
+            }
+        }
+    }
+
+    machine copy_children(
+        rows: @mutable LiteralRows,
+        base: u64,
+        children: @[u32],
+        index: u64
+    )
+        requires base <= LIT_MAX_TERM_WORDS && children.length <= LIT_MAX_TERM_WORDS - base && index <= children.length
+        terminates by children.length - index {
+        transition index < children.length {
+            false -> {},
+            true -> {
+                rows.term_words[base + index] = children[index];
+                copy_children(rows, base, children, index + 1)
+            }
+        }
+    }
+}
+
+public machine intern_term0(
+    rows: @mutable LiteralRows,
+    tag: u32,
+    symbol: u32
+) -> u32 {
+    let empty: [u32; 0] = [];
+    intern_term(rows, tag, symbol, @empty[..])
+}
+
+public machine intern_term1(
+    rows: @mutable LiteralRows,
+    tag: u32,
+    symbol: u32,
+    child0: u32
+) -> u32 {
+    let children: [u32; 1] = [child0];
+    intern_term(rows, tag, symbol, @children[..])
+}
+
+public machine intern_term2(
+    rows: @mutable LiteralRows,
+    tag: u32,
+    symbol: u32,
+    child0: u32,
+    child1: u32
+) -> u32 {
+    let children: [u32; 2] = [child0, child1];
+    intern_term(rows, tag, symbol, @children[..])
+}
+
+public machine intern_term3(
+    rows: @mutable LiteralRows,
+    tag: u32,
+    symbol: u32,
+    child0: u32,
+    child1: u32,
+    child2: u32
+) -> u32 {
+    let children: [u32; 3] = [child0, child1, child2];
+    intern_term(rows, tag, symbol, @children[..])
+}
+
+public machine append_proof(
+    rows: @mutable LiteralRows,
+    rule: u32,
+    left: u32,
+    right: u32,
+    fields: @[u32]
+) -> u32 {
+    transition !rows.overflow && fields.length <= 1024 && rows.proof_count < LIT_MAX_PROOFS {
+        false -> {
+            rows.overflow = true;
+            0u32
+        },
+        true -> {
+            let word_len: u64 = 3 + fields.length;
+            transition rows.proof_words_used <= LIT_MAX_PROOF_WORDS - 3 && fields.length <= LIT_MAX_PROOF_WORDS - (rows.proof_words_used + 3) {
+                false -> {
+                    rows.overflow = true;
+                    0u32
+                },
+                true -> {
+                    let base: u64 = rows.proof_words_used;
+                    let proof_idx: u64 = rows.proof_count;
+                    rows.proof_words[base] = rule;
+                    rows.proof_words[base + 1] = left;
+                    rows.proof_words[base + 2] = right;
+                    copy_fields(rows, base + 3, fields, 0);
+                    rows.proof_offsets[proof_idx] = base as u32;
+                    rows.proof_lengths[proof_idx] = word_len as u32;
+                    rows.proof_words_used = base + word_len;
+                    rows.proof_count = proof_idx + 1;
+                    (proof_idx + 1) as u32
+                }
+            }
+        }
+    }
+
+    machine copy_fields(
+        rows: @mutable LiteralRows,
+        base: u64,
+        fields: @[u32],
+        index: u64
+    )
+        requires base <= LIT_MAX_PROOF_WORDS && fields.length <= LIT_MAX_PROOF_WORDS - base && index <= fields.length
+        terminates by fields.length - index {
+        transition index < fields.length {
+            false -> {},
+            true -> {
+                rows.proof_words[base + index] = fields[index];
+                copy_fields(rows, base, fields, index + 1)
+            }
+        }
+    }
+}
+
+public machine append_proof0(
+    rows: @mutable LiteralRows,
+    rule: u32,
+    left: u32,
+    right: u32
+) -> u32 {
+    let empty: [u32; 0] = [];
+    append_proof(rows, rule, left, right, @empty[..])
+}
+
+public machine append_proof1(
+    rows: @mutable LiteralRows,
+    rule: u32,
+    left: u32,
+    right: u32,
+    field0: u32
+) -> u32 {
+    let fields: [u32; 1] = [field0];
+    append_proof(rows, rule, left, right, @fields[..])
+}
+
+public machine append_proof2(
+    rows: @mutable LiteralRows,
+    rule: u32,
+    left: u32,
+    right: u32,
+    field0: u32,
+    field1: u32
+) -> u32 {
+    let fields: [u32; 2] = [field0, field1];
+    append_proof(rows, rule, left, right, @fields[..])
+}
+
+public machine write_terms_into_proposition(
+    rows: @LiteralRows,
+    left_root: u32,
+    right_root: u32,
+    buffer: @mutable [u8],
+    state: @mutable |wire_mod|::ByteBufferState
+) {
+    transition !rows.overflow && rows.term_count <= LIT_MAX_TERMS {
+        false -> {
+            state.overflow = true;
+        },
+        true -> {
+            |wire_mod|::push_proposition_header(buffer, state);
+            |wire_mod|::push_u32_le(buffer, state, rows.term_count as u32);
+            emit_terms(rows, 0, buffer, state);
+            |wire_mod|::push_u32_le(buffer, state, left_root);
+            |wire_mod|::push_u32_le(buffer, state, right_root);
+        }
+    }
+
+    machine emit_terms(
+        rows: @LiteralRows,
+        index: u64,
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState
+    )
+        requires index <= LIT_MAX_TERMS
+        terminates by LIT_MAX_TERMS - index {
+        transition !state.overflow && index < rows.term_count && index < LIT_MAX_TERMS {
+            false -> {},
+            true -> {
+                let offset: u64 = rows.term_offsets[index] as u64;
+                let word_len: u64 = rows.term_lengths[index] as u64;
+                transition offset <= LIT_MAX_TERM_WORDS && word_len <= LIT_MAX_TERM_WORDS - offset {
+                    false -> {
+                        state.overflow = true;
+                    },
+                    true -> {
+                        |wire_mod|::push_record_slice(buffer, state, @rows.term_words[offset..(offset + word_len)]);
+                        emit_terms(rows, index + 1, buffer, state)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine write_plain_proofs_into_certificate(
+    rows: @LiteralRows,
+    buffer: @mutable [u8],
+    state: @mutable |wire_mod|::ByteBufferState
+) {
+    let empty_words: [u32; 0] = [];
+    mutable unused_start: u64 = 0;
+    mutable unused_off: u64 = 0;
+    write_proofs_into_certificate(rows, 0xFFFFFFFFu64, @empty_words[..], buffer, state, @mutable unused_start, @mutable unused_off);
+}
+
+public machine write_proofs_into_certificate(
+    rows: @LiteralRows,
+    replace_index: u64,
+    replacement_words: @[u32],
+    buffer: @mutable [u8],
+    state: @mutable |wire_mod|::ByteBufferState,
+    out_proof_start: @mutable u64,
+    out_target_offset: @mutable u64
+) {
+    transition !rows.overflow && rows.proof_count <= LIT_MAX_PROOFS {
+        false -> {
+            state.overflow = true;
+        },
+        true -> {
+            |wire_mod|::push_certificate_header(buffer, state);
+            |wire_mod|::push_u32_le(buffer, state, 0u32);
+            |wire_mod|::push_u32_le(buffer, state, rows.proof_count as u32);
+            $out_proof_start = state.length;
+            $out_target_offset = state.length;
+            emit_proofs(rows, 0, replace_index, replacement_words, buffer, state, out_target_offset);
+        }
+    }
+
+    machine emit_proofs(
+        rows: @LiteralRows,
+        index: u64,
+        replace_index: u64,
+        replacement_words: @[u32],
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState,
+        out_target_offset: @mutable u64
+    )
+        requires index <= LIT_MAX_PROOFS
+        terminates by LIT_MAX_PROOFS - index {
+        transition !state.overflow && index < rows.proof_count && index < LIT_MAX_PROOFS {
+            false -> {},
+            true -> {
+                transition index == replace_index {
+                    true -> {
+                        $out_target_offset = state.length;
+                        |wire_mod|::push_record_slice(buffer, state, replacement_words);
+                        emit_proofs(rows, index + 1, replace_index, replacement_words, buffer, state, out_target_offset)
+                    },
+                    false -> {
+                        let offset: u64 = rows.proof_offsets[index] as u64;
+                        let word_len: u64 = rows.proof_lengths[index] as u64;
+                        transition offset <= LIT_MAX_PROOF_WORDS && word_len <= LIT_MAX_PROOF_WORDS - offset {
+                            false -> {
+                                state.overflow = true;
+                            },
+                            true -> {
+                                |wire_mod|::push_record_slice(buffer, state, @rows.proof_words[offset..(offset + word_len)]);
+                                emit_proofs(rows, index + 1, replace_index, replacement_words, buffer, state, out_target_offset)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

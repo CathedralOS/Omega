@@ -1,13 +1,13 @@
 # Finite Beta encoding theory diagnostics
 
 Run `sh tests/bootstrap/proofs/beta-encoding-theory/run.sh` from the repository
-root on macOS arm64, Linux x86-64, or Windows x64 (Git Bash) with `python3`.
-PowerShell is not needed. Missing Python skips explicitly; unsupported hosts
-exit with status 2. The gate prints the host name; passing on one host does not
-verify another.
+root on macOS arm64, Linux x86-64, or Windows x64 (Git Bash) with an `omega`
+compiler binary (`OMEGA_BIN` or `target/release/omega`). Missing `omega` skips
+explicitly; unsupported hosts exit with status 2. The gate prints the host name;
+passing on one host does not verify another.
 
 Run `sh tests/bootstrap/proofs/beta-encoding-theory/run.sh --subject-shape` to
-run [subject_shape.py](subject_shape.py) instead of the finite-equation suite.
+run [runner/subject_shape.omg](runner/subject_shape.omg) instead of the finite-equation suite.
 It checks separate ByteList copies of the current evaluator source and tape,
 then verifies rejection after flipping the first witness source byte. Both proof
 rows are reflexivity claims; the final root is tape-list reflexivity, **not**
@@ -23,7 +23,7 @@ Beta semantics, or full encoding feasibility; see the
 [cost investigation](../../../../wiki/drafts/reference/bootstrap_cost_review.md).
 
 `sh tests/bootstrap/proofs/beta-encoding-theory/run.sh --counter-cost` runs the
-[counter recipe probe](counter_cost.py), which interns identical ground records
+[counter recipe probe](runner/counter_cost.omg), which interns identical ground records
 and reuses proof rows across literal successor derivations without interpreting
 the theory, parsing Beta, or searching for proofs. Small requests check 1, 24,
 and 257 increments (crossing the byte carry boundary), plus a corrupted final
@@ -37,7 +37,7 @@ bound, and proves neither source length nor Beta encoding. Keep this probe only
 while evaluating that strategy; it is not a required gate or production tool.
 
 `sh tests/bootstrap/proofs/beta-encoding-theory/run.sh --full-subject` runs the
-[full-subject production gate](full_subject.py) on any host with python3 and the
+[full-subject production gate](runner/full_subject.omg) on any Omega host with `git` and the
 historical Git objects — no evaluator seed is needed. The checked-in stepper
 replays the full derivation for the pinned subjects over the SHA-256-pinned
 theory reconstruction and checks the recorded table, rule, depth, and byte
@@ -56,24 +56,23 @@ runs the same host-side production and digest check, then atomically writes the
 and grants no acceptance by itself.
 
 `sh tests/bootstrap/proofs/beta-encoding-theory/run.sh --mutations` runs the
-[mutation-control leg](mutations.py) on a native evaluator host. It rebuilds the
+[mutation-control leg](runner/mutations.omg) on a native evaluator host. It rebuilds the
 full-subject certificate with the stepper and requires exact checker rejections
 across the [ACCEPTANCE.md](../beta_encoding/ACCEPTANCE.md) taxonomy: unmutated
 control, theory clause body, source/tape roots, unknown rule tag, clause ordinal
 range/case errors, swapped substitution bindings, wrong/self premises, term
 arity, owner/witness partition boundary, claimed endpoints, final-root
 selection, and two bad rows after a valid prefix, using the offsets and codes in
-[CHECKING.md](../checker/CHECKING.md). On any python3 host,
-`python3 mutations.py --self-test` verifies vector construction without running
-the checker.
+[CHECKING.md](../checker/CHECKING.md). On any Omega host,
+`sh tests/bootstrap/proofs/beta-encoding-theory/run.sh --mutations-self-test`
+verifies vector construction without running the checker.
 
-The shell script resolves bootstrap roles, packs both source closures, and calls
-`materialize_gamma_evaluator`. All test scripts use only Python's standard
-library. Given a prepared directory holding `producer.gamma`, `checker.gamma`,
-and `evaluator`, run
-`python3 -B tests/bootstrap/proofs/beta-encoding-theory/gate.py PREPARED_DIRECTORY`
-(or `python -B` on Windows when that runs Python 3). The Python runner never
-rebuilds or replaces the evaluator, and both scripts propagate failures.
+The shell script resolves bootstrap roles, packs both source closures, calls
+`materialize_gamma_evaluator`, and builds [runner/build.omg](runner/build.omg).
+Given a prepared directory holding `producer.gamma`, `checker.gamma`, and
+`evaluator`, run the built runner with
+`--gate PREPARED_DIRECTORY GATE_DIRECTORY CHECKING_DIRECTORY`. The Omega runner
+never rebuilds or replaces the evaluator, and both scripts propagate failures.
 
 The pinned [producer entry](main.gamma) — 211 bytes, SHA-256
 `35577d248b7745f3a6f4d2615e81bb8aae40cb8608d5fbda0be55978b544b373`, verified by
@@ -88,7 +87,7 @@ verified by `require_derivation_checking_entry_identity`.
 
 The emitted GTH1 section holds the full error-valued Beta encoder theory. Its
 length and SHA-256 must match [theory.tsv](theory.tsv) and the independent
-layout in [identity.py](identity.py), and a second Gamma run must match
+layout in [theory/identity.omg](theory/identity.omg), and a second Gamma run must match
 byte-for-byte. Host code computes only a diagnostic hash; every checker request
 uses actual Gamma stdout as its theory (except the one corrupted negative test).
 No host-built theory is fed to the checker, and hash checks neither act as proof
@@ -98,16 +97,16 @@ The finite equations mirror [Beta's language contract](../../../../bootstrap/bet
 
 | Fixture family | Positive equations | Explicit proof rows | Expected work |
 | --- | ---: | ---: | ---: |
-| [Lexical](lexical.py) | 1,024 | 1,024 | 137,781 |
-| [Nibble joins](nibbles.py) | 256 | 768 | 10,757 |
-| [Byte nibble splits](nibbles.py) | 512 | 512 | 68,869 |
-| [Split/join composition](roundtrip.py) | 256 | 1,792 | 84,741 |
-| [Eight-byte word emission](words.py) | 13 | 13 | 928 |
-| [Byte counter helpers](counters.py), four batches | 512 | 128 per batch | 9,029 or 25,413 |
-| [Checked word successor](counters.py), nineteen requests | 19 | 21–84 per request | 290–3,341 |
-| [Unsigned nibble comparison](ordering/nibbles.py) | 256 | 768 | 10,757 |
-| [Unsigned byte comparison](ordering/bytes.py), twelve requests | 12 | 19 per request | 204–1,284 |
-| [Unsigned word comparison](ordering/words.py), thirty requests | 30 | 177 per request | 2,004–10,644 |
+| [Lexical](theory/lexical.omg) | 1,024 | 1,024 | 137,781 |
+| [Nibble joins](theory/nibbles.omg) | 256 | 768 | 10,757 |
+| [Byte nibble splits](theory/nibbles.omg) | 512 | 512 | 68,869 |
+| [Split/join composition](theory/roundtrip.omg) | 256 | 1,792 | 84,741 |
+| [Eight-byte word emission](theory/words.omg) | 13 | 13 | 928 |
+| [Byte counter helpers](theory/counters.omg), four batches | 512 | 128 per batch | 9,029 or 25,413 |
+| [Checked word successor](theory/counters.omg), nineteen requests | 19 | 21–84 per request | 290–3,341 |
+| [Unsigned nibble comparison](theory/ordering_nibbles.omg) | 256 | 768 | 10,757 |
+| [Unsigned byte comparison](theory/ordering_bytes.omg), twelve requests | 12 | 19 per request | 204–1,284 |
+| [Unsigned word comparison](theory/ordering_words.omg), thirty requests | 30 | 177 per request | 2,004–10,644 |
 
 Each family runs in its own checker request, checking every row including unused
 ones. Lexical tests cover all 256 bytes for source admission, separators,
@@ -135,7 +134,7 @@ pairs; 12 byte tests cover equality, 0, 255, opposing nibbles, tied high
 nibbles, and the high bit; 30 word tests cover equal words, both directions
 across the high bit, every highest differing byte with opposing lower bytes, and
 numeric comparisons around Beta's source limit `0x4000000` and output limit
-`0xfffffc`. [ordering/proofs.py](ordering/proofs.py) unfolds all splits, nibble
+`0xfffffc`. [theory/ordering_proofs.omg](theory/ordering_proofs.omg) unfolds all splits, nibble
 comparisons, and choices with explicit Congruence and Transitivity rows: byte
 proofs normalize both nibble comparisons, and word proofs prove all eight bytes
 plus seven bottom-up choices plus both word unfoldings, with no search or clause
@@ -201,11 +200,11 @@ times do not establish full-certificate size or speed. This gate proves only
 these finite equations under the full theory (formation checks every clause on
 every request).
 
-[encoder.py](encoder.py) exercises encoder functions 58..107 directly across 15
+[theory/encoder.omg](theory/encoder.omg) exercises encoder functions 58..107 directly across 15
 batches (198 equations): lexical predicates, choosers, state/fragment accessors,
 list ops, admission, hex parsing, token automaton steps/folds, classification,
 emission, dispatch, scan flush/finalization, and two tiny `encode` calls (one
-valid, one rejected). [stepper.py](stepper.py) generates these rows by replaying
+valid, one rejected). [theory/stepper.omg](theory/stepper.omg) generates these rows by replaying
 ground calls through their clauses (not a parser or proof searcher). Seven
 encoder mutations verify exact rejections for wrong clause, wrong result,
 forward premise, swapped transitivity, unconcluded root, and empty proof table.
