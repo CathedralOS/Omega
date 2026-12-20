@@ -48,6 +48,7 @@ machine build(
     _ = builder.tests.group::<|type_tests|::TypeSyntaxTests::run>();
     _ = builder.tests.group::<|type_tests|::TypeSyntaxTests::primitive_contracts>();
     _ = builder.tests.group::<|context|::DeclarationContextTests::run>();
+    _ = builder.tests.group::<|context|::DeclarationContextTests::wiring>();
     _ = builder.tests.group::<|inferred|::InferredArgumentTests::run>();
     _ = builder.tests.group::<|fnv_lookups_test|::SideTableFnvLookupTests::run>();
 }

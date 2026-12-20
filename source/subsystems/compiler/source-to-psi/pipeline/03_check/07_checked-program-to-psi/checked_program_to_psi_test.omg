@@ -206,3 +206,18 @@ public machine test_stage07_description_applied_operand_wiring()
     let failed_plan: |s7_ap|::DescriptionOperandPlan = |stage07|::stage07_plan_published_description_operand(true, false, 505u64, 12u64, 48u64);
     require_ok(failed_plan.kind == |s7_ap|::DESC_OPERAND_ERR_PUBLISH && failed_plan.application_id == 0u64);
 }
+
+// #24385 & #24360: Stage 07 driver facade target-family filtering and package ownership.
+public machine test_stage07_target_family_and_native_service_owner_wiring()
+    satisfies CheckedProgramToPsiTests::run
+    crashes? Trap {
+    require_ok(|stage07|::stage07_external_provider_applies_to_target(1u8, false, false, false, false));
+    require_ok(!|stage07|::stage07_external_provider_applies_to_target(2u8, false, false, false, false));
+    require_ok(|stage07|::stage07_external_provider_applies_to_target(2u8, false, false, true, false));
+    require_ok(!|stage07|::stage07_external_provider_applies_to_target(3u8, false, false, false, false));
+    require_ok(|stage07|::stage07_external_provider_applies_to_target(3u8, false, false, false, true));
+    require_ok(!|stage07|::stage07_external_provider_applies_to_target(99u8, false, false, true, true));
+
+    require_ok(|stage07|::stage07_native_service_package_owner_id(false, 42u64) == 42u64);
+    require_ok(|stage07|::stage07_native_service_package_owner_id(true, 42u64) == 0u64);
+}

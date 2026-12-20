@@ -112,3 +112,33 @@ public machine views_check_readable_byte_recast_coverage(
 ) -> |bvp|::ByteRecastCoverageResult {
     |bvp|::check_readable_byte_recast_coverage(nodes, fields, root_type_index, requested_byte_length)
 }
+
+// Wires `#24272` and `#24338` rules through the views facade.
+public machine views_classify_pointwise_byte_element_write(
+    predicate_kind: u64,
+    byte_value: u64,
+    has_sibling_ascii_requirement: bool,
+    has_overlapping_open_ascii_window: bool
+) -> u8
+    reaches none {
+    |bvp|::classify_pointwise_byte_element_write(predicate_kind, byte_value, has_sibling_ascii_requirement, has_overlapping_open_ascii_window)
+}
+
+public machine views_classify_sum_case_vacancy_equalization(
+    has_active_case: bool,
+    vacancy_matches_active_case: bool
+) -> u8
+    reaches none {
+    |bvp|::classify_sum_case_vacancy_equalization(has_active_case, vacancy_matches_active_case)
+}
+
+public machine views_multi_case_sum_is_fully_vacated(
+    has_regions: bool,
+    max_residuals: u64,
+    emit_cleanup: bool,
+    all_declared_cases_have_payloads: bool,
+    remaining_residual_count: u64
+) -> bool
+    reaches none {
+    |bvp|::multi_case_sum_is_fully_vacated(has_regions, max_residuals, emit_cleanup, all_declared_cases_have_payloads, remaining_residual_count)
+}

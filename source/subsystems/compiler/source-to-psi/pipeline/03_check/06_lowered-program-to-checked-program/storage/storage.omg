@@ -336,3 +336,33 @@ public machine storage_materialize_owned_cleanups(
     requires site_count <= existing_sites.length {
     |own|::materialize_owned_cleanups(actions, action_count, types, type_count, machines, machine_count, existing_sites, site_count, out_rows)
 }
+
+// Wires `#24272` and `#24338` rules through `stage06_storage`.
+public machine storage_classify_pointwise_byte_element_write(
+    predicate_kind: u64,
+    byte_value: u64,
+    has_sibling_ascii_requirement: bool,
+    has_overlapping_open_ascii_window: bool
+) -> u8
+    reaches none {
+    |places|::places_classify_pointwise_byte_element_write(predicate_kind, byte_value, has_sibling_ascii_requirement, has_overlapping_open_ascii_window)
+}
+
+public machine storage_classify_sum_case_vacancy_equalization(
+    has_active_case: bool,
+    vacancy_matches_active_case: bool
+) -> u8
+    reaches none {
+    |places|::places_classify_sum_case_vacancy_equalization(has_active_case, vacancy_matches_active_case)
+}
+
+public machine storage_multi_case_sum_is_fully_vacated(
+    has_regions: bool,
+    max_residuals: u64,
+    emit_cleanup: bool,
+    all_declared_cases_have_payloads: bool,
+    remaining_residual_count: u64
+) -> bool
+    reaches none {
+    |places|::places_multi_case_sum_is_fully_vacated(has_regions, max_residuals, emit_cleanup, all_declared_cases_have_payloads, remaining_residual_count)
+}
