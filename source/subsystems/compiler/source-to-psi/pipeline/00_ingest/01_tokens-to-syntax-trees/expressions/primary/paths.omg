@@ -26,6 +26,33 @@ public data PathResult [copy] {
     case Full;
 }
 
+// A path can fail after normalizing its file head or appending members.
+// Only these three tails belong to a path or field probe.
+data PathCheckpoint [copy] {
+    members: u32;
+    qualifiers: u64;
+    text: u64;
+}
+
+machine checkpoint(
+    table: @|values|::ExpressionTable
+) -> PathCheckpoint {
+    PathCheckpoint {
+        members: table.path_count,
+        qualifiers: table.qualifier_count,
+        text: table.path_text.owned_len
+    }
+}
+
+machine rewind(
+    table: @mutable |values|::ExpressionTable,
+    saved: PathCheckpoint
+) {
+    table.path_count = saved.members;
+    table.qualifier_count = saved.qualifiers;
+    table.path_text.owned_len = saved.text;
+}
+
 public machine parse_path_handle_span(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -34,17 +61,22 @@ public machine parse_path_handle_span(
     table: @mutable |values|::ExpressionTable,
     requested: PathSpelling
 ) -> PathResult {
-    let base: u32 = table.path_count;
-    transition head_start(stream, start, generation, table) {
+    let saved: PathCheckpoint = checkpoint(table);
+    let result: PathResult = match head_start(stream, start, generation, table) {
         Head::Full -> PathResult::Full,
         Head::Expected { expected, site } -> PathResult::Expected { expected: expected, site: site },
         Head::Found { cursor, head_tokens,.. } -> {
-            transition head_tokens <= 5 {
-                true -> append_members(source, stream, start, cursor, generation, table, base, head_tokens, requested, |tokens|::COMPACT_MAX_TOKENS),
+            match head_tokens <= 5 {
+                true -> append_members(source, stream, start, cursor, generation, table, saved.members, head_tokens, requested, |tokens|::COMPACT_MAX_TOKENS),
                 false -> PathResult::Full
             }
         }
-    }
+    };
+    match result {
+        PathResult::Parsed { .. } -> {},
+        _ -> rewind(table, saved)
+    };
+    result
 }
 
 data Head [copy] {
@@ -100,14 +132,15 @@ public machine field_name(
     site: FieldSite,
     table: @mutable |values|::ExpressionTable
 ) -> FieldName {
-    transition head_start(stream, start, generation, table) {
+    let saved: PathCheckpoint = checkpoint(table);
+    let result: FieldName = match head_start(stream, start, generation, table) {
         Head::Full -> FieldName::Full,
         Head::Expected { .. } -> FieldName::ExpectedIdentifier { site: start },
         Head::Found { cursor, head_tokens, alias } -> {
-            transition |input|::take_identifier(stream, cursor, generation) {
+            match |input|::take_identifier(stream, cursor, generation) {
                 |input|::IdentifierResult::Refused { .. } -> FieldName::ExpectedIdentifier { site: start },
                 |input|::IdentifierResult::Taken { member, rest } -> {
-                    transition {
+                    match {
                         |input|::cursor_code(stream, rest) == SEPARATOR && (site in FieldSite::Literal || |input|::at_path_member(stream, rest)) -> {
                             // A struct field needs a joined name. A member keeps
                             // the alias and type spans separately on the access.
@@ -128,7 +161,12 @@ public machine field_name(
                 }
             }
         }
-    }
+    };
+    match result {
+        FieldName::Parsed { .. } -> {},
+        _ -> rewind(table, saved)
+    };
+    result
 }
 
 machine qualified_field(

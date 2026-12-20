@@ -191,7 +191,8 @@ public machine publish(
                     frame,
                     saved,
                     base,
-                    @pending.items[first..end]
+                    @pending.items[first..end],
+                    0
                 ) && (tuple || |field_conditions|::build(table, saved, span, @mutable frame.decomposition.condition)) {
                 false -> {
                     // Only the unused page suffix was written. Discard the
@@ -219,18 +220,19 @@ machine copy_fields(
     frame: @mutable |arms|::Frame,
     saved: |rel|::PageHandle,
     base: u32,
-    items: @[|values|::TableMatchField]
+    items: @[|values|::TableMatchField],
+    index: u64
 ) -> bool
-    requires items.length <= output.length
-    terminates by items.length {
+    requires index <= items.length, items.length <= output.length
+    terminates by items.length - index {
     transition {
-        items.length == 0 -> true,
+        index >= items.length -> true,
         base == 4294967295u32 -> false,
         _ -> {
             let member_id: u32 = base + 1u32;
-            output[0] = items[0];
-            transition bind_field(source, bindings, frame, saved, member_id, items[0].action) {
-                true -> copy_fields(source, @mutable output[1..], bindings, frame, saved, member_id, @items[1..]),
+            output[index] = items[index];
+            transition bind_field(source, bindings, frame, saved, member_id, items[index].action) {
+                true -> copy_fields(source, output, bindings, frame, saved, member_id, items, index + 1),
                 false -> false
             }
         }

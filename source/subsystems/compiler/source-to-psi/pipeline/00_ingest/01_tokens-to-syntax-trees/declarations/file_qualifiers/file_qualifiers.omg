@@ -96,7 +96,13 @@ public machine record(
                 slot > used || used == uses.length -> false,
                 _ -> {
                     shift(uses, slot, used);
-                    uses[slot] = Occurrence { offset: offset, alias: alias, role: QualifierUse::Host, .. };
+                    uses[slot] = Occurrence {
+                        offset: offset,
+                        alias: alias,
+                        role: QualifierUse::Host,
+                        declaration: |rel|::SyntaxSpan { start: 0, end: 0 },
+                        in_machine_body: false
+                    };
                     $count = used + 1;
                     true
                 }

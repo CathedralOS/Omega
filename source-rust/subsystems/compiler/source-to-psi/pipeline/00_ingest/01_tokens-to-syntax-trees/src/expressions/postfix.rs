@@ -4,7 +4,7 @@
 use crate::errors::parse_error::ParseError;
 use crate::expressions::operators::lookup_arithmetic_operator;
 use crate::expressions::primary::{RequirementHead, applied_requirement_member};
-use crate::token_input::cursor::{Input, ParseResult};
+use crate::token_input::cursor::{FieldSite, Input, ParseResult};
 use crate::types::references::parse_cast_target_type_reference_handle;
 use arena::HandleSpan;
 use language_core::cast_form::{CastEntry, CastEntryKind, CastForm};
@@ -68,16 +68,7 @@ pub(crate) fn parse_member_suffix<'tokens, 'source>(
         .first_source_span()
         .expect("recognized member punctuation has a source token");
     let after_dot = input.take_punctuation(PunctuationKind::Dot, ".")?;
-    let (qualifier, member, rest) = if let Ok((head, after_head)) = after_dot.take_path_head()
-        && after_head.at_path_member()
-    {
-        let after_colons = after_head.take_punctuation(PunctuationKind::ColonColon, "::")?;
-        let (member, rest) = after_colons.take_identifier()?;
-        (Some(head), member, rest)
-    } else {
-        let (member, rest) = after_dot.take_identifier()?;
-        (None, member, rest)
-    };
+    let (qualifier, member, rest) = after_dot.take_field_name(FieldSite::Member)?;
     access_source_span.span.end = member.source_span().span.end;
 
     let member_span = member.source_span();
@@ -545,12 +536,19 @@ pub(crate) fn parse_name_selection<'tokens, 'source>(
     input: Input<'tokens, 'source>,
     position: SelectionPosition,
 ) -> Result<Option<(StaticMachineArgument, Input<'tokens, 'source>)>, ParseError> {
-    if !input.at_path_head() {
-        return Ok(None);
-    }
-    let Ok((first, mut input)) = input.take_path_head() else {
+    let Some((member_count, _)) = input.after_static_path() else {
         return Ok(None);
     };
+    parse_measured_selection(syntax_trees, input, position, member_count)
+}
+
+fn parse_measured_selection<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
+    input: Input<'tokens, 'source>,
+    position: SelectionPosition,
+    member_count: usize,
+) -> Result<Option<(StaticMachineArgument, Input<'tokens, 'source>)>, ParseError> {
+    let (first, mut input) = input.take_path_head()?;
     if position != SelectionPosition::Expression && input.at_punctuation(PunctuationKind::Dot) {
         input = input.take_punctuation(PunctuationKind::Dot, ".")?;
         let (member, rest) = input.take_identifier()?;
@@ -565,22 +563,17 @@ pub(crate) fn parse_name_selection<'tokens, 'source>(
             rest,
         )));
     }
-    let path: Box<[Identifier]> = if input.at_path_member() {
-        let mut members = Vec::with_capacity(2);
+    let path: Box<[Identifier]> = if member_count == 1 {
+        Box::new([first])
+    } else {
+        let mut members = Vec::with_capacity(member_count);
         members.push(first);
-        loop {
-            let after_separator = input.take_path_separator()?;
-            let Ok((member, rest)) = after_separator.take_identifier() else {
-                return Ok(None);
-            };
+        for _ in 1..member_count {
+            let (member, rest) = input.take_path_separator()?.take_identifier()?;
             members.push(member);
             input = rest;
-            if !input.at_path_member() {
-                break members.into_boxed_slice();
-            }
         }
-    } else {
-        Box::new([first])
+        members.into_boxed_slice()
     };
     let arguments_start = match position {
         SelectionPosition::Expression | SelectionPosition::Argument
@@ -669,34 +662,8 @@ fn try_parse_static_argument<'tokens, 'source>(
     if input.at_punctuation(PunctuationKind::At) {
         return parse_static_type_argument(syntax_trees, input).map(Some);
     }
-    let bracketed = input.at_punctuation(PunctuationKind::LeftBracket);
-    if !bracketed {
-        let Some(rest) = input.after_static_path() else {
-            return Ok(try_parse_static_value_argument(syntax_trees, input));
-        };
-        // Only an application or a projection can extend the path as a
-        // static name. Leave type and value paths to their own parsers.
-        match rest.first_punctuation() {
-            Some(PunctuationKind::Comma | PunctuationKind::Greater) => {
-                return parse_name_selection(syntax_trees, input, SelectionPosition::Argument);
-            }
-            Some(PunctuationKind::ColonColon) => {
-                if rest
-                    .after_expression_arguments()
-                    .is_some_and(application_starts_value)
-                {
-                    return Ok(try_parse_static_value_argument(syntax_trees, input));
-                }
-            }
-            Some(PunctuationKind::Less | PunctuationKind::Dot) => {}
-            _ if rest.at_punctuation(PunctuationKind::LeftBracket) || rest.at_contextual("in") => {
-                return parse_static_type_argument(syntax_trees, input).map(Some);
-            }
-            _ => return Ok(try_parse_static_value_argument(syntax_trees, input)),
-        }
-    }
-    let argument_checkpoint = syntax_trees.append_checkpoint();
-    if bracketed {
+    if input.at_punctuation(PunctuationKind::LeftBracket) {
+        let argument_checkpoint = syntax_trees.append_checkpoint();
         if let Ok((argument, rest)) = parse_static_type_argument(syntax_trees, input)
             && (rest.at_punctuation(PunctuationKind::Comma)
                 || rest.at_punctuation(PunctuationKind::Greater))
@@ -706,8 +673,41 @@ fn try_parse_static_argument<'tokens, 'source>(
         syntax_trees.rewind_appended(argument_checkpoint);
         return Ok(try_parse_static_value_argument(syntax_trees, input));
     }
-    let Some((argument, rest)) =
-        parse_name_selection(syntax_trees, input, SelectionPosition::Argument)?
+    let Some((member_count, rest)) = input.after_static_path() else {
+        return Ok(try_parse_static_value_argument(syntax_trees, input));
+    };
+    // Only an application or a projection can extend the path as a
+    // static name. Leave type and value paths to their own parsers.
+    match rest.first_punctuation() {
+        Some(PunctuationKind::Comma | PunctuationKind::Greater) => {
+            return parse_measured_selection(
+                syntax_trees,
+                input,
+                SelectionPosition::Argument,
+                member_count,
+            );
+        }
+        Some(PunctuationKind::ColonColon) => {
+            if rest
+                .after_expression_arguments()
+                .is_some_and(application_starts_value)
+            {
+                return Ok(try_parse_static_value_argument(syntax_trees, input));
+            }
+        }
+        Some(PunctuationKind::Less | PunctuationKind::Dot) => {}
+        _ if rest.at_punctuation(PunctuationKind::LeftBracket) || rest.at_contextual("in") => {
+            return parse_static_type_argument(syntax_trees, input).map(Some);
+        }
+        _ => return Ok(try_parse_static_value_argument(syntax_trees, input)),
+    }
+    let argument_checkpoint = syntax_trees.append_checkpoint();
+    let Some((argument, rest)) = parse_measured_selection(
+        syntax_trees,
+        input,
+        SelectionPosition::Argument,
+        member_count,
+    )?
     else {
         syntax_trees.rewind_appended(argument_checkpoint);
         return Ok(try_parse_static_value_argument(syntax_trees, input));

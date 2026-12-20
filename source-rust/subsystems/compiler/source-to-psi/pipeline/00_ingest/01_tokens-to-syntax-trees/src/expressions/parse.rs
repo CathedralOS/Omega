@@ -40,7 +40,7 @@ use crate::expressions::primary::{
 use crate::patterns::bindings::{BoundField, rewrite_row_bindings};
 use crate::patterns::fields::DestructureFields;
 use crate::patterns::rows::parse_dispatch_row;
-use crate::token_input::cursor::{Input, ParseResult, parse_path_handle_span};
+use crate::token_input::cursor::{FieldSite, Input, ParseResult, parse_path_handle_span};
 use crate::types::references::parse_type_reference_handle;
 use arena::{Handle, HandleSpan};
 use numeric_literals::IntegerLiteral;
@@ -1685,29 +1685,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 );
             }
         } else if !input.at_punctuation(PunctuationKind::RightBrace) {
-            let (qualifier, name, rest) = if input.at_punctuation(PunctuationKind::Pipe) {
-                if let Ok((head, after_head)) = input.take_path_head()
-                    && after_head.at_punctuation(PunctuationKind::ColonColon)
-                {
-                    let after_colons =
-                        after_head.take_punctuation(PunctuationKind::ColonColon, "::")?;
-                    let (name, rest) = after_colons.take_identifier()?;
-                    (Some(head), name, rest)
-                } else {
-                    let (name, rest) = input.take_identifier()?;
-                    (None, name, rest)
-                }
-            } else {
-                let (head, after_head) = input.take_identifier()?;
-                if after_head.at_punctuation(PunctuationKind::ColonColon) {
-                    let after_colons =
-                        after_head.take_punctuation(PunctuationKind::ColonColon, "::")?;
-                    let (name, rest) = after_colons.take_identifier()?;
-                    (Some(head), name, rest)
-                } else {
-                    (None, head, after_head)
-                }
-            };
+            let (qualifier, name, rest) = input.take_field_name(FieldSite::Literal)?;
             let input = rest.take_punctuation(PunctuationKind::Colon, ":")?;
             self.pending_fields.push(TableStructLiteralField {
                 qualifier,

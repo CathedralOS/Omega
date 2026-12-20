@@ -10,6 +10,7 @@ use patterns/row_publication.omg as row_pub;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use primary/calls.omg;
 use primary/static_calls.omg;
+use primary/paths.omg;
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/delimiters.omg;
@@ -420,6 +421,50 @@ machine test_refused_proof_selector_suffix_preserves_the_next_slot()
             crash Trap;
         }
     }
+}
+
+machine test_failed_qualified_paths_restore_members_text_and_file_uses()
+    satisfies ExpressionListTests::run
+    crashes? Trap {
+    let source: @[u8] = "| wire |::Frame::Header::field";
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, source.length as u32);
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_PIPE, 0u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 1u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 2u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 6u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_PIPE, 7u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 8u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 10u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 15u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 17u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 23u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 25u32));
+    |tokens|::stream_finish(@mutable stream);
+    let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+    mutable truncated: |input|::ParserCursor = start;
+    truncated.end = 8;
+    mutable table: |values|::ExpressionTable;
+    let base: u32 = (table.path_members.length - 2) as u32;
+    table.path_count = base;
+    table.qualifier_count = 1;
+    table.path_text.owned_len = 3;
+    let spelling: |paths|::PathSpelling = |paths|::PathSpelling::StaticArgument;
+    match |paths|::parse_path_handle_span(source, @stream, truncated, 7u32, @mutable table, spelling) {
+        |paths|::PathResult::Expected { site,.. } -> check(site.pos == truncated.end),
+        _ -> check(false)
+    };
+    check(table.path_count == base && table.qualifier_count == 1 && table.path_text.owned_len == 3);
+    check(|paths|::field_name(source, @stream, truncated, 7u32, |paths|::FieldSite::Literal, @mutable table) in |paths|::FieldName::ExpectedIdentifier);
+    check(table.path_count == base && table.qualifier_count == 1 && table.path_text.owned_len == 3);
+    check(|paths|::parse_path_handle_span(source, @stream, start, 7u32, @mutable table, spelling) in |paths|::PathResult::Full);
+    check(table.path_count == base && table.qualifier_count == 1 && table.path_text.owned_len == 3);
+    table.path_count = base - 1u32;
+    match |paths|::parse_path_handle_span(source, @stream, start, 7u32, @mutable table, spelling) {
+        |paths|::PathResult::Parsed { members, rest,.. } -> check(members.start.arena_index == base && members.count == 3 && rest.pos == start.end),
+        _ -> check(false)
+    };
+    check(table.qualifier_count == 2 && table.path_text.owned_len == 16);
 }
 
 machine test_single_static_argument_finishes_inside_the_last_pending_owner()
