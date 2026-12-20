@@ -1274,15 +1274,19 @@ def ocreq_multifile_cases():
             app_build = dict(app, snapshots=[(2, b"build.omg", (0, first)),
                                              (2, b"product.omg", (0, import_pkg + build)),
                                              (2, b"run.omg", (0, caller))])
-            for case, calls, expected in (
-                ("build-demand-providers", operations, 42),
-                ("refuse-local-build-demand-duplicate", operations + duplicate, None),
-                ("refuse-local-build-demand-missing", operations.replace(b"|service5|::First", b"|service5|::Missing"), None),
+            # Identically named services and implementations in different
+            # files are legal. A second declaration in the same file is not.
+            for case, calls, middle, expected in (
+                ("build-demand-providers", operations, providers, 42),
+                ("refuse-local-build-demand-duplicate", operations + duplicate, providers, None),
+                ("refuse-local-build-demand-missing", operations.replace(b"|service5|::First", b"|service5|::Missing"), providers, None),
+                ("refuse-local-build-demand-service-collision", operations, providers + b"boundary trait Target{}", None),
+                ("refuse-local-build-demand-ambiguous-provider", operations, providers.replace(b"Second", b"First"), None),
             ):
                 helper = imports + b"machine configure(builder:@mutable BuildPlan){" + calls + b"}"
                 sources = [(2, b"build.omg", (0, config)), (2, b"config.omg", (0, helper)),
                            (2, b"mod.omg", (0, caller_source.replace(b"env", services[-1])))]
-                sources.extend((2, name + b".omg", (0, providers)) for name in services)
+                sources.extend((2, name + b".omg", (0, middle if name == b"service5" else providers)) for name in services)
                 dep = dict(supplier, snapshots=sorted(sources))
                 owners = [app_build, dep] if root == 0 else [dep, app_build]
                 payload, _ = ocreq_multi_package_request(owners, both, root)

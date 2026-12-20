@@ -257,7 +257,11 @@ machine OmegaScalarCompiler::file_declaration_boundary(@mutable self, unit: i32,
             OmegaDeclarationKind::OrdinaryTrait -> self.parser.build_file_starts[index].traits
             OmegaDeclarationKind::Data -> self.parser.build_file_starts[index].records
             OmegaDeclarationKind::Const -> self.parser.build_file_starts[index].constants
-            _ -> full()
+            OmegaDeclarationKind::Alias -> self.parser.build_file_starts[index].aliases
+            OmegaDeclarationKind::Service -> self.parser.build_file_starts[index].services
+            OmegaDeclarationKind::BoundaryMachine -> self.parser.build_file_starts[index].primitives
+            OmegaDeclarationKind::Implementation -> self.parser.build_file_starts[index].implementations
+            OmegaDeclarationKind::Domain -> self.parser.build_file_starts[index].domains
         }
     }
     machine full() { transition past { 0 -> 0 _ -> self.declaration_count(kind) } }

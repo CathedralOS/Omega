@@ -216,8 +216,12 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
     machine name(index: i32, name: OmegaRelativeSpan) {
         transition self.parser.reserved_namespace(source, name.start, name.end) {
             1 -> rejected(name.start)
-            _ -> previous(index, name, self.parser.sources.unit_at(name.start), 0)
+            _ -> local_services(index, name, self.parser.sources.unit_at(name.start))
         }
+    }
+    machine local_services(index: i32, name: OmegaRelativeSpan, unit: i32) {
+        transition true { true -> previous(index, name, unit,
+            self.file_declaration_boundary(unit, OmegaDeclarationKind::Service, 0)) }
     }
     machine previous(index: i32, name: OmegaRelativeSpan, unit: i32, other: i32) {
         transition other < index {
