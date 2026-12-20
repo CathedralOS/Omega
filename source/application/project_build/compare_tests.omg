@@ -1,3 +1,5 @@
+use {build_evaluation_host_results}/group_streams.omg as streams;
+use {application_test_groups}/stream_expectations.omg;
 use {application_test_groups}/preflight.omg;
 use {application_test_groups}/counts.omg;
 // Compile, execute, and compare registered Build test entries across the Psi
@@ -8,8 +10,6 @@ use {application_source_to_native}/application_image.omg as executable;
 use {application_test_groups}/entries.omg as test_entries;
 use {backend_target}/target_profile.omg as targets;
 use {build_entry}/host/installed_requests.omg as installed;
-use {build_registered_tests_observations}/file_observations.omg as file_obs;
-use {build_registered_tests_observations}/plan_and_wasm.omg as plan_wasm;
 use {build_registered_tests_observations}/result_assessment.omg as assess;
 use {compiler_driver_product_declarations}/product_declarations.omg as policy;
 use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg;
@@ -207,66 +207,6 @@ machine stage_and_run_native(
             blocks? |output|::remove_test_executable(executable_path);
             outcome
         }
-    }
-}
-
-machine classify_psi_termination(
-    event: |engine|::RunEvent
-) -> |assess|::PsiTermination {
-    match event {
-        |engine|::RunEvent::CompleteUnit -> |assess|::PsiTermination {
-                kind: |assess|::PSI_TERM_RETURNED,
-                crash_cause: 0u8,
-                exit_code: 0i32
-            },
-        |engine|::RunEvent::ExternalExit { code } -> |assess|::PsiTermination {
-                kind: |assess|::PSI_TERM_EXITED,
-                crash_cause: 0u8,
-                exit_code: code
-            },
-        |engine|::RunEvent::Crashed { cause } ->
-            |assess|::PsiTermination {
-                kind: |assess|::PSI_TERM_CRASHED,
-                crash_cause: match cause == 2u8 {
-                    true -> |assess|::CRASH_CAUSE_ABORT,
-                    false -> |assess|::CRASH_CAUSE_TRAP
-                },
-                exit_code: 0i32
-            },
-        _ -> |assess|::PsiTermination {
-                kind: |assess|::PSI_TERM_CRASHED,
-                crash_cause: |assess|::CRASH_CAUSE_TRAP,
-                exit_code: 0i32
-            }
-    }
-}
-
-machine psi_observed(
-    captured: |engine|::CapturedExecution
-) -> bool {
-    !captured.stdout_overflow && !captured.stderr_overflow && (captured.event in |engine|::RunEvent::CompleteUnit || captured.event in |engine|::RunEvent::ExternalExit
-        || captured.event in |engine|::RunEvent::Crashed)
-}
-
-machine psi_engine_status(
-    captured: |engine|::CapturedExecution
-) -> u8 {
-    transition {
-        captured.stdout_overflow || captured.stderr_overflow -> |assess|::ENGINE_INCOMPLETE,
-        captured.event in |engine|::RunEvent::CompleteUnit -> |assess|::ENGINE_OK,
-        captured.event in |engine|::RunEvent::WorkExhausted -> |assess|::ENGINE_INCOMPLETE,
-        captured.event in |engine|::RunEvent::Unavailable -> |assess|::ENGINE_UNAVAILABLE,
-        _ -> |assess|::ENGINE_FAILED
-    }
-}
-
-machine psi_failure_reason(
-    event: |engine|::RunEvent
-) -> |diagnostic|::Failure {
-    match event {
-        |engine|::RunEvent::Crashed { .. } -> |diagnostic|::Failure::PsiCrashed,
-        |engine|::RunEvent::WorkExhausted { .. } -> |diagnostic|::Failure::PsiWorkExhausted,
-        _ -> |diagnostic|::Failure::PsiFailed
     }
 }
 
@@ -494,6 +434,8 @@ machine compare_groups_loop(
             let requirement: u32 = rows[group_index].requirement_symbol_id as u32;
             let root_count: u64 = product.parsed.roots.count;
             let step: CompareStep = blocks? compare_group_entries(
+                @session.groups.streams,
+                group_index,
                 source,
                 product,
                 binding,
@@ -545,6 +487,8 @@ machine compare_groups_loop(
 }
 
 machine compare_group_entries(
+    expected: @|streams|::Expectations,
+    registration: u64,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
@@ -574,6 +518,8 @@ machine compare_group_entries(
         root_index >= root_count || root_index >= discovered.length -> CompareStep { group: group, last_failure: last_failure },
         discovered[root_index].symbol == 0 || discovered[root_index].requirement != requirement ->
             blocks? compare_group_entries(
+                expected,
+                registration,
                 source,
                 product,
                 binding,
@@ -597,6 +543,8 @@ machine compare_group_entries(
         _ -> {
             let symbol: u32 = discovered[root_index].symbol;
             let failure: |diagnostic|::Failure = blocks? compare_single_entry(
+                expected,
+                registration,
                 source,
                 product,
                 binding,
@@ -622,6 +570,8 @@ machine compare_group_entries(
                 false -> failure
             };
             blocks? compare_group_entries(
+                expected,
+                registration,
                 source,
                 product,
                 binding,
@@ -647,6 +597,8 @@ machine compare_group_entries(
 }
 
 machine compare_single_entry(
+    expected: @|streams|::Expectations,
+    registration: u64,
     source: @[u8],
     product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
@@ -716,18 +668,6 @@ machine compare_single_entry(
                         native_stderr
                     )
             };
-            let psi_status: u8 = psi_engine_status(psi_run);
-            let psi_ok_obs: bool = psi_observed(psi_run);
-            let psi_term: |assess|::PsiTermination = classify_psi_termination(psi_run.event);
-            let psi_out_len: u64 = match psi_run.stdout_length <= psi_stdout.length {
-                true -> psi_run.stdout_length,
-                false -> psi_stdout.length
-            };
-            let psi_err_len: u64 = match psi_run.stderr_length <= psi_stderr.length {
-                true -> psi_run.stderr_length,
-                false -> psi_stderr.length
-            };
-            let empty_files: [|file_obs|::ObservedFileEntry; 0] = [];
             match native_run {
                 NativeRunResult::Unavailable -> |diagnostic|::Failure::NativeUnavailable,
                 NativeRunResult::EmissionFailed -> |diagnostic|::Failure::NativeEmissionFailed,
@@ -740,47 +680,25 @@ machine compare_single_entry(
                         status: native_exit,
                         can_exit: psi_run.can_exit
                     };
-                    let native_status: u8 = |assess|::native_expect_return(native_term);
-                    let safe_native_out: u64 = match native_out_len <= native_stdout.length {
-                        true -> native_out_len,
-                        false -> native_stdout.length
-                    };
-                    let safe_native_err: u64 = match native_err_len <= native_stderr.length {
-                        true -> native_err_len,
-                        false -> native_stderr.length
-                    };
-                    let comparison: |assess|::CompareObservationsResult = |assess|::compare_observations(
-                        psi_term,
-                        @psi_stdout[..psi_out_len],
-                        @psi_stderr[..psi_err_len],
-                        "",
-                        @empty_files[..],
+                    let failure: |diagnostic|::Failure = |stream_expectations|::compare(
+                        expected,
+                        registration,
+                        psi_run,
+                        psi_stdout,
+                        psi_stderr,
                         native_term,
-                        @native_stdout[..safe_native_out],
-                        @native_stderr[..safe_native_err],
-                        "",
-                        @empty_files[..],
+                        native_out_len,
+                        native_err_len,
+                        native_stdout,
+                        native_stderr,
                         host_profile,
                         host_is_unix
                     );
-                    let assessed: |assess|::AssessmentOutcome = |assess|::assess_registered_test(
-                        psi_status,
-                        true,
-                        native_status,
-                        |plan_wasm|::EXECUTION_MODE_COMPARE,
-                        psi_ok_obs,
-                        comparison.verdict
-                    );
-                    transition {
-                        !assessed.failed -> {
-                            |err|::ErrorConsole::write_line("passed on Psi interpreter, native; native/Psi comparison agrees");
-                            |diagnostic|::Failure::None
-                        },
-                        psi_status != |assess|::ENGINE_OK -> psi_failure_reason(psi_run.event),
-                        native_status == |assess|::ENGINE_INCOMPLETE -> |diagnostic|::Failure::NativeIncomplete,
-                        native_status != |assess|::ENGINE_OK -> |diagnostic|::Failure::NativeFailed,
-                        _ -> |diagnostic|::from_verdict(assessed, comparison)
-                    }
+                    match failure in |diagnostic|::Failure::None {
+                        true -> |err|::ErrorConsole::write_line("passed on Psi interpreter, native; native/Psi comparison agrees"),
+                        false -> {}
+                    };
+                    failure
                 }
             }
         }

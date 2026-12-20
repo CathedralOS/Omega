@@ -3,11 +3,18 @@
 use {build_registered_tests_observations}/result_assessment.omg as assess;
 use {omega_source_text}/source_text.omg as text;
 
+public data Mismatch [copy] {
+    stdout: bool;
+    stderr: bool;
+}
+
 public data Failure [copy] {
     case None;
     case PsiCrashed;
     case PsiWorkExhausted;
     case PsiFailed;
+    case PsiIncomplete;
+    case Expectations(psi: Mismatch, native: Mismatch, compared: bool, verdict: u8, offset: u64);
     case NativeUnavailable;
     case NativeEmissionFailed;
     case NativeStageFailed;
@@ -26,10 +33,17 @@ public machine from_verdict(
     assessed: |assess|::AssessmentOutcome,
     comparison: |assess|::CompareObservationsResult
 ) -> Failure {
-    match assessed.compare_verdict {
+    difference(assessed.compare_verdict, comparison.diff_offset)
+}
+
+machine difference(
+    verdict: u8,
+    offset: u64
+) -> Failure {
+    match verdict {
         |assess|::OBS_CMP_TERMINATION_DIFFERS -> Failure::TerminationDiffers,
-        |assess|::OBS_CMP_STDOUT_DIFFERS -> Failure::StdoutDiffers { offset: comparison.diff_offset },
-        |assess|::OBS_CMP_STDERR_DIFFERS -> Failure::StderrDiffers { offset: comparison.diff_offset },
+        |assess|::OBS_CMP_STDOUT_DIFFERS -> Failure::StdoutDiffers { offset: offset },
+        |assess|::OBS_CMP_STDERR_DIFFERS -> Failure::StderrDiffers { offset: offset },
         |assess|::OBS_CMP_FILE_NAMES_DIFFER -> Failure::FilesDiffer,
         |assess|::OBS_CMP_FILE_PRESENCE_DIFFERS -> Failure::FilesDiffer,
         |assess|::OBS_CMP_FILE_BYTES_DIFFER -> Failure::FilesDiffer,
@@ -43,7 +57,46 @@ public machine write(
     output: @mutable [u8]
 ) -> u64
     ensures result <= output.length {
-    let cursor: u64 = |text|::append_bytes(output, 0, description(reason));
+    match reason {
+        Failure::Expectations { psi, native, compared, verdict, offset } -> {
+            let first: u64 = |text|::append_bytes(output, 0, "Psi ");
+            let psi_end: u64 = |text|::append_bytes(output, first, expectation_message(psi));
+            transition compared {
+                false -> psi_end,
+                true -> {
+                    let next: u64 = |text|::append_bytes(output, psi_end, ", native ");
+                    let native_end: u64 = |text|::append_bytes(output, next, expectation_message(native));
+                    let start: u64 = |text|::append_bytes(output, native_end, ". ");
+                    match verdict == |assess|::OBS_CMP_AGREES {
+                        true -> |text|::append_bytes(output, start, "native/Psi comparison agrees"),
+                        false -> append_reason(difference(verdict, offset), output, start)
+                    }
+                }
+            }
+        },
+        _ -> append_reason(reason, output, 0)
+    }
+}
+
+machine expectation_message(
+    wrong: Mismatch
+) -> @[u8] {
+    transition {
+        wrong.stdout && wrong.stderr -> "failed stdout and stderr expectations",
+        wrong.stdout -> "failed stdout expectation",
+        wrong.stderr -> "failed stderr expectation",
+        _ -> "met expectations"
+    }
+}
+
+machine append_reason(
+    reason: Failure,
+    output: @mutable [u8],
+    start: u64
+) -> u64
+    requires start <= output.length
+    ensures result <= output.length {
+    let cursor: u64 = |text|::append_bytes(output, start, description(reason));
     match reason {
         Failure::StdoutDiffers { offset } -> |text|::append_u64_decimal(output, cursor, offset),
         Failure::StderrDiffers { offset } -> |text|::append_u64_decimal(output, cursor, offset),
@@ -57,6 +110,8 @@ machine description(
     match reason {
         Failure::PsiCrashed -> "registered test crashed on Psi interpreter",
         Failure::PsiWorkExhausted -> "registered test exhausted Psi work budget",
+        Failure::PsiIncomplete -> "registered test has an incomplete result on the Psi interpreter",
+        Failure::Expectations { .. } -> "registered test failed stream expectations",
         Failure::PsiFailed -> "registered test failed on Psi interpreter",
         Failure::NativeUnavailable -> "native/Psi comparison unavailable because native execution requires the host target",
         Failure::NativeEmissionFailed -> "could not compile registered test to native executable",

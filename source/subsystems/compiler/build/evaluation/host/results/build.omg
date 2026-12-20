@@ -1,17 +1,20 @@
 use {omega}/build/dependency.omg;
 use binding_tickets_test.omg as tickets;
 use group_engines_test.omg as engines;
+use group_streams_test.omg as streams;
 use host_results_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "build_evaluation_host_results" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../requests" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../bindings/test-groups" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/wire" }));
     _ = builder.tests.group::<|tickets|::BindingTests::run>();
     _ = builder.tests.group::<|engines|::EngineSettingsTests::run>();
+    _ = builder.tests.group::<|streams|::StreamSettingsTests::run>();
     _ = builder.tests.group::<|test|::BuildEvaluationHostResultsTests::run>();
 }

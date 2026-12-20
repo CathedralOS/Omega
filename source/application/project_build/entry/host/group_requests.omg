@@ -5,6 +5,7 @@ use activation/returned_tests.omg as tests;
 use host/binding_requests.omg as bindings;
 use host/binding_arguments.omg as binding;
 use {build_evaluation_host_results}/group_engines.omg as engines;
+use {build_evaluation_host_results}/group_streams.omg as streams;
 use host/request_text.omg;
 use {omega}/language/core/collections/byte_observation.omg as observation;
 use {checked_program_to_psi}/production/build_requests.omg as source;
@@ -402,6 +403,7 @@ data Setting [copy] {
     case Other;
     case Tag;
     case Engine;
+    case Fixture;
 }
 
 machine setting_at(
@@ -417,6 +419,7 @@ machine setting_at(
         rows[index].boundary_id != site.boundary_id -> Setting::Other,
         rows[index].request in |source|::Request::ConfigureTestTag -> Setting::Tag,
         rows[index].request in |source|::Request::ConfigureTestEngine -> Setting::Engine,
+        rows[index].request in |source|::Request::ConfigureTestFixture -> Setting::Fixture,
         _ -> Setting::Other
     }
 }
@@ -448,6 +451,8 @@ machine configure(
                             retain_tag(@mutable host.tags, registration, semantic, vm),
                         setting in Setting::Engine && call.scalar_count == 3 && call.structural_count == 1 ->
                             retain_engine(@mutable host.groups[registration].engines, vm),
+                        setting in Setting::Fixture && call.scalar_count == 1 && call.structural_count == 3 ->
+                            retain_fixture(@mutable host.streams, registration, semantic, vm),
                         _ -> false
                     },
                 _ -> false
@@ -468,6 +473,26 @@ machine retain_engine(
         selected.lo,
         policy.lo
     )
+}
+
+// The Build operation also carries stdin and file settings. Refuse those
+// requests until the runner can supply the requested inputs to every engine.
+machine retain_fixture(
+    output: @mutable |streams|::Expectations,
+    registration: u64,
+    semantic: @[u8],
+    vm: @|storage|::InterpreterState
+) -> bool {
+    let selector: |values|::ScalarVal = vm.tmp_scalars[0];
+    let payload: |storage|::PlaceBinding = vm.tmp_places[2];
+    mutable snapshot: [u8; |streams|::MAX_BYTES];
+    transition {
+        !|binding|::unsigned(selector) || (selector.lo != |streams|::STDOUT && selector.lo != |streams|::STDERR) -> false,
+        !|request_text|::equals(semantic, vm, vm.tmp_places[1], "") -> false,
+        payload.len > snapshot.length -> false,
+        !|request_text|::snapshot(semantic, vm, payload, @mutable snapshot[..payload.len]) -> false,
+        _ -> |streams|::set(output, registration, selector.lo, @snapshot[..payload.len])
+    }
 }
 
 machine retain_tag(

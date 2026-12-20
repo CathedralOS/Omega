@@ -1,3 +1,5 @@
+use {build_evaluation_host_results}/group_streams.omg as streams;
+use comparison_diagnostic.omg as diagnostic;
 use admission.omg;
 use entries.omg;
 use {omega_interpreter}/engine.omg;
@@ -256,6 +258,7 @@ machine check_selection(
     product: @Entry,
     selected: @[bool],
     expected: u64,
+    failures: u64,
     workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
     vm: @mutable |storage|::InterpreterState
 )
@@ -266,6 +269,8 @@ machine check_selection(
     mutable declarations: [u8; 65536];
     mutable metadata: |inspection|::EntryMetadataBuffer;
     mutable tables: |catalog|::ModuleCatalogTables;
+    mutable stdout: [u8; 32];
+    mutable stderr: [u8; 32];
     let summary: |entries|::GroupRunResult = |entries|::execute_page_groups(
         session,
         selected,
@@ -287,12 +292,18 @@ machine check_selection(
         @mutable declarations[..],
         @mutable metadata,
         @mutable tables,
+        @mutable stdout[..],
+        @mutable stderr[..],
         vm
     );
     match summary {
-        |entries|::GroupRunResult::Completed { admitted_groups, totals,.. } -> {
-            check(admitted_groups == 2 && totals.executed == expected && totals.failed == 0 && totals.skipped +| expected == 2 && !totals.unmatched[0]
+        |entries|::GroupRunResult::Completed { admitted_groups, totals, last_failure } -> {
+            check(admitted_groups == 2 && totals.executed == expected && totals.failed == failures && totals.skipped +| expected == 2 && !totals.unmatched[0]
                 && !totals.unmatched[1]);
+            match failures == 0 {
+                true -> check(last_failure in |diagnostic|::Failure::None),
+                false -> check(totals.last_failed_group == 0 && last_failure in |diagnostic|::Failure::Expectations)
+            };
         },
         _ -> {
             check(false);
@@ -357,8 +368,8 @@ machine check_entries(
     check(outcome in |engine|::RunEvent::CompleteUnit);
     let both: [bool; 2] = [true, true];
     let alpha_only: [bool; 2] = [false, true];
-    check_selection(session, pool, build, product, @both[..], 2, @mutable workspace, @mutable vm);
-    check_selection(session, pool, build, product, @alpha_only[..], 1, @mutable workspace, @mutable vm);
+    check_selection(session, pool, build, product, @both[..], 2, 1, @mutable workspace, @mutable vm);
+    check_selection(session, pool, build, product, @alpha_only[..], 1, 0, @mutable workspace, @mutable vm);
     let owner: u32 = product.binding.type_syms[0];
     check(owner != 0);
     product.binding.type_syms[0] = 0;
@@ -396,6 +407,8 @@ public machine test_registrations_use_checked_product_requirements_in_execution_
     install(@mutable session, owner);
     execute(@mutable session, 1, 0);
     execute(@mutable session, 0, 1);
+    // Beta expects bytes from a silent test. Alpha has no expectation.
+    check(|streams|::set(@mutable session.host.roots.streams, 0, |streams|::STDOUT, "42"));
     check(|tickets|::finish(@mutable session.host.roots, owner, true) in |tickets|::Completion::Returned);
     mutable companion: |publication|::Companions;
     companion.fingerprint = owner.fingerprint;
