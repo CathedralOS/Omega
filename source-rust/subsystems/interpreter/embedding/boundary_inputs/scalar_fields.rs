@@ -413,7 +413,7 @@ pub(crate) fn bind(
                 .map_err(|_| invalid())?;
         if direct_scalar_field_type(structural_types, parent_type, argument.field)
             != Some(argument.value.scalar_type())
-            || matches!(argument.value, TerminalScalarValue::Integer { scalar_type, value } if !scalar_type.admits(value))
+            || !crate::engine::scalar_operations::terminal_scalar_belongs_to_type(&argument.value)
         {
             return Err(invalid());
         }
@@ -620,19 +620,171 @@ pub(crate) fn apply_zero_initialized_overrides(
                 .map_err(|_| invalid())?;
         if direct_scalar_field_type(structural_types, parent_type, argument.field)
             != Some(argument.value.scalar_type())
-            || matches!(argument.value, TerminalScalarValue::Integer { scalar_type, value } if !scalar_type.admits(value))
+            || !crate::engine::scalar_operations::terminal_scalar_belongs_to_type(&argument.value)
         {
             return Err(invalid());
         }
         let mut parent = StructuralRuntimePlace::from(root);
         parent.path.extend_from_slice(&argument.path);
-        let replaced = values.insert(
-            StructuralScalarRuntimeField::member(parent, argument.field),
-            argument.value.clone(),
-        )?;
-        if replaced.is_none() {
+        let key = StructuralScalarRuntimeField::member(parent, argument.field);
+        if !values.contains_key(&key) {
             return Err(invalid());
         }
+        values.insert(key, argument.value.clone())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, StructuralFieldId};
+    use terminal_psi::{
+        BindingRelevance, StructuralAccess, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralMultiplicity, StructuralParameterDeclaration, StructuralRecordStorage,
+        StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    #[test]
+    fn bind_rejects_out_of_range_wide_integer_and_overrides_are_transactional() {
+        let mut module = (**crate::engine::calls::frames::tests::empty_program().catalogs).clone();
+        let wide_type = IntegerType::new(IntegerSign::Unsigned, 256).unwrap();
+        let field_id = StructuralFieldId::new(1).unwrap();
+        let record_id = semantic_vocabulary::StructuralTypeId::new(1).unwrap();
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: record_id,
+                identity: Default::default(),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Record {
+                    fields: vec![StructuralFieldDeclaration {
+                        declaration_identity: Default::default(),
+                        inline_carrier: None,
+                        id: field_id,
+                        identity: TerminalIdentityIndex(1),
+                        relevance: BindingRelevance::Relevant,
+                        field_type: StructuralFieldType::Scalar(ScalarType::Integer(wide_type)),
+                        storage: None,
+                    }],
+                    storage: StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+        let place = PlaceId::new(1).unwrap();
+        module.machines[0].contract.structural_parameters = vec![StructuralParameterDeclaration {
+            position: 0,
+            place,
+            structural_type: record_id,
+            access: StructuralAccess::SharedBorrow,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        }];
+        let structural_types =
+            crate::embedding::program::ProgramDeclarations::new(&module.types.structural_types);
+        let mut structural_values = RuntimeRows::new(None);
+        structural_values
+            .insert(
+                place,
+                TerminalStructuralValue {
+                    opaque_identity: 1,
+                    structural_type: record_id,
+                    path: Vec::new(),
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                },
+            )
+            .unwrap();
+
+        let negative_wide = TerminalStructuralScalarFieldValue {
+            argument_index: 0,
+            path: Vec::new(),
+            field: field_id,
+            value: TerminalScalarValue::WideInteger {
+                scalar_type: wide_type,
+                value: Box::new(bignum::BigInt::from(-1_i64)),
+            },
+        };
+        assert!(matches!(
+            bind(
+                &module.machines[0],
+                &structural_types,
+                &structural_values,
+                std::slice::from_ref(&negative_wide),
+                crate::storage::scalar_storage::ScalarStorageRows::new(None),
+                &[],
+            ),
+            Err(TerminalInterpretError::StructuralScalarFieldArgumentInvalid {
+                argument_index: 0,
+                field,
+            }) if field == field_id
+        ));
+
+        let valid_wide = TerminalStructuralScalarFieldValue {
+            argument_index: 0,
+            path: Vec::new(),
+            field: field_id,
+            value: TerminalScalarValue::WideInteger {
+                scalar_type: wide_type,
+                value: Box::new(bignum::BigInt::from(7_u64)),
+            },
+        };
+        let bound = bind(
+            &module.machines[0],
+            &structural_types,
+            &structural_values,
+            std::slice::from_ref(&valid_wide),
+            crate::storage::scalar_storage::ScalarStorageRows::new(None),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(bound.len(), 1);
+
+        // Missing-key override must fail without mutating `values`.
+        let mut empty_values = crate::storage::scalar_storage::ScalarStorageRows::new(None);
+        assert!(matches!(
+            apply_zero_initialized_overrides(
+                &module.machines[0],
+                &structural_types,
+                &structural_values,
+                std::slice::from_ref(&valid_wide),
+                &mut empty_values,
+                &[0],
+            ),
+            Err(TerminalInterpretError::StructuralScalarFieldArgumentInvalid {
+                argument_index: 0,
+                field,
+            }) if field == field_id
+        ));
+        assert!(empty_values.is_empty());
+
+        // Out-of-range wide integer override must also fail without altering the stored value.
+        let mut seeded = bound;
+        assert!(matches!(
+            apply_zero_initialized_overrides(
+                &module.machines[0],
+                &structural_types,
+                &structural_values,
+                std::slice::from_ref(&negative_wide),
+                &mut seeded,
+                &[0],
+            ),
+            Err(TerminalInterpretError::StructuralScalarFieldArgumentInvalid {
+                argument_index: 0,
+                field,
+            }) if field == field_id
+        ));
+        assert_eq!(seeded.len(), 1);
+    }
 }

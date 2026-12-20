@@ -147,6 +147,14 @@ impl TerminalExecution<'_> {
         let Some((prefix, field_path)) = scalar_field_projection(path) else {
             return Ok(None);
         };
+        if self
+            .program
+            .machine(self.current_machine)?
+            .structural_parameter(source)
+            .is_some_and(|parameter| parameter.access == StructuralAccess::WriteOnlyBorrow)
+        {
+            return Err(malformed());
+        }
         let projection =
             self.resolve_live_storage_projection(source, prefix, StructuralAccess::SharedBorrow)?;
         self.scalar_field_projection_read(

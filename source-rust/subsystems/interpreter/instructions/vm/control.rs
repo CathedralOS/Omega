@@ -216,11 +216,32 @@ fn terminator(
             Terminator::Conditional { condition, when_true, when_false }
             if ScalarSlots::dense_index(*condition) == Some(*cond_slot)
                 && arm_ok(yes, when_true) && arm_ok(no, when_false)),
-        F::FastReturnScalar { value_slot, .. } => matches!(&block.terminator,
-            Terminator::Return { cleanup_actions, value, .. }
-            if cleanup_actions.is_empty() && ScalarSlots::dense_index(*value) == Some(*value_slot)),
-        F::FastReturnUnit { .. } => matches!(&block.terminator,
-            Terminator::ReturnUnit { cleanup_actions, .. } if cleanup_actions.is_empty()),
+        F::FastReturnScalar {
+            value_slot,
+            expected_type,
+            ..
+        } => matches!(
+            (&machine.result, &block.terminator),
+            (
+                TerminalMachineResult::Scalar(expected),
+                Terminator::Return {
+                    cleanup_actions,
+                    value,
+                    ..
+                }
+            ) if expected.scalar_type == *expected_type
+                && cleanup_actions.is_empty()
+                && ScalarSlots::dense_index(*value) == Some(*value_slot)
+        ),
+        F::FastReturnUnit { .. } => matches!(
+            (&machine.result, &block.terminator),
+            (
+                TerminalMachineResult::Unit,
+                Terminator::ReturnUnit {
+                    cleanup_actions, ..
+                }
+            ) if cleanup_actions.is_empty()
+        ),
     }
 }
 
