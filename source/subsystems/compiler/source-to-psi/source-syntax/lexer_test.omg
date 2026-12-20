@@ -181,6 +181,9 @@ public machine test_capacity_never_publishes_truncated_output()
     check(full.status == |lexer|::OK && stream.finished && stream.decoded_len == |tokens_ir|::COMPACT_MAX_LITERALS);
     check(stream.decoded_byte_len == 0 && |tokens_ir|::stream_literal_bytes(@stream, |tokens_ir|::COMPACT_MAX_LITERALS - 1).found);
     refused(@mutable stream, @source[..], |lexer|::STREAM_FULL, end, end + 2);
+    let overflow: |lexer|::LexResult = |lexer|::lex_unit_scalar(@source[..], @mutable stream);
+    check(overflow.status == |lexer|::STREAM_FULL && overflow.span_start == end && overflow.span_end == end + 2);
+    check(!stream.finished && stream.token_len == 0 && stream.decoded_len == 0 && stream.decoded_byte_len == 0);
     let reused: |lexer|::LexResult = |lexer|::lex_unit_reusing("name", @mutable stream);
     check(reused.status == |lexer|::OK && stream.finished && stream.token_len == 1 && stream.decoded_len == 0);
 
@@ -231,4 +234,95 @@ public machine test_single_file_lexical_refusals_and_reuse()
     check(parsed.roots.count == 0 && parsed.roots.used == 0);
     check(|syntax|::parse_text("", @mutable parsed) in |syntax|::ParseResult::Complete);
     check(parsed.tokens.finished && parsed.tokens.token_len == 0);
+}
+
+public machine test_scalar_request_tokens_match_hosted()
+    satisfies LexerTests::run
+    crashes? Trap {
+    mutable hosted: |tokens_ir|::CompactTokenStream;
+    mutable scalar: |tokens_ir|::CompactTokenStream;
+    same("", @mutable hosted, @mutable scalar);
+    same(
+        "\xEF\xBB\xBF// a long line that crosses a vector boundary\r\n/* a /* nested */ b */public machine main()->u8 { 0x2Au8 }",
+        @mutable hosted,
+        @mutable scalar
+    );
+    same("x != y && a..=b || x<<%1u64; 0b2..=.5e+f32 \"a\\x42\" \"\\n\" / /= //tail", @mutable hosted, @mutable scalar);
+    same("/*/ ****//**/ /**/ /* a /* nested */", @mutable hosted, @mutable scalar);
+    same("\"ok\" \"\\x4Z\"", @mutable hosted, @mutable scalar);
+    same("name /* /* */ */ // no final newline", @mutable hosted, @mutable scalar);
+
+    machine same(
+        source: @[u8],
+        hosted: @mutable |tokens_ir|::CompactTokenStream,
+        scalar: @mutable |tokens_ir|::CompactTokenStream
+    )
+        crashes? Trap {
+        let a: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, hosted);
+        let b: |lexer|::LexResult = |lexer|::lex_unit_scalar(source, scalar);
+        check(a.status == b.status && a.span_start == b.span_start && a.span_end == b.span_end);
+        check(hosted.finished == scalar.finished && hosted.source_len == scalar.source_len && hosted.token_len == scalar.token_len);
+        check(hosted.decoded_len == scalar.decoded_len && hosted.decoded_byte_len == scalar.decoded_byte_len);
+        match scalar.finished && scalar.token_len <= |tokens_ir|::COMPACT_MAX_TOKENS {
+            true -> {
+                check(hosted.starts[scalar.token_len] == scalar.starts[scalar.token_len]);
+                compare(hosted, scalar, scalar.token_len);
+            },
+            false -> check(b.status != |lexer|::OK && scalar.token_len == 0 && scalar.decoded_len == 0 && scalar.decoded_byte_len == 0)
+        };
+        literals(hosted, scalar, scalar.decoded_len);
+        bytes(hosted, scalar, scalar.decoded_byte_len);
+    }
+
+    machine compare(
+        hosted: @|tokens_ir|::CompactTokenStream,
+        scalar: @|tokens_ir|::CompactTokenStream,
+        remaining: u64
+    )
+        requires remaining <= |tokens_ir|::COMPACT_MAX_TOKENS
+        terminates by remaining
+        crashes? Trap {
+        transition remaining > 0 {
+            true -> {
+                let i: u64 = remaining - 1;
+                check(hosted.kinds[i] == scalar.kinds[i] && hosted.starts[i] == scalar.starts[i]);
+                compare(hosted, scalar, i)
+            },
+            false -> {}
+        }
+    }
+
+    machine literals(
+        hosted: @|tokens_ir|::CompactTokenStream,
+        scalar: @|tokens_ir|::CompactTokenStream,
+        remaining: u64
+    )
+        terminates by remaining
+        crashes? Trap {
+        transition remaining > 0 && remaining <= |tokens_ir|::COMPACT_MAX_LITERALS {
+            true -> {
+                let i: u64 = remaining - 1;
+                check(hosted.decoded_entries[i].token_index == scalar.decoded_entries[i].token_index && hosted.decoded_entries[i].byte_end == scalar.decoded_entries[i].byte_end);
+                literals(hosted, scalar, i)
+            },
+            false -> check(remaining == 0)
+        }
+    }
+
+    machine bytes(
+        hosted: @|tokens_ir|::CompactTokenStream,
+        scalar: @|tokens_ir|::CompactTokenStream,
+        remaining: u64
+    )
+        terminates by remaining
+        crashes? Trap {
+        transition remaining > 0 && remaining <= |tokens_ir|::COMPACT_MAX_LITERAL_BYTES {
+            true -> {
+                let i: u64 = remaining - 1;
+                check(hosted.decoded_bytes[i] == scalar.decoded_bytes[i]);
+                bytes(hosted, scalar, i)
+            },
+            false -> check(remaining == 0)
+        }
+    }
 }
