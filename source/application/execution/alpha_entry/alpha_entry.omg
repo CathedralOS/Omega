@@ -43,6 +43,7 @@ const EXTRACT_REJECT_SUBJECT: u8 = 4u8;
 public data AlphaCompileWorkspace {
     catalog_files: [|multi_file|::MultiFileEntry; ALPHA_MAX_CATALOG_FILES];
     product_edges: [|multi_file|::MultiFileProductEdge; ALPHA_MAX_PRODUCT_EDGES];
+    build_edges: [|standalone|::DependencyEdge; ALPHA_MAX_PRODUCT_EDGES];
     frontend: |multi_file|::ScaledMultiFileCompileWorkspace;
     psiart_bytes: [u8; ALPHA_PSIART_CAPACITY];
     backend_workspace: |native_driver|::AlphaNativeWorkspace;
@@ -64,6 +65,7 @@ data SubjectExtraction [copy] {
     status: u8;
     file_count: u64;
     edge_count: u64;
+    build_edge_count: u64;
     entry_file_index: u64;
     error_offset: u64;
 }
@@ -81,25 +83,14 @@ data SnapshotCollectResult [copy] {
 
 data EdgeCollectResult [copy] {
     status: u8;
-    cursor: u64;
     edge_count: u64;
+    build_edge_count: u64;
     error_offset: u64;
 }
 
-machine bytes_equal(
-    left: @[u8],
-    right: @[u8],
-    byte_index: u64
-) -> bool
-    requires byte_index <= left.length
-    reaches none
-    terminates by left.length - byte_index {
-    transition {
-        left.length != right.length -> false,
-        byte_index == left.length -> true,
-        left[byte_index] == right[byte_index] -> bytes_equal(left, right, byte_index + 1u64),
-        _ -> false
-    }
+data PreviousDependency [copy] {
+    case First;
+    case After(edge: |standalone|::DependencyEdge);
 }
 
 machine is_alpha_bootstrap_target_name(
@@ -195,31 +186,6 @@ machine is_valid_omega_identifier(
             byte_index == ident_bytes.length -> true,
             is_ident_continue_byte(ident_bytes[byte_index]) -> check_rest(ident_bytes, byte_index + 1u64),
             _ -> false
-        }
-    }
-}
-
-machine has_duplicate_product_alias(
-    request_bytes: @[u8],
-    product_edges: @[|multi_file|::MultiFileProductEdge],
-    recorded_count: u64,
-    requester_package: u32,
-    alias: @[u8],
-    edge_index: u64
-) -> bool
-    requires recorded_count <= product_edges.length && edge_index <= recorded_count
-    reaches none
-    terminates by recorded_count - edge_index {
-    transition edge_index == recorded_count {
-        true -> false,
-        false -> {
-            let existing: |multi_file|::MultiFileProductEdge = product_edges[edge_index];
-            let same_alias: bool = existing.requester_package == requester_package && existing.alias_start <= request_bytes.length && existing.alias_len <= request_bytes.length - existing.alias_start
-                && bytes_equal(@request_bytes[existing.alias_start..existing.alias_start + existing.alias_len], alias, 0u64);
-            transition same_alias {
-                true -> true,
-                false -> has_duplicate_product_alias(request_bytes, product_edges, recorded_count, requester_package, alias, edge_index + 1u64)
-            }
         }
     }
 }
@@ -347,70 +313,117 @@ machine snapshot_failure(
     failed
 }
 
-machine collect_product_edges(
+// OCREQ orders edges by requester, raw alias bytes and then scope.
+// Strict order also establishes uniqueness within each purpose.
+machine follows_dependency(
+    bytes: @[u8],
+    previous: PreviousDependency,
+    edge: |standalone|::DependencyEdge
+) -> bool
+    reaches none {
+    match previous {
+        PreviousDependency::First -> true,
+        PreviousDependency::After { edge as prior } -> {
+            transition {
+                prior.requester != edge.requester -> prior.requester < edge.requester,
+                prior.alias_start > prior.alias_end || prior.alias_end > bytes.length || edge.alias_start > edge.alias_end || edge.alias_end > bytes.length ->
+                    false,
+                _ -> alias_order(@bytes[prior.alias_start..prior.alias_end], @bytes[edge.alias_start..edge.alias_end], 0u64, prior.scope < edge.scope)
+            }
+        }
+    }
+
+    machine alias_order(
+        left: @[u8],
+        right: @[u8],
+        index: u64,
+        scope_ordered: bool
+    ) -> bool
+        requires index <= left.length && index <= right.length
+        reaches none
+        terminates by left.length - index {
+        transition {
+            index == left.length -> index < right.length || scope_ordered,
+            index == right.length -> false,
+            left[index] != right[index] -> left[index] < right[index],
+            _ -> alias_order(left, right, index + 1u64, scope_ordered)
+        }
+    }
+}
+
+machine collect_dependency_edges(
     bytes: @[u8],
     package_count: u32,
     cursor: u64,
     limit: u64,
     remaining_edges: u64,
     product_edges: @mutable [|multi_file|::MultiFileProductEdge],
-    edge_count: u64
+    build_edges: @mutable [|standalone|::DependencyEdge],
+    previous: PreviousDependency,
+    current: EdgeCollectResult
 ) -> EdgeCollectResult
-    requires limit <= bytes.length && limit <= |standalone|::OCREQ_STAGING_LIMIT_BYTES && cursor <= limit
-    requires edge_count <= product_edges.length
-    ensures result.cursor <= limit && result.edge_count <= product_edges.length
+    requires limit <= bytes.length && cursor <= limit
+    requires current.edge_count <= product_edges.length && current.build_edge_count <= build_edges.length
+    ensures result.edge_count <= product_edges.length && result.build_edge_count <= build_edges.length
     reaches none
     terminates by remaining_edges {
     transition remaining_edges == 0u64 {
-        true -> EdgeCollectResult {
-                status: EXTRACT_OK,
-                cursor: cursor,
-                edge_count: edge_count,
-                error_offset: 0u64
-            },
+        true -> current,
         false -> {
             let edge: |standalone|::DependencyEdge = |standalone|::read_dependency_edge(bytes, cursor, limit);
             let alias_slice: @[u8] = @bytes[edge.alias_start..edge.alias_end];
-            transition {
-                !edge.complete -> EdgeCollectResult {
-                        status: EXTRACT_MALFORMED,
-                        cursor: cursor,
-                        edge_count: edge_count,
-                        error_offset: edge.malformed_offset
-                    },
-                edge.requester >= package_count || edge.target >= package_count || edge.requester == edge.target ->
-                    EdgeCollectResult {
-                        status: EXTRACT_REJECT_SUBJECT,
-                        cursor: edge.next,
-                        edge_count: edge_count,
-                        error_offset: cursor
-                    },
-                edge.scope == |standalone|::EDGE_SCOPE_BUILD ->
-                    collect_product_edges(bytes, package_count, edge.next, limit, remaining_edges - 1u64, product_edges, edge_count),
-                !is_valid_omega_identifier(alias_slice) || has_duplicate_product_alias(bytes, @product_edges[..], edge_count, edge.requester, alias_slice, 0u64) ->
-                    EdgeCollectResult {
-                        status: EXTRACT_REJECT_SUBJECT,
-                        cursor: edge.next,
-                        edge_count: edge_count,
-                        error_offset: edge.alias_start
-                    },
-                edge_count >= product_edges.length ->
-                    EdgeCollectResult {
-                        status: EXTRACT_UNSUPPORTED_SEMANTICS,
-                        cursor: edge.next,
-                        edge_count: edge_count,
-                        error_offset: edge.alias_start
-                    },
-                _ -> {
-                    product_edges[edge_count] = |multi_file|::MultiFileProductEdge {
+            let collected: EdgeCollectResult = match {
+                !edge.complete -> edge_failure(EXTRACT_MALFORMED, edge.malformed_offset),
+                edge.requester >= package_count || edge.target >= package_count || edge.requester == edge.target -> edge_failure(EXTRACT_REJECT_SUBJECT, cursor),
+                !is_valid_omega_identifier(alias_slice) || !follows_dependency(bytes, previous, edge) -> edge_failure(EXTRACT_REJECT_SUBJECT, edge.alias_start),
+                edge.scope == |standalone|::EDGE_SCOPE_BUILD && current.build_edge_count < build_edges.length -> {
+                    build_edges[current.build_edge_count] = edge;
+                    mutable advanced: EdgeCollectResult = current;
+                    advanced.build_edge_count = current.build_edge_count + 1u64;
+                    advanced
+                },
+                edge.scope == |standalone|::EDGE_SCOPE_PRODUCT && current.edge_count < product_edges.length -> {
+                    product_edges[current.edge_count] = |multi_file|::MultiFileProductEdge {
                         requester_package: edge.requester,
                         alias_start: edge.alias_start,
                         alias_len: edge.alias_end - edge.alias_start,
                         target_package: edge.target
                     };
-                    collect_product_edges(bytes, package_count, edge.next, limit, remaining_edges - 1u64, product_edges, edge_count + 1u64)
-                }
+                    mutable advanced: EdgeCollectResult = current;
+                    advanced.edge_count = current.edge_count + 1u64;
+                    advanced
+                },
+                _ -> edge_failure(EXTRACT_UNSUPPORTED_SEMANTICS, edge.alias_start)
+            };
+            transition collected.status == EXTRACT_OK {
+                false -> collected,
+                true ->
+                    collect_dependency_edges(
+                        bytes,
+                        package_count,
+                        edge.next,
+                        limit,
+                        remaining_edges - 1u64,
+                        product_edges,
+                        build_edges,
+                        PreviousDependency::After { edge: edge },
+                        collected
+                    )
             }
+        }
+    }
+
+    machine edge_failure(
+        status: u8,
+        offset: u64
+    ) -> EdgeCollectResult
+        reaches none
+        ensures result.edge_count == 0u64 && result.build_edge_count == 0u64 {
+        EdgeCollectResult {
+            status: status,
+            edge_count: 0u64,
+            build_edge_count: 0u64,
+            error_offset: offset
         }
     }
 }
@@ -419,9 +432,10 @@ machine extract_ocreq_subject(
     request_bytes: @[u8],
     structure: |standalone|::RequestStructureResult,
     catalog_files: @mutable [|multi_file|::MultiFileEntry],
-    product_edges: @mutable [|multi_file|::MultiFileProductEdge]
+    product_edges: @mutable [|multi_file|::MultiFileProductEdge],
+    build_edges: @mutable [|standalone|::DependencyEdge]
 ) -> SubjectExtraction
-    ensures result.file_count <= catalog_files.length && result.edge_count <= product_edges.length
+    ensures result.file_count <= catalog_files.length && result.edge_count <= product_edges.length && result.build_edge_count <= build_edges.length
     reaches none {
     let envelope: |standalone|::RequestEnvelope = |standalone|::frame_ocreq(request_bytes);
     let subject_start: u64 = envelope.subject_start;
@@ -433,6 +447,7 @@ machine extract_ocreq_subject(
                 status: EXTRACT_MALFORMED,
                 file_count: 0u64,
                 edge_count: 0u64,
+                build_edge_count: 0u64,
                 entry_file_index: 0u64,
                 error_offset: envelope.error_offset
             },
@@ -462,6 +477,7 @@ machine extract_ocreq_subject(
                         status: pkg_res.status,
                         file_count: 0u64,
                         edge_count: 0u64,
+                        build_edge_count: 0u64,
                         entry_file_index: 0u64,
                         error_offset: pkg_res.error_offset
                     },
@@ -472,18 +488,26 @@ machine extract_ocreq_subject(
                                 status: EXTRACT_MALFORMED,
                                 file_count: 0u64,
                                 edge_count: 0u64,
+                                build_edge_count: 0u64,
                                 entry_file_index: 0u64,
                                 error_offset: pkg_res.cursor
                             },
                         true -> {
-                            let edge_res: EdgeCollectResult = collect_product_edges(
+                            let edge_res: EdgeCollectResult = collect_dependency_edges(
                                 request_bytes,
                                 structure.package_count,
                                 pkg_res.cursor + 4u64,
                                 subject_limit,
                                 structure.edge_count as u64,
                                 product_edges,
-                                0u64
+                                build_edges,
+                                PreviousDependency::First,
+                                EdgeCollectResult {
+                                    status: EXTRACT_OK,
+                                    edge_count: 0u64,
+                                    build_edge_count: 0u64,
+                                    error_offset: 0u64
+                                }
                             );
                             transition {
                                 edge_res.status != EXTRACT_OK ->
@@ -491,6 +515,7 @@ machine extract_ocreq_subject(
                                         status: edge_res.status,
                                         file_count: 0u64,
                                         edge_count: 0u64,
+                                        build_edge_count: 0u64,
                                         entry_file_index: 0u64,
                                         error_offset: edge_res.error_offset
                                     },
@@ -499,6 +524,7 @@ machine extract_ocreq_subject(
                                         status: EXTRACT_EMPTY_SUBJECT,
                                         file_count: 0u64,
                                         edge_count: 0u64,
+                                        build_edge_count: 0u64,
                                         entry_file_index: 0u64,
                                         error_offset: 0u64
                                     },
@@ -507,6 +533,7 @@ machine extract_ocreq_subject(
                                         status: EXTRACT_OK,
                                         file_count: pkg_res.file_count,
                                         edge_count: edge_res.edge_count,
+                                        build_edge_count: edge_res.build_edge_count,
                                         entry_file_index: pkg_res.first_root_file,
                                         error_offset: 0u64
                                     },
@@ -515,6 +542,7 @@ machine extract_ocreq_subject(
                                         status: EXTRACT_OK,
                                         file_count: pkg_res.file_count,
                                         edge_count: edge_res.edge_count,
+                                        build_edge_count: edge_res.build_edge_count,
                                         entry_file_index: pkg_res.root_main_file,
                                         error_offset: 0u64
                                     },
@@ -523,6 +551,7 @@ machine extract_ocreq_subject(
                                         status: EXTRACT_REJECT_SUBJECT,
                                         file_count: 0u64,
                                         edge_count: 0u64,
+                                        build_edge_count: 0u64,
                                         entry_file_index: 0u64,
                                         error_offset: subject_start
                                     }
@@ -755,7 +784,8 @@ public machine handle_standalone_request_with_workspace(
                                         request_bytes,
                                         structure,
                                         @mutable workspace.catalog_files[..],
-                                        @mutable workspace.product_edges[..]
+                                        @mutable workspace.product_edges[..],
+                                        @mutable workspace.build_edges[..]
                                     );
                                     transition {
                                         extracted.status == EXTRACT_OK ->

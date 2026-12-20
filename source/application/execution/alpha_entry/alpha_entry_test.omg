@@ -313,7 +313,7 @@ machine build_two_package_ocreq(
     let p1_s1: u64 = put_regular_file_snapshot(buffer, p1_sc, "helper.omg", 0u32, root_helper_source);
     let p1_s2: u64 = put_regular_file_snapshot(buffer, p1_s1, "main.omg", 0u32, root_main_source);
 
-    // Edges: requester 1 -> target 0 (plus optional ignored Build edge).
+    // Edges: requester 1 -> target 0 (plus optional separate Build edge).
     let total_edges: u32 = match include_extra_build_edge {
         true -> 2u32,
         false -> 1u32
@@ -571,7 +571,7 @@ machine check_cross_package_and_refusals(
 )
     requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && request_buffer.length >= 2048u64
     crashes? Trap {
-    // 10. Positive cross-package + demand-driven deferral + ignored Build edge twin.
+    // 10. Positive cross-package + demand-driven deferral + same alias in both scopes.
     let xp_len: u64 = build_two_package_ocreq(
         request_buffer,
         |standalone|::BUILD_DEFAULT,
@@ -587,6 +587,32 @@ machine check_cross_package_and_refusals(
     let xp_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@request_buffer[..xp_len], false, workspace, response);
     require_ok(xp_out.encoded && xp_out.exit_code == |entry|::ALPHA_EXIT_COMPLETE && xp_out.response_length > 31u64);
     require_ok(response[0u64] == 1u8 && response[20u64] == 19u8 && response[xp_out.response_length - 1u64] == 20u8);
+
+    require_ok(workspace.build_edges[0u64].scope == |standalone|::EDGE_SCOPE_BUILD && workspace.build_edges[0u64].target == 0u32);
+    require_ok(workspace.product_edges[0u64].alias_start < workspace.build_edges[0u64].alias_start);
+
+    // Repeating the same Build alias is invalid even when the Product
+    // would run without importing it.
+    let duplicate_len: u64 = build_two_package_ocreq(
+        request_buffer,
+        |standalone|::BUILD_DEFAULT,
+        0u32,
+        "public machine base() -> u8 { 30u8 }",
+        false,
+        "machine helper() -> u8 { 7u8 }",
+        "machine main() -> u8 { 42u8 }",
+        |standalone|::EDGE_SCOPE_BUILD,
+        "pkg",
+        true
+    );
+    let duplicate_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
+        @request_buffer[..duplicate_len],
+        false,
+        workspace,
+        response
+    );
+    require_ok(duplicate_out.encoded && duplicate_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
+    require_ok(response[9u64] == |standalone|::SPACE_REQUEST && response[12u64] == 1u8);
 
     // 11. Negative twin: private machine across package boundary fails closed (Reject, exit 1).
     let priv_len: u64 = build_two_package_ocreq(
