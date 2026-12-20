@@ -90,6 +90,8 @@ class OcreqMultifileTests(unittest.TestCase):
                 "local-build-dep-group-provider",
                 "local-build-app-group-provider",
                 "local-build-dep-group-host",
+                "local-build-dep-group-host-abort",
+                "local-build-dep-group-host-both",
                 "build-demand-indirect",
                 "build-demand-unused",
                 "build-demand-local",
