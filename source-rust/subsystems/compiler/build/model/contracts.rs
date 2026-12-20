@@ -54,8 +54,27 @@ impl std::fmt::Display for EvaluationAccountingError {
 }
 impl std::error::Error for EvaluationAccountingError {}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TerminalStorageScheduleIdentity(u32);
+
+impl record_storage::Record for TerminalStorageScheduleIdentity {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| self.0.write(output))
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            let marker = u32::read(input)?;
+            Self::new(marker)
+                .ok_or_else(|| input.error("terminal storage schedule marker must be nonzero"))
+        })
+    }
+}
 
 impl TerminalStorageScheduleIdentity {
     pub const CURRENT: Self = Self(1);
@@ -116,7 +135,7 @@ impl EvaluationMeasurementIdentity {
 // @Volatile: bump when changing the ceiling fields on `BuildEvaluationSponsorLimits`.
 pub const BUILD_EVALUATION_SPONSOR_LIMITS_SCHEMA_VERSION: u32 = 7;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuildEvaluationSponsorLimits {
     work_budget: u64,
     maximum_build_log_bytes: u64,
@@ -126,6 +145,50 @@ pub struct BuildEvaluationSponsorLimits {
     maximum_live_payload_bytes: u64,
     maximum_result_storage_cells: u64,
     maximum_result_payload_bytes: u64,
+}
+
+impl record_storage::Record for BuildEvaluationSponsorLimits {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| {
+            self.work_budget.write(output)?;
+            self.maximum_build_log_bytes.write(output)?;
+            self.maximum_filesystem_operation_attempts.write(output)?;
+            self.maximum_live_filesystem_handles.write(output)?;
+            self.maximum_live_storage_cells.write(output)?;
+            self.maximum_live_payload_bytes.write(output)?;
+            self.maximum_result_storage_cells.write(output)?;
+            self.maximum_result_payload_bytes.write(output)
+        })
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            let work_budget = u64::read(input)?;
+            let maximum_build_log_bytes = u64::read(input)?;
+            let maximum_filesystem_operation_attempts = u64::read(input)?;
+            let maximum_live_filesystem_handles = u64::read(input)?;
+            let maximum_live_storage_cells = u64::read(input)?;
+            let maximum_live_payload_bytes = u64::read(input)?;
+            let maximum_result_storage_cells = u64::read(input)?;
+            let maximum_result_payload_bytes = u64::read(input)?;
+            Self::new(
+                work_budget,
+                maximum_build_log_bytes,
+                maximum_filesystem_operation_attempts,
+                maximum_live_filesystem_handles,
+                maximum_live_storage_cells,
+                maximum_live_payload_bytes,
+                maximum_result_storage_cells,
+                maximum_result_payload_bytes,
+            )
+            .ok_or_else(|| input.error("build evaluation sponsor limits must all be nonzero"))
+        })
+    }
 }
 
 impl BuildEvaluationSponsorLimits {
@@ -215,7 +278,7 @@ impl BuildEvaluationSponsorLimits {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BuildEvaluationUsage {
     pub measurement: EvaluationMeasurementIdentity, // Engine work/storage schedules that produced these counters.
     pub usage_schema_version: u32, // Must equal `8` for the current `TerminalPsi` measurement.
@@ -388,5 +451,224 @@ impl BuildEvaluationUsage {
             }
         }
         Ok(())
+    }
+}
+
+impl record_storage::Record for BuildEvaluationUsage {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| {
+            self.measurement.write(output)?;
+            self.usage_schema_version.write(output)?;
+            self.step_schedule_marker.write(output)?;
+            self.invocation_work_budget.write(output)?;
+            self.sponsor_schema_version.write(output)?;
+            self.session_work_budget.write(output)?;
+            self.session_build_log_byte_ceiling.write(output)?;
+            self.session_filesystem_attempt_ceiling.write(output)?;
+            self.session_live_filesystem_handle_ceiling.write(output)?;
+            self.session_live_storage_cell_ceiling.write(output)?;
+            self.session_live_payload_byte_ceiling.write(output)?;
+            self.session_result_storage_cell_ceiling.write(output)?;
+            self.session_result_payload_byte_ceiling.write(output)?;
+            self.session_peak_live_filesystem_handles.write(output)?;
+            self.session_peak_live_storage_cells.write(output)?;
+            self.session_peak_live_payload_bytes.write(output)?;
+            self.work_units.write(output)?;
+            self.build_log_bytes.write(output)?;
+            self.filesystem_operation_attempts.write(output)?;
+            self.peak_live_storage_cells.write(output)?;
+            self.peak_live_payload_bytes.write(output)?;
+            self.result_storage_cells.write(output)?;
+            self.result_payload_bytes.write(output)
+        })
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            let usage = Self {
+                measurement: EvaluationMeasurementIdentity::read(input)?,
+                usage_schema_version: u32::read(input)?,
+                step_schedule_marker: u32::read(input)?,
+                invocation_work_budget: u64::read(input)?,
+                sponsor_schema_version: Option::<u32>::read(input)?,
+                session_work_budget: Option::<u64>::read(input)?,
+                session_build_log_byte_ceiling: Option::<u64>::read(input)?,
+                session_filesystem_attempt_ceiling: Option::<u64>::read(input)?,
+                session_live_filesystem_handle_ceiling: Option::<u64>::read(input)?,
+                session_live_storage_cell_ceiling: Option::<u64>::read(input)?,
+                session_live_payload_byte_ceiling: Option::<u64>::read(input)?,
+                session_result_storage_cell_ceiling: Option::<u64>::read(input)?,
+                session_result_payload_byte_ceiling: Option::<u64>::read(input)?,
+                session_peak_live_filesystem_handles: u64::read(input)?,
+                session_peak_live_storage_cells: u64::read(input)?,
+                session_peak_live_payload_bytes: u64::read(input)?,
+                work_units: u64::read(input)?,
+                build_log_bytes: u64::read(input)?,
+                filesystem_operation_attempts: u64::read(input)?,
+                peak_live_storage_cells: u64::read(input)?,
+                peak_live_payload_bytes: u64::read(input)?,
+                result_storage_cells: u64::read(input)?,
+                result_payload_bytes: u64::read(input)?,
+            };
+            usage.validate().map_err(|error| {
+                input.error(format!("invalid build evaluation usage: {error:?}"))
+            })?;
+            Ok(usage)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(record_storage::Record)]
+    struct RawStorageSchedule(u32);
+
+    #[derive(record_storage::Record)]
+    struct RawSponsorLimits {
+        work_budget: u64,
+        maximum_build_log_bytes: u64,
+        maximum_filesystem_operation_attempts: u64,
+        maximum_live_filesystem_handles: u64,
+        maximum_live_storage_cells: u64,
+        maximum_live_payload_bytes: u64,
+        maximum_result_storage_cells: u64,
+        maximum_result_payload_bytes: u64,
+    }
+
+    #[test]
+    fn contracts_wire_decode_preserves_layout_and_rejects_invalid_records() {
+        // TerminalStorageScheduleIdentity: valid round-trip + wire parity + zero rejection.
+        let valid_schedule = TerminalStorageScheduleIdentity::CURRENT;
+        let schedule_bytes = record_storage::encode(&valid_schedule, Default::default()).unwrap();
+        assert_eq!(
+            schedule_bytes,
+            record_storage::encode(&RawStorageSchedule(1), Default::default()).unwrap()
+        );
+        assert_eq!(
+            record_storage::decode::<TerminalStorageScheduleIdentity>(
+                &schedule_bytes,
+                Default::default()
+            )
+            .unwrap(),
+            valid_schedule
+        );
+        let zero_schedule =
+            record_storage::encode(&RawStorageSchedule(0), Default::default()).unwrap();
+        assert!(
+            record_storage::decode::<TerminalStorageScheduleIdentity>(
+                &zero_schedule,
+                Default::default()
+            )
+            .is_err()
+        );
+
+        // BuildEvaluationSponsorLimits: valid round-trip + wire parity + zero ceiling rejection.
+        let valid_limits = BuildEvaluationSponsorLimits::new(1, 2, 3, 4, 5, 6, 7, 8).unwrap();
+        let limits_bytes = record_storage::encode(&valid_limits, Default::default()).unwrap();
+        let raw_limits = RawSponsorLimits {
+            work_budget: 1,
+            maximum_build_log_bytes: 2,
+            maximum_filesystem_operation_attempts: 3,
+            maximum_live_filesystem_handles: 4,
+            maximum_live_storage_cells: 5,
+            maximum_live_payload_bytes: 6,
+            maximum_result_storage_cells: 7,
+            maximum_result_payload_bytes: 8,
+        };
+        assert_eq!(
+            limits_bytes,
+            record_storage::encode(&raw_limits, Default::default()).unwrap()
+        );
+        assert_eq!(
+            record_storage::decode::<BuildEvaluationSponsorLimits>(
+                &limits_bytes,
+                Default::default()
+            )
+            .unwrap(),
+            valid_limits
+        );
+        let zero_limits = RawSponsorLimits {
+            maximum_result_payload_bytes: 0,
+            ..raw_limits
+        };
+        let zero_limits_bytes = record_storage::encode(&zero_limits, Default::default()).unwrap();
+        assert!(
+            record_storage::decode::<BuildEvaluationSponsorLimits>(
+                &zero_limits_bytes,
+                Default::default()
+            )
+            .is_err()
+        );
+
+        // BuildEvaluationUsage: valid round-trip + forged usage rejection.
+        let valid_usage = BuildEvaluationUsage {
+            measurement: EvaluationMeasurementIdentity::current(),
+            usage_schema_version: 8,
+            step_schedule_marker: 1,
+            invocation_work_budget: 100,
+            sponsor_schema_version: None,
+            session_work_budget: None,
+            session_build_log_byte_ceiling: None,
+            session_filesystem_attempt_ceiling: None,
+            session_live_filesystem_handle_ceiling: None,
+            session_live_storage_cell_ceiling: None,
+            session_live_payload_byte_ceiling: None,
+            session_result_storage_cell_ceiling: None,
+            session_result_payload_byte_ceiling: None,
+            session_peak_live_filesystem_handles: 0,
+            session_peak_live_storage_cells: 0,
+            session_peak_live_payload_bytes: 0,
+            work_units: 42,
+            build_log_bytes: 0,
+            filesystem_operation_attempts: 0,
+            peak_live_storage_cells: 1,
+            peak_live_payload_bytes: 8,
+            result_storage_cells: 1,
+            result_payload_bytes: 8,
+        };
+        let usage_bytes = record_storage::encode(&valid_usage, Default::default()).unwrap();
+        assert_eq!(
+            record_storage::decode::<BuildEvaluationUsage>(&usage_bytes, Default::default())
+                .unwrap(),
+            valid_usage
+        );
+
+        let forged_usages = [
+            BuildEvaluationUsage {
+                usage_schema_version: 7,
+                ..valid_usage
+            },
+            BuildEvaluationUsage {
+                invocation_work_budget: 0,
+                work_units: 0,
+                ..valid_usage
+            },
+            BuildEvaluationUsage {
+                work_units: 101,
+                ..valid_usage
+            },
+            BuildEvaluationUsage {
+                session_peak_live_storage_cells: 1,
+                ..valid_usage
+            },
+            BuildEvaluationUsage {
+                sponsor_schema_version: Some(BUILD_EVALUATION_SPONSOR_LIMITS_SCHEMA_VERSION),
+                ..valid_usage
+            },
+        ];
+        for forged in forged_usages {
+            let bytes = record_storage::encode(&forged, Default::default()).unwrap();
+            assert!(
+                record_storage::decode::<BuildEvaluationUsage>(&bytes, Default::default()).is_err(),
+                "forged BuildEvaluationUsage must be rejected on decode: {forged:?}"
+            );
+        }
     }
 }
