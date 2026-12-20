@@ -8277,6 +8277,23 @@ fn finite_call_permissions_follow_the_declared_generic_only() {
 }
 
 #[test]
+fn indexed_record_contract_preserves_both_bounds_and_the_selected_field() {
+    let source = include_str!("../../tests/fixtures/indexed_contract/run/record_field/main.omg");
+    check_additive_pipeline(source).expect("the selected count bounds the subtraction");
+    for bound in ["row < 4 && ", "column < 3 && "] {
+        let errors = check_additive_pipeline(&source.replace(bound, ""))
+            .err()
+            .expect("each indexed selection must prove its own bound");
+        assert!(
+            errors.iter().any(|error| error
+                .message
+                .contains("contract index is not proved within its collection extent")),
+            "{bound}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn range_failure_signed_index() {
     let source = include_str!("../../tests/fixtures/signed_index/refuse/outside_range/main.omg");
     check_additive_pipeline(&source.replace("-1", "1")).expect("in range");
