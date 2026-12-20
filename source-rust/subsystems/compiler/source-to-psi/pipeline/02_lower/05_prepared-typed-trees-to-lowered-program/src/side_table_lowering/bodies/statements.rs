@@ -868,6 +868,43 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         self.coerce_literal_expression(assignment.value, &mut value, dest_ty);
                     }
                     self.reject_local_borrow_escape(Some(&target_expr), dest_ty, &value)?;
+                    // An explicit unit on a scalar write cannot establish another
+                    // nominal unit merely because the storage widths agree.
+                    if let (ValueType::Scalar(_, required), Some(ValueType::Scalar(_, supplied))) =
+                        (dest_ty, value.result)
+                    {
+                        for domain in required.domains.members() {
+                            if supplied.domains.contains(domain) {
+                                continue;
+                            }
+                            let symbol = domain
+                                .declaration
+                                .arena_index()
+                                .checked_add(1)
+                                .ok_or_else(|| self.index_error())?;
+                            let handle = self
+                                .context
+                                .item_for_symbol(symbol)
+                                .ok_or_else(|| self.index_error())?;
+                            let syntax_trees::item::Item::Domain(definition) =
+                                self.context.syntax.items.item(handle)
+                            else {
+                                return Err(self.index_error());
+                            };
+                            if definition.predicate_presence
+                                == language_core::DomainPredicatePresence::Absent
+                            {
+                                return Err(crate::reject(
+                                    self.machine_id,
+                                    value_source,
+                                    format!(
+                                        "assignment requires domain {}",
+                                        definition.name.as_str(self.context.syntax)
+                                    ),
+                                ));
+                            }
+                        }
+                    }
                 }
                 if let ExpressionKind::Slot(slot) = target_expr.kind {
                     if matches!(
