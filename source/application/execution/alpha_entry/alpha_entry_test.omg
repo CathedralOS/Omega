@@ -224,6 +224,7 @@ machine build_single_file_ocreq(
 
 machine build_two_snapshot_ocreq(
     buffer: @mutable [u8],
+    build_kind: u32,
     first_kind: u32,
     path_one: @[u8],
     source_one: @[u8],
@@ -236,9 +237,12 @@ machine build_two_snapshot_ocreq(
     crashes? Trap {
     let after_pkg_count: u64 = put_u32_checked(buffer, 16u64, 1u32);
     let after_owner: u64 = put_u32_checked(buffer, after_pkg_count, |standalone|::OWNER_ANONYMOUS);
-    let after_build: u64 = put_u32_checked(buffer, after_owner, |standalone|::BUILD_DEFAULT);
+    let after_build: u64 = put_u32_checked(buffer, after_owner, build_kind);
     let after_core: u64 = put_zeroes_checked(buffer, after_build, 32u64);
-    let after_default_rev: u64 = put_zeroes_checked(buffer, after_core, 32u64);
+    let after_default_rev: u64 = match build_kind == |standalone|::BUILD_DEFAULT {
+        true -> put_zeroes_checked(buffer, after_core, 32u64),
+        false -> after_core
+    };
     let after_role: u64 = put_u32_checked(buffer, after_default_rev, |standalone|::ROLE_APPLICATION);
     let after_snap_count: u64 = put_u32_checked(buffer, after_role, 2u32);
     let after_file_one: u64 = match first_kind {
@@ -508,6 +512,7 @@ machine check_multi_file_same_package(
     // 8. Positive multi-file same-package twin: `main.omg` imports `helper.omg` and emits an Alpha tape.
     let mf_len: u64 = build_two_snapshot_ocreq(
         request_buffer,
+        |standalone|::BUILD_DEFAULT,
         |standalone|::SNAPSHOT_REGULAR_FILE,
         "helper.omg",
         "machine answer() -> u8 { 40u8 }",
@@ -521,6 +526,7 @@ machine check_multi_file_same_package(
     // 9. Negative twin: multi-file root package without `main.omg` fails closed (Reject, exit 1).
     let no_main_len: u64 = build_two_snapshot_ocreq(
         request_buffer,
+        |standalone|::BUILD_DEFAULT,
         |standalone|::SNAPSHOT_REGULAR_FILE,
         "a.omg",
         "machine a() -> u8 { 42u8 }",
@@ -535,10 +541,46 @@ machine check_multi_file_same_package(
     );
     require_ok(no_main_out.encoded && no_main_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
 
+    // A real local Build belongs to activation. A runnable main beside
+    // it cannot bypass activation.
+    let authored: u64 = build_two_snapshot_ocreq(
+        request_buffer,
+        |standalone|::BUILD_LOCAL,
+        |standalone|::SNAPSHOT_REGULAR_FILE,
+        "build.omg",
+        "machine build(builder: @mutable BuildPlan) {}",
+        "main.omg",
+        "machine main() -> u8 { 42u8 }"
+    );
+    let pending: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@request_buffer[..authored], false, workspace, response);
+    require_ok(pending.encoded && pending.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && pending.response_length == 40u64);
+    require_ok(response[12u64] == 25u8 && response[32u64] == 0u8);
+    require_ok(workspace.build_files[0u64].package_index == 0u32 && workspace.build_files[0u64].path_len == 9u64);
+    require_ok(workspace.catalog_files[0u64].path_len == 8u64 && workspace.catalog_files[0u64].source_start > workspace.build_files[0u64].source_start);
+
+    let undeclared: u64 = build_two_snapshot_ocreq(
+        request_buffer,
+        |standalone|::BUILD_DEFAULT,
+        |standalone|::SNAPSHOT_REGULAR_FILE,
+        "build.omg",
+        "machine build(builder: @mutable BuildPlan) {}",
+        "main.omg",
+        "machine main() -> u8 { 42u8 }"
+    );
+    let conflict: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
+        @request_buffer[..undeclared],
+        false,
+        workspace,
+        response
+    );
+    require_ok(conflict.encoded && conflict.exit_code == |entry|::ALPHA_EXIT_REJECT);
+    require_ok(response[9u64] == |standalone|::SPACE_REQUEST && response[16u64] == 24u8);
+
     // Any root build.omg precludes default execution, including a
     // directory or a link in front of an otherwise runnable main.
     let directory: u64 = build_two_snapshot_ocreq(
         request_buffer,
+        |standalone|::BUILD_DEFAULT,
         |standalone|::SNAPSHOT_DIRECTORY,
         "build.omg",
         "",
@@ -551,9 +593,10 @@ machine check_multi_file_same_package(
         workspace,
         response
     );
-    require_ok(dir_out.encoded && dir_out.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE);
+    require_ok(dir_out.encoded && dir_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
     let link: u64 = build_two_snapshot_ocreq(
         request_buffer,
+        |standalone|::BUILD_DEFAULT,
         |standalone|::SNAPSHOT_SYMBOLIC_LINK,
         "build.omg",
         "main.omg",
@@ -561,7 +604,7 @@ machine check_multi_file_same_package(
         "machine main() -> u8 { 42u8 }"
     );
     let link_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@request_buffer[..link], false, workspace, response);
-    require_ok(link_out.encoded && link_out.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE);
+    require_ok(link_out.encoded && link_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
 }
 
 machine check_cross_package_and_refusals(
@@ -698,7 +741,7 @@ machine check_cross_package_and_refusals(
     );
     require_ok(exec_out.encoded && exec_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
 
-    // 15. Negative twin: local `build.omg` in dependency fails closed (Incomplete, exit 2), never bypassed.
+    // A dependency claiming a local Build must supply the file in its own snapshot.
     let local_build_len: u64 = build_two_package_ocreq(
         request_buffer,
         |standalone|::BUILD_LOCAL,
@@ -717,7 +760,7 @@ machine check_cross_package_and_refusals(
         workspace,
         response
     );
-    require_ok(local_build_out.encoded && local_build_out.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE);
+    require_ok(local_build_out.encoded && local_build_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
 }
 
 public data AlphaEntryTestBufs {
