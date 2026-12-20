@@ -888,6 +888,97 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
         "MutableBorrow PackedLoad128 must not be hoisted across loop stores"
     );
 
+    // Two identical ZMM loads share one preheader definition only when
+    // AVX-512F is already established there and the source cannot alias writes.
+    for (access, guaranteed, expected) in [
+        (StructuralAccess::SharedBorrow, true, 1),
+        (StructuralAccess::SharedBorrow, false, 0),
+        (StructuralAccess::MutableBorrow, true, 0),
+    ] {
+        let mut registers = base_vregs[..2].to_vec();
+        let mut instructions = Vec::new();
+        let load_key = keys.packed_load_512.unwrap();
+        let store_key = keys.packed_store_512.unwrap();
+        for index in 0..2 {
+            let value = VirtualRegisterId(2 + index);
+            let load_id = SelectedInstructionId(10 + index * 2);
+            let class = env.constraint(load_key).unwrap().operands[1].class;
+            registers.push(VirtualRegister {
+                scalar_type: ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 512).unwrap(),
+                ),
+                ..make_vreg(value, class, load_id, 1)
+            });
+            for (id, kind, constraint, base) in [
+                (
+                    load_id,
+                    SelectedInstructionKind::PackedLoad512 { byte_offset: 4 },
+                    load_key,
+                    k_ptr,
+                ),
+                (
+                    SelectedInstructionId(load_id.0 + 1),
+                    SelectedInstructionKind::PackedStore512 {
+                        byte_offset: 64 * index,
+                    },
+                    store_key,
+                    dst_ptr,
+                ),
+            ] {
+                let row = env.constraint(constraint).unwrap();
+                instructions.push(SelectedInstruction {
+                    id,
+                    kind,
+                    constraint,
+                    operands: vec![op_from(row, 0, base), op_from(row, 1, value)],
+                    implicit_uses: row.implicit_uses.clone(),
+                    implicit_defs: row.implicit_defs.clone(),
+                    clobbers: row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                });
+            }
+        }
+        let mut function = wrap_loop(
+            registers,
+            vec![
+                mk_param(place_k, 0, access),
+                mk_param(place_dst, 1, StructuralAccess::MutableBorrow),
+            ],
+            instructions,
+        );
+        let policies = target::TargetCpuFeaturePolicies::X86_64 {
+            guaranteed: if guaranteed {
+                target::X86FeatureSet::from_feature(target::X86TargetFeature::Avx512f)
+                    .with_implied()
+            } else {
+                target::X86FeatureSet::EMPTY
+            },
+            disabled: target::X86FeatureSet::EMPTY,
+        };
+        super::licm::hoist_with_policies(
+            policies,
+            &mut function,
+            &env,
+            vec_class,
+            |_| 0,
+            |_| false,
+        );
+        assert_eq!(function.blocks[0].instructions.len(), expected);
+        let body = &function.blocks[2].instructions;
+        if expected == 1 {
+            let load = &function.blocks[0].instructions[0];
+            assert_eq!(
+                load.kind,
+                SelectedInstructionKind::PackedLoad512 { byte_offset: 4 }
+            );
+            assert_eq!(body.len(), 2);
+            assert!(body.iter().all(|store| store.constraint == store_key
+                && store.operands[1].virtual_register == load.operands[1].virtual_register));
+        } else {
+            assert_eq!(body.len(), 4);
+        }
+    }
+
     // The same byte offset can name both a 16-byte and a 32-byte load.
     // Keep both widths distinct. The same registers back XMM and YMM, so
     // six live values of each width leave no room after the four-register reserve.
@@ -956,6 +1047,29 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
             ],
             loads,
         );
+        if live_pairs == 6 {
+            let foundation = target::X86FeatureSet::from_feature(target::X86TargetFeature::Avx512f)
+                .with_implied();
+            for (guaranteed, hoisted) in [
+                (foundation, 0),
+                (foundation.with(target::X86TargetFeature::Avx512vl), 2),
+            ] {
+                let mut guarded = mixed.clone();
+                let policies = target::TargetCpuFeaturePolicies::X86_64 {
+                    guaranteed,
+                    disabled: target::X86FeatureSet::EMPTY,
+                };
+                super::licm::hoist_with_policies(
+                    policies,
+                    &mut guarded,
+                    &env,
+                    vec_class,
+                    |_| 0,
+                    |_| false,
+                );
+                assert_eq!(guarded.blocks[0].instructions.len(), hoisted);
+            }
+        }
         super::licm::hoist_loop_invariants(&mut mixed, &env, vec_class, |_| 0, |_| false);
         let preheader = &mixed.blocks[0].instructions;
         assert_eq!(

@@ -3,7 +3,8 @@
 
 mod early_clobbers;
 mod evex;
-pub(crate) use evex::EvexVl;
+pub use evex::eligible_registers as evex_vl_eligible_registers;
+pub(crate) use evex::{EvexVl, supports as supports_evex_vl};
 mod fixed_views;
 mod function;
 mod live_points;

@@ -10,12 +10,12 @@
 // `ValidatedPhysicalRegisterModel`, `ValidatedRegisterReservationProfile`):
 //   1. Shared XMM/YMM bank aliasing: physical vector capacity is counted in
 //      distinct unreserved `RegisterUnitId`s, so 128-bit XMM and 256-bit YMM
-//      views share one 16-register bank on x86-64 rather than double-counting.
+//      views share one physical bank on x86-64 rather than double-counting.
 //   2. Destructive 2-address legacy SSE vs 3-operand VEX/NEON: non-destructive
 //      binary vector ops require an extra live copy/scratch register on legacy
 //      x86-64 SSE, but zero extra registers when VEX/AVX2 or NEON is active.
 //   3. Win64 nonvolatile XMM6-XMM15 incremental callee-save cost: using more
-//      than 6 vector registers on Windows x86-64 charges explicit prologue and
+//      than 6 vector registers under Microsoft x64 charges explicit prologue and
 //      epilogue save/restore cycles per additional nonvolatile vector register.
 //   4. Constrained candidate-view competition, early clobbers, live-through
 //      pointers/broadcasts, and backedge transport copies: any candidate pool
@@ -29,13 +29,135 @@
 
 use crate::loop_optimization::cost::LoopShape;
 use crate::simd_cost::SimdProfile;
+use calling_conventions::CallingPolicy;
 use register_homes::FunctionAllocationLegality;
 use register_model::{
     RegisterClassId, RegisterUnitId, RegisterViewId, ValidatedPhysicalRegisterModel,
     ValidatedRegisterReservationProfile,
 };
-use selected_instructions::SelectedBlockId;
-use target::{Architecture, NativeTarget, ObjectFormat};
+use selected_instructions::{SelectedBlockId, SelectedInstruction, SelectedInstructionKind};
+use target::{Architecture, NativeTarget, X86FeatureSet, X86TargetFeature};
+
+/// High short views require EVEX encodings at every occurrence. ZMM-only
+/// pressure can use the high bank with AVX-512F alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LoopVectorBank {
+    #[default]
+    Baseline,
+    ShortEvex,
+    Zmm,
+}
+
+impl LoopVectorBank {
+    /// Count unreserved units once across aliasing register views.
+    pub fn capacities(
+        self,
+        physical: &ValidatedPhysicalRegisterModel,
+        reservations: &ValidatedRegisterReservationProfile,
+    ) -> (u16, u16) {
+        let reserved = reservations.reserved_units();
+        let mut gpr_units: Vec<RegisterUnitId> = Vec::new();
+        let mut vector_units: Vec<RegisterUnitId> = Vec::new();
+
+        for view in &physical.model().views {
+            if !view.allocatable || view.units.is_empty() {
+                continue;
+            }
+            if view
+                .units
+                .iter()
+                .any(|unit| reserved.binary_search(unit).is_ok())
+            {
+                continue;
+            }
+            if self != LoopVectorBank::ShortEvex
+                && target_x86_64::X86VectorBank::requires_vl(physical, view.id)
+            {
+                continue;
+            }
+            let primary_unit = view.units[0];
+            if view_is_vector(physical, view.class, view.bits)
+                || (self == LoopVectorBank::Zmm
+                    && target_x86_64::X86VectorBank::Zmm
+                        .encoding(physical, view.id)
+                        .is_some())
+            {
+                if !vector_units.contains(&primary_unit) {
+                    vector_units.push(primary_unit);
+                }
+            } else if view_is_gpr(physical, view.class, view.bits)
+                && !gpr_units.contains(&primary_unit)
+            {
+                gpr_units.push(primary_unit);
+            }
+        }
+
+        let allocatable_gpr_units = u16::try_from(gpr_units.len()).unwrap_or(u16::MAX);
+        let allocatable_vector_units = u16::try_from(vector_units.len()).unwrap_or(u16::MAX);
+        (allocatable_gpr_units, allocatable_vector_units)
+    }
+
+    pub fn for_short_forms(
+        features: X86FeatureSet,
+        forms: impl Iterator<Item = SelectedInstructionKind>,
+    ) -> Self {
+        let mut forms = forms.peekable();
+        if forms.peek().is_some()
+            && forms
+                .all(|kind| crate::allocation_legality::compute::supports_evex_vl(features, kind))
+        {
+            Self::ShortEvex
+        } else {
+            Self::Baseline
+        }
+    }
+
+    /// Use the expanded bank only when every vector operand can use it.
+    /// The preheader must also support each form that motion could place there.
+    pub fn for_loop<'instruction>(
+        features: X86FeatureSet,
+        instructions: impl Iterator<Item = &'instruction SelectedInstruction>,
+        short_classes: &[Option<RegisterClassId>],
+        zmm_class: Option<RegisterClassId>,
+        eligible_short: &[bool],
+    ) -> Self {
+        if !features.contains(X86TargetFeature::Avx512f) {
+            return Self::Baseline;
+        }
+        let mut bank = Self::Baseline;
+        for instruction in instructions {
+            for operand in &instruction.operands {
+                if short_classes.contains(&Some(operand.class)) {
+                    if eligible_short.get(operand.virtual_register.0 as usize) != Some(&true)
+                        || !crate::allocation_legality::compute::supports_evex_vl(
+                            features,
+                            instruction.kind,
+                        )
+                    {
+                        return Self::Baseline;
+                    }
+                    bank = Self::ShortEvex;
+                } else if Some(operand.class) == zmm_class {
+                    if operand.fixed_view.is_some() {
+                        return Self::Baseline;
+                    }
+                    if bank == Self::Baseline {
+                        bank = Self::for_zmm(features);
+                    }
+                }
+            }
+        }
+        bank
+    }
+
+    pub fn for_zmm(features: X86FeatureSet) -> Self {
+        if features.contains(X86TargetFeature::Avx512f) {
+            Self::Zmm
+        } else {
+            Self::Baseline
+        }
+    }
+}
 
 /// Default Win64 incremental save+restore cost per nonvolatile XMM6-XMM15
 /// register (16-byte aligned store in prologue + reload in epilogue = 4 cycles
@@ -50,7 +172,7 @@ const AARCH64_NONVOLATILE_VECTOR_SAVE_COST_Q4: u32 = 12;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LoopLegalityTarget {
     pub target: NativeTarget,
-    /// True on Windows x86-64 (`COFF`), where only `XMM0-XMM5` are volatile and
+    /// True under Microsoft x64 preservation, where only `XMM0-XMM5` are volatile and
     /// `XMM6-XMM15` require 16-byte callee-save/restore.
     pub is_win64_abi: bool,
     /// True on x86-64 when VEX 3-operand encoding (AVX/AVX2) is unavailable,
@@ -77,46 +199,17 @@ impl LoopLegalityTarget {
         physical: &ValidatedPhysicalRegisterModel,
         reservations: &ValidatedRegisterReservationProfile,
         has_vex_three_operand: bool,
+        policy: CallingPolicy,
+        bank: LoopVectorBank,
     ) -> Self {
-        let reserved = reservations.reserved_units();
-        let mut gpr_units: Vec<RegisterUnitId> = Vec::new();
-        let mut vector_units: Vec<RegisterUnitId> = Vec::new();
-
-        for view in &physical.model().views {
-            if !view.allocatable || view.units.is_empty() {
-                continue;
-            }
-            if view
-                .units
-                .iter()
-                .any(|unit| reserved.binary_search(unit).is_ok())
-            {
-                continue;
-            }
-            // The loop cost model has no AVX-512VL proof or instruction forms.
-            if target_x86_64::X86VectorBank::requires_vl(physical, view.id) {
-                continue;
-            }
-            let primary_unit = view.units[0];
-            if view_is_vector(physical, view.class, view.bits) {
-                if !vector_units.contains(&primary_unit) {
-                    vector_units.push(primary_unit);
-                }
-            } else if view_is_gpr(physical, view.class, view.bits)
-                && !gpr_units.contains(&primary_unit)
-            {
-                gpr_units.push(primary_unit);
-            }
-        }
-
-        let is_win64_abi = target.architecture == Architecture::X86_64
-            && target.object_format == ObjectFormat::Coff;
+        let (allocatable_gpr_units, allocatable_vector_units) =
+            bank.capacities(physical, reservations);
+        let is_win64_abi =
+            target.architecture == Architecture::X86_64 && policy == CallingPolicy::MicrosoftX64;
         let uses_destructive_two_address_sse =
             target.architecture == Architecture::X86_64 && !has_vex_three_operand;
-        let allocatable_gpr_units = u16::try_from(gpr_units.len()).unwrap_or(u16::MAX);
-        let allocatable_vector_units = u16::try_from(vector_units.len()).unwrap_or(u16::MAX);
         let (volatile_vector_units, callee_save_vector_cost_q4) =
-            abi_vector_volatility(target, allocatable_vector_units);
+            abi_vector_volatility(target, is_win64_abi, allocatable_vector_units);
 
         Self {
             target,
@@ -137,15 +230,15 @@ impl LoopLegalityTarget {
         has_vex_three_operand: bool,
     ) -> Self {
         let is_win64_abi = matches!(
-            (target.architecture, target.object_format),
-            (Architecture::X86_64, ObjectFormat::Coff)
+            CallingPolicy::native_for_target(target),
+            CallingPolicy::MicrosoftX64
         );
         let uses_destructive_two_address_sse =
             matches!(target.architecture, Architecture::X86_64) && !has_vex_three_operand;
         let allocatable_gpr_units = profile.registers.gpr;
         let allocatable_vector_units = profile.registers.vector;
         let (volatile_vector_units, callee_save_vector_cost_q4) =
-            abi_vector_volatility(target, allocatable_vector_units);
+            abi_vector_volatility(target, is_win64_abi, allocatable_vector_units);
 
         Self {
             target,
@@ -159,10 +252,14 @@ impl LoopLegalityTarget {
     }
 }
 
-const fn abi_vector_volatility(target: NativeTarget, allocatable_vectors: u16) -> (u16, u32) {
-    match (target.architecture, target.object_format) {
+const fn abi_vector_volatility(
+    target: NativeTarget,
+    is_win64_abi: bool,
+    allocatable_vectors: u16,
+) -> (u16, u32) {
+    match (target.architecture, is_win64_abi) {
         // Win64 ABI: XMM0-XMM5 volatile (6), XMM6-XMM15 nonvolatile (10).
-        (Architecture::X86_64, ObjectFormat::Coff) => {
+        (Architecture::X86_64, true) => {
             let volatile = if allocatable_vectors < 6 {
                 allocatable_vectors
             } else {
@@ -170,7 +267,7 @@ const fn abi_vector_volatility(target: NativeTarget, allocatable_vectors: u16) -
             };
             (volatile, WIN64_NONVOLATILE_VECTOR_SAVE_COST_Q4)
         }
-        // System V AMD64 ABI: all 16 XMM/YMM registers are caller-saved (volatile).
+        // System V AMD64 ABI: all vector registers are caller-saved (volatile).
         (Architecture::X86_64, _) => (allocatable_vectors, 0),
         // AAPCS64 / Darwin ARM64: V0-V7 and V16-V31 are volatile (24); V8-V15 low 64b nonvolatile.
         (Architecture::Aarch64, _) => {
@@ -281,6 +378,8 @@ pub fn extract_loop_register_constraints(
         physical,
         reservations,
         true,
+        CallingPolicy::native_for_target(reservations.target()),
+        LoopVectorBank::Baseline,
     );
     let mut constraints = LoopRegisterConstraints {
         backedge_transport_copies,
@@ -509,8 +608,7 @@ fn view_is_vector(
     bits: u16,
 ) -> bool {
     // 128-bit and 256-bit SIMD views (XMM/YMM on x86-64, Q/V on AArch64) share
-    // the loop-vectorization register bank. Exclude 512-bit ZMM
-    // views and floating-point control registers (MXCSR/FPCR).
+    // the baseline bank. ZMM views require a separate AVX-512F proof.
     if bits > 256 {
         return false;
     }
@@ -710,6 +808,79 @@ mod tests {
     }
 
     #[test]
+    fn private_windows_preservation_and_proven_high_vector_views_control_loop_cost() {
+        let constraints = LoopRegisterConstraints {
+            live_through_vectors: 2,
+            body_peak_vectors: 4,
+            ..LoopRegisterConstraints::default()
+        };
+        let shape_2x = LoopShape::vector_group(1, 2, 1, false);
+        let environment =
+            register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+                .unwrap();
+        let capabilities = |policy, bank| {
+            LoopLegalityTarget::from_register_environment(
+                environment.target(),
+                environment.physical(),
+                environment.reservations(),
+                true,
+                policy,
+                bank,
+            )
+        };
+        let private = capabilities(CallingPolicy::SystemVAMD64, LoopVectorBank::Baseline);
+        assert_eq!(
+            private.volatile_vector_units,
+            private.allocatable_vector_units
+        );
+        assert!(!private.is_win64_abi);
+        assert_eq!(
+            validate_loop_shape_tier2(&private, &SimdProfile::X86_64_ZEN4, &constraints, shape_2x)
+                .callee_save_cost_q4,
+            0
+        );
+        let external = capabilities(CallingPolicy::MicrosoftX64, LoopVectorBank::Baseline);
+        assert_eq!(external.volatile_vector_units, 6);
+        assert_eq!(
+            validate_loop_shape_tier2(&external, &SimdProfile::X86_64_ZEN4, &constraints, shape_2x)
+                .extra_callee_save_vectors,
+            4
+        );
+        let foundation = X86FeatureSet::from_feature(X86TargetFeature::Avx512f).with_implied();
+        let short = |features| {
+            LoopVectorBank::for_short_forms(
+                features,
+                [
+                    selected_instructions::SelectedInstructionKind::PackedLoad256 {
+                        byte_offset: 0,
+                    },
+                ]
+                .into_iter(),
+            )
+        };
+        assert_eq!(short(foundation), LoopVectorBank::Baseline);
+        assert_eq!(
+            LoopVectorBank::for_zmm(X86FeatureSet::EMPTY),
+            LoopVectorBank::Baseline
+        );
+        for bank in [
+            LoopVectorBank::for_zmm(foundation),
+            short(foundation.with(X86TargetFeature::Avx512vl)),
+        ] {
+            let wide = capabilities(CallingPolicy::SystemVAMD64, bank);
+            assert_eq!(
+                wide.allocatable_vector_units,
+                private.allocatable_vector_units + 16
+            );
+            assert_eq!(wide.volatile_vector_units, wide.allocatable_vector_units);
+            assert_eq!(
+                capabilities(CallingPolicy::MicrosoftX64, bank).volatile_vector_units,
+                6
+            );
+        }
+    }
+
+    #[test]
     fn constrained_candidate_view_competition_fails_closed_even_when_bank_has_headroom() {
         // Suppose only 1 vector register (e.g., XMM0 for pblendvb) is legal for a constrained vreg.
         // At 1x interleave it fits; at 2x interleave 2 simultaneous constrained vregs compete for 1 view!
@@ -759,6 +930,8 @@ mod tests {
             env.physical(),
             env.reservations(),
             true,
+            CallingPolicy::MicrosoftX64,
+            LoopVectorBank::Baseline,
         );
 
         // XMM and YMM share the same 16 architectural vector units on x86-64 (must NOT be 32!).

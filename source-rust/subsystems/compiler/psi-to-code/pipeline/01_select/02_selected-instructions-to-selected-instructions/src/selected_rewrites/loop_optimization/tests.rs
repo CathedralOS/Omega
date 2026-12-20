@@ -1198,6 +1198,7 @@ fn runtime_cpu_supports_avx2_guard_enables_widening_and_disabled_policy_refuses(
         Some(&contract),
         &environment,
         runtime_policies,
+        calling_conventions::CallingPolicy::native_for_target(environment.target()),
         true,
     );
     assert_eq!(guarded_versioned_report.widened_loops, 1);
@@ -1286,6 +1287,7 @@ fn runtime_loop_versioning_emits_probe_and_fallback_and_refuses_short_or_disable
         Some(&contract),
         &environment,
         runtime_policies,
+        calling_conventions::CallingPolicy::native_for_target(environment.target()),
         true,
     );
     assert_eq!(versioned_report.widened_loops, 1);
@@ -1321,6 +1323,7 @@ fn runtime_loop_versioning_emits_probe_and_fallback_and_refuses_short_or_disable
         Some(&contract),
         &environment,
         runtime_policies,
+        calling_conventions::CallingPolicy::native_for_target(environment.target()),
         true,
     );
     assert_eq!(short_report.widened_loops, 0);
@@ -1349,6 +1352,7 @@ fn runtime_loop_versioning_emits_probe_and_fallback_and_refuses_short_or_disable
         Some(&contract),
         &environment,
         disabled_policies,
+        calling_conventions::CallingPolicy::native_for_target(environment.target()),
         true,
     );
     assert_eq!(disabled_report.widened_loops, 0);
@@ -1376,6 +1380,7 @@ fn runtime_loop_versioning_emits_probe_and_fallback_and_refuses_short_or_disable
         Some(&contract),
         &environment,
         guaranteed_policies,
+        calling_conventions::CallingPolicy::native_for_target(environment.target()),
         true,
     );
     assert_eq!(guaranteed_report.widened_loops, 1);

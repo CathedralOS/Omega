@@ -6,10 +6,13 @@ mod loop_scalar_promotion;
 use super::*;
 use crate::selected_rewrites::rewrites::window_hazards::{UnrosteredReach, unrostered_reach};
 use calling_conventions::ValueLocation;
-use selected_instruction_analyses::loop_optimization::LoopLegalityTarget;
+use selected_instruction_analyses::allocation_legality::compute::evex_vl_eligible_registers;
+use selected_instruction_analyses::feature_availability::analyze_feature_availability;
+use selected_instruction_analyses::loop_optimization::legality::LoopVectorBank;
 use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{SelectedImageAddressReference, SelectedMemoryAccessOrigin};
 use semantic_vocabulary::{MachineId, OperationId, PlaceId, StructuralPlaceKind};
+use target::{TargetCpuFeaturePolicies, X86FeatureSet, X86TargetFeature};
 use terminal_psi::{ByteSequenceCarrier, StructuralAccess, StructuralTypeShape};
 
 /// Generation-stamped dense map keyed by `VirtualRegisterId`, tracking live
@@ -232,10 +235,18 @@ pub(super) fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<P
     places
 }
 
-fn packed_vec_load_info(kind: &SelectedInstructionKind) -> Option<(u32, u32)> {
+fn packed_vec_load_info(
+    kind: &SelectedInstructionKind,
+    features: X86FeatureSet,
+) -> Option<(u32, u32)> {
     #[allow(clippy::wildcard_enum_match_arm)]
     // Targeted packed-vector-load recognizer for LICM; other kinds return None.
     match *kind {
+        SelectedInstructionKind::PackedLoad512 { byte_offset }
+            if features.contains(X86TargetFeature::Avx512f) =>
+        {
+            Some((byte_offset, 64))
+        }
         SelectedInstructionKind::PackedLoad256 { byte_offset } => Some((byte_offset, 32)),
         SelectedInstructionKind::PackedLoad128 { byte_offset } => Some((byte_offset, 16)),
         SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset } => Some((byte_offset, 8)),
@@ -1487,15 +1498,34 @@ fn movable_header_shift(
     None
 }
 
+#[cfg(test)]
+pub(super) fn hoist_loop_invariants(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    vec128_class: RegisterClassId,
+    slot_size_of: impl Fn(LocalStorageSlotId) -> usize,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+) -> bool {
+    hoist_with_policies(
+        TargetCpuFeaturePolicies::None,
+        function,
+        environment,
+        vec128_class,
+        slot_size_of,
+        is_multi_def,
+    )
+}
+
 /// Stage 06 Loop-Invariant Code Motion (LICM):
 /// Hoists pure, non-trapping constant materializations, bit-transfers
 /// (`MaterializeI64`, `BitsToFloat32/64`, `PackedMaterializeZero`, `FrameAddress`,
-/// `AddressOffset`), and loop-invariant 4-, 8-, 16- and 32-byte vector
+/// `AddressOffset`), and loop-invariant 4-, 8-, 16-, 32- and 64-byte vector
 /// loads from provably immutable or non-aliased storage out of call-free
 /// natural loops into their unique `Jump` preheader, with CSE and a
 /// target-aware vector register pressure cap.
 /// Preserves `blocks_and_calls_unchanged` and exact `provenance` accounting.
-pub(super) fn hoist_loop_invariants(
+pub(super) fn hoist_with_policies(
+    policies: TargetCpuFeaturePolicies,
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     vec128_class: RegisterClassId,
@@ -1509,6 +1539,7 @@ pub(super) fn hoist_loop_invariants(
         &slot_size_of,
         &is_multi_def,
         Motion::Full,
+        policies,
     );
     let promoted = loop_scalar_promotion::promote_loop_scalar_fields(
         function,
@@ -1557,6 +1588,7 @@ pub(super) fn hoist_scalar_bits(
         |_| 0,
         is_multi_def,
         Motion::ScalarBits,
+        TargetCpuFeaturePolicies::None,
     )
 }
 
@@ -1567,6 +1599,7 @@ fn hoist_invariants(
     slot_size_of: impl Fn(LocalStorageSlotId) -> usize,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     motion: Motion,
+    policies: TargetCpuFeaturePolicies,
 ) -> bool {
     let num_blocks = function.blocks.len();
     if num_blocks < 2 {
@@ -1830,17 +1863,28 @@ fn hoist_invariants(
 
     let view_places = collect_borrowed_view_places(function);
     let ptr_info = build_pointer_origins(function, &is_multi_def);
-    // Hoisting can extend a value across blocks without a VL proof. Use
-    // the same unreserved, overlapping bank as the loop cost model.
-    let allocatable_vecs = usize::from(
-        LoopLegalityTarget::from_register_environment(
-            environment.target(),
-            environment.physical(),
-            environment.reservations(),
-            true,
-        )
-        .allocatable_vector_units,
-    );
+    // A guard inside the loop cannot justify executing a ZMM load in its preheader.
+    let availability = (num_vec_vregs != 0
+        && matches!(policies, TargetCpuFeaturePolicies::X86_64 { .. }))
+    .then(|| analyze_feature_availability(function, policies));
+    let eligible_short = availability
+        .as_ref()
+        .filter(|facts| {
+            function.blocks.iter().any(|block| {
+                facts
+                    .x86_features_at_block(block.id)
+                    .contains(X86TargetFeature::Avx512vl)
+            })
+        })
+        .map(|facts| {
+            evex_vl_eligible_registers(function, |block| facts.x86_features_at_block(block))
+        })
+        .unwrap_or_default();
+    let vector_capacity = |bank: LoopVectorBank| {
+        let (_, vectors) = bank.capacities(environment.physical(), environment.reservations());
+        usize::from(vectors)
+    };
+    let baseline_capacity = vector_capacity(LoopVectorBank::Baseline);
     let allocatable_gprs = gpr64_class
         .and_then(|c| environment.physical().model().class(c))
         .map_or(0, |c| c.views.len());
@@ -2140,6 +2184,27 @@ fn hoist_invariants(
             &gpr_vregs,
             num_gpr_vregs,
         );
+        let features = availability.as_ref().map_or(X86FeatureSet::EMPTY, |facts| {
+            facts.x86_features_at_block(function.blocks[preheader].id)
+        });
+        let instructions = ordered_blocks.iter().flat_map(|&index| {
+            let block = &function.blocks[index];
+            block
+                .instructions
+                .iter()
+                .chain(std::iter::once(terminator_instruction(&block.terminator)))
+        });
+        let bank = LoopVectorBank::for_loop(
+            features,
+            instructions,
+            &vector_classes[..2],
+            vector_classes[2],
+            &eligible_short,
+        );
+        let allocatable_vecs = match bank {
+            LoopVectorBank::Baseline => baseline_capacity,
+            LoopVectorBank::ShortEvex | LoopVectorBank::Zmm => vector_capacity(bank),
+        };
         let vec_headroom = allocatable_vecs
             .saturating_sub(VEC_PRESSURE_RESERVE)
             .saturating_sub(peak_live_vecs)
@@ -2229,7 +2294,8 @@ fn hoist_invariants(
                         });
                     if consumer_meta_ok
                         && !obligation_read_insts.contains(inst.id.0)
-                        && let Some((byte_offset, load_width)) = packed_vec_load_info(&inst.kind)
+                        && let Some((byte_offset, load_width)) =
+                            packed_vec_load_info(&inst.kind, features)
                         && inst.operands.len() == 2
                         && inst.operands[0].access == RegisterOperandAccess::Use
                         && inst.operands[1].access == RegisterOperandAccess::Def
@@ -2582,7 +2648,8 @@ fn hoist_invariants(
 
                     if def_and_meta_ok
                         && !obligation_read_insts.contains(inst.id.0)
-                        && let Some((byte_offset, load_width)) = packed_vec_load_info(&inst.kind)
+                        && let Some((byte_offset, load_width)) =
+                            packed_vec_load_info(&inst.kind, features)
                         && inst.operands.len() == 2
                         && inst.operands[0].access == RegisterOperandAccess::Use
                         && inst.operands[1].access == RegisterOperandAccess::Def
