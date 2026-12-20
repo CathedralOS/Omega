@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use register_model::{RegisterClass, RegisterViewId};
+use register_model::RegisterClass;
 
 use super::{fixed_views, view_candidates::CandidateViews};
 use crate::AllocationLegalityError;
@@ -15,7 +15,6 @@ pub fn compute(
     early_clobbers: &[&EarlyClobberConstraint],
     register: &VirtualLiveRange,
     class: &RegisterClass,
-    available: &[RegisterViewId],
     views: &mut CandidateViews<'_>,
 ) -> Result<Vec<VirtualEarlyClobberPointLegality>, AllocationLegalityError> {
     if early_clobbers.is_empty() {
@@ -38,7 +37,6 @@ pub fn compute(
             function_index,
             register,
             class,
-            available,
             early.block,
             early.early_point,
             fixed,

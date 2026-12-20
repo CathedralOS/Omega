@@ -93,6 +93,10 @@ impl LoopLegalityTarget {
             {
                 continue;
             }
+            // The loop cost model has no AVX-512VL proof or instruction forms.
+            if target_x86_64::X86VectorBank::requires_vl(physical, view.id) {
+                continue;
+            }
             let primary_unit = view.units[0];
             if view_is_vector(physical, view.class, view.bits) {
                 if !vector_units.contains(&primary_unit) {
@@ -505,7 +509,7 @@ fn view_is_vector(
     bits: u16,
 ) -> bool {
     // 128-bit and 256-bit SIMD views (XMM/YMM on x86-64, Q/V on AArch64) share
-    // the loop-vectorization register bank. Exclude 512-bit EVEX-only zmm16..zmm31
+    // the loop-vectorization register bank. Exclude 512-bit ZMM
     // views and floating-point control registers (MXCSR/FPCR).
     if bits > 256 {
         return false;

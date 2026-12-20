@@ -651,7 +651,7 @@ pub(super) fn declaration(
                 pointer_operand: 0,
                 byte_count: 16,
             },
-            crate::encoder_resolved(4, Some(10)),
+            crate::encoder_resolved(4, Some(11)),
         ),
         Semantic::PackedStore128 => (
             MachineMemoryEffect::PackedVectorStoreBytesV1,
@@ -662,7 +662,7 @@ pub(super) fn declaration(
                 pointer_operand: 0,
                 byte_count: 16,
             },
-            crate::encoder_resolved(4, Some(10)),
+            crate::encoder_resolved(4, Some(11)),
         ),
         Semantic::PackedLoad512 => (
             MachineMemoryEffect::PackedVectorLoadBytesV1,
@@ -684,7 +684,7 @@ pub(super) fn declaration(
                 pointer_operand: 0,
                 byte_count: 32,
             },
-            crate::encoder_resolved(4, Some(10)),
+            crate::encoder_resolved(4, Some(11)),
         ),
         Semantic::PackedStore512 => (
             MachineMemoryEffect::PackedVectorStoreBytesV1,
@@ -706,7 +706,7 @@ pub(super) fn declaration(
                 pointer_operand: 0,
                 byte_count: 32,
             },
-            crate::encoder_resolved(4, Some(10)),
+            crate::encoder_resolved(4, Some(11)),
         ),
         Semantic::PackedBroadcastLoad64To256 | Semantic::PackedBroadcastLoad128To256 => (
             MachineMemoryEffect::PackedVectorLoadBytesV1,

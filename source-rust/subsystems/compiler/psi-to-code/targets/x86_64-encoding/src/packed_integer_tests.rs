@@ -1840,7 +1840,7 @@ fn avx2_int256_instructions_round_trip() {
             count: 32,
         },
         VpaddwYmm {
-            destination_ymm: 16,
+            destination_ymm: 32,
             left_ymm: 0,
             right_ymm: 1,
         },
@@ -1945,6 +1945,7 @@ fn evex_ymm_byte_dot_round_trips_only_unmasked_register_forms() {
         (1, 13, 3, [0x62, 0xf2, 0x15, 0x28, 0x50, 0xcb]),
         (1, 2, 14, [0x62, 0xd2, 0x6d, 0x28, 0x50, 0xce]),
         (8, 9, 15, [0x62, 0x52, 0x35, 0x28, 0x50, 0xc7]),
+        (24, 25, 31, [0x62, 0x02, 0x35, 0x20, 0x50, 0xc7]),
     ] {
         assert_eq!(
             encode_check(EvexVpdpbusdYmm {
@@ -1959,12 +1960,9 @@ fn evex_ymm_byte_dot_round_trips_only_unmasked_register_forms() {
     let canonical = [0x62, 0xf2, 0x6d, 0x28, 0x50, 0xcb];
     for (byte_index, changed_bits) in [
         (1, 0x01),
-        (1, 0x10),
-        (1, 0x40),
         (2, 0x01),
         (2, 0x80),
         (3, 0x01),
-        (3, 0x08),
         (3, 0x10),
         (3, 0x20),
         (3, 0x40),
@@ -2034,7 +2032,7 @@ fn evex_integer_forms_preserve_register_extensions_and_reject_bad_prefixes() {
             source_zmm: register,
             high: true,
         });
-        for lane in [ZmmLane::Byte, ZmmLane::Word, ZmmLane::Dword] {
+        for lane in [ZmmLane::Byte, ZmmLane::Word, ZmmLane::Dword, ZmmLane::Qword] {
             round_trip(BroadcastGprZmm {
                 lane,
                 destination_zmm: register,
@@ -2071,6 +2069,109 @@ fn evex_integer_forms_preserve_register_extensions_and_reject_bad_prefixes() {
 
 #[test]
 fn evex_integer_opcodes_pin_high_register_forms() {
+    assert_eq!(
+        encode_check(LoadIntegerZmm {
+            lane: ZmmLane::Qword,
+            destination_zmm: 31,
+            base: 4,
+            displacement: 128
+        }),
+        [0x62, 0x61, 0xfe, 0x48, 0x6f, 0xbc, 0x24, 128, 0, 0, 0]
+    );
+    assert_eq!(
+        encode_check(VmovupsYmmStore {
+            source_ymm: 16,
+            base: 4,
+            disp: -64
+        }),
+        [
+            0x62, 0xe1, 0x7e, 0x28, 0x7f, 0x84, 0x24, 0xc0, 0xff, 0xff, 0xff
+        ]
+    );
+    assert_eq!(encode_check(Vzeroupper), [0xc5, 0xf8, 0x77]);
+    // VZEROALL also clears the low halves and is not a cleanup substitute.
+    assert!(Instruction::decode(&[0xc5, 0xfc, 0x77]).is_none());
+    for register in 0..32 {
+        for other in 0..32 {
+            let left = (register + other) & 31;
+            for instruction in [
+                VpaddwYmm {
+                    destination_ymm: register,
+                    left_ymm: left,
+                    right_ymm: other,
+                },
+                Vaddps {
+                    destination_xmm: register,
+                    left_xmm: left,
+                    right_xmm: other,
+                },
+                BinaryZmm {
+                    operation: ZmmBinary::AddWord,
+                    destination_zmm: register,
+                    left_zmm: left,
+                    right_zmm: other,
+                },
+            ] {
+                let bytes = encode_check(instruction);
+                assert_eq!(
+                    bytes[0] == 0x62,
+                    matches!(instruction, BinaryZmm { .. }) || (register | left | other) >= 16
+                );
+            }
+        }
+    }
+    for register in 16..32 {
+        for base in [4, 5, 12, 13] {
+            for disp in [-2048, 0, 64, 4096] {
+                for instruction in [
+                    VmovdquLoad {
+                        destination_xmm: register,
+                        base,
+                        disp,
+                    },
+                    VmovdquStore {
+                        source_xmm: register,
+                        base,
+                        disp,
+                    },
+                    VmovupsYmmLoad {
+                        destination_ymm: register,
+                        base,
+                        disp,
+                    },
+                    VmovupsYmmStore {
+                        source_ymm: register,
+                        base,
+                        disp,
+                    },
+                    LoadIntegerZmm {
+                        lane: ZmmLane::Qword,
+                        destination_zmm: register,
+                        base,
+                        displacement: disp,
+                    },
+                    StoreIntegerZmm {
+                        lane: ZmmLane::Qword,
+                        source_zmm: register,
+                        base,
+                        displacement: disp,
+                    },
+                    VmovupsLoadZmm {
+                        destination_zmm: register,
+                        base,
+                        displacement: disp,
+                    },
+                    VmovupsStoreZmm {
+                        source_zmm: register,
+                        base,
+                        displacement: disp,
+                    },
+                ] {
+                    assert_eq!(encode_check(instruction)[0], 0x62);
+                }
+            }
+        }
+    }
     for (instruction, expected) in [
         (
             BinaryZmm {

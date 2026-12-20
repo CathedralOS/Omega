@@ -2,6 +2,8 @@
 // identities and dispatches per-function legality across the worker pool.
 
 mod early_clobbers;
+mod evex;
+pub(crate) use evex::EvexVl;
 mod fixed_views;
 mod function;
 mod live_points;
@@ -45,6 +47,7 @@ pub(crate) fn compute_terminal_allocation_legality(
     if environment != register_environment {
         return Err(AllocationLegalityError::RootMismatch);
     }
+    let evex = EvexVl::new(&ranges.plan().selected);
     let compute_one = |(function_index, live_ranges): (
         usize,
         &std::sync::Arc<selected_instructions::FunctionLiveRanges>,
@@ -52,6 +55,7 @@ pub(crate) fn compute_terminal_allocation_legality(
         function::compute_reusing(
             function_index,
             live_ranges,
+            &evex.eligible(function_index),
             availability,
             physical,
             reservations,

@@ -24,6 +24,7 @@ fn operands(
     };
     let float_reg = target_x86_64::X86VectorBank::Xmm
         .encoding(physical, float)
+        .filter(|&index| index < 16)
         .ok_or(Error::UnknownOrNonGpr64View(float))?;
     Ok((
         float_reg,

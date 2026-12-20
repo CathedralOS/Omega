@@ -65,6 +65,7 @@ fn resolve_xmm(
 ) -> Result<u8, Error> {
     target_x86_64::X86VectorBank::Xmm
         .encoding(physical, view_id)
+        .filter(|&index| index < 16)
         .ok_or(Error::UnknownOrNonGpr64View(view_id))
 }
 

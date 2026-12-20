@@ -80,7 +80,7 @@ pub fn encode_planned_system_v_amd64_frame_protocol(
     }
     for slot in mov_slots {
         if let Some(xmm) = xmm_register_code(model, slot.view)? {
-            if slot.size_bytes != 16 {
+            if xmm >= 16 || slot.size_bytes != 16 {
                 return Err(X86_64FrameProtocolError::NonCanonicalSlots);
             }
             let offset = i32::try_from(slot.offset_bytes)
@@ -109,7 +109,7 @@ pub fn encode_planned_system_v_amd64_frame_protocol(
     }
     for slot in mov_slots.iter().rev() {
         if let Some(xmm) = xmm_register_code(model, slot.view)? {
-            if slot.size_bytes != 16 {
+            if xmm >= 16 || slot.size_bytes != 16 {
                 return Err(X86_64FrameProtocolError::NonCanonicalSlots);
             }
             let offset = i32::try_from(slot.offset_bytes)
@@ -427,7 +427,32 @@ fn encode_memory_signed(
     }
     let mut bytes = Vec::with_capacity(12);
     if let Some(number) = xmm_register_code(model, view)? {
-        append_xmm_memory_signed(&mut bytes, number, base, displacement, byte_size, load)?;
+        if number >= 16 {
+            use crate::x86_64_encoding::packed_integer::Instruction;
+            if byte_size != 16 {
+                return Err(X86_64FrameProtocolError::UnsupportedTransferWidth(
+                    byte_size,
+                ));
+            }
+            let transfer = if load {
+                Instruction::VmovdquLoad {
+                    destination_xmm: number,
+                    base,
+                    disp: displacement,
+                }
+            } else {
+                Instruction::VmovdquStore {
+                    source_xmm: number,
+                    base,
+                    disp: displacement,
+                }
+            };
+            transfer
+                .encode(&mut bytes)
+                .ok_or(X86_64FrameProtocolError::UnknownOrUnsupportedView(view))?;
+        } else {
+            append_xmm_memory_signed(&mut bytes, number, base, displacement, byte_size, load)?;
+        }
         return Ok(bytes);
     }
     let register = register_code(model, view)?;

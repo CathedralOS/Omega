@@ -6,6 +6,7 @@ mod loop_scalar_promotion;
 use super::*;
 use crate::selected_rewrites::rewrites::window_hazards::{UnrosteredReach, unrostered_reach};
 use calling_conventions::ValueLocation;
+use selected_instruction_analyses::loop_optimization::LoopLegalityTarget;
 use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{SelectedImageAddressReference, SelectedMemoryAccessOrigin};
 use semantic_vocabulary::{MachineId, OperationId, PlaceId, StructuralPlaceKind};
@@ -1829,18 +1830,17 @@ fn hoist_invariants(
 
     let view_places = collect_borrowed_view_places(function);
     let ptr_info = build_pointer_origins(function, &is_multi_def);
-    let allocatable_vecs = vector_classes
-        .into_iter()
-        .flatten()
-        .map(|class| {
-            environment
-                .physical()
-                .model()
-                .class(class)
-                .map_or(0, |info| info.views.len())
-        })
-        .min()
-        .unwrap_or(0);
+    // Hoisting can extend a value across blocks without a VL proof. Use
+    // the same unreserved, overlapping bank as the loop cost model.
+    let allocatable_vecs = usize::from(
+        LoopLegalityTarget::from_register_environment(
+            environment.target(),
+            environment.physical(),
+            environment.reservations(),
+            true,
+        )
+        .allocatable_vector_units,
+    );
     let allocatable_gprs = gpr64_class
         .and_then(|c| environment.physical().model().class(c))
         .map_or(0, |c| c.views.len());

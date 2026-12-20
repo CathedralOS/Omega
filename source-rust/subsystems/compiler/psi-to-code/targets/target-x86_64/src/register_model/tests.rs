@@ -135,29 +135,35 @@ fn microsoft_direct_aggregate_rows_preserve_positional_arguments_and_volatile_un
 }
 
 #[test]
-fn zmm_bank_is_volatile_and_disjoint_from_win64_saves_and_vzeroupper() {
+fn vector_aliases_track_abi_saves_and_vzeroupper() {
     let model = crate::validated_x86_64_physical_register_model();
     let catalog = x86_64_register_constraint_catalog(model);
     let call = row(&catalog, x86_64_microsoft_aggregate_call_keys()[0]);
     let clear = row(&catalog, crate::X86_64_VZEROUPPER);
-    for index in 16..32 {
-        let view = model.model().view_named(&format!("zmm{index}")).unwrap();
-        assert_eq!(
-            crate::X86VectorBank::Zmm.encoding(model, view.id),
-            Some(index)
-        );
-        assert_eq!(crate::X86VectorBank::Ymm.encoding(model, view.id), None);
-        assert_eq!(crate::X86VectorBank::Xmm.encoding(model, view.id), None);
-        for unit in &view.units {
-            assert!(call.clobbers.contains(unit));
-            assert!(!clear.clobbers.contains(unit));
+    let sysv = x86_64_preservation_convention_for_target(model, NativeTarget::linux_x64()).unwrap();
+    let windows =
+        x86_64_preservation_convention_for_target(model, NativeTarget::windows_x64()).unwrap();
+    use crate::X86VectorBank::{Xmm, Ymm, Zmm};
+    for index in 0..32 {
+        let full = model.model().view_named(&format!("zmm{index}")).unwrap();
+        assert_eq!(full.units.len(), 3);
+        for (bank, prefix, count) in [(Xmm, "xmm", 1), (Ymm, "ymm", 2), (Zmm, "zmm", 3)] {
+            let view = model
+                .model()
+                .view_named(&format!("{prefix}{index}"))
+                .unwrap();
+            assert_eq!(bank.encoding(model, view.id), Some(index));
+            assert_eq!(view.units, full.units[..count]);
+            if index >= 16 {
+                assert_eq!(view.write_units, full.units);
+            }
         }
-    }
-    for index in 6..16 {
-        let low = model.model().view_named(&format!("xmm{index}")).unwrap();
-        for unit in &low.units {
-            assert!(!call.clobbers.contains(unit));
-            assert!(!clear.clobbers.contains(unit));
+        for (lane, unit) in full.units.iter().enumerate() {
+            let preserved = (6..16).contains(&index) && lane == 0;
+            assert!(sysv.caller_saved.contains(unit));
+            assert_eq!(windows.callee_saved.contains(unit), preserved);
+            assert_eq!(call.clobbers.contains(unit), !preserved);
+            assert_eq!(clear.clobbers.contains(unit), index < 16 && lane != 0);
         }
     }
 }

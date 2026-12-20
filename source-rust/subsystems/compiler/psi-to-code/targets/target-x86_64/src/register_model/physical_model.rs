@@ -51,6 +51,12 @@ pub(crate) const VIEW_CONTROL_FLAGS: RegisterViewId = RegisterViewId(86);
 pub(crate) const VIEW_RIP: RegisterViewId = RegisterViewId(87);
 pub(crate) const VIEW_MXCSR: RegisterViewId = RegisterViewId(88);
 pub(crate) const VIEW_YMM0_BASE: u16 = 89;
+// Keep the original EVEX bank first so leaf functions use volatile ZMMs
+// before they need to share registers with low XMM/YMM values.
+const VIEW_ZMM16_BASE: u16 = VIEW_YMM0_BASE + 16;
+pub(crate) const VIEW_ZMM0_BASE: u16 = VIEW_ZMM16_BASE + 16;
+const VIEW_XMM16_BASE: u16 = VIEW_ZMM0_BASE + 16;
+const VIEW_YMM16_BASE: u16 = VIEW_XMM16_BASE + 16;
 
 const GPR_RBX: usize = 1;
 const GPR_RSI: usize = 4;
@@ -150,6 +156,12 @@ pub enum X86VectorBank {
 }
 
 impl X86VectorBank {
+    /// The short views of the high bank require an EVEX.VL encoding.
+    pub fn requires_vl(model: &ValidatedPhysicalRegisterModel, id: RegisterViewId) -> bool {
+        (VIEW_XMM16_BASE..VIEW_YMM16_BASE + 16).contains(&id.0)
+            && model.identity() == canonical_x86_64_physical_register_model_identity()
+    }
+
     pub fn encoding(
         self,
         model: &ValidatedPhysicalRegisterModel,
@@ -159,15 +171,21 @@ impl X86VectorBank {
             return None;
         }
         let view = model.model().view(id)?;
-        let (class, base, indices) = match self {
-            Self::Xmm => (VECTOR128, VIEW_XMM0_BASE, 0..16),
-            Self::Ymm => (VECTOR256, VIEW_YMM0_BASE, 0..16),
-            // `zmm16..zmm31` are appended immediately after `ymm0..ymm15`, so
-            // subtracting `VIEW_YMM0_BASE` yields their architectural encoding 16..32.
-            Self::Zmm => (VECTOR512, VIEW_YMM0_BASE, 16..32),
+        let (class, low, high) = match self {
+            Self::Xmm => (VECTOR128, VIEW_XMM0_BASE, VIEW_XMM16_BASE),
+            Self::Ymm => (VECTOR256, VIEW_YMM0_BASE, VIEW_YMM16_BASE),
+            Self::Zmm => (VECTOR512, VIEW_ZMM0_BASE, VIEW_ZMM16_BASE),
         };
-        let index = u8::try_from(id.0.checked_sub(base)?).ok()?;
-        (view.class == class && view.allocatable && indices.contains(&index)).then_some(index)
+        if view.class != class || !view.allocatable {
+            return None;
+        }
+        if (low..low + 16).contains(&id.0) {
+            Some((id.0 - low) as u8)
+        } else if (high..high + 16).contains(&id.0) {
+            Some((id.0 - high) as u8 + 16)
+        } else {
+            None
+        }
     }
 }
 
@@ -226,6 +244,9 @@ pub fn x86_64_fixed_register_view(
         MachineRegister::X86R15 => VIEW_R15,
         MachineRegister::X86Xmm(index @ 0..=15) => {
             RegisterViewId(VIEW_XMM0_BASE + u16::from(index))
+        }
+        MachineRegister::X86Xmm(index @ 16..=31) => {
+            RegisterViewId(VIEW_XMM16_BASE + u16::from(index - 16))
         }
         MachineRegister::X86Xmm(_)
         | MachineRegister::Aarch64X(_)
@@ -352,31 +373,30 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
         }
         gpr_units[slot] = lanes;
     }
-    let mut vector_units = [RegisterUnitId(0); 16];
-    let mut vector_high_units = [RegisterUnitId(0); 16];
-    for index in 0..16 {
-        let name = format!("xmm{index}");
-        let low = builder.unit(
-            format!("{name}.bits0_127"),
-            128,
-            RegisterUnitKind::VectorLane,
-        );
-        let high = builder.unit(
-            format!("ymm{index}.bits128_255"),
-            128,
-            RegisterUnitKind::VectorLane,
-        );
-        builder.view(
-            name,
-            VECTOR128,
-            vec![low],
-            vec![low],
-            128,
-            RegisterWriteSemantics::ExactView,
-            true,
-        );
-        vector_units[index] = low;
-        vector_high_units[index] = high;
+    let mut lanes = [[RegisterUnitId(0); 3]; 32];
+    for (index, units) in lanes.iter_mut().enumerate() {
+        for (unit, (prefix, range, bits)) in units.iter_mut().zip([
+            ("xmm", "0_127", 128),
+            ("ymm", "128_255", 128),
+            ("zmm", "256_511", 256),
+        ]) {
+            *unit = builder.unit(
+                format!("{prefix}{index}.bits{range}"),
+                bits,
+                RegisterUnitKind::VectorLane,
+            );
+        }
+        if index < 16 {
+            builder.view(
+                format!("xmm{index}"),
+                VECTOR128,
+                units[..1].to_vec(),
+                units[..1].to_vec(),
+                128,
+                RegisterWriteSemantics::ExactView,
+                true,
+            );
+        }
     }
     // Split `rflags` into condition and control units so ALU/spill flag clobbers
     // do not interfere with live privileged control flags (IF, DF, etc.).
@@ -425,41 +445,41 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
         RegisterWriteSemantics::InstructionDefined,
         false,
     );
-    for index in 0..16 {
-        let low = vector_units[index];
-        let high = vector_high_units[index];
+    for (index, units) in lanes[..16].iter().enumerate() {
         builder.view(
             format!("ymm{index}"),
             VECTOR256,
-            vec![low, high],
-            vec![low, high],
+            units[..2].to_vec(),
+            units[..2].to_vec(),
             256,
             RegisterWriteSemantics::ExactView,
             true,
         );
     }
-
-    // EVEX-only registers are volatile on both ABIs and disjoint from
-    // the legacy XMM/YMM bank, including implicit scratch and vzeroupper.
-    // Win64 preserves only the low 128 bits of xmm6..15. A future AVX-512VL
-    // bank needs overlapping 128/256/512 units for each high register, with
-    // upper-zero writes, call clobbers and EVEX-only constraints on every
-    // use (including copies and spills). VEX cannot name registers 16..31.
-    for index in 16..32 {
-        let unit = builder.unit(
-            format!("zmm{index}.bits0_511"),
-            512,
-            RegisterUnitKind::VectorLane,
-        );
+    for index in (16..32).chain(0..16) {
         builder.view(
             format!("zmm{index}"),
             VECTOR512,
-            vec![unit],
-            vec![unit],
+            lanes[index].to_vec(),
+            lanes[index].to_vec(),
             512,
             RegisterWriteSemantics::ExactView,
             true,
         );
+    }
+    // Every short write to a high register is EVEX and clears all upper lanes.
+    for (prefix, class, count, bits) in [("xmm", VECTOR128, 1, 128), ("ymm", VECTOR256, 2, 256)] {
+        for (index, units) in lanes.iter().enumerate().skip(16) {
+            builder.view(
+                format!("{prefix}{index}"),
+                class,
+                units[..count].to_vec(),
+                units.to_vec(),
+                bits,
+                RegisterWriteSemantics::ZeroExtendsParent,
+                true,
+            );
+        }
     }
     let all_units = builder.unit_ids();
     let rsp = gpr_units[GPR_RSP].to_vec();
@@ -480,7 +500,7 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
     ] {
         microsoft_callee.extend_from_slice(&gpr_units[slot]);
     }
-    microsoft_callee.extend_from_slice(&vector_units[6..]);
+    microsoft_callee.extend(lanes[6..16].iter().map(|units| units[0]));
     let microsoft_caller = complement(&all_units, &fixed, &microsoft_callee);
 
     let conventions = vec![

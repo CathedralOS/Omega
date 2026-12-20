@@ -63,7 +63,11 @@ pub fn units_of(names: &[&str]) -> Vec<RegisterUnitId> {
 pub fn ymm_high_units() -> Vec<RegisterUnitId> {
     let views = &physical_model::x86_64_physical_register_model_ref().views;
     (0..16u16)
-        .map(|index| views[usize::from(physical_model::VIEW_YMM0_BASE + index)].units[1])
+        .flat_map(|index| {
+            views[usize::from(physical_model::VIEW_ZMM0_BASE + index)].units[1..]
+                .iter()
+                .copied()
+        })
         .collect()
 }
 

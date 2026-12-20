@@ -1151,13 +1151,10 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedMaterializeZero256
         | Semantic::PackedAddI16x8Reg
         | Semantic::PackedSubI16x8Reg
-        | Semantic::PackedNarrowI16x8ToU8x8SaturatingReg
-        | Semantic::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg
         | Semantic::PackedAddU8x16Reg
         | Semantic::PackedUnpackLowBytesU8x16Reg
         | Semantic::PackedUnpackHighBytesU8x16Reg
         | Semantic::PackedMinI16x8Reg
-        | Semantic::PackedCmpGtI16x8Reg
         | Semantic::PackedBitAndI16x8Reg
         | Semantic::PackedBitAndNotI16x8Reg
         | Semantic::PackedAddU32x4Reg
@@ -1175,7 +1172,6 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedMinU32x8Reg
         | Semantic::PackedMaxU32x8Reg
         | Semantic::PackedMaxI16x16Reg
-        | Semantic::PackedCmpGtI16x16Reg
         | Semantic::PackedAndNotU8x32Reg
         | Semantic::PackedSubI16x16Reg
         | Semantic::PackedMulI16x16Reg
@@ -1196,7 +1192,6 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedMinU8x32Reg
         | Semantic::PackedShuffleBytesU8x32Reg
         | Semantic::PackedMaxU8x32Reg
-        | Semantic::PackedEqualU8x32Reg
         | Semantic::PackedUnpackLowWordsI16x16Reg
         | Semantic::PackedUnpackHighWordsI16x16Reg
         | Semantic::PackedPackInLanesI32x8ToI16x16Reg
@@ -1205,18 +1200,13 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedUnpackLowQuadwordsI16x16Reg
         | Semantic::PackedUnpackHighQuadwordsI16x16Reg
         | Semantic::PackedNarrowPairInLanesI16x16ToU8x32Reg
-        | Semantic::PackedCmpEqU8x16Reg
-        | Semantic::PackedCmpGtI8x16Reg
         | Semantic::PackedBitAndU8x16Reg
         | Semantic::PackedBitAndU32x4Reg
-        | Semantic::PackedBitAndNotU32x4Reg
         | Semantic::PackedBitXorU32x4Reg
         | Semantic::PackedBitOrU32x4Reg
         | Semantic::PackedSubU8x16Reg
         | Semantic::PackedMinU8x16Reg
         | Semantic::PackedMaxU8x16Reg
-        | Semantic::PackedCmpEqU32x4Reg
-        | Semantic::PackedCmpGtI32x4Reg
         | Semantic::PackedDivF32x4Reg
         | Semantic::PackedAddF64x2Reg
         | Semantic::PackedSubF64x2Reg
@@ -1226,7 +1216,6 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedAddU64x2Reg
         | Semantic::PackedSubU64x2Reg
         | Semantic::PackedMaxI16x8Reg
-        | Semantic::PackedCmpEqI16x8Reg
         | Semantic::PackedSaturatingAddU8x16Reg
         | Semantic::PackedSaturatingSubU8x16Reg
         | Semantic::PackedSaturatingAddI8x16Reg
@@ -1241,7 +1230,18 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedMulAddWordsToI32x4Reg
         | Semantic::PackedMulAddBytesU8I8SatToI16x8Reg
         | Semantic::PackedSubF32x4Reg
-        | Semantic::PackedMulF32x4Reg
+        | Semantic::PackedMulF32x4Reg => crate::encoder_resolved(4, Some(6)),
+        Semantic::PackedNarrowI16x8ToU8x8SaturatingReg
+        | Semantic::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg
+        | Semantic::PackedCmpGtI16x8Reg
+        | Semantic::PackedCmpGtI16x16Reg
+        | Semantic::PackedEqualU8x32Reg
+        | Semantic::PackedCmpEqU8x16Reg
+        | Semantic::PackedCmpGtI8x16Reg
+        | Semantic::PackedBitAndNotU32x4Reg
+        | Semantic::PackedCmpEqU32x4Reg
+        | Semantic::PackedCmpGtI32x4Reg
+        | Semantic::PackedCmpEqI16x8Reg
         | Semantic::PackedSqrtF32x4Reg
         | Semantic::PackedSqrtF64x2Reg
         | Semantic::PackedConvertI32x4ToF32x4Reg => crate::encoder_resolved(4, Some(5)),
@@ -1305,10 +1305,10 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedShuffleGeneralI16x8Reg => crate::encoder_resolved(84, Some(101)),
         Semantic::PackedMulI16x8Reg
         | Semantic::PackedBitOrU8x16Reg
-        | Semantic::PackedMovemaskU8x16Reg
+        | Semantic::PackedSubI32x4Reg => crate::encoder_resolved(4, Some(6)),
+        Semantic::PackedMovemaskU8x16Reg
         | Semantic::PackedMovemaskU32x4Reg
         | Semantic::PackedMovemaskU64x2Reg
-        | Semantic::PackedSubI32x4Reg
         | Semantic::PackedPackI32x4PairToI16x8SaturatingReg
         | Semantic::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg
         | Semantic::PackedNarrowPairI16x8ToU8x16SaturatingReg => {
@@ -1357,23 +1357,25 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedMinI32x4Reg
         | Semantic::PackedMaxI32x4Reg
         | Semantic::PackedMinU32x4Reg
-        | Semantic::PackedMaxU32x4Reg
-        | Semantic::PackedCmpEqU64x2Reg
-        | Semantic::PackedCmpGtI64x2Reg => crate::encoder_resolved(5, Some(5)),
+        | Semantic::PackedMaxU32x4Reg => crate::encoder_resolved(5, Some(6)),
+        Semantic::PackedCmpEqU64x2Reg | Semantic::PackedCmpGtI64x2Reg => {
+            crate::encoder_resolved(5, Some(5))
+        }
         Semantic::PackedTblU8x16Reg => crate::encoder_resolved(30, Some(36)),
         Semantic::PackedSanitizeTblIndicesU8x16Reg => crate::encoder_resolved(25, Some(31)),
-        Semantic::PackedTblU8x16RawReg
-        | Semantic::PackedMulHighRoundScaleI16x8RawReg
-        | Semantic::PackedMulHighRoundScaleI16x16RawReg => crate::encoder_resolved(5, Some(5)),
+        Semantic::PackedMulHighRoundScaleI16x16RawReg => crate::encoder_resolved(5, Some(6)),
+        Semantic::PackedTblU8x16RawReg | Semantic::PackedMulHighRoundScaleI16x8RawReg => {
+            crate::encoder_resolved(5, Some(5))
+        }
         Semantic::PackedAlignRightBytesU8x16Reg => Size::ExactBytes(6),
         Semantic::PackedCopy128Reg | Semantic::PackedCopy256Reg => {
-            crate::encoder_resolved(0, Some(5))
+            crate::encoder_resolved(0, Some(6))
         }
         Semantic::VZeroUpper => Size::ExactBytes(3),
+        Semantic::PackedMulI32x8Reg | Semantic::PackedMinI32x8Reg | Semantic::PackedMaxI32x8Reg => {
+            crate::encoder_resolved(5, Some(6))
+        }
         Semantic::PackedSplatF32x8Reg
-        | Semantic::PackedMulI32x8Reg
-        | Semantic::PackedMinI32x8Reg
-        | Semantic::PackedMaxI32x8Reg
         | Semantic::PackedPermuteVarI32x8Reg
         | Semantic::PackedWidenU8x16ToI16x16Reg
         | Semantic::PackedWidenI16x8ToI32x8Reg
