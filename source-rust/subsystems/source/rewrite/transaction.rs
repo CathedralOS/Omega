@@ -242,21 +242,88 @@ fn resolve_target_within_root(
     Ok(canonical_target)
 }
 
-fn read_regular_backup(path: &Path) -> Result<Vec<u8>, String> {
-    let mut file = open_regular_file(path, "rewrite recovery backup").map_err(|error| {
-        format!(
-            "cannot read rewrite recovery backup {}: {error}",
-            path.display()
-        )
-    })?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).map_err(|error| {
-        format!(
-            "cannot read rewrite recovery backup {}: {error}",
-            path.display()
-        )
-    })?;
-    Ok(bytes)
+struct RecoveryEntry<'manifest> {
+    backup_name: &'manifest str,
+    target: PathBuf,
+}
+
+fn recovery_entries<'manifest>(
+    manifest: &'manifest str,
+    manifest_path: &Path,
+    canonical_root: &Path,
+    canonical_journal: &Path,
+) -> Result<Vec<RecoveryEntry<'manifest>>, String> {
+    let lines = manifest.lines().filter(|line| !line.is_empty());
+    let count = lines.clone().count();
+    if count == 0 {
+        return Err(format!(
+            "corrupted rewrite recovery manifest {}: manifest contains no entries",
+            manifest_path.display()
+        ));
+    }
+    let mut entries = Vec::with_capacity(count);
+    let mut seen_backups = HashSet::with_capacity(count);
+    for line in lines {
+        let Some((backup_name, target_path)) = parse_manifest_entry(line) else {
+            return Err(format!(
+                "corrupted rewrite recovery manifest entry in {}",
+                manifest_path.display()
+            ));
+        };
+        if !seen_backups.insert(backup_name) {
+            return Err(format!(
+                "corrupted rewrite recovery manifest entry in {}: duplicate backup {backup_name}",
+                manifest_path.display()
+            ));
+        }
+        // Committed journals use absolute paths. Resolve relative rows from the
+        // same writable root even when recovery runs from another directory.
+        let path = Path::new(target_path);
+        let rooted;
+        let path = if path.is_absolute() {
+            path
+        } else {
+            rooted = canonical_root.join(path);
+            &rooted
+        };
+        let target = resolve_target_within_root(canonical_root, canonical_journal, path, false)
+            .map_err(|error| {
+                format!(
+                    "corrupted rewrite recovery manifest entry in {}: {error}",
+                    manifest_path.display()
+                )
+            })?;
+        entries.push(RecoveryEntry {
+            backup_name,
+            target,
+        });
+    }
+    drop(seen_backups);
+
+    // Borrow the canonical paths once the rows have their final storage.
+    let mut seen_targets = HashSet::with_capacity(count);
+    for entry in &entries {
+        if !seen_targets.insert(&entry.target) {
+            return Err(format!(
+                "corrupted rewrite recovery manifest entry in {}: duplicate target {}",
+                manifest_path.display(),
+                entry.target.display()
+            ));
+        }
+    }
+    Ok(entries)
+}
+
+fn append_regular_backup(path: &Path, originals: &mut Vec<u8>) -> Result<(), String> {
+    open_regular_file(path, "rewrite recovery backup")
+        .and_then(|mut file| file.read_to_end(originals))
+        .map_err(|error| {
+            format!(
+                "cannot read rewrite recovery backup {}: {error}",
+                path.display()
+            )
+        })?;
+    Ok(())
 }
 
 /// Roll back an interrupted rewrite transaction from its durable journal,
@@ -313,62 +380,27 @@ pub fn rollback_recovery_journal(root_dir: &Path) -> Result<usize, String> {
             )
         })?;
 
-    // Validate every manifest entry, verify target containment under `root_dir`,
-    // and load every backup before modifying any target file on disk.
-    let mut planned_restorations: Vec<(PathBuf, Vec<u8>)> = Vec::new();
-    let mut seen_targets: HashSet<PathBuf> = HashSet::new();
-    let mut seen_backups: HashSet<&str> = HashSet::new();
+    let entries = recovery_entries(
+        &manifest,
+        &manifest_path,
+        &canonical_root,
+        &canonical_journal,
+    )?;
+
+    // Read all originals before writing any target. Each pair of adjacent
+    // offsets bounds one file, including empty files with equal offsets.
+    let mut originals = Vec::new();
+    let mut offsets = Vec::with_capacity(entries.len() + 1);
     let mut backup_path = canonical_journal.clone();
-    for line in manifest.lines() {
-        if line.is_empty() {
-            continue;
-        }
-        let Some((backup_name, target_path)) = parse_manifest_entry(line) else {
-            return Err(format!(
-                "corrupted rewrite recovery manifest entry in {}",
-                manifest_path.display()
-            ));
-        };
-        if !seen_backups.insert(backup_name) {
-            return Err(format!(
-                "corrupted rewrite recovery manifest entry in {}: duplicate backup {backup_name}",
-                manifest_path.display()
-            ));
-        }
-        let canonical_target = resolve_target_within_root(
-            &canonical_root,
-            &canonical_journal,
-            Path::new(target_path),
-            false,
-        )
-        .map_err(|error| {
-            format!(
-                "corrupted rewrite recovery manifest entry in {}: {error}",
-                manifest_path.display()
-            )
-        })?;
-        if !seen_targets.insert(canonical_target.clone()) {
-            return Err(format!(
-                "corrupted rewrite recovery manifest entry in {}: duplicate target {target_path}",
-                manifest_path.display()
-            ));
-        }
-        backup_path.push(backup_name);
-        let original_bytes = read_regular_backup(&backup_path)?;
+    offsets.push(0);
+    for entry in &entries {
+        backup_path.push(entry.backup_name);
+        append_regular_backup(&backup_path, &mut originals)?;
+        offsets.push(originals.len());
         backup_path.pop();
-        planned_restorations.push((canonical_target, original_bytes));
     }
-
-    if planned_restorations.is_empty() {
-        return Err(format!(
-            "corrupted rewrite recovery manifest {}: manifest contains no entries",
-            manifest_path.display()
-        ));
-    }
-
-    let restored = planned_restorations.len();
-    for (canonical_target, original_bytes) in &planned_restorations {
-        write_and_sync_atomic(canonical_target, original_bytes)?;
+    for (entry, bounds) in entries.iter().zip(offsets.windows(2)) {
+        write_and_sync_atomic(&entry.target, &originals[bounds[0]..bounds[1]])?;
     }
     fs::remove_dir_all(&canonical_journal).map_err(|error| {
         format!(
@@ -376,7 +408,7 @@ pub fn rollback_recovery_journal(root_dir: &Path) -> Result<usize, String> {
             canonical_journal.display()
         )
     })?;
-    Ok(restored)
+    Ok(entries.len())
 }
 
 /// Commit a set of validated file rewrites as one logical transaction:

@@ -511,6 +511,15 @@ public machine test_transaction_manifest_roundtrip_and_refusals(
     let crlf_manifest: [u8; 29] = "\r\nbackup_000007.orig\ta.omg\r\n\n";
     require_true(|txn|::parse_manifest_entries(@crlf_manifest[..], @mutable workspace.manifest) == |txn|::TXN_OK);
     require_true(workspace.manifest.entry_count == 1u64);
+
+    // Only CRLF can consume a carriage return. An ordinary final row needs no newline.
+    let interrupted: [u8; 49] = "one\tsingle.omg\r\n\r\ntwo\tempty.omg\nend\tsrc/last.omg\r";
+    require_true(|txn|::parse_manifest_entries(@interrupted[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
+    require_true(workspace.manifest.entry_count == 2u64);
+    require_true(|txn|::parse_manifest_entries(@interrupted[0u64..48u64], @mutable workspace.manifest) == |txn|::TXN_OK);
+    require_true(workspace.manifest.entry_count == 3u64);
+    let last_row: |txn|::ManifestEntryRow = workspace.manifest.entries[2u64];
+    require_true(last_row.target_start == 36u64 && last_row.target_end == 48u64);
 }
 
 public machine test_transaction_commit_concurrent_edit_and_rollback_protocol(

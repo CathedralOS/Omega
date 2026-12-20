@@ -914,6 +914,70 @@ fn transaction_enforces_root_containment_duplicate_rejection_and_atomic_rollback
 }
 
 #[test]
+fn recovery_requires_complete_line_endings_and_all_backup_bytes_before_writing() {
+    let root = temp_dir("txn_recovery_rows");
+    let journal = root.join(".omega-rewrite-recovery");
+    std::fs::create_dir_all(&journal).unwrap();
+    let manifest = journal.join("manifest.txt");
+    std::fs::create_dir(root.join("src")).unwrap();
+    let targets = ["single.omg", "empty.omg", "src/last.omg"];
+    for target in targets {
+        std::fs::write(root.join(target), b"current").unwrap();
+    }
+    std::fs::write(journal.join("one"), b"original\n").unwrap();
+    std::fs::write(journal.join("two"), b"").unwrap();
+    let last_bytes = [0x42; 8193];
+    std::fs::write(journal.join("end"), last_bytes).unwrap();
+    let interrupted = "one\tsingle.omg\r\n\r\ntwo\tempty.omg\nend\tsrc/last.omg\r";
+    std::fs::write(&manifest, interrupted).unwrap();
+    let error = rollback_recovery_journal(&root).expect_err("bare CR in final path");
+    assert!(
+        error.contains("corrupted rewrite recovery manifest entry"),
+        "{error}"
+    );
+    let check_unchanged = || {
+        assert!(manifest.exists());
+        for target in targets {
+            assert_eq!(std::fs::read(root.join(target)).unwrap(), b"current");
+        }
+    };
+    check_unchanged();
+
+    for (rows, reason) in [
+        ("one\tsingle.omg\none\tempty.omg", "duplicate backup"),
+        ("one\tsingle.omg\ntwo\t./single.omg", "duplicate target"),
+    ] {
+        std::fs::write(&manifest, rows).unwrap();
+        let error = rollback_recovery_journal(&root).expect_err("duplicate manifest row");
+        assert!(error.contains(reason), "{error}");
+        check_unchanged();
+    }
+
+    std::fs::write(&manifest, interrupted.strip_suffix('\r').unwrap()).unwrap();
+    std::fs::remove_file(journal.join("end")).unwrap();
+    let error = rollback_recovery_journal(&root).expect_err("last backup missing");
+    assert!(
+        error.contains("cannot read rewrite recovery backup"),
+        "{error}"
+    );
+    check_unchanged();
+
+    std::fs::write(journal.join("end"), last_bytes).unwrap();
+    assert_eq!(rollback_recovery_journal(&root).unwrap(), targets.len());
+    assert_eq!(
+        std::fs::read(root.join("single.omg")).unwrap(),
+        b"original\n"
+    );
+    assert!(std::fs::read(root.join("empty.omg")).unwrap().is_empty());
+    assert_eq!(
+        std::fs::read(root.join("src/last.omg")).unwrap(),
+        last_bytes
+    );
+    assert!(!journal.exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn transaction_rejects_empty_manifest_and_non_directory_or_symlinked_recovery_journals() {
     let base = temp_dir("txn_journal_hardening");
     let root = base.join("project");
