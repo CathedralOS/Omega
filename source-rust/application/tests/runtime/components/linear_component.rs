@@ -23,24 +23,21 @@ pub(super) fn verify(
     Build::select_provider::<|signals|::{requirement}, |signals|::{provider}>(builder, CompositionMode::{mode});
     Build::bind("#),
     );
-    let supplier = format!(
-        "use {{omega}}/language/core/concurrency/synchronization.omg;\nuse {{omega}}/language/core/concurrency/wait_wake.omg;\n{implementation}"
-    );
-    let (signature, rest) = MAIN.split_once("    let outer:").unwrap();
-    let (_, entry) = rest.split_once("public machine main()").unwrap();
-    let caller = format!(
-        "use {{signals}}/main.omg as signals;\n{signature}{body}\n}}\npublic machine main(){entry}"
-    )
-    .replacen(
+    let template = MAIN.replacen(
         "reaches |wait_wake|::WaitWake",
         &format!("reaches |wait_wake|::WaitWake + |signals|::{requirement}"),
         2,
+    );
+    let (signature, rest) = template.split_once("    let outer:").unwrap();
+    let (_, entry) = rest.split_once("public machine main()").unwrap();
+    let caller = format!(
+        "use {{signals}}/main.omg as signals;\n{signature}{body}\n}}\npublic machine main(){entry}"
     );
     let scratch = project::stage(
         "linear-component",
         &[
             ("supplier/build.omg", PACKAGE),
-            ("supplier/main.omg", &supplier),
+            ("supplier/main.omg", implementation),
             ("application/build.omg", &build),
             ("application/main.omg", &caller),
         ],

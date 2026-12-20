@@ -3,6 +3,9 @@
 use super::linear_component::verify;
 
 const FALLIBLE_PROVIDER: &str = r#"
+use {omega}/language/core/concurrency/synchronization.omg;
+use {omega}/language/core/concurrency/wait_wake.omg;
+
 public boundary trait Respond {
     machine run<'storage>(
         request: |synchronization|::Await<'storage, u64> in |synchronization|::Await::Waiting<u64>,
@@ -76,28 +79,30 @@ const CALLER: &str = r#"
 
 #[test]
 fn fused_request_reply_returns_on_both_engines() {
-    check_protocol("Fused");
+    verify("Fused", "Respond", "Answer", PROVIDER, CALLER, None);
+}
+
+#[test]
+fn independent_request_reply_returns_on_both_engines() {
+    verify("Independent", "Respond", "Answer", PROVIDER, CALLER, None);
 }
 
 #[test]
 fn request_and_reply_require_the_request_before_the_blocking_handoff() {
-    check_protocol("Independent");
-}
-
-fn check_protocol(mode: &str) {
     let caller = CALLER;
-    verify(mode, "Respond", "Answer", PROVIDER, caller, None);
     let publish = "|synchronization|::fulfill::<u64>(move request.obligation, 41u64);";
     let late = caller
         .replace(publish, "")
         .replace("let result:", &format!("{publish}\n    let result:"));
-    verify(mode, "Respond", "Answer", PROVIDER, &late, Some("deadlock"));
-    verify(
-        mode,
-        "Respond",
-        "Answer",
-        PROVIDER,
-        &caller.replace(publish, ""),
-        Some("component disposition needs an established active case"),
-    );
+    for mode in ["Fused", "Independent"] {
+        verify(mode, "Respond", "Answer", PROVIDER, &late, Some("deadlock"));
+        verify(
+            mode,
+            "Respond",
+            "Answer",
+            PROVIDER,
+            &caller.replace(publish, ""),
+            Some("component disposition needs an established active case"),
+        );
+    }
 }
