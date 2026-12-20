@@ -1175,7 +1175,7 @@ machine require_frame_update(
     let end: u64 = bufs.bridge_workspace.input_program.blocks[read_block].operations_start +| bufs.bridge_workspace.input_program.blocks[read_block].operations_len;
     require_ok(start < bufs.bridge_workspace.input_program.operations.length && end > start && end <= bufs.bridge_workspace.input_program.operations.length);
     let store: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[start];
-    let load: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[end - 1];
+    let load: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[end -| 1];
     require_ok(store.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && store.left_value_id == frame.result_value_id && store.right_value_id == 1);
     require_ok(load.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && load.left_value_id == frame.result_value_id);
 }

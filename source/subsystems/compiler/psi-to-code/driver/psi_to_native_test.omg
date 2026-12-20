@@ -450,7 +450,21 @@ public machine test_psi_to_native_stage00_and_wasm_target_entrypoints()
     );
     require_true(ok_layout.ok && ok_layout.total_retained_bytes >= |wasm_act|::CORO_HEADER_BYTES);
 
-    let oversized_struct_args: [u64; 1] = [100000u64];
+    // Large arguments are valid when the complete aligned activation fits.
+    let large_struct_args: [u64; 1] = [100000u64];
+    let large_layout: |wasm_act|::WorkerCoroutineLayoutPlan = |ptn|::compute_wasm_worker_coroutine_layout(
+        0u64,
+        @large_struct_args[..],
+        |wasm_act|::CORO_RESULT_UNIT,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    );
+    require_true(large_layout.ok && large_layout.total_retained_bytes == |wasm_act|::CORO_HEADER_BYTES + 100016u64);
+    // Each argument fits separately, but their sum leaves no space for the header.
+    let half: u64 = |wasm_act|::MAX_CORO_RETAINED_BYTES / 2u64;
+    let oversized_struct_args: [u64; 2] = [half, half];
     let bad_layout: |wasm_act|::WorkerCoroutineLayoutPlan = |ptn|::compute_wasm_worker_coroutine_layout(
         0u64,
         @oversized_struct_args[..],
