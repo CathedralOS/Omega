@@ -274,7 +274,8 @@ Run from the repository root:
 mbx build --release -p omega < /dev/null
 target/release/omega build --build-dir build/wave6/native tools/bench/runtime/wave6/build.omg < /dev/null
 mbx bench -p source-lexer --bench stage1_scan --no-run < /dev/null
-python3 tools/bench/runtime/wave6/compare.py build/wave6/native/omega-program "$RUST_STAGE1"
+target/release/omega build --build-dir build/wave6/compare tools/bench/runtime/wave6/compare/build.omg < /dev/null
+build/wave6/compare/omega-program build/wave6/native/omega-program "$RUST_STAGE1"
 ```
 
 Set `RUST_STAGE1` to the executable printed by the third command. The runner

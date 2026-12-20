@@ -1,0 +1,991 @@
+// Interleaved head-to-head throughput comparator for the Omega and Rust Wave 6 scanners.
+//
+// Writes two fixed payloads (4,096 repetitions of a clean declaration line and
+// `tools/bench/workloads/compiler_snapshot/program.omg`) into a temporary file
+// and runs both binaries for 12 rounds, alternating execution order every round
+// to cancel thermal or scheduler drift and discarding the first 2 rounds as
+// warmup. Each invocation must report the exact payload byte count in
+// `work_units`, a positive `TIMING elapsed_ns`, and a non-zero non-trivia token
+// count in `checksum` that matches across both binaries and all rounds.
+// Prints a JSON report with the git revision, payload SHA-256, raw nanosecond
+// samples, and median GiB/s per scanner.
+
+use {bench_runtime_harness}/harness.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/cryptography/sha256.omg;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/arguments/arguments.omg as args;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
+use {system}/console_process/console_process.omg as cp;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/time/time_host.omg;
+
+const PAYLOAD_CAP: u64 = 393216;
+const CAPTURE_CAP: u64 = 16384;
+const REPORT_CAP: u64 = 32768;
+const TOTAL_ROUNDS: u64 = 12;
+const WARMUP_ROUNDS: u64 = 2;
+const MEASURED_ROUNDS: u64 = 10;
+const TIMEOUT_SECS: u64 = 60;
+const POLL_MILLIS: u32 = 2;
+
+data ReportBuf
+    requires self.len <= REPORT_CAP {
+    bytes: [u8; 32768];
+    len: u64;
+}
+
+data CaptureOutcome [copy] {
+    ok: bool;
+    exit_code: u32;
+    stdout_len: u64;
+    stderr_len: u64;
+}
+
+data DrainProgress [copy] {
+    ok: bool;
+    length: u64;
+}
+
+data Measurement [copy] {
+    ok: bool;
+    work_units: u64;
+    checksum: u64;
+    elapsed_ns: u64;
+}
+
+data CaseResult [copy] {
+    ok: bool;
+    byte_count: u64;
+    sha256_bytes: [u8; 32];
+    tokens: u64;
+    omega_samples: [u64; 10];
+    rust_samples: [u64; 10];
+}
+
+data ComparatorState {
+    payload: [u8; 393216];
+    stdout_buf: [u8; 16384];
+    stderr_buf: [u8; 16384];
+    revision: [u8; 128];
+    revision_len: u64;
+    sha_state: |sha256|::Sha256;
+    report: ReportBuf;
+}
+
+machine fail_with(
+    message: @[u8]
+)
+    reaches |proc_auth|::StandardError + |proc_exit|::ProcessExit {
+    |stderr|::ErrorConsole::write_line(message);
+    |proc_exit|::ProcessExit::exit_process(1);
+}
+
+machine report_push_byte(
+    report: @mutable ReportBuf,
+    value: u8
+) {
+    let pos: u64 = report.len;
+    transition pos < REPORT_CAP {
+        true -> {
+            report.bytes[pos] = value;
+            report.len = pos + 1;
+        },
+        false -> {}
+    }
+}
+
+machine report_push_slice(
+    report: @mutable ReportBuf,
+    text: @[u8]
+) {
+    push_loop(report, text, 0);
+
+    machine push_loop(
+        report: @mutable ReportBuf,
+        text: @[u8],
+        index: u64
+    )
+        requires index <= text.length
+        terminates by text.length - index {
+        transition index < text.length {
+            true -> {
+                report_push_byte(report, text[index]);
+                push_loop(report, text, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine report_push_u64(
+    report: @mutable ReportBuf,
+    value: u64
+) {
+    transition value == 0 {
+        true -> report_push_byte(report, 48u8),
+        false -> {
+            mutable digits: [u8; 24];
+            let count: u64 = extract(value, @mutable digits, 0);
+            emit(report, @digits, count);
+        }
+    }
+
+    machine extract(
+        remaining: u64,
+        digits: @mutable [u8; 24],
+        count: u64
+    ) -> u64
+        requires count <= 24
+        ensures result <= 24
+        terminates by 24 - count {
+        transition remaining > 0 && count < 24 {
+            true -> {
+                let digit: u64 = remaining % 10;
+                digits[count] = (48 + digit) as u8;
+                extract(remaining / 10, digits, count + 1)
+            },
+            false -> count
+        }
+    }
+
+    machine emit(
+        report: @mutable ReportBuf,
+        digits: @[u8; 24],
+        remaining: u64
+    )
+        requires remaining <= 24
+        terminates by remaining {
+        transition remaining > 0 {
+            true -> {
+                let pos: u64 = remaining - 1;
+                report_push_byte(report, digits[pos]);
+                emit(report, digits, pos)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine report_push_hex(
+    report: @mutable ReportBuf,
+    digest: @[u8; 32]
+) {
+    let hex: [u8; 16] = [
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        56u8,
+        57u8,
+        97u8,
+        98u8,
+        99u8,
+        100u8,
+        101u8,
+        102u8
+    ];
+    emit_hex(report, digest, @hex, 0);
+
+    machine emit_hex(
+        report: @mutable ReportBuf,
+        digest: @[u8; 32],
+        hex: @[u8; 16],
+        index: u64
+    )
+        requires index <= 32
+        terminates by 32 - index {
+        transition index < 32 {
+            true -> {
+                let byte_val: u64 = digest[index] as u64;
+                let high: u64 = (byte_val >> 4) & 15;
+                let low: u64 = byte_val & 15;
+                report_push_byte(report, hex[high]);
+                report_push_byte(report, hex[low]);
+                emit_hex(report, digest, hex, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine report_push_fixed6(
+    report: @mutable ReportBuf,
+    scaled: u64
+) {
+    let whole: u64 = scaled / 1000000;
+    let frac: u64 = scaled % 1000000;
+    report_push_u64(report, whole);
+    report_push_byte(report, 46u8);
+    report_push_byte(report, (48 + (frac / 100000) % 10) as u8);
+    report_push_byte(report, (48 + (frac / 10000) % 10) as u8);
+    report_push_byte(report, (48 + (frac / 1000) % 10) as u8);
+    report_push_byte(report, (48 + (frac / 100) % 10) as u8);
+    report_push_byte(report, (48 + (frac / 10) % 10) as u8);
+    report_push_byte(report, (48 + frac % 10) as u8);
+}
+
+machine spawn_and_capture(
+    executable: @[u8],
+    arguments: @[@[u8]],
+    stdout_buf: @mutable [u8],
+    stderr_buf: @mutable [u8]
+) -> CaptureOutcome
+    blocks?
+    terminates?
+    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
+        stdin: |cp|::StreamMode::Null,
+        stdout: |cp|::StreamMode::Pipe,
+        stderr: |cp|::StreamMode::Pipe
+    };
+    let empty_env: [@[u8]; 0] = [];
+    transition blocks? |cp|::ConsoleProcessService::spawn(executable, arguments, "", @empty_env[..], stdio) {
+        |cp|::SpawnOutcome::Error { .. } -> CaptureOutcome { .. },
+        |cp|::SpawnOutcome::Ok { child } -> blocks? collect_child(move child, stdout_buf, stderr_buf)
+    }
+}
+
+machine collect_child(
+    child: |cp|::SpawnedChild,
+    stdout_buf: @mutable [u8],
+    stderr_buf: @mutable [u8]
+) -> CaptureOutcome
+    blocks?
+    terminates?
+    reaches |time_host|::TimeHost {
+    let |cp|::SpawnedChild {
+        process as running,
+        stdin as input_pipe,
+        stdout as out_pipe,
+        stderr as err_pipe
+    } = move child;
+    _ = |cp|::ConsoleProcessService::close_writer(move input_pipe);
+    let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
+    let start: u64 = |time_host|::TimeHost::monotonic_ticks();
+    let duration: u64 = freq *| TIMEOUT_SECS;
+    let outcome: CaptureOutcome = blocks? poll_child(move running, @out_pipe, @err_pipe, stdout_buf, stderr_buf, 0, 0, start, duration);
+    _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
+    _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
+    outcome
+}
+
+machine poll_child(
+    child: |cp|::ChildProcess,
+    out_pipe: @|cp|::PipeReader,
+    err_pipe: @|cp|::PipeReader,
+    stdout_buf: @mutable [u8],
+    stderr_buf: @mutable [u8],
+    out_len: u64,
+    err_len: u64,
+    start_ticks: u64,
+    max_ticks: u64
+) -> CaptureOutcome
+    blocks?
+    terminates?
+    reaches |time_host|::TimeHost
+    requires out_len <= stdout_buf.length && err_len <= stderr_buf.length {
+    let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
+    let out_progress: DrainProgress = blocks? drain_pipe(out_pipe, stdout_buf, out_len);
+    let err_progress: DrainProgress = blocks? drain_pipe(err_pipe, stderr_buf, err_len);
+    let both_ok: bool = out_progress.ok && err_progress.ok;
+    transition state {
+        |cp|::WaitPollOutcome::Error { .. } -> CaptureOutcome { .. },
+        |cp|::WaitPollOutcome::Exited { status } ->
+            match both_ok {
+                true ->
+                    match status {
+                        |cp|::ExitStatus::Exited { code } ->
+                            CaptureOutcome {
+                                ok: true,
+                                exit_code: code,
+                                stdout_len: out_progress.length,
+                                stderr_len: err_progress.length
+                            },
+                        _ -> CaptureOutcome { .. }
+                    },
+                false -> CaptureOutcome { .. }
+            },
+        |cp|::WaitPollOutcome::Running { child as live } -> {
+            let now: u64 = |time_host|::TimeHost::monotonic_ticks();
+            transition !both_ok || now < start_ticks || now - start_ticks >= max_ticks {
+                true -> {
+                    _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
+                    CaptureOutcome { .. }
+                },
+                false -> {
+                    match out_progress.length == out_len && err_progress.length == err_len {
+                        true -> blocks? |time_host|::TimeHost::sleep(POLL_MILLIS),
+                        false -> {}
+                    };
+                    blocks? poll_child(move live, out_pipe, err_pipe, stdout_buf, stderr_buf, out_progress.length, err_progress.length, start_ticks, max_ticks)
+                }
+            }
+        }
+    }
+}
+
+machine drain_pipe(
+    pipe: @|cp|::PipeReader,
+    buffer: @mutable [u8],
+    offset: u64
+) -> DrainProgress
+    blocks?
+    requires offset <= buffer.length
+    ensures result.length <= buffer.length {
+    transition blocks? |cp|::PipeProbe::available(pipe) {
+        |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { .. },
+        |cp|::PipeTransferOutcome::Ok { count } -> {
+            transition count <= buffer.length - offset {
+                false -> DrainProgress { .. },
+                true -> blocks? read_exact(pipe, buffer, offset + count, count)
+            }
+        }
+    }
+}
+
+machine read_exact(
+    pipe: @|cp|::PipeReader,
+    buffer: @mutable [u8],
+    end: u64,
+    remaining: u64
+) -> DrainProgress
+    blocks?
+    requires remaining <= end && end <= buffer.length
+    ensures result.length <= buffer.length
+    terminates by remaining {
+    transition remaining == 0 {
+        true -> DrainProgress { ok: true, length: end },
+        false -> {
+            let offset: u64 = end - remaining;
+            transition blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable buffer[offset..end], remaining) {
+                |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { .. },
+                |cp|::PipeTransferOutcome::Ok { count } -> {
+                    transition count > 0 && count <= remaining {
+                        true -> blocks? read_exact(pipe, buffer, end, remaining - count),
+                        false -> DrainProgress { .. }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine match_prefix(
+    haystack: @[u8],
+    offset: u64,
+    needle: @[u8]
+) -> bool
+    requires offset <= haystack.length {
+    transition needle.length <= haystack.length - offset {
+        false -> false,
+        true -> compare_bytes(haystack, offset, needle, 0)
+    }
+
+    machine compare_bytes(
+        haystack: @[u8],
+        offset: u64,
+        needle: @[u8],
+        index: u64
+    ) -> bool
+        requires offset <= haystack.length && needle.length <= haystack.length - offset && index <= needle.length
+        terminates by needle.length - index {
+        transition index < needle.length {
+            true -> {
+                transition haystack[offset + index] == needle[index] {
+                    true -> compare_bytes(haystack, offset, needle, index + 1),
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+machine find_needle(
+    haystack: @[u8],
+    needle: @[u8],
+    start: u64
+) -> u64
+    requires start <= haystack.length
+    ensures result <= haystack.length {
+    search(haystack, needle, start)
+
+    machine search(
+        haystack: @[u8],
+        needle: @[u8],
+        pos: u64
+    ) -> u64
+        requires pos <= haystack.length
+        ensures result <= haystack.length
+        terminates by haystack.length - pos {
+        transition pos < haystack.length && needle.length > 0 && needle.length <= haystack.length - pos {
+            false -> haystack.length,
+            true -> {
+                transition match_prefix(haystack, pos, needle) {
+                    true -> pos,
+                    false -> search(haystack, needle, pos + 1)
+                }
+            }
+        }
+    }
+}
+
+data ParsedUint [copy] {
+    ok: bool;
+    value: u64;
+    end_pos: u64;
+}
+
+machine parse_decimal_at(
+    text: @[u8],
+    start: u64
+) -> ParsedUint
+    requires start <= text.length
+    ensures result.end_pos <= text.length {
+    scan(text, start, 0, false)
+
+    machine scan(
+        text: @[u8],
+        pos: u64,
+        accum: u64,
+        saw_digit: bool
+    ) -> ParsedUint
+        requires pos <= text.length
+        ensures result.end_pos <= text.length
+        terminates by text.length - pos {
+        transition pos < text.length {
+            true -> {
+                let ch: u8 = text[pos];
+                transition ch >= 48u8 && ch <= 57u8 {
+                    true -> {
+                        let digit: u64 = (ch - 48u8) as u64;
+                        scan(text, pos + 1, accum *| 10 +| digit, true)
+                    },
+                    false -> ParsedUint { ok: saw_digit, value: accum, end_pos: pos }
+                }
+            },
+            false -> ParsedUint { ok: saw_digit, value: accum, end_pos: pos }
+        }
+    }
+}
+
+machine parse_measurement(
+    output: @[u8]
+) -> Measurement {
+    let wu_tag: @[u8] = "work_units=";
+    let wu_pos: u64 = find_needle(output, wu_tag, 0);
+    transition wu_pos < output.length && wu_tag.length <= output.length - wu_pos {
+        false -> Measurement { .. },
+        true -> {
+            let wu_parsed: ParsedUint = parse_decimal_at(output, wu_pos + wu_tag.length);
+            let wk_tag: @[u8] = " work_kind=bytes checksum=";
+            transition wu_parsed.ok && match_prefix(output, wu_parsed.end_pos, wk_tag) && wk_tag.length <= output.length - wu_parsed.end_pos {
+                false -> Measurement { .. },
+                true -> {
+                    let cs_parsed: ParsedUint = parse_decimal_at(output, wu_parsed.end_pos + wk_tag.length);
+                    let tm_tag: @[u8] = "TIMING elapsed_ns=";
+                    let tm_pos: u64 = find_needle(output, tm_tag, 0);
+                    transition cs_parsed.ok && tm_pos < output.length && tm_tag.length <= output.length - tm_pos {
+                        false -> Measurement { .. },
+                        true -> {
+                            let tm_parsed: ParsedUint = parse_decimal_at(output, tm_pos + tm_tag.length);
+                            transition tm_parsed.ok {
+                                true -> Measurement {
+                                        ok: true,
+                                        work_units: wu_parsed.value,
+                                        checksum: cs_parsed.value,
+                                        elapsed_ns: tm_parsed.value
+                                    },
+                                false -> Measurement { .. }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sort_samples_10(
+    samples: @mutable [u64; 10]
+) {
+    outer(samples, 0);
+
+    machine outer(
+        samples: @mutable [u64; 10],
+        pass: u64
+    )
+        requires pass <= 10
+        terminates by 10 - pass {
+        transition pass < 10 {
+            true -> {
+                inner(samples, 0);
+                outer(samples, pass + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine inner(
+        samples: @mutable [u64; 10],
+        index: u64
+    )
+        requires index <= 9
+        terminates by 9 - index {
+        transition index < 9 {
+            true -> {
+                let left: u64 = samples[index];
+                let right: u64 = samples[index + 1];
+                match left > right {
+                    true -> {
+                        samples[index] = right;
+                        samples[index + 1] = left;
+                    },
+                    false -> {}
+                };
+                inner(samples, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Compute median GiB/s scaled by 1,000,000 for 10 sorted nanosecond samples.
+// Exact ratio: bytes * 10^9 / (2^30 * median_ns) = (bytes * 1_953_125) / (1_048_576 * (s[4] + s[5])).
+machine median_gib_s_x1e6(
+    byte_count: u64,
+    samples: @[u64; 10]
+) -> u64 {
+    mutable sorted: [u64; 10] = $samples;
+    sort_samples_10(@mutable sorted);
+    let two_median: u64 = sorted[4] +| sorted[5];
+    transition two_median == 0 || byte_count > PAYLOAD_CAP {
+        true -> 0,
+        false -> {
+            let numerator: u64 = byte_count *| 1953125 *| 1000000;
+            transition two_median <= 120000000000 {
+                true -> {
+                    let denom: u64 = 1048576 * two_median;
+                    transition denom > 0 {
+                        true -> numerator / denom,
+                        false -> 0
+                    }
+                },
+                false -> (numerator / two_median) / 1048576
+            }
+        }
+    }
+}
+
+machine fill_repeated_line(
+    buffer: @mutable [u8; 393216]
+) -> u64
+    ensures result <= PAYLOAD_CAP {
+    let line: @[u8] = "fn compute_value(alpha: usize, beta: usize) { let res = alpha; }\n";
+    repeat_lines(buffer, line, 0, 0)
+
+    machine repeat_lines(
+        buffer: @mutable [u8; 393216],
+        line: @[u8],
+        rep: u64,
+        offset: u64
+    ) -> u64
+        requires rep <= 4096 && offset <= PAYLOAD_CAP
+        ensures result <= PAYLOAD_CAP
+        terminates by 4096 - rep {
+        transition rep < 4096 && line.length <= PAYLOAD_CAP - offset {
+            true -> {
+                copy_line(buffer, line, offset, 0);
+                repeat_lines(buffer, line, rep + 1, offset + line.length)
+            },
+            false -> offset
+        }
+    }
+
+    machine copy_line(
+        buffer: @mutable [u8; 393216],
+        line: @[u8],
+        base: u64,
+        index: u64
+    )
+        requires base <= PAYLOAD_CAP && line.length <= PAYLOAD_CAP - base && index <= line.length
+        terminates by line.length - index {
+        transition index < line.length {
+            true -> {
+                buffer[base + index] = line[index];
+                copy_line(buffer, line, base, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine run_case(
+    state: @mutable ComparatorState,
+    payload_len: u64,
+    payload_path: @[u8],
+    omega_bin: @[u8],
+    rust_bin: @[u8]
+) -> CaseResult
+    requires payload_len > 0 && payload_len <= PAYLOAD_CAP && |byte_obs|::no_nul(payload_path)
+    blocks?
+    terminates?
+    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    transition state.payload[payload_len - 1] == 10u8 {
+        false -> CaseResult { .. },
+        true -> {
+            let wrote: |fs|::UnitResult = blocks? |fs|::Filesystem::write_all(payload_path as + |paths|::Path, @state.payload[0..payload_len]);
+            transition wrote {
+                |fs|::UnitResult::Ok -> {
+                    |sha256|::digest_slice(@mutable state.sha_state, @state.payload[0..payload_len]);
+                    mutable result: CaseResult = CaseResult {
+                        ok: true,
+                        byte_count: payload_len,
+                        sha256_bytes: state.sha_state.out32,
+                        ..
+                    };
+                    blocks? run_rounds(state, @mutable result, payload_path, omega_bin, rust_bin, 0);
+                    _ = blocks? |fs|::Filesystem::remove(payload_path as + |paths|::Path);
+                    result
+                },
+                _ -> CaseResult { .. }
+            }
+        }
+    }
+
+    machine run_rounds(
+        state: @mutable ComparatorState,
+        result: @mutable CaseResult,
+        payload_path: @[u8],
+        omega_bin: @[u8],
+        rust_bin: @[u8],
+        round_index: u64
+    )
+        requires round_index <= TOTAL_ROUNDS
+        blocks?
+        terminates?
+        reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+        transition round_index < TOTAL_ROUNDS && result.ok {
+            true -> {
+                let omega_first: bool = (round_index % 2) == 0;
+                match omega_first {
+                    true -> {
+                        blocks? measure_one(state, result, payload_path, omega_bin, true, round_index);
+                        blocks? measure_one(state, result, payload_path, rust_bin, false, round_index);
+                    },
+                    false -> {
+                        blocks? measure_one(state, result, payload_path, rust_bin, false, round_index);
+                        blocks? measure_one(state, result, payload_path, omega_bin, true, round_index);
+                    }
+                };
+                blocks? run_rounds(state, result, payload_path, omega_bin, rust_bin, round_index + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine measure_one(
+        state: @mutable ComparatorState,
+        result: @mutable CaseResult,
+        payload_path: @[u8],
+        binary_path: @[u8],
+        is_omega: bool,
+        round_index: u64
+    )
+        requires round_index < TOTAL_ROUNDS
+        blocks?
+        terminates?
+        reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+        transition result.ok {
+            false -> {},
+            true -> {
+                let argv: [@[u8]; 1] = [payload_path];
+                let cap: CaptureOutcome = blocks? spawn_and_capture(binary_path, @argv[..], @mutable state.stdout_buf[..], @mutable state.stderr_buf[..]);
+                transition cap.ok && cap.exit_code == 0 && cap.stdout_len <= CAPTURE_CAP {
+                    false -> {
+                        result.ok = false;
+                    },
+                    true -> {
+                        let parsed: Measurement = parse_measurement(@state.stdout_buf[0..cap.stdout_len]);
+                        transition parsed.ok && parsed.work_units == result.byte_count && parsed.elapsed_ns > 0 && parsed.checksum > 0 {
+                            false -> {
+                                result.ok = false;
+                            },
+                            true -> {
+                                match result.tokens == 0 {
+                                    true -> {
+                                        result.tokens = parsed.checksum;
+                                    },
+                                    false ->
+                                        match result.tokens == parsed.checksum {
+                                            true -> {},
+                                            false -> {
+                                                result.ok = false;
+                                            }
+                                        }
+                                };
+                                transition round_index >= WARMUP_ROUNDS && round_index - WARMUP_ROUNDS < MEASURED_ROUNDS {
+                                    true -> {
+                                        let slot: u64 = round_index - WARMUP_ROUNDS;
+                                        match is_omega {
+                                            true -> {
+                                                result.omega_samples[slot] = parsed.elapsed_ns;
+                                            },
+                                            false -> {
+                                                result.rust_samples[slot] = parsed.elapsed_ns;
+                                            }
+                                        };
+                                    },
+                                    false -> {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_u64_array(
+    report: @mutable ReportBuf,
+    values: @[u64; 10]
+) {
+    report_push_byte(report, 91u8);
+    emit(report, values, 0);
+    report_push_byte(report, 93u8);
+
+    machine emit(
+        report: @mutable ReportBuf,
+        values: @[u64; 10],
+        index: u64
+    )
+        requires index <= 10
+        terminates by 10 - index {
+        transition index < 10 {
+            true -> {
+                match index > 0 {
+                    true -> report_push_slice(report, ", "),
+                    false -> {}
+                };
+                report_push_u64(report, values[index]);
+                emit(report, values, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine append_case_json(
+    report: @mutable ReportBuf,
+    label: @[u8],
+    result: @CaseResult,
+    trailing_comma: bool
+) {
+    report_push_slice(report, "    {\n      \"label\": \"");
+    report_push_slice(report, label);
+    report_push_slice(report, "\",\n      \"bytes\": ");
+    report_push_u64(report, result.byte_count);
+    report_push_slice(report, ",\n      \"sha256\": \"");
+    report_push_hex(report, @result.sha256_bytes);
+    report_push_slice(report, "\",\n      \"tokens\": ");
+    report_push_u64(report, result.tokens);
+    report_push_slice(report, ",\n      \"elapsed_ns\": {\n        \"omega\": ");
+    append_u64_array(report, @result.omega_samples);
+    report_push_slice(report, ",\n        \"rust\": ");
+    append_u64_array(report, @result.rust_samples);
+    report_push_slice(report, "\n      },\n      \"gib_s\": {\n        \"omega\": ");
+    report_push_fixed6(report, median_gib_s_x1e6(result.byte_count, @result.omega_samples));
+    report_push_slice(report, ",\n        \"rust\": ");
+    report_push_fixed6(report, median_gib_s_x1e6(result.byte_count, @result.rust_samples));
+    report_push_slice(report, "\n      }\n    }");
+    match trailing_comma {
+        true -> report_push_slice(report, ",\n"),
+        false -> report_push_slice(report, "\n")
+    };
+}
+
+machine load_git_revision(
+    state: @mutable ComparatorState
+)
+    blocks?
+    terminates?
+    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    let git_args: [@[u8]; 2] = ["rev-parse", "HEAD"];
+    let cap: CaptureOutcome = blocks? spawn_and_capture("git", @git_args[..], @mutable state.stdout_buf[..], @mutable state.stderr_buf[..]);
+    transition cap.ok && cap.exit_code == 0 && cap.stdout_len > 0 && cap.stdout_len <= CAPTURE_CAP {
+        true -> {
+            let trimmed: u64 = trim_len(@state.stdout_buf[0..cap.stdout_len]);
+            let copy_len: u64 = match trimmed <= 128 {
+                true -> trimmed,
+                false -> 128
+            };
+            copy_rev(state, copy_len, 0);
+            state.revision_len = copy_len;
+        },
+        false -> {
+            let fallback: @[u8] = "unknown";
+            copy_fallback(state, fallback, 0);
+            state.revision_len = fallback.length;
+        }
+    }
+
+    machine trim_len(
+        slice: @[u8]
+    ) -> u64
+        ensures result <= slice.length {
+        walk(slice, slice.length)
+
+        machine walk(
+            slice: @[u8],
+            len: u64
+        ) -> u64
+            requires len <= slice.length
+            ensures result <= slice.length
+            terminates by len {
+            transition len > 0 {
+                true -> {
+                    let ch: u8 = slice[len - 1];
+                    transition ch == 10u8 || ch == 13u8 || ch == 32u8 || ch == 9u8 {
+                        true -> walk(slice, len - 1),
+                        false -> len
+                    }
+                },
+                false -> 0
+            }
+        }
+    }
+
+    machine copy_rev(
+        state: @mutable ComparatorState,
+        count: u64,
+        index: u64
+    )
+        requires count <= 128 && index <= count
+        terminates by count - index {
+        transition index < count {
+            true -> {
+                state.revision[index] = state.stdout_buf[index];
+                copy_rev(state, count, index + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine copy_fallback(
+        state: @mutable ComparatorState,
+        text: @[u8],
+        index: u64
+    )
+        requires text.length <= 128 && index <= text.length
+        terminates by text.length - index {
+        transition index < text.length {
+            true -> {
+                state.revision[index] = text[index];
+                copy_fallback(state, text, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine main()
+    blocks?
+    terminates?
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    mutable raw_cmdline: [u8; 4096];
+    let cmd_len: u64 = |args|::CommandLine::read_command_line_slice(@mutable raw_cmdline[..]);
+    mutable parsed: |harness|::ArgList;
+    |harness|::tokenize_cmdline(@raw_cmdline[0..cmd_len], @mutable parsed);
+    transition parsed.count < 3 || parsed.count > 4 {
+        true -> fail_with("usage: compare_wave6 <omega-binary> <rust-binary> [snapshot-path]"),
+        false -> {
+            let omega_arg: |harness|::ArgToken = parsed.items[1];
+            let rust_arg: |harness|::ArgToken = parsed.items[2];
+            transition omega_arg.len == 0 || omega_arg.len > |harness|::ARG_CAP || rust_arg.len == 0 || rust_arg.len > |harness|::ARG_CAP {
+                true -> fail_with("usage: compare_wave6 <omega-binary> <rust-binary> [snapshot-path]"),
+                false -> {
+                    let snapshot_default: @[u8] = "tools/bench/workloads/compiler_snapshot/program.omg";
+                    let snap_arg: |harness|::ArgToken = parsed.items[3];
+                    transition parsed.count == 4 && snap_arg.len > 0 && snap_arg.len <= |harness|::ARG_CAP {
+                        true -> blocks? run_all(@omega_arg.bytes[0..omega_arg.len], @rust_arg.bytes[0..rust_arg.len], @snap_arg.bytes[0..snap_arg.len]),
+                        false -> blocks? run_all(@omega_arg.bytes[0..omega_arg.len], @rust_arg.bytes[0..rust_arg.len], snapshot_default)
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_all(
+        omega_bin: @[u8],
+        rust_bin: @[u8],
+        snapshot_path: @[u8]
+    )
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        let temp_path: @[u8] = "wave6_compare_payload.omg";
+        transition |byte_obs|::no_nul(snapshot_path) && |byte_obs|::no_nul(temp_path) {
+            false -> fail_with("invalid NUL byte in path"),
+            true -> {
+                mutable state: ComparatorState;
+                blocks? load_git_revision(@mutable state);
+
+                let repeated_len: u64 = fill_repeated_line(@mutable state.payload);
+                transition repeated_len > 0 && repeated_len <= PAYLOAD_CAP {
+                    false -> fail_with("failed to stage repeated clean line payload"),
+                    true -> {
+                        let case1: CaseResult = blocks? run_case(@mutable state, repeated_len, temp_path, omega_bin, rust_bin);
+                        transition !case1.ok {
+                            true -> fail_with("Repeated clean line measurement failed or token counts disagreed"),
+                            false -> {
+                                let read_snap: |fs|::IoResult = blocks? |fs|::Filesystem::read_all(
+                                    snapshot_path as + |paths|::Path,
+                                    @mutable state.payload[..],
+                                    PAYLOAD_CAP
+                                );
+                                transition read_snap {
+                                    |fs|::IoResult::Ok { count } -> {
+                                        transition count > 0 && count <= PAYLOAD_CAP {
+                                            false -> fail_with("compiler snapshot payload is empty or exceeds buffer"),
+                                            true -> {
+                                                let case2: CaseResult = blocks? run_case(@mutable state, count, temp_path, omega_bin, rust_bin);
+                                                transition !case2.ok {
+                                                    true -> fail_with("Compiler snapshot measurement failed or token counts disagreed"),
+                                                    false -> {
+                                                        report_push_slice(@mutable state.report, "{\n  \"revision\": \"");
+                                                        match state.revision_len <= 128 {
+                                                            true -> report_push_slice(@mutable state.report, @state.revision[0..state.revision_len]),
+                                                            false -> {}
+                                                        };
+                                                        report_push_slice(@mutable state.report, "\",\n  \"samples\": [\n");
+                                                        append_case_json(@mutable state.report, "Repeated clean line", @case1, true);
+                                                        append_case_json(@mutable state.report, "Compiler snapshot (program.omg)", @case2, false);
+                                                        report_push_slice(@mutable state.report, "  ]\n}\n");
+                                                        |console|::Console::write(@state.report.bytes[0..state.report.len]);
+                                                        |proc_exit|::ProcessExit::exit_process(0);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ -> fail_with("failed to read compiler snapshot program.omg")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
