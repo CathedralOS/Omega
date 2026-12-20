@@ -1,4 +1,4 @@
-use {application_test_groups}/engine_policy.omg;
+use {application_test_groups}/preflight.omg;
 use {application_test_groups}/counts.omg;
 use {build_entry}/activation/returned_groups.omg as registrations;
 use project_build/test_notes.omg;
@@ -5095,16 +5095,7 @@ public machine run_registered_test_groups(
                     TestGroupOutcome::Failed
                 },
                 |test_entries|::GroupRunResult::Incomplete { group, reason } ->
-                    test_group_failure(command, display_path, @execution.dependencies.groups, group, target, |engine_policy|::message(reason)),
-                |test_entries|::GroupRunResult::UnsupportedGroup { group } ->
-                    test_group_failure(
-                        command,
-                        display_path,
-                        @execution.dependencies.groups,
-                        group,
-                        target,
-                        "registered test group requires unsupported fixture or private filesystem input"
-                    ),
+                    test_group_failure(command, display_path, @execution.dependencies.groups, group, target, |preflight|::message(reason)),
                 |test_entries|::GroupRunResult::Completed { admitted_groups, totals, last_failure,.. } -> {
                     transition totals.failed > 0 {
                         true -> {
@@ -5243,16 +5234,7 @@ machine compare_registered_test_groups(
                     TestGroupOutcome::Failed
                 },
                 |test_compare|::CompareGroupResult::Incomplete { group, reason } ->
-                    test_group_failure(command, display_path, @execution.dependencies.groups, group, target, |engine_policy|::message(reason)),
-                |test_compare|::CompareGroupResult::UnsupportedGroup { group } ->
-                    test_group_failure(
-                        command,
-                        display_path,
-                        @execution.dependencies.groups,
-                        group,
-                        target,
-                        "registered test group requires unsupported fixture or private filesystem input"
-                    ),
+                    test_group_failure(command, display_path, @execution.dependencies.groups, group, target, |preflight|::message(reason)),
                 |test_compare|::CompareGroupResult::Completed { admitted_groups, totals, last_failure } -> {
                     transition totals.failed > 0 {
                         true -> {

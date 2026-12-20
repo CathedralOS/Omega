@@ -1,4 +1,4 @@
-use engine_policy.omg as policy;
+use preflight.omg as policy;
 use {build_entry}/activation/returned_groups.omg as returned;
 use {build_evaluation_host_results}/group_engines.omg as engines;
 use {compiler_driver_product_declarations}/product_declarations.omg as declarations;
@@ -28,6 +28,8 @@ machine incomplete(
     match result {
         |policy|::Result::Incomplete { group, reason } ->
             group == 1 && match expected {
+                |policy|::Reason::Adapter -> reason in |policy|::Reason::Adapter,
+                |policy|::Reason::PrivateFilesystem -> reason in |policy|::Reason::PrivateFilesystem,
                 |policy|::Reason::PsiDisabled -> reason in |policy|::Reason::PsiDisabled,
                 |policy|::Reason::NativeDisabled -> reason in |policy|::Reason::NativeDisabled,
                 |policy|::Reason::NativeRequired -> reason in |policy|::Reason::NativeRequired
@@ -84,4 +86,44 @@ public machine test_comparison_needs_both_engines_and_psi_cannot_satisfy_require
     check(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, psi) in |policy|::Result::Ready);
     check(|engines|::configure(@mutable groups[1].engines, 1, 1, 0));
     check(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, compare) in |policy|::Result::Ready);
+}
+
+public machine test_later_unsupported_inputs_stop_both_runners_before_execution()
+    satisfies EnginePolicyTests::run
+    crashes? Trap {
+    mutable groups: [|returned|::Registration; 2];
+    mutable rows: [|declarations|::AdmittedTestGroupRow; 2];
+    rows[0].requirement_symbol_id = 9;
+    rows[1].event_ordinal = 1;
+    rows[1].requirement_symbol_id = 11;
+    mutable selected: [bool; 2] = [true, true];
+    mutable entries: [|tests|::Entry; 2];
+    entries[0].symbol = 1;
+    entries[0].requirement = 9;
+    entries[1].symbol = 2;
+    entries[1].requirement = 11;
+    let psi: |policy|::Route = |policy|::Route::Psi;
+    let compare: |policy|::Route = |policy|::Route::Compare;
+    rows[1].adapter_symbol_id = 99;
+    check(incomplete(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, psi), |policy|::Reason::Adapter));
+    check(incomplete(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, compare), |policy|::Reason::Adapter));
+    selected[1] = false;
+    check(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, compare) in |policy|::Result::Ready);
+    selected[1] = true;
+    rows[1].adapter_symbol_id = 0;
+    rows[1].closed_requirement_symbol_id = 99;
+    check(incomplete(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, psi), |policy|::Reason::Adapter));
+    rows[1].closed_requirement_symbol_id = 0;
+    groups[1].private_filesystem = true;
+    check(incomplete(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, psi), |policy|::Reason::PrivateFilesystem));
+    check(incomplete(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, compare), |policy|::Reason::PrivateFilesystem));
+    groups[1].disabled = true;
+    check(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, psi) in |policy|::Result::Ready);
+    groups[1].disabled = false;
+    groups[1].private_filesystem = false;
+    rows[1].requirement_symbol_id = 4294967296;
+    check(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, psi) in |policy|::Result::Invalid);
+    rows[1].requirement_symbol_id = 11;
+    rows[1].event_ordinal = 0;
+    check(|policy|::check(@groups[..], @rows[..], @selected[..], @entries[..], 2, compare) in |policy|::Result::Invalid);
 }

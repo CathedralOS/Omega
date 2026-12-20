@@ -1,4 +1,4 @@
-use engine_policy_test.omg as engines;
+use preflight_test.omg as engines;
 use comparison_diagnostic_test.omg as comparison;
 use counts_test.omg as counts;
 use {omega}/build/dependency.omg;

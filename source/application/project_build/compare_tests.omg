@@ -1,4 +1,4 @@
-use {application_test_groups}/engine_policy.omg;
+use {application_test_groups}/preflight.omg;
 use {application_test_groups}/counts.omg;
 // Compile, execute, and compare registered Build test entries across the Psi
 // interpreter and the native host executable (`omega build --compare-tests`).
@@ -47,8 +47,7 @@ const INITIAL_TEST_IMAGE_BYTES: u64 = 65536u64;
 public data CompareGroupResult [copy] {
     case AdmissionRefused(status: u8);
     case DiscoveryFailed;
-    case UnsupportedGroup(group: u64);
-    case Incomplete(group: u64, reason: |engine_policy|::Reason);
+    case Incomplete(group: u64, reason: |preflight|::Reason);
     case Completed(admitted_groups: u64, totals: |counts|::Totals, last_failure: |diagnostic|::Failure);
 }
 
@@ -318,7 +317,7 @@ public machine compare_page_groups(
     transition |test_entries|::admit_and_discover(
             selected,
             target,
-            |engine_policy|::Route::Compare,
+            |preflight|::Route::Compare,
             session,
             build_pool,
             build,
@@ -474,7 +473,7 @@ machine compare_groups_loop(
                 totals: totals,
                 last_failure: last_failure
             },
-        group_index >= session.groups.rows.length || group_index >= selected.length -> CompareGroupResult::UnsupportedGroup { group: group_index },
+        group_index >= session.groups.rows.length || group_index >= selected.length -> CompareGroupResult::DiscoveryFailed,
         !selected[group_index] || session.groups.rows[group_index].disabled ->
             blocks? compare_groups_loop(
                 session,
@@ -498,8 +497,9 @@ machine compare_groups_loop(
                 |counts|::skip(totals),
                 last_failure
             ),
-        rows[group_index].event_ordinal != group_index || rows[group_index].adapter_symbol_id != 0 || rows[group_index].closed_requirement_symbol_id != 0 || session.groups.rows[group_index].private_filesystem || rows[group_index].requirement_symbol_id > 4294967295 ->
-            CompareGroupResult::UnsupportedGroup { group: group_index },
+        // Preflight rejects the whole run before execution. Keep the
+        // representability proof local to the exact cast as well.
+        rows[group_index].requirement_symbol_id > 4294967295 -> CompareGroupResult::DiscoveryFailed,
         _ -> {
             let requirement: u32 = rows[group_index].requirement_symbol_id as u32;
             let root_count: u64 = product.parsed.roots.count;
