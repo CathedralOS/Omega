@@ -1,0 +1,52 @@
+data Header [copy] {
+    use_slots: bool;
+    entry_count: u64;
+}
+data Entry [copy] {
+    k: u64;
+    val: u64;
+}
+machine find_slot(entries: @[Entry], limit: u64, target: u64) -> u64 {
+    match (target < limit) && (target < entries.length) {
+        true -> target,
+        false -> limit
+    }
+}
+machine update_existing(header: @mutable Header, entries: @mutable [Entry], slots: @mutable [u32], target: u64, val: u64) -> u64 {
+    match header.entry_count <= entries.length {
+        false -> 0u64,
+        true -> {
+            let existing: u64 = match header.use_slots {
+                false -> find_slot(@entries[..], header.entry_count, target),
+                true -> match slots.length > 0u64 {
+                    false -> header.entry_count,
+                    true -> {
+                        let m: u64 = slots.length - 1u64;
+                        match m < slots.length {
+                            true -> find_slot(@entries[..], header.entry_count, target),
+                            false -> header.entry_count
+                        }
+                    }
+                }
+            };
+            match existing < header.entry_count {
+                true -> {
+                    entries[existing].val = val;
+                    entries[existing].val
+                },
+                false -> 0u64
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable h: Header = Header { use_slots: false, entry_count: 2u64 };
+    mutable entries: [Entry; 3] = [
+        Entry { k: 0u64, val: 1u64 },
+        Entry { k: 1u64, val: 2u64 },
+        Entry { k: 2u64, val: 3u64 }
+    ];
+    mutable slots: [u32; 2] = [0u32, 0u32];
+    let v: u64 = update_existing(@mutable h, @mutable entries[..], @mutable slots[..], 1u64, 42u64);
+    match v == 42u64 { true -> 42u8, false -> 1u8 }
+}

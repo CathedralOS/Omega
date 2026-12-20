@@ -11387,7 +11387,27 @@ machine OmegaScalarCompiler::index_result_type(
     machine array(kind: i32, removed: i32) {
         let row: i32 = self.indexable_array_row(kind, removed);
         transition row >= 0 {
-            true -> self.copy_index_element(source, self.array_element_kind(source, row))
+            true -> self.index_place_element(source, self.array_element_kind(source, row))
+            _ -> -1
+        }
+    }
+}
+
+// Addressing an array element for nested copy-field projection or borrow allows
+// inhabited nominal records with known layout; whole-element reads still require
+// copy_index_element.
+machine OmegaScalarCompiler::index_place_element(@mutable self, source: @[u8], kind: i32) -> i32 {
+    let copied: i32 = self.copy_index_element(source, kind);
+    transition copied > 0 {
+        true -> copied
+        _ -> nominal()
+    }
+    machine nominal() {
+        transition (kind >= 100000) && (kind < 104096) &&
+            (self.type_size(source, kind) > 0) &&
+            (self.has_known_layout(kind - 100000) == 1) &&
+            (self.uninhabited_type(kind) == 0) {
+            true -> kind
             _ -> -1
         }
     }
@@ -11629,7 +11649,7 @@ machine OmegaScalarCompiler::check_index(
         }
     }
     machine array(base: i32, removed: i32, kind: i32, row: i32) {
-        let element: i32 = self.copy_index_element(source, self.array_element_kind(source, row));
+        let element: i32 = self.index_place_element(source, self.array_element_kind(source, row));
         transition element > 0 {
             true -> element_stride(base, removed, kind, row, element)
             _ -> unsupported()
@@ -12142,6 +12162,7 @@ machine OmegaScalarCompiler::prove_bound(
             OmegaCheckedValueKind::SliceRead -> indexed()
             OmegaCheckedValueKind::ProjectedRead -> projected()
             OmegaCheckedValueKind::Place -> place()
+            OmegaCheckedValueKind::Borrow -> borrowed_scalar(self.value_payloads[expression])
             OmegaCheckedValueKind::ForwardedReference -> forwarded_scalar(self.value_payloads[expression])
             OmegaCheckedValueKind::Call -> call_bound(self.value_payloads[expression])
             OmegaCheckedValueKind::WidthBoundArithmetic -> bit_ceiling(self.value_payloads[expression])
@@ -12158,6 +12179,22 @@ machine OmegaScalarCompiler::prove_bound(
             OmegaCheckedValueKind::WordOperation -> word_op_bound(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
             OmegaCheckedValueKind::LowBits -> unsigned_upper()
             _ -> unsigned_upper()
+        }
+    }
+    machine borrowed_scalar(place: i32) {
+        let pkind: i32 = self.place_types[place];
+        transition (place >= 0) && (self.place_roots[place] >= 0) &&
+            (self.place_offsets[place] >= 0) && (omega_unsigned_width(pkind) > 0) {
+            true -> borrowed_scalar_check(place, pkind)
+            _ -> 0
+        }
+    }
+    machine borrowed_scalar_check(place: i32, pkind: i32) {
+        transition (minimum == 0) && (maximum == -1) {
+            true -> 1
+            _ -> self.prove_place_bound(source, state_index, before,
+                self.place_roots[place], self.place_offsets[place], self.place_fields[place], pkind,
+                minimum, maximum, guard, truth)
         }
     }
     machine forwarded_scalar(slot: i32) {
@@ -13139,6 +13176,13 @@ machine OmegaScalarCompiler::prove_place_bound(
         transition (root >= 65536) && (root < 81920) && (field >= 0) &&
             ((minimum >= 1) || (maximum >= 0)) && (omega_unsigned_width(kind) > 0) {
             true -> local_record_field_init(root - 65536, self.parser.local_data_statements[root - 65536])
+            _ -> local_scalar()
+        }
+    }
+    machine local_scalar() {
+        transition (root >= 65536) && (root < 81920) && (offset == 0) && (field < 0) &&
+            (self.prove_assigned_place_bound(source, state_index, before, root, offset, field, kind, minimum, maximum) == 1) {
+            true -> 1
             _ -> preserved_entry()
         }
     }
@@ -13880,7 +13924,7 @@ machine OmegaScalarCompiler::prove_assigned_place_bound(
     }
     machine inspect(base: i32, cursor: i32, row: OmegaStatementSyntax) {
         transition row.kind {
-            OmegaStatementKind::LocalData -> check_local_decl(base, cursor, self.parser.local_data_statements[row.item_index])
+            OmegaStatementKind::LocalData -> check_local_decl(base, cursor, row.item_index, self.parser.local_data_statements[row.item_index])
             OmegaStatementKind::Call -> check_stmt_call(base, cursor, self.call_targets[base + cursor],
                 self.parser.call_statements[row.item_index])
             OmegaStatementKind::UnitExpression -> step(base, cursor - 1)
@@ -13892,7 +13936,20 @@ machine OmegaScalarCompiler::prove_assigned_place_bound(
             _ -> 0
         }
     }
-    machine check_local_decl(base: i32, cursor: i32, decl: OmegaLocalDataStatementSyntax) {
+    machine check_local_decl(base: i32, cursor: i32, lslot: i32, decl: OmegaLocalDataStatementSyntax) {
+        transition (root == 65536 + lslot) && (offset == 0) && (field < 0) {
+            true -> check_local_init(cursor, decl)
+            _ -> check_other_local_decl(base, cursor, decl)
+        }
+    }
+    machine check_local_init(cursor: i32, decl: OmegaLocalDataStatementSyntax) {
+        transition (decl.has_initial_value == 1) && (decl.initial_value >= 0) &&
+            (self.call_effects.preserves_range_since(state_index, cursor + 1, before, root, offset, 8) == 1) {
+            true -> check_rhs(cursor, decl.initial_value)
+            _ -> 0
+        }
+    }
+    machine check_other_local_decl(base: i32, cursor: i32, decl: OmegaLocalDataStatementSyntax) {
         transition (decl.has_initial_value == 1) && (decl.initial_value >= 0) {
             true -> check_expr_call(base, cursor, decl.initial_value)
             _ -> step(base, cursor - 1)

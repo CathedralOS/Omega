@@ -1,0 +1,21 @@
+machine push_one(entries: @mutable [u64], count: @mutable u64, val: u64) -> bool
+    requires $count <= entries.length {
+    match $count < entries.length {
+        false -> false,
+        true -> {
+            entries[$count] = val;
+            $count = $count + 1u64;
+            true
+        }
+    }
+}
+machine run_push(entries: @mutable [u64], val: u64) -> u64 {
+    mutable out_count: u64 = 0u64;
+    let ok: bool = push_one(entries, @mutable out_count, val);
+    match ok { true -> out_count, false -> 0u64 }
+}
+public machine main() -> u8 {
+    mutable entries: [u64; 2] = [0u64, 0u64];
+    let n: u64 = run_push(@mutable entries[..], 42u64);
+    match (n == 1u64) && (entries[0u64] == 42u64) { true -> 42u8, false -> 1u8 }
+}

@@ -1,0 +1,34 @@
+data Ctrl [copy] {
+    tag: u8;
+}
+data Enc {
+    a: [u16; 4];
+    control: Ctrl;
+}
+data Alt {
+    encoded: Enc;
+}
+data Decl {
+    alternative_count: u64;
+    alternatives: [Alt; 4];
+}
+machine all_match(declaration: @Decl, idx: u64) -> bool
+    requires declaration.alternative_count <= 4u64
+    requires idx <= declaration.alternative_count
+    terminates by declaration.alternative_count - idx {
+    match idx < declaration.alternative_count {
+        false -> true,
+        true ->
+            match declaration.alternatives[idx].encoded.control.tag == 42u8 {
+                false -> false,
+                true -> all_match(declaration, idx + 1u64)
+            }
+    }
+}
+public machine main() -> u8 {
+    mutable d: Decl;
+    d.alternative_count = 2u64;
+    d.alternatives[0u64].encoded.control.tag = 42u8;
+    d.alternatives[1u64].encoded.control.tag = 42u8;
+    match all_match(@d, 0u64) { true -> 42u8, false -> 1u8 }
+}

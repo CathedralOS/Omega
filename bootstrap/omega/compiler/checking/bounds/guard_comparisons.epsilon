@@ -1460,7 +1460,7 @@ machine OmegaScalarCompiler::transitive_guard_ordered_depth(
             (self.place_extent[u] == 8) && (omega_unsigned_width(self.place_types[u]) > 0) &&
             ((self.place_fields[u] < 0) ||
              (((self.place_indirect[u] == 0) || (self.place_indirect[u] == 1)) &&
-              (self.immutable_integer_place(self.value_states[u], u) == 1))) {
+              ((self.immutable_integer_place(self.value_states[u], u) == 1) || (stable_only == 0)))) {
             true -> query(u, (strength == 1) && (strict == 0))
             _ -> 0
         }
@@ -1480,7 +1480,8 @@ machine OmegaScalarCompiler::transitive_guard_ordered_depth(
         }
     }
     machine query_deep(u: i32, sub: OmegaGuardGoal, next_strength: i32) {
-        transition self.predicate_implies_in_scope(sub, scope, scope_truth, scope, scope_truth, rem_depth, use_active, stable_only) {
+        let next_active: i32 = (use_active == 1) && (self.immutable_integer_place(self.value_states[u], u) == 1);
+        transition self.predicate_implies_in_scope(sub, scope, scope_truth, scope, scope_truth, rem_depth, next_active, stable_only) {
             1 -> 1
             _ -> active(u, sub, next_strength)
         }
@@ -1500,7 +1501,24 @@ machine OmegaScalarCompiler::transitive_guard_ordered_depth(
               (self.arm_query_before != self.value_befores[u]) &&
               (self.statement_arm_direct_stable_goal(self.arm_query_state, self.arm_query_before, sub) == 1))) {
             true -> 1
-            _ -> entry_chain(u, self.value_states[u], next_strength)
+            _ -> active_mutable_field(u, sub, next_strength)
+        }
+    }
+    machine active_mutable_field(u: i32, sub: OmegaGuardGoal, next_strength: i32) {
+        let ustate: i32 = self.value_states[u];
+        let ubefore: i32 = self.value_befores[u];
+        let rkind: i32 = ((right_offset == 8) * 64) + ((right_offset != 8) * self.view_cell_type(right));
+        transition (stable_only == 0) && (self.place_fields[u] >= 0) &&
+            (ustate >= 0) && (ubefore >= 0) &&
+            ((self.arm_query_state < 0) || (self.arm_query_before < 0) ||
+             (self.arm_query_before == ubefore) ||
+             (self.immutable_slice_length_cell(ustate, right, right_offset, -1) == 1) ||
+             ((right_offset == 0) && (self.immutable_integer_cell(ustate, right, rkind) == 1))) &&
+            (self.statement_arm_place_pair_goal(ustate, ubefore,
+                self.place_roots[u], self.place_offsets[u], self.place_fields[u], self.place_types[u],
+                right, right_offset, -1, rkind, sub) == 1) {
+            true -> 1
+            _ -> entry_chain(u, ustate, next_strength)
         }
     }
     machine entry_chain(u: i32, state: i32, next_strength: i32) {

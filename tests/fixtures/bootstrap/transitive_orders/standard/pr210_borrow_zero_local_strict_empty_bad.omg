@@ -1,0 +1,12 @@
+machine read_first(entries: @mutable [u64], count: @mutable u64) -> u64
+    requires $count < entries.length {
+    entries[$count]
+}
+machine run_read(entries: @mutable [u64]) -> u64 {
+    mutable out_count: u64 = 0u64;
+    read_first(entries, @mutable out_count)
+}
+public machine main() -> u8 {
+    mutable entries: [u64; 2] = [42u64, 0u64];
+    match run_read(@mutable entries[..]) == 42u64 { true -> 42u8, false -> 1u8 }
+}
