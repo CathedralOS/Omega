@@ -121,6 +121,13 @@ impl MemoryFilesystemTree {
                 }
             }
         }
+        // Record every intermediate ancestor directory so a later `write_file`
+        // cannot place a file at a prefix of an already-created subdirectory.
+        for (separator_index, &byte) in path.iter().enumerate() {
+            if byte == b'/' {
+                self.insert_dir(&path[..separator_index]);
+            }
+        }
         self.insert_dir(path);
         Ok(())
     }
@@ -374,6 +381,12 @@ mod tests {
 
         tree.create_dir(b"c/sub").unwrap();
         tree.create_dir(b"c/sub").unwrap();
+        assert_eq!(
+            tree.write_file(b"c", b"collides with ancestor dir")
+                .unwrap_err(),
+            ErrorKind::IsADirectory
+        );
+        assert_eq!(tree.read_file(b"c").unwrap_err(), ErrorKind::IsADirectory);
         assert_eq!(
             tree.create_dir(b"a/one.txt").unwrap_err(),
             ErrorKind::AlreadyExists
