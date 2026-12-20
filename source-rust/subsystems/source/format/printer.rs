@@ -234,14 +234,10 @@ impl<'a> Printer<'a> {
         indent: usize,
         block_kind: BlockKind,
     ) {
-        match block_kind {
-            BlockKind::AssemblyBody => {
-                self.format_assembly_body(block_start_token_index, block_token_limit_index, indent);
-                return;
-            }
-            BlockKind::File | BlockKind::MachineBody | BlockKind::DeclarationBody => {}
-        }
-
+        let assembly_body = match block_kind {
+            BlockKind::AssemblyBody => true,
+            BlockKind::File | BlockKind::MachineBody | BlockKind::DeclarationBody => false,
+        };
         let mut item_start_token_index = block_start_token_index;
         let mut is_first_item = true;
         let mut previous_item_was_machine_declaration = false;
@@ -260,48 +256,43 @@ impl<'a> Printer<'a> {
             );
             is_first_item = false;
 
-            if self.is_use_item(item_start_token_index, block_token_limit_index) {
-                item_start_token_index =
-                    self.format_use_item(item_start_token_index, block_token_limit_index, indent);
-                previous_item_was_machine_declaration = false;
-            } else if let Some(machine_keyword_token_index) = machine_keyword_token_index {
-                item_start_token_index = self.format_machine_declaration(
+            previous_item_was_machine_declaration = machine_keyword_token_index.is_some();
+            // Nested assembly continuations have ordinary machine headers. Only
+            // non-declarations in an assembly body use instruction syntax.
+            item_start_token_index = if let Some(keyword_index) = machine_keyword_token_index {
+                self.format_machine_declaration(
                     item_start_token_index,
-                    machine_keyword_token_index,
+                    keyword_index,
                     block_token_limit_index,
                     indent,
-                );
-                previous_item_was_machine_declaration = true;
+                )
+            } else if assembly_body {
+                self.format_assembly_instruction(
+                    item_start_token_index,
+                    block_token_limit_index,
+                    indent,
+                )
+            } else if self.is_use_item(item_start_token_index, block_token_limit_index) {
+                self.format_use_item(item_start_token_index, block_token_limit_index, indent)
             } else if self
                 .starts_transition_or_match(item_start_token_index, block_token_limit_index)
             {
-                item_start_token_index = self.format_transition_statement(
+                self.format_transition_statement(
                     item_start_token_index,
                     block_token_limit_index,
                     indent,
-                );
-                previous_item_was_machine_declaration = false;
-            } else if self.is_assembly_statement(item_start_token_index, block_token_limit_index) {
-                item_start_token_index = self.format_assembly_statement(
-                    item_start_token_index,
-                    block_token_limit_index,
-                    indent,
-                );
-                previous_item_was_machine_declaration = false;
+                )
             } else if self
                 .is_declaration_with_block(item_start_token_index, block_token_limit_index)
             {
-                item_start_token_index = self.format_declaration_block_item(
+                self.format_declaration_block_item(
                     item_start_token_index,
                     block_token_limit_index,
                     indent,
-                );
-                previous_item_was_machine_declaration = false;
+                )
             } else {
-                item_start_token_index =
-                    self.format_statement(item_start_token_index, block_token_limit_index, indent);
-                previous_item_was_machine_declaration = false;
-            }
+                self.format_statement(item_start_token_index, block_token_limit_index, indent)
+            };
         }
     }
 
@@ -1200,135 +1191,22 @@ impl<'a> Printer<'a> {
         self.emit_token_text(close_brace_index);
     }
 
-    // --- `asm` blocks -------------------------------------------------------
-
-    fn is_assembly_statement(&self, token_index: usize, end_token_index: usize) -> bool {
-        token_index < end_token_index
-            && self.is_identifier_named(token_index, "asm")
-            && self
-                .find_top_level_punctuation(
-                    token_index + 1,
-                    end_token_index,
-                    PunctuationKind::LeftBrace,
-                )
-                .is_some()
-    }
-
-    fn format_assembly_statement(
+    // Assembly instructions include their semicolon when present. A final
+    // instruction may end directly at the closing brace.
+    fn format_assembly_instruction(
         &mut self,
-        statement_start_index: usize,
-        statement_limit_index: usize,
+        instruction_start: usize,
+        body_end: usize,
         indent: usize,
     ) -> usize {
+        let instruction_end = self
+            .find_top_level_punctuation(instruction_start, body_end, PunctuationKind::Semicolon)
+            .map_or(body_end, |semicolon| semicolon + 1);
         self.start_line(indent);
-        let Some(open_brace_index) = self.find_top_level_punctuation(
-            statement_start_index + 1,
-            statement_limit_index,
-            PunctuationKind::LeftBrace,
-        ) else {
-            return self.format_statement(statement_start_index, statement_limit_index, indent);
-        };
-        let close_brace_index = self
-            .find_matching_closing_delimiter(open_brace_index, statement_limit_index)
-            .unwrap_or(statement_limit_index - 1);
-        self.format_inline_tokens(statement_start_index, open_brace_index, indent);
-        self.emit_token_gap(Some(open_brace_index - 1), open_brace_index, indent, false);
-
-        let inline_body_width =
-            self.measure_inline_byte_width(open_brace_index + 1, close_brace_index);
-        let has_assembly_comments =
-            self.token_range_has_internal_comments(open_brace_index, close_brace_index + 1);
-        let has_original_assembly_blank_line = open_brace_index < close_brace_index
-            && self.tokens[open_brace_index + 1..=close_brace_index]
-                .iter()
-                .any(CodeToken::blank_line_before);
-
-        if !has_assembly_comments
-            && !has_original_assembly_blank_line
-            && self.output_byte_column() + 4 + inline_body_width <= self.rules.max_width
-        {
-            self.emit_token_text(open_brace_index);
-            if open_brace_index + 1 < close_brace_index {
-                self.output.push(' ');
-                self.format_inline_tokens(open_brace_index + 1, close_brace_index, indent);
-                self.output.push(' ');
-            }
-            self.emit_token_text(close_brace_index);
-        } else {
-            self.emit_token_text(open_brace_index);
-            self.emit_trailing_comment(open_brace_index);
-            self.push_newline();
-            self.format_assembly_body(
-                open_brace_index + 1,
-                close_brace_index,
-                indent + self.rules.indent_width,
-            );
-            self.emit_leading_comments_and_blank_lines(
-                close_brace_index,
-                indent + self.rules.indent_width,
-                false,
-            );
-            self.start_line(indent);
-            self.emit_token_text(close_brace_index);
-        }
-
-        let mut after_statement_index = close_brace_index + 1;
-        if after_statement_index < statement_limit_index
-            && self.tokens[after_statement_index].kind
-                == TokenKind::Punctuation(PunctuationKind::Semicolon)
-        {
-            let mut needs_line_break_before_semicolon = false;
-            if self.tokens[close_brace_index].has_trailing_comment() {
-                self.emit_trailing_comment(close_brace_index);
-                needs_line_break_before_semicolon = true;
-            }
-            if self.tokens[after_statement_index].has_leading_comments() {
-                self.emit_leading_comments_and_blank_lines(after_statement_index, indent, false);
-                needs_line_break_before_semicolon = true;
-            }
-            if needs_line_break_before_semicolon {
-                self.start_line(indent);
-            }
-            self.emit_token_text(after_statement_index);
-            self.emit_trailing_comment(after_statement_index);
-            after_statement_index += 1;
-        } else {
-            self.emit_trailing_comment(close_brace_index);
-        }
+        self.format_inline_tokens(instruction_start, instruction_end, indent);
+        self.emit_trailing_comment(instruction_end - 1);
         self.push_newline();
-        after_statement_index
-    }
-
-    fn format_assembly_body(
-        &mut self,
-        body_start_index: usize,
-        body_end_index: usize,
-        indent: usize,
-    ) {
-        let mut instruction_start_index = body_start_index;
-        let mut is_first_instruction = true;
-        while instruction_start_index < body_end_index {
-            self.emit_leading_comments_and_blank_lines(
-                instruction_start_index,
-                indent,
-                !is_first_instruction,
-            );
-            is_first_instruction = false;
-            self.start_line(indent);
-            let semicolon_index = self.find_top_level_punctuation(
-                instruction_start_index,
-                body_end_index,
-                PunctuationKind::Semicolon,
-            );
-            let instruction_end_index =
-                semicolon_index.map_or(body_end_index, |semicolon_index| semicolon_index + 1);
-            self.format_inline_tokens(instruction_start_index, instruction_end_index, indent);
-            if instruction_end_index > instruction_start_index {
-                self.emit_trailing_comment(instruction_end_index - 1);
-            }
-            self.push_newline();
-            instruction_start_index = instruction_end_index;
-        }
+        instruction_end
     }
 
     // --- `data` / `trait` / `satisfies` / `domain` / `state` / `namespace` --

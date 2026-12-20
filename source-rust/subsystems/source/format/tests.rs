@@ -15,6 +15,45 @@ fn temp_dir_path(label: &str) -> PathBuf {
 }
 
 #[test]
+fn formats_nested_assembly_machines_and_keeps_transitions_inline() {
+    let input = "\
+asm machine drain(count: u32) registers ecx = count {transition -> check; // enter
+asm machine check terminates by ecx -> |nat|::Nat::Descending {test ecx,ecx;jz done; transition -> step; asm machine step requires ecx > 0 terminates by ecx -> |nat|::Nat::Descending {sub ecx,1; jmp check;}} // repeat
+asm machine done requires ecx == 0 {ret}}
+";
+    let expected = "\
+asm machine drain(
+    count: u32
+)
+    registers ecx = count {
+    transition -> check; // enter
+
+    asm machine check
+        terminates by ecx -> |nat|::Nat::Descending {
+        test ecx, ecx;
+        jz done;
+        transition -> step;
+
+        asm machine step
+            requires ecx > 0
+            terminates by ecx -> |nat|::Nat::Descending {
+            sub ecx, 1;
+            jmp check;
+        }
+    } // repeat
+
+    asm machine done
+        requires ecx == 0 {
+        ret
+    }
+}
+";
+    let formatted = format_text(input).expect("format checked assembly");
+    assert_eq!(formatted, expected);
+    assert_eq!(format_text(&formatted).unwrap(), expected);
+}
+
+#[test]
 fn formats_machine_with_vertical_params_clauses_and_hybrid_braces() {
     let input = "\
 machine has_duplicate(entries: @[|types|::Import; 4], i: u64, contract: u64, prior: u64) -> bool requires i < 4u64 terminates by prior -> |nat|::Nat::IncreasingTo(4u64) {
