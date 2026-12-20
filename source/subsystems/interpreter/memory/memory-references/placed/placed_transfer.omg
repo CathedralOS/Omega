@@ -277,7 +277,8 @@ public machine validate_placed_transfer_incoming_operand(
     child_path: TransferPath,
     selected_path: TransferPath
 ) -> u8 {
-    let basic_bad: bool = child_structural_type != value_type || !restorable_qualifications_satisfied || !restorable_projected_satisfied;
+    let basic_bad: bool = child_structural_type != value_type || !restorable_qualifications_satisfied || !restorable_projected_satisfied || child_path.length > TRANSFER_MAX_PATH
+        || selected_path.length > TRANSFER_MAX_PATH;
     transition (basic_bad) {
         true -> |placed|::PLACED_ERR_MALFORMED,
         false -> {
@@ -406,9 +407,33 @@ machine retain_non_retired_claims_slice_loop(
     }
 }
 
+machine count_non_retired_claims_slice_loop(
+    live_claims: @[TransferClaimRecord],
+    claim_count: u64,
+    claim_cursor: u64,
+    completions: @[LoanCompletionRecord],
+    completion_count: u64,
+    retained_count: u64
+) -> u64
+    requires claim_count <= live_claims.length && claim_cursor <= claim_count && completion_count <= completions.length && retained_count <= claim_cursor
+    terminates by claim_count - claim_cursor {
+    transition (claim_cursor < claim_count) {
+        false -> retained_count,
+        true -> {
+            let claim: TransferClaimRecord = live_claims[claim_cursor];
+            let retired: bool = claim.has_place && any_completion_matches_place_path_slice_loop(completions, completion_count, 0u64, claim.place_id, claim.path);
+            let next_retained: u64 = match retired {
+                true -> retained_count,
+                false -> retained_count + 1u64
+            };
+            count_non_retired_claims_slice_loop(live_claims, claim_count, claim_cursor + 1u64, completions, completion_count, next_retained)
+        }
+    }
+}
+
 // Unbounded slice-backed port of claim retirement/reissue, window move/store custody selection,
 // operand consumption, resident preservation, and hole pruning in `transfer_placed_value`.
-// Lifts the legacy 4-completion and 8-claim caps and avoids copying claim tables per iteration.
+// Lifts the legacy 4-completion and 8-claim caps and pre-checks output capacity before writing.
 public machine plan_placed_transfer_custody_slice(
     accessor_kind: u8,
     copyable: bool,
@@ -430,7 +455,13 @@ public machine plan_placed_transfer_custody_slice(
             let is_local_owner: bool = frame_depth == current_call_depth;
             let reissued: bool = is_local_owner && any_completion_matches_place_path_slice_loop(completions, completion_count, 0u64, frame_place_id, local_path);
             let retained: RetainClaimsOutcome = match reissued {
-                true -> retain_non_retired_claims_slice_loop(live_claims, claim_count, 0u64, completions, completion_count, remaining_claims_out, 0u64),
+                true -> {
+                    let needed: u64 = count_non_retired_claims_slice_loop(live_claims, claim_count, 0u64, completions, completion_count, 0u64);
+                    match needed <= remaining_claims_out.length {
+                        false -> RetainClaimsOutcome { ok: false, retained_count: 0u64 },
+                        true -> retain_non_retired_claims_slice_loop(live_claims, claim_count, 0u64, completions, completion_count, remaining_claims_out, 0u64)
+                    }
+                },
                 false ->
                     match claim_count <= remaining_claims_out.length {
                         false -> RetainClaimsOutcome { ok: false, retained_count: 0u64 },
