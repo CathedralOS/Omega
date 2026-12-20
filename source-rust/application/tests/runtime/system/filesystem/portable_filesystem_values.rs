@@ -289,11 +289,10 @@ fn windows_canonicalize_preserves_a_long_resolved_path_and_short_buffers() {
 #[test]
 fn windows_input_paths_preserve_a_surrogate_pair_at_the_native_limit() {
     let project = Project::new("windows-input-path");
-    let library =
-        support::repository_root().join("source/library/system/filesystem/platforms/windows/raw");
+    let library = support::repository_root().join("source/library/system/text/platforms/windows");
     project.write(
-        "windows_filesystem_paths.omg",
-        &std::fs::read_to_string(library.join("paths.omg")).unwrap(),
+        "utf8.omg",
+        &std::fs::read_to_string(library.join("utf8.omg")).unwrap(),
     );
     project.write(
         "main.omg",

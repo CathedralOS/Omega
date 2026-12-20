@@ -1,6 +1,6 @@
 use filesystem/filesystem_host.omg as paths;
 use filesystem/platforms/windows/raw/native.omg as win_io;
-use filesystem/platforms/windows/raw/paths.omg as windows_filesystem_paths;
+use text/platforms/windows/utf8.omg;
 use filesystem/platforms/windows/filesystem_host.omg as win_fs;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
@@ -67,7 +67,7 @@ machine windows_filesystem_native_create_file(
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     blocks? {
     mutable wide: [u16; 32768];
-    let count: i64 = |windows_filesystem_paths|::windows_wide_path(path as - |paths|::Path, @mutable wide);
+    let count: i64 = |utf8|::to_terminated_utf16(path as - |paths|::Path, @mutable wide[..]);
     wide[32767] = 0;
     let native_wide: [u16; 32768] in |win_io|::WindowsNativePath = wide as + |win_io|::WindowsNativePath;
     transition count > 0 && (flags_and_attributes & 1073741824) == 0 {
@@ -154,10 +154,10 @@ machine windows_filesystem_native_move_file(
     blocks? {
     mutable wide_from: [u16; 32768];
     mutable wide_to: [u16; 32768];
-    let from_count: i64 = |windows_filesystem_paths|::windows_wide_path(from as - |paths|::Path, @mutable wide_from);
+    let from_count: i64 = |utf8|::to_terminated_utf16(from as - |paths|::Path, @mutable wide_from[..]);
     wide_from[32767] = 0;
     let native_wide_from: [u16; 32768] in |win_io|::WindowsNativePath = wide_from as + |win_io|::WindowsNativePath;
-    let to_count: i64 = |windows_filesystem_paths|::windows_wide_path(to as - |paths|::Path, @mutable wide_to);
+    let to_count: i64 = |utf8|::to_terminated_utf16(to as - |paths|::Path, @mutable wide_to[..]);
     wide_to[32767] = 0;
     let native_wide_to: [u16; 32768] in |win_io|::WindowsNativePath = wide_to as + |win_io|::WindowsNativePath;
     transition from_count > 0 && to_count > 0 {
@@ -174,10 +174,10 @@ machine windows_filesystem_native_rename_file(
     blocks? {
     mutable wide_from: [u16; 32768];
     mutable wide_to: [u16; 32768];
-    let from_count: i64 = |windows_filesystem_paths|::windows_wide_path(from as - |paths|::Path, @mutable wide_from);
+    let from_count: i64 = |utf8|::to_terminated_utf16(from as - |paths|::Path, @mutable wide_from[..]);
     wide_from[32767] = 0;
     let native_wide_from: [u16; 32768] in |win_io|::WindowsNativePath = wide_from as + |win_io|::WindowsNativePath;
-    let to_count: i64 = |windows_filesystem_paths|::windows_wide_path(to as - |paths|::Path, @mutable wide_to);
+    let to_count: i64 = |utf8|::to_terminated_utf16(to as - |paths|::Path, @mutable wide_to[..]);
     wide_to[32767] = 0;
     let native_wide_to: [u16; 32768] in |win_io|::WindowsNativePath = wide_to as + |win_io|::WindowsNativePath;
     transition from_count > 0 && to_count > 0 {
@@ -194,10 +194,10 @@ machine windows_filesystem_native_hard_link(
     blocks? {
     mutable wide_original: [u16; 32768];
     mutable wide_link: [u16; 32768];
-    let original_count: i64 = |windows_filesystem_paths|::windows_wide_path(original as - |paths|::Path, @mutable wide_original);
+    let original_count: i64 = |utf8|::to_terminated_utf16(original as - |paths|::Path, @mutable wide_original[..]);
     wide_original[32767] = 0;
     let native_wide_original: [u16; 32768] in |win_io|::WindowsNativePath = wide_original as + |win_io|::WindowsNativePath;
-    let link_count: i64 = |windows_filesystem_paths|::windows_wide_path(link as - |paths|::Path, @mutable wide_link);
+    let link_count: i64 = |utf8|::to_terminated_utf16(link as - |paths|::Path, @mutable wide_link[..]);
     wide_link[32767] = 0;
     let native_wide_link: [u16; 32768] in |win_io|::WindowsNativePath = wide_link as + |win_io|::WindowsNativePath;
     transition original_count > 0 && link_count > 0 {
@@ -262,7 +262,7 @@ machine windows_filesystem_native_set_file_attributes(
     reaches |authority|::FilesystemMetadataMutation
     blocks? {
     mutable wide: [u16; 32768];
-    let count: i64 = |windows_filesystem_paths|::windows_wide_path(path as - |paths|::Path, @mutable wide);
+    let count: i64 = |utf8|::to_terminated_utf16(path as - |paths|::Path, @mutable wide[..]);
     wide[32767] = 0;
     let native_wide: [u16; 32768] in |win_io|::WindowsNativePath = wide as + |win_io|::WindowsNativePath;
     transition count > 0 {
@@ -277,7 +277,7 @@ machine windows_filesystem_native_create_directory(
     reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     blocks? {
     mutable wide: [u16; 32768];
-    let count: i64 = |windows_filesystem_paths|::windows_wide_path(path as - |paths|::Path, @mutable wide);
+    let count: i64 = |utf8|::to_terminated_utf16(path as - |paths|::Path, @mutable wide[..]);
     wide[32767] = 0;
     let native_wide: [u16; 32768] in |win_io|::WindowsNativePath = wide as + |win_io|::WindowsNativePath;
     transition count > 0 {
@@ -292,7 +292,7 @@ machine windows_filesystem_native_remove_directory(
     reaches |authority|::FilesystemNamespaceMutation
     blocks? {
     mutable wide: [u16; 32768];
-    let count: i64 = |windows_filesystem_paths|::windows_wide_path(path as - |paths|::Path, @mutable wide);
+    let count: i64 = |utf8|::to_terminated_utf16(path as - |paths|::Path, @mutable wide[..]);
     wide[32767] = 0;
     let native_wide: [u16; 32768] in |win_io|::WindowsNativePath = wide as + |win_io|::WindowsNativePath;
     transition count > 0 {
@@ -307,7 +307,7 @@ machine windows_filesystem_native_delete_file(
     reaches |authority|::FilesystemNamespaceMutation
     blocks? {
     mutable wide: [u16; 32768];
-    let count: i64 = |windows_filesystem_paths|::windows_wide_path(path as - |paths|::Path, @mutable wide);
+    let count: i64 = |utf8|::to_terminated_utf16(path as - |paths|::Path, @mutable wide[..]);
     wide[32767] = 0;
     let native_wide: [u16; 32768] in |win_io|::WindowsNativePath = wide as + |win_io|::WindowsNativePath;
     transition count > 0 {

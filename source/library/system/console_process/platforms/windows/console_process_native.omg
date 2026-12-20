@@ -9,7 +9,7 @@
 
 use console_process/console_process.omg as cp;
 use console_process/platforms/windows/console_process_host.omg as raw_cp;
-use filesystem/platforms/windows/raw/paths.omg as win_paths;
+use text/platforms/windows/utf8.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 use {omega}/language/core/process/program_launch.omg as authority;
 
@@ -360,7 +360,7 @@ machine append_quoted_arg(
         terminates by fuel {
         transition i < s.length && fuel > 0 {
             true -> {
-                let ch: |win_paths|::WindowsPathCharacter = |win_paths|::windows_path_character(s, i);
+                let ch: |utf8|::Character = |utf8|::decode_character(s, i);
                 match ch.valid {
                     true -> {
                         let c: U16Cursor = push_scalar_32k(buf, pos, ch.point);
@@ -388,7 +388,7 @@ machine append_quoted_arg(
         terminates by fuel {
         transition i < s.length && fuel > 0 {
             true -> {
-                let ch: |win_paths|::WindowsPathCharacter = |win_paths|::windows_path_character(s, i);
+                let ch: |utf8|::Character = |utf8|::decode_character(s, i);
                 match ch.valid {
                     true ->
                         match ch.point == 92 {
@@ -504,62 +504,6 @@ machine encode_command_line(
                 match i == arguments.length && pos < 32768 {
                     true -> {
                         cmd[pos] = 0;
-                        true
-                    },
-                    false -> false
-                }
-        }
-    }
-}
-
-machine encode_utf16_4k(
-    src: @[u8],
-    dst: @mutable [u16; 4096]
-) -> bool
-    reaches none {
-    walk(src, dst, 0, 0, src.length)
-
-    machine walk(
-        src: @[u8],
-        dst: @mutable [u16; 4096],
-        i: u64,
-        o: u64,
-        fuel: u64
-    ) -> bool
-        reaches none
-        terminates by fuel {
-        transition i < src.length && fuel > 0 {
-            true -> {
-                let ch: |win_paths|::WindowsPathCharacter = |win_paths|::windows_path_character(src, i);
-                match ch.valid {
-                    true ->
-                        match ch.point < 65536 {
-                            true ->
-                                match o < 4095 {
-                                    true -> {
-                                        dst[o] = |numeric|::narrow_u32_to_u16_wrapping(ch.point);
-                                        walk(src, dst, ch.next_input, o + 1, fuel - 1)
-                                    },
-                                    false -> false
-                                },
-                            false ->
-                                match o < 4094 {
-                                    true -> {
-                                        let above: u32 = ch.point - 65536;
-                                        dst[o] = |numeric|::narrow_u32_to_u16_wrapping(55296 + (above / 1024));
-                                        dst[o + 1] = |numeric|::narrow_u32_to_u16_wrapping(56320 + (above % 1024));
-                                        walk(src, dst, ch.next_input, o + 2, fuel - 1)
-                                    },
-                                    false -> false
-                                }
-                        },
-                    false -> false
-                }
-            },
-            false ->
-                match i == src.length && o < 4096 {
-                    true -> {
-                        dst[o] = 0;
                         true
                     },
                     false -> false
@@ -857,7 +801,7 @@ machine encode_env_block_16k(
             terminates by fuel {
             transition i < src.length && fuel > 0 {
                 true -> {
-                    let ch: |win_paths|::WindowsPathCharacter = |win_paths|::windows_path_character(src, i);
+                    let ch: |utf8|::Character = |utf8|::decode_character(src, i);
                     match ch.valid {
                         true ->
                             match ch.point < 65536 {
@@ -1318,7 +1262,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
             transition has_cwd {
                 true -> {
                     mutable cwd_w: [u16; 4096];
-                    match encode_utf16_4k(working_directory, @mutable cwd_w) {
+                    match |utf8|::to_terminated_utf16(working_directory, @mutable cwd_w[..]) > 0 {
                         true -> blocks? WindowsConsoleProcessIo::create_process_cwd(0, cmd, 0, 0, inherit_flag, flags, 0, @cwd_w, si, pi),
                         false -> 0
                     }
@@ -1346,7 +1290,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
                     match has_cwd {
                         true -> {
                             mutable cwd_w: [u16; 4096];
-                            match encode_utf16_4k(working_directory, @mutable cwd_w) {
+                            match |utf8|::to_terminated_utf16(working_directory, @mutable cwd_w[..]) > 0 {
                                 true -> blocks? WindowsConsoleProcessIo::create_process_env_cwd(0, cmd, 0, 0, inherit_flag, flags, @env_w, @cwd_w, si, pi),
                                 false -> 0
                             }

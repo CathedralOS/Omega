@@ -1,6 +1,7 @@
 // Both Windows targets expose the same pointer/scalar Kernel32 signatures.
 // Only the acquisition touches the Win32 command line. Parsing owns its copy.
 use arguments/arguments.omg;
+use text/platforms/windows/utf8.omg;
 use arguments/platforms/windows/arguments.omg as parser;
 use {omega}/language/core/authority/process_authority.omg as process;
 
@@ -55,20 +56,30 @@ machine read_copy(
 
 boundary trait WindowsWideEnvironment {
     machine get_variable(
-        name: @[u16; 32],
-        output: @mutable [u16; 4096],
+        name: @[u16; 32768],
+        output: @mutable [u16; 32768],
         capacity: u32
     ) -> u32
-        requires capacity == 4096
+        requires capacity == 32768
         reaches |process|::ProcessArguments;
 
     machine get_module_file_name(
         module: u64,
-        output: @mutable [u16; 4096],
+        output: @mutable [u16; 32768],
         capacity: u32
     ) -> u32
-        requires module == 0 && capacity == 4096
+        requires module == 0 && capacity == 32768
         reaches |process|::ProcessArguments;
+
+    machine set_last_error(
+        code: u32
+    )
+        requires code == 0
+        reaches none;
+
+    machine get_last_error(
+    ) -> u32
+        reaches none;
 }
 
 public WindowsProcessEnvironment satisfies |arguments|::ProcessEnvironmentReader {
@@ -77,24 +88,11 @@ public WindowsProcessEnvironment satisfies |arguments|::ProcessEnvironmentReader
         output: @mutable [u8]
     ) -> |arguments|::EnvironmentRead
         reaches |process|::ProcessArguments {
-        transition name.length == 0 || name.length >= 32 {
+        mutable wide_name: [u16; 32768];
+        let units: i64 = |utf8|::to_terminated_utf16(name, @mutable wide_name[..]);
+        transition units <= 1 || contains_separator(name, 0) {
             true -> |arguments|::EnvironmentRead::InvalidEncoding,
-            false -> {
-                mutable wide_name: [u16; 32];
-                transition encode_ascii_name(name, @mutable wide_name[..], 0) {
-                    false -> |arguments|::EnvironmentRead::InvalidEncoding,
-                    true -> {
-                        mutable wide_value: [u16; 4096];
-                        let written: u32 = WindowsWideEnvironment::get_variable(@wide_name, @mutable wide_value, 4096);
-                        let count: u64 = written as u64;
-                        transition {
-                            count == 0 -> |arguments|::EnvironmentRead::Missing,
-                            count >= 4096 -> |arguments|::EnvironmentRead::InsufficientStorage { required: count },
-                            _ -> |parser|::encode_utf16(@wide_value[0..count], output)
-                        }
-                    }
-                }
-            }
+            false -> read_named(@wide_name, output)
         }
     }
 
@@ -102,39 +100,52 @@ public WindowsProcessEnvironment satisfies |arguments|::ProcessEnvironmentReader
         output: @mutable [u8]
     ) -> |arguments|::EnvironmentRead
         reaches |process|::ProcessArguments {
-        mutable wide_path: [u16; 4096];
-        let written: u32 = WindowsWideEnvironment::get_module_file_name(0, @mutable wide_path, 4096);
+        mutable wide_path: [u16; 32768];
+        let written: u32 = WindowsWideEnvironment::get_module_file_name(0, @mutable wide_path, 32768);
         let count: u64 = written as u64;
         transition {
             count == 0 -> |arguments|::EnvironmentRead::Missing,
-            count >= 4096 -> |arguments|::EnvironmentRead::InsufficientStorage { required: count },
+            count >= 32768 -> |arguments|::EnvironmentRead::Unsupported,
             _ -> |parser|::encode_utf16(@wide_path[0..count], output)
         }
     }
 }
 
-machine encode_ascii_name(
+machine contains_separator(
     name: @[u8],
-    wide: @mutable [u16],
     index: u64
 ) -> bool
-    requires name.length < wide.length && index <= name.length
+    requires index <= name.length
     terminates by name.length - index {
-    transition index == name.length {
-        true -> {
-            wide[index] = 0;
-            true
-        },
-        false -> {
-            let byte: u8 = name[index];
-            transition byte == 0 || byte >= 128 {
-                true -> false,
-                false -> {
-                    wide[index] = byte as u16;
-                    encode_ascii_name(name, wide, index + 1)
-                }
+    transition {
+        index == name.length -> false,
+        name[index] == 61 -> true,
+        _ -> contains_separator(name, index + 1)
+    }
+}
+
+machine read_named(
+    name: @[u16; 32768],
+    output: @mutable [u8]
+) -> |arguments|::EnvironmentRead
+    reaches |process|::ProcessArguments {
+    mutable value: [u16; 32768];
+    // An empty value and a failed lookup both return zero. Clear stale
+    // errors first, then check the thread's error before any other API call.
+    WindowsWideEnvironment::set_last_error(0);
+    let written: u32 = WindowsWideEnvironment::get_variable(name, @mutable value, 32768);
+    let count: u64 = written as u64;
+    transition {
+        count == 0 -> {
+            let error: u32 = WindowsWideEnvironment::get_last_error();
+            transition error {
+                0 -> |arguments|::EnvironmentRead::Ok { length: 0 },
+                203 -> |arguments|::EnvironmentRead::Missing,
+                _ -> |arguments|::EnvironmentRead::Unsupported
             }
-        }
+        },
+        count >= 32768 -> |arguments|::EnvironmentRead::Unsupported,
+        _ -> |parser|::encode_utf16(@value[0..count], output)
     }
 }
 
