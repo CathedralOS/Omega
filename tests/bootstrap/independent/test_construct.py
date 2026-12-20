@@ -190,7 +190,8 @@ class ConstructionInputTests(unittest.TestCase):
                 self.assertFalse(tape.exists())
                 run.return_value = success
                 self.assertEqual(construct.main(), 0)
-                capture.assert_called_with(with_build_sources=True, revision=revision, target='alpha_bootstrap')
+                capture.assert_called_with(with_build_sources=True, ocreq=False, revision=revision,
+                                           target='alpha_bootstrap')
                 self.assertEqual(json.loads(result.read_text())['source_revision'], revision)
                 self.assertEqual(tape.read_bytes(), b'tape')
 
