@@ -30,3 +30,11 @@ Construction, seed audits, rebuild equality and route-specific limits live with 
 The Epsilon language profile uses `@[u8]` for a view and `@mutable self` for a receiver. The programs in `epsilon/` exercise input views, literal escapes, operator precedence and quoted selectors. The syntax controls also try the retired spellings `&[u8]` and `&mut self` and check the rejection at each `&`.
 
 Run `epsilon --profile historical-at` to replay the five originally published requests and expectations. On the current evaluator, the empty source and malformed envelope match. The exit, stdin and trap programs use `@mut self`, which the evaluator rejects at byte 229. [Original portable vectors](https://github.com/CathedralOS/Omega/commit/3507de61f2b8)
+
+## Pure Omega conformance vectors (`vectors/`)
+
+The pure `BuildProduct::Package` at [`vectors/build.omg`](vectors/build.omg) ports the shared conformance vector corpus into Omega so bootstrap test packages can import vectors directly without Python (`vectors.py` remains in place until remaining Python gates retire):
+
+- `vectors.omg`: unified facade re-exporting constants, helpers, `GAMMA_CASES` / `INVALID_GAMMA` (`gamma.omg`), Epsilon evaluator, input-view, historical-`@`, and syntax-control cases (`epsilon.omg`, `epsilon_syntax.omg`), OCREQ V1 request/digest/frame builders (`ocreq.omg`), and provenance, lineage, phase3 lineage, service, and multifile OCREQ suites (`ocreq_cases.omg`, `ocreq_multifile.omg`).
+- `byte_arena.omg` & `case_table.omg`: `OsPageMemory`-backed dynamic byte arenas and indexed case tables with explicit capacity growth.
+- `tests.omg`: registered vector self-tests (`omega run --tests --target wasm64_wasi tests/bootstrap/conformance/vectors/build.omg`).

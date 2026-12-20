@@ -1,0 +1,357 @@
+// Unit tests for the bootstrap conformance test vectors package.
+
+use byte_arena.omg;
+use case_table.omg;
+use epsilon.omg as epsilon_vec;
+use epsilon_syntax.omg;
+use gamma.omg as gamma_vec;
+use ocreq.omg;
+use ocreq_cases.omg;
+use vectors.omg;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait ConformanceVectorsTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort;
+}
+
+machine require_true(
+    condition: bool
+)
+    reaches none
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine verify_ocreq_framing(
+    list: @|case_table|::OcreqCaseList
+) -> bool
+    reaches none {
+    let total: u64 = |case_table|::ocreq_case_list_count(list);
+    walk(list, 0u64, total)
+
+    machine walk(
+        list: @|case_table|::OcreqCaseList,
+        case_index: u64,
+        total: u64
+    ) -> bool
+        requires case_index <= total
+        terminates by total - case_index
+        reaches none {
+        transition case_index >= total {
+            true -> true,
+            false -> {
+                let meta: |case_table|::OcreqCaseMeta = |case_table|::ocreq_case_list_meta(list, case_index);
+                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@list.data_buffer.run);
+                let bounds_ok: bool = meta.ok && meta.request_start <= raw.length && meta.request_length <= raw.length - meta.request_start && meta.request_length >= 16u64;
+                transition bounds_ok {
+                    false -> false,
+                    true -> {
+                        let payload: @[u8] = @raw[meta.request_start..meta.request_start + meta.request_length];
+                        let magic_ok: bool = |byte_arena|::bytes_starts_with(payload, "OCREQ\x01\x00\x00");
+                        let subject_len: u64 = |byte_arena|::read_u32_le(payload, 8u64) as u64;
+                        let inv_len: u64 = |byte_arena|::read_u32_le(payload, 12u64) as u64;
+                        transition magic_ok && (16u64 +| subject_len +| inv_len == payload.length) {
+                            false -> false,
+                            true -> walk(list, case_index + 1u64, total)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_gamma()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |case_table|::observation_list_open() {
+        |case_table|::ObservationListOpenOutcome::Failed -> require_true(false),
+        |case_table|::ObservationListOpenOutcome::Ok { list as init_list } ->
+            match |gamma_vec|::append_gamma_observations(move init_list) {
+                |case_table|::ObservationListStepOutcome::Failed { list as kept } -> {
+                    |case_table|::observation_list_close(move kept);
+                    require_true(false);
+                },
+                |case_table|::ObservationListStepOutcome::Ok { list as populated } -> {
+                    let count: u64 = |case_table|::observation_list_count(@populated);
+                    |case_table|::observation_list_close(move populated);
+                    require_true(count == |gamma_vec|::GAMMA_CASE_COUNT);
+                }
+            }
+    }
+}
+
+machine verify_epsilon()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let empty_digest: [u8; 32];
+    match |case_table|::program_case_list_open() {
+        |case_table|::ProgramCaseListOpenOutcome::Failed -> require_true(false),
+        |case_table|::ProgramCaseListOpenOutcome::Ok { list as prog_init } ->
+            match |epsilon_vec|::append_epsilon_program_cases(move prog_init, "@[u8]", "@mutable self") {
+                |case_table|::ProgramCaseListStepOutcome::Failed { list as kept } -> {
+                    |case_table|::program_case_list_close(move kept);
+                    require_true(false);
+                },
+                |case_table|::ProgramCaseListStepOutcome::Ok { list as progs } -> {
+                    let prog_count: u64 = |case_table|::program_case_list_count(@progs);
+                    |case_table|::program_case_list_close(move progs);
+                    transition prog_count == |epsilon_vec|::EPSILON_PROGRAM_CASE_COUNT {
+                        false -> require_true(false),
+                        true ->
+                            match |case_table|::observation_list_open() {
+                                |case_table|::ObservationListOpenOutcome::Failed -> require_true(false),
+                                |case_table|::ObservationListOpenOutcome::Ok { list as obs_init } ->
+                                    match |epsilon_vec|::append_epsilon_historical_at_observations(move obs_init, @empty_digest[..]) {
+                                        |case_table|::ObservationListStepOutcome::Failed { list as kept } -> {
+                                            |case_table|::observation_list_close(move kept);
+                                            require_true(false);
+                                        },
+                                        |case_table|::ObservationListStepOutcome::Ok { list as obs_hist } ->
+                                            match |epsilon_vec|::append_epsilon_envelope_observations(move obs_hist, @empty_digest[..]) {
+                                                |case_table|::ObservationListStepOutcome::Failed { list as kept } -> {
+                                                    |case_table|::observation_list_close(move kept);
+                                                    require_true(false);
+                                                },
+                                                |case_table|::ObservationListStepOutcome::Ok { list as obs_env } -> {
+                                                    let total: u64 = |case_table|::observation_list_count(@obs_env);
+                                                    |case_table|::observation_list_close(move obs_env);
+                                                    transition total == 54u64 {
+                                                        false -> require_true(false),
+                                                        true -> verify_epsilon_syntax_inputs(@empty_digest[..])
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine verify_epsilon_syntax_inputs(
+        empty_digest: @[u8]
+    )
+        requires empty_digest.length == 32u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |case_table|::program_case_list_open() {
+            |case_table|::ProgramCaseListOpenOutcome::Failed -> require_true(false),
+            |case_table|::ProgramCaseListOpenOutcome::Ok { list as init_views } ->
+                match |epsilon_syntax|::append_epsilon_input_view_cases_from_sources(
+                        move init_views,
+                        "machine f() { self.console; }",
+                        "machine f() { self.console; }",
+                        "machine f() { self.console; }",
+                        "machine f() { self.console; }"
+                    ) {
+                    |case_table|::ProgramCaseListStepOutcome::Failed { list as kept } -> {
+                        |case_table|::program_case_list_close(move kept);
+                        require_true(false);
+                    },
+                    |case_table|::ProgramCaseListStepOutcome::Ok { list as done_views } -> {
+                        let view_count: u64 = |case_table|::program_case_list_count(@done_views);
+                        |case_table|::program_case_list_close(move done_views);
+                        transition view_count == 6u64 {
+                            false -> require_true(false),
+                            true ->
+                                match |case_table|::observation_list_open() {
+                                    |case_table|::ObservationListOpenOutcome::Failed -> require_true(false),
+                                    |case_table|::ObservationListOpenOutcome::Ok { list as init_lit } ->
+                                        match |epsilon_syntax|::append_epsilon_literal_index_cases_from_template(
+                                                move init_lit,
+                                                "let payload = \"@PAYLOAD@\";",
+                                                empty_digest,
+                                                2u64
+                                            ) {
+                                            |case_table|::ObservationListStepOutcome::Failed { list as kept } -> {
+                                                |case_table|::observation_list_close(move kept);
+                                                require_true(false);
+                                            },
+                                            |case_table|::ObservationListStepOutcome::Ok { list as done_lit } -> {
+                                                let lit_count: u64 = |case_table|::observation_list_count(@done_lit);
+                                                |case_table|::observation_list_close(move done_lit);
+                                                transition lit_count == 5u64 {
+                                                    false -> require_true(false),
+                                                    true -> {}
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+machine verify_ocreq_suites()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |case_table|::ocreq_case_list_open() {
+        |case_table|::OcreqCaseListOpenOutcome::Failed -> require_true(false),
+        |case_table|::OcreqCaseListOpenOutcome::Ok { list as prov_init } ->
+            match |ocreq_cases|::append_ocreq_provenance_cases(move prov_init) {
+                |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> {
+                    |case_table|::ocreq_case_list_close(move kept);
+                    require_true(false);
+                },
+                |case_table|::OcreqCaseListStepOutcome::Ok { list as prov_done } -> {
+                    let prov_ok: bool = |case_table|::ocreq_case_list_count(@prov_done) == 29u64 && verify_ocreq_framing(@prov_done);
+                    |case_table|::ocreq_case_list_close(move prov_done);
+                    transition prov_ok {
+                        false -> require_true(false),
+                        true -> verify_lineage_and_phase3()
+                    }
+                }
+            }
+    }
+
+    machine verify_lineage_and_phase3()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |case_table|::ocreq_case_list_open() {
+            |case_table|::OcreqCaseListOpenOutcome::Failed -> require_true(false),
+            |case_table|::OcreqCaseListOpenOutcome::Ok { list as pay_init } ->
+                match |ocreq_cases|::append_ocreq_lineage_payloads(move pay_init) {
+                    |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> {
+                        |case_table|::ocreq_case_list_close(move kept);
+                        require_true(false);
+                    },
+                    |case_table|::OcreqCaseListStepOutcome::Ok { list as pay_done } -> {
+                        let pay_count: u64 = |case_table|::ocreq_case_list_count(@pay_done);
+                        |case_table|::ocreq_case_list_close(move pay_done);
+                        transition pay_count == 18u64 {
+                            false -> require_true(false),
+                            true ->
+                                match |case_table|::ocreq_case_list_open() {
+                                    |case_table|::OcreqCaseListOpenOutcome::Failed -> require_true(false),
+                                    |case_table|::OcreqCaseListOpenOutcome::Ok { list as lin_init } ->
+                                        match |ocreq_cases|::append_ocreq_lineage_cases(move lin_init) {
+                                            |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> {
+                                                |case_table|::ocreq_case_list_close(move kept);
+                                                require_true(false);
+                                            },
+                                            |case_table|::OcreqCaseListStepOutcome::Ok { list as lin_done } -> {
+                                                let lin_ok: bool = |case_table|::ocreq_case_list_count(@lin_done) == 20u64 && verify_ocreq_framing(@lin_done);
+                                                |case_table|::ocreq_case_list_close(move lin_done);
+                                                transition lin_ok {
+                                                    false -> require_true(false),
+                                                    true -> verify_phase3_and_service()
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine verify_phase3_and_service()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |case_table|::ocreq_case_list_open() {
+            |case_table|::OcreqCaseListOpenOutcome::Failed -> require_true(false),
+            |case_table|::OcreqCaseListOpenOutcome::Ok { list as p3_init } ->
+                match |ocreq_cases|::append_ocreq_phase3_lineage_cases(move p3_init) {
+                    |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> {
+                        |case_table|::ocreq_case_list_close(move kept);
+                        require_true(false);
+                    },
+                    |case_table|::OcreqCaseListStepOutcome::Ok { list as p3_done } -> {
+                        let p3_ok: bool = |case_table|::ocreq_case_list_count(@p3_done) == 28u64 && verify_ocreq_framing(@p3_done);
+                        |case_table|::ocreq_case_list_close(move p3_done);
+                        transition p3_ok {
+                            false -> require_true(false),
+                            true -> {
+                                mutable ws_11: [u8; 32];
+                                |ocreq|::fill_repeated_32(@mutable ws_11, 17u8);
+                                match |case_table|::ocreq_case_list_open() {
+                                    |case_table|::OcreqCaseListOpenOutcome::Failed -> require_true(false),
+                                    |case_table|::OcreqCaseListOpenOutcome::Ok { list as svc_init } ->
+                                        match |ocreq_cases|::append_ocreq_service_cases(move svc_init, @ws_11[..]) {
+                                            |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> {
+                                                |case_table|::ocreq_case_list_close(move kept);
+                                                require_true(false);
+                                            },
+                                            |case_table|::OcreqCaseListStepOutcome::Ok { list as svc_done } -> {
+                                                let svc_ok: bool = |case_table|::ocreq_case_list_count(@svc_done) == 8u64 && verify_ocreq_framing(@svc_done);
+                                                |case_table|::ocreq_case_list_close(move svc_done);
+                                                transition svc_ok {
+                                                    false -> require_true(false),
+                                                    true -> verify_facade_multifile_smoke()
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine verify_facade_multifile_smoke()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |case_table|::ocreq_case_list_open() {
+            |case_table|::OcreqCaseListOpenOutcome::Failed -> require_true(false),
+            |case_table|::OcreqCaseListOpenOutcome::Ok { list as mf_init } ->
+                match |vectors|::append_ocreq_multifile_group(move mf_init, 1u64) {
+                    |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> {
+                        |case_table|::ocreq_case_list_close(move kept);
+                        require_true(false);
+                    },
+                    |case_table|::OcreqCaseListStepOutcome::Ok { list as mf_done } -> {
+                        let mf_ok: bool = |case_table|::ocreq_case_list_count(@mf_done) == 11u64 && verify_ocreq_framing(@mf_done);
+                        |case_table|::ocreq_case_list_close(move mf_done);
+                        transition mf_ok {
+                            false -> require_true(false),
+                            true -> {}
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine test_gamma()
+    satisfies ConformanceVectorsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    verify_gamma();
+}
+
+public machine test_epsilon()
+    satisfies ConformanceVectorsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    verify_epsilon();
+}
+
+public machine test_ocreq_suites()
+    satisfies ConformanceVectorsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    verify_ocreq_suites();
+}

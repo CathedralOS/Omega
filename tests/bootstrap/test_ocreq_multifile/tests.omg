@@ -1,0 +1,340 @@
+// Verify shared multi-file and cross-package OCREQ V1 vectors for Omega D
+// (1:1 conversion of `tests/bootstrap/test_ocreq_multifile.py`).
+
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/virtual_memory.omg;
+use {vectors}/byte_arena.omg;
+use {vectors}/case_table.omg;
+use {vectors}/vectors.omg;
+
+public trait OcreqMultifileTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort;
+}
+
+machine require_true(
+    condition: bool
+)
+    reaches none
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine append_multifile_group_range(
+    list: |case_table|::OcreqCaseList,
+    start_group: u64,
+    end_group: u64
+) -> |case_table|::OcreqCaseListStepOutcome
+    requires start_group <= end_group && end_group <= 15u64
+    terminates by end_group - start_group
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition start_group >= end_group {
+        true -> |case_table|::OcreqCaseListStepOutcome::Ok { list: move list },
+        false ->
+            match |vectors|::append_ocreq_multifile_group(move list, start_group) {
+                |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
+                |case_table|::OcreqCaseListStepOutcome::Ok { list as next_list } -> append_multifile_group_range(move next_list, start_group + 1u64, end_group)
+            }
+    }
+}
+
+machine verify_framing_and_collect_summary(
+    cases: @|case_table|::OcreqCaseList,
+    expected_positives: @[@[u8]],
+    min_cases: u64,
+    min_refusals: u64
+) -> bool
+    reaches none {
+    let total: u64 = |case_table|::ocreq_case_list_count(cases);
+    match total >= min_cases {
+        false -> false,
+        true -> walk(cases, expected_positives, 0u64, total, 0u64, 0u64, min_refusals)
+    }
+
+    machine walk(
+        cases: @|case_table|::OcreqCaseList,
+        expected_positives: @[@[u8]],
+        case_index: u64,
+        total: u64,
+        positive_cursor: u64,
+        refusal_count: u64,
+        min_refusals: u64
+    ) -> bool
+        requires case_index <= total && positive_cursor <= expected_positives.length
+        terminates by total - case_index
+        reaches none {
+        transition case_index >= total {
+            true -> positive_cursor == expected_positives.length && refusal_count >= min_refusals,
+            false -> {
+                let meta: |case_table|::OcreqCaseMeta = |case_table|::ocreq_case_list_meta(cases, case_index);
+                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@cases.data_buffer.run);
+                let bounds_ok: bool = meta.ok && meta.label_start <= raw.length && meta.label_length <= raw.length - meta.label_start && meta.request_start <= raw.length
+                    && meta.request_length <= raw.length - meta.request_start && meta.request_length >= 16u64;
+                transition bounds_ok {
+                    false -> false,
+                    true -> {
+                        let label: @[u8] = @raw[meta.label_start..meta.label_start + meta.label_length];
+                        let payload: @[u8] = @raw[meta.request_start..meta.request_start + meta.request_length];
+                        let subject_length: u64 = |byte_arena|::read_u32_le(payload, 8u64) as u64;
+                        let invariant_length: u64 = |byte_arena|::read_u32_le(payload, 12u64) as u64;
+                        let framed_ok: bool = |byte_arena|::bytes_starts_with(payload, "OCREQ\x01\x00\x00") && (16u64 +| subject_length +| invariant_length == payload.length);
+                        transition framed_ok {
+                            false -> false,
+                            true ->
+                                match meta.has_expected_value {
+                                    true ->
+                                        match positive_cursor < expected_positives.length {
+                                            false -> false,
+                                            true ->
+                                                match |byte_arena|::bytes_equal(label, expected_positives[positive_cursor]) {
+                                                    false -> false,
+                                                    true ->
+                                                        walk(
+                                                            cases,
+                                                            expected_positives,
+                                                            case_index + 1u64,
+                                                            total,
+                                                            positive_cursor + 1u64,
+                                                            refusal_count,
+                                                            min_refusals
+                                                        )
+                                                }
+                                        },
+                                    false -> walk(cases, expected_positives, case_index + 1u64, total, positive_cursor, refusal_count +| 1u64, min_refusals)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_group_range(
+    start_group: u64,
+    end_group: u64,
+    expected_positives: @[@[u8]],
+    min_cases: u64,
+    min_refusals: u64
+)
+    requires start_group <= end_group && end_group <= 15u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |case_table|::ocreq_case_list_open() {
+        |case_table|::OcreqCaseListOpenOutcome::Failed -> require_true(false),
+        |case_table|::OcreqCaseListOpenOutcome::Ok { list as init_list } ->
+            match append_multifile_group_range(move init_list, start_group, end_group) {
+                |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> {
+                    |case_table|::ocreq_case_list_close(move kept);
+                    require_true(false);
+                },
+                |case_table|::OcreqCaseListStepOutcome::Ok { list as cases } -> {
+                    let summary_ok: bool = verify_framing_and_collect_summary(@cases, expected_positives, min_cases, min_refusals);
+                    |case_table|::ocreq_case_list_close(move cases);
+                    require_true(summary_ok);
+                }
+            }
+    }
+}
+
+machine verify_group_0_case(
+    case_index: u64,
+    expected_positives: @[@[u8]],
+    min_refusals: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |case_table|::ocreq_case_list_open() {
+        |case_table|::OcreqCaseListOpenOutcome::Failed -> require_true(false),
+        |case_table|::OcreqCaseListOpenOutcome::Ok { list as init_list } ->
+            match |vectors|::append_ocreq_multifile_group_0_case(move init_list, case_index) {
+                |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> {
+                    |case_table|::ocreq_case_list_close(move kept);
+                    require_true(false);
+                },
+                |case_table|::OcreqCaseListStepOutcome::Ok { list as cases } -> {
+                    let summary_ok: bool = verify_framing_and_collect_summary(@cases, expected_positives, 1u64, min_refusals);
+                    |case_table|::ocreq_case_list_close(move cases);
+                    require_true(summary_ok);
+                }
+            }
+    }
+}
+
+public machine test_multifile_group_0_case_0()
+    satisfies OcreqMultifileTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let expected_positives: [@[u8]; 1] = ["indexed-field-case-limits"];
+    verify_group_0_case(0u64, @expected_positives[..], 0u64);
+}
+
+public machine test_multifile_group_0_case_1()
+    satisfies OcreqMultifileTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let expected_positives: [@[u8]; 0] = [];
+    verify_group_0_case(1u64, @expected_positives[..], 1u64);
+}
+
+public machine test_multifile_group_0_case_2()
+    satisfies OcreqMultifileTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let expected_positives: [@[u8]; 0] = [];
+    verify_group_0_case(2u64, @expected_positives[..], 1u64);
+}
+
+public machine test_multifile_groups_1_to_3()
+    satisfies OcreqMultifileTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let expected_positives: [@[u8]; 11] = [
+        "local-build-riscv-entry",
+        "local-build-first",
+        "local-build-second",
+        "local-build-anonymous",
+        "provider-linux-targets",
+        "provider-first",
+        "provider-second",
+        "provider-isolated",
+        "provider-indexed",
+        "provider-cross-file",
+        "provider-cross-file-indexed"
+    ];
+    verify_group_range(1u64, 4u64, @expected_positives[..], 12u64, 9u64);
+}
+
+public machine test_multifile_groups_4_to_5()
+    satisfies OcreqMultifileTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let expected_positives: [@[u8]; 18] = [
+        "provider-crash",
+        "provider-crash-narrow",
+        "provider-crash-indexed",
+        "provider-crash-blocks",
+        "provider-blocks",
+        "provider-blocks-narrow",
+        "provider-blocks-false",
+        "provider-blocks-transitive",
+        "provider-blocks-never",
+        "provider-array",
+        "provider-array-indexed",
+        "provider-array-exclusive",
+        "provider-length",
+        "provider-length-indexed",
+        "provider-length-shared",
+        "provider-result",
+        "provider-result-indexed",
+        "provider-result-record"
+    ];
+    verify_group_range(4u64, 6u64, @expected_positives[..], 12u64, 9u64);
+}
+
+public machine test_multifile_groups_6_to_8()
+    satisfies OcreqMultifileTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let expected_positives: [@[u8]; 9] = [
+        "staged-build",
+        "multifile-same-pkg",
+        "multifile-cross-pkg-anon-root",
+        "cross-pkg-named-subdir",
+        "local-build-in-dep",
+        "local-build-path",
+        "local-build-staged-path",
+        "local-build-scope-only",
+        "local-build-scope-both"
+    ];
+    verify_group_range(6u64, 9u64, @expected_positives[..], 12u64, 9u64);
+}
+
+public machine test_multifile_groups_9_to_11()
+    satisfies OcreqMultifileTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let expected_positives: [@[u8]; 14] = [
+        "supplier-provider",
+        "supplier-provider-indexed",
+        "supplier-provider-private",
+        "build-demand-providers",
+        "local-build-scope-split",
+        "service-grant",
+        "service-grant-child",
+        "service-grant-transitive",
+        "cross-file-fixture",
+        "multi-operation-fixture",
+        "multi-operation-inline",
+        "multi-operation-named",
+        "multi-operation-indexed",
+        "multi-operation-named-indexed"
+    ];
+    verify_group_range(9u64, 12u64, @expected_positives[..], 12u64, 9u64);
+}
+
+public machine test_multifile_groups_12_to_13()
+    satisfies OcreqMultifileTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let expected_positives: [@[u8]; 20] = [
+        "local-build-dep-group",
+        "local-build-app-group",
+        "local-build-dep-group-fixture",
+        "local-build-app-group-fixture",
+        "local-build-dep-group-forward",
+        "local-build-app-group-forward",
+        "local-build-dep-group-forward-open",
+        "local-build-app-group-forward-open",
+        "local-build-dep-group-forward-infer",
+        "local-build-app-group-forward-infer",
+        "local-build-dep-group-forward-empty",
+        "local-build-app-group-forward-empty",
+        "local-build-dep-group-tags",
+        "local-build-app-group-tags",
+        "local-build-dep-group-tags-adapter",
+        "local-build-app-group-tags-adapter",
+        "local-build-dep-group-private",
+        "local-build-app-group-private",
+        "local-build-dep-group-provider",
+        "local-build-app-group-provider"
+    ];
+    verify_group_range(12u64, 14u64, @expected_positives[..], 12u64, 9u64);
+}
+
+public machine test_multifile_group_14()
+    satisfies OcreqMultifileTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let expected_positives: [@[u8]; 8] = [
+        "local-build-dep-group-host",
+        "local-build-dep-group-host-abort",
+        "local-build-dep-group-host-both",
+        "build-demand-indirect",
+        "build-demand-unused",
+        "build-demand-local",
+        "build-demand-local-unused",
+        "build-demand-bare"
+    ];
+    verify_group_range(14u64, 15u64, @expected_positives[..], 12u64, 9u64);
+}

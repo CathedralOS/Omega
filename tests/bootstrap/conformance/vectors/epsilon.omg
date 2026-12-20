@@ -1,0 +1,788 @@
+// Epsilon conformance vectors (`epsilon_observations`, `epsilon_historical_at_observations`,
+// `epsilon_envelope_observations`, `epsilon_program_cases`, `epsilon_request`, and fixture helpers)
+// matching `tests/bootstrap/conformance/vectors.py`.
+
+use byte_arena.omg;
+use case_table.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/cryptography/sha256.omg;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public machine epsilon_fixtures_relative_path(
+) -> @[u8]
+    reaches none {
+    "tests/bootstrap/conformance/epsilon"
+}
+
+public const EPSILON_PROGRAM_CASE_COUNT: u64 = 4u64;
+
+public machine compute_sha256(
+    data: @[u8],
+    digest_out: @mutable [u8; 32]
+) -> bool
+    reaches none {
+    mutable state: |sha256|::Sha256;
+    |sha256|::digest_slice(@mutable state, data);
+    transition state.bad {
+        true -> false,
+        false -> {
+            |byte_arena|::copy_bytes(@mutable digest_out[..], 0u64, @state.out32[..]);
+            true
+        }
+    }
+}
+
+public machine push_epsilon_console(
+    output: |byte_arena|::ByteBuffer,
+    view: @[u8],
+    receiver: @[u8]
+) -> |byte_arena|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let part1: @[u8] = "boundary trait Console {\n  machine exit_process(return_code: i32) -> never;\n  machine write_byte(value: i32);\n  machine read_byte() -> i32;\n  machine write_line(text: ";
+    let part2: @[u8] = ");\n}\ndata Main { console: Console; }\nmachine Main::main(";
+    let part3: @[u8] = ") {\n";
+    transition |byte_arena|::buffer_push_two(move output, part1, view) {
+        |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
+        |byte_arena|::BufferGrowOutcome::Ok { buffer as after_view } -> |byte_arena|::buffer_push_three(move after_view, part2, receiver, part3)
+    }
+}
+
+public machine push_eereq_with_digest(
+    output: |byte_arena|::ByteBuffer,
+    closure_digest: @[u8],
+    source: @[u8],
+    stdin_bytes: @[u8]
+) -> |byte_arena|::BufferGrowOutcome
+    requires closure_digest.length == 32u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition source.length > 0xFFFFFFFFu64 || stdin_bytes.length > 0xFFFFFFFFu64 {
+        true -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move output },
+        false ->
+            match |byte_arena|::buffer_push_slice(move output, "EEREQ\x01\x00\x00") {
+                |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
+                |byte_arena|::BufferGrowOutcome::Ok { buffer as after_magic } ->
+                    match |byte_arena|::buffer_push_u32_le(move after_magic, 1u32) {
+                        |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
+                        |byte_arena|::BufferGrowOutcome::Ok { buffer as after_profile } ->
+                            match |byte_arena|::buffer_push_u32_le(move after_profile, source.length as u32) {
+                                |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
+                                |byte_arena|::BufferGrowOutcome::Ok { buffer as after_src_len } ->
+                                    match |byte_arena|::buffer_push_u32_le(move after_src_len, stdin_bytes.length as u32) {
+                                        |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                            |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
+                                        |byte_arena|::BufferGrowOutcome::Ok { buffer as after_stdin_len } ->
+                                            match |byte_arena|::buffer_push_slice(move after_stdin_len, closure_digest) {
+                                                |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                    |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
+                                                |byte_arena|::BufferGrowOutcome::Ok { buffer as after_digest } ->
+                                                    |byte_arena|::buffer_push_two(move after_digest, source, stdin_bytes)
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine frame_epsilon_request(
+    closure: @[u8],
+    source: @[u8],
+    stdin_bytes: @[u8],
+    output: |byte_arena|::ByteBuffer
+) -> |byte_arena|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable digest: [u8; 32];
+    transition compute_sha256(closure, @mutable digest) {
+        false -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move output },
+        true -> push_eereq_with_digest(move output, @digest[..], source, stdin_bytes)
+    }
+}
+
+public machine push_eeout_refusal(
+    output: |byte_arena|::ByteBuffer,
+    code: u32,
+    coordinate: u64,
+    limit: u64,
+    requested: u64
+) -> |byte_arena|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |byte_arena|::buffer_push_slice(move output, "\xffEEOUT\x01\x00") {
+        |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
+        |byte_arena|::BufferGrowOutcome::Ok { buffer as step_magic } ->
+            match |byte_arena|::buffer_push_byte(move step_magic, 1u8) {
+                |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
+                |byte_arena|::BufferGrowOutcome::Ok { buffer as step_tag } ->
+                    match |byte_arena|::buffer_push_byte(move step_tag, 1u8) {
+                        |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
+                        |byte_arena|::BufferGrowOutcome::Ok { buffer as step_space } ->
+                            match |byte_arena|::buffer_push_u16_le(move step_space, 0u16) {
+                                |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
+                                |byte_arena|::BufferGrowOutcome::Ok { buffer as step_reserved } ->
+                                    match |byte_arena|::buffer_push_u32_le(move step_reserved, code) {
+                                        |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                            |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
+                                        |byte_arena|::BufferGrowOutcome::Ok { buffer as step_code } ->
+                                            match |byte_arena|::buffer_push_u64_le(move step_code, coordinate) {
+                                                |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                    |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
+                                                |byte_arena|::BufferGrowOutcome::Ok { buffer as step_coord } ->
+                                                    match |byte_arena|::buffer_push_u64_le(move step_coord, limit) {
+                                                        |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                            |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
+                                                        |byte_arena|::BufferGrowOutcome::Ok { buffer as step_limit } ->
+                                                            |byte_arena|::buffer_push_u64_le(move step_limit, requested)
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine push_epsilon_observation_with_digest(
+    list: |case_table|::ObservationList,
+    label: @[u8],
+    closure_digest: @[u8],
+    source_bytes: @[u8],
+    stdin_bytes: @[u8],
+    expected_status: u64,
+    expected_bytes: @[u8]
+) -> |case_table|::ObservationListStepOutcome
+    requires closure_digest.length == 32u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_arena|::buffer_open(source_bytes.length +| stdin_bytes.length +| 64u64) {
+        |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
+        |byte_arena|::BufferOpenOutcome::Ok { buffer as request_init } ->
+            match push_eereq_with_digest(move request_init, closure_digest, source_bytes, stdin_bytes) {
+                |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |byte_arena|::buffer_close(move kept);
+                    |case_table|::ObservationListStepOutcome::Failed { list: move list }
+                },
+                |byte_arena|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
+                    let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@request_buffer.run);
+                    let safe_length: u64 = |byte_arena|::min_u64(request_buffer.length, req_raw.length);
+                    let outcome: |case_table|::ObservationListStepOutcome = |case_table|::observation_list_push(
+                        move list,
+                        label,
+                        @req_raw[0..safe_length],
+                        expected_status,
+                        expected_bytes
+                    );
+                    |byte_arena|::buffer_close(move request_buffer);
+                    outcome
+                }
+            }
+    }
+}
+
+public machine push_epsilon_rejection_u8(
+    list: |case_table|::ObservationList,
+    label: @[u8],
+    closure_digest: @[u8],
+    source_bytes: @[u8],
+    reason: u8,
+    coordinate: u64
+) -> |case_table|::ObservationListStepOutcome
+    requires closure_digest.length == 32u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition coordinate > 0xFFFFFFFFu64 {
+        true -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
+        false -> {
+            let coord_u32: u32 = coordinate as u32;
+            let rejection: [u8; 6] = [
+                2u8,
+                reason,
+                (coord_u32 & 255u32) as u8,
+                ((coord_u32 >> 8u32) & 255u32) as u8,
+                ((coord_u32 >> 16u32) & 255u32) as u8,
+                ((coord_u32 >> 24u32) & 255u32) as u8
+            ];
+            push_epsilon_observation_with_digest(move list, label, closure_digest, source_bytes, "", 0u64, @rejection[..])
+        }
+    }
+}
+
+public machine append_epsilon_program_cases(
+    list: |case_table|::ProgramCaseList,
+    view: @[u8],
+    receiver: @[u8]
+) -> |case_table|::ProgramCaseListStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_arena|::buffer_open(4096u64) {
+        |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::ProgramCaseListStepOutcome::Failed { list: move list },
+        |byte_arena|::BufferOpenOutcome::Ok { buffer as console_init } ->
+            match push_epsilon_console(move console_init, view, receiver) {
+                |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |byte_arena|::buffer_close(move kept);
+                    |case_table|::ProgramCaseListStepOutcome::Failed { list: move list }
+                },
+                |byte_arena|::BufferGrowOutcome::Ok { buffer as console_buffer } -> {
+                    let console_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@console_buffer.run);
+                    let safe_len: u64 = |byte_arena|::min_u64(console_buffer.length, console_raw.length);
+                    let outcome: |case_table|::ProgramCaseListStepOutcome = push_four(move list, @console_raw[0..safe_len]);
+                    |byte_arena|::buffer_close(move console_buffer);
+                    outcome
+                }
+            }
+    }
+
+    machine push_four(
+        list: |case_table|::ProgramCaseList,
+        console_prefix: @[u8]
+    ) -> |case_table|::ProgramCaseListStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |case_table|::program_case_list_push(move list, "empty source", "", "", "\x02\x08\x00\x00\x00\x00") {
+            |case_table|::ProgramCaseListStepOutcome::Failed { list as kept } -> |case_table|::ProgramCaseListStepOutcome::Failed { list: move kept },
+            |case_table|::ProgramCaseListStepOutcome::Ok { list as after_empty } ->
+                match push_console_case(
+                        move after_empty,
+                        "exit",
+                        console_prefix,
+                        "self.console.write_byte(65); self.console.exit_process(42); }",
+                        "",
+                        "\x00*\x00\x00\x00A"
+                    ) {
+                    |case_table|::ProgramCaseListStepOutcome::Failed { list as kept } -> |case_table|::ProgramCaseListStepOutcome::Failed { list: move kept },
+                    |case_table|::ProgramCaseListStepOutcome::Ok { list as after_exit } ->
+                        match push_console_case(
+                                move after_exit,
+                                "stdin",
+                                console_prefix,
+                                "let x: i32 = self.console.read_byte(); self.console.write_byte(x); self.console.exit_process(x); }",
+                                "Z",
+                                "\x00\x5a\x00\x00\x00Z"
+                            ) {
+                            |case_table|::ProgramCaseListStepOutcome::Failed { list as kept } ->
+                                |case_table|::ProgramCaseListStepOutcome::Failed { list: move kept },
+                            |case_table|::ProgramCaseListStepOutcome::Ok { list as after_stdin } ->
+                                push_console_case(
+                                    move after_stdin,
+                                    "trap",
+                                    console_prefix,
+                                    "self.console.write_byte(66); let x: i32 = 1 / 0; }",
+                                    "",
+                                    "\x01\x02B"
+                                )
+                        }
+                }
+        }
+    }
+
+    machine push_console_case(
+        list: |case_table|::ProgramCaseList,
+        label: @[u8],
+        console_prefix: @[u8],
+        suffix: @[u8],
+        stdin_bytes: @[u8],
+        expected_bytes: @[u8]
+    ) -> |case_table|::ProgramCaseListStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_arena|::buffer_open(console_prefix.length +| suffix.length +| 16u64) {
+            |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::ProgramCaseListStepOutcome::Failed { list: move list },
+            |byte_arena|::BufferOpenOutcome::Ok { buffer as source_init } ->
+                match |byte_arena|::buffer_push_two(move source_init, console_prefix, suffix) {
+                    |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_arena|::buffer_close(move kept);
+                        |case_table|::ProgramCaseListStepOutcome::Failed { list: move list }
+                    },
+                    |byte_arena|::BufferGrowOutcome::Ok { buffer as source_buffer } -> {
+                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@source_buffer.run);
+                        let safe_len: u64 = |byte_arena|::min_u64(source_buffer.length, raw.length);
+                        let step: |case_table|::ProgramCaseListStepOutcome = |case_table|::program_case_list_push(
+                            move list,
+                            label,
+                            @raw[0..safe_len],
+                            stdin_bytes,
+                            expected_bytes
+                        );
+                        |byte_arena|::buffer_close(move source_buffer);
+                        step
+                    }
+                }
+        }
+    }
+}
+
+machine append_observations_with_console(
+    list: |case_table|::ObservationList,
+    closure: @[u8],
+    view: @[u8],
+    receiver: @[u8]
+) -> |case_table|::ObservationListStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable digest: [u8; 32];
+    transition compute_sha256(closure, @mutable digest) {
+        false -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
+        true ->
+            match |case_table|::program_case_list_open() {
+                |case_table|::ProgramCaseListOpenOutcome::Failed -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
+                |case_table|::ProgramCaseListOpenOutcome::Ok { list as prog_init } ->
+                    match append_epsilon_program_cases(move prog_init, view, receiver) {
+                        |case_table|::ProgramCaseListStepOutcome::Failed { list as kept } -> {
+                            |case_table|::program_case_list_close(move kept);
+                            |case_table|::ObservationListStepOutcome::Failed { list: move list }
+                        },
+                        |case_table|::ProgramCaseListStepOutcome::Ok { list as prog_cases } -> {
+                            let prog_total: u64 = |case_table|::program_case_list_count(@prog_cases);
+                            let step: |case_table|::ObservationListStepOutcome = frame_all(move list, @digest[..], @prog_cases, 0u64, prog_total);
+                            |case_table|::program_case_list_close(move prog_cases);
+                            match step {
+                                |case_table|::ObservationListStepOutcome::Failed { list as kept } ->
+                                    |case_table|::ObservationListStepOutcome::Failed { list: move kept },
+                                |case_table|::ObservationListStepOutcome::Ok { list as after_prog } -> push_empty_eereq(move after_prog)
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine frame_all(
+        list: |case_table|::ObservationList,
+        closure_digest: @[u8],
+        prog_cases: @|case_table|::ProgramCaseList,
+        case_index: u64,
+        total: u64
+    ) -> |case_table|::ObservationListStepOutcome
+        requires closure_digest.length == 32u64 && case_index <= total
+        terminates by total - case_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition case_index >= total {
+            true -> |case_table|::ObservationListStepOutcome::Ok { list: move list },
+            false -> {
+                let meta: |case_table|::ProgramCaseMeta = |case_table|::program_case_list_meta(prog_cases, case_index);
+                let data_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@prog_cases.data_buffer.run);
+                let bounds_ok: bool = meta.ok && meta.label_start <= data_raw.length && meta.label_length <= data_raw.length - meta.label_start
+                    && meta.source_start <= data_raw.length && meta.source_length <= data_raw.length - meta.source_start && meta.stdin_start <= data_raw.length
+                    && meta.stdin_length <= data_raw.length - meta.stdin_start && meta.expected_start <= data_raw.length && meta.expected_length <= data_raw.length - meta.expected_start;
+                transition bounds_ok {
+                    false -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
+                    true ->
+                        match push_epsilon_observation_with_digest(
+                                move list,
+                                @data_raw[meta.label_start..meta.label_start + meta.label_length],
+                                closure_digest,
+                                @data_raw[meta.source_start..meta.source_start + meta.source_length],
+                                @data_raw[meta.stdin_start..meta.stdin_start + meta.stdin_length],
+                                0u64,
+                                @data_raw[meta.expected_start..meta.expected_start + meta.expected_length]
+                            ) {
+                            |case_table|::ObservationListStepOutcome::Failed { list as kept } ->
+                                |case_table|::ObservationListStepOutcome::Failed { list: move kept },
+                            |case_table|::ObservationListStepOutcome::Ok { list as next_list } ->
+                                frame_all(move next_list, closure_digest, prog_cases, case_index + 1u64, total)
+                        }
+                }
+            }
+        }
+    }
+
+    machine push_empty_eereq(
+        list: |case_table|::ObservationList
+    ) -> |case_table|::ObservationListStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |byte_arena|::buffer_open(64u64) {
+            |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
+            |byte_arena|::BufferOpenOutcome::Ok { buffer as mal_init } ->
+                match push_eeout_refusal(move mal_init, 1u32, 0u64, 0u64, 0u64) {
+                    |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_arena|::buffer_close(move kept);
+                        |case_table|::ObservationListStepOutcome::Failed { list: move list }
+                    },
+                    |byte_arena|::BufferGrowOutcome::Ok { buffer as mal_buffer } -> {
+                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@mal_buffer.run);
+                        let safe_len: u64 = |byte_arena|::min_u64(mal_buffer.length, raw.length);
+                        let outcome: |case_table|::ObservationListStepOutcome = |case_table|::observation_list_push(
+                            move list,
+                            "empty EEREQ",
+                            "",
+                            0u64,
+                            @raw[0..safe_len]
+                        );
+                        |byte_arena|::buffer_close(move mal_buffer);
+                        outcome
+                    }
+                }
+        }
+    }
+}
+
+public machine append_epsilon_observations(
+    list: |case_table|::ObservationList,
+    closure: @[u8]
+) -> |case_table|::ObservationListStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    append_observations_with_console(move list, closure, "@[u8]", "@mutable self")
+}
+
+public machine append_epsilon_historical_at_observations(
+    list: |case_table|::ObservationList,
+    closure: @[u8]
+) -> |case_table|::ObservationListStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    append_observations_with_console(move list, closure, "@[u8]", "@mut self")
+}
+
+public machine append_epsilon_envelope_observations(
+    list: |case_table|::ObservationList,
+    closure: @[u8]
+) -> |case_table|::ObservationListStepOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable digest: [u8; 32];
+    transition compute_sha256(closure, @mutable digest) {
+        false -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
+        true ->
+            match |byte_arena|::buffer_open(128u64) {
+                |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
+                |byte_arena|::BufferOpenOutcome::Ok { buffer as header_init } ->
+                    match push_eereq_with_digest(move header_init, @digest[..], "", "") {
+                        |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |byte_arena|::buffer_close(move kept);
+                            |case_table|::ObservationListStepOutcome::Failed { list: move list }
+                        },
+                        |byte_arena|::BufferGrowOutcome::Ok { buffer as header_buffer } -> {
+                            let header_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@header_buffer.run);
+                            transition header_buffer.length == 52u64 && header_buffer.length <= header_raw.length {
+                                false -> {
+                                    |byte_arena|::buffer_close(move header_buffer);
+                                    |case_table|::ObservationListStepOutcome::Failed { list: move list }
+                                },
+                                true -> {
+                                    let step: |case_table|::ObservationListStepOutcome = build_all_envelope(move list, @header_raw[0..52]);
+                                    |byte_arena|::buffer_close(move header_buffer);
+                                    step
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine push_refusal_case(
+        list: |case_table|::ObservationList,
+        label: @[u8],
+        request_bytes: @[u8],
+        code: u32,
+        coordinate: u64,
+        limit: u64,
+        requested: u64
+    ) -> |case_table|::ObservationListStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_arena|::buffer_open(64u64) {
+            |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
+            |byte_arena|::BufferOpenOutcome::Ok { buffer as frame_init } ->
+                match push_eeout_refusal(move frame_init, code, coordinate, limit, requested) {
+                    |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_arena|::buffer_close(move kept);
+                        |case_table|::ObservationListStepOutcome::Failed { list: move list }
+                    },
+                    |byte_arena|::BufferGrowOutcome::Ok { buffer as frame_buffer } -> {
+                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@frame_buffer.run);
+                        let safe_len: u64 = |byte_arena|::min_u64(frame_buffer.length, raw.length);
+                        let step: |case_table|::ObservationListStepOutcome = |case_table|::observation_list_push(
+                            move list,
+                            label,
+                            request_bytes,
+                            0u64,
+                            @raw[0..safe_len]
+                        );
+                        |byte_arena|::buffer_close(move frame_buffer);
+                        step
+                    }
+                }
+        }
+    }
+
+    machine identity_loop(
+        list: |case_table|::ObservationList,
+        header: @[u8],
+        offset: u64
+    ) -> |case_table|::ObservationListStepOutcome
+        requires header.length == 52u64 && offset <= 8u64
+        terminates by 8u64 - offset
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition offset < 8u64 {
+            false -> |case_table|::ObservationListStepOutcome::Ok { list: move list },
+            true -> {
+                mutable mutated: [u8; 52];
+                |byte_arena|::copy_bytes(@mutable mutated[..], 0u64, header);
+                mutated[offset] = mutated[offset] ^ 255u8;
+                mutable label_full: [u8; 25];
+                |byte_arena|::copy_bytes(@mutable label_full[..], 0u64, "incorrect identity byte ");
+                label_full[24] = (48u64 + offset) as u8;
+                match push_refusal_case(move list, @label_full[..], @mutated[..], 2u32, offset, 0u64, 0u64) {
+                    |case_table|::ObservationListStepOutcome::Failed { list as kept } -> |case_table|::ObservationListStepOutcome::Failed { list: move kept },
+                    |case_table|::ObservationListStepOutcome::Ok { list as next_list } -> identity_loop(move next_list, header, offset + 1u64)
+                }
+            }
+        }
+    }
+
+    machine digest_loop(
+        list: |case_table|::ObservationList,
+        header: @[u8],
+        byte_index: u64
+    ) -> |case_table|::ObservationListStepOutcome
+        requires header.length == 52u64 && byte_index <= 32u64
+        terminates by 32u64 - byte_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition byte_index < 32u64 {
+            false -> |case_table|::ObservationListStepOutcome::Ok { list: move list },
+            true -> {
+                let offset: u64 = 20u64 + byte_index;
+                mutable mutated: [u8; 52];
+                |byte_arena|::copy_bytes(@mutable mutated[..], 0u64, header);
+                mutated[offset] = mutated[offset] ^ 255u8;
+                match |byte_arena|::buffer_open(64u64) {
+                    |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
+                    |byte_arena|::BufferOpenOutcome::Ok { buffer as label_init } ->
+                        match |byte_arena|::buffer_push_slice(move label_init, "incorrect digest byte ") {
+                            |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |byte_arena|::buffer_close(move kept);
+                                |case_table|::ObservationListStepOutcome::Failed { list: move list }
+                            },
+                            |byte_arena|::BufferGrowOutcome::Ok { buffer as after_head } ->
+                                match |byte_arena|::buffer_push_u64_decimal(move after_head, byte_index) {
+                                    |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |byte_arena|::buffer_close(move kept);
+                                        |case_table|::ObservationListStepOutcome::Failed { list: move list }
+                                    },
+                                    |byte_arena|::BufferGrowOutcome::Ok { buffer as label_buffer } -> {
+                                        let label_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@label_buffer.run);
+                                        let safe_len: u64 = |byte_arena|::min_u64(label_buffer.length, label_raw.length);
+                                        let step: |case_table|::ObservationListStepOutcome = push_refusal_case(
+                                            move list,
+                                            @label_raw[0..safe_len],
+                                            @mutated[..],
+                                            5u32,
+                                            offset,
+                                            0u64,
+                                            0u64
+                                        );
+                                        |byte_arena|::buffer_close(move label_buffer);
+                                        match step {
+                                            |case_table|::ObservationListStepOutcome::Failed { list as kept } ->
+                                                |case_table|::ObservationListStepOutcome::Failed { list: move kept },
+                                            |case_table|::ObservationListStepOutcome::Ok { list as next_list } ->
+                                                digest_loop(move next_list, header, byte_index + 1u64)
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine build_all_envelope(
+        list: |case_table|::ObservationList,
+        header: @[u8]
+    ) -> |case_table|::ObservationListStepOutcome
+        requires header.length == 52u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |case_table|::observation_list_push(move list, "exact envelope admits empty source", header, 0u64, "\x02\x08\x00\x00\x00\x00") {
+            |case_table|::ObservationListStepOutcome::Failed { list as kept } -> |case_table|::ObservationListStepOutcome::Failed { list: move kept },
+            |case_table|::ObservationListStepOutcome::Ok { list as after_admit } ->
+                match identity_loop(move after_admit, header, 0u64) {
+                    |case_table|::ObservationListStepOutcome::Failed { list as kept } -> |case_table|::ObservationListStepOutcome::Failed { list: move kept },
+                    |case_table|::ObservationListStepOutcome::Ok { list as after_ident } ->
+                        match digest_loop(move after_ident, header, 0u64) {
+                            |case_table|::ObservationListStepOutcome::Failed { list as kept } ->
+                                |case_table|::ObservationListStepOutcome::Failed { list: move kept },
+                            |case_table|::ObservationListStepOutcome::Ok { list as after_digest } -> {
+                                mutable short_header: [u8; 52];
+                                |byte_arena|::copy_bytes(@mutable short_header[..], 0u64, header);
+                                short_header[0] = short_header[0] ^ 255u8;
+                                match push_refusal_case(move after_digest, "short header before identity", @short_header[0..51], 1u32, 51u64, 0u64, 0u64) {
+                                    |case_table|::ObservationListStepOutcome::Failed { list as kept } ->
+                                        |case_table|::ObservationListStepOutcome::Failed { list: move kept },
+                                    |case_table|::ObservationListStepOutcome::Ok { list as after_short } -> add_fault_order_cases(move after_short, header)
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine add_fault_order_cases(
+        list: |case_table|::ObservationList,
+        header: @[u8]
+    ) -> |case_table|::ObservationListStepOutcome
+        requires header.length == 52u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        mutable case1: [u8; 52];
+        |byte_arena|::copy_bytes(@mutable case1[..], 0u64, header);
+        case1[1] = case1[1] ^ 255u8;
+        case1[7] = case1[7] ^ 255u8;
+        case1[8] = case1[8] ^ 255u8;
+        transition push_refusal_case(move list, "first identity byte before profile", @case1[..], 2u32, 1u64, 0u64, 0u64) {
+            |case_table|::ObservationListStepOutcome::Failed { list as kept } -> |case_table|::ObservationListStepOutcome::Failed { list: move kept },
+            |case_table|::ObservationListStepOutcome::Ok { list as step1 } -> {
+                mutable case2: [u8; 52];
+                |byte_arena|::copy_bytes(@mutable case2[..], 0u64, header);
+                case2[8] = case2[8] ^ 255u8;
+                case2[15] = case2[15] ^ 255u8;
+                case2[19] = case2[19] ^ 255u8;
+                transition push_refusal_case(move step1, "profile before lengths", @case2[..], 3u32, 8u64, 0u64, 0u64) {
+                    |case_table|::ObservationListStepOutcome::Failed { list as kept } -> |case_table|::ObservationListStepOutcome::Failed { list: move kept },
+                    |case_table|::ObservationListStepOutcome::Ok { list as step2 } -> {
+                        mutable case3: [u8; 52];
+                        |byte_arena|::copy_bytes(@mutable case3[..], 0u64, header);
+                        case3[15] = case3[15] ^ 255u8;
+                        case3[19] = case3[19] ^ 255u8;
+                        transition push_refusal_case(move step2, "source length before stdin length", @case3[..], 4u32, 15u64, 0u64, 0u64) {
+                            |case_table|::ObservationListStepOutcome::Failed { list as kept } ->
+                                |case_table|::ObservationListStepOutcome::Failed { list: move kept },
+                            |case_table|::ObservationListStepOutcome::Ok { list as step3 } -> {
+                                mutable case4: [u8; 52];
+                                |byte_arena|::copy_bytes(@mutable case4[..], 0u64, header);
+                                case4[19] = case4[19] ^ 255u8;
+                                case4[20] = case4[20] ^ 255u8;
+                                transition push_refusal_case(move step3, "stdin length before digest", @case4[..], 4u32, 19u64, 0u64, 0u64) {
+                                    |case_table|::ObservationListStepOutcome::Failed { list as kept } ->
+                                        |case_table|::ObservationListStepOutcome::Failed { list: move kept },
+                                    |case_table|::ObservationListStepOutcome::Ok { list as step4 } -> {
+                                        mutable case5: [u8; 52];
+                                        |byte_arena|::copy_bytes(@mutable case5[..], 0u64, header);
+                                        case5[12] = case5[12] ^ 255u8;
+                                        case5[21] = case5[21] ^ 255u8;
+                                        case5[51] = case5[51] ^ 255u8;
+                                        transition push_refusal_case(move step4, "first digest byte before extent", @case5[..], 5u32, 21u64, 0u64, 0u64) {
+                                            |case_table|::ObservationListStepOutcome::Failed { list as kept } ->
+                                                |case_table|::ObservationListStepOutcome::Failed { list: move kept },
+                                            |case_table|::ObservationListStepOutcome::Ok { list as step5 } -> {
+                                                mutable case6: [u8; 52];
+                                                |byte_arena|::copy_bytes(@mutable case6[..], 0u64, header);
+                                                case6[12] = case6[12] ^ 255u8;
+                                                case6[16] = case6[16] ^ 255u8;
+                                                transition push_refusal_case(
+                                                        move step5,
+                                                        "source extent before stdin extent",
+                                                        @case6[..],
+                                                        6u32,
+                                                        12u64,
+                                                        0u64,
+                                                        255u64
+                                                    ) {
+                                                    |case_table|::ObservationListStepOutcome::Failed { list as kept } ->
+                                                        |case_table|::ObservationListStepOutcome::Failed { list: move kept },
+                                                    |case_table|::ObservationListStepOutcome::Ok { list as step6 } -> {
+                                                        mutable case7: [u8; 53];
+                                                        |byte_arena|::copy_bytes(@mutable case7[..], 0u64, header);
+                                                        case7[52] = 120u8;
+                                                        push_refusal_case(move step6, "unexpected trailing byte", @case7[..], 7u32, 52u64, 0u64, 0u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine read_epsilon_fixture(
+    repo_root: @[u8],
+    fixture_name: @[u8],
+    output: |byte_arena|::ByteBuffer
+) -> |byte_arena|::ReadFileOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_arena|::buffer_open(repo_root.length +| 64u64) {
+        |byte_arena|::BufferOpenOutcome::Failed -> blocks? fail_read_blocking(move output),
+        |byte_arena|::BufferOpenOutcome::Ok { buffer as base_init } ->
+            match |byte_arena|::join_path(repo_root, epsilon_fixtures_relative_path(), move base_init) {
+                |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |byte_arena|::buffer_close(move kept);
+                    blocks? fail_read_blocking(move output)
+                },
+                |byte_arena|::BufferGrowOutcome::Ok { buffer as base_path } -> {
+                    let base_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@base_path.run);
+                    let safe_base: u64 = |byte_arena|::min_u64(base_path.length, base_raw.length);
+                    match |byte_arena|::buffer_open(safe_base +| fixture_name.length +| 16u64) {
+                        |byte_arena|::BufferOpenOutcome::Failed -> {
+                            |byte_arena|::buffer_close(move base_path);
+                            blocks? fail_read_blocking(move output)
+                        },
+                        |byte_arena|::BufferOpenOutcome::Ok { buffer as full_init } -> {
+                            let joined_full: |byte_arena|::BufferGrowOutcome = |byte_arena|::join_path(@base_raw[0..safe_base], fixture_name, move full_init);
+                            |byte_arena|::buffer_close(move base_path);
+                            match joined_full {
+                                |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                    |byte_arena|::buffer_close(move kept);
+                                    blocks? fail_read_blocking(move output)
+                                },
+                                |byte_arena|::BufferGrowOutcome::Ok { buffer as full_path } -> {
+                                    let full_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@full_path.run);
+                                    let safe_full: u64 = |byte_arena|::min_u64(full_path.length, full_raw.length);
+                                    let outcome: |byte_arena|::ReadFileOutcome = blocks? |byte_arena|::read_sized_host_file(
+                                        @full_raw[0..safe_full],
+                                        move output
+                                    );
+                                    |byte_arena|::buffer_close(move full_path);
+                                    outcome
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine fail_read_blocking(
+        buffer: |byte_arena|::ByteBuffer
+    ) -> |byte_arena|::ReadFileOutcome
+        blocks?
+        reaches none {
+        |byte_arena|::ReadFileOutcome::Failed { buffer: move buffer }
+    }
+}
