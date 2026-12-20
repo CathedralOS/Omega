@@ -286,8 +286,9 @@ public machine authorize_descriptor(
     }
 }
 
-// Mirrors `authorize_region_projection`: validates byte window inside region
-// before authorizing the projected primitive access.
+// Mirrors `authorize_region_projection`: validates exact power-of-two transfer
+// width, natural offset alignment, and byte window inside region before
+// authorizing the projected primitive access.
 public machine authorize_region_projection(
     region: FieldRegionDescriptor,
     byte_offset: u64,
@@ -298,11 +299,12 @@ public machine authorize_region_projection(
     ordering_primary: u8,
     ordering_failure: u8
 ) -> u8 {
-    transition (transfer_width_bits == 0u64 || transfer_width_bits > 64u64 || transfer_width_bits % 8u64 != 0u64) {
+    let valid_width: bool = transfer_width_bits == 8u64 || transfer_width_bits == 16u64 || transfer_width_bits == 32u64 || transfer_width_bits == 64u64;
+    transition (!valid_width) {
         true -> AUTH_ERR_PROJECTION_BOUNDS,
         false -> {
             let width_bytes: u64 = transfer_width_bits / 8u64;
-            transition (byte_offset > 18446744073709551615u64 - width_bytes || byte_offset + width_bytes > region.region_length) {
+            transition (byte_offset % width_bytes != 0u64 || byte_offset > 18446744073709551615u64 - width_bytes || byte_offset + width_bytes > region.region_length) {
                 true -> AUTH_ERR_PROJECTION_BOUNDS,
                 false -> {
                     let projected: FieldAccessDescriptor = FieldAccessDescriptor {

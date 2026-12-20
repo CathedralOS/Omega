@@ -89,15 +89,33 @@ public machine test_authorization_polarity_permissions_and_ordering()
     };
     assert_true(|auth|::authorize_descriptor(bad_obs, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_ERR_PERMISSION_DENIED);
 
-    // Region projection bounds check.
+    // Region projection width, alignment, and bounds checks.
     let reg: |auth|::FieldRegionDescriptor = |auth|::FieldRegionDescriptor {
         field_key: 3u64,
         observation: |auth|::OBS_STABLE,
         permissions_mask: |auth|::PERM_READ,
         region_length: 8u64
     };
+    assert_true(|auth|::authorize_region_projection(reg, 0u64, 8u64, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_OK);
+    assert_true(|auth|::authorize_region_projection(reg, 2u64, 16u64, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_OK);
     assert_true(|auth|::authorize_region_projection(reg, 4u64, 32u64, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_OK);
+    assert_true(|auth|::authorize_region_projection(reg, 0u64, 64u64, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_OK);
+    // Out-of-bounds, non-power-of-two widths, misaligned offsets, and offset overflow fail closed.
     assert_true(|auth|::authorize_region_projection(reg, 6u64, 32u64, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
+    assert_true(|auth|::authorize_region_projection(reg, 0u64, 24u64, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
+    assert_true(|auth|::authorize_region_projection(reg, 0u64, 48u64, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
+    assert_true(|auth|::authorize_region_projection(reg, 2u64, 32u64, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
+    assert_true(|auth|::authorize_region_projection(reg, 1u64, 16u64, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
+    assert_true(|auth|::authorize_region_projection(
+        reg,
+        |sa|::U64_MAX_VALUE - 3u64,
+        32u64,
+        |auth|::BORROW_SHARED,
+        |auth|::BORROW_SHARED,
+        |auth|::OP_READ,
+        0u8,
+        0u8
+    ) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
 }
 
 public machine test_resource_profile_grant_and_admission()
