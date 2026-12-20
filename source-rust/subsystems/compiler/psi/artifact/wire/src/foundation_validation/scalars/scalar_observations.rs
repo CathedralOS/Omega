@@ -351,6 +351,7 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
                                     terminal_psi::StructuralTypeShape::Record { .. }
                                         | terminal_psi::StructuralTypeShape::Sum { .. }
                                         | terminal_psi::StructuralTypeShape::Mixed { .. }
+                                        | terminal_psi::StructuralTypeShape::TargetSum { .. }
                                         | terminal_psi::StructuralTypeShape::FixedArray { .. }
                                 )
                             {
@@ -476,6 +477,12 @@ fn returned_scalar_root(
         path,
     }
     | ScalarTerm::IntegerField {
+        version,
+        root,
+        path,
+        ..
+    }
+    | ScalarTerm::IeeeFloatField {
         version,
         root,
         path,
@@ -606,4 +613,207 @@ fn validate_terms_in_place(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use language_core::BindingRelevance;
+    use semantic_vocabulary::{
+        CanonicalStructuralPathSegment, ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue,
+        ContentPlaceVersion, ContractId, IeeeFloatFormat, IeeeFloatValue, MachineId,
+        StructuralCaseId, StructuralCaseSubject, StructuralFieldId,
+    };
+    use terminal_psi::{
+        LayoutApplicationId, MachineContract, StructuralCaseDeclaration,
+        StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+        StructuralParameterDeclaration, StructuralRecordStorage, StructuralSumStorage,
+        StructuralTypeDeclaration, TerminalIdentityIndex,
+    };
+
+    fn structural_decl(id: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: StructuralTypeId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn declaration_identity_accepts_target_sum_and_rejects_opaque_or_wrong_carrier() {
+        let mut module = TerminalModule::declarations();
+        let target_sum_id = StructuralTypeId::new(1).unwrap();
+        let opaque_id = StructuralTypeId::new(2).unwrap();
+        module.types.structural_types.push(structural_decl(
+            1,
+            StructuralTypeShape::TargetSum {
+                storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                fields: Vec::new(),
+                cases: vec![StructuralCaseDeclaration {
+                    declaration_identity: Default::default(),
+                    id: StructuralCaseId::new(1).unwrap(),
+                    identity: TerminalIdentityIndex(10),
+                    fields: Vec::new(),
+                }],
+            },
+        ));
+        module
+            .types
+            .structural_types
+            .push(structural_decl(2, StructuralTypeShape::Opaque));
+        let analyses = terminal_semantics::ModuleAnalyses::new(&module).unwrap();
+        let place_target_sum = PlaceId::new(1).unwrap();
+        let place_opaque = PlaceId::new(2).unwrap();
+        let root_type = |place| match place {
+            p if p == place_target_sum => Some(target_sum_id),
+            p if p == place_opaque => Some(opaque_id),
+            _ => None,
+        };
+        let value_type = |_| None;
+
+        let identity_prop = |place, carrier| {
+            let value = ClauseValue {
+                carrier: ClauseCarrier::Structural(carrier),
+                operand: ClauseOperand::Input(StructuralCaseSubject::new(place, Vec::new())),
+            };
+            Proposition::DeclarationIdentity(ClauseIdentity {
+                values: vec![value.clone(), value],
+                left: 0,
+                right: 1,
+            })
+        };
+
+        assert_eq!(
+            validate(
+                &analyses,
+                None,
+                &identity_prop(place_target_sum, target_sum_id),
+                &root_type,
+                &value_type,
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            validate(
+                &analyses,
+                None,
+                &identity_prop(place_opaque, opaque_id),
+                &root_type,
+                &value_type,
+            ),
+            malformed("Identity input disagrees with its exact data carrier")
+        );
+        assert_eq!(
+            validate(
+                &analyses,
+                None,
+                &identity_prop(place_target_sum, opaque_id),
+                &root_type,
+                &value_type,
+            ),
+            malformed("Identity input disagrees with its exact data carrier")
+        );
+    }
+
+    #[test]
+    fn returned_scalar_root_allows_covered_current_ieee_float_field_only() {
+        let mut module = TerminalModule::declarations();
+        let record_id = StructuralTypeId::new(1).unwrap();
+        let written_field = StructuralFieldId::new(1).unwrap();
+        let sibling_field = StructuralFieldId::new(2).unwrap();
+        let float_format = IeeeFloatFormat::Binary64;
+        let float_field = |id| StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id,
+            identity: TerminalIdentityIndex(id.get() as u32),
+            field_type: StructuralFieldType::Scalar(ScalarType::IeeeFloat(float_format)),
+            relevance: BindingRelevance::Relevant,
+            storage: None,
+        };
+        module.types.structural_types.push(structural_decl(
+            1,
+            StructuralTypeShape::Record {
+                fields: vec![float_field(written_field), float_field(sibling_field)],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ));
+        let analyses = terminal_semantics::ModuleAnalyses::new(&module).unwrap();
+        let place = PlaceId::new(1).unwrap();
+        let mut contract = MachineContract::empty(ContractId::new(1).unwrap());
+        contract
+            .structural_parameters
+            .push(StructuralParameterDeclaration {
+                place,
+                position: 0,
+                structural_type: record_id,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access: StructuralAccess::WriteOnlyBorrow,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            });
+        contract.published_writes = Some(vec![(0, vec![written_field])]);
+
+        let float_eq = |field_id, version| {
+            Proposition::Equal(
+                ScalarTerm::IeeeFloatField {
+                    version,
+                    root: place,
+                    path: vec![CanonicalStructuralPathSegment::Field(field_id)],
+                    format: float_format,
+                },
+                ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0)),
+            )
+        };
+        let no_input_root = |_| None;
+        let no_value = |_| None;
+
+        // Covered current-version IEEE float field is readable in a normal guarantee.
+        assert_eq!(
+            validate_with_returned_stores(
+                &analyses,
+                Some(MachineId::new(1).unwrap()),
+                &float_eq(written_field, ContentPlaceVersion::Current),
+                Some(&contract),
+                &no_input_root,
+                &no_value,
+            ),
+            Ok(())
+        );
+        // Entry version of a write-only borrow remains unreadable.
+        assert_eq!(
+            validate_with_returned_stores(
+                &analyses,
+                Some(MachineId::new(1).unwrap()),
+                &float_eq(written_field, ContentPlaceVersion::Entry),
+                Some(&contract),
+                &no_input_root,
+                &no_value,
+            ),
+            malformed("scalar field predicate has no readable declared root")
+        );
+        // Uncovered sibling field remains unreadable.
+        assert_eq!(
+            validate_with_returned_stores(
+                &analyses,
+                Some(MachineId::new(1).unwrap()),
+                &float_eq(sibling_field, ContentPlaceVersion::Current),
+                Some(&contract),
+                &no_input_root,
+                &no_value,
+            ),
+            malformed("scalar field predicate has no readable declared root")
+        );
+    }
 }
