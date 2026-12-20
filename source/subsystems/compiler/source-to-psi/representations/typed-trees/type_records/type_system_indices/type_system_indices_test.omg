@@ -608,6 +608,33 @@ public machine test_only_public_parameters_consume_field_arguments()
     let receiver: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, owner, start, 1);
     require_true(|ep|::instantiate(@resolved, receiver, hidden, @mutable typed) == hidden);
     require_true(|ep|::instantiate(@resolved, receiver, public_type, @mutable typed) == |side|::TYPE_U32);
+
+    // The callable keeps its witness parameter even when its result changes.
+    // Neither it nor the closed receiver needs a fresh argument span.
+    let parameters: u32 = typed.pool.args_count;
+    require_true(|side|::append_type_arg(@mutable typed.pool, hidden));
+    let signature: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, parameters, 1, public_type);
+    let open_parameters: u32 = typed.pool.args_count;
+    require_true(|side|::append_type_arg(@mutable typed.pool, hidden));
+    require_true(|side|::append_type_arg(@mutable typed.pool, public_type));
+    let needs_arguments: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, open_parameters, 2, hidden);
+    let used: u32 = typed.pool.args_count;
+    typed.pool.args_count = |side|::MAX_TYPE_ARGS as u32;
+    require_true(|ep|::instantiate(@resolved, receiver, receiver, @mutable typed) == receiver);
+    let applied: u32 = |ep|::instantiate(@resolved, receiver, signature, @mutable typed);
+    require_true(|side|::type_kind(@typed.pool, applied) == |side|::TY_KIND_MACHINE);
+    require_true(|side|::type_data_a(@typed.pool, applied) == parameters);
+    require_true(|side|::type_data_c(@typed.pool, applied) == |side|::TYPE_U32);
+    // A changed pair cannot fit in a single free slot. Leave no partial span.
+    typed.pool.args_count = (|side|::MAX_TYPE_ARGS - 1) as u32;
+    require_true(|ep|::instantiate(@resolved, receiver, needs_arguments, @mutable typed) == |side|::TYPE_NONE);
+    require_true(typed.pool.args_count == ((|side|::MAX_TYPE_ARGS - 1) as u32));
+    typed.pool.args_count = used;
+    let rebuilt: u32 = |ep|::instantiate(@resolved, receiver, needs_arguments, @mutable typed);
+    require_true(rebuilt != |side|::TYPE_NONE && |side|::type_data_a(@typed.pool, rebuilt) == used);
+    require_true((used as u64) + 1 < typed.pool.args.length && typed.pool.args[used as u64] == hidden && typed.pool.args[(used as u64) + 1] == |side|::TYPE_U32);
+    require_true(|ep|::instantiate(@resolved, receiver, needs_arguments, @mutable typed) == rebuilt);
+    require_true((typed.pool.args_count as u64) == (used as u64) + 2);
 }
 
 public machine test_array_alias_closes_only_under_its_supplier_binder()

@@ -2475,6 +2475,48 @@ fn enforces_blocks_false_trait_refinement_and_types_atomics_and_const_trait_para
 }
 
 #[test]
+fn substitution_reuses_unchanged_parameter_spans_and_rebuilds_changed_children() {
+    use typed_trees::side_table::{TypeKind, TypePool};
+
+    let mut pool = TypePool::new();
+    let storage = pool.intern(TypeKind::GenericParam, 2, 0, 0);
+    let tag = pool.intern(TypeKind::GenericParam, 3, 0, 0);
+    let bindings = [(3, TypeId::U32)];
+    let receiver = pool.intern_generic_instance(1, &[TypeId::U32.raw()]);
+    let signature = pool.intern_machine(&[storage], tag);
+    let original = pool.row(signature).unwrap();
+    let argument_count = pool.arguments.len();
+    assert_eq!(
+        super::substitute_type(&mut pool, receiver, &bindings),
+        receiver
+    );
+    let applied = super::substitute_type(&mut pool, signature, &bindings);
+    let callable = pool.row(applied).unwrap();
+    assert_eq!(callable.data_third, TypeId::U32.raw());
+    assert_eq!(callable.data_first, original.data_first);
+    assert_eq!(pool.arguments.len(), argument_count);
+    assert_eq!(pool.intern_machine(&[storage], TypeId::U32), applied);
+
+    let pair = pool.intern_tuple(&[storage, tag]);
+    let nested = pool.intern_generic_instance(4, &[pair.raw(), tag.raw()]);
+    let method = pool.intern_machine(&[storage, nested], tag);
+    let specialized = super::substitute_type(&mut pool, method, &bindings);
+    let expected_pair = pool.intern_tuple(&[storage, TypeId::U32]);
+    let expected_nested =
+        pool.intern_generic_instance(4, &[expected_pair.raw(), TypeId::U32.raw()]);
+    assert_eq!(
+        specialized,
+        pool.intern_machine(&[storage, expected_nested], TypeId::U32)
+    );
+    let specialized_count = pool.arguments.len();
+    assert_eq!(
+        super::substitute_type(&mut pool, method, &bindings),
+        specialized
+    );
+    assert_eq!(pool.arguments.len(), specialized_count);
+}
+
+#[test]
 fn field_substitution_skips_the_package_witness_before_a_public_parameter() {
     let source = r#"
         data Tagged<'source, some Storage, Tag> { state: @'source Storage; tag: Tag; }
