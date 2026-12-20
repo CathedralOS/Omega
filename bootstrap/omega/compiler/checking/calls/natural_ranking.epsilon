@@ -1520,7 +1520,7 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
         let first: i32 = self.state_first_parameter(state);
         let rtype: i32 = self.parameter_type(source, ref_slot);
         transition (ref_slot >= first) && (ref_slot < first + self.state_parameter_count(state)) &&
-            (ref_slot != slot) && (((rtype >= 400000) && (rtype < 600000)) && ((rtype % 100000) == kind)) {
+            (ref_slot != slot) && (((rtype >= 400000) && (rtype < 600000)) && (self.scalar_referent(rtype) == kind)) {
             true -> remember(slot, 30, ref_slot, 1, 0)
             _ -> unsupported()
         }

@@ -253,9 +253,16 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine subject(row: OmegaBinaryExpressionSyntax) {
         transition self.parser.expressions[row.left].kind {
             OmegaExpressionKind::Path -> path_left(row, self.parser.expressions[row.left])
+            OmegaExpressionKind::Unary -> deref_left(row, self.parser.unary_expressions[self.parser.expressions[row.left].payload0])
             OmegaExpressionKind::Cast -> widened_index(row)
             OmegaExpressionKind::Binary -> binary_left(row)
             OmegaExpressionKind::Integer -> literal_subject(row)
+            _ -> unsupported()
+        }
+    }
+    machine deref_left(row: OmegaBinaryExpressionSyntax, unary: OmegaUnaryExpressionSyntax) {
+        transition unary.operator {
+            OmegaUnaryOperatorKind::Dereference -> place(row)
             _ -> unsupported()
         }
     }
@@ -804,6 +811,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine signed_unary(row: OmegaBinaryExpressionSyntax, kind: i32, unary: OmegaUnaryExpressionSyntax) {
         transition unary.operator {
             OmegaUnaryOperatorKind::Negate -> signed_neg_operand(row, kind, self.parser.expressions[unary.operand])
+            OmegaUnaryOperatorKind::Dereference -> ordered(row)
             _ -> unsupported()
         }
     }
@@ -1069,8 +1077,17 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         }
     }
     machine scalar_pair(left: i32, right: i32, kind: OmegaEntryBoundKind) {
-        transition (left >= 0) && (right >= 0) && (self.parameter_types[left] == self.parameter_types[right]) &&
-            (omega_unsigned_width(self.parameter_types[left]) > 0) {
+        transition (left >= 0) && (right >= 0) {
+            true -> scalar_pair_types(left, right, kind, self.parameter_types[left], self.parameter_types[right])
+            _ -> unsupported()
+        }
+    }
+    machine scalar_pair_types(left: i32, right: i32, kind: OmegaEntryBoundKind, lk: i32, rk: i32) {
+        let lr: i32 = self.scalar_referent(lk);
+        let rr: i32 = self.scalar_referent(rk);
+        let lval: i32 = ((lr > 0) * lr) + ((lr <= 0) * lk);
+        let rval: i32 = ((rr > 0) * rr) + ((rr <= 0) * rk);
+        transition (lval == rval) && (omega_unsigned_width(lval) > 0) {
             true -> retain_order(left, 0, right, 0, -1, kind)
             _ -> unsupported()
         }
@@ -9038,19 +9055,25 @@ machine OmegaScalarCompiler::prove_add_match_scalar_order(
         }
     }
     machine check_single_fb(base: i32, row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, rem_depth: i32) {
-        transition (self.is_bool_guard_kind(arm.pattern.kind) == 1) && (arm.next_arm < 0) &&
-            (row.payload2 >= 0) && (self.pure_value(row.payload2) == 1) {
-            true -> enter_fb(base, row, 1 - arm.pattern.boolean, rem_depth)
+        transition arm.next_arm < 0 {
+            true -> check_single_fb_guard(base, row, self.resolve_match_arm_guard(row, arm), rem_depth)
             _ -> 0
         }
     }
-    machine enter_fb(base: i32, row: OmegaExpressionSyntax, want: i32, rem_depth: i32) {
+    machine check_single_fb_guard(base: i32, row: OmegaExpressionSyntax, mg: OmegaMatchArmGuard, rem_depth: i32) {
+        transition mg {
+            OmegaMatchArmGuard::Guard{cond, gtruth, neg_truth} ->
+                enter_fb(base, row, cond, neg_truth, rem_depth)
+            _ -> 0
+        }
+    }
+    machine enter_fb(base: i32, row: OmegaExpressionSyntax, cond: i32, want: i32, rem_depth: i32) {
         let outer: OmegaBranchFact = self.value_guard;
         let first_fact: i32 = self.first_operand_fact;
         let fact_count: i32 = self.operand_fact_count;
-        self.enter_branch_outcome(state_index, row.payload2, want, 1);
+        self.enter_branch_outcome(state_index, cond, want, 1);
         let ok: i32 = self.prove_add_match_arm_val(source, state_index, before, base, row.payload1, right,
-            row.payload2, want, rem_depth);
+            cond, want, rem_depth);
         self.restore_branch_scope(outer, first_fact, fact_count);
         transition ok {
             1 -> walk_arms(base, row, row.payload0, rem_depth)
@@ -9064,24 +9087,19 @@ machine OmegaScalarCompiler::prove_add_match_scalar_order(
         }
     }
     machine check_arm(base: i32, row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, rem_depth: i32) {
-        transition arm.pattern.kind {
-            OmegaTransitionGuardKind::Boolean -> check_arm_pure(base, row, arm, rem_depth)
+        transition self.resolve_match_arm_guard(row, arm) {
+            OmegaMatchArmGuard::Guard{cond, gtruth, neg_truth} ->
+                enter_arm(base, row, arm, cond, gtruth, rem_depth)
             _ -> 0
         }
     }
-    machine check_arm_pure(base: i32, row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, rem_depth: i32) {
-        transition (row.payload2 >= 0) && (self.pure_value(row.payload2) == 1) {
-            true -> enter_arm(base, row, arm, arm.pattern.boolean, rem_depth)
-            _ -> 0
-        }
-    }
-    machine enter_arm(base: i32, row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, want: i32, rem_depth: i32) {
+    machine enter_arm(base: i32, row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, cond: i32, want: i32, rem_depth: i32) {
         let outer: OmegaBranchFact = self.value_guard;
         let first_fact: i32 = self.first_operand_fact;
         let fact_count: i32 = self.operand_fact_count;
-        self.enter_branch_outcome(state_index, row.payload2, want, 1);
+        self.enter_branch_outcome(state_index, cond, want, 1);
         let ok: i32 = self.prove_add_match_arm_val(source, state_index, before, base, arm.value, right,
-            row.payload2, want, rem_depth);
+            cond, want, rem_depth);
         self.restore_branch_scope(outer, first_fact, fact_count);
         transition ok {
             1 -> walk_arms(base, row, arm.next_arm, rem_depth)
@@ -9103,7 +9121,20 @@ machine OmegaScalarCompiler::prove_add_match_arm_val(
         transition (k == 1) &&
             (self.prove_actual_scalar_order(source, state_index, before, base, right, g, t, 1) == 1) {
             true -> 1
+            _ -> check_const_facts(k, self.first_operand_fact)
+        }
+    }
+    machine check_const_facts(k: i32, cursor: i32) {
+        transition (k == 1) && (cursor < self.operand_fact_count) {
+            true -> check_const_fact(k, cursor, self.operand_facts[cursor])
             _ -> check_rem(k)
+        }
+    }
+    machine check_const_fact(k: i32, cursor: i32, fact: OmegaBranchFact) {
+        transition (fact.condition >= 0) &&
+            (self.prove_actual_scalar_order(source, state_index, before, base, right, fact.condition, fact.truth, 1) == 1) {
+            true -> 1
+            _ -> check_const_facts(k, cursor + 1)
         }
     }
     machine check_rem(k: i32) {
@@ -9131,19 +9162,25 @@ machine OmegaScalarCompiler::prove_add_match_delta(
         }
     }
     machine check_single_fb(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm) {
-        transition (self.is_bool_guard_kind(arm.pattern.kind) == 1) && (arm.next_arm < 0) &&
-            (row.payload2 >= 0) && (self.pure_value(row.payload2) == 1) {
-            true -> enter_fb(row, 1 - arm.pattern.boolean)
+        transition arm.next_arm < 0 {
+            true -> check_single_fb_guard(row, self.resolve_match_arm_guard(row, arm))
             _ -> 0
         }
     }
-    machine enter_fb(row: OmegaExpressionSyntax, want: i32) {
+    machine check_single_fb_guard(row: OmegaExpressionSyntax, mg: OmegaMatchArmGuard) {
+        transition mg {
+            OmegaMatchArmGuard::Guard{cond, gtruth, neg_truth} ->
+                enter_fb(row, cond, neg_truth)
+            _ -> 0
+        }
+    }
+    machine enter_fb(row: OmegaExpressionSyntax, cond: i32, want: i32) {
         let outer: OmegaBranchFact = self.value_guard;
         let first_fact: i32 = self.first_operand_fact;
         let fact_count: i32 = self.operand_fact_count;
-        self.enter_branch_outcome(state_index, row.payload2, want, 1);
+        self.enter_branch_outcome(state_index, cond, want, 1);
         let ok: i32 = self.prove_add_match_arm_val(source, state_index, before, base, row.payload1, right,
-            row.payload2, want, rem_depth);
+            cond, want, rem_depth);
         self.restore_branch_scope(outer, first_fact, fact_count);
         transition ok {
             1 -> walk_arms(row, row.payload0)
@@ -9157,24 +9194,19 @@ machine OmegaScalarCompiler::prove_add_match_delta(
         }
     }
     machine check_arm(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm) {
-        transition arm.pattern.kind {
-            OmegaTransitionGuardKind::Boolean -> check_arm_pure(row, arm)
+        transition self.resolve_match_arm_guard(row, arm) {
+            OmegaMatchArmGuard::Guard{cond, gtruth, neg_truth} ->
+                enter_arm(row, arm, cond, gtruth)
             _ -> 0
         }
     }
-    machine check_arm_pure(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm) {
-        transition (row.payload2 >= 0) && (self.pure_value(row.payload2) == 1) {
-            true -> enter_arm(row, arm, arm.pattern.boolean)
-            _ -> 0
-        }
-    }
-    machine enter_arm(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, want: i32) {
+    machine enter_arm(row: OmegaExpressionSyntax, arm: OmegaValueMatchArm, cond: i32, want: i32) {
         let outer: OmegaBranchFact = self.value_guard;
         let first_fact: i32 = self.first_operand_fact;
         let fact_count: i32 = self.operand_fact_count;
-        self.enter_branch_outcome(state_index, row.payload2, want, 1);
+        self.enter_branch_outcome(state_index, cond, want, 1);
         let ok: i32 = self.prove_add_match_arm_val(source, state_index, before, base, arm.value, right,
-            row.payload2, want, rem_depth);
+            cond, want, rem_depth);
         self.restore_branch_scope(outer, first_fact, fact_count);
         transition ok {
             1 -> walk_arms(row, arm.next_arm)

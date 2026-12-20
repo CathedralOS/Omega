@@ -48613,6 +48613,251 @@ public machine main() -> u8 { 42u8 }
 
 
 
+
+def slice_extent_slack_add_match_guard_and_deref_rank_pr206_cases():
+    """PR206: SliceExtent peer slack with JoinedMatchValue, conjunctive/nested MatchExpr add delta, and scalar-deref ranking/entry bounds."""
+    programs = []
+    refusals = []
+
+    def add_pos(name, src):
+        pkt, _, _, _ = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        programs.append((name, pkt, 42))
+
+    def add_neg(name, src, needle):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        rel = src.index(needle)
+        refusals.append((name, pkt, (2, rows[0][1] + rel)))
+
+    # 1. SliceExtent peer slack: params.length + 3 <= out_values.length with JoinedMatchValue arg_count and arg_count + 1
+    add_pos("pr206_slice_extent_slack_joined_ok", b"""\
+machine write_tail(params: @[u64], idx: u64, out_values: @mutable [u64], has_result: bool) -> u64
+    requires idx <= params.length
+    requires params.length <= 1000u64
+    requires params.length + 3u64 <= out_values.length {
+    let arg_count: u64 = match has_result {
+        true -> {
+            out_values[idx] = 1u64;
+            idx + 1u64
+        },
+        false -> idx
+    };
+    out_values[arg_count] = 42u64;
+    out_values[arg_count + 1u64] = 99u64;
+    out_values[arg_count]
+}
+public machine main() -> u8 {
+    let p: [u64; 1] = [7u64];
+    mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let v: u64 = write_tail(@p[..], 1u64, @mutable out[..], true);
+    match v == 42u64 { true -> 42u8, false -> 1u8 }
+}
+""")
+    add_neg("pr206_slice_extent_slack_exceeds_offset", b"""\
+machine write_tail(params: @[u64], idx: u64, out_values: @mutable [u64], has_result: bool) -> u64
+    requires idx <= params.length
+    requires params.length <= 1000u64
+    requires params.length + 3u64 <= out_values.length {
+    let arg_count: u64 = match has_result {
+        true -> {
+            out_values[idx] = 1u64;
+            idx + 1u64
+        },
+        false -> idx
+    };
+    out_values[arg_count + 2u64] = 99u64;
+    0u64
+}
+public machine main() -> u8 {
+    let p: [u64; 1] = [7u64];
+    mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let _v: u64 = write_tail(@p[..], 1u64, @mutable out[..], true);
+    42u8
+}
+""", b"out_values[arg_count + 2u64]")
+    add_neg("pr206_slice_extent_slack_missing_peer_bound", b"""\
+machine write_tail(params: @[u64], idx: u64, out_values: @mutable [u64], has_result: bool) -> u64
+    requires idx <= 1000u64
+    requires params.length <= 1000u64
+    requires params.length + 3u64 <= out_values.length {
+    let arg_count: u64 = match has_result {
+        true -> idx + 1u64,
+        false -> idx
+    };
+    out_values[arg_count] = 42u64;
+    0u64
+}
+public machine main() -> u8 {
+    let p: [u64; 1] = [7u64];
+    mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let _v: u64 = write_tail(@p[..], 1u64, @mutable out[..], true);
+    42u8
+}
+""", b"out_values[arg_count]")
+    add_neg("pr206_slice_extent_slack_tight_arm", b"""\
+machine write_tail(params: @[u64], idx: u64, out_values: @mutable [u64], has_result: bool) -> u64
+    requires idx <= params.length
+    requires params.length <= 1000u64
+    requires params.length + 1u64 <= out_values.length {
+    let arg_count: u64 = match has_result {
+        true -> {
+            out_values[idx] = 1u64;
+            idx + 1u64
+        },
+        false -> idx
+    };
+    out_values[arg_count] = 42u64;
+    0u64
+}
+public machine main() -> u8 {
+    let p: [u64; 1] = [7u64];
+    mutable out: [u64; 2] = [0u64, 0u64];
+    let _v: u64 = write_tail(@p[..], 1u64, @mutable out[..], true);
+    42u8
+}
+""", b"out_values[arg_count]")
+
+    # 2. Nested/conjunctive MatchExpr addition delta with outer branch fact recovery
+    add_pos("pr206_add_match_nested_conj_delta_ok", b"""\
+machine step(byte_size: u64, offset: u64) -> u64
+    requires offset <= byte_size
+    requires byte_size <= 4294967295u64
+    terminates by byte_size - offset {
+    match offset >= byte_size {
+        true -> offset,
+        false -> {
+            let rem: u64 = byte_size - offset;
+            let width: u64 = match rem >= 8u64 && (offset % 8u64) == 0u64 {
+                true -> 8u64,
+                false -> match rem >= 4u64 && (offset % 4u64) == 0u64 {
+                    true -> 4u64,
+                    false -> match rem >= 2u64 && (offset % 2u64) == 0u64 {
+                        true -> 2u64,
+                        false -> 1u64
+                    }
+                }
+            };
+            let end: u64 = offset + width;
+            step(byte_size, end)
+        }
+    }
+}
+public machine main() -> u8 {
+    let v: u64 = step(42u64, 0u64);
+    match v == 42u64 { true -> 42u8, false -> 1u8 }
+}
+""")
+    add_neg("pr206_add_match_delta_exceeds_rem", b"""\
+machine step(byte_size: u64, offset: u64) -> u64
+    requires offset <= byte_size
+    requires byte_size <= 4294967295u64
+    terminates by byte_size - offset {
+    match offset >= byte_size {
+        true -> offset,
+        false -> {
+            let rem: u64 = byte_size - offset;
+            let width: u64 = match rem >= 4u64 && (offset % 8u64) == 0u64 {
+                true -> 8u64,
+                false -> 1u64
+            };
+            let end: u64 = offset + width;
+            step(byte_size, end)
+        }
+    }
+}
+public machine main() -> u8 {
+    let _v: u64 = step(42u64, 0u64);
+    42u8
+}
+""", b"step(byte_size, end)")
+    add_neg("pr206_add_match_delta_missing_outer_lt", b"""\
+machine step(byte_size: u64, offset: u64) -> u64
+    requires offset <= byte_size
+    requires byte_size <= 4294967295u64
+    terminates? {
+    let rem: u64 = byte_size - offset;
+    let width: u64 = match rem >= 8u64 && (offset % 8u64) == 0u64 {
+        true -> 8u64,
+        false -> 1u64
+    };
+    let end: u64 = offset + width;
+    step(byte_size, end)
+}
+public machine main() -> u8 {
+    let _v: u64 = step(42u64, 0u64);
+    42u8
+}
+""", b"step(byte_size, end)")
+
+    # 3. Scalar-deref (`@mutable u64`) entry bounds + `terminates by $count - pos` ranking
+    add_pos("pr206_deref_scalar_rank_and_entry_ok", b"""\
+machine scan_count(entries: @mutable [u64], count: @mutable u64, pos: u64) -> u64
+    requires $count <= entries.length
+    requires pos <= $count
+    terminates by $count - pos {
+    match pos < $count {
+        false -> pos,
+        true -> {
+            entries[pos] = pos;
+            scan_count(entries, count, pos + 1u64)
+        }
+    }
+}
+public machine run_scan(entries: @mutable [u64], count: @mutable u64, start: u64) -> u64
+    requires $count <= entries.length
+    requires start <= $count {
+    scan_count(entries, count, start)
+}
+public machine main() -> u8 {
+    42u8
+}
+""")
+    src_missing = b"""\
+machine scan_count(entries: @mutable [u64], count: @mutable u64, pos: u64) -> u64
+    requires $count <= entries.length
+    terminates by $count - pos {
+    pos
+}
+public machine main() -> u8 {
+    42u8
+}
+"""
+    pkt_m, _, _, rows_m = encode([("app", 0)], [], [(0, src_missing)], 0, b"main", paths=["main.omg"])
+    refusals.append(("pr206_deref_scalar_rank_missing_entry_order", pkt_m, (1, rows_m[0][1])))
+    add_neg("pr206_deref_scalar_rank_no_decrease", b"""\
+machine scan_count(entries: @mutable [u64], count: @mutable u64, pos: u64) -> u64
+    requires $count <= entries.length
+    requires pos <= $count
+    terminates by $count - pos {
+    match pos < $count {
+        false -> pos,
+        true -> scan_count(entries, count, pos)
+    }
+}
+public machine main() -> u8 {
+    42u8
+}
+""", b"scan_count(entries, count, pos)")
+    add_neg("pr206_deref_scalar_rank_mutated_before_recurse", b"""\
+machine scan_count(entries: @mutable [u64], count: @mutable u64, pos: u64) -> u64
+    requires $count <= entries.length
+    requires pos <= $count
+    terminates by $count - pos {
+    match pos < $count {
+        false -> pos,
+        true -> {
+            $count = pos + 1u64;
+            scan_count(entries, count, pos + 1u64)
+        }
+    }
+}
+public machine main() -> u8 {
+    42u8
+}
+""", b"scan_count(entries, count, pos + 1u64)")
+
+    return programs, refusals
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -49240,6 +49485,9 @@ if __name__ == "__main__":
     dw_pr205_pos, dw_pr205_neg = dyn_weight_widened_add_commutative_wide_triple_and_chained_min_slice_pr205_cases()
     programs.extend(dw_pr205_pos)
     refusals.extend(dw_pr205_neg)
+    b11_pr206_pos, b11_pr206_neg = slice_extent_slack_add_match_guard_and_deref_rank_pr206_cases()
+    programs.extend(b11_pr206_pos)
+    refusals.extend(b11_pr206_neg)
     run_cases(__doc__, programs, refusals)
 
 
