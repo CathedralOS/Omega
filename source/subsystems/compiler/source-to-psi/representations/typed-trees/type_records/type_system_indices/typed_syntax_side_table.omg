@@ -193,7 +193,6 @@ public data TypedMetrics [copy] {
     lowered_type_refs: u32;
     typed_expressions: u32;
     local_bindings_indexed: u32;
-    lowered_expressions_indexed: u32;
     domain_checks: u32;
     exhaustiveness_checks: u32;
     pattern_checks: u32;
@@ -770,7 +769,6 @@ public machine zero_typed_metrics(
         lowered_type_refs: 0u32,
         typed_expressions: 0u32,
         local_bindings_indexed: 0u32,
-        lowered_expressions_indexed: 0u32,
         domain_checks: 0u32,
         exhaustiveness_checks: 0u32,
         pattern_checks: 0u32,

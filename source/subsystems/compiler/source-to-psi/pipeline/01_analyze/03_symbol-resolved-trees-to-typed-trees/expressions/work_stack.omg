@@ -4,7 +4,6 @@ use declarations/record_casts.omg;
 use declarations/saved_subjects.omg;
 use types/type_declarations.omg;
 use {stage03_local_types}/local_types.omg as local_ty;
-use {stage03_lowered_expression_index}/lowered_expression_index.omg as expr_idx;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
@@ -18,7 +17,6 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 const EXPR_WORKLIST_CAP: u64 = 512u64;
 const EXPR_WORKLIST_FUEL: u64 = |exprs|::EXPRESSION_CAPACITY * 3u64 + |flow|::STATEMENT_CAPACITY * 2u64 + |exprs|::MATCH_ARM_CAPACITY + |flow|::TRANSITION_TARGET_CAPACITY * 2;
 const LOCAL_TYPE_CAPACITY: u64 = 64u64;
-const LOWERED_EXPR_INDEX_CAPACITY: u64 = 64u64;
 
 const WORK_STMT: u8 = 1u8;
 const WORK_EXPR_EXPAND: u8 = 2u8;
@@ -72,13 +70,6 @@ data LocalTypeContext {
     slots: [|local_ty|::LocalTypeSlot; LOCAL_TYPE_CAPACITY];
 }
 
-data LoweredExprIndexContext {
-    state: |expr_idx|::LoweredIndexState;
-    entries: [|expr_idx|::LoweredExpressionEntry; LOWERED_EXPR_INDEX_CAPACITY];
-    source_buckets: [u32; LOWERED_EXPR_INDEX_CAPACITY];
-    lowered_buckets: [u32; LOWERED_EXPR_INDEX_CAPACITY];
-}
-
 machine init_local_type_context(
     context: @mutable LocalTypeContext
 ) {
@@ -99,29 +90,6 @@ machine init_local_type_context(
             true -> {
                 slots[slot_index] = |local_ty|::LocalTypeSlot { occupied: false, row_index: 0u64 };
                 clear_slots(slots, slot_index + 1u64)
-            },
-            false -> {}
-        }
-    }
-}
-
-machine init_lowered_expr_index_context(
-    context: @mutable LoweredExprIndexContext
-) {
-    context.state = |expr_idx|::empty_lowered_index_state();
-    clear_buckets(@mutable context.source_buckets[..], 0u64);
-    clear_buckets(@mutable context.lowered_buckets[..], 0u64);
-
-    machine clear_buckets(
-        buckets: @mutable [u32],
-        bucket_index: u64
-    )
-        requires bucket_index <= buckets.length
-        terminates by buckets.length - bucket_index {
-        transition bucket_index < buckets.length {
-            true -> {
-                buckets[bucket_index] = |expr_idx|::EMPTY_EXPRESSION_BUCKET;
-                clear_buckets(buckets, bucket_index + 1u64)
             },
             false -> {}
         }

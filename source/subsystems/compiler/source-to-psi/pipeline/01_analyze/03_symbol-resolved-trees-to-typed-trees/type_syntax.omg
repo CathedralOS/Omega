@@ -303,22 +303,9 @@ machine type_declaration_expression(
     |work|::init_local_type_context(@mutable local_ctx);
     local_ctx.in_const_declaration = constant != |rside|::SYMBOL_NONE;
     let expected: u32 = |type_declarations|::get_sym_type(typed, constant);
-    mutable expr_index_ctx: |work|::LoweredExprIndexContext;
-    |work|::init_lowered_expr_index_context(@mutable expr_index_ctx);
     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, term, expected, 0u32, typed);
     mutable pending: [PendingConstant; 0];
-    |driver|::drain_expr_worklist(
-        source,
-        tables,
-        resolved,
-        parameters,
-        stack,
-        @mutable local_ctx,
-        @mutable expr_index_ctx,
-        @mutable pending[..],
-        typed,
-        |work|::EXPR_WORKLIST_FUEL
-    );
+    |driver|::drain_expr_worklist(source, tables, resolved, parameters, stack, @mutable local_ctx, @mutable pending[..], typed, |work|::EXPR_WORKLIST_FUEL);
 }
 
 // Infer open declarations before checking bodies that can refer to them.
@@ -331,8 +318,7 @@ public machine infer_unannotated_types_in_cohort(
 ) {
     mutable stack: |work|::ExprWorkStack;
     mutable locals: |work|::LocalTypeContext;
-    mutable expressions: |work|::LoweredExprIndexContext;
-    visit(source, tables, resolved, pending, 0, @mutable stack, @mutable locals, @mutable expressions, typed)
+    visit(source, tables, resolved, pending, 0, @mutable stack, @mutable locals, typed)
 
     machine visit(
         source: @[u8],
@@ -342,7 +328,6 @@ public machine infer_unannotated_types_in_cohort(
         root: u64,
         stack: @mutable |work|::ExprWorkStack,
         locals: @mutable |work|::LocalTypeContext,
-        expressions: @mutable |work|::LoweredExprIndexContext,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires root <= pending.length
@@ -356,7 +341,6 @@ public machine infer_unannotated_types_in_cohort(
                         let parameters: [|machines|::StateParameterNode; 0] = [];
                         |work|::init_local_type_context(locals);
                         locals.in_const_declaration = true;
-                        |work|::init_lowered_expr_index_context(expressions);
                         |driver|::schedule_constant(tables, pending, root, initializer, stack, typed);
                         |driver|::drain_expr_worklist(
                             source,
@@ -365,7 +349,6 @@ public machine infer_unannotated_types_in_cohort(
                             @parameters[..],
                             stack,
                             locals,
-                            expressions,
                             pending,
                             typed,
                             |work|::EXPR_WORKLIST_FUEL + |exprs|::EXPRESSION_CAPACITY
@@ -373,7 +356,7 @@ public machine infer_unannotated_types_in_cohort(
                     },
                     false -> {}
                 };
-                visit(source, tables, resolved, pending, root + 1, stack, locals, expressions, typed)
+                visit(source, tables, resolved, pending, root + 1, stack, locals, typed)
             }
         }
     }
@@ -549,8 +532,6 @@ public machine type_machine_body(
         local_ctx.machine_result = expected_ret;
         local_ctx.machine_symbol = machine_sym;
         local_ctx.return_type = declaration.return_type;
-        mutable expr_index_ctx: |work|::LoweredExprIndexContext;
-        |work|::init_lowered_expr_index_context(@mutable expr_index_ctx);
         mutable pending: [PendingConstant; 0];
         |driver|::drain_expr_worklist(
             source,
@@ -559,7 +540,6 @@ public machine type_machine_body(
             parameters,
             @mutable stack,
             @mutable local_ctx,
-            @mutable expr_index_ctx,
             @mutable pending[..],
             typed,
             |work|::EXPR_WORKLIST_FUEL

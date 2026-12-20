@@ -81,7 +81,6 @@ machine drain_expr_worklist(
     parameters: @[|machines|::StateParameterNode],
     stack: @mutable |work|::ExprWorkStack,
     local_ctx: @mutable |work|::LocalTypeContext,
-    expr_index_ctx: @mutable |work|::LoweredExprIndexContext,
     pending: @mutable [|entry|::PendingConstant],
     typed: @mutable |tside|::TypedSyntaxSideTable,
     fuel: u64
@@ -308,7 +307,7 @@ machine drain_expr_worklist(
                             };
                         },
                         work.kind == |work|::WORK_EXPR_FINISH || work.kind == |work|::WORK_PATTERN_FINISH ->
-                            |finish|::finish_expression_type(source, tables, resolved, parameters, work, local_ctx, expr_index_ctx, typed),
+                            |finish|::finish_expression_type(source, tables, resolved, parameters, work, local_ctx, typed),
                         work.kind == |work|::WORK_FINISH_CONSTANT -> publish_inferred_type(tables, resolved, work.handle, work.index, typed),
                         work.kind == |work|::WORK_STMT || work.kind == |work|::WORK_TAIL_STMT -> {
                             match work.handle.arena_index > 0u32 {
@@ -626,7 +625,7 @@ machine drain_expr_worklist(
                 },
                 false -> {}
             };
-            drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, expr_index_ctx, pending, typed, fuel - 1u64)
+            drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, pending, typed, fuel - 1u64)
         }
     }
 
