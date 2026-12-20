@@ -43,12 +43,25 @@ impl PackageFileTransaction {
         root: &Path,
         limits: PackagePublicationLimits,
     ) -> Result<Option<Self>, PackagePublicationError> {
-        let state_path = state_directory_path(root);
-        match std::fs::symlink_metadata(&state_path) {
-            Ok(_) => Self::open(root, limits).map(Some),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(io_error(&state_path, error)),
+        let root_path = match root.canonicalize() {
+            Ok(path) => path,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(io_error(root, error)),
+        };
+        let directory = match platform_custody::capability::fs::Dir::open_ambient_dir(
+            &root_path,
+            platform_custody::capability::ambient_authority(),
+        ) {
+            Ok(directory) => directory,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(io_error(&root_path, error)),
+        };
+        if !state_directory_present(&directory, &root_path)? {
+            return Ok(None);
         }
+        let transaction = Self::open(&root_path, limits)?;
+        super::directory::same_directory(&directory, &transaction.directories.root)?;
+        Ok(Some(transaction))
     }
 
     pub fn open(
@@ -429,21 +442,26 @@ impl ProjectFileInspection {
         )
         .map_err(|error| io_error(root_path, error))?;
         super::directory::same_directory(root, &current)?;
-        let state_path = state_directory_path(root_path);
-        match std::fs::symlink_metadata(&state_path) {
-            Ok(_) => Err(PackagePublicationError::Busy),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(io_error(&state_path, error)),
+        if state_directory_present(&current, root_path)? {
+            return Err(PackagePublicationError::Busy);
         }
+        Ok(())
     }
 }
 
-fn state_directory_path(root: &Path) -> std::path::PathBuf {
-    let mut path = std::path::PathBuf::with_capacity(
-        root.as_os_str().len() + 1 + "build".len() + 1 + super::STATE_DIRECTORY.len(),
-    );
-    path.push(root);
-    path.push("build");
-    path.push(super::STATE_DIRECTORY);
-    path
+fn state_directory_present(
+    root: &platform_custody::capability::fs::Dir,
+    root_path: &Path,
+) -> Result<bool, PackagePublicationError> {
+    let build_path = root_path.join("build");
+    let build = match root.open_dir_nofollow("build") {
+        Ok(build) => build,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(io_error(&build_path, error)),
+    };
+    match build.symlink_metadata(super::STATE_DIRECTORY) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(io_error(&build_path.join(super::STATE_DIRECTORY), error)),
+    }
 }
