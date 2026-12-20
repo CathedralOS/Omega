@@ -1443,6 +1443,10 @@ impl Records<'_> {
             .map(|(value_type, _, id)| (*value_type, *id))
     }
 
+    pub(crate) fn primitive_homes(&self) -> &[(ValueType, String, StructuralTypeId)] {
+        &self.primitives
+    }
+
     pub(super) fn is_primitive_home(&self, record: StructuralTypeId) -> bool {
         self.primitives
             .iter()
