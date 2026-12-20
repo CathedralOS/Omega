@@ -1,12 +1,29 @@
 use {omega}/language/core/authority/presentation_authority.omg as presentation;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 
-public boundary trait ClipboardRead {}
 public boundary trait ClipboardWrite {}
 
 public data Size [copy] {
     width: u64;
     height: u64;
+}
+
+public data TextRead [copy] {
+    case Copied(length: u64);
+    case NeedsSpace(required: u64);
+    case NoText;
+    case Failed;
+}
+
+// The reader borrows caller storage under the clipboard permission alone.
+public boundary trait ClipboardRead {
+    // A short nonempty buffer receives no prefix. Retry with at least
+    // the reported UTF-8 byte count. Each call observes the clipboard anew.
+    machine try_read_text(
+        output: @mutable [u8]
+    ) -> TextRead
+        blocks?
+        reaches ClipboardRead;
 }
 
 // The native main display, not the client area of any particular window.
@@ -31,6 +48,20 @@ public boundary trait Desktop {
     ) -> bool
         blocks?
         reaches ClipboardWrite;
+}
+
+machine byte_count(
+    result: TextRead
+) -> i64 {
+    transition result {
+        TextRead::Copied { length } -> {
+            transition length <= 9223372036854775807 {
+                true -> length as i64,
+                false -> -1
+            }
+        },
+        _ -> -1
+    }
 }
 
 machine valid_text(

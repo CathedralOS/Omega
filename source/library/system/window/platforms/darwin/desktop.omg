@@ -136,6 +136,16 @@ machine text_flavor(
     blocks? Native::string(0, address_of(@bytes[0]) as u64, 134217984)
 }
 
+Reader satisfies |desktop|::ClipboardRead {
+    machine try_read_text(
+        output: @mutable [u8]
+    ) -> |desktop|::TextRead
+        blocks?
+        reaches |desktop|::ClipboardRead {
+        blocks? read_clipboard(output)
+    }
+}
+
 Provider satisfies |desktop|::Desktop {
     machine primary_display(
     ) -> |desktop|::Size
@@ -155,20 +165,8 @@ Provider satisfies |desktop|::Desktop {
     ) -> i64
         blocks?
         reaches |desktop|::ClipboardRead {
-        transition output.length > 0 {
-            true -> {
-                let board: u64 = blocks? general_board();
-                transition board != 0 {
-                    true -> {
-                        let count: i64 = blocks? first_text(board, output);
-                        blocks? Native::release(board);
-                        count
-                    },
-                    false -> -1
-                }
-            },
-            false -> -1
-        }
+        let result: |desktop|::TextRead = blocks? read_clipboard(output);
+        |desktop|::byte_count(result)
     }
 
     machine write_text(
@@ -194,10 +192,31 @@ Provider satisfies |desktop|::Desktop {
     }
 }
 
+machine read_clipboard(
+    output: @mutable [u8]
+) -> |desktop|::TextRead
+    blocks?
+    reaches |desktop|::ClipboardRead {
+    transition output.length > 0 {
+        true -> {
+            let board: u64 = blocks? general_board();
+            transition board != 0 {
+                true -> {
+                    let count: |desktop|::TextRead = blocks? first_text(board, output);
+                    blocks? Native::release(board);
+                    count
+                },
+                false -> |desktop|::TextRead::Failed
+            }
+        },
+        false -> |desktop|::TextRead::Failed
+    }
+}
+
 machine first_text(
     board: u64,
     output: @mutable [u8]
-) -> i64
+) -> |desktop|::TextRead
     blocks?
     reaches |desktop|::ClipboardRead {
     mutable item: u64;
@@ -213,36 +232,37 @@ machine first_text(
             blocks? Native::release(flavor);
             transition copied == 0 && data != 0 {
                 true -> {
-                    let count: i64 = blocks? read_data(data, output);
+                    let count: |desktop|::TextRead = blocks? read_data(data, output);
                     blocks? Native::release(data);
                     count
                 },
-                false -> -1
+                false -> |desktop|::TextRead::NoText
             }
         },
-        false -> -1
+        false -> |desktop|::TextRead::Failed
     }
 }
 
 machine read_data(
     data: u64,
     output: @mutable [u8]
-) -> i64
+) -> |desktop|::TextRead
     blocks?
     reaches |desktop|::ClipboardRead {
     let size: i64 = blocks? Native::length(data);
     let source: u64 = blocks? Native::bytes(data);
     transition {
-        size == 0 -> 0,
+        size == 0 -> |desktop|::TextRead::Copied { length: 0 },
+        size > 0 && (size as u64) > output.length -> |desktop|::TextRead::NeedsSpace { required: size as u64 },
         size > 0 && (size as u64) <= output.length && output.length > 0 && source != 0 -> {
             let count: u64 = size as u64;
             _ = blocks? Native::copy(address_of(@mutable output[0]) as u64, source, count);
             match |desktop|::valid_text(@output[0..count]) {
-                true -> size,
-                false -> -1
+                true -> |desktop|::TextRead::Copied { length: count },
+                false -> |desktop|::TextRead::Failed
             }
         },
-        _ -> -1
+        _ -> |desktop|::TextRead::Failed
     }
 }
 
