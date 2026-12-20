@@ -832,6 +832,32 @@ public machine test_float_carriers_follow_the_literal_spelling()
     }
 }
 
+public machine test_boolean_equality_takes_fresh_operand_width_from_its_peer()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage03Workspace;
+    let literal: @[u8] = "machine compare(flag: bool8) -> bool24 { flag == true }";
+    check(|envelope|::parse_resolve_and_type_text(literal, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[1]) == 8);
+    check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[2]) == 24);
+    let reverse: @[u8] = "machine compare(flag: bool8) -> bool24 { false != flag }";
+    check(|envelope|::parse_resolve_and_type_text(reverse, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[0]) == 8);
+    let nested: @[u8] = "machine compare(flag: bool8, a: u32, b: u32) -> bool24 { flag != (a < b) }";
+    check(|envelope|::parse_resolve_and_type_text(nested, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[3]) == 8);
+    let logical: @[u8] = "machine compare(flag: bool8) -> bool24 { !flag == flag }";
+    check(|envelope|::parse_resolve_and_type_text(logical, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let generic: @[u8] = "machine compare<const N: u64>(flag: bool<N>) -> bool1 requires N > 0 { true != flag }";
+    check(|envelope|::parse_resolve_and_type_text(generic, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let mismatch: @[u8] = "machine compare(a: bool8, b: bool1) -> bool24 { a == b }";
+    check(|envelope|::parse_resolve_and_type_text(mismatch, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let stored: @[u8] = "machine compare(a: bool8, b: bool) -> bool24 { b != a }";
+    check(|envelope|::parse_resolve_and_type_text(stored, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let call: @[u8] = "machine read() -> bool { true } machine compare(a: bool8) -> bool24 { a == read() }";
+    check(|envelope|::parse_resolve_and_type_text(call, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+}
+
 public machine test_builtin_comparison_preserves_operand_types()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {

@@ -5677,6 +5677,58 @@ fn boundary_slot_view_consts_inherited_calls_and_runtime_record_refusal_twins() 
 }
 
 #[test]
+fn boolean_equality_takes_fresh_operand_width_from_its_peer() {
+    for body in [
+        "flag == true",
+        "false != flag",
+        "!flag == flag",
+        "flag != (a < b)",
+        "(a == b) == flag",
+    ] {
+        let source = format!("machine compare(flag: bool8, a: u32, b: u32) -> bool24 {{ {body} }}");
+        let program = parse_resolve_and_type(&source);
+        assert!(
+            program.is_ok(),
+            "{source}: {:?}",
+            program.typing_diagnostics()
+        );
+        let (handle, ExpressionNode::Binary(binary)) =
+            program.ast.expressions.iter_expressions().last().unwrap()
+        else {
+            panic!("expected equality");
+        };
+        let width = |operand| {
+            let ty = program.expression_type(operand).unwrap();
+            program.typed.type_pool.row(ty).unwrap().boolean_width()
+        };
+        assert_eq!(width(binary.left), Some(8), "{source}");
+        assert_eq!(width(binary.right), Some(8), "{source}");
+        assert_eq!(width(handle), Some(24), "{source}");
+    }
+    for source in [
+        "domain bool8::TrueOnly requires self == true; machine run() {}",
+        "machine compare<const N: u64>(flag: bool<N>) -> bool1 requires N > 0 { true != flag }",
+    ] {
+        let program = parse_resolve_and_type(source);
+        assert!(
+            program.is_ok(),
+            "{source}: {:?}",
+            program.typing_diagnostics()
+        );
+    }
+    for source in [
+        "machine compare(a: bool8, b: bool1) -> bool24 { a == b }",
+        "machine compare(a: bool8, b: bool) -> bool24 { b != a }",
+        "machine read() -> bool { true } machine compare(a: bool8) -> bool24 { a == read() }",
+        "machine compare(n: u8) -> bool8 { n == true }",
+    ] {
+        let program = parse_resolve_and_type(source);
+        assert!(program.resolved.is_ok(), "{source}");
+        assert!(!program.typed.is_ok(), "{source}");
+    }
+}
+
+#[test]
 fn contextual_comparison_results_keep_the_operand_types() {
     for operator in ["==", "!=", "<", "<=", ">", ">="] {
         let source = format!("machine compare(a: u32, b: u32) -> bool24 {{ a {operator} b }}");
