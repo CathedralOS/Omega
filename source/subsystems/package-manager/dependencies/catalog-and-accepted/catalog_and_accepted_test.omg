@@ -80,6 +80,7 @@ machine empty_lcat(
         observer_lineage: 0u64,
         observer_nav: 0u64,
         observer_resolution: 0u64,
+        purpose: |asa|::PURPOSE_PRODUCT,
         ordinal: 0u64,
         request_hash: 0u64
     }
@@ -382,8 +383,10 @@ public machine test_admit_locked_source_request_and_mutable_root()
         e0
     ];
 
-    // Main graph root (key 10) may have edited resolution (999 != 1) if nav + projection + request match
+    // Main graph root (key 10) may have edited resolution (999 != 1) when mutable root is allowed
     assert_true(|asa|::admit_locked_source_request(@pkgs, 2u64, @edges, 2u64, 10u64, true, 10u64, 999u64, 0u64, 77u64, |asa|::PURPOSE_PRODUCT, 0u64, 900u64) == |asa|::ADM_OK);
+    // Immutable or non-main root (is_main_graph = false) rejects edited resolution (999 != 1)
+    assert_true(|asa|::admit_locked_source_request(@pkgs, 2u64, @edges, 2u64, 10u64, false, 10u64, 999u64, 0u64, 77u64, |asa|::PURPOSE_PRODUCT, 0u64, 900u64) == |asa|::ADM_ERR_CONTENT_DIFFERS);
     // Non-root (key 20) with edited resolution (999 != 2) is rejected!
     assert_true(|asa|::admit_locked_source_request(@pkgs, 2u64, @edges, 2u64, 10u64, true, 20u64, 999u64, 0u64, 88u64, |asa|::PURPOSE_BUILD, 0u64, 901u64) == |asa|::ADM_ERR_CONTENT_DIFFERS);
     // Non-root with matching resolution succeeds; request mismatch rejected
@@ -475,6 +478,15 @@ public machine test_issued_source_request_and_build_activation()
             observer_lineage: 300u64,
             observer_nav: 0u64,
             observer_resolution: 3u64,
+            purpose: |asa|::PURPOSE_PRODUCT,
+            ordinal: 0u64,
+            request_hash: 776u64
+        },
+        |asa|::LockedCatalogRow {
+            observer_lineage: 300u64,
+            observer_nav: 0u64,
+            observer_resolution: 3u64,
+            purpose: |asa|::PURPOSE_BUILD,
             ordinal: 0u64,
             request_hash: 777u64
         },
@@ -491,12 +503,10 @@ public machine test_issued_source_request_and_build_activation()
         c0,
         c0,
         c0,
-        c0,
         c0
     ];
 
-    // Catalog fallback requires Build purpose + matching resolution & request
-    assert_true(|asa|::admit_locked_issued_source_request(@pkgs, 2u64, @edges, 1u64, @cats, 1u64, 10u64, 300u64, 0u64, 3u64, |asa|::PURPOSE_BUILD, 0u64, 777u64) == |asa|::ADM_OK);
+    // Product-only catalog entry at ordinal 0 must NOT admit a Build request at ordinal 0
     assert_true(|asa|::admit_locked_issued_source_request(
         @pkgs,
         2u64,
@@ -505,13 +515,147 @@ public machine test_issued_source_request_and_build_activation()
         @cats,
         1u64,
         10u64,
+        false,
+        300u64,
+        0u64,
+        3u64,
+        |asa|::PURPOSE_BUILD,
+        0u64,
+        776u64
+    ) == |asa|::ADM_ERR_CATALOG_DIFFERS);
+    // Multi-purpose catalog observer scans past Product entry to match Build entry, while rejecting mismatched request or Product purpose
+    assert_true(|asa|::admit_locked_issued_source_request(
+        @pkgs,
+        2u64,
+        @edges,
+        1u64,
+        @cats,
+        2u64,
+        10u64,
+        false,
+        300u64,
+        0u64,
+        3u64,
+        |asa|::PURPOSE_BUILD,
+        0u64,
+        777u64
+    ) == |asa|::ADM_OK);
+    assert_true(|asa|::admit_locked_issued_source_request(
+        @pkgs,
+        2u64,
+        @edges,
+        1u64,
+        @cats,
+        2u64,
+        10u64,
+        false,
+        300u64,
+        0u64,
+        3u64,
+        |asa|::PURPOSE_BUILD,
+        0u64,
+        776u64
+    ) == |asa|::ADM_ERR_CATALOG_DIFFERS);
+    assert_true(|asa|::admit_locked_issued_source_request(
+        @pkgs,
+        2u64,
+        @edges,
+        1u64,
+        @cats,
+        2u64,
+        10u64,
+        false,
         300u64,
         0u64,
         3u64,
         |asa|::PURPOSE_PRODUCT,
         0u64,
+        776u64
+    ) == |asa|::ADM_ERR_CATALOG_DIFFERS);
+
+    // Conflicting observer resolution across rows fails closed even when an earlier row matched
+    let cats_res_conflict: [|asa|::LockedCatalogRow; 16] = [
+        |asa|::LockedCatalogRow {
+            observer_lineage: 300u64,
+            observer_nav: 0u64,
+            observer_resolution: 3u64,
+            purpose: |asa|::PURPOSE_BUILD,
+            ordinal: 0u64,
+            request_hash: 777u64
+        },
+        |asa|::LockedCatalogRow {
+            observer_lineage: 300u64,
+            observer_nav: 0u64,
+            observer_resolution: 4u64,
+            purpose: |asa|::PURPOSE_BUILD,
+            ordinal: 1u64,
+            request_hash: 778u64
+        },
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0
+    ];
+    assert_true(|asa|::admit_locked_issued_source_request(
+        @pkgs,
+        2u64,
+        @edges,
+        1u64,
+        @cats_res_conflict,
+        2u64,
+        10u64,
+        false,
+        300u64,
+        0u64,
+        3u64,
+        |asa|::PURPOSE_BUILD,
+        0u64,
         777u64
     ) == |asa|::ADM_ERR_CATALOG_DIFFERS);
+
+    // Immutable root (allows_mutable_root = false) rejects mutated resolution; mutable local root (true) admits it
+    assert_true(|asa|::admit_locked_issued_source_request(
+        @pkgs,
+        2u64,
+        @edges,
+        1u64,
+        @cats,
+        2u64,
+        10u64,
+        false,
+        100u64,
+        0u64,
+        999u64,
+        |asa|::PURPOSE_BUILD,
+        0u64,
+        555u64
+    ) == |asa|::ADM_ERR_CONTENT_DIFFERS);
+    assert_true(|asa|::admit_locked_issued_source_request(
+        @pkgs,
+        2u64,
+        @edges,
+        1u64,
+        @cats,
+        2u64,
+        10u64,
+        true,
+        100u64,
+        0u64,
+        999u64,
+        |asa|::PURPOSE_BUILD,
+        0u64,
+        555u64
+    ) == |asa|::ADM_OK);
 
     // Build activation: matching resolution -> OK; stale resolution -> STALE_RECORDED; unknown lineage -> UNRECORDED_BUILD
     assert_true(|asa|::admit_locked_build_activation(@pkgs, 2u64, 200u64, 5u64, 2u64) == |asa|::ADM_OK);
@@ -1076,6 +1220,7 @@ machine fill_forty_locked_pkgs_and_edges(
                 observer_lineage: 9000u64 + idx,
                 observer_nav: idx,
                 observer_resolution: 8000u64 + idx,
+                purpose: |asa|::PURPOSE_BUILD,
                 ordinal: 0u64,
                 request_hash: 7000u64 + idx
             };
@@ -1217,6 +1362,7 @@ public machine test_unbounded_slice_catalog_and_accepted_beyond_16_and_32_caps()
         @cats[..],
         40u64,
         10u64,
+        false,
         1037u64,
         37u64,
         2037u64,
@@ -1232,6 +1378,7 @@ public machine test_unbounded_slice_catalog_and_accepted_beyond_16_and_32_caps()
         @cats[..],
         40u64,
         10u64,
+        false,
         9039u64,
         39u64,
         8039u64,
