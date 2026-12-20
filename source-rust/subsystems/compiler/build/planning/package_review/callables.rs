@@ -45,6 +45,7 @@ impl Inventory<'_> {
             &[syntax_trees::item::TypeParameter],
             &syntax_trees::item::StateSignature,
             Option<&str>,
+            &[syntax_trees::types::TypeReferenceHandle],
         )>,
     ) -> Result<PackagePolicyCallable, Vec<Diagnostic>> {
         let syntax = &self.declarations.syntax.ast;
@@ -77,13 +78,15 @@ impl Inventory<'_> {
             return Err(incomplete());
         }
         let inherited_requires: Vec<PackageReviewCallableContract> =
-            if let Some((owner_params, requirement_sig, requirement_owner)) = inherited_requirement
+            if let Some((owner_params, requirement_sig, requirement_owner, owner_args)) =
+                inherited_requirement
                 && !requirement_sig.contracts.is_empty()
             {
                 super::contracts::inherited_requirement_clauses(
                     self.declarations,
                     self.files,
                     owner_params,
+                    owner_args,
                     requirement_sig,
                     state,
                     requirement_owner,

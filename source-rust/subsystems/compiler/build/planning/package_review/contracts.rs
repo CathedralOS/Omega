@@ -46,6 +46,7 @@ enum Scope<'a> {
         &'a [syntax_trees::item::TypeParameter],
         &'a [syntax_trees::item::TypeParameter],
         &'a [MatchArmCaptureBinding],
+        &'a [syntax_trees::types::TypeReferenceHandle], // Witness trait arguments substituting owner const binders.
     ),
     MathematicalDefinition(
         &'a syntax_trees::item::MathematicalDefinition,
@@ -158,6 +159,7 @@ pub(super) fn inherited_requirement_clauses(
     declarations: &PackageDeclarations,
     files: &SourceMap,
     owner_parameters: &[syntax_trees::item::TypeParameter],
+    owner_trait_arguments: &[syntax_trees::types::TypeReferenceHandle],
     signature: &syntax_trees::item::StateSignature,
     concrete_state: &State,
     public_owner: Option<&str>,
@@ -188,12 +190,13 @@ pub(super) fn inherited_requirement_clauses(
             ..Default::default()
         }
     };
-    reviewed_clauses(
+    reviewed_clauses_with_owner_args(
         declarations,
         files,
         &state,
         public_owner,
         owner_parameters,
+        owner_trait_arguments,
         items.type_parameters(signature.type_parameters),
         None,
         items.capability_contracts(signature.contracts).iter(),
@@ -290,6 +293,7 @@ fn reviewed_crash_routes<'a>(
         owner_parameters,
         type_parameters,
         &[],
+        &[],
     );
     let mut routes: Vec<PackagePolicyCrashRoute> = Vec::new();
     for clause in contracts {
@@ -352,6 +356,31 @@ fn reviewed_clauses<'a>(
     state: &State,
     owner: Option<&str>,
     owner_parameters: &'a [syntax_trees::item::TypeParameter],
+    type_parameters: &'a [syntax_trees::item::TypeParameter],
+    header: Option<&terminal_psi::MachineContract>,
+    contracts: impl Iterator<Item = &'a syntax_trees::item::CapabilityContract>,
+) -> Result<Vec<PackageReviewCallableContract>, Vec<Diagnostic>> {
+    reviewed_clauses_with_owner_args(
+        declarations,
+        files,
+        state,
+        owner,
+        owner_parameters,
+        &[],
+        type_parameters,
+        header,
+        contracts,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reviewed_clauses_with_owner_args<'a>(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    state: &State,
+    owner: Option<&str>,
+    owner_parameters: &'a [syntax_trees::item::TypeParameter],
+    owner_trait_arguments: &'a [syntax_trees::types::TypeReferenceHandle],
     type_parameters: &'a [syntax_trees::item::TypeParameter],
     header: Option<&terminal_psi::MachineContract>,
     contracts: impl Iterator<Item = &'a syntax_trees::item::CapabilityContract>,
@@ -479,6 +508,7 @@ fn reviewed_clauses<'a>(
             owner_parameters,
             type_parameters,
             &[],
+            owner_trait_arguments,
         );
         for fact in items.proof_facts(clause.facts) {
             clauses.push(PackageReviewCallableContract {
@@ -515,7 +545,7 @@ impl<'a> Scope<'a> {
         match fact {
             ProofFact::Membership(membership) => {
                 let (files, public_owner, owner_parameters, type_parameters) = match self {
-                    Scope::Callable(_, _, files, public_owner, owner_params, type_params, _) => {
+                    Scope::Callable(_, _, files, public_owner, owner_params, type_params, _, _) => {
                         (*files, *public_owner, *owner_params, *type_params)
                     }
                     Scope::Domain(domain, files) => (
@@ -876,7 +906,7 @@ impl<'a> Scope<'a> {
             });
         }
         if let (
-            Scope::Callable(_, _, files, public_owner, _, _, _),
+            Scope::Callable(_, _, files, public_owner, _, _, _, _),
             ExpressionNode::Membership(test),
         ) = (self, syntax.ast.expressions.expression(handle))
         {
@@ -965,6 +995,7 @@ impl<'a> Scope<'a> {
                     owner_parameters,
                     type_parameters,
                     arm_bindings,
+                    owner_trait_arguments,
                 ),
                 ExpressionNode::Match(match_expr),
             ) = (self, syntax.ast.expressions.expression(handle))
@@ -1117,6 +1148,7 @@ impl<'a> Scope<'a> {
                         owner_parameters,
                         type_parameters,
                         &local_bindings,
+                        owner_trait_arguments,
                     );
                     let value = child_scope.predicate(declarations, arm.value, depth + 1)?;
                     arms.push(PackageReviewMatchArm {
@@ -1129,7 +1161,7 @@ impl<'a> Scope<'a> {
             }
             if let ExpressionNode::Call(call) = syntax.ast.expressions.expression(handle) {
                 match self {
-                    Scope::Callable(_, _, files, public_owner, _, _, _) => {
+                    Scope::Callable(_, _, files, public_owner, _, _, _, _) => {
                         if let Some(expr) = self.proof_or_callback_predicate_call(
                             declarations,
                             files,
@@ -1554,7 +1586,7 @@ impl<'a> Scope<'a> {
         match self {
             Scope::Data(_, _, _, files)
             | Scope::Domain(_, files)
-            | Scope::Callable(_, _, files, _, _, _, _)
+            | Scope::Callable(_, _, files, _, _, _, _, _)
             | Scope::MathematicalDefinition(_, _, files) => files,
         }
     }
@@ -1563,7 +1595,7 @@ impl<'a> Scope<'a> {
         match self {
             Scope::Data(identity, _, _, _) => Some(identity.path.as_str()),
             Scope::Domain(..) => None,
-            Scope::Callable(_, _, _, public_owner, _, _, _) => *public_owner,
+            Scope::Callable(_, _, _, public_owner, _, _, _, _) => *public_owner,
             Scope::MathematicalDefinition(_, owner, _) => Some(*owner),
         }
     }
@@ -1601,7 +1633,7 @@ impl<'a> Scope<'a> {
         let incomplete = || unavailable("the checked named target of a contract call");
 
         // 1. Callback result relation: `Read::ensures(args...)` where `Read` is a const machine binder.
-        if let Scope::Callable(_, _, _, _, owner_parameters, type_parameters, _) = self
+        if let Scope::Callable(_, _, _, _, owner_parameters, type_parameters, _, _) = self
             && syntax
                 .resolved
                 .call_route_for_expression(&syntax.dense_index, handle)
@@ -1756,7 +1788,7 @@ impl<'a> Scope<'a> {
         let ast = &syntax.ast;
         let incomplete = || unavailable("the checked named target of a contract call");
         if argument.type_reference.is_valid() {
-            if let Scope::Callable(_, _, _, public_owner, owner_params, type_params, _) = self
+            if let Scope::Callable(_, _, _, public_owner, owner_params, type_params, _, _) = self
                 && (!owner_params.is_empty() || !type_params.is_empty())
             {
                 let mut regions = super::traits::TraitRegions {
@@ -3019,7 +3051,7 @@ impl<'a> Scope<'a> {
                 }
                 Ok((current, reference))
             }
-            Scope::Callable(state, kind, files, _, _, _, _arm_bindings) => {
+            Scope::Callable(state, kind, files, _, _, _, _arm_bindings, _) => {
                 let (mut current, mut reference) =
                     comparison_binding(declarations, state, *kind, receiver)?;
                 while let Some(next_field) = fields.pop() {
@@ -3332,7 +3364,7 @@ impl<'a> Scope<'a> {
         if let ExpressionNode::Cast(cast) = ast.expressions.expression(handle) {
             use language_core::cast_form::{CastEntryKind, CastForm};
             if matches!(cast.form, CastForm::Entry(entry) if entry.kind == CastEntryKind::Remove)
-                && let Scope::Callable(state, kind, files, public_owner, _, _, _) = self
+                && let Scope::Callable(state, kind, files, public_owner, _, _, _, _) = self
                 && let Some(subject) = name(cast.value)
             {
                 let (value, reference) = comparison_binding(declarations, state, *kind, subject)?;
@@ -3467,7 +3499,7 @@ impl<'a> Scope<'a> {
             ExpressionNode::Indexed(indexed)
                 if dereferenced.is_none() && matches!(self, Scope::Callable(..)) =>
             {
-                let Scope::Callable(state, kind, files, _, _, _, _) = self else {
+                let Scope::Callable(state, kind, files, _, _, _, _, _) = self else {
                     unreachable!();
                 };
                 let (collection, collection_ref) =
@@ -3670,6 +3702,7 @@ impl<'a> Scope<'a> {
                 owner_parameters,
                 type_parameters,
                 arm_bindings,
+                owner_trait_arguments,
             ) => {
                 let mut root = dereferenced.unwrap_or(handle);
                 let mut fields = Vec::new();
@@ -3821,6 +3854,41 @@ impl<'a> Scope<'a> {
                                     | syntax_trees::item::TypeParameterKind::SomeType => None,
                                 })
                         {
+                            if ordinal < owner_parameters.len() && !owner_trait_arguments.is_empty()
+                            {
+                                let Some(&arg_ref) = owner_trait_arguments.get(ordinal) else {
+                                    return Err(unavailable(
+                                        "a concrete owner const argument for inherited requirement",
+                                    ));
+                                };
+                                let syntax_trees::types::TypeReferenceNode::ConstExpression(
+                                    expr_handle,
+                                ) = ast.type_references.type_reference(arg_ref)
+                                else {
+                                    return Err(unavailable(
+                                        "a concrete owner const argument for inherited requirement",
+                                    ));
+                                };
+                                let witness_scope = Scope::Callable(
+                                    state,
+                                    *kind,
+                                    files,
+                                    *public_owner,
+                                    &[],
+                                    &[],
+                                    &[],
+                                    &[],
+                                );
+                                let (expr, _carrier) = witness_scope.arithmetic_operand(
+                                    declarations,
+                                    *expr_handle,
+                                    0,
+                                )?;
+                                return Ok((
+                                    expr,
+                                    comparison_scalar(declarations, type_reference)?,
+                                ));
+                            }
                             return Ok((
                                 Expression::GenericBinder(ordinal as u32),
                                 comparison_scalar(declarations, type_reference)?,

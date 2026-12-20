@@ -213,6 +213,7 @@ pub(super) fn project(
             &[syntax_trees::item::TypeParameter],
             &syntax_trees::item::StateSignature,
             Option<String>,
+            &[syntax_trees::types::TypeReferenceHandle],
         )>,
     )> = Vec::new();
     let mut generic_public_entries = Vec::new();
@@ -694,7 +695,7 @@ pub(super) fn project(
         };
         let inherited_ref = inherited
             .as_ref()
-            .map(|(params, sig, owner)| (*params, *sig, owner.as_deref()));
+            .map(|(params, sig, owner, args)| (*params, *sig, owner.as_deref(), *args));
         callables.push(inventory.callable(
             machine,
             identity,
@@ -2640,6 +2641,7 @@ fn conformance_member_requirement<'a>(
     &'a [syntax_trees::item::TypeParameter],
     &'a syntax_trees::item::StateSignature,
     Option<String>,
+    &'a [syntax_trees::types::TypeReferenceHandle],
 )> {
     let syntax = &declarations.syntax;
     let ast = &syntax.ast;
@@ -2675,7 +2677,10 @@ fn conformance_member_requirement<'a>(
     for &sig_handle in ast.items.state_signatures(schema.machines) {
         let sig = ast.items.state_signature(sig_handle);
         if sig.name.as_str(ast) == member_name {
-            return Some((owner_params, sig, public_owner));
+            let trait_args = ast
+                .type_references
+                .type_reference_handles(witness.trait_arguments);
+            return Some((owner_params, sig, public_owner, trait_args));
         }
     }
     None
