@@ -354,6 +354,15 @@ fn emit_macho_container_contents(
                 .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed),
         );
     }
+    let stack_size = container.stack_size();
+    if !stack_size.is_multiple_of(target::LOADER_STACK_HEADROOM_BYTES)
+        || stack_size > i64::MAX as u64
+    {
+        return Err(macho_emission_error(format!(
+            "Mach-O LC_MAIN stack size {stack_size} is not aligned to {} bytes or exceeds i64::MAX",
+            target::LOADER_STACK_HEADROOM_BYTES
+        )));
+    }
     if MachoIsa::from_format(image.target.object_format, image.target.architecture) != Some(isa) {
         return Err(Diagnostic::error(format!(
             "Mach-O {} emission cannot supply an image whose target is {:?}",
@@ -432,7 +441,18 @@ fn emit_macho_container_contents(
     }
     let entry_offset = if identity.is_none() {
         let entry_symbol = image::final_image_entry_symbol(&image, "Mach-O")?;
-        if entry_symbol.offset > image.memory.text.len() {
+        let entry_align = isa.entry_alignment() as usize;
+        if !entry_symbol.offset.is_multiple_of(entry_align) {
+            return Err(macho_emission_error(format!(
+                "Mach-O entry symbol offset {} is not aligned to {entry_align} bytes",
+                entry_symbol.offset
+            )));
+        }
+        if entry_symbol
+            .offset
+            .checked_add(entry_align)
+            .is_none_or(|end| end > image.memory.text.len())
+        {
             return Err(macho_emission_error(format!(
                 "Mach-O entry symbol offset {} exceeds .text length {}",
                 entry_symbol.offset,
