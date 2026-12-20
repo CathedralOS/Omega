@@ -741,6 +741,14 @@ machine OmegaScalarCompiler::parameter_order(
     machine reflexive() {
         transition (left == right) && (left_offset == offset) && (strict == 0) {
             true -> 1
+            _ -> entry_operands()
+        }
+    }
+    // A preserved contract can settle the ordering without expanding
+    // the same comparisons in every enclosing branch.
+    machine entry_operands() {
+        transition (left < 65536) && (right < 65536) {
+            true -> preserved()
             _ -> guarded()
         }
     }
@@ -752,12 +760,6 @@ machine OmegaScalarCompiler::parameter_order(
             (self.statement_arm_place_pair_goal(state_index, before, left, left_offset, -1, 64,
                 right, offset, -1, 64, goal) == 1) {
             true -> 1
-            _ -> entry_operands()
-        }
-    }
-    machine entry_operands() {
-        transition (left < 65536) && (right < 65536) {
-            true -> preserved()
             _ -> local_succ()
         }
     }
@@ -1037,7 +1039,7 @@ machine OmegaScalarCompiler::parameter_order(
         transition (self.preserve_entry_place(state_index, before, left, left_offset) == 1) &&
             (self.preserve_entry_place(state_index, before, right, offset) == 1) {
             true -> required_strength()
-            _ -> 0
+            _ -> guarded()
         }
     }
     machine required_strength() {
@@ -1056,10 +1058,11 @@ machine OmegaScalarCompiler::parameter_order(
         }
     }
     machine entry_chain(need: i32) {
-        transition self.entry_order_path(state_index, left, left_offset, right, offset, -1, need) {
-            1 -> 1
-            _ -> (need == 1) &&
-                (self.entry_guarded_strict_order(state_index, before, left, left_offset, right, offset, guard, truth) == 1)
+        transition (self.entry_order_path(state_index, left, left_offset, right, offset, -1, need) == 1) ||
+            ((need == 1) &&
+             (self.entry_guarded_strict_order(state_index, before, left, left_offset, right, offset, guard, truth) == 1)) {
+            true -> 1
+            _ -> guarded()
         }
     }
     machine pair(index: i32, need: i32, row: OmegaEntryBound) {
@@ -4454,6 +4457,14 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine same_length() {
         transition (strict == 0) && (self.slice_length_operand(index, slot) == 1) {
             true -> 1
+            _ -> check_difference(self.immutable_value_source(index))
+        }
+    }
+    // Try the checked minuend before searching guards for a local alias.
+    // The difference proof still checks stability or the original snapshot.
+    machine check_difference(expr: i32) {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::ExactSubtraction -> difference(expr, self.parser.binary_expressions[self.value_payloads[expr]])
             _ -> direct()
         }
     }
@@ -4722,7 +4733,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     // similarly inherit slice-length bounds from their bounding operands.
     machine subtraction(expr: i32) {
         transition self.value_kinds[expr] {
-            OmegaCheckedValueKind::ExactSubtraction -> difference(expr, self.parser.binary_expressions[self.value_payloads[expr]])
+            OmegaCheckedValueKind::ExactSubtraction -> entry_minimum()
             OmegaCheckedValueKind::MatchExpr -> match_length(expr)
             OmegaCheckedValueKind::CaseMatch -> case_match_length(expr)
             OmegaCheckedValueKind::JoinedMatchValue -> self.joined_match_meets_bound(source, state_index,
@@ -5106,7 +5117,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine difference(expr: i32, row: OmegaBinaryExpressionSyntax) {
         transition omega_unsigned_width(self.cell_types[98304 + expr]) > 0 {
             true -> difference_point(expr, row)
-            _ -> entry_minimum()
+            _ -> direct()
         }
     }
     machine difference_point(expr: i32, row: OmegaBinaryExpressionSyntax) {
@@ -5123,7 +5134,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
               (self.parser.local_data_statements[slot - 65536].is_mutable == 0) &&
               (omega_slice_element(self.view_cell_type(slot)) > 0))) {
             true -> difference_slice(row, self.value_befores[expr], -1, 0)
-            _ -> entry_minimum()
+            _ -> direct()
         }
     }
     machine difference_slice(row: OmegaBinaryExpressionSyntax, chk_before: i32, chk_guard: i32, chk_truth: i32) {
@@ -5145,7 +5156,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition (self.prove_index_at_length(source, state_index, chk_before, row.left, slot, chk_guard, chk_truth, strict) == 1) ||
             (self.prove_sub_offset_via_sum_eq(source, state_index, chk_before, row.left, row.right, slot, chk_guard, chk_truth, strict) == 1) {
             true -> 1
-            _ -> entry_minimum()
+            _ -> direct()
         }
     }
     machine difference_strict(amount: i32, chk_before: i32, chk_guard: i32, chk_truth: i32) {
@@ -5155,7 +5166,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         }
     }
     machine difference_positive(proved: i32) {
-        transition proved { 1 -> 1 _ -> entry_minimum() }
+        transition proved { 1 -> 1 _ -> direct() }
     }
     // If slot.length has an entry lower bound M >= strict (or an immutable local
     // slice has known fixed length M >= strict) and index <= M - strict, then

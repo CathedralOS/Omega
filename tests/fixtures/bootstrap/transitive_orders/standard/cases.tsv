@@ -1707,8 +1707,8 @@ pr214_assigned_record_field_slice_order_strict_bad	refuse	2	0	step_strict(counts
 pr214_assigned_record_field_slice_order_clobbered_bad	refuse	2	0	step_le(counts, out)
 pr214_assigned_record_field_slice_order_closed_match_bad	refuse	2	0	step_le(counts, out)
 pr214_match_expr_place_exit_mutating_arm_bad	refuse	2	0	ensures counts.int_count <= arr.length
-pr214_match_expr_place_exit_closed_clobber_bad	refuse	2	0	ensures counts.int_count <= arr.length
-pr214_match_expr_place_exit_wrong_slice_bad	refuse	2	0	ensures counts.int_count <= arr.length
+pr214_match_expr_place_exit_closed_clobber_bad	refuse	2	0	@590
+pr214_match_expr_place_exit_wrong_slice_bad	refuse	2	0	@566
 pr214_match_expr_place_exit_const_clobber_call_bad	refuse	2	0	ensures out.place_count <= 64u64
 pr214_match_expr_place_exit_const_bad_bound_bad	refuse	2	0	ensures out.place_count <= 64u64
 pr214_match_expr_place_exit_const_mut_subarg_bad	refuse	2	0	ensures out.place_count <= 64u64
@@ -1912,3 +1912,8 @@ pr303_i32min_neg_and_sentinel_match_ok	exit	42
 pr303_i32min_neg_unguarded_bad	refuse	2	0	-d) as u32
 pr303_i32min_neg_wrong_const_bad	refuse	2	0	-d) as u32
 pr303_sentinel_match_wrong_excl_bad	refuse	2	0	<< 5u32
+weighted-frontier-bound	exit	42
+unbounded-product	refuse	2	0	* count
+unbounded-sum	refuse	2	0	+ extra
+difference-endpoint	exit	42
+difference-endpoint-missing-bound	refuse	2	0	..values.length
