@@ -55,4 +55,5 @@ machine build(
     _ = builder.tests.group::<|check_tests|::PolicyFieldProjectionTests::run>();
     _ = builder.tests.group::<|check_tests|::NotEqualGuardTests::run>();
     _ = builder.tests.group::<|check_tests|::PolicyIndexReadTests::run>();
+    _ = builder.tests.group::<|check_tests|::ByteArrayLiteralQualificationTests::run>();
 }

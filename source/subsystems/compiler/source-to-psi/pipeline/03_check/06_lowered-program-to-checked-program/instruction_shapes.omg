@@ -514,7 +514,7 @@ machine unwrap_literal_source(
             _ -> {
                 let row: |lpir|::LoweredInst = program.insts[current - 1u64];
                 transition {
-                    row.op == |lpir|::OP_CONST_BYTES -> current,
+                    row.op == |lpir|::OP_CONST_BYTES || row.op == |lpir|::OP_ARRAY_INIT -> current,
                     row.op == |lpir|::OP_BORROW && row.arg_b == |tside|::REF_ACCESS_SHARED && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
                         step(program, row.arg_a as u64, current - 1u64, remaining - 1u32),
                     row.op == |lpir|::OP_COLLECTION_WINDOW && row.arg_b == 0u32 && row.imm_u64 == 0u64 && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
@@ -562,11 +562,68 @@ machine literal_qualification(
                     let mask: u8 = typed.domain_predicates[domain - 1].byte_mask;
                     let required: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(mask);
                     transition {
-                        literal.op != |lpir|::OP_CONST_BYTES || !type_ok || !valid_literal(program, typed, literal) -> false,
-                        start > end || end > program.literal_bytes.length -> false,
-                        mask == 0 || !required.some -> false,
-                        _ -> |predicates|::bp_set_holds_for(required.set, @program.literal_bytes[start..end])
+                        !type_ok || mask == 0 || !required.some -> false,
+                        literal.op == |lpir|::OP_CONST_BYTES ->
+                            valid_literal(program, typed, literal) && start <= end && end <= program.literal_bytes.length && |predicates|::bp_set_holds_for(
+                                required.set,
+                                @program.literal_bytes[start..end]
+                            ),
+                        literal.op == |lpir|::OP_ARRAY_INIT && literal_kind == |tside|::TY_KIND_ARRAY && |tside|::type_data_a(@typed.pool, literal_carrier) == |tside|::TYPE_U8 ->
+                            qualify_const_byte_array(program, unwrapped, literal, required.set),
+                        _ -> false
                     }
+                }
+            }
+        }
+    }
+
+    machine collect_const_bytes(
+        program: @|lpir|::LoweredProgram,
+        max_inst: u64,
+        args_start: u64,
+        count: u64,
+        offset: u64,
+        buffer: @mutable [u8]
+    ) -> bool
+        requires offset <= count && count <= buffer.length && args_start <= program.args.length && count <= program.args.length - args_start
+        terminates by count - offset {
+        transition offset == count {
+            true -> true,
+            false -> {
+                let elem_id: u64 = program.args[args_start + offset] as u64;
+                transition elem_id == 0u64 || elem_id >= max_inst || elem_id > program.insts.length {
+                    true -> false,
+                    false -> {
+                        let elem: |lpir|::LoweredInst = program.insts[elem_id - 1u64];
+                        transition (elem.op == |lpir|::OP_CONST_UINT || elem.op == |lpir|::OP_CONST_INT) && elem.type_id == |tside|::TYPE_U8 && elem.imm_u64 <= 255u64 {
+                            true -> {
+                                buffer[offset] = elem.imm_u64 as u8;
+                                collect_const_bytes(program, max_inst, args_start, count, offset + 1u64, buffer)
+                            },
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine qualify_const_byte_array(
+        program: @|lpir|::LoweredProgram,
+        max_inst: u64,
+        literal: |lpir|::LoweredInst,
+        required: |predicates|::ByteSequencePredicateSet
+    ) -> bool {
+        let args_start: u64 = literal.arg_a as u64;
+        let count: u64 = literal.arg_b as u64;
+        transition count <= 256u64 && args_start <= (program.arg_count as u64) && count <= (program.arg_count as u64) - args_start && args_start <= program.args.length
+                && count <= program.args.length - args_start {
+            false -> false,
+            true -> {
+                mutable buffer: [u8; 256];
+                transition collect_const_bytes(program, max_inst, args_start, count, 0u64, @mutable buffer[..]) {
+                    true -> |predicates|::bp_set_holds_for(required, @buffer[0u64..count]),
+                    false -> false
                 }
             }
         }

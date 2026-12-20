@@ -9341,6 +9341,55 @@ public machine test_policy_integer_index_read_twins()
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
 
+public trait ByteArrayLiteralQualificationTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_const_byte_array_init_qualification_twins()
+    satisfies ByteArrayLiteralQualificationTests::run
+    crashes? Trap {
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let arr: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 3u64 });
+    typed.sym_types[2] = arr;
+    typed.domain_predicates[2].byte_mask = 1u8;
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let block: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, block);
+    let b0: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, |tside|::TYPE_U8, 0u32, 0u32, 27u64);
+    let b1: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, |tside|::TYPE_U8, 0u32, 0u32, 91u64);
+    let b2: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, |tside|::TYPE_U8, 0u32, 0u32, 72u64);
+    let ok0: bool = |lpir|::append_arg(@mutable program, b0);
+    let ok1: bool = |lpir|::append_arg(@mutable program, b1);
+    let ok2: bool = |lpir|::append_arg(@mutable program, b2);
+    let raw: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_ARRAY_INIT, arr, 0u32, 3u32, 0u64);
+    let cast: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CAST, arr, raw, 0u32, 3u64);
+    require_ok(ok0 && ok1 && ok2 && b0 == 1u32 && b1 == 2u32 && b2 == 3u32 && raw == 4u32 && cast == 5u32);
+    |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, cast, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        return_type: arr,
+        entry_block: block,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+
+    // Positive twin: [27u8, 91u8, 72u8] is valid ASCII/UTF-8 and qualifies.
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict) && verdict.literal_domain[4] == 3u32);
+
+    // Negative twin: non-ASCII byte (255u8) fails closed.
+    program.insts[1].imm_u64 = 255u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[4] == 0u32);
+}
+
 public trait PolicyFieldProjectionTests {
     machine run()
         crashes? Trap;
