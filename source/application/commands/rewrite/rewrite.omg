@@ -69,6 +69,10 @@ machine report_check_refusal(
     reaches |process|::StandardError {
     let fallback: @[u8] = "could not check the selected source";
     match check {
+        |project|::SourceCheck::PageAllocationFailed { pages } -> {
+            _ = |project|::report_page_allocation(|project|::SourceCommand::Build { verbose: verbose }, display_path, pages);
+        },
+        |project|::SourceCheck::PageCapacity -> |diagnostics|::report_error("Product sources exceed hosted storage", verbose),
         |project|::SourceCheck::Finished { outcome, position } ->
             match outcome {
                 |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } -> {
@@ -593,7 +597,7 @@ machine recheck_product_with_slabs(
     crashes? Trap
     crashes? Abort {
     transition |page_slabs|::allocate(|page_slabs|::DEFAULT_PAGE_CAPACITY) {
-        |page_slabs|::Allocation::Failed -> |project|::SourceCheck::InvalidImports,
+        |page_slabs|::Allocation::Failed -> |project|::SourceCheck::PageAllocationFailed { pages: |page_slabs|::DEFAULT_PAGE_CAPACITY },
         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
             mutable slabs: |page_slabs|::PageSlabs = move owned_slabs;
             let checked: |project|::SourceCheck = blocks? |project|::check_product(

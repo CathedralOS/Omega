@@ -110,6 +110,7 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 public data SourceCheck [copy] {
     case Pending;
     case PageCapacity;
+    case PageAllocationFailed(pages: u64);
     case InvalidImports;
     case ImportedResolution(source_id: u64, refusal: |symbols|::ResolveRefusal);
     case Finished(outcome: |frontend|::ParseThroughCheckResult, position: |diagnostics|::Position);
@@ -212,6 +213,23 @@ machine source_error(
         true -> |diagnostics|::report_error(@message[..length], verbose),
         false -> |err|::ErrorConsole::write_line("omega: could not assemble source diagnostic")
     }
+}
+
+// A failed page allocation says nothing about the validity of the imports.
+// Retain the requested page count even after releasing the Product slabs.
+public machine report_page_allocation(
+    command: SourceCommand,
+    path: @[u8],
+    pages: u64
+) -> bool
+    reaches |process|::StandardError {
+    mutable number: [u8; 20];
+    let digits: u64 = |src|::append_u64_decimal(@mutable number[..], 0, pages);
+    match digits > 0 && digits <= number.length {
+        true -> source_error(command, "", path, ": cannot allocate storage for ", @number[..digits], " Product source pages"),
+        false -> source_error(command, "", path, "", ": ", "cannot allocate Product source pages")
+    };
+    false
 }
 
 machine report_source_error(
@@ -563,10 +581,10 @@ machine retry_check_product<'stage, 'library>(
     crashes? Trap
     crashes? Abort {
     transition capacity == 0u64 {
-        true -> SourceCheck::InvalidImports,
+        true -> SourceCheck::PageCapacity,
         false -> {
             transition |page_slabs|::allocate(capacity) {
-                |page_slabs|::Allocation::Failed -> SourceCheck::InvalidImports,
+                |page_slabs|::Allocation::Failed -> SourceCheck::PageAllocationFailed { pages: capacity },
                 |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
                     mutable scaled: |page_slabs|::PageSlabs = move owned_slabs;
                     mutable empty_children: |child_selections|::Retained;
@@ -1187,6 +1205,7 @@ machine report_standalone_failure(
 ) -> bool
     reaches |process|::StandardError {
     transition project.source_check {
+        SourceCheck::PageAllocationFailed { pages } -> report_page_allocation(SourceCommand::Build { verbose: verbose }, path, pages),
         SourceCheck::ImportedResolution { source_id, refusal } ->
             report_imported_resolution(SourceCommand::Build { verbose: verbose }, prefix, @project.build_inputs, workspace, source_id, refusal),
         _ -> report_check_failure(project.source_check, path, "", workspace, reason)
@@ -1307,6 +1326,7 @@ machine failure(
 public data BuildInputResult [copy] {
     case InvalidSelection;
     case Capacity;
+    case PageAllocationFailed;
     case ParseFailed(source_id: u64, error: |syntax|::ParseResult);
     case Resolution(result: |resolver|::ModuleResult);
     case Typing(result: |typing|::ModuleResult);
@@ -2148,6 +2168,7 @@ machine build_input_error(
         BuildInputResult::UnsupportedSuccessor -> "this interpreted successor has an unsupported executable selection or setting",
         BuildInputResult::InvalidSelection -> "invalid Build source selection",
         BuildInputResult::Capacity -> "Build sources exceed hosted storage",
+        BuildInputResult::PageAllocationFailed -> "cannot allocate storage for bundled Build source pages",
         BuildInputResult::ParseFailed { error,.. } ->
             match error {
                 |syntax|::ParseResult::TokenCapacity ->
@@ -3346,7 +3367,7 @@ machine retry_bundled_child_with_capacity(
         false -> {
             transition |page_slabs|::allocate(capacity) {
                 |page_slabs|::Allocation::Failed ->
-                    accept_child(command, path, target, host, BuildInputResult::Capacity, child, child_workspace, fallback_slabs),
+                    accept_child(command, path, target, host, BuildInputResult::PageAllocationFailed, child, child_workspace, fallback_slabs),
                 |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
                     mutable scaled: |page_slabs|::PageSlabs = move owned_slabs;
                     let outcome: BuildInputResult = evaluate_selected(selected, slot, target, library, child, child_workspace, @mutable scaled, query_slabs);
@@ -3788,6 +3809,7 @@ machine check_named_product_pending(
                         SourceCheck::ImportedResolution { source_id, refusal } ->
                             report_imported_resolution(command, @path[..prefix], @project.child.inputs, @slots[0], source_id, refusal),
                         SourceCheck::PageCapacity -> failure("omega: Product sources exceed hosted storage"),
+                        SourceCheck::PageAllocationFailed { pages } -> report_page_allocation(command, path, pages),
                         SourceCheck::InvalidImports -> failure("omega: cannot resolve the selected local Product sources"),
                         _ -> failure("omega: could not check the selected source")
                     }
@@ -3879,6 +3901,7 @@ machine check_named_product(
                     false
                 },
                 SourceCheck::PageCapacity -> failure("omega: Product sources exceed hosted storage"),
+                SourceCheck::PageAllocationFailed { pages } -> report_page_allocation(command, path, pages),
                 SourceCheck::InvalidImports -> failure("omega: cannot resolve the selected local Product sources"),
                 _ -> failure("omega: could not check the selected source")
             }
@@ -4734,10 +4757,10 @@ machine retry_bound_member_with_capacity<'stage, 'library>(
     crashes? Trap
     crashes? Abort {
     transition capacity == 0u64 {
-        true -> |bound|::Preparation::InvalidSources,
+        true -> |bound|::Preparation::PageCapacity,
         false -> {
             transition |page_slabs|::allocate(capacity) {
-                |page_slabs|::Allocation::Failed -> |bound|::Preparation::InvalidSources,
+                |page_slabs|::Allocation::Failed -> |bound|::Preparation::PageAllocationFailed { pages: capacity },
                 |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
                     mutable scaled: |page_slabs|::PageSlabs = move owned_slabs;
                     let loaded: SourceCheck = blocks? lower_bound_member(
@@ -4924,6 +4947,7 @@ machine finish_application<'stage, 'library>(
                             };
                             false
                         },
+                        |bound|::Preparation::PageAllocationFailed { pages as requested } -> report_page_allocation(command, display_path, requested),
                         |bound|::Preparation::ImportedResolution { source_id, refusal } ->
                             report_imported_resolution(command, prefix, pages, @product.checked, source_id, refusal),
                         |bound|::Preparation::CheckFailed { outcome as refusal } -> report_member_check(command, prefix, product, refusal),
@@ -5059,11 +5083,34 @@ machine prepare_registered_test_product(
                                             source_error(command, "", display_path, "", ": ", "could not parse registered test Product source");
                                             false
                                         },
-                                        !accepted(blocks? check_product(origin, source, @product.pool[..path.len], prefix, inventory, pages, page_slabs, @mutable product.checked)) -> {
-                                            source_error(command, "", display_path, "", ": ", "could not check registered test Product source");
-                                            false
-                                        },
-                                        _ -> true
+                                        _ -> {
+                                            let check: SourceCheck = blocks? check_product(
+                                                origin,
+                                                source,
+                                                @product.pool[..path.len],
+                                                prefix,
+                                                inventory,
+                                                pages,
+                                                page_slabs,
+                                                @mutable product.checked
+                                            );
+                                            match check {
+                                                SourceCheck::PageAllocationFailed { pages as requested } ->
+                                                    report_page_allocation(command, display_path, requested),
+                                                SourceCheck::PageCapacity -> {
+                                                    source_error(command, "", display_path, "", ": ", "Product sources exceed hosted storage");
+                                                    false
+                                                },
+                                                _ ->
+                                                    match accepted(check) {
+                                                        true -> true,
+                                                        false -> {
+                                                            source_error(command, "", display_path, "", ": ", "could not check registered test Product source");
+                                                            false
+                                                        }
+                                                    }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -5391,6 +5438,7 @@ public machine plan_target(
     let check_error: @[u8] = match project.source_check {
         SourceCheck::Pending -> "omega: could not check the selected source",
         SourceCheck::PageCapacity -> "omega: Product sources exceed hosted storage",
+        SourceCheck::PageAllocationFailed { .. } -> "omega: cannot allocate Product source pages",
         SourceCheck::InvalidImports -> "omega: cannot resolve the selected local Product sources",
         SourceCheck::ImportedResolution { refusal,.. } -> resolve_refusal_label(refusal.kind),
         SourceCheck::Finished { outcome,.. } -> source_check_error(outcome)
