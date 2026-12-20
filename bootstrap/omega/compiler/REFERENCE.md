@@ -388,6 +388,15 @@ retains its 4,096-state limit. Free machines and the Build call stack share
 the same 16,384 indices. Owned machines retain their separate 4,096-row limit.
 [State storage controls](../../../tests/bootstrap/independent/hosted/build_rows/build_state_rows.epsilon)
 
+Build lookup retains up to 16,384 imports across demanded Product files
+and the appended Build. Each file has its own list of up to 4,096 ordered
+roots. Releasing that list leaves the file's imports available for lookup.
+The ordinary parser keeps its 4,096-import limit.
+The [root and import test](../../../tests/bootstrap/independent/hosted/build_rows/build_root_rows.epsilon)
+checks that the Build can use the last shared row without overwriting
+earlier imports. Run it like the type-row control below, substituting
+`build_root_rows.epsilon`.
+
 The Build parser records each Product file's first import, free machine and
 ordinary trait row. The next file's start closes the range, so skipped files
 own empty ranges. The appended Build owns the remaining imports. Qualified

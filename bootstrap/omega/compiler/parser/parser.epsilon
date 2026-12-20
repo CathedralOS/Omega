@@ -1924,9 +1924,19 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_use() {
-        transition (self.root_count < 4096) && (self.use_count < 4096) {
-            true -> begin_use_bounded()
+        transition self.root_count < 4096 {
+            true -> import_pool()
             _ -> roots_full()
+        }
+    }
+
+    machine import_pool() {
+        // Build lookup releases each Product file's ordered roots but keeps
+        // its imports for later designators and the appended Build.
+        let limit: i32 = 4096 + self.build_type_pool_active * 12288;
+        transition self.use_count < limit {
+            true -> begin_use_bounded()
+            _ -> resource_failure(OmegaParserResource::Roots, limit, self.use_count + 1)
         }
     }
 
