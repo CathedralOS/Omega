@@ -4840,7 +4840,7 @@ machine finish_application<'stage, 'library>(
     transition planned {
         |local|::PlanResult::InvalidDependencies { reason } -> fail_child(command, display_path, child_reason(reason)),
         |local|::PlanResult::NeedsPackages -> fail_child(command, display_path, "Application package closure is not readable"),
-        |local|::PlanResult::InvalidCount -> {
+        |local|::PlanResult::InvalidCount { .. } -> {
             mutable message: [u8; 8192];
             mutable repeated: |rel|::SyntaxSpan;
             let end: u64 = |local|::slot_error(@product.planning, @product.selected, @mutable message[..], @mutable repeated);

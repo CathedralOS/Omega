@@ -650,6 +650,13 @@ public machine test_plan_requires_the_executed_build_operand()
     |fixture|::check(plan(absent, "product.omg", successor, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Refused);
     successor.run_tests = true;
     |fixture|::check(plan(entry, "product.omg", successor, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Refused);
+    let other: |local|::PlanResult = plan(entry, "build.omg", request, |targets|::PROFILE_ALPHA_BOOTSTRAP, @roots, @expressions, @mutable test);
+    |fixture|::check(
+        match other {
+            |local|::PlanResult::InvalidCount { selected } -> selected == 0,
+            _ -> false
+        }
+    );
     |fixture|::check(plan(entry, "build.omg", request, |targets|::PROFILE_MACOS_ARM64, @roots, @expressions, @mutable test) in |local|::PlanResult::InvalidCount);
     check_message(@test.product, @roots, false, "selected target `macos_arm64` has no bound required root slot `macos_arm64::ProgramEntry`");
     roots.rows[1] = roots.rows[0];
@@ -661,7 +668,13 @@ public machine test_plan_requires_the_executed_build_operand()
     expressions.nodes[4] = |values|::ExpressionNode::Call { value: call };
     expressions.count = 5;
     roots.count = 2;
-    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::InvalidCount);
+    let repeated: |local|::PlanResult = plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test);
+    |fixture|::check(
+        match repeated {
+            |local|::PlanResult::InvalidCount { selected } -> selected == 2,
+            _ -> false
+        }
+    );
     check_message(@test.product, @roots, true, "root slot `linux_x86_64::ProgramEntry` is already bound to `|app|::start`; it cannot also bind `|app|::main`");
     roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "alpha_bootstrap::ProgramEntry");
     |fixture|::check(plan(entry, "build.omg", request, |targets|::PROFILE_ALPHA_BOOTSTRAP, @roots, @expressions, @mutable test) in |local|::PlanResult::Planned);

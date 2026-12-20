@@ -238,6 +238,13 @@ machine plan(
                 @mutable application.planning
             );
             transition result {
+                // A valid binding for another target is still a committed
+                // registration. Only planning has filtered the roots here.
+                |product|::PlanResult::InvalidCount { selected } ->
+                    match selected == 0 && execution.dependencies.host.roots.provider_count == 0 && execution.dependencies.native.count == 0 {
+                        true -> Result::MissingEntry,
+                        false -> Result::Incomplete
+                    },
                 |product|::PlanResult::Planned ->
                     match |bound|::capture_snapshot(inputs, @checked.parsed.roots, bytes, entries_in_snapshot, application) {
                         |bound|::Member::Captured -> Result::Captured,
