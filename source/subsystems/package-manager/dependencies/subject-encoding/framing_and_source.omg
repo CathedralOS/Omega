@@ -398,19 +398,78 @@ machine max_u64(
     }
 }
 
+public machine encoder_snapshot(
+    enc: @BoundedEncoder
+) -> BoundedEncoder {
+    BoundedEncoder {
+        buf: enc.buf,
+        len: enc.len,
+        reserved: enc.reserved,
+        maximum: enc.maximum,
+        budget_used: enc.budget_used,
+        budget_max: enc.budget_max,
+        counting: enc.counting,
+        failed: enc.failed,
+        lineage_validations: enc.lineage_validations
+    }
+}
+
+public machine encoder_commit(
+    dst: @mutable BoundedEncoder,
+    src: @BoundedEncoder
+) {
+    dst.buf = src.buf;
+    dst.len = src.len;
+    dst.reserved = src.reserved;
+    dst.maximum = src.maximum;
+    dst.budget_used = src.budget_used;
+    dst.budget_max = src.budget_max;
+    dst.counting = src.counting;
+    dst.failed = src.failed;
+    dst.lineage_validations = src.lineage_validations;
+}
+
+public machine encoder_finish_tx(
+    enc: @mutable BoundedEncoder,
+    work: @BoundedEncoder,
+    rc: u64
+) -> u64 {
+    transition (rc == ENC_OK) {
+        true -> {
+            encoder_commit(enc, work);
+            ENC_OK
+        },
+        false -> {
+            transition (rc == ENC_ERR_RECORD_OR_BUDGET) {
+                true -> {
+                    enc.failed = true;
+                    ENC_ERR_RECORD_OR_BUDGET
+                },
+                false -> rc
+            }
+        }
+    }
+}
+
 public machine encoder_scratch(
     enc: @mutable BoundedEncoder,
     bytes: u64
 ) -> u64 {
-    let used: u64 = enc.budget_used;
-    let max_b: u64 = enc.budget_max;
-    transition (used <= max_b && bytes <= max_b - used) {
-        true -> {
-            enc.budget_used = used + bytes;
-            ENC_OK
-        },
+    transition (enc.failed) {
+        true -> ENC_ERR_RECORD_OR_BUDGET,
         false -> {
-            ENC_ERR_RECORD_OR_BUDGET
+            let used: u64 = enc.budget_used;
+            let max_b: u64 = enc.budget_max;
+            transition (used <= max_b && bytes <= max_b - used) {
+                true -> {
+                    enc.budget_used = used + bytes;
+                    ENC_OK
+                },
+                false -> {
+                    enc.failed = true;
+                    ENC_ERR_RECORD_OR_BUDGET
+                }
+            }
         }
     }
 }
@@ -560,17 +619,34 @@ public machine encoder_byte(
     encoder_fixed_fill(enc, 1u64, value)
 }
 
-public machine encoder_u16_le(
+machine encoder_u16_le_inner(
     enc: @mutable BoundedEncoder,
     value: u16
 ) -> u64 {
     let b0: u8 = (value & 255u16) as u8;
     let b1: u8 = ((value >> 8u16) & 255u16) as u8;
-    _ = encoder_byte(enc, b0);
-    encoder_byte(enc, b1)
+    let r0: u64 = encoder_byte(enc, b0);
+    transition (r0 != ENC_OK) {
+        true -> r0,
+        false -> encoder_byte(enc, b1)
+    }
 }
 
-public machine encoder_u32_le(
+public machine encoder_u16_le(
+    enc: @mutable BoundedEncoder,
+    value: u16
+) -> u64 {
+    transition (enc.failed) {
+        true -> ENC_ERR_RECORD_OR_BUDGET,
+        false -> {
+            mutable work: BoundedEncoder = encoder_snapshot(enc);
+            let rc: u64 = encoder_u16_le_inner(@mutable work, value);
+            encoder_finish_tx(enc, @work, rc)
+        }
+    }
+}
+
+machine encoder_u32_le_inner(
     enc: @mutable BoundedEncoder,
     value: u32
 ) -> u64 {
@@ -578,23 +654,78 @@ public machine encoder_u32_le(
     let b1: u8 = ((value >> 8u32) & 255u32) as u8;
     let b2: u8 = ((value >> 16u32) & 255u32) as u8;
     let b3: u8 = ((value >> 24u32) & 255u32) as u8;
-    _ = encoder_byte(enc, b0);
-    _ = encoder_byte(enc, b1);
-    _ = encoder_byte(enc, b2);
-    encoder_byte(enc, b3)
+    let r0: u64 = encoder_byte(enc, b0);
+    transition (r0 != ENC_OK) {
+        true -> r0,
+        false -> {
+            let r1: u64 = encoder_byte(enc, b1);
+            transition (r1 != ENC_OK) {
+                true -> r1,
+                false -> {
+                    let r2: u64 = encoder_byte(enc, b2);
+                    transition (r2 != ENC_OK) {
+                        true -> r2,
+                        false -> encoder_byte(enc, b3)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encoder_u32_le(
+    enc: @mutable BoundedEncoder,
+    value: u32
+) -> u64 {
+    transition (enc.failed) {
+        true -> ENC_ERR_RECORD_OR_BUDGET,
+        false -> {
+            mutable work: BoundedEncoder = encoder_snapshot(enc);
+            let rc: u64 = encoder_u32_le_inner(@mutable work, value);
+            encoder_finish_tx(enc, @work, rc)
+        }
+    }
 }
 
 public machine encoder_count(
     enc: @mutable BoundedEncoder,
     value: u64
 ) -> u64 {
-    transition (value <= 4294967295u64) {
-        true -> {
-            _ = encoder_u32_le(enc, value as u32);
-            encoder_check(enc)
-        },
+    transition (enc.failed) {
+        true -> ENC_ERR_RECORD_OR_BUDGET,
         false -> {
-            ENC_ERR_COUNT_RANGE
+            transition (value <= 4294967295u64) {
+                true -> encoder_u32_le(enc, value as u32),
+                false -> ENC_ERR_COUNT_RANGE
+            }
+        }
+    }
+}
+
+machine encoder_bytes_bounded_inner(
+    enc: @mutable BoundedEncoder,
+    byte_len: u64,
+    fill: u8,
+    maximum_bytes: u64
+) -> u64 {
+    transition (byte_len > maximum_bytes) {
+        true -> ENC_ERR_FIELD_LIMIT,
+        false -> {
+            transition (byte_len > 4294967295u64) {
+                true -> ENC_ERR_COUNT_RANGE,
+                false -> {
+                    let c_res: u64 = encoder_u32_le_inner(enc, byte_len as u32);
+                    transition (c_res != ENC_OK) {
+                        true -> c_res,
+                        false -> {
+                            transition (byte_len > 0u64) {
+                                true -> encoder_fixed_fill(enc, byte_len, fill),
+                                false -> encoder_check(enc)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -605,27 +736,12 @@ public machine encoder_bytes_bounded(
     fill: u8,
     maximum_bytes: u64
 ) -> u64 {
-    transition (byte_len > maximum_bytes) {
-        true -> {
-            ENC_ERR_FIELD_LIMIT
-        },
+    transition (enc.failed) {
+        true -> ENC_ERR_RECORD_OR_BUDGET,
         false -> {
-            let c_res: u64 = encoder_count(enc, byte_len);
-            transition (c_res != ENC_OK) {
-                true -> {
-                    c_res
-                },
-                false -> {
-                    transition (byte_len > 0u64) {
-                        true -> {
-                            encoder_fixed_fill(enc, byte_len, fill)
-                        },
-                        false -> {
-                            encoder_check(enc)
-                        }
-                    }
-                }
-            }
+            mutable work: BoundedEncoder = encoder_snapshot(enc);
+            let rc: u64 = encoder_bytes_bounded_inner(@mutable work, byte_len, fill, maximum_bytes);
+            encoder_finish_tx(enc, @work, rc)
         }
     }
 }
@@ -850,18 +966,53 @@ machine encode_git_port(
     }
 }
 
-public machine encode_source_lineage(
+machine encode_source_lineage_inner(
     enc: @mutable BoundedEncoder,
     lineage: EncSourceLineage,
     max_id: u64
 ) -> u64 {
     let rv: u64 = validate_lineage_once(enc, lineage, max_id);
     transition (rv != ENC_OK) {
-        true -> {
-            rv
-        },
+        true -> rv,
+        false -> encode_source_lineage_validated(enc, lineage, max_id)
+    }
+}
+
+public machine encode_source_lineage(
+    enc: @mutable BoundedEncoder,
+    lineage: EncSourceLineage,
+    max_id: u64
+) -> u64 {
+    transition (enc.failed) {
+        true -> ENC_ERR_RECORD_OR_BUDGET,
         false -> {
-            encode_source_lineage_validated(enc, lineage, max_id)
+            mutable work: BoundedEncoder = encoder_snapshot(enc);
+            let rc: u64 = encode_source_lineage_inner(@mutable work, lineage, max_id);
+            encoder_finish_tx(enc, @work, rc)
+        }
+    }
+}
+
+machine encode_package_key_inner(
+    enc: @mutable BoundedEncoder,
+    key: EncPackageKey,
+    max_id: u64
+) -> u64 {
+    let rn: u64 = check_id_len(key.name_len, max_id);
+    transition (rn != ENC_OK) {
+        true -> rn,
+        false -> {
+            let rl: u64 = validate_lineage_once(enc, key.lineage, max_id);
+            transition (rl != ENC_OK) {
+                true -> rl,
+                false -> {
+                    let rb: u64 = encoder_bytes_bounded_inner(enc, key.name_len, key.name_fill, max_id);
+                    transition (rb != ENC_OK) {
+                        true -> rb,
+                        false -> encode_source_lineage_validated(enc, key.lineage, max_id)
+                    }
+                }
+            }
         }
     }
 }
@@ -873,26 +1024,82 @@ public machine encode_package_key(
     key: EncPackageKey,
     max_id: u64
 ) -> u64 {
-    let rn: u64 = check_id_len(key.name_len, max_id);
-    transition (rn != ENC_OK) {
+    transition (enc.failed) {
+        true -> ENC_ERR_RECORD_OR_BUDGET,
+        false -> {
+            mutable work: BoundedEncoder = encoder_snapshot(enc);
+            let rc: u64 = encode_package_key_inner(@mutable work, key, max_id);
+            encoder_finish_tx(enc, @work, rc)
+        }
+    }
+}
+
+machine validate_resolution(
+    res: EncResolution
+) -> u64 {
+    let t: u8 = res.tag;
+    transition (t == TAG_RES_GIT) {
         true -> {
-            rn
+            transition (res.git_hex_len != 40u64 && res.git_hex_len != 64u64) {
+                true -> ENC_ERR_IDENTITY_BOUNDS,
+                false -> ENC_OK
+            }
         },
         false -> {
-            let rl: u64 = validate_lineage_once(enc, key.lineage, max_id);
-            transition (rl != ENC_OK) {
+            transition (t == TAG_RES_WORKSPACE || t == TAG_RES_EXTERNAL_LOCAL || t == TAG_RES_BUNDLED) {
+                true -> ENC_OK,
+                false -> ENC_ERR_INVALID_TAG
+            }
+        }
+    }
+}
+
+machine encode_resolution_inner(
+    enc: @mutable BoundedEncoder,
+    res: EncResolution
+) -> u64 {
+    let vr: u64 = validate_resolution(res);
+    transition (vr != ENC_OK) {
+        true -> vr,
+        false -> {
+            let t: u8 = res.tag;
+            transition (t == TAG_RES_GIT) {
                 true -> {
-                    rl
+                    let r_tag: u64 = encoder_byte(enc, TAG_RES_GIT);
+                    transition (r_tag != ENC_OK) {
+                        true -> r_tag,
+                        false -> {
+                            let s0: u64 = encoder_scratch(enc, res.git_hex_len);
+                            transition (s0 != ENC_OK) {
+                                true -> s0,
+                                false -> {
+                                    let b0: u64 = encoder_bytes_bounded_inner(enc, res.git_hex_len, res.commit_fill, 64u64);
+                                    transition (b0 != ENC_OK) {
+                                        true -> b0,
+                                        false -> {
+                                            let s1: u64 = encoder_scratch(enc, res.git_hex_len);
+                                            transition (s1 != ENC_OK) {
+                                                true -> s1,
+                                                false -> {
+                                                    let b1: u64 = encoder_bytes_bounded_inner(enc, res.git_hex_len, res.tree_fill, 64u64);
+                                                    transition (b1 != ENC_OK) {
+                                                        true -> b1,
+                                                        false -> encoder_fixed_fill(enc, 4u64, res.content_byte)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 },
                 false -> {
-                    let rb: u64 = encoder_bytes_bounded(enc, key.name_len, key.name_fill, max_id);
-                    transition (rb != ENC_OK) {
-                        true -> {
-                            rb
-                        },
-                        false -> {
-                            encode_source_lineage_validated(enc, key.lineage, max_id)
-                        }
+                    let r_tag: u64 = encoder_byte(enc, t);
+                    transition (r_tag != ENC_OK) {
+                        true -> r_tag,
+                        false -> encoder_fixed_fill(enc, 4u64, res.content_byte)
                     }
                 }
             }
@@ -904,61 +1111,12 @@ public machine encode_resolution(
     enc: @mutable BoundedEncoder,
     res: EncResolution
 ) -> u64 {
-    let t: u8 = res.tag;
-    transition (t == TAG_RES_GIT) {
-        true -> {
-            transition (res.git_hex_len != 40u64 && res.git_hex_len != 64u64) {
-                true -> {
-                    ENC_ERR_IDENTITY_BOUNDS
-                },
-                false -> {
-                    _ = encoder_byte(enc, TAG_RES_GIT);
-                    let s0: u64 = encoder_scratch(enc, res.git_hex_len);
-                    transition (s0 != ENC_OK) {
-                        true -> {
-                            s0
-                        },
-                        false -> {
-                            let b0: u64 = encoder_bytes_bounded(enc, res.git_hex_len, res.commit_fill, 64u64);
-                            transition (b0 != ENC_OK) {
-                                true -> {
-                                    b0
-                                },
-                                false -> {
-                                    let s1: u64 = encoder_scratch(enc, res.git_hex_len);
-                                    transition (s1 != ENC_OK) {
-                                        true -> {
-                                            s1
-                                        },
-                                        false -> {
-                                            let b1: u64 = encoder_bytes_bounded(enc, res.git_hex_len, res.tree_fill, 64u64);
-                                            transition (b1 != ENC_OK) {
-                                                true -> {
-                                                    b1
-                                                },
-                                                false -> {
-                                                    encoder_fixed_fill(enc, 4u64, res.content_byte)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
+    transition (enc.failed) {
+        true -> ENC_ERR_RECORD_OR_BUDGET,
         false -> {
-            transition (t == TAG_RES_WORKSPACE || t == TAG_RES_EXTERNAL_LOCAL || t == TAG_RES_BUNDLED) {
-                true -> {
-                    _ = encoder_byte(enc, t);
-                    encoder_fixed_fill(enc, 4u64, res.content_byte)
-                },
-                false -> {
-                    ENC_ERR_INVALID_TAG
-                }
-            }
+            mutable work: BoundedEncoder = encoder_snapshot(enc);
+            let rc: u64 = encode_resolution_inner(@mutable work, res);
+            encoder_finish_tx(enc, @work, rc)
         }
     }
 }
@@ -968,13 +1126,22 @@ public machine encode_source_identity(
     source: EncSourceIdentity,
     max_id: u64
 ) -> u64 {
-    let rk: u64 = encode_package_key(enc, source.key, max_id);
-    transition (rk != ENC_OK) {
-        true -> {
-            rk
-        },
+    transition (enc.failed) {
+        true -> ENC_ERR_RECORD_OR_BUDGET,
         false -> {
-            encode_resolution(enc, source.resolution)
+            let vr: u64 = validate_resolution(source.resolution);
+            transition (vr != ENC_OK) {
+                true -> vr,
+                false -> {
+                    mutable work: BoundedEncoder = encoder_snapshot(enc);
+                    let rk: u64 = encode_package_key_inner(@mutable work, source.key, max_id);
+                    let rc: u64 = match rk != ENC_OK {
+                        true -> rk,
+                        false -> encode_resolution_inner(@mutable work, source.resolution)
+                    };
+                    encoder_finish_tx(enc, @work, rc)
+                }
+            }
         }
     }
 }
