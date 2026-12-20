@@ -326,6 +326,32 @@ fn checked_plan(
     })
 }
 
+// Target-family sealed intrinsics (Wasm and FixedImage) are published with
+// `target: None` because logical provider validation forbids pinning them to
+// one target. Restrict them to their own target families here so unrelated
+// targets do not demand a provider selection that cannot exist.
+fn external_provider_applies_to_target(
+    row: &terminal_psi::ExternalProviderConformance,
+    target: &str,
+) -> bool {
+    if row
+        .target
+        .as_deref()
+        .is_some_and(|declared| declared != target)
+    {
+        return false;
+    }
+    match row.sealed_intrinsic {
+        Some(terminal_psi::TerminalSealedNativeIntrinsic::Wasm(_)) => {
+            language_core::sealed_intrinsics::WasmOperation::is_wasm_target(target)
+        }
+        Some(terminal_psi::TerminalSealedNativeIntrinsic::FixedImage(_)) => {
+            target == language_core::sealed_intrinsics::FixedImageOperation::TARGET
+        }
+        Some(terminal_psi::TerminalSealedNativeIntrinsic::Hosted(_)) | None => true,
+    }
+}
+
 fn direct_leaves(
     module: &TerminalModule,
     target: &str,
@@ -348,11 +374,12 @@ fn direct_leaves(
         }
         rows
     };
-    if module.interfaces.external_providers.iter().any(|row| {
-        row.target
-            .as_deref()
-            .is_none_or(|declared| declared == target)
-    }) {
+    if module
+        .interfaces
+        .external_providers
+        .iter()
+        .any(|row| external_provider_applies_to_target(row, target))
+    {
         let mut declarations = module
             .interfaces
             .boundary_machines
@@ -390,11 +417,7 @@ fn direct_leaves(
             schemas.sort_by_key(|schema| schema.declaration);
         }
         for row in &module.interfaces.external_providers {
-            if row
-                .target
-                .as_deref()
-                .is_some_and(|declared| declared != target)
-            {
+            if !external_provider_applies_to_target(row, target) {
                 continue;
             }
             // Create a direct leaf only if Psi published a matching boundary machine.
@@ -1033,5 +1056,95 @@ mod tests {
         // Positive twin: distinct calling promises on shared Base do not conflict.
         check_shared_receiver_schema_conflicts(&[&left, &right_distinct_promise])
             .expect("distinct calling promises on shared Base must be admitted");
+    }
+
+    #[test]
+    fn target_family_sealed_external_providers_filter_by_target() {
+        use super::external_provider_applies_to_target;
+        let placeholder = terminal_psi::TerminalIdentityIndex(0);
+        let row =
+            |target: Option<&str>, sealed_intrinsic| terminal_psi::ExternalProviderConformance {
+                requirement: terminal_psi::NominalDeclarationIdentity::new(placeholder),
+                requirement_identity: placeholder,
+                requirement_package: None,
+                numeric_intrinsic: None,
+                sealed_intrinsic,
+                requirement_schema: None,
+                target: target.map(str::to_owned),
+                realization: terminal_psi::CheckedMachineDeclaration {
+                    crypto_round: None,
+                    machine: terminal_psi::NominalDeclarationIdentity::new(placeholder),
+                    state: terminal_psi::NominalDeclarationIdentity::new(placeholder),
+                    semantic_declaration: placeholder,
+                    parameter_types: Vec::new(),
+                    callable: placeholder,
+                    result_type: placeholder,
+                    contract: [1; 32],
+                    published_may_suspend: false,
+                    published_may_block: false,
+                    specialization: None,
+                },
+                realization_package: None,
+                provider: None,
+                binding: semantic_vocabulary::ExternalBindingIdentity::CompilerIntrinsic,
+            };
+        let wasm_row = row(
+            None,
+            Some(terminal_psi::TerminalSealedNativeIntrinsic::Wasm(
+                language_core::sealed_intrinsics::WasmOperation::MemoryGrow,
+            )),
+        );
+        assert!(external_provider_applies_to_target(
+            &wasm_row,
+            "wasm32_wasi"
+        ));
+        assert!(external_provider_applies_to_target(
+            &wasm_row,
+            "wasm64_freestanding"
+        ));
+        assert!(!external_provider_applies_to_target(
+            &wasm_row,
+            "windows_x86_64"
+        ));
+        assert!(!external_provider_applies_to_target(
+            &wasm_row,
+            "linux_x86_64"
+        ));
+
+        let fixed_image_row = row(
+            None,
+            Some(terminal_psi::TerminalSealedNativeIntrinsic::FixedImage(
+                language_core::sealed_intrinsics::FixedImageOperation::ProgramStorageEntry,
+            )),
+        );
+        assert!(external_provider_applies_to_target(
+            &fixed_image_row,
+            language_core::sealed_intrinsics::FixedImageOperation::TARGET
+        ));
+        assert!(!external_provider_applies_to_target(
+            &fixed_image_row,
+            "windows_x86_64"
+        ));
+
+        let hosted_row = row(
+            None,
+            Some(terminal_psi::TerminalSealedNativeIntrinsic::Hosted(
+                language_core::sealed_intrinsics::HostedOperation::ProcessExit,
+            )),
+        );
+        assert!(external_provider_applies_to_target(
+            &hosted_row,
+            "windows_x86_64"
+        ));
+
+        let pinned_row = row(Some("linux_x86_64"), None);
+        assert!(external_provider_applies_to_target(
+            &pinned_row,
+            "linux_x86_64"
+        ));
+        assert!(!external_provider_applies_to_target(
+            &pinned_row,
+            "windows_x86_64"
+        ));
     }
 }
