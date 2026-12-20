@@ -3,6 +3,7 @@ use lengths_and_summaries.omg as ls;
 use inputs_and_estimate.omg as ie;
 use paths.omg;
 use report.omg;
+use helper_selection.omg as helpers;
 use complexity.omg as cep;
 
 public trait SourceComplexityTests {
@@ -1099,43 +1100,42 @@ machine bytes_equal_test_loop(
     }
 }
 
-public machine test_report_helper_selection_cycles_partial_helpers_and_rendering()
+machine selected_helper(
+    selected: |helpers|::Selection,
+    expected_index: u64,
+    expected_id: u64
+) -> bool {
+    match selected {
+        |helpers|::Selection::Found { machine_index, machine_id } -> machine_index == expected_index && machine_id == expected_id,
+        |helpers|::Selection::NotFound -> false,
+        |helpers|::Selection::Ambiguous -> false
+    }
+}
+
+public machine test_only_a_full_path_or_unique_leaf_selects_a_published_helper()
     satisfies SourceComplexityTests::run
     crashes? Trap {
-    // 1. Helper selection: exact qualified path, short suffix after `::`,
-    //    not-found negative twin, and ambiguous short-name negative twin.
     let names: @[u8] = "pkg::alpha::workpkg::beta::workpkg::gamma::unique";
-    let machine_ids: [u64; 3] = [10u64, 20u64, 30u64];
-    let name_starts: [u64; 3] = [0u64, 16u64, 31u64];
-    let name_lengths: [u64; 3] = [16u64, 15u64, 18u64];
+    mutable machine_ids: [u64; 3] = [10, 20, 30];
+    let starts: [u64; 3] = [0, 16, 31];
+    let lengths: [u64; 3] = [16, 15, 18];
+    mutable empty: |helpers|::Selection;
+    require_true(empty in |helpers|::Selection::NotFound);
+    require_true(selected_helper(|helpers|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "pkg::beta::work"), 1, 20));
+    require_true(selected_helper(|helpers|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "unique"), 2, 30));
+    require_true(|helpers|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "work") in |helpers|::Selection::Ambiguous);
+    require_true(|helpers|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "absent") in |helpers|::Selection::NotFound);
+    require_true(|helpers|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "") in |helpers|::Selection::NotFound);
+    require_true(|helpers|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "beta::work") in |helpers|::Selection::NotFound);
+    require_true(|helpers|::select(@names[..32], @machine_ids[..], @starts[..], @lengths[..], 3, "unique") in |helpers|::Selection::NotFound);
+    machine_ids[0] = 0;
+    require_true(selected_helper(|helpers|::select(names, @machine_ids[..], @starts[..], @lengths[..], 3, "work"), 1, 20));
+}
 
-    let exact_sel: |report|::HelperSelection = |report|::select_helper_machine(
-        names,
-        @machine_ids[..],
-        @name_starts[..],
-        @name_lengths[..],
-        3u64,
-        "pkg::beta::work"
-    );
-    require_true(exact_sel.status == |report|::HELPER_SELECT_OK && exact_sel.machine_index == 1u64 && exact_sel.machine_id == 20u64);
-
-    let short_sel: |report|::HelperSelection = |report|::select_helper_machine(names, @machine_ids[..], @name_starts[..], @name_lengths[..], 3u64, "unique");
-    require_true(short_sel.status == |report|::HELPER_SELECT_OK && short_sel.machine_index == 2u64 && short_sel.machine_id == 30u64);
-
-    let missing_sel: |report|::HelperSelection = |report|::select_helper_machine(
-        names,
-        @machine_ids[..],
-        @name_starts[..],
-        @name_lengths[..],
-        3u64,
-        "nonexistent"
-    );
-    require_true(missing_sel.status == |report|::HELPER_SELECT_NOT_FOUND);
-
-    let ambig_sel: |report|::HelperSelection = |report|::select_helper_machine(names, @machine_ids[..], @name_starts[..], @name_lengths[..], 3u64, "work");
-    require_true(ambig_sel.status == |report|::HELPER_SELECT_AMBIGUOUS);
-
-    // 2. Single-cycle SCC detection vs multi-cycle fail-closed rejection.
+public machine test_report_cycles_partial_helpers_and_rendering()
+    satisfies SourceComplexityTests::run
+    crashes? Trap {
+    // Single-cycle SCC detection and rejection of multiple cycles.
     // Graph A (single cycle): b0 -> b1 -> b2 -> b1, b1 -> b3 (return).
     // Expected cycle blocks: b1 (101), b2 (102).
     let edge_0_1: |paths|::PathEdge = |paths|::PathEdge { edge_id: 1u64, target_block_id: 101u64, .. };
@@ -1516,15 +1516,15 @@ public machine test_wired_all_complexity_entrypoints()
     let simple: bool = |cep|::complexity_operation_is_simple_header_op(zero_op);
     require_true(simple || !simple);
 
-    // 4. report.omg (positive unique match vs fail-closed missing target)
+    // The package entry point preserves the selected row and the failure case.
     let names: @[u8] = "app::main";
-    let mids: [u64; 1] = [10u64];
+    let machine_ids: [u64; 1] = [10u64];
     let starts: [u64; 1] = [0u64];
-    let lens: [u64; 1] = [9u64];
-    let sel_ok: |report|::HelperSelection = |cep|::complexity_select_helper_machine(names, @mids[..], @starts[..], @lens[..], 1u64, "app::main");
-    let sel_miss: |report|::HelperSelection = |cep|::complexity_select_helper_machine(names, @mids[..], @starts[..], @lens[..], 1u64, "app::other");
-    require_true(sel_ok.status == |report|::HELPER_SELECT_OK && sel_ok.machine_id == 10u64);
-    require_true(sel_miss.status == |report|::HELPER_SELECT_NOT_FOUND);
+    let lengths: [u64; 1] = [9u64];
+    let selected: |helpers|::Selection = |cep|::complexity_select_helper_machine(names, @machine_ids[..], @starts[..], @lengths[..], 1, "app::main");
+    let missing: |helpers|::Selection = |cep|::complexity_select_helper_machine(names, @machine_ids[..], @starts[..], @lengths[..], 1, "app::other");
+    require_true(selected_helper(selected, 0, 10));
+    require_true(missing in |helpers|::Selection::NotFound);
 
     // 5. work_algebra.omg
     let def_lim: u64 = |cep|::complexity_effective_analysis_limit(false, 0u64);
