@@ -820,6 +820,18 @@ pub(super) fn unroll_tiny_constant_loops(
                 continue;
             };
 
+            // Coordinate with `SelectedLoopOptimization`: defer tiny constant-bound
+            // 128-bit vector loops that can be widened to 256-bit AVX2 so early full
+            // expansion does not destroy the widening opportunity.
+            if crate::selected_rewrites::loop_optimization::scalar_loop::should_defer_tiny_unroll_to_loop_optimization(
+                function,
+                &body_indices,
+                trip_count,
+                environment,
+            ) {
+                continue;
+            }
+
             // Check total instruction budget and body instruction legality.
             let body_instruction_count: usize = body_indices
                 .iter()

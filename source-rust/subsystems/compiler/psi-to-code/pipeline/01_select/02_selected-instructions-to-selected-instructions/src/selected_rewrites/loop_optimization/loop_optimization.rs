@@ -33,6 +33,7 @@ use target::{
 pub(crate) mod cleanup;
 pub(crate) mod counted_loop;
 pub(crate) mod interleave;
+pub(crate) mod scalar_loop;
 pub(crate) mod simplify;
 pub(crate) mod versioning;
 pub(crate) mod widening;
@@ -125,15 +126,14 @@ pub(crate) fn optimize_program_loops(
     environment: &ValidatedTargetRegisterEnvironment,
     contracts: Option<&SelectedProgramContracts>,
 ) -> usize {
-    if environment.target().architecture != Architecture::X86_64 {
-        return 0;
-    }
-    let allow_runtime_versioning = matches!(
-        environment.target().object_format,
-        ObjectFormat::Elf | ObjectFormat::MachO | ObjectFormat::Coff
-    );
-    let policies = LoopFeatureAvailability::target_policies(environment, contracts);
     let mut total_widened = 0usize;
+    let is_x86_64 = environment.target().architecture == Architecture::X86_64;
+    let allow_runtime_versioning = is_x86_64
+        && matches!(
+            environment.target().object_format,
+            ObjectFormat::Elf | ObjectFormat::MachO | ObjectFormat::Coff
+        );
+    let policies = LoopFeatureAvailability::target_policies(environment, contracts);
     for function in functions {
         let is_checked_assembly = contracts
             .and_then(|program_contracts| program_contracts.function_abi(function.machine))
@@ -144,14 +144,19 @@ pub(crate) fn optimize_program_loops(
             continue;
         }
         let structural = function.contracts.structural.clone();
-        let report = optimize_function_loops_with_versioning(
-            function,
-            structural.as_ref(),
-            environment,
-            policies,
-            allow_runtime_versioning,
-        );
-        total_widened += report.widened_loops;
+        if is_x86_64 {
+            let report = optimize_function_loops_with_versioning(
+                function,
+                structural.as_ref(),
+                environment,
+                policies,
+                allow_runtime_versioning,
+            );
+            total_widened += report.widened_loops;
+        }
+        let scalar_report =
+            scalar_loop::optimize_function_scalar_loops(function, structural.as_ref(), environment);
+        total_widened += scalar_report.total_rewritten();
     }
     total_widened
 }
