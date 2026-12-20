@@ -12,31 +12,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         result_type: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<Expression> {
-        if !cast.semantic_domain_arguments.is_empty()
-            && let Some(name) = self
-                .context
-                .syntax
-                .expressions
-                .identifier_path_members(cast.semantic_domain)
-                .last()
+        if !self.scope.markers.is_empty()
+            && !cast.semantic_domain_arguments.is_empty()
+            && matches!(
+                cast.form,
+                language_core::cast_form::CastForm::Entry(entry)
+                    if entry.kind == language_core::cast_form::CastEntryKind::Remove
+            )
             && self
                 .context
-                .domain_definition_by_name(name.as_str(self.context.syntax))
-                .is_some_and(|domain| {
-                    domain.facts.is_empty()
-                        && self
-                            .context
-                            .syntax
-                            .items
-                            .type_parameters(domain.type_parameters)
-                            .iter()
-                            .any(|param| {
-                                matches!(
-                                    param.kind,
-                                    syntax_trees::item::TypeParameterKind::Const { .. }
-                                )
-                            })
-                })
+                .effective_expression_symbol(self.active_spec, cast.value)
+                .and_then(|symbol| self.scope.lookup_symbol(symbol.raw()))
+                .is_some_and(|slot| self.scope.markers.iter().any(|(bound, _)| *bound == slot))
         {
             return self.remove_marker(&cast);
         }
@@ -312,12 +299,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return Ok(operand);
         }
         if let language_core::cast_form::CastForm::Entry(entry) = cast.form
-            && cast.semantic_domain_arguments.is_empty()
             && let Some(ValueType::Scalar(scalar, mut qualification)) = operand.result
             && let Some(domain) = domain_symbol
-            && let Some(instance) =
-                self.context
-                    .scalar_nominal_instance(self.machine_id, scalar, domain)?
+            && let Some(instance) = self.context.scalar_nominal_instance(
+                self.machine_id,
+                scalar,
+                domain,
+                cast.semantic_domain_arguments,
+            )?
         {
             qualification.domains = match entry.kind {
                 language_core::cast_form::CastEntryKind::Add => {

@@ -456,12 +456,24 @@ impl<'input> SideTableTyper<'input> {
                                 (expected_type, active.const_type)
                                 && !self.types_compatible_with_generic_expected(expected, actual, 0)
                             {
-                                self.record_refusal(
-                                    TypeRefusalKind::TypeMismatch,
-                                    span,
-                                    Some(expected),
-                                    Some(actual),
-                                );
+                                if let (Some(owner), Some(param)) = (owner_name, param_name) {
+                                    self.record_diagnostic(
+                                        TypeRefusalKind::TypeMismatch,
+                                        span,
+                                        Some(expected),
+                                        Some(actual),
+                                        format!(
+                                            "const argument for `{param}` of `{owner}` is invalid: the argument's declared carrier differs from its receiving parameter"
+                                        ),
+                                    );
+                                } else {
+                                    self.record_refusal(
+                                        TypeRefusalKind::TypeMismatch,
+                                        span,
+                                        Some(expected),
+                                        Some(actual),
+                                    );
+                                }
                                 return false;
                             }
                         } else if !is_value_param
@@ -662,12 +674,24 @@ impl<'input> SideTableTyper<'input> {
                     if let (Some(expected), Some(actual)) = (expected_type, active.const_type)
                         && !self.types_compatible_with_generic_expected(expected, actual, 0)
                     {
-                        self.record_refusal(
-                            TypeRefusalKind::TypeMismatch,
-                            identifier.source_span(),
-                            Some(expected),
-                            Some(actual),
-                        );
+                        if let (Some(owner), Some(param)) = (owner_name, param_name) {
+                            self.record_diagnostic(
+                                TypeRefusalKind::TypeMismatch,
+                                identifier.source_span(),
+                                Some(expected),
+                                Some(actual),
+                                format!(
+                                    "const argument for `{param}` of `{owner}` is invalid: the argument's declared carrier differs from its receiving parameter"
+                                ),
+                            );
+                        } else {
+                            self.record_refusal(
+                                TypeRefusalKind::TypeMismatch,
+                                identifier.source_span(),
+                                Some(expected),
+                                Some(actual),
+                            );
+                        }
                         return false;
                     }
                     return true;

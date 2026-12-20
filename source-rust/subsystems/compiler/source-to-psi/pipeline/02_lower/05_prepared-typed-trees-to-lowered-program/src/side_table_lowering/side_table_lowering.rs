@@ -3583,6 +3583,20 @@ pub fn lower_from_side_tables_entry_only(
     lower_invocation(input, EntryScope::Specialization, &[])
 }
 
+pub fn lower_from_side_tables_entry_only_with_providers(
+    input: SideTableLoweringInput<'_>,
+    provider_conformance_symbols: &[(u32, bool)],
+    prepared_provider_selections: &[PreparedProviderSelection],
+) -> Checked<Elaboration> {
+    lower_invocation_with_providers(
+        input,
+        EntryScope::Specialization,
+        &[],
+        provider_conformance_symbols,
+        prepared_provider_selections,
+    )
+}
+
 /// Check the initializer as a caller. Entering the helper directly would
 /// assume its preconditions instead of proving them for the authored arguments.
 pub fn lower_from_side_tables_initializer(

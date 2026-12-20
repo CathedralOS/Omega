@@ -973,6 +973,15 @@ pub(super) fn lower_scalar_term(
     expr_handle: ExpressionHandle,
     expected_scalar: Option<ScalarType>,
 ) -> Checked<(ScalarTerm, ScalarType)> {
+    if let Some((_, term)) = scope
+        .layout_queries
+        .iter()
+        .find(|&&(handle, _)| handle == expr_handle)
+    {
+        let u64_scalar =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"));
+        return Ok((term.clone(), u64_scalar));
+    }
     let node = context.syntax.expressions.expression(expr_handle).clone();
     if matches!(node, ExpressionNode::Call(_))
         && let Some(value) = context.effective_expression_const(None, expr_handle)

@@ -367,11 +367,72 @@ impl<'a> SideTableContext<'a> {
         Ok(Some(instance))
     }
 
+    fn scalar_nominal_const_arg_key(&self, argument: TypeReferenceHandle) -> Option<String> {
+        match self.syntax.type_references.type_reference(argument) {
+            syntax_trees::types::TypeReferenceNode::ConstExpression(expr) => {
+                match self.syntax.expressions.expression(*expr) {
+                    syntax_trees::expression::ExpressionNode::Name { .. } => {
+                        let sym = self.resolved.expression_symbol(self.dense_index, *expr)?;
+                        if let Some(const_val) = self.prepared.symbol_const_value(sym.raw()) {
+                            return Some(format!("const:{:?}", const_val));
+                        }
+                        Some(format!("sym:{}", sym.raw()))
+                    }
+                    syntax_trees::expression::ExpressionNode::Integer(lit) => {
+                        Some(format!("int:{}", lit.value_u64()?))
+                    }
+                    syntax_trees::expression::ExpressionNode::Boolean(flag) => {
+                        Some(format!("bool:{flag}"))
+                    }
+                    syntax_trees::expression::ExpressionNode::Match(_)
+                    | syntax_trees::expression::ExpressionNode::Block(_)
+                    | syntax_trees::expression::ExpressionNode::SavedSubject(_)
+                    | syntax_trees::expression::ExpressionNode::ArrayLiteral(_)
+                    | syntax_trees::expression::ExpressionNode::Atomic(_)
+                    | syntax_trees::expression::ExpressionNode::Binary(_)
+                    | syntax_trees::expression::ExpressionNode::Cast(_)
+                    | syntax_trees::expression::ExpressionNode::Call(_)
+                    | syntax_trees::expression::ExpressionNode::Float(_)
+                    | syntax_trees::expression::ExpressionNode::UndeterminedNaN(_)
+                    | syntax_trees::expression::ExpressionNode::Indexed(_)
+                    | syntax_trees::expression::ExpressionNode::Membership(_)
+                    | syntax_trees::expression::ExpressionNode::Member(_)
+                    | syntax_trees::expression::ExpressionNode::Borrow(_)
+                    | syntax_trees::expression::ExpressionNode::Range(_)
+                    | syntax_trees::expression::ExpressionNode::RequirementBinding(_)
+                    | syntax_trees::expression::ExpressionNode::String(_)
+                    | syntax_trees::expression::ExpressionNode::StructLiteral(_)
+                    | syntax_trees::expression::ExpressionNode::Unary(_)
+                    | syntax_trees::expression::ExpressionNode::TypeExpression(_)
+                    | syntax_trees::expression::ExpressionNode::ZeroValue(_) => None,
+                }
+            }
+            syntax_trees::types::TypeReferenceNode::Named(_) => {
+                let sym = self.resolved.type_symbol(self.dense_index, argument)?;
+                if let Some(const_val) = self.prepared.symbol_const_value(sym.raw()) {
+                    return Some(format!("const:{:?}", const_val));
+                }
+                Some(format!("sym:{}", sym.raw()))
+            }
+            syntax_trees::types::TypeReferenceNode::Reference { .. }
+            | syntax_trees::types::TypeReferenceNode::Constrained { .. }
+            | syntax_trees::types::TypeReferenceNode::FixedArray { .. }
+            | syntax_trees::types::TypeReferenceNode::Slice { .. }
+            | syntax_trees::types::TypeReferenceNode::Generic { .. }
+            | syntax_trees::types::TypeReferenceNode::StaticSelection(_)
+            | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(_)
+            | syntax_trees::types::TypeReferenceNode::Callable { .. }
+            | syntax_trees::types::TypeReferenceNode::SomeOpening(_)
+            | syntax_trees::types::TypeReferenceNode::Unit => None,
+        }
+    }
+
     pub(in super::super) fn scalar_nominal_instance(
         &mut self,
         machine: MachineId,
         scalar: ScalarType,
         domain: SymbolId,
+        arguments: arena::HandleSpan<TypeReferenceHandle>,
     ) -> Checked<Option<crate::body::DomainInstance>> {
         let syntax = self.syntax;
         let symbol = domain.raw();
@@ -382,12 +443,25 @@ impl<'a> SideTableContext<'a> {
             return Ok(None);
         };
         let domain_type_parameters = syntax.items.type_parameters(definition.type_parameters);
+        let arg_handles = syntax.type_references.type_reference_handles(arguments);
+        let has_const_params = domain_type_parameters.iter().any(|param| {
+            matches!(
+                param.kind,
+                syntax_trees::item::TypeParameterKind::Const { .. }
+            )
+        });
         if super::super::access::needs_membership(self, definition)
             || !definition.facts.is_empty()
-            || domain_type_parameters
-                .iter()
-                .any(|param| !matches!(param.kind, syntax_trees::item::TypeParameterKind::Type))
-            || !definition.index_arguments.is_empty()
+            || domain_type_parameters.iter().any(|param| {
+                !matches!(
+                    param.kind,
+                    syntax_trees::item::TypeParameterKind::Type
+                        | syntax_trees::item::TypeParameterKind::Const { .. }
+                )
+            })
+            || (!has_const_params && !definition.index_arguments.is_empty())
+            || (has_const_params && arg_handles.is_empty())
+            || (!has_const_params && !arg_handles.is_empty())
             || definition.access_policy.is_some()
             || definition.classification.is_some()
             || definition.predicate_presence != language_core::DomainPredicatePresence::Absent
@@ -422,9 +496,23 @@ impl<'a> SideTableContext<'a> {
         if !target_matches {
             return Ok(None);
         }
+        let mut name = super::super::contracts::format_domain_qualified_name(syntax, definition);
+        if !arg_handles.is_empty() {
+            let mut keys = Vec::with_capacity(arg_handles.len());
+            for &arg_handle in arg_handles {
+                let Some(key) = self.scalar_nominal_const_arg_key(arg_handle) else {
+                    return Ok(None);
+                };
+                keys.push(key);
+            }
+            name.push('<');
+            name.push_str(&keys.join(","));
+            name.push('>');
+        }
         let declaration = symbols::SymbolHandle::from_arena_index(symbol.saturating_sub(1));
         if let Some(application) = self.scalar_applications.iter().find(|application| {
             application.instance.declaration == declaration
+                && application.name == name
                 && application.arguments.is_empty()
                 && application.carrier == scalar
         }) {
@@ -441,7 +529,6 @@ impl<'a> SideTableContext<'a> {
             declaration,
             identity: semantic_vocabulary::SemanticDomainId(ordinal),
         };
-        let name = super::super::contracts::format_domain_qualified_name(syntax, definition);
         self.scalar_applications
             .push(crate::qualifications::ScalarApplication {
                 instance,

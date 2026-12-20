@@ -1051,7 +1051,7 @@ pub(crate) fn collect_theorem_parameters(context: &mut SideTableContext<'_>) -> 
     Ok(())
 }
 
-fn lower_primitive_layout_name(spelling: &str) -> Option<Option<ValueType>> {
+pub(super) fn lower_primitive_layout_name(spelling: &str) -> Option<Option<ValueType>> {
     match spelling {
         "unit" | "Unit" => Some(None),
         "bool" => Some(Some(ValueType::plain(ScalarType::Boolean))),
@@ -1301,6 +1301,38 @@ pub(super) fn collect_contract_layout_queries(
                 )?;
             }
         }
+        ExpressionNode::Name {
+            application: None, ..
+        } => {
+            if !out.iter().any(|&(handle, _)| handle == expr_handle)
+                && let Some(symbol) = context
+                    .resolved
+                    .expression_symbol(context.dense_index, expr_handle)
+                && let Some(item_handle) = context.item_for_symbol(symbol.raw())
+                && let syntax_trees::item::Item::Const(const_def) =
+                    context.syntax.items.item(item_handle)
+                && matches!(
+                    context
+                        .resolved
+                        .call_route_for_expression(context.dense_index, const_def.value())
+                        .map(|route| route.kind),
+                    Some(CallRouteKind::DataLayout(_))
+                )
+            {
+                let mut nested = Vec::new();
+                collect_contract_layout_queries(
+                    context,
+                    machine_id,
+                    spec_type_args,
+                    type_param_bindings,
+                    const_def.value(),
+                    &mut nested,
+                )?;
+                if let Some((_, term)) = nested.into_iter().find(|&(h, _)| h == const_def.value()) {
+                    out.push((expr_handle, term));
+                }
+            }
+        }
         ExpressionNode::Call(call) => {
             let arg_handles: Vec<ExpressionHandle> = context
                 .syntax
@@ -1353,7 +1385,12 @@ pub(super) fn collect_contract_layout_queries(
                     };
                     lowered
                 } else if !operand.path.is_empty() && operand.application.is_none() {
-                    if let Some(symbol) = context
+                    if operand.path.len() == 1
+                        && let Some(lowered) =
+                            lower_primitive_layout_name(operand.path[0].as_str(context.syntax))
+                    {
+                        lowered
+                    } else if let Some(symbol) = context
                         .resolved
                         .static_argument_symbol(context.dense_index, operand)
                     {
@@ -1365,12 +1402,6 @@ pub(super) fn collect_contract_layout_queries(
                         } else {
                             context.lower_named_type_symbol(machine_id, symbol.raw(), None)?
                         }
-                    } else if operand.path.len() == 1 {
-                        let spelling = operand.path[0].as_str(context.syntax);
-                        let Some(lowered) = lower_primitive_layout_name(spelling) else {
-                            return Ok(());
-                        };
-                        lowered
                     } else {
                         return Ok(());
                     }

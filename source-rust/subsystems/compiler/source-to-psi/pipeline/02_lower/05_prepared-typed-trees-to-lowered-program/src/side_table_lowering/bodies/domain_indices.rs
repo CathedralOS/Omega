@@ -88,12 +88,41 @@ impl BodyLowerer<'_, '_> {
         }) else {
             return Ok(None);
         };
+        let Some(target) = self.marker(constraint.name.as_str(syntax), constraint.arguments) else {
+            return Ok(None);
+        };
         if constraints.len() != 1 || mutable || !initializer.is_valid() {
             return Err(self.index_error());
         }
-        let target = self
-            .marker(constraint.name.as_str(syntax), constraint.arguments)
-            .ok_or_else(|| self.index_error())?;
+        let is_marker_initializer = matches!(
+            syntax.expressions.expression(initializer),
+            ExpressionNode::Cast(cast)
+                if matches!(
+                    cast.form,
+                    CastForm::Entry(entry) if entry.kind == CastEntryKind::Add
+                ) && syntax
+                    .expressions
+                    .identifier_path_members(cast.semantic_domain)
+                    .len()
+                    == 1
+        ) || self
+            .context
+            .effective_expression_symbol(self.active_spec, initializer)
+            .and_then(|symbol| self.scope.lookup_symbol(symbol.raw()))
+            .is_some_and(|bound_slot| {
+                self.scope
+                    .markers
+                    .iter()
+                    .any(|(bound, _)| *bound == bound_slot)
+            });
+        if !is_marker_initializer
+            && self
+                .context
+                .semantic_domain_for_type_reference(reference)
+                .is_some()
+        {
+            return Ok(None);
+        }
         let value = if let ExpressionNode::Cast(cast) = syntax.expressions.expression(initializer)
             && let CastForm::Entry(entry) = cast.form
             && entry.kind == CastEntryKind::Add
