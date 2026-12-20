@@ -952,12 +952,36 @@ mod tests {
     }
 
     #[test]
-    fn boolean_and_ieee_codecs_keep_canonical_representation() {
-        assert_eq!(
-            decode(ScalarType::Boolean, 1).expect("canonical boolean"),
-            TerminalScalarValue::Boolean(true)
+    fn boolean_storage_reads_all_bytes_and_assigns_canonical_truth() {
+        let boolean = ScalarType::Boolean;
+        for byte in u8::MIN..=u8::MAX {
+            let bits = u128::from(byte);
+            let value = decode(boolean, bits).expect("Boolean byte");
+            assert_eq!(value, TerminalScalarValue::Boolean(byte != 0));
+            assert_eq!(encode(boolean, value).unwrap(), u128::from(byte != 0));
+        }
+        assert!(decode(boolean, 256).is_err());
+    }
+
+    #[test]
+    fn boolean_storage_requires_exact_byte_view_writes() {
+        let boolean = ScalarType::Boolean;
+        let byte_type = integer(IntegerSign::Unsigned, 8);
+        let codec = super::PrimitiveStorageEncoding {
+            source: boolean,
+            view: ScalarType::Integer(byte_type),
+        };
+        assert!(
+            codec
+                .source_value(
+                    TerminalScalarValue::Integer {
+                        scalar_type: byte_type,
+                        value: IntegerValue::Unsigned(2),
+                    },
+                    boolean
+                )
+                .is_err()
         );
-        assert!(decode(ScalarType::Boolean, 2).is_err());
         for byte in [0, 1] {
             assert_eq!(
                 encode(
@@ -981,6 +1005,10 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn ieee_codec_preserves_nan_payload() {
         let float = TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary64(0xfff8_0000_0000_0123));
         let stored = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
         assert_eq!(
