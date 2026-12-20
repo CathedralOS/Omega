@@ -29,6 +29,8 @@ mod configuration;
 mod cpu_features;
 mod initial;
 mod optimization;
+#[cfg(test)]
+mod tests;
 
 pub use crate::normalized_build_settings::{EvaluatedBuildSettings, X86DeploymentClaim};
 pub use activation::{BuildActivationFieldSummary, BuildActivationSummary};
