@@ -4,10 +4,43 @@
 use semantic_vocabulary::MachineId;
 use source_text::SourceSpan;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TerminalMachineProvenance {
     machines: Vec<(MachineId, (String, Option<SourceSpan>))>, // Strictly ascending by `MachineId`; dense IDs often sit at `id - 1`.
     callers: Vec<(MachineId, MachineId)>, // Strictly ascending by callee `MachineId`, mapping callee -> first-seen caller in BFS from root.
+}
+
+impl record_storage::Record for TerminalMachineProvenance {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| {
+            self.machines.write(output)?;
+            self.callers.write(output)
+        })
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            let machines = Vec::<(MachineId, (String, Option<SourceSpan>))>::read(input)?;
+            if !machines.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+                return Err(input.error("machine provenance rows are not strictly ascending"));
+            }
+            let callers = Vec::<(MachineId, MachineId)>::read(input)?;
+            if !callers.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+                return Err(
+                    input.error("machine provenance caller rows are not strictly ascending")
+                );
+            }
+            if callers.iter().any(|&(callee, caller)| callee == caller) {
+                return Err(input.error("machine provenance caller row is self-referential"));
+            }
+            Ok(Self { machines, callers })
+        })
+    }
 }
 
 impl TerminalMachineProvenance {
@@ -563,5 +596,86 @@ mod tests {
                 .label(unrelated_candidate)
                 .contains("boundary entry")
         );
+    }
+
+    #[derive(record_storage::Record)]
+    struct RawTerminalMachineProvenance {
+        machines: Vec<(MachineId, (String, Option<source_text::SourceSpan>))>,
+        callers: Vec<(MachineId, MachineId)>,
+    }
+
+    #[test]
+    fn provenance_wire_decode_preserves_layout_and_rejects_malformed_tables() {
+        let m1 = MachineId::new(1).unwrap();
+        let m2 = MachineId::new(2).unwrap();
+        let m3 = MachineId::new(3).unwrap();
+
+        let mut valid = TerminalMachineProvenance::default();
+        valid.name(m2, "helper".into(), None);
+        valid.name(m1, "entry".into(), None);
+        let valid_bytes = record_storage::encode(&valid, Default::default()).unwrap();
+        let raw_valid = RawTerminalMachineProvenance {
+            machines: vec![(m1, ("entry".into(), None)), (m2, ("helper".into(), None))],
+            callers: Vec::new(),
+        };
+        assert_eq!(
+            valid_bytes,
+            record_storage::encode(&raw_valid, Default::default()).unwrap(),
+            "manual Record impl must preserve exact wire layout"
+        );
+        let decoded: TerminalMachineProvenance =
+            record_storage::decode(&valid_bytes, Default::default()).unwrap();
+        assert_eq!(decoded, valid);
+        assert_eq!(decoded.exact_name(m1), Some("entry"));
+        assert_eq!(decoded.exact_name(m2), Some("helper"));
+
+        let forged_cases: &[(&str, RawTerminalMachineProvenance)] = &[
+            (
+                "unsorted machine names",
+                RawTerminalMachineProvenance {
+                    machines: vec![(m2, ("helper".into(), None)), (m1, ("entry".into(), None))],
+                    callers: Vec::new(),
+                },
+            ),
+            (
+                "duplicate machine ID",
+                RawTerminalMachineProvenance {
+                    machines: vec![
+                        (m1, ("entry".into(), None)),
+                        (m1, ("duplicate".into(), None)),
+                    ],
+                    callers: Vec::new(),
+                },
+            ),
+            (
+                "unsorted callers",
+                RawTerminalMachineProvenance {
+                    machines: vec![(m1, ("entry".into(), None))],
+                    callers: vec![(m3, m2), (m2, m1)],
+                },
+            ),
+            (
+                "duplicate caller callee ID",
+                RawTerminalMachineProvenance {
+                    machines: vec![(m1, ("entry".into(), None))],
+                    callers: vec![(m2, m1), (m2, m3)],
+                },
+            ),
+            (
+                "self-referential caller edge",
+                RawTerminalMachineProvenance {
+                    machines: vec![(m1, ("entry".into(), None))],
+                    callers: vec![(m2, m2)],
+                },
+            ),
+        ];
+        for (label, raw) in forged_cases {
+            let bytes = record_storage::encode(raw, Default::default()).unwrap();
+            assert!(
+                record_storage::decode::<TerminalMachineProvenance>(&bytes, Default::default())
+                    .is_err(),
+                "malformed provenance must be rejected on decode: {label}"
+            );
+        }
     }
 }

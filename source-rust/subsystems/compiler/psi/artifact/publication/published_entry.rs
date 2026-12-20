@@ -70,22 +70,24 @@ impl record_storage::Record for PublishedEntryMetadata {
         &self,
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
-        record_storage::Record::write(&self.provenance, output)?;
-        record_storage::Record::write(&self.has_bound_applications, output)?;
-        record_storage::Record::write(&self.entry_custody, output)?;
-        record_storage::Record::write(&self.calling_custody, output)?;
-        record_storage::Record::write(&self.calling_locations, output)?;
-        // Omit the trailing extension when empty so saved Psi artifacts without
-        // shared-library data exports keep byte-identical canonical encoding.
-        if !self.exported_data.is_empty() {
-            record_storage::Record::write(&EXPORTED_DATA_EXTENSION_TAG, output)?;
-            record_storage::Record::write(&self.exported_data, output)?;
-        }
-        if !self.exported_machines.is_empty() {
-            record_storage::Record::write(&EXPORTED_MACHINE_EXTENSION_TAG, output)?;
-            record_storage::Record::write(&self.exported_machines, output)?;
-        }
-        Ok(())
+        output.record(|output| {
+            record_storage::Record::write(&self.provenance, output)?;
+            record_storage::Record::write(&self.has_bound_applications, output)?;
+            record_storage::Record::write(&self.entry_custody, output)?;
+            record_storage::Record::write(&self.calling_custody, output)?;
+            record_storage::Record::write(&self.calling_locations, output)?;
+            // Omit the trailing extension when empty so saved Psi artifacts without
+            // shared-library data exports keep byte-identical canonical encoding.
+            if !self.exported_data.is_empty() {
+                record_storage::Record::write(&EXPORTED_DATA_EXTENSION_TAG, output)?;
+                record_storage::Record::write(&self.exported_data, output)?;
+            }
+            if !self.exported_machines.is_empty() {
+                record_storage::Record::write(&EXPORTED_MACHINE_EXTENSION_TAG, output)?;
+                record_storage::Record::write(&self.exported_machines, output)?;
+            }
+            Ok(())
+        })
     }
 
     fn read<Context>(
@@ -94,9 +96,24 @@ impl record_storage::Record for PublishedEntryMetadata {
         reader.record(|reader| {
             let provenance = record_storage::Record::read(reader)?;
             let has_bound_applications = record_storage::Record::read(reader)?;
-            let entry_custody = record_storage::Record::read(reader)?;
-            let calling_custody = record_storage::Record::read(reader)?;
-            let calling_locations = record_storage::Record::read(reader)?;
+            let entry_custody: Vec<DeclarationOwner> = record_storage::Record::read(reader)?;
+            if !entry_custody.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+                return Err(reader.error("entry_custody rows are not strictly ascending"));
+            }
+            let calling_custody: Result<Vec<DeclarationOwner>, String> =
+                record_storage::Record::read(reader)?;
+            if let Ok(rows) = &calling_custody
+                && !rows.windows(2).all(|pair| pair[0].0 < pair[1].0)
+            {
+                return Err(reader.error("calling_custody rows are not strictly ascending"));
+            }
+            let calling_locations: Vec<CallingLocationRow> = record_storage::Record::read(reader)?;
+            if !calling_locations
+                .windows(2)
+                .all(|pair| pair[0].0 < pair[1].0)
+            {
+                return Err(reader.error("calling_locations rows are not strictly ascending"));
+            }
             let mut exported_data: Vec<ExportedDataObject> = Vec::new();
             let mut exported_machines: Vec<ExportedMachine> = Vec::new();
             // Extension tags appear in ascending order (`1`, then `2`) and are
@@ -122,7 +139,7 @@ impl record_storage::Record for PublishedEntryMetadata {
                     }
                 }
             }
-            Ok(Self {
+            let metadata = Self {
                 provenance,
                 has_bound_applications,
                 entry_custody,
@@ -130,9 +147,43 @@ impl record_storage::Record for PublishedEntryMetadata {
                 calling_locations,
                 exported_data,
                 exported_machines,
-            })
+            };
+            metadata
+                .validate_exported_tables_structure()
+                .map_err(|reason| reader.error(reason))?;
+            Ok(metadata)
         })
     }
+}
+
+fn validate_exported_data_structure(object: &ExportedDataObject) -> Result<(), &'static str> {
+    if object.target.is_empty()
+        || object.declaration_path.is_empty()
+        || object.bytes.is_empty()
+        || !object.align.is_power_of_two()
+    {
+        return Err("exported data object has invalid header or alignment");
+    }
+    let byte_len = object.bytes.len() as u64;
+    let mut prev_end = 0u64;
+    for relocation in &object.relocations {
+        let Some(end) = relocation.offset.checked_add(8) else {
+            return Err("exported data relocation offset overflowed");
+        };
+        // Relocation slots must be non-overlapping, in-bounds, and
+        // zero-filled in the raw object bytes before native patching.
+        if relocation.offset < prev_end || end > byte_len {
+            return Err("exported data relocation is out of order or out of bounds");
+        }
+        let Ok(start) = usize::try_from(relocation.offset) else {
+            return Err("exported data relocation offset exceeds addressable size");
+        };
+        if object.bytes[start..start + 8] != [0u8; 8] {
+            return Err("exported data relocation slot is not zero-filled");
+        }
+        prev_end = end;
+    }
+    Ok(())
 }
 
 impl PublishedEntryMetadata {
@@ -258,6 +309,36 @@ impl PublishedEntryMetadata {
         &self.exported_data
     }
 
+    fn validate_exported_tables_structure(&self) -> Result<(), &'static str> {
+        if !self.exported_data.windows(2).all(|pair| {
+            (&pair[0].target, &pair[0].declaration_path)
+                < (&pair[1].target, &pair[1].declaration_path)
+        }) {
+            return Err("exported_data rows are not strictly ascending");
+        }
+        for object in &self.exported_data {
+            validate_exported_data_structure(object)?;
+        }
+        if !self.exported_machines.windows(2).all(|pair| {
+            (&pair[0].target, &pair[0].declaration_path)
+                < (&pair[1].target, &pair[1].declaration_path)
+        }) {
+            return Err("exported_machines rows are not strictly ascending");
+        }
+        for export in &self.exported_machines {
+            if export.target.is_empty() || export.declaration_path.is_empty() {
+                return Err("exported machine has empty target or declaration path");
+            }
+            if self
+                .exported_object(&export.target, &export.declaration_path)
+                .is_some()
+            {
+                return Err("exported machine collides with exported data object");
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate_declarations(&self, module: &terminal_psi::TerminalModule) -> bool {
         if !self
             .calling_locations
@@ -266,55 +347,22 @@ impl PublishedEntryMetadata {
         {
             return false;
         }
-        let exported_data_valid = self.exported_data.windows(2).all(|pair| {
-            (&pair[0].target, &pair[0].declaration_path)
-                < (&pair[1].target, &pair[1].declaration_path)
-        }) && self.exported_data.iter().all(|object| {
-            if object.target.is_empty()
-                || object.declaration_path.is_empty()
-                || object.bytes.is_empty()
-                || !object.align.is_power_of_two()
-            {
-                return false;
-            }
-            let byte_len = object.bytes.len() as u64;
-            let mut prev_end = 0u64;
-            for relocation in &object.relocations {
-                let Some(end) = relocation.offset.checked_add(8) else {
-                    return false;
-                };
-                // Relocation slots must be non-overlapping, in-bounds, and
-                // zero-filled in the raw object bytes before native patching.
-                if relocation.offset < prev_end || end > byte_len {
-                    return false;
-                }
-                let Ok(start) = usize::try_from(relocation.offset) else {
-                    return false;
-                };
-                if object.bytes[start..start + 8] != [0u8; 8] {
-                    return false;
-                }
-                if module.machine(relocation.target_machine).is_none() {
-                    return false;
-                }
-                prev_end = end;
-            }
-            true
-        });
-        if !self.exported_machines.windows(2).all(|pair| {
-            (&pair[0].target, &pair[0].declaration_path)
-                < (&pair[1].target, &pair[1].declaration_path)
-        }) || self.exported_machines.iter().any(|export| {
-            export.target.is_empty()
-                || export.declaration_path.is_empty()
-                || module.machine(export.machine).is_none()
-                || self
-                    .exported_object(&export.target, &export.declaration_path)
-                    .is_some()
+        if self.validate_exported_tables_structure().is_err() {
+            return false;
+        }
+        if self.exported_data.iter().any(|object| {
+            object
+                .relocations
+                .iter()
+                .any(|relocation| module.machine(relocation.target_machine).is_none())
         }) {
             return false;
         }
-        if !exported_data_valid {
+        if self
+            .exported_machines
+            .iter()
+            .any(|export| module.machine(export.machine).is_none())
+        {
             return false;
         }
 
@@ -689,5 +737,199 @@ mod tests {
         module.interfaces.calling_policy_requests =
             vec![make_calling(decl_a), make_calling(decl_c)];
         assert!(!bad_location.validate_declarations(&module));
+    }
+
+    #[test]
+    fn published_entry_metadata_decode_rejects_malformed_tables_and_relocations() {
+        use terminal_psi::TerminalIdentityIndex;
+
+        let machine = MachineId::new(1).unwrap();
+        let decl_a = TerminalIdentityIndex(1);
+        let decl_b = TerminalIdentityIndex(2);
+        let location = |path: &str| CallingRelationshipLocation {
+            path: path.into(),
+            line: 1,
+            column: 1,
+        };
+        let valid_object = |path: &str| ExportedDataObject {
+            target: "linux_x86_64".into(),
+            declaration_path: path.into(),
+            bytes: vec![0u8; 16],
+            align: 8,
+            relocations: vec![ExportedDataRelocation {
+                offset: 8,
+                target_machine: machine,
+            }],
+        };
+
+        let encode_raw = |entry_custody: Vec<DeclarationOwner>,
+                          calling_custody: Result<Vec<DeclarationOwner>, String>,
+                          calling_locations: Vec<CallingLocationRow>,
+                          exported_data: Vec<ExportedDataObject>,
+                          exported_machines: Vec<ExportedMachine>| {
+            let raw = PublishedEntryMetadata {
+                provenance: crate::TerminalMachineProvenance::default(),
+                has_bound_applications: false,
+                entry_custody,
+                calling_custody,
+                calling_locations,
+                exported_data,
+                exported_machines,
+            };
+            record_storage::encode(&raw, Default::default()).unwrap()
+        };
+
+        let forged_cases: &[(&str, Vec<u8>)] = &[
+            (
+                "unsorted entry_custody",
+                encode_raw(
+                    vec![
+                        (decl_b, Ok(DeclarationCustody::Toolchain)),
+                        (decl_a, Ok(DeclarationCustody::Toolchain)),
+                    ],
+                    Ok(Vec::new()),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                ),
+            ),
+            (
+                "duplicate entry_custody",
+                encode_raw(
+                    vec![
+                        (decl_a, Ok(DeclarationCustody::Toolchain)),
+                        (decl_a, Ok(DeclarationCustody::Toolchain)),
+                    ],
+                    Ok(Vec::new()),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                ),
+            ),
+            (
+                "unsorted calling_custody",
+                encode_raw(
+                    Vec::new(),
+                    Ok(vec![
+                        (decl_b, Ok(DeclarationCustody::Toolchain)),
+                        (decl_a, Ok(DeclarationCustody::Toolchain)),
+                    ]),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                ),
+            ),
+            (
+                "unsorted calling_locations",
+                encode_raw(
+                    Vec::new(),
+                    Ok(Vec::new()),
+                    vec![(decl_b, location("b.omg")), (decl_a, location("a.omg"))],
+                    Vec::new(),
+                    Vec::new(),
+                ),
+            ),
+            (
+                "unsorted exported_data",
+                encode_raw(
+                    Vec::new(),
+                    Ok(Vec::new()),
+                    Vec::new(),
+                    vec![valid_object("B"), valid_object("A")],
+                    Vec::new(),
+                ),
+            ),
+            (
+                "non-power-of-two exported_data alignment",
+                encode_raw(
+                    Vec::new(),
+                    Ok(Vec::new()),
+                    Vec::new(),
+                    vec![ExportedDataObject {
+                        align: 3,
+                        ..valid_object("A")
+                    }],
+                    Vec::new(),
+                ),
+            ),
+            (
+                "non-zeroed relocation slot",
+                encode_raw(
+                    Vec::new(),
+                    Ok(Vec::new()),
+                    Vec::new(),
+                    vec![ExportedDataObject {
+                        bytes: vec![0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0],
+                        ..valid_object("A")
+                    }],
+                    Vec::new(),
+                ),
+            ),
+            (
+                "overlapping relocations",
+                encode_raw(
+                    Vec::new(),
+                    Ok(Vec::new()),
+                    Vec::new(),
+                    vec![ExportedDataObject {
+                        relocations: vec![
+                            ExportedDataRelocation {
+                                offset: 4,
+                                target_machine: machine,
+                            },
+                            ExportedDataRelocation {
+                                offset: 8,
+                                target_machine: machine,
+                            },
+                        ],
+                        ..valid_object("A")
+                    }],
+                    Vec::new(),
+                ),
+            ),
+            (
+                "exported_machine colliding with exported_data",
+                encode_raw(
+                    Vec::new(),
+                    Ok(Vec::new()),
+                    Vec::new(),
+                    vec![valid_object("SHARED")],
+                    vec![ExportedMachine {
+                        target: "linux_x86_64".into(),
+                        declaration_path: "SHARED".into(),
+                        machine,
+                    }],
+                ),
+            ),
+            (
+                "duplicate exported_machines",
+                encode_raw(
+                    Vec::new(),
+                    Ok(Vec::new()),
+                    Vec::new(),
+                    Vec::new(),
+                    vec![
+                        ExportedMachine {
+                            target: "linux_x86_64".into(),
+                            declaration_path: "FN".into(),
+                            machine,
+                        },
+                        ExportedMachine {
+                            target: "linux_x86_64".into(),
+                            declaration_path: "FN".into(),
+                            machine,
+                        },
+                    ],
+                ),
+            ),
+        ];
+
+        for (label, bytes) in forged_cases {
+            assert!(
+                record_storage::decode::<PublishedEntryMetadata>(bytes, Default::default())
+                    .is_err(),
+                "forged PublishedEntryMetadata must be rejected on decode: {label}"
+            );
+        }
     }
 }
