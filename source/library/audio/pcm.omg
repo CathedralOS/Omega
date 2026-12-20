@@ -24,6 +24,7 @@ public data Device [copy] {
 data OutputState {
     handle: u64;
     channels: u32;
+    completion: u64;
 }
 
 domain OutputState::Open access OutputAccess;
@@ -61,6 +62,8 @@ boundary trait NativeOutput {
 
     machine write(
         handle: u64,
+        completion: u64,
+        channels_count: u32,
         pointer: u64,
         frames: u64
     ) -> i64
@@ -68,13 +71,17 @@ boundary trait NativeOutput {
         reaches |sound|::AudioOutput;
 
     machine drain(
-        handle: u64
+        handle: u64,
+        completion: u64,
+        channels_count: u32
     ) -> i32
         blocks?
         reaches |sound|::AudioOutput;
 
     machine close(
-        handle: u64
+        handle: u64,
+        completion: u64,
+        channels_count: u32
     ) -> i32
         blocks?
         reaches |sound|::AudioOutput;
@@ -87,9 +94,14 @@ public machine open_output(
     blocks?
     reaches |sound|::AudioOutput {
     transition blocks? NativeOutput::open(device, format) {
-        Opened::Ok { handle } -> OutputResult::Ok {
+        Opened::Ok { handle, completion } ->
+            OutputResult::Ok {
                 stream: Output {
-                    state: OutputState { handle: handle, channels: format.channels } as + OutputState::Open
+                    state: OutputState {
+                        handle: handle,
+                        completion: completion,
+                        channels: format.channels
+                    } as + OutputState::Open
                 }
             },
         Opened::Error { status } -> OutputResult::Error { status: status }
@@ -106,7 +118,13 @@ public machine write(
     transition {
         source.length == 0 -> 0,
         channels > 0 && source.length > 0 && source.length % channels == 0 ->
-            blocks? NativeOutput::write(stream.state.handle, address_of(@source[0]) as u64, source.length / channels),
+            blocks? NativeOutput::write(
+                stream.state.handle,
+                stream.state.completion,
+                stream.state.channels,
+                address_of(@source[0]) as u64,
+                source.length / channels
+            ),
         _ -> -22
     }
 }
@@ -116,7 +134,7 @@ public machine drain(
 ) -> i32
     blocks?
     reaches |sound|::AudioOutput {
-    blocks? NativeOutput::drain(stream.state.handle)
+    blocks? NativeOutput::drain(stream.state.handle, stream.state.completion, stream.state.channels)
 }
 
 public machine close_output(
@@ -124,7 +142,7 @@ public machine close_output(
 ) -> i32
     blocks?
     reaches |sound|::AudioOutput {
-    let closed: i32 = blocks? NativeOutput::close(stream.state.handle);
+    let closed: i32 = blocks? NativeOutput::close(stream.state.handle, stream.state.completion, stream.state.channels);
     let { state } = stream;
     closed
 }
@@ -132,6 +150,7 @@ public machine close_output(
 data InputState {
     handle: u64;
     channels: u32;
+    completion: u64;
 }
 
 domain InputState::Open access InputAccess;
@@ -166,6 +185,8 @@ boundary trait NativeInput {
 
     machine read(
         handle: u64,
+        completion: u64,
+        channels_count: u32,
         pointer: u64,
         frames: u64
     ) -> i64
@@ -173,7 +194,9 @@ boundary trait NativeInput {
         reaches |sound|::AudioInput;
 
     machine close(
-        handle: u64
+        handle: u64,
+        completion: u64,
+        channels_count: u32
     ) -> i32
         blocks?
         reaches |sound|::AudioInput;
@@ -186,9 +209,14 @@ public machine open_input(
     blocks?
     reaches |sound|::AudioInput {
     transition blocks? NativeInput::open(device, format) {
-        Opened::Ok { handle } -> InputResult::Ok {
+        Opened::Ok { handle, completion } ->
+            InputResult::Ok {
                 stream: Input {
-                    state: InputState { handle: handle, channels: format.channels } as + InputState::Open
+                    state: InputState {
+                        handle: handle,
+                        completion: completion,
+                        channels: format.channels
+                    } as + InputState::Open
                 }
             },
         Opened::Error { status } -> InputResult::Error { status: status }
@@ -205,7 +233,13 @@ public machine read(
     transition {
         destination.length == 0 -> 0,
         channels > 0 && destination.length > 0 && destination.length % channels == 0 ->
-            blocks? NativeInput::read(stream.state.handle, address_of(@mutable destination[0]) as u64, destination.length / channels),
+            blocks? NativeInput::read(
+                stream.state.handle,
+                stream.state.completion,
+                stream.state.channels,
+                address_of(@mutable destination[0]) as u64,
+                destination.length / channels
+            ),
         _ -> -22
     }
 }
@@ -215,12 +249,12 @@ public machine close_input(
 ) -> i32
     blocks?
     reaches |sound|::AudioInput {
-    let closed: i32 = blocks? NativeInput::close(stream.state.handle);
+    let closed: i32 = blocks? NativeInput::close(stream.state.handle, stream.state.completion, stream.state.channels);
     let { state } = stream;
     closed
 }
 
 data Opened {
     case Error(status: i32);
-    case Ok(handle: u64);
+    case Ok(handle: u64, completion: u64);
 }

@@ -1,3 +1,5 @@
+use platforms/darwin/queue.omg;
+use platforms/windows/wave.omg;
 use pcm.omg;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/process/external_binding.omg as native;
@@ -219,6 +221,732 @@ machine build(
                 object: "libasound.so.2",
                 symbol: "snd_pcm_close",
                 version: "ALSA_0.9"
+            }
+        }
+    );
+    Build::select_provider::<|pcm|::NativeOutput, |wave|::PcmOutput>(builder, windows_x86_64);
+    Build::select_provider::<|pcm|::NativeInput, |wave|::PcmInput>(builder, windows_x86_64);
+    Build::bind_native::<|wave|::Event::create>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateEventW" }
+        }
+    );
+    Build::bind_native::<|wave|::Event::reset>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "ResetEvent" }
+        }
+    );
+    Build::bind_native::<|wave|::Event::wait>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WaitForSingleObject" }
+        }
+    );
+    Build::bind_native::<|wave|::Event::close>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CloseHandle" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveOutput::open>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveOutOpen" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveOutput::prepare>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveOutPrepareHeader" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveOutput::submit>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveOutWrite" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveOutput::unprepare>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveOutUnprepareHeader" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveOutput::reset>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveOutReset" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveOutput::close>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveOutClose" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveInput::open>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveInOpen" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveInput::prepare>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveInPrepareHeader" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveInput::submit>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveInAddBuffer" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveInput::unprepare>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveInUnprepareHeader" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveInput::reset>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveInReset" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveInput::start>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveInStart" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveInput::close>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveInClose" }
+        }
+    );
+    Build::select_provider::<|pcm|::NativeOutput, |wave|::PcmOutput>(builder, windows_arm64);
+    Build::select_provider::<|pcm|::NativeInput, |wave|::PcmInput>(builder, windows_arm64);
+    Build::bind_native::<|wave|::Event::create>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CreateEventW" }
+        }
+    );
+    Build::bind_native::<|wave|::Event::reset>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "ResetEvent" }
+        }
+    );
+    Build::bind_native::<|wave|::Event::wait>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WaitForSingleObject" }
+        }
+    );
+    Build::bind_native::<|wave|::Event::close>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "CloseHandle" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveOutput::open>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveOutOpen" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveOutput::prepare>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveOutPrepareHeader" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveOutput::submit>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveOutWrite" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveOutput::unprepare>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveOutUnprepareHeader" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveOutput::reset>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveOutReset" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveOutput::close>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveOutClose" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveInput::open>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveInOpen" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveInput::prepare>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveInPrepareHeader" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveInput::submit>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveInAddBuffer" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveInput::unprepare>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveInUnprepareHeader" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveInput::reset>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveInReset" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveInput::start>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveInStart" }
+        }
+    );
+    Build::bind_native::<|wave|::WaveInput::close>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "winmm.dll", export: "waveInClose" }
+        }
+    );
+    Build::select_provider::<|pcm|::NativeOutput, |queue|::PcmOutput>(builder, macos_x86_64);
+    Build::select_provider::<|pcm|::NativeInput, |queue|::PcmInput>(builder, macos_x86_64);
+    Build::bind_native::<|queue|::Completion::create>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_dispatch_group_create"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::Completion::enter>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_dispatch_group_enter"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::Completion::leave>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_dispatch_group_leave"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::Completion::wait>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_dispatch_group_wait"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::Completion::release>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_dispatch_release"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueOutput::create < |queue|::OutputCompletion::ready >>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueNewOutput"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::OutputSamples::header>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::OutputSamples::copy>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueOutput::allocate>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueAllocateBuffer"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueOutput::enqueue>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueEnqueueBuffer"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueOutput::start>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueStart"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueOutput::free>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueFreeBuffer"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueOutput::dispose>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueDispose"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueOutput::stop>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueStop"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueOutput::property>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueGetProperty"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueInput::create < |queue|::InputCompletion::ready >>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueNewInput"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::InputSamples::header>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::InputSamples::copy>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueInput::allocate>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueAllocateBuffer"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueInput::enqueue>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueEnqueueBuffer"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueInput::start>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueStart"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueInput::free>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueFreeBuffer"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueInput::dispose>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueDispose"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueOutput::pause>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_usleep"
+            }
+        }
+    );
+    Build::select_provider::<|pcm|::NativeOutput, |queue|::PcmOutput>(builder, macos_arm64);
+    Build::select_provider::<|pcm|::NativeInput, |queue|::PcmInput>(builder, macos_arm64);
+    Build::bind_native::<|queue|::Completion::create>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_dispatch_group_create"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::Completion::enter>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_dispatch_group_enter"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::Completion::leave>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_dispatch_group_leave"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::Completion::wait>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_dispatch_group_wait"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::Completion::release>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_dispatch_release"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueOutput::create < |queue|::OutputCompletion::ready >>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueNewOutput"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::OutputSamples::header>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::OutputSamples::copy>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueOutput::allocate>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueAllocateBuffer"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueOutput::enqueue>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueEnqueueBuffer"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueOutput::start>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueStart"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueOutput::free>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueFreeBuffer"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueOutput::dispose>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueDispose"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueOutput::stop>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueStop"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueOutput::property>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueGetProperty"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueInput::create < |queue|::InputCompletion::ready >>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueNewInput"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::InputSamples::header>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::InputSamples::copy>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueInput::allocate>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueAllocateBuffer"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueInput::enqueue>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueEnqueueBuffer"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueInput::start>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueStart"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueInput::free>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueFreeBuffer"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueInput::dispose>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+                symbol: "_AudioQueueDispose"
+            }
+        }
+    );
+    Build::bind_native::<|queue|::QueueOutput::pause>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_usleep"
             }
         }
     );
