@@ -530,3 +530,31 @@ public machine test_owner_and_step_accounting_above_4096_and_sorted_init_map()
     require_true(|dcqe|::dcq_domain_label_may_strip_carrier_prefix(true));
     require_true(!|dcqe|::dcq_domain_label_may_strip_carrier_prefix(false));
 }
+
+// #24323, #24336, #24345: carrier-generic scalar domains, plain scalar expected
+// forwarding, slice-element cast guards, and borrowed reference descriptor preservation.
+public machine test_nominal_slice_and_borrowed_domain_cast_rules()
+    satisfies DomainCastsAndQueriesTests::run
+    crashes? Trap {
+    // #24323: carrier-generic scalar domains match any concrete scalar carrier.
+    require_true(|dcqe|::dcq_domain_target_matches_scalar(true, 0u64, 7u64));
+    require_true(|dcqe|::dcq_domain_target_matches_scalar(false, 7u64, 7u64));
+    require_true(!|dcqe|::dcq_domain_target_matches_scalar(false, 7u64, 8u64));
+    require_true(!|dcqe|::dcq_domain_target_matches_scalar(false, 0u64, 0u64));
+
+    // #24323: plain scalar expected-type forwarding through CastForm::Entry.
+    require_true(|dcqe|::dcq_should_forward_plain_scalar_expected_type(true, true));
+    require_true(!|dcqe|::dcq_should_forward_plain_scalar_expected_type(true, false));
+    require_true(!|dcqe|::dcq_should_forward_plain_scalar_expected_type(false, true));
+
+    // #24336: slice-element cast validation (cleanup domain & geometry guards).
+    require_true(|dcqe|::dcq_validate_slice_element_domain_cast(true, false, true) == |osa|::SLICE_CAST_OK);
+    require_true(|dcqe|::dcq_validate_slice_element_domain_cast(false, false, true) == |osa|::SLICE_CAST_NOT_SLICE_ELEMENT);
+    require_true(|dcqe|::dcq_validate_slice_element_domain_cast(true, true, true) == |osa|::SLICE_CAST_REMOVES_CLEANUP_DOMAIN);
+    require_true(|dcqe|::dcq_validate_slice_element_domain_cast(true, false, false) == |osa|::SLICE_CAST_GEOMETRY_CHANGED);
+
+    // #24345: borrowed reference descriptor preserved during cast/borrow coercion.
+    require_true(|dcqe|::dcq_should_preserve_reference_descriptor_in_coercion(true, true));
+    require_true(!|dcqe|::dcq_should_preserve_reference_descriptor_in_coercion(true, false));
+    require_true(!|dcqe|::dcq_should_preserve_reference_descriptor_in_coercion(false, true));
+}

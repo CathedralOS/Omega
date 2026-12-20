@@ -71,6 +71,40 @@ public machine dcq_domain_label_may_strip_carrier_prefix(
     |osa|::domain_label_may_strip_carrier_prefix(has_double_colon)
 }
 
+public machine dcq_domain_target_matches_scalar(
+    target_is_generic_carrier: bool,
+    target_scalar_type_id: u64,
+    value_scalar_type_id: u64
+) -> bool
+    reaches none {
+    |osa|::domain_target_matches_scalar(target_is_generic_carrier, target_scalar_type_id, value_scalar_type_id)
+}
+
+public machine dcq_should_forward_plain_scalar_expected_type(
+    is_entry_cast: bool,
+    expected_is_plain_scalar: bool
+) -> bool
+    reaches none {
+    |osa|::should_forward_plain_scalar_expected_type(is_entry_cast, expected_is_plain_scalar)
+}
+
+public machine dcq_validate_slice_element_domain_cast(
+    is_slice_element_cast: bool,
+    removes_cleanup_domain: bool,
+    element_geometry_unchanged: bool
+) -> u8
+    reaches none {
+    |osa|::validate_slice_element_domain_cast(is_slice_element_cast, removes_cleanup_domain, element_geometry_unchanged)
+}
+
+public machine dcq_should_preserve_reference_descriptor_in_coercion(
+    expr_is_cast_or_borrow: bool,
+    result_is_reference_descriptor: bool
+) -> bool
+    reaches none {
+    |osa|::should_preserve_reference_descriptor_in_coercion(expr_is_cast_or_borrow, result_is_reference_descriptor)
+}
+
 // 4. typing_queries.omg
 public machine dcq_join_match_arm_types(
     arms: @[|tq|::MatchArmType]

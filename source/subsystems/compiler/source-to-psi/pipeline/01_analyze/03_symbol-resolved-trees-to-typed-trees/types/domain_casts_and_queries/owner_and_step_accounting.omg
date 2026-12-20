@@ -355,3 +355,62 @@ public machine domain_label_may_strip_carrier_prefix(
 ) -> bool {
     has_double_colon
 }
+
+// --- #24323, #24336, #24345 Nominal, slice-element, and borrowed-view domain casts ---
+
+public const SLICE_CAST_OK: u8 = 0u8;
+public const SLICE_CAST_NOT_SLICE_ELEMENT: u8 = 1u8;
+public const SLICE_CAST_REMOVES_CLEANUP_DOMAIN: u8 = 2u8;
+public const SLICE_CAST_GEOMETRY_CHANGED: u8 = 3u8;
+
+// Mirrors `#24323` `domains_and_queries.rs::domain_target_matches_scalar`:
+// carrier-generic scalar domains (`domain<T> T::Metres`) apply to any concrete
+// scalar carrier; concrete-target domains require matching scalar type IDs.
+public machine domain_target_matches_scalar(
+    target_is_generic_carrier: bool,
+    target_scalar_type_id: u64,
+    value_scalar_type_id: u64
+) -> bool
+    reaches none {
+    target_is_generic_carrier || (target_scalar_type_id != 0u64 && target_scalar_type_id == value_scalar_type_id)
+}
+
+// Mirrors `#24323` `bodies/casts.rs` & `expressions.rs`:
+// forward explicit plain scalar expected types through `CastForm::Entry` casts
+// so untyped integer literals avoid falling back to `UNTYPED_INT`.
+public machine should_forward_plain_scalar_expected_type(
+    is_entry_cast: bool,
+    expected_is_plain_scalar: bool
+) -> bool
+    reaches none {
+    is_entry_cast && expected_is_plain_scalar
+}
+
+// Mirrors `#24336` `bodies/casts.rs`:
+// admits slice-element domain casts only when no cleanup domain is removed and
+// element geometry stays unchanged (`borrowed_referent_presentation == Unchanged`).
+public machine validate_slice_element_domain_cast(
+    is_slice_element_cast: bool,
+    removes_cleanup_domain: bool,
+    element_geometry_unchanged: bool
+) -> u8
+    reaches none {
+    match {
+        !is_slice_element_cast -> SLICE_CAST_NOT_SLICE_ELEMENT,
+        removes_cleanup_domain -> SLICE_CAST_REMOVES_CLEANUP_DOMAIN,
+        !element_geometry_unchanged -> SLICE_CAST_GEOMETRY_CHANGED,
+        _ -> SLICE_CAST_OK
+    }
+}
+
+// Mirrors `#24345` `bodies/coercion.rs::coerce_literal_expression`:
+// never strip a `Cast` (`Requalify`/`Establish`) or `Borrow` expression whose
+// result is already a `StorageShape::Reference` descriptor down to a
+// non-reference target type.
+public machine should_preserve_reference_descriptor_in_coercion(
+    expr_is_cast_or_borrow: bool,
+    result_is_reference_descriptor: bool
+) -> bool
+    reaches none {
+    expr_is_cast_or_borrow && result_is_reference_descriptor
+}
