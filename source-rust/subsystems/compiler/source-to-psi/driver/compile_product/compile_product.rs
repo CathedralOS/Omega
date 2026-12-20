@@ -2480,6 +2480,51 @@ fn compile_product_for_extent_target(
     )?;
     stats.record_prepared_side_table(&prepared_side_table);
 
+    let mut closed_native_specializations = Vec::new();
+    for supply in &prepared_product.native_supplies {
+        if supply.selection.resolved.applied_operands.is_empty() {
+            continue;
+        }
+        let mut const_overrides = Vec::new();
+        let mut all_const_u64 = true;
+        for (slot, operand) in supply
+            .selection
+            .resolved
+            .applied_operands
+            .iter()
+            .enumerate()
+        {
+            match operand {
+                native_binding_declarations::AppliedRequirementOperand::Const(atom) => {
+                    if let Some(value) = atom
+                        .strip_prefix("index-expression(integer(")
+                        .and_then(|rest| rest.strip_suffix("))"))
+                        .and_then(|digits| digits.parse::<u64>().ok())
+                    {
+                        const_overrides.push((slot, value));
+                    } else {
+                        all_const_u64 = false;
+                        break;
+                    }
+                }
+                native_binding_declarations::AppliedRequirementOperand::Callback(_) => {
+                    all_const_u64 = false;
+                    break;
+                }
+            }
+        }
+        if all_const_u64 && !const_overrides.is_empty() {
+            let entry =
+                prepared_typed_trees_to_lowered_program::side_table_lowering::ClosedNativeSpecialization {
+                    requirement: supply.selection.resolved.requirement,
+                    const_overrides,
+                };
+            if !closed_native_specializations.contains(&entry) {
+                closed_native_specializations.push(entry);
+            }
+        }
+    }
+
     let prepared_bodies = stats.prepared.machine_count;
     let (
         mut elaboration,
@@ -2504,6 +2549,7 @@ fn compile_product_for_extent_target(
                 &provider_conformance_symbols,
                 &calling_policy_specs,
                 &prepared_provider_selections,
+                &closed_native_specializations,
                 target,
             )
             .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
@@ -3182,6 +3228,9 @@ fn compile_product_for_extent_target(
             &elaboration,
             &bound_entry_arrivals,
         );
+    let registrar_callback_spans = extra_root_machines.registrar_callback_body_spans();
+    let calling_locations =
+        build_side_table_calling_locations(&elaboration.module, &typed.ast, &source.parsed.files);
     if let Some(declarations) = review_declarations {
         extra_root_machines.prepare_inventory(&mut elaboration);
         let (bodies, indexed_helpers, erased_private_machines, service_owners) =
@@ -3271,6 +3320,9 @@ fn compile_product_for_extent_target(
                 prepared_pub = prepared_pub.with_selection_questions(questions);
             }
         }
+        if !calling_locations.is_empty() {
+            prepared_pub = prepared_pub.with_calling_locations(calling_locations);
+        }
         let mut produced = prepared_pub.publish(timings)?;
         for export in &exports {
             produced = produced.with_exported_machine(
@@ -3306,6 +3358,7 @@ fn compile_product_for_extent_target(
         complete_native_supplies(
             &prepared_product.native_supplies,
             &lowered_requirements,
+            &registrar_callback_spans,
             &summary,
             source.product.native_bindings.formations,
         )
@@ -3338,9 +3391,15 @@ fn compile_product_for_extent_target(
 fn complete_native_supplies(
     supplies: &[SideTableNativeBuildSupply],
     lowered_requirements: &[LoweredRequirement],
+    registrar_callback_spans: &[(
+        semantic_vocabulary::BoundaryMachineId,
+        u32,
+        source_text::SourceSpan,
+    )],
     summary: &checked_program_to_psi::AcceptedTerminalSummary,
     formations: &[crate::declaration_selection::NativeBindingFormation],
 ) -> Result<Vec<CompletedNativeSupply>, Vec<Diagnostic>> {
+    use native_binding_declarations::AppliedRequirementOperand;
     supplies
         .iter()
         .map(|supply| {
@@ -3350,6 +3409,52 @@ fn complete_native_supplies(
                 .iter()
                 .filter(|row| row.requirement == supply.selection.resolved.requirement)
             {
+                if !supply.selection.resolved.applied_operands.is_empty() {
+                    let module = summary.module();
+                    let matches_operands = supply
+                        .selection
+                        .resolved
+                        .applied_operands
+                        .iter()
+                        .enumerate()
+                        .all(|(index, operand)| match operand {
+                            AppliedRequirementOperand::Const(expected_atom) => module
+                                .boundary_machine(row.boundary)
+                                .and_then(|header| header.declaration.as_ref())
+                                .and_then(|declaration| declaration.method_arguments.get(index))
+                                .is_some_and(|argument| match argument {
+                                    terminal_psi::ClosedReachArgument::Const(id) => {
+                                        let bare = expected_atom
+                                            .strip_prefix("index-expression(")
+                                            .and_then(|rest| rest.strip_suffix(')'))
+                                            .unwrap_or(expected_atom.as_str());
+                                        module.identities.text(*id).is_some_and(|text| {
+                                            text == expected_atom.as_str() || text == bare
+                                        })
+                                    }
+                                    terminal_psi::ClosedReachArgument::Type(_)
+                                    | terminal_psi::ClosedReachArgument::Proposition(_)
+                                    | terminal_psi::ClosedReachArgument::Machine { .. }
+                                    | terminal_psi::ClosedReachArgument::Conformance { .. } => {
+                                        false
+                                    }
+                                }),
+                            AppliedRequirementOperand::Callback(expected_span) => {
+                                u32::try_from(index).ok().is_some_and(|ordinal| {
+                                    registrar_callback_spans.iter().any(
+                                        |&(boundary, cb_ordinal, span)| {
+                                            boundary == row.boundary
+                                                && cb_ordinal == ordinal
+                                                && span == *expected_span
+                                        },
+                                    )
+                                })
+                            }
+                        });
+                    if !matches_operands {
+                        continue;
+                    }
+                }
                 let commitment = summary
                     .module()
                     .boundary_machine(row.boundary)
@@ -4865,6 +4970,69 @@ fn validate_side_table_declaration_scope(
     }
 
     Ok(())
+}
+
+fn build_side_table_calling_locations(
+    module: &terminal_psi::TerminalModule,
+    ast: &syntax_trees::SyntaxTrees,
+    files: &crate::source_inputs::SourceMap,
+) -> Vec<(terminal_psi::TerminalIdentityIndex, String, u32, u32)> {
+    if module.interfaces.calling_policy_requests.is_empty() {
+        return Vec::new();
+    }
+    let mut locations = Vec::new();
+    for request in &module.interfaces.calling_policy_requests {
+        let Ok(declaration) = request.declaration else {
+            continue;
+        };
+        if locations.iter().any(|&(id, _, _, _)| id == declaration) {
+            continue;
+        }
+        let target_name = request
+            .display_name
+            .rsplit("::")
+            .next()
+            .unwrap_or(request.display_name.as_str());
+        let span = ast.root_item_handles().iter().find_map(|&handle| {
+            let syntax_trees::item::Item::Trait(trait_def) = ast.root_item(handle) else {
+                return None;
+            };
+            if trait_def.name.as_str(ast) != target_name {
+                return None;
+            }
+            ast.type_references
+                .type_reference_handles(trait_def.parents)
+                .iter()
+                .find_map(|&parent_ref| {
+                    let syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } =
+                        ast.type_references.type_reference(parent_ref)
+                    else {
+                        return None;
+                    };
+                    let base = base_name.as_str(ast);
+                    (base == "Calling" || base.ends_with("::Calling"))
+                        .then_some(base_name.source_span())
+                })
+                .or_else(|| Some(trait_def.name.source_span()))
+        });
+        let Some(span) = span else {
+            continue;
+        };
+        let Some(file) = files.file_at(span) else {
+            continue;
+        };
+        let prefix = file.source.get(..span.span.start).unwrap_or("");
+        let line = u32::try_from(prefix.bytes().filter(|&b| b == b'\n').count() + 1).unwrap_or(1);
+        let col_bytes = prefix.rsplit('\n').next().map_or(0, str::len);
+        let column = u32::try_from(col_bytes + 1).unwrap_or(1);
+        let display_path = file
+            .logical_filename()
+            .unwrap_or_else(|_| file.path.display().to_string());
+        locations.push((declaration, display_path, line, column));
+    }
+    locations.sort_unstable_by_key(|&(id, _, _, _)| id);
+    locations.dedup_by_key(|(id, _, _, _)| *id);
+    locations
 }
 
 fn build_side_table_dependency_calls(

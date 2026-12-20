@@ -1818,6 +1818,7 @@ fn sets_boundary_termination_envelope_from_terminates_guarantee() {
             &[],
             &[],
             &[],
+            &[],
             true,
         )
         .expect("declarations should lower");
@@ -2069,6 +2070,7 @@ fn specializes_generic_callback_termination_and_suspension_fail_closed() {
         let signatures = super::super::declarations::lower_declarations_and_signatures(
             &mut context,
             Some(spec_id),
+            &[],
             &[],
             &[],
             &[],

@@ -432,7 +432,8 @@ fn resolve_boundary_requirement<'a>(
         .text(boundary_row.identity)
         .unwrap_or(requirement_text);
     fn candidate_method_name(text: &str) -> &str {
-        let trimmed = text.split(['<', '#']).next().unwrap_or(text);
+        let head = text.split(",parameters(").next().unwrap_or(text);
+        let trimmed = head.split(['<', '#']).next().unwrap_or(head);
         let tail = trimmed.rsplit("::").next().unwrap_or(trimmed);
         tail.split([')', ',', '\\']).next().unwrap_or(tail)
     }
@@ -490,6 +491,40 @@ fn build_native_service_method_and_calling(
 
     let trait_type_params = ast.items.type_parameters(trait_def.type_parameters);
     let sig_type_params = ast.items.type_parameters(signature.type_parameters);
+    let mut const_substitutions: Vec<(&str, &str)> = Vec::new();
+    let mut requirement_arguments: Vec<PackageReviewTypeIdentity> = Vec::new();
+    for operand in &calling_app.abi.operands {
+        let canonical_arg = match operand.kind {
+            semantic_vocabulary::CallingOperandKind::Const => {
+                let bare = operand
+                    .identity
+                    .strip_prefix("index-expression(")
+                    .and_then(|rest| rest.strip_suffix(')'))
+                    .unwrap_or(operand.identity.as_str());
+                if let Some(digits) = bare
+                    .strip_prefix("integer(")
+                    .and_then(|rest| rest.strip_suffix(')'))
+                    && let Some(param) = sig_type_params.get(operand.ordinal as usize)
+                {
+                    const_substitutions.push((param.name.as_str(ast), digits));
+                }
+                if operand.identity.starts_with("index-expression(") {
+                    operand.identity.clone()
+                } else {
+                    format!("index-expression({})", operand.identity)
+                }
+            }
+            semantic_vocabulary::CallingOperandKind::Type
+            | semantic_vocabulary::CallingOperandKind::Value
+            | semantic_vocabulary::CallingOperandKind::Machine
+            | semantic_vocabulary::CallingOperandKind::Implementation
+            | semantic_vocabulary::CallingOperandKind::Proposition
+            | semantic_vocabulary::CallingOperandKind::Proof => operand.identity.clone(),
+        };
+        requirement_arguments.push(PackageReviewTypeIdentity {
+            canonical: canonical_arg,
+        });
+    }
     let mut lifetimes = super::providers::ProviderRegions {
         names: &signature.lifetime_parameters,
         count: signature.lifetime_parameters.len(),
@@ -500,11 +535,12 @@ fn build_native_service_method_and_calling(
     let mut param_refs = Vec::with_capacity(source_params.len());
     for (index, &param_handle) in source_params.iter().enumerate() {
         let param = ast.items.state_parameter(param_handle);
-        let canonical = super::providers::provider_member_type(
+        let canonical = super::providers::provider_member_type_with_consts(
             declarations,
             files,
             trait_type_params,
             sig_type_params,
+            &const_substitutions,
             param.type_reference,
             &mut lifetimes,
             false,
@@ -534,11 +570,12 @@ fn build_native_service_method_and_calling(
     }
 
     let (result, result_type_identity, result_ref) = if signature.return_type.is_valid() {
-        let canonical = super::providers::provider_member_type(
+        let canonical = super::providers::provider_member_type_with_consts(
             declarations,
             files,
             trait_type_params,
             sig_type_params,
+            &const_substitutions,
             signature.return_type,
             &mut lifetimes,
             true,
@@ -808,42 +845,12 @@ fn build_native_service_method_and_calling(
     )?;
 
     let mut abi = calling_app.abi.clone();
-    let short_trait = trait_def.name.as_str(ast);
-    let short_method = signature.name.as_str(ast);
-    let short_req = format!("{short_trait}::{short_method}");
-    if abi.requirement_identity == short_req
-        || abi
-            .requirement_identity
-            .starts_with(&format!("{short_req}#"))
-        || abi.requirement_identity == requirement_identity.path
-        || (!abi.requirement_identity.starts_with("named-callable(")
-            && (abi
-                .requirement_identity
-                .ends_with(&format!("::{}", requirement_identity.path))
-                || abi
-                    .requirement_identity
-                    .ends_with(&format!("::{short_req}"))))
-        || (abi.requirement_identity.starts_with("named-callable(")
-            && !abi
-                .requirement_identity
-                .contains(&requirement_identity.path))
-    {
-        abi.requirement_identity = canonical_named_callable_key(
-            requirement_identity,
-            &parameters,
-            &parameter_type_identities,
-            result_type_identity.as_deref(),
-        )?;
-    } else if let Some(prefix) = abi.requirement_identity.strip_suffix(",result-dispatch())") {
-        let dispatch = result_dispatch_from_type_identity(result_type_identity.as_deref());
-        if !dispatch.is_empty() {
-            use application_identity::type_identity::encoding::{CoordinateTag, atom};
-            abi.requirement_identity = format!(
-                "{prefix},{})",
-                atom(CoordinateTag::ResultDispatch, &dispatch),
-            );
-        }
-    }
+    abi.requirement_identity = canonical_named_callable_key(
+        requirement_identity,
+        &parameters,
+        &parameter_type_identities,
+        result_type_identity.as_deref(),
+    )?;
     abi.declaring_application = canonical_unapplied_trait_key(schema_declaration)?;
 
     let calling_static_parameters =
@@ -861,7 +868,7 @@ fn build_native_service_method_and_calling(
         application_lifetime_parameter_count: 0,
         requirement: requirement_identity.clone(),
         requirement_trait: schema_declaration.clone(),
-        requirement_arguments: Vec::new(),
+        requirement_arguments: requirement_arguments.clone(),
         requirement_lifetime_arguments: Vec::new(),
         requirement_lifetime_parameter_count: u32::try_from(lifetimes.count)
             .map_err(|_| incomplete())?,
@@ -924,7 +931,7 @@ fn build_native_service_method_and_calling(
             schema_lifetime_parameter_count: 0,
             schema_lifetime_arguments: Vec::new(),
             application_lifetime_parameter_count: 0,
-            requirement_arguments: Vec::new(),
+            requirement_arguments,
             requirement_lifetime_arguments: Vec::new(),
             requirement_lifetime_parameter_count: u32::try_from(lifetimes.count)
                 .map_err(|_| incomplete())?,
@@ -1396,46 +1403,138 @@ fn project_unused_generic_import(
         .services
         .iter()
         .filter(|service| service.identity == schema.application);
-    let (Some(service_row), None) = (services.next(), services.next()) else {
-        return Err(incomplete());
+    let (trait_def, _trait_file, schema_declaration) = match (services.next(), services.next()) {
+        (Some(service_row), None) => {
+            let reviewed_service = reviewed_services
+                .iter()
+                .find(|service| service.id == service_row.id)
+                .ok_or_else(|| unavailable("a checked service declaration"))?;
+            let owner_raw = declarations
+                .service_owners
+                .get((service_row.id.get() - 1) as usize)
+                .copied()
+                .flatten()
+                .ok_or_else(incomplete)?;
+            let mut trait_matches = ast.root_item_handles().iter().copied().filter(|&handle| {
+                syntax
+                    .resolved
+                    .item_symbol(&syntax.dense_index, handle)
+                    .map(|symbol| symbol.raw())
+                    == Some(owner_raw)
+            });
+            let (Some(trait_handle), None) = (trait_matches.next(), trait_matches.next()) else {
+                return Err(incomplete());
+            };
+            let Item::Trait(trait_def) = ast.root_item(trait_handle) else {
+                return Err(incomplete());
+            };
+            let trait_file = files
+                .file_at(trait_def.name.source_span())
+                .filter(|file| files.source_is_selected(file.source_id))
+                .ok_or_else(incomplete)?;
+            let trait_path = format!(
+                "{}::{}",
+                trait_file.logical_filename().map_err(unavailable)?,
+                trait_def.name.as_str(ast)
+            );
+            let schema_declaration =
+                nominal_identity_from_parts(trait_file, &trait_path, exact_toolchain_sources)?;
+            if schema_declaration != reviewed_service.identity.declaration {
+                return Err(incomplete());
+            }
+            (trait_def, trait_file, schema_declaration)
+        }
+        (None, None) => {
+            use application_identity::type_identity::{
+                encoding::{CoordinateTag as Tag, atom, byte_atom, compound},
+                vocabulary::{Label, NameForm, OwnerForm},
+            };
+            let expected_trait_name = schema.surface.identity_text(schema.surface.trait_name);
+            let mut trait_matches = ast.root_item_handles().iter().filter_map(|&handle| {
+                let Item::Trait(trait_def) = ast.root_item(handle) else {
+                    return None;
+                };
+                if !trait_def.is_boundary {
+                    return None;
+                }
+                let trait_file = files
+                    .file_at(trait_def.name.source_span())
+                    .filter(|file| files.source_is_selected(file.source_id))?;
+                if trait_file.package_identity != schema.surface.trait_package_identity {
+                    return None;
+                }
+                let raw_name = trait_def.name.as_str(ast);
+                let module_path = if !trait_file.origin.is_toolchain() {
+                    trait_file
+                        .logical_filename()
+                        .ok()
+                        .map(|filename| format!("{filename}::{raw_name}"))
+                } else {
+                    None
+                };
+                let nominal_path = module_path.as_deref().unwrap_or(raw_name);
+                let canonical_name = if let Some(pkg) = trait_file.package_identity {
+                    let owner_nominal = compound(
+                        NameForm::Nominal,
+                        [
+                            byte_atom(OwnerForm::Package, &pkg.digest()),
+                            atom(Label::Path, nominal_path),
+                        ],
+                    );
+                    Some(compound(
+                        Tag::TraitApplication,
+                        [
+                            atom(Tag::Declaration, &owner_nominal),
+                            compound(Tag::Arguments, std::iter::empty::<String>()),
+                            compound(Tag::Lifetimes, std::iter::empty::<String>()),
+                        ],
+                    ))
+                } else if trait_file.origin.is_toolchain() {
+                    let owner_nominal = compound(
+                        NameForm::Nominal,
+                        [atom(OwnerForm::Toolchain, ""), atom(Label::Path, raw_name)],
+                    );
+                    Some(compound(
+                        Tag::TraitApplication,
+                        [
+                            atom(Tag::Declaration, &owner_nominal),
+                            compound(Tag::Arguments, std::iter::empty::<String>()),
+                            compound(Tag::Lifetimes, std::iter::empty::<String>()),
+                        ],
+                    ))
+                } else {
+                    None
+                };
+                let declaration_name = match (trait_file.package_identity, module_path.as_deref()) {
+                    (Some(pkg), Some(path)) => Some(
+                        application_identity::type_identity::package_declaration_identity(
+                            pkg, path,
+                        ),
+                    ),
+                    (None, Some(path)) => Some(path.to_owned()),
+                    _ => None,
+                };
+                (raw_name == expected_trait_name
+                    || canonical_name.as_deref() == Some(expected_trait_name)
+                    || declaration_name.as_deref() == Some(expected_trait_name))
+                .then_some((trait_def, trait_file))
+            });
+            let (Some((trait_def, trait_file)), None) =
+                (trait_matches.next(), trait_matches.next())
+            else {
+                return Err(incomplete());
+            };
+            let trait_path = format!(
+                "{}::{}",
+                trait_file.logical_filename().map_err(unavailable)?,
+                trait_def.name.as_str(ast)
+            );
+            let schema_declaration =
+                nominal_identity_from_parts(trait_file, &trait_path, exact_toolchain_sources)?;
+            (trait_def, trait_file, schema_declaration)
+        }
+        _ => return Err(incomplete()),
     };
-    let reviewed_service = reviewed_services
-        .iter()
-        .find(|service| service.id == service_row.id)
-        .ok_or_else(|| unavailable("a checked service declaration"))?;
-    let owner_raw = declarations
-        .service_owners
-        .get((service_row.id.get() - 1) as usize)
-        .copied()
-        .flatten()
-        .ok_or_else(incomplete)?;
-    let mut trait_matches = ast.root_item_handles().iter().copied().filter(|&handle| {
-        syntax
-            .resolved
-            .item_symbol(&syntax.dense_index, handle)
-            .map(|symbol| symbol.raw())
-            == Some(owner_raw)
-    });
-    let (Some(trait_handle), None) = (trait_matches.next(), trait_matches.next()) else {
-        return Err(incomplete());
-    };
-    let Item::Trait(trait_def) = ast.root_item(trait_handle) else {
-        return Err(incomplete());
-    };
-    let trait_file = files
-        .file_at(trait_def.name.source_span())
-        .filter(|file| files.source_is_selected(file.source_id))
-        .ok_or_else(incomplete)?;
-    let trait_path = format!(
-        "{}::{}",
-        trait_file.logical_filename().map_err(unavailable)?,
-        trait_def.name.as_str(ast)
-    );
-    let schema_declaration =
-        nominal_identity_from_parts(trait_file, &trait_path, exact_toolchain_sources)?;
-    if schema_declaration != reviewed_service.identity.declaration {
-        return Err(incomplete());
-    }
 
     let mut sig_matches = ast
         .items
@@ -1673,31 +1772,64 @@ fn selected_unused_calling_policy(
                     "the generic import's checked calling policy declaration",
                 ));
             };
-            let mut item_matches = ast.root_item_handles().iter().copied().filter(|&handle| {
-                syntax
-                    .resolved
-                    .item_symbol(&syntax.dense_index, handle)
-                    .map(|symbol| symbol.raw())
-                    == Some(*symbol_raw)
+            let mut policy_matches = ast.root_item_handles().iter().filter_map(|&handle| {
+                let item_sym = syntax.resolved.item_symbol(&syntax.dense_index, handle)?;
+                match ast.root_item(handle) {
+                    Item::Machine(machine_def) if item_sym.raw() == *symbol_raw => Some((
+                        machine_def.name.source_span(),
+                        machine_def.name.as_str(ast).to_owned(),
+                    )),
+                    Item::Conformance(conformance) => {
+                        let members = ast.items.conformance_members(conformance.members);
+                        members.iter().enumerate().find_map(|(ordinal, member)| {
+                            let member_sym = syntax
+                                .resolved
+                                .conformance_member_symbol(item_sym.raw(), ordinal)?;
+                            if member_sym.raw() != *symbol_raw {
+                                return None;
+                            }
+                            let syntax_trees::item::ConformanceMember::Machine(machine) = member
+                            else {
+                                return None;
+                            };
+                            let owner_name = conformance
+                                .alias
+                                .as_ref()
+                                .map(|alias| alias.as_str(ast))
+                                .unwrap_or_else(|| conformance.trait_name.as_str(ast));
+                            Some((
+                                machine.name.source_span(),
+                                format!("{owner_name}::{}", machine.name.as_str(ast)),
+                            ))
+                        })
+                    }
+                    Item::Capability(_)
+                    | Item::Const(_)
+                    | Item::Data(_)
+                    | Item::Domain(_)
+                    | Item::Measure(_)
+                    | Item::Package(_)
+                    | Item::Proposition(_)
+                    | Item::Use(_)
+                    | Item::Machine(_)
+                    | Item::Trait(_)
+                    | Item::TypeAlias(_) => None,
+                }
             });
-            let (Some(item_handle), None) = (item_matches.next(), item_matches.next()) else {
-                return Err(unavailable(
-                    "the generic import's checked calling policy declaration",
-                ));
-            };
-            let Item::Machine(machine_def) = ast.root_item(item_handle) else {
+            let (Some((policy_span, policy_suffix)), None) =
+                (policy_matches.next(), policy_matches.next())
+            else {
                 return Err(unavailable(
                     "the generic import's checked calling policy declaration",
                 ));
             };
             let file = files
-                .file_at(machine_def.name.source_span())
+                .file_at(policy_span)
                 .filter(|file| files.source_is_selected(file.source_id))
                 .ok_or_else(|| unavailable("the generic import's calling policy source file"))?;
             let path = format!(
-                "{}::{}",
-                file.logical_filename().map_err(unavailable)?,
-                machine_def.name.as_str(ast)
+                "{}::{policy_suffix}",
+                file.logical_filename().map_err(unavailable)?
             );
             let nominal = nominal_identity_from_parts(file, &path, exact_toolchain_sources)?;
             if policy.replace(nominal).is_some() {

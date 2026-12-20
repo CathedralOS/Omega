@@ -158,6 +158,12 @@ pub struct BoundaryRequirement {
     pub signature: StateSignatureHandle,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClosedNativeSpecialization {
+    pub requirement: BoundaryRequirement,
+    pub const_overrides: Vec<(usize, u64)>,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct LoweredRequirement {
     pub requirement: BoundaryRequirement,
@@ -1665,6 +1671,48 @@ pub fn attach_native_services(
         updated_calling = true;
     }
 
+    for input in surfaces {
+        let surface = &input.service.surface;
+        if module
+            .interfaces
+            .service_schemas
+            .iter()
+            .any(|schema| Arc::ptr_eq(&schema.surface, surface))
+        {
+            continue;
+        }
+        let owner_name = surface.identity_text(surface.trait_name);
+        let service_identity = identities.intern(owner_name);
+        let declaration = if let Some(pkg) = surface.trait_package_identity {
+            use application_identity::type_identity::encoding::{
+                CoordinateTag, atom, byte_atom, compound,
+            };
+            use application_identity::type_identity::vocabulary::{NameForm, OwnerForm};
+            identities.intern(&compound(
+                NameForm::Nominal,
+                [
+                    byte_atom(OwnerForm::Package, &pkg.digest()),
+                    atom(CoordinateTag::Path, owner_name),
+                ],
+            ))
+        } else {
+            service_identity
+        };
+        if !module.interfaces.service_schemas.iter().any(|schema| {
+            schema.declaration == declaration && schema.application == service_identity
+        }) {
+            module
+                .interfaces
+                .service_schemas
+                .push(TerminalServiceSchema {
+                    declaration,
+                    application: service_identity,
+                    surface: Arc::clone(surface),
+                });
+            updated_schemas = true;
+        }
+    }
+
     if !roots.native_callbacks().is_empty() {
         let mut next_application_index = module
             .interfaces
@@ -1687,6 +1735,14 @@ pub fn attach_native_services(
                 else {
                     continue;
                 };
+                if !module
+                    .interfaces
+                    .calling_signatures
+                    .iter()
+                    .any(|row| row.boundary == boundary)
+                {
+                    continue;
+                }
                 let callbacks = roots.native_callbacks_for_registrar(boundary);
                 if callbacks.is_empty() {
                     continue;
@@ -1743,9 +1799,6 @@ pub fn attach_native_services(
             continue;
         };
         let signatures = policy_signatures.collect_sorted_dedup(service_index);
-        if signatures.is_empty() {
-            continue;
-        }
         let machine = roots
             .machine_for_symbol(symbol.raw())
             .ok_or("native Calling lost its lowered plan machine")?;

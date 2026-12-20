@@ -1018,6 +1018,119 @@ impl<'a> SideTableContext<'a> {
 
     /// Interns a `ScalarApplication::LayoutObservation` for `(subject, measurement)`
     /// and returns its 1-based `ScalarApplicationId`.
+    /// Computes exact target-independent size/alignment bytes for records whose
+    /// runtime storage consists solely of fixed-width scalars, fixed arrays, and
+    /// conventional nested records (never references, slices, `address`, sums,
+    /// opaque types, or custom authored layouts). Returns `None` for any
+    /// target-dependent or non-conventional type so it stays a deferred
+    /// `ScalarApplication::LayoutObservation`.
+    pub(in super::super) fn closed_layout_query_bytes(
+        &self,
+        subject: StructuralTypeId,
+        measurement: terminal_psi::LayoutMeasurement,
+    ) -> Option<u64> {
+        let (size, align) = self.closed_record_geometry(subject, 0)?;
+        Some(match measurement {
+            terminal_psi::LayoutMeasurement::Size => size,
+            terminal_psi::LayoutMeasurement::Alignment => align,
+        })
+    }
+
+    fn closed_scalar_geometry(&self, scalar: ScalarType) -> Option<(u64, u64)> {
+        match scalar {
+            ScalarType::Boolean => Some((1, 1)),
+            ScalarType::Callable(_) => None,
+            ScalarType::IeeeFloat(format) => {
+                let bytes = match format {
+                    semantic_vocabulary::IeeeFloatFormat::Binary32 => 4,
+                    semantic_vocabulary::IeeeFloatFormat::Binary64 => 8,
+                };
+                Some((bytes, bytes))
+            }
+            ScalarType::Integer(int) => {
+                if int.is_address() {
+                    return None;
+                }
+                let Some(semantic_vocabulary::IntegerWidth::Bits(bits)) = int.width() else {
+                    return None;
+                };
+                let bytes = match bits {
+                    1..=8 => 1,
+                    9..=16 => 2,
+                    17..=32 => 4,
+                    33..=64 => 8,
+                    65..=128 => 16,
+                    _ => return None,
+                };
+                Some((bytes, bytes))
+            }
+        }
+    }
+
+    fn closed_record_geometry(
+        &self,
+        subject: StructuralTypeId,
+        depth: usize,
+    ) -> Option<(u64, u64)> {
+        if depth > 32 {
+            return None;
+        }
+        let record = self.records.get(subject)?;
+        if record.authored_layout.is_some() {
+            return None;
+        }
+        match &record.shape {
+            StorageShape::PrimitiveScalar { scalar_type, .. } => {
+                self.closed_scalar_geometry(*scalar_type)
+            }
+            StorageShape::FixedArray {
+                element,
+                length: terminal_psi::ArrayExtent::Literal(count),
+                ..
+            } => {
+                let (elem_size, elem_align) = self.closed_record_geometry(*element, depth + 1)?;
+                let stride = elem_size.checked_add(elem_align - 1)? / elem_align * elem_align;
+                let total = stride.checked_mul(*count)?;
+                Some((total, elem_align))
+            }
+            StorageShape::Record(fields) => {
+                if fields.is_empty() {
+                    return None;
+                }
+                let mut offset: u64 = 0;
+                let mut max_align: u64 = 1;
+                for field in fields {
+                    let (f_size, f_align) = match field.value_type {
+                        ValueType::Scalar(scalar, _) => self.closed_scalar_geometry(scalar)?,
+                        ValueType::Record(nested, _, _) => {
+                            self.closed_record_geometry(nested, depth + 1)?
+                        }
+                        ValueType::Rigid(_) => return None,
+                    };
+                    if f_align == 0 {
+                        return None;
+                    }
+                    offset = offset.checked_add(f_align - 1)? / f_align * f_align;
+                    offset = offset.checked_add(f_size)?;
+                    if f_align > max_align {
+                        max_align = f_align;
+                    }
+                }
+                let size = offset.checked_add(max_align - 1)? / max_align * max_align;
+                Some((size, max_align))
+            }
+            StorageShape::Opaque
+            | StorageShape::BorrowingOpaque { .. }
+            | StorageShape::TypeParameter(_)
+            | StorageShape::Sum(_)
+            | StorageShape::ByteSequence(_)
+            | StorageShape::Reference { .. }
+            | StorageShape::ElementView { .. }
+            | StorageShape::FixedArray { .. }
+            | StorageShape::AtomicCell(_, _) => None,
+        }
+    }
+
     pub(in super::super) fn intern_layout_observation(
         &mut self,
         machine_id: MachineId,

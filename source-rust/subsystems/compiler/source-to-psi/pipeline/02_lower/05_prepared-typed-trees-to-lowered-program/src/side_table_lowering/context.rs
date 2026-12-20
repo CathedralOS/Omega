@@ -241,6 +241,7 @@ pub(crate) struct LoweredNativeCallback {
     pub(crate) inbound_owner_name: String,
     pub(crate) inbound_method_name: String,
     pub(crate) body_machine: MachineId,
+    pub(crate) body_span: Option<source_text::SourceSpan>,
 }
 
 #[derive(Debug, Clone)]

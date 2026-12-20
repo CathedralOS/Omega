@@ -509,6 +509,16 @@ impl BodyLowerer<'_, '_> {
                 ));
             }
         };
+        if let Some(bytes) = self.context.closed_layout_query_bytes(subject, measurement) {
+            return Ok(Some(Expression {
+                call_context: None,
+                kind: crate::body::ExpressionKind::Integer(
+                    semantic_vocabulary::IntegerValue::Unsigned(u128::from(bytes)),
+                ),
+                result: Some(u64_type),
+                source,
+            }));
+        }
         let application =
             self.context
                 .intern_layout_observation(self.machine_id, subject, measurement)?;

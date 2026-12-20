@@ -1457,16 +1457,26 @@ pub(super) fn declared_domains(
             if target.alias.is_some() {
                 return Err(unsupported(machine));
             }
-            if needs_membership(context, target) {
-                set = set
-                    .with(instance(context, target, machine)?)
-                    .ok_or_else(|| unsupported(machine))?;
+            let mut ancestor = Some(target);
+            while let Some(current) = ancestor {
+                if needs_membership(context, current) {
+                    set = set
+                        .with(instance(context, current, machine)?)
+                        .ok_or_else(|| unsupported(machine))?;
+                }
+                ancestor = refinement_parent(context, machine, current)?;
             }
         }
-    } else if needs_membership(context, definition) {
-        set = set
-            .with(instance(context, definition, machine)?)
-            .ok_or_else(|| unsupported(machine))?;
+    } else {
+        let mut ancestor = Some(definition);
+        while let Some(current) = ancestor {
+            if needs_membership(context, current) {
+                set = set
+                    .with(instance(context, current, machine)?)
+                    .ok_or_else(|| unsupported(machine))?;
+            }
+            ancestor = refinement_parent(context, machine, current)?;
+        }
     }
     Ok(set)
 }
@@ -1496,28 +1506,49 @@ pub(super) fn declared_domains_with_arguments(
             if target.alias.is_some() {
                 return Err(unsupported(machine));
             }
-            if needs_membership(context, target) {
+            let mut ancestor = Some(target);
+            while let Some(current) = ancestor {
+                if needs_membership(context, current) {
+                    set = set
+                        .with(instance_with_arguments(
+                            context,
+                            current,
+                            machine,
+                            arena::HandleSpan::empty(),
+                            &[],
+                        )?)
+                        .ok_or_else(|| unsupported(machine))?;
+                }
+                ancestor = refinement_parent(context, machine, current)?;
+            }
+        }
+    } else {
+        if needs_membership(context, definition) {
+            set = set
+                .with(instance_with_arguments(
+                    context,
+                    definition,
+                    machine,
+                    arguments,
+                    spec_type_args,
+                )?)
+                .ok_or_else(|| unsupported(machine))?;
+        }
+        let mut ancestor = refinement_parent(context, machine, definition)?;
+        while let Some(current) = ancestor {
+            if needs_membership(context, current) {
                 set = set
                     .with(instance_with_arguments(
                         context,
-                        target,
+                        current,
                         machine,
                         arena::HandleSpan::empty(),
                         &[],
                     )?)
                     .ok_or_else(|| unsupported(machine))?;
             }
+            ancestor = refinement_parent(context, machine, current)?;
         }
-    } else if needs_membership(context, definition) {
-        set = set
-            .with(instance_with_arguments(
-                context,
-                definition,
-                machine,
-                arguments,
-                spec_type_args,
-            )?)
-            .ok_or_else(|| unsupported(machine))?;
     }
     Ok(set)
 }
@@ -1653,18 +1684,17 @@ pub(super) fn application_for_definition(
             let declaration = context
                 .domain_for_type(&name, context.type_reference_type(definition.target_type))
                 .ok_or_else(|| unsupported(machine))?;
-            if !needs_membership(context, declaration) {
-                let marker = context
-                    .nominal_instance(
-                        machine,
-                        record,
-                        domain_symbol(context, declaration)
-                            .and_then(symbol_resolved_trees::side_table::SymbolId::new)
-                            .ok_or_else(|| unsupported(machine))?,
-                        arena::HandleSpan::empty(),
-                        &[],
-                    )?
-                    .ok_or_else(|| unsupported(machine))?;
+            if !needs_membership(context, declaration)
+                && let Some(marker) = context.nominal_instance(
+                    machine,
+                    record,
+                    domain_symbol(context, declaration)
+                        .and_then(symbol_resolved_trees::side_table::SymbolId::new)
+                        .ok_or_else(|| unsupported(machine))?,
+                    arena::HandleSpan::empty(),
+                    &[],
+                )?
+            {
                 set = set.with(marker).ok_or_else(|| unsupported(machine))?;
             }
         }

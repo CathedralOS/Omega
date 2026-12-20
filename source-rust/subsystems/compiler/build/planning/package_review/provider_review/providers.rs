@@ -915,6 +915,31 @@ pub(super) fn provider_member_type(
     result: bool,
     depth: usize,
 ) -> Result<String, Vec<Diagnostic>> {
+    provider_member_type_with_consts(
+        declarations,
+        files,
+        trait_params,
+        sig_params,
+        &[],
+        reference,
+        regions,
+        result,
+        depth,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn provider_member_type_with_consts(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    trait_params: &[TypeParameter],
+    sig_params: &[TypeParameter],
+    const_substitutions: &[(&str, &str)],
+    reference: TypeReferenceHandle,
+    regions: &mut ProviderRegions<'_>,
+    result: bool,
+    depth: usize,
+) -> Result<String, Vec<Diagnostic>> {
     if depth > 64 {
         return Err(unavailable("a bounded provider requirement type"));
     }
@@ -966,11 +991,12 @@ pub(super) fn provider_member_type(
             Ok(compound(
                 form,
                 [
-                    provider_member_type(
+                    provider_member_type_with_consts(
                         declarations,
                         files,
                         trait_params,
                         sig_params,
+                        const_substitutions,
                         *referee,
                         regions,
                         result,
@@ -982,11 +1008,12 @@ pub(super) fn provider_member_type(
         }
         TypeReferenceNode::Slice { element_type } => Ok(compound(
             TypeForm::Slice,
-            [provider_member_type(
+            [provider_member_type_with_consts(
                 declarations,
                 files,
                 trait_params,
                 sig_params,
+                const_substitutions,
                 *element_type,
                 regions,
                 result,
@@ -999,11 +1026,12 @@ pub(super) fn provider_member_type(
         } => Ok(compound(
             TypeForm::Array,
             [
-                provider_member_type(
+                provider_member_type_with_consts(
                     declarations,
                     files,
                     trait_params,
                     sig_params,
+                    const_substitutions,
                     *element_type,
                     regions,
                     result,
@@ -1015,31 +1043,43 @@ pub(super) fn provider_member_type(
         TypeReferenceNode::FixedArray {
             element_type,
             length: syntax_trees::types::FixedArrayLength::ConstParameter(name),
-        } if is_param(name.as_str(syntax)) => Ok(compound(
-            TypeForm::Array,
-            [
-                provider_member_type(
-                    declarations,
-                    files,
-                    trait_params,
-                    sig_params,
-                    *element_type,
-                    regions,
-                    result,
-                    depth + 1,
-                )?,
-                atom(ArrayLengthForm::ConstParameter, name.as_str(syntax)),
-            ],
-        )),
+        } if is_param(name.as_str(syntax)) => {
+            let length_atom = if let Some(&(_, digits)) = const_substitutions
+                .iter()
+                .find(|&&(param_name, _)| param_name == name.as_str(syntax))
+            {
+                atom(ArrayLengthForm::Literal, digits)
+            } else {
+                atom(ArrayLengthForm::ConstParameter, name.as_str(syntax))
+            };
+            Ok(compound(
+                TypeForm::Array,
+                [
+                    provider_member_type_with_consts(
+                        declarations,
+                        files,
+                        trait_params,
+                        sig_params,
+                        const_substitutions,
+                        *element_type,
+                        regions,
+                        result,
+                        depth + 1,
+                    )?,
+                    length_atom,
+                ],
+            ))
+        }
         TypeReferenceNode::Constrained { base_type, .. }
             if !sig_params.is_empty()
                 || declarations.syntax.type_reference_type(reference).is_none() =>
         {
-            provider_member_type(
+            provider_member_type_with_consts(
                 declarations,
                 files,
                 trait_params,
                 sig_params,
+                const_substitutions,
                 *base_type,
                 regions,
                 result,

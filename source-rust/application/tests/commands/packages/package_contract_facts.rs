@@ -226,7 +226,10 @@ fn review_checks_the_effects_of_private_indexed_instances() {
         .replace("requires Length <= 8", "requires Length <= 8 crashes? Trap")
         .replace("    80u64 - Total", "    crash Trap;");
     // Negative twin: if the caller omits `crashes? Trap`, checking still refuses.
-    let unguarded = crashing.replace("machine main() crashes? Trap", "machine main()");
+    let unguarded = crashing
+        .replace("machine main() crashes? Trap", "machine main()")
+        .replace("machine main()\n    crashes? Trap", "machine main()");
+    assert_ne!(unguarded, crashing);
     for (program, expected) in [
         (source, true),
         (crashing.as_str(), true),
@@ -518,9 +521,14 @@ fn review_retains_private_proof_only_machines_and_rejects_public_generics() {
          { }",
         true,
     );
-    // Negative twin: public generic machine without a retained generic callable contract
-    // still fails closed.
-    review_signature("public machine identity<T>(value: T) -> T { value }", false);
+    // Public generic machine is retained when its interface exposes no private types.
+    review_signature("public machine identity<T>(value: T) -> T { value }", true);
+    // Negative twin: public generic machine exposing a private declaration fails closed.
+    review_signature(
+        "data Secret { value: u64; }
+         public machine leak<T>(value: T) -> Secret { Secret { value: 1u64 } }",
+        false,
+    );
 }
 
 #[test]
@@ -684,20 +692,20 @@ fn review_retains_target_native_binding_and_opaque_representation() {
     );
     assert!(accepted, "{diagnostic}");
 
-    // Negative twin: binding only macos_arm64 leaves linux_x86_64 unprovided and fails closed.
+    // Negative twin: binding a macOS Mach-O dylib locator for linux_x86_64 fails closed.
     let wrong_target_build = r#"use api.omg as app;
         use {omega}/language/core/process/external_binding.omg as native;
         machine build(plan: @mutable BuildPlan) {
             plan.product = BuildProduct::Package { name: "native_handle_wrong_target" };
             Build::select_representation::<|app|::Handle, |app|::HandleRepr>(plan);
-            Build::bind_native::<|app|::NativeHandles::make>(plan, macos_arm64,
+            Build::bind_native::<|app|::NativeHandles::make>(plan, linux_x86_64,
                 |native|::ForeignBinding::DllImport {
                     import: |native|::DllImport::MachODylibSymbol {
                         install_name: "/usr/lib/libSystem.B.dylib",
                         symbol: "_make_handle",
                     },
                 });
-            Build::bind_native::<|app|::NativeHandles::value>(plan, macos_arm64,
+            Build::bind_native::<|app|::NativeHandles::value>(plan, linux_x86_64,
                 |native|::ForeignBinding::DllImport {
                     import: |native|::DllImport::MachODylibSymbol {
                         install_name: "/usr/lib/libSystem.B.dylib",

@@ -84,6 +84,7 @@ pub(crate) fn lower_declarations_and_signatures(
     extra_root_symbols: &[u32],
     provider_conformance_symbols: &[(u32, bool)],
     calling_policy_specs: &[super::SideTableCallingPolicySpec],
+    closed_native_specializations: &[super::ClosedNativeSpecialization],
     seed_primary_file: bool,
 ) -> Checked<IdTable<MachineId, Signature>> {
     let bootstrap_machine = MachineId::new(1).expect("entry machine id");
@@ -1345,6 +1346,75 @@ pub(crate) fn lower_declarations_and_signatures(
         &boundary_items,
         in_scope,
     )?;
+    for spec in closed_native_specializations {
+        if context.specialized_boundary_methods.iter().any(|entry| {
+            entry.requirement == spec.requirement && entry.const_overrides == spec.const_overrides
+        }) {
+            continue;
+        }
+        let Some(owner_item) = context.item_for_symbol(spec.requirement.owner.raw()) else {
+            continue;
+        };
+        let Item::Trait(trait_def) = context.syntax.items.item(owner_item) else {
+            continue;
+        };
+        let trait_name = trait_def.name.as_str(context.syntax).to_owned();
+        let state_sig = context
+            .syntax
+            .items
+            .state_signature(spec.requirement.signature);
+        let method_name = state_sig.name.as_str(context.syntax).to_owned();
+        let total_params = trait_def.type_parameters.len() + state_sig.type_parameters.len();
+        let mut type_args = vec![0u32; total_params];
+        for &(slot, value) in &spec.const_overrides {
+            if slot < total_params
+                && let Some(const_ty) = find_interned_const_u64(context.typed, value)
+            {
+                type_args[slot] = const_ty;
+            }
+        }
+        context.active_const_overrides = spec.const_overrides.clone();
+        let prev_type_parameters = context.active_type_parameters.take();
+        context.boundary_method = Some(spec.requirement.signature);
+        let lowered = register_boundary_trait_method(
+            context,
+            bootstrap_machine,
+            &trait_name,
+            &method_name,
+            spec.requirement.signature,
+            &type_args,
+            None,
+            None,
+        );
+        context.boundary_method = None;
+        context.active_type_parameters = prev_type_parameters;
+        context.active_const_overrides.clear();
+        let Some(id) = lowered else {
+            continue;
+        };
+        let service = context.intern_service_key(super::context::ServiceKey::Declaration(
+            spec.requirement.owner,
+        ));
+        if let Some(row) = context.boundaries.rows.get_mut(id) {
+            row.owning_service = Some(service);
+        }
+        context
+            .lowered_requirements
+            .push(super::LoweredRequirement {
+                service,
+                requirement: spec.requirement,
+                boundary: id,
+            });
+        context
+            .specialized_boundary_methods
+            .push(super::context::SpecializedBoundaryMethod {
+                requirement: spec.requirement,
+                boundary_id: id,
+                type_args,
+                type_arg_refs: Vec::new(),
+                const_overrides: spec.const_overrides.clone(),
+            });
+    }
 
     plan_specialized_calling_policy_members(
         context,

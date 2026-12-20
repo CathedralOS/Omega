@@ -6890,8 +6890,16 @@ fn nested_parameters_follow_item_identity_even_when_spans_coincide() {
     let families = [family("First"), family("Second")];
     let (dense, resolved, typed, prepared) = build_side_tables(&syntax, 16);
     let mut context = super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
-    super::declarations::lower_declarations_and_signatures(&mut context, None, &[], &[], &[], true)
-        .unwrap();
+    super::declarations::lower_declarations_and_signatures(
+        &mut context,
+        None,
+        &[],
+        &[],
+        &[],
+        &[],
+        true,
+    )
+    .unwrap();
     for (child, parameter) in families {
         let Item::Machine(decl) = syntax.items.item(child) else {
             unreachable!()
@@ -7957,6 +7965,7 @@ fn boundary_opaque_data_lowers_selected_carrier_or_stays_opaque() {
             &[],
             &[],
             &[],
+            &[],
             terminal_codec::TerminalPublication::Portable,
             None,
             super::EntryScope::PrimaryFile,
@@ -8654,6 +8663,7 @@ fn qualified_result_local_binding_retains_only_the_selected_imported_member() {
             &mut context,
             None,
             &[root.raw()],
+            &[],
             &[],
             &[],
             true,

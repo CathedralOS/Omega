@@ -879,7 +879,16 @@ fn resolve_item_body_inner(
                                 SideTableSymbolKind::Machine,
                             )
                             .unwrap_or(item_scope);
-                        resolve_machine_body(ast, sink, symbols, member_scope, machine);
+                        resolve_machine_body_with_conformance(
+                            ast,
+                            sink,
+                            symbols,
+                            member_scope,
+                            machine,
+                            conformance
+                                .is_public
+                                .then_some((item_handle, ordinal as u32)),
+                        );
                     }
                     ConformanceMember::Selection {
                         declaring_trait,
@@ -1060,6 +1069,7 @@ fn check_interface_type(
     symbols: &SideTableSymbolIndex,
     resolved: Option<SymbolId>,
     span: SourceSpan,
+    public_conformance: Option<(ItemHandle, u32)>,
 ) {
     let Some(symbol) = resolved else { return };
     let Some(record) = symbols.record(symbol) else {
@@ -1067,15 +1077,40 @@ fn check_interface_type(
     };
     if !record.is_public
         && let Some(handle) = record.item_handle
-        && matches!(ast.root_item(handle), Item::Data(_) | Item::Trait(_))
     {
-        sink.side_table.record_refusal(ResolveRefusal {
-            kind: ResolveRefusalKind::PrivateInterface,
-            span,
-            existing_symbol: Some(symbol),
-            related_symbol: None,
-            type_lookup: Some(TypeLookup::PrivateInterface(handle)),
-        });
+        let exposes_private = match ast.root_item(handle) {
+            Item::Data(_) | Item::Trait(_) => true,
+            Item::TypeAlias(alias) => !matches!(
+                ast.type_references.type_reference(alias.expansion),
+                TypeReferenceNode::Callable { .. }
+            ),
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Domain(_)
+            | Item::Machine(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_) => false,
+        };
+        if exposes_private {
+            let type_lookup = match public_conformance {
+                Some((conformance, member_ordinal)) => TypeLookup::ConformancePrivateInterface {
+                    conformance,
+                    member_ordinal,
+                    declaration: handle,
+                },
+                None => TypeLookup::PrivateInterface(handle),
+            };
+            sink.side_table.record_refusal(ResolveRefusal {
+                kind: ResolveRefusalKind::PrivateInterface,
+                span,
+                existing_symbol: Some(symbol),
+                related_symbol: None,
+                type_lookup: Some(type_lookup),
+            });
+        }
     }
 }
 
@@ -1086,10 +1121,28 @@ fn resolve_machine_body(
     machine_scope: SymbolId,
     machine: &Machine,
 ) {
+    resolve_machine_body_with_conformance(ast, sink, symbols, machine_scope, machine, None);
+}
+
+fn resolve_machine_body_with_conformance(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    machine_scope: SymbolId,
+    machine: &Machine,
+    public_conformance: Option<(ItemHandle, u32)>,
+) {
     if !sink.enter_depth(machine.name.source_span()) {
         return;
     }
-    resolve_machine_body_inner(ast, sink, symbols, machine_scope, machine);
+    resolve_machine_body_inner(
+        ast,
+        sink,
+        symbols,
+        machine_scope,
+        machine,
+        public_conformance,
+    );
     sink.leave_depth();
 }
 
@@ -1119,6 +1172,7 @@ fn resolve_machine_body_inner(
     symbols: &mut SideTableSymbolIndex,
     machine_scope: SymbolId,
     machine: &Machine,
+    public_conformance: Option<(ItemHandle, u32)>,
 ) {
     let source_id = machine.name.source_span().source_id;
     // Dual-use files (e.g. a named Build entry sharing a file with its Product entry, or a
@@ -1227,8 +1281,15 @@ fn resolve_machine_body_inner(
                     source_id,
                     param.type_reference,
                 );
-                if state_ordinal == 0 && machine.is_public {
-                    check_interface_type(ast, sink, symbols, resolved, param.name.source_span());
+                if state_ordinal == 0 && (machine.is_public || public_conformance.is_some()) {
+                    check_interface_type(
+                        ast,
+                        sink,
+                        symbols,
+                        resolved,
+                        param.name.source_span(),
+                        public_conformance,
+                    );
                 }
             }
             let param_name_id = symbols.intern_identifier(ast, &param.name);
@@ -1265,8 +1326,15 @@ fn resolve_machine_body_inner(
                 source_id,
                 state.return_type,
             );
-            if state_ordinal == 0 && machine.is_public {
-                check_interface_type(ast, sink, symbols, resolved, machine.name.source_span());
+            if state_ordinal == 0 && (machine.is_public || public_conformance.is_some()) {
+                check_interface_type(
+                    ast,
+                    sink,
+                    symbols,
+                    resolved,
+                    machine.name.source_span(),
+                    public_conformance,
+                );
             }
         }
 
