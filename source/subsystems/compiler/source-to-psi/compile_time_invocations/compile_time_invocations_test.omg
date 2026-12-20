@@ -1665,7 +1665,7 @@ public machine test_fixed_layout_reflection_record_and_tagged_plan_twins()
     require_ok(ok_out.reflected_alignment == 8u64);
     require_ok(ok_out.retired_count == 2u64);
     require_ok(ok_members[0u64].identity == 1u64 && ok_members[1u64].identity == 2u64);
-    require_ok(ok_out.record_bit_span_count > 0u64);
+    require_ok(ok_out.record_placement_count == 2 && ok_out.record_bit_span_count > 0u64);
     require_ok(!ok_out.record_is_overlay);
     require_ok(ok_out.tagged_case_count == 2u64);
     require_ok(ok_out.tagged_storage_size == 16u64);
@@ -1706,7 +1706,7 @@ public machine test_fixed_layout_reflection_record_and_tagged_plan_twins()
         @overlapping_record_entries[..],
         @ok_tagged_entries[..]
     );
-    require_ok(overlap_out.refusal.code == |ref|::CTI_ERR_LAYOUT_RECORD_PLAN_FAILED);
+    require_ok(overlap_out.refusal.code == |ref|::CTI_ERR_LAYOUT_RECORD_PLAN_FAILED && overlap_out.record_placement_count == 0);
     require_ok(overlap_out.refusal.detail == |layout_validate_pkg|::VAL_ERR_CONFLICTING_FIELDS);
 
     // Negative twin 4 (tagged sum): duplicate case tag value fails closed.
@@ -1730,13 +1730,17 @@ public machine test_fixed_layout_reflection_record_and_tagged_plan_twins()
 public machine test_boolean_fragment_coverage_uses_declared_bits()
     satisfies CompileTimeInvocationsTests::run
     crashes? Trap {
-    require_ok(placement(1, 1) == |layout_validate_pkg|::VAL_ERR_NONE);
-    require_ok(placement(8, 1) == |layout_validate_pkg|::VAL_ERR_INCOMPLETE_FRAGMENTS);
-    require_ok(placement(8, 8) == |layout_validate_pkg|::VAL_ERR_NONE);
+    require_ok(placement(1, 1, 8) == |layout_validate_pkg|::VAL_ERR_NONE);
+    require_ok(placement(8, 1, 8) == |layout_validate_pkg|::VAL_ERR_INCOMPLETE_FRAGMENTS);
+    require_ok(placement(8, 8, 8) == |layout_validate_pkg|::VAL_ERR_NONE);
+    require_ok(placement(128, 64, 128) == |layout_validate_pkg|::VAL_ERR_INCOMPLETE_FRAGMENTS);
+    require_ok(placement(128, 128, 128) == |layout_validate_pkg|::VAL_ERR_NONE);
+    require_ok(placement(4096, 4096, 4096) == |layout_validate_pkg|::VAL_ERR_NONE);
 
     machine placement(
         declared: u64,
-        placed: u64
+        placed: u64,
+        container: u64
     ) -> u8
         crashes? Trap {
         let types: [|layout_reflect_pkg|::ReflectedTypeRow; 1] = [|layout_reflect_pkg|::ReflectedTypeRow { kind: |layout_reflect_pkg|::TYPE_KIND_PRIMITIVE_BOOL, value_bits: declared,.. }];
@@ -1751,12 +1755,13 @@ public machine test_boolean_fragment_coverage_uses_declared_bits()
         );
         require_ok(field.error == |layout_reflect_pkg|::REFL_OK);
         let schema: [|layout_validate_pkg|::RecordSchemaField; 1] = [|layout_validate_pkg|::record_schema_field(1, field.geometry.byte_size, field.geometry.byte_alignment, true, types[0].value_bits)];
-        let entries: [|layout_validate_pkg|::ReturnedRecordEntry; 1] = [|layout_validate_pkg|::returned_record_bits(1, 0, 8, 0, 0, placed)];
+        require_ok(field.geometry.byte_size == container / 8);
+        let entries: [|layout_validate_pkg|::ReturnedRecordEntry; 1] = [|layout_validate_pkg|::returned_record_bits(1, 0, container, 0, 0, placed)];
         mutable offsets: [u64; 1];
         mutable keys: [u64; 1];
         mutable groups: [u64; 1];
         let checked: |layout_validate_pkg|::RecordPlanOutcome = |layout_validate_pkg|::validate_record_plan(
-            |layout_validate_pkg|::ReturnedRecordHeader { size: 1, align: 1, entry_count: 1 },
+            |layout_validate_pkg|::ReturnedRecordHeader { size: field.geometry.byte_size, align: 1, entry_count: 1 },
             @entries[..],
             @schema[..],
             true,
@@ -2790,7 +2795,7 @@ public machine test_wide_plans_and_insufficient_scratch()
     let ok_wide: |layouts_stage|::FixedLayoutPlanValidationOutcome = wide_plans(ShortPlansBuffer::None);
     require_ok(|ref|::refusal_is_ok(ok_wide.refusal));
     require_ok(ok_wide.retired_count == 72u64);
-    require_ok(ok_wide.record_bit_span_count == 72u64 && !ok_wide.record_is_overlay);
+    require_ok(ok_wide.record_placement_count == 72 && ok_wide.record_bit_span_count == 72u64 && !ok_wide.record_is_overlay);
     require_ok(ok_wide.tagged_case_count == 36u64 && ok_wide.tagged_storage_size == 16u64);
 
     // Negative twin 1: undersized normalized_retired fails closed on reflection.

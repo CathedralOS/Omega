@@ -481,6 +481,7 @@ public data FixedLayoutPlanValidationOutcome [copy] {
     reflected_size: u64;
     reflected_alignment: u64;
     retired_count: u64;
+    record_placement_count: u64;
     record_bit_span_count: u64;
     record_is_overlay: bool;
     tagged_case_count: u64;
@@ -496,6 +497,7 @@ machine empty_plan_validation_outcome(
         reflected_size: 0u64,
         reflected_alignment: 0u64,
         retired_count: 0u64,
+        record_placement_count: 0,
         record_bit_span_count: 0u64,
         record_is_overlay: false,
         tagged_case_count: 0u64,
@@ -631,6 +633,7 @@ public machine orchestrate_fixed_layout_reflection_and_plans(
                                                         reflected_size: geometry_res.geometry.byte_size,
                                                         reflected_alignment: geometry_res.geometry.byte_alignment,
                                                         retired_count: retired_res.count,
+                                                        record_placement_count: record_res.placement_count,
                                                         record_bit_span_count: record_res.bit_span_count,
                                                         record_is_overlay: record_res.is_overlay,
                                                         tagged_case_count: tagged_res.case_count,
