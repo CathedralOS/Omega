@@ -415,6 +415,30 @@ public machine render_contracts(
     pool: @[u8]
 )
     reaches none {
+    match !out.failed {
+        true ->
+            match !out.measure_only {
+                true -> {
+                    mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
+                    render_contracts_inner(@mutable probe, buf, contract_debugs, pool);
+                    match probe.failed {
+                        true -> fail_section(out, probe.error_code),
+                        false -> render_contracts_inner(out, buf, contract_debugs, pool)
+                    }
+                },
+                false -> render_contracts_inner(out, buf, contract_debugs, pool)
+            },
+        false -> {}
+    }
+}
+
+machine render_contracts_inner(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    contract_debugs: @[|ren|::TextSpan],
+    pool: @[u8]
+)
+    reaches none {
     emit_loop(out, buf, contract_debugs, pool, 0u64)
 
     machine emit_loop(
@@ -467,6 +491,33 @@ machine push_establishment_route(
 
 // Mirrors `domains.rs::Names::domain_issuance`.
 public machine render_domain_issuance(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    indent: @[u8],
+    has_routes: bool,
+    routes: @[DomainEstablishmentRouteRow],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none {
+    match !out.failed {
+        true ->
+            match !out.measure_only {
+                true -> {
+                    mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
+                    render_domain_issuance_inner(@mutable probe, buf, indent, has_routes, routes, display_entries, pool);
+                    match probe.failed {
+                        true -> fail_section(out, probe.error_code),
+                        false -> render_domain_issuance_inner(out, buf, indent, has_routes, routes, display_entries, pool)
+                    }
+                },
+                false -> render_domain_issuance_inner(out, buf, indent, has_routes, routes, display_entries, pool)
+            },
+        false -> {}
+    }
+}
+
+machine render_domain_issuance_inner(
     out: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     indent: @[u8],
@@ -620,6 +671,35 @@ machine render_domain_access_caller_rule(
 
 // Mirrors `domains.rs::Names::domain_access_plan`.
 public machine render_domain_access_plan(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    indent: @[u8],
+    plan: @DomainAccessPlanRow,
+    all_rules: @[DomainAccessCallerRuleRow],
+    all_callers: @[DomainAccessCallerEntry],
+    all_observations: @[DomainObservationRow],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none {
+    match !out.failed {
+        true ->
+            match !out.measure_only {
+                true -> {
+                    mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
+                    render_domain_access_plan_inner(@mutable probe, buf, indent, plan, all_rules, all_callers, all_observations, display_entries, pool);
+                    match probe.failed {
+                        true -> fail_section(out, probe.error_code),
+                        false -> render_domain_access_plan_inner(out, buf, indent, plan, all_rules, all_callers, all_observations, display_entries, pool)
+                    }
+                },
+                false -> render_domain_access_plan_inner(out, buf, indent, plan, all_rules, all_callers, all_observations, display_entries, pool)
+            },
+        false -> {}
+    }
+}
+
+machine render_domain_access_plan_inner(
     out: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     indent: @[u8],
@@ -798,6 +878,83 @@ public machine render_domain(
 )
     reaches none {
     match !out.failed {
+        true ->
+            match !out.measure_only {
+                true -> {
+                    mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
+                    render_domain_inner(
+                        @mutable probe,
+                        buf,
+                        domain,
+                        all_routes,
+                        all_plans,
+                        all_rules,
+                        all_callers,
+                        all_observations,
+                        all_atoms,
+                        all_atom_args,
+                        all_uses,
+                        display_entries,
+                        pool
+                    );
+                    match probe.failed {
+                        true -> fail_section(out, probe.error_code),
+                        false ->
+                            render_domain_inner(
+                                out,
+                                buf,
+                                domain,
+                                all_routes,
+                                all_plans,
+                                all_rules,
+                                all_callers,
+                                all_observations,
+                                all_atoms,
+                                all_atom_args,
+                                all_uses,
+                                display_entries,
+                                pool
+                            )
+                    }
+                },
+                false ->
+                    render_domain_inner(
+                        out,
+                        buf,
+                        domain,
+                        all_routes,
+                        all_plans,
+                        all_rules,
+                        all_callers,
+                        all_observations,
+                        all_atoms,
+                        all_atom_args,
+                        all_uses,
+                        display_entries,
+                        pool
+                    )
+            },
+        false -> {}
+    }
+}
+
+machine render_domain_inner(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    domain: @DomainShapeRow,
+    all_routes: @[DomainEstablishmentRouteRow],
+    all_plans: @[DomainAccessPlanRow],
+    all_rules: @[DomainAccessCallerRuleRow],
+    all_callers: @[DomainAccessCallerEntry],
+    all_observations: @[DomainObservationRow],
+    all_atoms: @[DomainRequirementAtomRow],
+    all_atom_args: @[|ren|::TextSpan],
+    all_uses: @[DomainUseSiteIdentityRow],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none {
+    match !out.failed {
         true -> {
             _ = |prep|::bounded_push(out, buf, "  domain ");
             push_nominal_id(out, buf, @domain.identity, display_entries, pool);
@@ -809,7 +966,7 @@ public machine render_domain(
                         true ->
                             match domain.direct_issuance_offset <= all_routes.length && domain.direct_issuance_count <= all_routes.length - domain.direct_issuance_offset {
                                 true ->
-                                    render_domain_issuance(
+                                    render_domain_issuance_inner(
                                         out,
                                         buf,
                                         "      ",
@@ -831,7 +988,7 @@ public machine render_domain(
                 true ->
                     match domain.access_plan_index < all_plans.length {
                         true ->
-                            render_domain_access_plan(
+                            render_domain_access_plan_inner(
                                 out,
                                 buf,
                                 "    ",
@@ -950,7 +1107,7 @@ public machine render_domain(
                     true ->
                         match atom.issuance_offset <= routes.length && atom.issuance_count <= routes.length - atom.issuance_offset {
                             true ->
-                                render_domain_issuance(
+                                render_domain_issuance_inner(
                                     inner_out,
                                     inner_buf,
                                     "      ",
@@ -961,13 +1118,13 @@ public machine render_domain(
                                 ),
                             false -> fail_section(inner_out, |prep|::REPORT_ERR_BYTE_LIMIT)
                         },
-                    false -> render_domain_issuance(inner_out, inner_buf, "      ", false, @routes[0u64..0u64], entries, inner_pool)
+                    false -> render_domain_issuance_inner(inner_out, inner_buf, "      ", false, @routes[0u64..0u64], entries, inner_pool)
                 };
                 match atom.has_access_plan {
                     true ->
                         match atom.access_plan_index < plans.length {
                             true ->
-                                render_domain_access_plan(
+                                render_domain_access_plan_inner(
                                     inner_out,
                                     inner_buf,
                                     "      ",
@@ -1052,6 +1209,34 @@ public machine render_service_reach_line(
 )
     reaches none {
     match !out.failed {
+        true ->
+            match !out.measure_only {
+                true -> {
+                    mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
+                    render_service_reach_line_inner(@mutable probe, buf, label, present, services, absent, display_entries, pool);
+                    match probe.failed {
+                        true -> fail_section(out, probe.error_code),
+                        false -> render_service_reach_line_inner(out, buf, label, present, services, absent, display_entries, pool)
+                    }
+                },
+                false -> render_service_reach_line_inner(out, buf, label, present, services, absent, display_entries, pool)
+            },
+        false -> {}
+    }
+}
+
+machine render_service_reach_line_inner(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    label: @[u8],
+    present: bool,
+    services: @[|par|::ServiceIdentityRef],
+    absent: @[u8],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none {
+    match !out.failed {
         true -> {
             _ = |prep|::bounded_push(out, buf, "    ");
             _ = |prep|::bounded_push(out, buf, label);
@@ -1102,6 +1287,34 @@ public machine render_service_reach_line(
 
 // Mirrors `callables.rs::Names::invocations` directly over `SynchronousInvocationRef`.
 public machine render_service_invocations_line(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    label: @[u8],
+    present: bool,
+    invocations: @[SynchronousInvocationRef],
+    absent: @[u8],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none {
+    match !out.failed {
+        true ->
+            match !out.measure_only {
+                true -> {
+                    mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
+                    render_service_invocations_line_inner(@mutable probe, buf, label, present, invocations, absent, display_entries, pool);
+                    match probe.failed {
+                        true -> fail_section(out, probe.error_code),
+                        false -> render_service_invocations_line_inner(out, buf, label, present, invocations, absent, display_entries, pool)
+                    }
+                },
+                false -> render_service_invocations_line_inner(out, buf, label, present, invocations, absent, display_entries, pool)
+            },
+        false -> {}
+    }
+}
+
+machine render_service_invocations_line_inner(
     out: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     label: @[u8],
@@ -1185,6 +1398,33 @@ public machine render_service_method(
 )
     reaches none {
     match !out.failed {
+        true ->
+            match !out.measure_only {
+                true -> {
+                    mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
+                    render_service_method_inner(@mutable probe, buf, method, all_services, all_invocations, display_entries, pool);
+                    match probe.failed {
+                        true -> fail_section(out, probe.error_code),
+                        false -> render_service_method_inner(out, buf, method, all_services, all_invocations, display_entries, pool)
+                    }
+                },
+                false -> render_service_method_inner(out, buf, method, all_services, all_invocations, display_entries, pool)
+            },
+        false -> {}
+    }
+}
+
+machine render_service_method_inner(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    method: @ServiceMethodRow,
+    all_services: @[|par|::ServiceIdentityRef],
+    all_invocations: @[SynchronousInvocationRef],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none {
+    match !out.failed {
         true -> {
             _ = |prep|::bounded_push(out, buf, "    method ");
             push_quoted_span(out, buf, pool, method.name);
@@ -1197,7 +1437,7 @@ public machine render_service_method(
             _ = |prep|::bounded_push(out, buf, "\n");
             match method.reach_offset <= all_services.length && method.reach_count <= all_services.length - method.reach_offset {
                 true ->
-                    render_service_reach_line(
+                    render_service_reach_line_inner(
                         out,
                         buf,
                         "service-authority-reach",
@@ -1211,7 +1451,7 @@ public machine render_service_method(
             };
             match method.invocation_offset <= all_invocations.length && method.invocation_count <= all_invocations.length - method.invocation_offset {
                 true ->
-                    render_service_invocations_line(
+                    render_service_invocations_line_inner(
                         out,
                         buf,
                         "service-authority-invocations",
@@ -1250,6 +1490,60 @@ public machine render_callable(
 )
     reaches none {
     match !out.failed {
+        true ->
+            match !out.measure_only {
+                true -> {
+                    mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
+                    render_callable_inner(
+                        @mutable probe,
+                        buf,
+                        callable,
+                        all_services,
+                        all_invocations,
+                        all_flows,
+                        all_installations,
+                        all_contracts,
+                        display_entries,
+                        pool
+                    );
+                    match probe.failed {
+                        true -> fail_section(out, probe.error_code),
+                        false ->
+                            render_callable_inner(
+                                out,
+                                buf,
+                                callable,
+                                all_services,
+                                all_invocations,
+                                all_flows,
+                                all_installations,
+                                all_contracts,
+                                display_entries,
+                                pool
+                            )
+                    }
+                },
+                false ->
+                    render_callable_inner(out, buf, callable, all_services, all_invocations, all_flows, all_installations, all_contracts, display_entries, pool)
+            },
+        false -> {}
+    }
+}
+
+machine render_callable_inner(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    callable: @PolicyCallableRow,
+    all_services: @[|par|::ServiceIdentityRef],
+    all_invocations: @[SynchronousInvocationRef],
+    all_flows: @[CapabilityFlowRow],
+    all_installations: @[UnresolvedInstallationRow],
+    all_contracts: @[|ren|::TextSpan],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none {
+    match !out.failed {
         true -> {
             _ = |prep|::bounded_push(out, buf, "  callable ");
             push_nominal_id(out, buf, @callable.identity, display_entries, pool);
@@ -1263,7 +1557,7 @@ public machine render_callable(
                 true ->
                     match callable.declared_reach_offset <= all_services.length && callable.declared_reach_count <= all_services.length - callable.declared_reach_offset {
                         true ->
-                            render_service_reach_line(
+                            render_service_reach_line_inner(
                                 out,
                                 buf,
                                 "declared-reach",
@@ -1275,14 +1569,14 @@ public machine render_callable(
                             ),
                         false -> fail_section(out, |prep|::REPORT_ERR_BYTE_LIMIT)
                     },
-                false -> render_service_reach_line(out, buf, "declared-reach", false, @all_services[0u64..0u64], "not declared", display_entries, pool)
+                false -> render_service_reach_line_inner(out, buf, "declared-reach", false, @all_services[0u64..0u64], "not declared", display_entries, pool)
             };
 
             match callable.has_checked_reach {
                 true ->
                     match callable.checked_reach_offset <= all_services.length && callable.checked_reach_count <= all_services.length - callable.checked_reach_offset {
                         true ->
-                            render_service_reach_line(
+                            render_service_reach_line_inner(
                                 out,
                                 buf,
                                 "checked-reach",
@@ -1295,14 +1589,23 @@ public machine render_callable(
                         false -> fail_section(out, |prep|::REPORT_ERR_BYTE_LIMIT)
                     },
                 false ->
-                    render_service_reach_line(out, buf, "checked-reach", false, @all_services[0u64..0u64], "unknown (no checked body)", display_entries, pool)
+                    render_service_reach_line_inner(
+                        out,
+                        buf,
+                        "checked-reach",
+                        false,
+                        @all_services[0u64..0u64],
+                        "unknown (no checked body)",
+                        display_entries,
+                        pool
+                    )
             };
 
             match callable.has_concrete_reach {
                 true ->
                     match callable.concrete_reach_offset <= all_services.length && callable.concrete_reach_count <= all_services.length - callable.concrete_reach_offset {
                         true ->
-                            render_service_reach_line(
+                            render_service_reach_line_inner(
                                 out,
                                 buf,
                                 "concrete-reach",
@@ -1315,14 +1618,23 @@ public machine render_callable(
                         false -> fail_section(out, |prep|::REPORT_ERR_BYTE_LIMIT)
                     },
                 false ->
-                    render_service_reach_line(out, buf, "concrete-reach", false, @all_services[0u64..0u64], "unknown (no checked body)", display_entries, pool)
+                    render_service_reach_line_inner(
+                        out,
+                        buf,
+                        "concrete-reach",
+                        false,
+                        @all_services[0u64..0u64],
+                        "unknown (no checked body)",
+                        display_entries,
+                        pool
+                    )
             };
 
             match callable.has_declared_invocations {
                 true ->
                     match callable.declared_invocations_offset <= all_invocations.length && callable.declared_invocations_count <= all_invocations.length - callable.declared_invocations_offset {
                         true ->
-                            render_service_invocations_line(
+                            render_service_invocations_line_inner(
                                 out,
                                 buf,
                                 "declared-invocations",
@@ -1335,7 +1647,7 @@ public machine render_callable(
                         false -> fail_section(out, |prep|::REPORT_ERR_BYTE_LIMIT)
                     },
                 false ->
-                    render_service_invocations_line(
+                    render_service_invocations_line_inner(
                         out,
                         buf,
                         "declared-invocations",
@@ -1351,7 +1663,7 @@ public machine render_callable(
                 true ->
                     match callable.checked_invocations_offset <= all_invocations.length && callable.checked_invocations_count <= all_invocations.length - callable.checked_invocations_offset {
                         true ->
-                            render_service_invocations_line(
+                            render_service_invocations_line_inner(
                                 out,
                                 buf,
                                 "checked-invocations",
@@ -1364,7 +1676,7 @@ public machine render_callable(
                         false -> fail_section(out, |prep|::REPORT_ERR_BYTE_LIMIT)
                     },
                 false ->
-                    render_service_invocations_line(
+                    render_service_invocations_line_inner(
                         out,
                         buf,
                         "checked-invocations",
@@ -1453,7 +1765,7 @@ public machine render_callable(
                 false -> fail_section(out, |prep|::REPORT_ERR_BYTE_LIMIT)
             };
             match callable.contract_offset <= all_contracts.length && callable.contract_count <= all_contracts.length - callable.contract_offset {
-                true -> render_contracts(out, buf, @all_contracts[callable.contract_offset..callable.contract_offset + callable.contract_count], pool),
+                true -> render_contracts_inner(out, buf, @all_contracts[callable.contract_offset..callable.contract_offset + callable.contract_count], pool),
                 false -> fail_section(out, |prep|::REPORT_ERR_BYTE_LIMIT)
             }
         },
@@ -1508,7 +1820,7 @@ public machine render_callable(
                 _ = |prep|::bounded_push(inner_out, inner_buf, "\n");
                 match inst.upper_bound_offset <= services.length && inst.upper_bound_count <= services.length - inst.upper_bound_offset {
                     true ->
-                        render_service_reach_line(
+                        render_service_reach_line_inner(
                             inner_out,
                             inner_buf,
                             "installation-upper-bound",
@@ -1532,6 +1844,75 @@ public machine render_callable(
 // ---------------------------------------------------------------------------
 
 public machine render_selected_providers(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    plans: @[ProviderPlanRow],
+    all_bindings: @[ProviderPlanBindingRow],
+    all_methods: @[ServiceMethodRow],
+    all_services: @[|par|::ServiceIdentityRef],
+    all_invocations: @[SynchronousInvocationRef],
+    families: @[ProviderFamilyRow],
+    all_coordinates: @[ProviderFamilyCoordinateRow],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none {
+    match !out.failed {
+        true ->
+            match !out.measure_only {
+                true -> {
+                    mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
+                    render_selected_providers_inner(
+                        @mutable probe,
+                        buf,
+                        plans,
+                        all_bindings,
+                        all_methods,
+                        all_services,
+                        all_invocations,
+                        families,
+                        all_coordinates,
+                        display_entries,
+                        pool
+                    );
+                    match probe.failed {
+                        true -> fail_section(out, probe.error_code),
+                        false ->
+                            render_selected_providers_inner(
+                                out,
+                                buf,
+                                plans,
+                                all_bindings,
+                                all_methods,
+                                all_services,
+                                all_invocations,
+                                families,
+                                all_coordinates,
+                                display_entries,
+                                pool
+                            )
+                    }
+                },
+                false ->
+                    render_selected_providers_inner(
+                        out,
+                        buf,
+                        plans,
+                        all_bindings,
+                        all_methods,
+                        all_services,
+                        all_invocations,
+                        families,
+                        all_coordinates,
+                        display_entries,
+                        pool
+                    )
+            },
+        false -> {}
+    }
+}
+
+machine render_selected_providers_inner(
     out: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     plans: @[ProviderPlanRow],
@@ -1589,7 +1970,7 @@ public machine render_selected_providers(
                     true -> {
                         match row.upper_bound_offset <= services.length && row.upper_bound_count <= services.length - row.upper_bound_offset {
                             true ->
-                                render_service_reach_line(
+                                render_service_reach_line_inner(
                                     inner_out,
                                     inner_buf,
                                     "installation-upper-bound",
@@ -1603,7 +1984,7 @@ public machine render_selected_providers(
                         };
                         match row.resolved_offset <= services.length && row.resolved_count <= services.length - row.resolved_offset {
                             true ->
-                                render_service_reach_line(
+                                render_service_reach_line_inner(
                                     inner_out,
                                     inner_buf,
                                     "installation-resolved",
@@ -1639,7 +2020,7 @@ public machine render_selected_providers(
         terminates by methods.length - method_index {
         transition method_index < methods.length && !inner_out.failed {
             true -> {
-                render_service_method(inner_out, inner_buf, @methods[method_index], services, invocations, entries, inner_pool);
+                render_service_method_inner(inner_out, inner_buf, @methods[method_index], services, invocations, entries, inner_pool);
                 emit_plan_methods(inner_out, inner_buf, methods, services, invocations, entries, inner_pool, method_index + 1u64)
             },
             false -> {}
@@ -1800,6 +2181,34 @@ public machine render_selected_providers(
 // ---------------------------------------------------------------------------
 
 public machine render_representation(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    declarations: @[|par|::NominalIdentityRef],
+    candidates: @[OpaqueCandidateRow],
+    selections: @[OpaqueSelectionRow],
+    demands: @[OpaqueDemandRow],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none {
+    match !out.failed {
+        true ->
+            match !out.measure_only {
+                true -> {
+                    mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
+                    render_representation_inner(@mutable probe, buf, declarations, candidates, selections, demands, display_entries, pool);
+                    match probe.failed {
+                        true -> fail_section(out, probe.error_code),
+                        false -> render_representation_inner(out, buf, declarations, candidates, selections, demands, display_entries, pool)
+                    }
+                },
+                false -> render_representation_inner(out, buf, declarations, candidates, selections, demands, display_entries, pool)
+            },
+        false -> {}
+    }
+}
+
+machine render_representation_inner(
     out: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     declarations: @[|par|::NominalIdentityRef],

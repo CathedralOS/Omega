@@ -355,6 +355,33 @@ public machine render_critical_authority(
 )
     reaches none {
     match !out.failed {
+        true ->
+            match !out.measure_only {
+                true -> {
+                    mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
+                    render_critical_authority_inner(@mutable probe, buf, dangers, exposed_by_owners, slacks, display_entries, pool);
+                    match probe.failed {
+                        true -> fail_out(out, probe.error_code),
+                        false -> render_critical_authority_inner(out, buf, dangers, exposed_by_owners, slacks, display_entries, pool)
+                    }
+                },
+                false -> render_critical_authority_inner(out, buf, dangers, exposed_by_owners, slacks, display_entries, pool)
+            },
+        false -> {}
+    }
+}
+
+machine render_critical_authority_inner(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    dangers: @[DangerousCapabilityEntry],
+    exposed_by_owners: @[NominalIdentityRef],
+    slacks: @[SlackUseEntry],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none {
+    match !out.failed {
         true -> {
             _ = |prep|::bounded_push(out, buf, "  dangerous-authority ");
             _ = |prep|::bounded_push_u64(out, buf, dangers.length);
@@ -603,6 +630,35 @@ public machine render_native_execution(
 )
     reaches none {
     match !out.failed && operations.length > 0u64 {
+        true ->
+            match !out.measure_only {
+                true -> {
+                    mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
+                    render_native_execution_inner(@mutable probe, buf, operations, providers, native_bindings, call_paths, call_steps, display_entries, pool);
+                    match probe.failed {
+                        true -> fail_out(out, probe.error_code),
+                        false -> render_native_execution_inner(out, buf, operations, providers, native_bindings, call_paths, call_steps, display_entries, pool)
+                    }
+                },
+                false -> render_native_execution_inner(out, buf, operations, providers, native_bindings, call_paths, call_steps, display_entries, pool)
+            },
+        false -> {}
+    }
+}
+
+machine render_native_execution_inner(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    operations: @[NativeExecutionOperationRow],
+    providers: @[SelectedProviderBindingRow],
+    native_bindings: @[NativeBindingRow],
+    call_paths: @[CallPathSlice],
+    call_steps: @[NominalIdentityRef],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none {
+    match !out.failed && operations.length > 0u64 {
         true -> {
             _ = |prep|::bounded_push(out, buf, "  native-execution ");
             _ = |prep|::bounded_push_u64(out, buf, operations.length);
@@ -750,8 +806,101 @@ machine atom_in_slice(
     }
 }
 
+machine all_unsafe_dependency_targets_present(
+    edges: @[UnsafeDependencyEdgeRow],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    edge_index: u64
+) -> bool
+    requires edge_index <= edges.length
+    reaches none
+    terminates by edges.length - edge_index {
+    transition edge_index < edges.length {
+        true -> {
+            let target_idx: u64 = |prep|::find_package_display_entry_by_digest(display_entries, @edges[edge_index].target_digest);
+            transition target_idx >= display_entries.length {
+                true -> false,
+                false -> all_unsafe_dependency_targets_present(edges, display_entries, edge_index + 1u64)
+            }
+        },
+        false -> true
+    }
+}
+
 // Mirrors `policy.rs::unsafe_authority`.
 public machine render_unsafe_authority(
+    out: @mutable |prep|::BoundedOutput,
+    buf: @mutable [u8],
+    enabled_atoms: @[|ren|::TextSpan],
+    dependency_edges: @[UnsafeDependencyEdgeRow],
+    atom_spans: @[|ren|::TextSpan],
+    findings: @[UnsafeFindingRow],
+    origins: @[UnsafeOriginRow],
+    admission_paths: @[UnsafeAdmissionPathRow],
+    call_steps: @[NominalIdentityRef],
+    display_entries: @[|prep|::PackageDisplayEntry],
+    pool: @[u8]
+)
+    reaches none {
+    match !out.failed && (findings.length > 0u64 || enabled_atoms.length > 0u64 || dependency_edges.length > 0u64) {
+        true ->
+            match !all_unsafe_dependency_targets_present(dependency_edges, display_entries, 0u64) {
+                true -> fail_out(out, REPORT_ERR_MISSING_UNSAFE_DEPENDENCY_TARGET),
+                false ->
+                    match !out.measure_only {
+                        true -> {
+                            mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
+                            render_unsafe_authority_inner(
+                                @mutable probe,
+                                buf,
+                                enabled_atoms,
+                                dependency_edges,
+                                atom_spans,
+                                findings,
+                                origins,
+                                admission_paths,
+                                call_steps,
+                                display_entries,
+                                pool
+                            );
+                            match probe.failed {
+                                true -> fail_out(out, probe.error_code),
+                                false ->
+                                    render_unsafe_authority_inner(
+                                        out,
+                                        buf,
+                                        enabled_atoms,
+                                        dependency_edges,
+                                        atom_spans,
+                                        findings,
+                                        origins,
+                                        admission_paths,
+                                        call_steps,
+                                        display_entries,
+                                        pool
+                                    )
+                            }
+                        },
+                        false ->
+                            render_unsafe_authority_inner(
+                                out,
+                                buf,
+                                enabled_atoms,
+                                dependency_edges,
+                                atom_spans,
+                                findings,
+                                origins,
+                                admission_paths,
+                                call_steps,
+                                display_entries,
+                                pool
+                            )
+                    }
+            },
+        false -> {}
+    }
+}
+
+machine render_unsafe_authority_inner(
     out: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     enabled_atoms: @[|ren|::TextSpan],

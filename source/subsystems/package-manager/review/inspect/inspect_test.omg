@@ -3901,3 +3901,416 @@ public machine test_rendering_control_escaping_and_atomic_no_partial_writes(
         }
     };
 }
+
+public machine test_policy_renderers_atomicity_and_escaping_hardening(
+    bufs: @mutable ReviewInspectTestBufs
+)
+    satisfies ReviewInspectTests::run
+    crashes? Trap {
+    // 1. Native binding summary: escape_ascii parity on `'`, NUL, LF, 0x7f, 0xff.
+    // Pool: "req"(0..3) + "a'\0\n\x7f\xff"(3..9) + "s"(9..10) + "prod"(10..14)
+    mutable nat_pool: [u8; 14];
+    nat_pool[0u64] = 114u8;
+    nat_pool[1u64] = 101u8;
+    nat_pool[2u64] = 113u8;
+    nat_pool[3u64] = 97u8;
+    nat_pool[4u64] = 39u8;
+    nat_pool[5u64] = 0u8;
+    nat_pool[6u64] = 10u8;
+    nat_pool[7u64] = 127u8;
+    nat_pool[8u64] = 255u8;
+    nat_pool[9u64] = 115u8;
+    nat_pool[10u64] = 112u8;
+    nat_pool[11u64] = 114u8;
+    nat_pool[12u64] = 111u8;
+    nat_pool[13u64] = 100u8;
+
+    let empty_sp: |ren|::TextSpan = |ren|::TextSpan { start: 0u64, len: 0u64 };
+    let bad_sp: |ren|::TextSpan = |ren|::TextSpan { start: 10u64, len: 10u64 };
+    let nat_ok: |pol|::NativeBindingRenderInput = |pol|::NativeBindingRenderInput {
+        requirement_name: |ren|::TextSpan { start: 0u64, len: 3u64 },
+        app_kind: |pol|::NATIVE_APP_CONCRETE_PLAIN,
+        calling_plan_count: 0u64,
+        binding_kind: |pol|::NATIVE_BIND_PE_BY_NAME,
+        primary_text: |ren|::TextSpan { start: 3u64, len: 6u64 },
+        secondary_text: |ren|::TextSpan { start: 9u64, len: 1u64 },
+        tertiary_text: empty_sp,
+        numeric_value: 0u64,
+        has_producer: true,
+        producer_name: |ren|::TextSpan { start: 10u64, len: 4u64 }
+    };
+    let empty_angles: [|ren|::TextSpan; 0] = [];
+    mutable bo_esc: |prep|::BoundedOutput = |prep|::bounded_output_new(512u64);
+    assert_true(|pol|::render_native_binding_summary(@mutable bo_esc, @mutable bufs.out_buf[0u64..512u64], @nat_ok, @empty_angles[..], @nat_pool[..]) == |pol|::POLICY_RENDER_OK);
+    // Expected: `  native binding req -> DLL "a\'\x00\n\x7f\xff" export "s"\n    supplied by prod\n` (80 bytes)
+    let exp_esc: [u8; 80] = "  native binding req -> DLL \"a\\'\\x00\\n\\x7f\\xff\" export \"s\"\n    supplied by prod\n";
+    assert_true(bo_esc.writer.len == 80u64);
+    assert_true(|ren|::bytes_eq(@bufs.out_buf[0u64..80u64], @exp_esc[..]));
+
+    // 1-byte-short fails atomically without touching sentinel bytes; exact-fit succeeds.
+    fill_sentinel_bytes(@mutable bufs.out_buf[0u64..128u64], 165u8, 0u64);
+    mutable bo_short: |prep|::BoundedOutput = |prep|::bounded_output_new(79u64);
+    assert_true(|pol|::render_native_binding_summary(@mutable bo_short, @mutable bufs.out_buf[0u64..128u64], @nat_ok, @empty_angles[..], @nat_pool[..]) == |pol|::POLICY_RENDER_ERR_BYTE_LIMIT);
+    assert_true(bo_short.failed && bo_short.error_code == |prep|::REPORT_ERR_BYTE_LIMIT && bo_short.writer.len == 0u64);
+    assert_true(all_bytes_equal(@bufs.out_buf[0u64..128u64], 165u8, 0u64));
+
+    mutable bo_exact: |prep|::BoundedOutput = |prep|::bounded_output_new(80u64);
+    assert_true(|pol|::render_native_binding_summary(@mutable bo_exact, @mutable bufs.out_buf[0u64..128u64], @nat_ok, @empty_angles[..], @nat_pool[..]) == |pol|::POLICY_RENDER_OK);
+    assert_true(bo_exact.writer.len == 80u64 && |ren|::bytes_eq(@bufs.out_buf[0u64..80u64], @exp_esc[..]));
+
+    // Semantic and invalid-span errors take precedence over tight byte limit and leave sentinel untouched.
+    fill_sentinel_bytes(@mutable bufs.out_buf[0u64..128u64], 165u8, 0u64);
+    mutable nat_bad_span: |pol|::NativeBindingRenderInput = nat_ok;
+    nat_bad_span.primary_text = bad_sp;
+    mutable bo_tiny: |prep|::BoundedOutput = |prep|::bounded_output_new(4u64);
+    assert_true(|pol|::render_native_binding_summary(@mutable bo_tiny, @mutable bufs.out_buf[0u64..128u64], @nat_bad_span, @empty_angles[..], @nat_pool[..]) == |pol|::POLICY_RENDER_ERR_INVALID_SPAN);
+    assert_true(!bo_tiny.failed && bo_tiny.writer.len == 0u64);
+    assert_true(all_bytes_equal(@bufs.out_buf[0u64..128u64], 165u8, 0u64));
+
+    mutable nat_bad_prod_span: |pol|::NativeBindingRenderInput = nat_ok;
+    nat_bad_prod_span.producer_name = bad_sp;
+    assert_true(|pol|::render_native_binding_summary(
+        @mutable bo_tiny,
+        @mutable bufs.out_buf[0u64..128u64],
+        @nat_bad_prod_span,
+        @empty_angles[..],
+        @nat_pool[..]
+    ) == |pol|::POLICY_RENDER_ERR_INVALID_SPAN);
+    assert_true(!bo_tiny.failed && bo_tiny.writer.len == 0u64);
+
+    mutable nat_bad_app: |pol|::NativeBindingRenderInput = nat_ok;
+    nat_bad_app.app_kind = 9u8;
+    assert_true(|pol|::render_native_binding_summary(@mutable bo_tiny, @mutable bufs.out_buf[0u64..128u64], @nat_bad_app, @empty_angles[..], @nat_pool[..]) == |pol|::POLICY_RENDER_ERR_UNRECOGNIZED_BINDING);
+    assert_true(!bo_tiny.failed && bo_tiny.writer.len == 0u64);
+
+    mutable nat_no_prod: |pol|::NativeBindingRenderInput = nat_ok;
+    nat_no_prod.has_producer = false;
+    assert_true(|pol|::render_native_binding_summary(@mutable bo_tiny, @mutable bufs.out_buf[0u64..128u64], @nat_no_prod, @empty_angles[..], @nat_pool[..]) == |pol|::POLICY_RENDER_ERR_MISSING_PRODUCER);
+    assert_true(!bo_tiny.failed && bo_tiny.writer.len == 0u64);
+    assert_true(all_bytes_equal(@bufs.out_buf[0u64..128u64], 165u8, 0u64));
+
+    // 2. Domain use sites & findings: INVALID_SPAN no longer swallowed; 1-byte-short preserves sentinel.
+    let bad_uses: [|pol|::DomainUseSiteRow; 1] = [|pol|::DomainUseSiteRow { position: |pol|::USE_POS_PARAMETER, owner_name: bad_sp, at_boundary_or_service: true }];
+    let bad_dom_flags: |pol|::DomainFindingFlags = |pol|::render_domain_uses_and_findings(
+        @mutable bo_tiny,
+        @mutable bufs.out_buf[0u64..128u64],
+        false,
+        true,
+        @bad_uses[..],
+        @nat_pool[..]
+    );
+    assert_true(bad_dom_flags.status == |pol|::POLICY_RENDER_ERR_INVALID_SPAN && !bo_tiny.failed && bo_tiny.writer.len == 0u64);
+    assert_true(all_bytes_equal(@bufs.out_buf[0u64..128u64], 165u8, 0u64));
+
+    let good_uses: [|pol|::DomainUseSiteRow; 1] = [|pol|::DomainUseSiteRow { position: |pol|::USE_POS_FIELD, owner_name: |ren|::TextSpan { start: 0u64, len: 3u64 }, at_boundary_or_service: true }];
+    mutable bo_dom_full: |prep|::BoundedOutput = |prep|::bounded_output_new(512u64);
+    let dom_full_flags: |pol|::DomainFindingFlags = |pol|::render_domain_uses_and_findings(
+        @mutable bo_dom_full,
+        @mutable bufs.secondary_out_buf[0u64..512u64],
+        false,
+        false,
+        @good_uses[..],
+        @nat_pool[..]
+    );
+    assert_true(dom_full_flags.status == |pol|::POLICY_RENDER_OK && dom_full_flags.unrestricted_at_boundary && !dom_full_flags.downgraded_from_restricted);
+    match bo_dom_full.writer.len > 1u64 && bo_dom_full.writer.len < 256u64 {
+        true -> {
+            fill_sentinel_bytes(@mutable bufs.out_buf[0u64..256u64], 165u8, 0u64);
+            mutable bo_dom_short: |prep|::BoundedOutput = |prep|::bounded_output_new(bo_dom_full.writer.len - 1u64);
+            let dom_short_flags: |pol|::DomainFindingFlags = |pol|::render_domain_uses_and_findings(
+                @mutable bo_dom_short,
+                @mutable bufs.out_buf[0u64..256u64],
+                false,
+                false,
+                @good_uses[..],
+                @nat_pool[..]
+            );
+            assert_true(dom_short_flags.status == |pol|::POLICY_RENDER_ERR_BYTE_LIMIT && bo_dom_short.failed && bo_dom_short.writer.len == 0u64);
+            assert_true(all_bytes_equal(@bufs.out_buf[0u64..256u64], 165u8, 0u64));
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // 3. render_reach_line & render_invocations_line: INVALID_SPAN & atomic 1-byte-short.
+    let bad_svcs: [|ren|::TextSpan; 1] = [bad_sp];
+    fill_sentinel_bytes(@mutable bufs.out_buf[0u64..128u64], 165u8, 0u64);
+    assert_true(|pol|::render_reach_line(@mutable bo_tiny, @mutable bufs.out_buf[0u64..128u64], "reach", true, @bad_svcs[..], "none", @nat_pool[..]) == |pol|::POLICY_RENDER_ERR_INVALID_SPAN);
+    assert_true(!bo_tiny.failed && bo_tiny.writer.len == 0u64 && all_bytes_equal(@bufs.out_buf[0u64..128u64], 165u8, 0u64));
+
+    let bad_invs: [|pol|::InvocationRenderRow; 1] = [|pol|::InvocationRenderRow { kind: |pol|::INVOC_PROJECTED_PARAMETER, parameter_ordinal: 1u64, text: bad_sp }];
+    assert_true(|pol|::render_invocations_line(@mutable bo_tiny, @mutable bufs.out_buf[0u64..128u64], "inv", true, @bad_invs[..], "none", @nat_pool[..]) == |pol|::POLICY_RENDER_ERR_INVALID_SPAN);
+    assert_true(!bo_tiny.failed && bo_tiny.writer.len == 0u64 && all_bytes_equal(@bufs.out_buf[0u64..128u64], 165u8, 0u64));
+
+    let good_svcs: [|ren|::TextSpan; 1] = [|ren|::TextSpan { start: 0u64, len: 3u64 }];
+    // "    reach req\n" = 14 bytes
+    mutable bo_r_short: |prep|::BoundedOutput = |prep|::bounded_output_new(13u64);
+    assert_true(|pol|::render_reach_line(@mutable bo_r_short, @mutable bufs.out_buf[0u64..128u64], "reach", true, @good_svcs[..], "none", @nat_pool[..]) == |pol|::POLICY_RENDER_ERR_BYTE_LIMIT);
+    assert_true(bo_r_short.failed && bo_r_short.writer.len == 0u64 && all_bytes_equal(@bufs.out_buf[0u64..128u64], 165u8, 0u64));
+
+    // 4. render_unsafe_authority: missing target takes precedence over tight limit and preserves sentinel; 1-byte-short atomic.
+    let miss_digest: [u8; 32] = inspect_make_digest(204u8);
+    let edge_miss: [|par|::UnsafeDependencyEdgeRow; 1] = [|par|::UnsafeDependencyEdgeRow { alias: |ren|::TextSpan { start: 0u64, len: 3u64 }, target_digest: miss_digest, admit_atom_offset: 0u64, admit_atom_count: 0u64 }];
+    let empty_atoms: [|ren|::TextSpan; 0] = [];
+    let empty_findings: [|par|::UnsafeFindingRow; 0] = [];
+    let empty_origins: [|par|::UnsafeOriginRow; 0] = [];
+    let empty_paths: [|par|::UnsafeAdmissionPathRow; 0] = [];
+    let empty_steps: [|par|::NominalIdentityRef; 0] = [];
+    let empty_entries: [|prep|::PackageDisplayEntry; 0] = [];
+    fill_sentinel_bytes(@mutable bufs.out_buf[0u64..128u64], 165u8, 0u64);
+    mutable bo_uns_miss: |prep|::BoundedOutput = |prep|::bounded_output_new(4u64);
+    |par|::render_unsafe_authority(
+        @mutable bo_uns_miss,
+        @mutable bufs.out_buf[0u64..128u64],
+        @empty_atoms[..],
+        @edge_miss[..],
+        @empty_atoms[..],
+        @empty_findings[..],
+        @empty_origins[..],
+        @empty_paths[..],
+        @empty_steps[..],
+        @empty_entries[..],
+        @nat_pool[..]
+    );
+    assert_true(bo_uns_miss.failed && bo_uns_miss.error_code == |par|::REPORT_ERR_MISSING_UNSAFE_DEPENDENCY_TARGET && bo_uns_miss.writer.len == 0u64);
+    assert_true(all_bytes_equal(@bufs.out_buf[0u64..128u64], 165u8, 0u64));
+
+    // 5. render_contracts: 1-byte-short preserves sentinel, exact-fit succeeds.
+    let contracts_one: [|ren|::TextSpan; 1] = [|ren|::TextSpan { start: 0u64, len: 3u64 }];
+    // "    contract req\n" = 17 bytes
+    fill_sentinel_bytes(@mutable bufs.out_buf[0u64..128u64], 165u8, 0u64);
+    mutable bo_con_short: |prep|::BoundedOutput = |prep|::bounded_output_new(16u64);
+    |psr|::render_contracts(@mutable bo_con_short, @mutable bufs.out_buf[0u64..128u64], @contracts_one[..], @nat_pool[..]);
+    assert_true(bo_con_short.failed && bo_con_short.error_code == |prep|::REPORT_ERR_BYTE_LIMIT && bo_con_short.writer.len == 0u64);
+    assert_true(all_bytes_equal(@bufs.out_buf[0u64..128u64], 165u8, 0u64));
+
+    mutable bo_con_exact: |prep|::BoundedOutput = |prep|::bounded_output_new(17u64);
+    |psr|::render_contracts(@mutable bo_con_exact, @mutable bufs.out_buf[0u64..128u64], @contracts_one[..], @nat_pool[..]);
+    assert_true(!bo_con_exact.failed && bo_con_exact.writer.len == 17u64);
+    assert_true(|ren|::bytes_eq(@bufs.out_buf[0u64..17u64], "    contract req\n"));
+
+    // 6. render_policy_baseline: verbose missing canonical text fails atomically even on tight limit,
+    //    and trailing CR without LF at EOF is preserved like Rust `str::lines()`.
+    let base_pool: [u8; 10] = "pkgL1\r\nL2\r";
+    mutable hdr: |pbr|::PolicyBaselineHeader = |pbr|::PolicyBaselineHeader {
+        label: |ren|::TextSpan { start: 0u64, len: 3u64 },
+        public_data_count: 0u64,
+        public_conformance_count: 0u64,
+        public_proposition_count: 0u64,
+        semantic_dependency_count: 0u64,
+        verbose: true,
+        has_canonical_policy_text: false,
+        canonical_policy_text: |ren|::TextSpan { start: 3u64, len: 7u64 }
+    };
+    let empty_aliases: [|pbr|::PublicTypeAliasRow; 0] = [];
+    let empty_mdefs: [|pbr|::MathematicalDefinitionRow; 0] = [];
+    let empty_doms: [|psr|::DomainShapeRow; 0] = [];
+    let empty_ddigs: [|pbr|::DomainRestrictedDigestRef; 0] = [];
+    let empty_sorted: [[u8; 32]; 0] = [];
+    let empty_routes: [|psr|::DomainEstablishmentRouteRow; 0] = [];
+    let empty_dplans: [|psr|::DomainAccessPlanRow; 0] = [];
+    let empty_drules: [|psr|::DomainAccessCallerRuleRow; 0] = [];
+    let empty_dcallers: [|psr|::DomainAccessCallerEntry; 0] = [];
+    let empty_dobs: [|psr|::DomainObservationRow; 0] = [];
+    let empty_datoms: [|psr|::DomainRequirementAtomRow; 0] = [];
+    let empty_duses: [|psr|::DomainUseSiteIdentityRow; 0] = [];
+    let empty_calls: [|psr|::PolicyCallableRow; 0] = [];
+    let empty_traits: [|pbr|::PublicTraitRow; 0] = [];
+    let empty_treqs: [|pbr|::TraitRequirementRow; 0] = [];
+    let empty_ops: [|pbr|::PublicOperatorRow; 0] = [];
+    let empty_dangers: [|par|::DangerousCapabilityEntry; 0] = [];
+    let empty_slacks: [|par|::SlackUseEntry; 0] = [];
+    let empty_exts: [|pbr|::ExternalSupplyRow; 0] = [];
+    let empty_nbinds: [|pbr|::PolicyNativeBindingRow; 0] = [];
+    let empty_pplans: [|psr|::ProviderPlanRow; 0] = [];
+    let empty_pbinds: [|psr|::ProviderPlanBindingRow; 0] = [];
+    let empty_pfams: [|psr|::ProviderFamilyRow; 0] = [];
+    let empty_pcoords: [|psr|::ProviderFamilyCoordinateRow; 0] = [];
+    let empty_tsvc: [|pbr|::TerminalPermissionServiceRow; 0] = [];
+    let empty_tperm: [|pbr|::TerminalPermissionEntryRow; 0] = [];
+    let empty_meths: [|psr|::ServiceMethodRow; 0] = [];
+    let empty_svcs_ref: [|par|::ServiceIdentityRef; 0] = [];
+    let empty_invs_ref: [|psr|::SynchronousInvocationRef; 0] = [];
+    let empty_flows: [|psr|::CapabilityFlowRow; 0] = [];
+    let empty_insts: [|psr|::UnresolvedInstallationRow; 0] = [];
+    let empty_cands: [|psr|::OpaqueCandidateRow; 0] = [];
+    let empty_sels: [|psr|::OpaqueSelectionRow; 0] = [];
+    let empty_dems: [|psr|::OpaqueDemandRow; 0] = [];
+    let empty_carr: [|pbr|::CarriedTypeDependencyRow; 0] = [];
+    let empty_bdem: [|pbr|::BoundaryDemandRow; 0] = [];
+    let empty_breal: [|pbr|::BoundaryRealizationRow; 0] = [];
+
+    fill_sentinel_bytes(@mutable bufs.out_buf[0u64..1024u64], 165u8, 0u64);
+    mutable bo_base_miss: |prep|::BoundedOutput = |prep|::bounded_output_new(4u64);
+    |pbr|::render_policy_baseline(
+        @mutable bo_base_miss,
+        @mutable bufs.out_buf[0u64..1024u64],
+        @hdr,
+        @empty_aliases[..],
+        @empty_mdefs[..],
+        @empty_doms[..],
+        @empty_ddigs[..],
+        @empty_sorted[..],
+        @empty_routes[..],
+        @empty_dplans[..],
+        @empty_drules[..],
+        @empty_dcallers[..],
+        @empty_dobs[..],
+        @empty_datoms[..],
+        @empty_atoms[..],
+        @empty_duses[..],
+        @empty_steps[..],
+        @empty_calls[..],
+        @empty_traits[..],
+        @empty_treqs[..],
+        @empty_ops[..],
+        @empty_dangers[..],
+        @empty_steps[..],
+        @empty_slacks[..],
+        @empty_exts[..],
+        @empty_nbinds[..],
+        @empty_atoms[..],
+        @empty_pplans[..],
+        @empty_pbinds[..],
+        @empty_pfams[..],
+        @empty_pcoords[..],
+        @empty_tsvc[..],
+        @empty_tperm[..],
+        @empty_meths[..],
+        @empty_svcs_ref[..],
+        @empty_invs_ref[..],
+        @empty_flows[..],
+        @empty_insts[..],
+        @empty_atoms[..],
+        @empty_steps[..],
+        @empty_cands[..],
+        @empty_sels[..],
+        @empty_dems[..],
+        @empty_carr[..],
+        @empty_bdem[..],
+        @empty_breal[..],
+        @empty_entries[..],
+        @base_pool[..]
+    );
+    assert_true(bo_base_miss.failed && bo_base_miss.error_code == |pbr|::REPORT_ERR_POLICY_RENDER_FAILED && bo_base_miss.writer.len == 0u64);
+    assert_true(all_bytes_equal(@bufs.out_buf[0u64..1024u64], 165u8, 0u64));
+
+    // Provide canonical policy text `"L1\r\nL2\r"`: verify `\r\n` strips CR, trailing `\r` is preserved,
+    // and 1-byte-short leaves sentinel untouched.
+    hdr.has_canonical_policy_text = true;
+    mutable bo_base_ok: |prep|::BoundedOutput = |prep|::bounded_output_new(1024u64);
+    |pbr|::render_policy_baseline(
+        @mutable bo_base_ok,
+        @mutable bufs.secondary_out_buf[0u64..1024u64],
+        @hdr,
+        @empty_aliases[..],
+        @empty_mdefs[..],
+        @empty_doms[..],
+        @empty_ddigs[..],
+        @empty_sorted[..],
+        @empty_routes[..],
+        @empty_dplans[..],
+        @empty_drules[..],
+        @empty_dcallers[..],
+        @empty_dobs[..],
+        @empty_datoms[..],
+        @empty_atoms[..],
+        @empty_duses[..],
+        @empty_steps[..],
+        @empty_calls[..],
+        @empty_traits[..],
+        @empty_treqs[..],
+        @empty_ops[..],
+        @empty_dangers[..],
+        @empty_steps[..],
+        @empty_slacks[..],
+        @empty_exts[..],
+        @empty_nbinds[..],
+        @empty_atoms[..],
+        @empty_pplans[..],
+        @empty_pbinds[..],
+        @empty_pfams[..],
+        @empty_pcoords[..],
+        @empty_tsvc[..],
+        @empty_tperm[..],
+        @empty_meths[..],
+        @empty_svcs_ref[..],
+        @empty_invs_ref[..],
+        @empty_flows[..],
+        @empty_insts[..],
+        @empty_atoms[..],
+        @empty_steps[..],
+        @empty_cands[..],
+        @empty_sels[..],
+        @empty_dems[..],
+        @empty_carr[..],
+        @empty_bdem[..],
+        @empty_breal[..],
+        @empty_entries[..],
+        @base_pool[..]
+    );
+    assert_true(!bo_base_ok.failed);
+    match bo_base_ok.writer.len > 1u64 && bo_base_ok.writer.len < 1024u64 {
+        true -> {
+            assert_true(inspect_contains_bytes(@bufs.secondary_out_buf[0u64..bo_base_ok.writer.len], "  complete canonical policy:\n  L1\n  L2\r\n"));
+            fill_sentinel_bytes(@mutable bufs.out_buf[0u64..1024u64], 165u8, 0u64);
+            mutable bo_base_short: |prep|::BoundedOutput = |prep|::bounded_output_new(bo_base_ok.writer.len - 1u64);
+            |pbr|::render_policy_baseline(
+                @mutable bo_base_short,
+                @mutable bufs.out_buf[0u64..1024u64],
+                @hdr,
+                @empty_aliases[..],
+                @empty_mdefs[..],
+                @empty_doms[..],
+                @empty_ddigs[..],
+                @empty_sorted[..],
+                @empty_routes[..],
+                @empty_dplans[..],
+                @empty_drules[..],
+                @empty_dcallers[..],
+                @empty_dobs[..],
+                @empty_datoms[..],
+                @empty_atoms[..],
+                @empty_duses[..],
+                @empty_steps[..],
+                @empty_calls[..],
+                @empty_traits[..],
+                @empty_treqs[..],
+                @empty_ops[..],
+                @empty_dangers[..],
+                @empty_steps[..],
+                @empty_slacks[..],
+                @empty_exts[..],
+                @empty_nbinds[..],
+                @empty_atoms[..],
+                @empty_pplans[..],
+                @empty_pbinds[..],
+                @empty_pfams[..],
+                @empty_pcoords[..],
+                @empty_tsvc[..],
+                @empty_tperm[..],
+                @empty_meths[..],
+                @empty_svcs_ref[..],
+                @empty_invs_ref[..],
+                @empty_flows[..],
+                @empty_insts[..],
+                @empty_atoms[..],
+                @empty_steps[..],
+                @empty_cands[..],
+                @empty_sels[..],
+                @empty_dems[..],
+                @empty_carr[..],
+                @empty_bdem[..],
+                @empty_breal[..],
+                @empty_entries[..],
+                @base_pool[..]
+            );
+            assert_true(bo_base_short.failed && bo_base_short.error_code == |prep|::REPORT_ERR_BYTE_LIMIT && bo_base_short.writer.len == 0u64);
+            assert_true(all_bytes_equal(@bufs.out_buf[0u64..1024u64], 165u8, 0u64));
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
