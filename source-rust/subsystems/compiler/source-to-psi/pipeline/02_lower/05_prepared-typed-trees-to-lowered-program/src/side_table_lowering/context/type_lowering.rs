@@ -1152,6 +1152,7 @@ impl<'a> SideTableContext<'a> {
                     machine,
                     scalar,
                     SymbolId::new(symbol).ok_or_else(unsupported)?,
+                    constraint.arguments,
                 )?
             {
                 qualification.domains = qualification
