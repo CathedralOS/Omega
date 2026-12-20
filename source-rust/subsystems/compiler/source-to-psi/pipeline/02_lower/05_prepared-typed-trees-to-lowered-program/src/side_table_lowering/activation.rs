@@ -185,11 +185,8 @@ fn identity_from_type_arg(
         .ok_or("activation type argument missing type row")?;
     match row.kind {
         TypeKind::Unit => Ok(bare(TypeForm::Unit)),
-        TypeKind::Bool if row.is_truth_only_boolean() => {
-            terminal_semantics::calls::owned_activation::scalar_identity(ScalarType::Boolean)
-                .ok_or("missing bool identity")
-        }
-        TypeKind::Bool => Err("activation does not yet preserve a Boolean storage width"),
+        TypeKind::Bool => super::boundary_boolean_identity(&context.typed.type_pool, type_id)
+            .ok_or("invalid activation Boolean type argument"),
         TypeKind::Int => {
             let integer = context
                 .integer_type(type_id)
@@ -1671,8 +1668,8 @@ fn activation_boolean_argument_identity_preserves_both_width_words() {
     assert_eq!(truth, compiler_type_identity("bool"));
     assert_eq!(narrow, compiler_type_identity("bool8"));
     assert_eq!(full, compiler_type_identity("bool4294967304"));
-    let (_, declared, issued) = publication_types("Sender", &narrow, 0);
-    let (_, wide_declared, wide_issued) = publication_types("Sender", &full, 0);
+    let (_, declared, issued) = publication_types("RequestRole", &narrow, 0);
+    let (_, wide_declared, wide_issued) = publication_types("RequestRole", &full, 0);
     assert_ne!(declared, wide_declared);
     assert_ne!(issued, wide_issued);
 }

@@ -4282,6 +4282,77 @@ fn resolve_side_table_numeric_intrinsic(
     validate_signature(meaning)
 }
 
+// A type argument contributes its identity even when no value of that
+// type crosses the boundary. Keep all width bits in the compiler atom.
+fn boundary_boolean_identity(
+    pool: &typed_trees::side_table::TypePool,
+    ty: typed_trees::side_table::TypeId,
+) -> Option<String> {
+    if pool.kind(ty)? != typed_trees::side_table::TypeKind::Bool {
+        return None;
+    }
+    Some(application_identity::type_identity::compiler_type_identity(
+        &pool.scalar_name(ty)?,
+    ))
+}
+
+fn boundary_method_operands(
+    pool: &typed_trees::side_table::TypePool,
+    type_args: &[u32],
+    const_overrides: &[(usize, u64)],
+) -> Option<Vec<(semantic_vocabulary::CallingOperandKind, String)>> {
+    use application_identity::type_identity::{
+        compiler_type_identity,
+        encoding::{atom, compound},
+        vocabulary::{IndexForm, TypeForm},
+    };
+    use semantic_vocabulary::CallingOperandKind;
+    use typed_trees::side_table::TypeId;
+
+    let total = type_args.len().max(
+        const_overrides
+            .iter()
+            .map(|&(slot, _)| slot + 1)
+            .max()
+            .unwrap_or(0),
+    );
+    if total == 0 {
+        return None;
+    }
+    let mut operands = Vec::with_capacity(total);
+    for slot in 0..total {
+        let ty = type_args.get(slot).copied().and_then(TypeId::new);
+        let constant = const_overrides
+            .iter()
+            .find_map(|&(index, value)| (index == slot).then_some(value))
+            .or_else(|| pool.const_u64_value(ty?));
+        if let Some(value) = constant {
+            operands.push((
+                CallingOperandKind::Const,
+                compound(
+                    TypeForm::IndexExpression,
+                    [atom(IndexForm::Integer, &value.to_string())],
+                ),
+            ));
+            continue;
+        }
+        let ty = ty?;
+        let identity = match ty {
+            TypeId::I8 => compiler_type_identity("i8"),
+            TypeId::I16 => compiler_type_identity("i16"),
+            TypeId::I32 => compiler_type_identity("i32"),
+            TypeId::I64 => compiler_type_identity("i64"),
+            TypeId::U8 => compiler_type_identity("u8"),
+            TypeId::U16 => compiler_type_identity("u16"),
+            TypeId::U32 => compiler_type_identity("u32"),
+            TypeId::U64 => compiler_type_identity("u64"),
+            _ => boundary_boolean_identity(pool, ty)?,
+        };
+        operands.push((CallingOperandKind::Type, identity));
+    }
+    Some(operands)
+}
+
 fn lower_from_side_tables_internal(
     input: SideTableLoweringInput<'_>,
     sources: Option<&source_symbol_table::source_inputs::SourceMap>,
@@ -7194,68 +7265,11 @@ fn lower_from_side_tables_internal(
         .specialized_boundary_methods
         .iter()
         .filter_map(|method| {
-            use application_identity::type_identity::{
-                compiler_type_identity,
-                encoding::{atom, compound},
-                vocabulary::{IndexForm, TypeForm},
-            };
-            use semantic_vocabulary::CallingOperandKind;
-            use typed_trees::side_table::TypeId;
-            let total = method.type_args.len().max(
-                method
-                    .const_overrides
-                    .iter()
-                    .map(|&(slot, _)| slot + 1)
-                    .max()
-                    .unwrap_or(0),
-            );
-            if total == 0 {
-                return None;
-            }
-            let mut operands = Vec::with_capacity(total);
-            for slot in 0..total {
-                if let Some(&(_, value)) =
-                    method.const_overrides.iter().find(|&&(ci, _)| ci == slot)
-                {
-                    operands.push((
-                        CallingOperandKind::Const,
-                        compound(
-                            TypeForm::IndexExpression,
-                            [atom(IndexForm::Integer, &value.to_string())],
-                        ),
-                    ));
-                    continue;
-                }
-                let raw = method.type_args.get(slot).copied().unwrap_or(0);
-                let ty_id = TypeId::new(raw)?;
-                if let Some(value) = context.typed.type_pool.const_u64_value(ty_id) {
-                    operands.push((
-                        CallingOperandKind::Const,
-                        compound(
-                            TypeForm::IndexExpression,
-                            [atom(IndexForm::Integer, &value.to_string())],
-                        ),
-                    ));
-                    continue;
-                }
-                let prim = match ty_id {
-                    TypeId::BOOL => Some("bool"),
-                    TypeId::I8 => Some("i8"),
-                    TypeId::I16 => Some("i16"),
-                    TypeId::I32 => Some("i32"),
-                    TypeId::I64 => Some("i64"),
-                    TypeId::U8 => Some("u8"),
-                    TypeId::U16 => Some("u16"),
-                    TypeId::U32 => Some("u32"),
-                    TypeId::U64 => Some("u64"),
-                    _ => None,
-                };
-                if let Some(name) = prim {
-                    operands.push((CallingOperandKind::Type, compiler_type_identity(name)));
-                    continue;
-                }
-                return None;
-            }
+            let operands = boundary_method_operands(
+                &context.typed.type_pool,
+                &method.type_args,
+                &method.const_overrides,
+            )?;
             Some((method.boundary_id, operands))
         })
         .collect();
