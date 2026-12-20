@@ -1,0 +1,89 @@
+public const WATCHDOG_SECONDS: u64 = 300;
+public const STATUS_ILLEGAL_INSTRUCTION: u32 = 0xC000001Du32;
+public const NTSTATUS_ERROR_CLASS_MASK: u32 = 0xC0u32;
+
+public data RawExitStatus [copy] {
+    case Unknown;
+    case Exited(code: u32);
+    case Signaled(signal: u32);
+}
+
+public data ReducedStatus [copy] {
+    case Valid(value: u32);
+    case Invalid;
+}
+
+public machine reduce_exit_status(
+    status: RawExitStatus
+) -> ReducedStatus
+    reaches none {
+    transition status {
+        RawExitStatus::Exited { code } -> ReducedStatus::Valid { value: reduce_exit_code(code) },
+        RawExitStatus::Signaled { signal } -> ReducedStatus::Valid { value: 128u32 +% signal },
+        RawExitStatus::Unknown -> ReducedStatus::Invalid
+    }
+}
+
+public machine reduce_exit_code(
+    code: u32
+) -> u32
+    reaches none {
+    transition code == STATUS_ILLEGAL_INSTRUCTION {
+        true -> 132u32,
+        false -> {
+            transition (code >> 24u32) == NTSTATUS_ERROR_CLASS_MASK {
+                true -> code,
+                false -> code & 0xFFu32
+            }
+        }
+    }
+}
+
+public machine format_u32_decimal(
+    value: u32,
+    out_buf: @mutable [u8; 16]
+) -> u64
+    reaches none
+    ensures result >= 1u64 && result <= 16u64 {
+    mutable reversed: [u8; 16];
+    let digit_count: u64 = extract_digits(value, @mutable reversed, 0u64);
+    copy_reversed(@reversed, out_buf, digit_count, 0u64);
+    digit_count
+
+    machine extract_digits(
+        remaining_value: u32,
+        digits: @mutable [u8; 16],
+        count: u64
+    ) -> u64
+        requires count <= 15u64
+        ensures result >= 1u64 && result <= 16u64
+        reaches none
+        terminates by 16u64 - count {
+        let digit: u32 = remaining_value % 10u32;
+        digits[count] = (digit as u8) + 48u8;
+        let next_value: u32 = remaining_value / 10u32;
+        let next_count: u64 = count + 1u64;
+        transition next_value > 0u32 && next_count < 16u64 {
+            true -> extract_digits(next_value, digits, next_count),
+            false -> next_count
+        }
+    }
+
+    machine copy_reversed(
+        source: @[u8; 16],
+        destination: @mutable [u8; 16],
+        total: u64,
+        index: u64
+    )
+        requires total >= 1u64 && total <= 16u64 && index <= total
+        reaches none
+        terminates by total - index {
+        transition index < total {
+            true -> {
+                destination[index] = source[total - 1u64 - index];
+                copy_reversed(source, destination, total, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}

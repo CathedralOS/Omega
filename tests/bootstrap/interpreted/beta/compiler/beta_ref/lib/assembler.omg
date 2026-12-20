@@ -1,0 +1,771 @@
+// Independent reference assembler for the Beta assembly language:
+// Beta ASCII source -> raw 21-opcode Alpha bytecode tape.
+//
+// Encoding:
+// - opcode: 1 byte (0x00..0x14)
+// - register operand: 1 byte (`rH` or `rHH`, lowercase hex)
+// - word/address operand: 8 bytes little-endian (`0xH...`, 1..16 lowercase hex digits)
+// - `0xH...:` asserts the current output byte cursor
+// - `dw 0xH...` emits an 8-byte little-endian data word
+// - `;` starts a line comment; commas are whitespace.
+
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+
+public data AssembleOutcome [copy] {
+    case Ok(written: u64);
+    case InvalidByte(offset: u64);
+    case MalformedAssertion;
+    case AddressMismatch;
+    case MissingDwOperand;
+    case MalformedDwOperand;
+    case UnknownMnemonic;
+    case MissingOperand;
+    case MalformedRegister;
+    case MalformedWord;
+    case OutputTooSmall;
+}
+
+data WordParse [copy] {
+    case Ok(value: u64);
+    case Invalid;
+}
+
+data RegParse [copy] {
+    case Ok(value: u8);
+    case Invalid;
+}
+
+data Span [copy] {
+    case Done;
+    case Token(start: u64, end: u64, next_cursor: u64);
+}
+
+data OpcodeSpec [copy] {
+    case Unknown;
+    case Spec(opcode: u8, operand_kind_0: u8, operand_kind_1: u8, operand_kind_2: u8, operand_count: u64);
+}
+
+// Operand kinds:
+// 0u8 = none, 1u8 = register ('r'), 2u8 = 64-bit word ('x')
+const KIND_NONE: u8 = 0u8;
+const KIND_REG: u8 = 1u8;
+const KIND_WORD: u8 = 2u8;
+
+machine is_allowed_source_byte(
+    byte_value: u8
+) -> bool
+    reaches none {
+    byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8 || (byte_value >= 32u8 && byte_value <= 126u8)
+}
+
+machine find_invalid_source_byte(
+    source: @[u8],
+    offset: u64
+) -> u64
+    requires offset <= source.length
+    reaches none
+    terminates by source.length - offset {
+    transition offset >= source.length {
+        true -> source.length,
+        false -> {
+            match is_allowed_source_byte(source[offset]) {
+                false -> offset,
+                true -> find_invalid_source_byte(source, offset + 1u64)
+            }
+        }
+    }
+}
+
+machine is_delimiter_byte(
+    byte_value: u8
+) -> bool
+    reaches none {
+    byte_value == 32u8 || byte_value == 9u8 || byte_value == 13u8 || byte_value == 10u8 || byte_value == 44u8
+}
+
+machine skip_to_line_end(
+    source: @[u8],
+    cursor: u64
+) -> u64
+    requires cursor <= source.length
+    reaches none
+    terminates by source.length - cursor {
+    transition cursor >= source.length {
+        true -> cursor,
+        false -> {
+            let byte_value: u8 = source[cursor];
+            match byte_value == 10u8 || byte_value == 13u8 {
+                true -> cursor,
+                false -> skip_to_line_end(source, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine scan_token_end(
+    source: @[u8],
+    cursor: u64
+) -> u64
+    requires cursor <= source.length
+    reaches none
+    terminates by source.length - cursor {
+    transition cursor >= source.length {
+        true -> cursor,
+        false -> {
+            let byte_value: u8 = source[cursor];
+            match is_delimiter_byte(byte_value) || byte_value == 59u8 {
+                true -> cursor,
+                false -> scan_token_end(source, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine next_token(
+    source: @[u8],
+    cursor: u64
+) -> Span
+    requires cursor <= source.length
+    reaches none
+    terminates by source.length - cursor {
+    transition cursor >= source.length {
+        true -> Span::Done,
+        false -> {
+            let byte_value: u8 = source[cursor];
+            match is_delimiter_byte(byte_value) {
+                true -> next_token(source, cursor + 1u64),
+                false -> {
+                    match byte_value == 59u8 {
+                        true -> {
+                            let line_end: u64 = skip_to_line_end(source, cursor + 1u64);
+                            transition line_end > cursor && line_end <= source.length {
+                                true -> next_token(source, line_end),
+                                false -> Span::Done
+                            }
+                        },
+                        false -> {
+                            let token_end: u64 = scan_token_end(source, cursor);
+                            Span::Token { start: cursor, end: token_end, next_cursor: token_end }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bytes_eq_loop(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool
+    requires left.length == right.length, index <= left.length
+    reaches none
+    terminates by left.length - index {
+    transition index >= left.length {
+        true -> true,
+        false -> {
+            match left[index] == right[index] {
+                true -> bytes_eq_loop(left, right, index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine bytes_eq(
+    left: @[u8],
+    right: @[u8]
+) -> bool
+    reaches none {
+    transition left.length == right.length {
+        false -> false,
+        true -> bytes_eq_loop(left, right, 0u64)
+    }
+}
+
+machine decode_lower_hex_nibble(
+    byte_value: u8
+) -> u64
+    reaches none {
+    transition byte_value >= 48u8 && byte_value <= 57u8 {
+        true -> (byte_value - 48u8) as u64,
+        false -> {
+            transition byte_value >= 97u8 && byte_value <= 102u8 {
+                true -> (byte_value - 97u8 + 10u8) as u64,
+                false -> 255u64
+            }
+        }
+    }
+}
+
+machine parse_hex_digits(
+    digits: @[u8],
+    index: u64,
+    accumulated: u64
+) -> WordParse
+    requires index <= digits.length
+    reaches none
+    terminates by digits.length - index {
+    transition index >= digits.length {
+        true -> WordParse::Ok { value: accumulated },
+        false -> {
+            let nibble: u64 = decode_lower_hex_nibble(digits[index]);
+            transition nibble > 15u64 {
+                true -> WordParse::Invalid,
+                false -> parse_hex_digits(digits, index + 1u64, (accumulated *% 16u64) | nibble)
+            }
+        }
+    }
+}
+
+machine parse_hex_word(
+    token: @[u8]
+) -> WordParse
+    reaches none {
+    transition token.length < 3u64 || token.length > 18u64 {
+        true -> WordParse::Invalid,
+        false -> {
+            transition token[0] == 48u8 && token[1] == 120u8 {
+                false -> WordParse::Invalid,
+                true -> parse_hex_digits(@token[2..token.length], 0u64, 0u64)
+            }
+        }
+    }
+}
+
+machine parse_register(
+    token: @[u8]
+) -> RegParse
+    reaches none {
+    transition token.length < 2u64 || token.length > 3u64 {
+        true -> RegParse::Invalid,
+        false -> {
+            transition token[0] == 114u8 {
+                false -> RegParse::Invalid,
+                true -> {
+                    match parse_hex_digits(@token[1..token.length], 0u64, 0u64) {
+                        WordParse::Invalid -> RegParse::Invalid,
+                        WordParse::Ok { value } -> RegParse::Ok { value: (value & 0xFFu64) as u8 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lookup_opcode(
+    mnemonic: @[u8]
+) -> OpcodeSpec
+    reaches none {
+    transition bytes_eq(mnemonic, "halt") {
+        true -> OpcodeSpec::Spec {
+                opcode: 0x00u8,
+                operand_kind_0: KIND_REG,
+                operand_kind_1: KIND_NONE,
+                operand_kind_2: KIND_NONE,
+                operand_count: 1u64
+            },
+        false -> {
+            transition bytes_eq(mnemonic, "imm") {
+                true -> OpcodeSpec::Spec {
+                        opcode: 0x01u8,
+                        operand_kind_0: KIND_REG,
+                        operand_kind_1: KIND_WORD,
+                        operand_kind_2: KIND_NONE,
+                        operand_count: 2u64
+                    },
+                false -> {
+                    transition bytes_eq(mnemonic, "mov") {
+                        true ->
+                            OpcodeSpec::Spec {
+                                opcode: 0x02u8,
+                                operand_kind_0: KIND_REG,
+                                operand_kind_1: KIND_REG,
+                                operand_kind_2: KIND_NONE,
+                                operand_count: 2u64
+                            },
+                        false -> {
+                            transition bytes_eq(mnemonic, "add") {
+                                true ->
+                                    OpcodeSpec::Spec {
+                                        opcode: 0x03u8,
+                                        operand_kind_0: KIND_REG,
+                                        operand_kind_1: KIND_REG,
+                                        operand_kind_2: KIND_NONE,
+                                        operand_count: 2u64
+                                    },
+                                false -> {
+                                    transition bytes_eq(mnemonic, "sub") {
+                                        true ->
+                                            OpcodeSpec::Spec {
+                                                opcode: 0x04u8,
+                                                operand_kind_0: KIND_REG,
+                                                operand_kind_1: KIND_REG,
+                                                operand_kind_2: KIND_NONE,
+                                                operand_count: 2u64
+                                            },
+                                        false -> {
+                                            transition bytes_eq(mnemonic, "mul") {
+                                                true ->
+                                                    OpcodeSpec::Spec {
+                                                        opcode: 0x05u8,
+                                                        operand_kind_0: KIND_REG,
+                                                        operand_kind_1: KIND_REG,
+                                                        operand_kind_2: KIND_NONE,
+                                                        operand_count: 2u64
+                                                    },
+                                                false -> lookup_opcode_tier_two(mnemonic)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lookup_opcode_tier_two(
+    mnemonic: @[u8]
+) -> OpcodeSpec
+    reaches none {
+    transition bytes_eq(mnemonic, "div") {
+        true -> OpcodeSpec::Spec {
+                opcode: 0x06u8,
+                operand_kind_0: KIND_REG,
+                operand_kind_1: KIND_REG,
+                operand_kind_2: KIND_NONE,
+                operand_count: 2u64
+            },
+        false -> {
+            transition bytes_eq(mnemonic, "mod") {
+                true -> OpcodeSpec::Spec {
+                        opcode: 0x07u8,
+                        operand_kind_0: KIND_REG,
+                        operand_kind_1: KIND_REG,
+                        operand_kind_2: KIND_NONE,
+                        operand_count: 2u64
+                    },
+                false -> {
+                    transition bytes_eq(mnemonic, "loadb") {
+                        true ->
+                            OpcodeSpec::Spec {
+                                opcode: 0x08u8,
+                                operand_kind_0: KIND_REG,
+                                operand_kind_1: KIND_REG,
+                                operand_kind_2: KIND_NONE,
+                                operand_count: 2u64
+                            },
+                        false -> {
+                            transition bytes_eq(mnemonic, "storeb") {
+                                true ->
+                                    OpcodeSpec::Spec {
+                                        opcode: 0x09u8,
+                                        operand_kind_0: KIND_REG,
+                                        operand_kind_1: KIND_REG,
+                                        operand_kind_2: KIND_NONE,
+                                        operand_count: 2u64
+                                    },
+                                false -> {
+                                    transition bytes_eq(mnemonic, "load") {
+                                        true ->
+                                            OpcodeSpec::Spec {
+                                                opcode: 0x0Au8,
+                                                operand_kind_0: KIND_REG,
+                                                operand_kind_1: KIND_REG,
+                                                operand_kind_2: KIND_NONE,
+                                                operand_count: 2u64
+                                            },
+                                        false -> {
+                                            transition bytes_eq(mnemonic, "store") {
+                                                true ->
+                                                    OpcodeSpec::Spec {
+                                                        opcode: 0x0Bu8,
+                                                        operand_kind_0: KIND_REG,
+                                                        operand_kind_1: KIND_REG,
+                                                        operand_kind_2: KIND_NONE,
+                                                        operand_count: 2u64
+                                                    },
+                                                false -> lookup_opcode_tier_three(mnemonic)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lookup_opcode_tier_three(
+    mnemonic: @[u8]
+) -> OpcodeSpec
+    reaches none {
+    transition bytes_eq(mnemonic, "jmp") {
+        true -> OpcodeSpec::Spec {
+                opcode: 0x0Cu8,
+                operand_kind_0: KIND_WORD,
+                operand_kind_1: KIND_NONE,
+                operand_kind_2: KIND_NONE,
+                operand_count: 1u64
+            },
+        false -> {
+            transition bytes_eq(mnemonic, "jz") {
+                true -> OpcodeSpec::Spec {
+                        opcode: 0x0Du8,
+                        operand_kind_0: KIND_REG,
+                        operand_kind_1: KIND_WORD,
+                        operand_kind_2: KIND_NONE,
+                        operand_count: 2u64
+                    },
+                false -> {
+                    transition bytes_eq(mnemonic, "jnz") {
+                        true ->
+                            OpcodeSpec::Spec {
+                                opcode: 0x0Eu8,
+                                operand_kind_0: KIND_REG,
+                                operand_kind_1: KIND_WORD,
+                                operand_kind_2: KIND_NONE,
+                                operand_count: 2u64
+                            },
+                        false -> {
+                            transition bytes_eq(mnemonic, "jlt") {
+                                true ->
+                                    OpcodeSpec::Spec {
+                                        opcode: 0x0Fu8,
+                                        operand_kind_0: KIND_REG,
+                                        operand_kind_1: KIND_REG,
+                                        operand_kind_2: KIND_WORD,
+                                        operand_count: 3u64
+                                    },
+                                false -> {
+                                    transition bytes_eq(mnemonic, "jeq") {
+                                        true ->
+                                            OpcodeSpec::Spec {
+                                                opcode: 0x10u8,
+                                                operand_kind_0: KIND_REG,
+                                                operand_kind_1: KIND_REG,
+                                                operand_kind_2: KIND_WORD,
+                                                operand_count: 3u64
+                                            },
+                                        false -> lookup_opcode_tier_four(mnemonic)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lookup_opcode_tier_four(
+    mnemonic: @[u8]
+) -> OpcodeSpec
+    reaches none {
+    transition bytes_eq(mnemonic, "read") {
+        true -> OpcodeSpec::Spec {
+                opcode: 0x11u8,
+                operand_kind_0: KIND_REG,
+                operand_kind_1: KIND_NONE,
+                operand_kind_2: KIND_NONE,
+                operand_count: 1u64
+            },
+        false -> {
+            transition bytes_eq(mnemonic, "write") {
+                true -> OpcodeSpec::Spec {
+                        opcode: 0x12u8,
+                        operand_kind_0: KIND_REG,
+                        operand_kind_1: KIND_NONE,
+                        operand_kind_2: KIND_NONE,
+                        operand_count: 1u64
+                    },
+                false -> {
+                    transition bytes_eq(mnemonic, "call") {
+                        true ->
+                            OpcodeSpec::Spec {
+                                opcode: 0x13u8,
+                                operand_kind_0: KIND_WORD,
+                                operand_kind_1: KIND_NONE,
+                                operand_kind_2: KIND_NONE,
+                                operand_count: 1u64
+                            },
+                        false -> {
+                            transition bytes_eq(mnemonic, "ret") {
+                                true ->
+                                    OpcodeSpec::Spec {
+                                        opcode: 0x14u8,
+                                        operand_kind_0: KIND_NONE,
+                                        operand_kind_1: KIND_NONE,
+                                        operand_kind_2: KIND_NONE,
+                                        operand_count: 0u64
+                                    },
+                                false -> OpcodeSpec::Unknown
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_byte(
+    output: @mutable [u8],
+    write_pos: u64,
+    byte_value: u8
+) -> bool
+    reaches none {
+    transition write_pos >= output.length {
+        true -> false,
+        false -> {
+            output[write_pos] = byte_value;
+            true
+        }
+    }
+}
+
+machine emit_word_le(
+    output: @mutable [u8],
+    write_pos: u64,
+    word: u64
+) -> bool
+    reaches none {
+    transition output.length >= 8u64 && write_pos <= output.length - 8u64 {
+        false -> false,
+        true -> {
+            |byte_obs|::store_u64_le(output, write_pos, word);
+            true
+        }
+    }
+}
+
+machine emit_operand(
+    token: @[u8],
+    kind: u8,
+    output: @mutable [u8],
+    write_pos: u64
+) -> AssembleOutcome
+    reaches none {
+    transition kind == KIND_REG {
+        true -> {
+            match parse_register(token) {
+                RegParse::Invalid -> AssembleOutcome::MalformedRegister,
+                RegParse::Ok { value as reg_byte } -> {
+                    match emit_byte(output, write_pos, reg_byte) {
+                        false -> AssembleOutcome::OutputTooSmall,
+                        true -> AssembleOutcome::Ok { written: write_pos +% 1u64 }
+                    }
+                }
+            }
+        },
+        false -> {
+            match parse_hex_word(token) {
+                WordParse::Invalid -> AssembleOutcome::MalformedWord,
+                WordParse::Ok { value as word_value } -> {
+                    match emit_word_le(output, write_pos, word_value) {
+                        false -> AssembleOutcome::OutputTooSmall,
+                        true -> AssembleOutcome::Ok { written: write_pos +% 8u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine assemble_operands(
+    source: @[u8],
+    cursor: u64,
+    spec: OpcodeSpec,
+    operand_index: u64,
+    output: @mutable [u8],
+    write_pos: u64,
+    next_cursor_out: @mutable [u64; 1]
+) -> AssembleOutcome
+    requires cursor <= source.length, operand_index <= 4u64
+    reaches none
+    terminates by 4u64 - operand_index {
+    match spec {
+        OpcodeSpec::Unknown -> AssembleOutcome::UnknownMnemonic,
+        OpcodeSpec::Spec { operand_kind_0, operand_kind_1, operand_kind_2, operand_count,.. } -> {
+            transition operand_index >= operand_count || operand_index >= 3u64 {
+                true -> {
+                    next_cursor_out[0] = cursor;
+                    AssembleOutcome::Ok { written: write_pos }
+                },
+                false -> {
+                    let kind: u8 = match operand_index == 0u64 {
+                        true -> operand_kind_0,
+                        false -> {
+                            match operand_index == 1u64 {
+                                true -> operand_kind_1,
+                                false -> operand_kind_2
+                            }
+                        }
+                    };
+                    match next_token(source, cursor) {
+                        Span::Done -> AssembleOutcome::MissingOperand,
+                        Span::Token { start, end, next_cursor } -> {
+                            transition start <= end && end <= source.length && next_cursor > cursor && next_cursor <= source.length {
+                                false -> AssembleOutcome::MissingOperand,
+                                true -> {
+                                    match emit_operand(@source[start..end], kind, output, write_pos) {
+                                        AssembleOutcome::Ok { written as next_pos } ->
+                                            assemble_operands(source, next_cursor, spec, operand_index + 1u64, output, next_pos, next_cursor_out),
+                                        other -> other
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine assemble_loop(
+    source: @[u8],
+    cursor: u64,
+    output: @mutable [u8],
+    write_pos: u64,
+    counts: @mutable [u64; 3],
+    remaining_steps: u64
+) -> AssembleOutcome
+    requires cursor <= source.length
+    reaches none
+    terminates by remaining_steps {
+    transition remaining_steps == 0u64 {
+        true -> AssembleOutcome::OutputTooSmall,
+        false -> {
+            match next_token(source, cursor) {
+                Span::Done -> AssembleOutcome::Ok { written: write_pos },
+                Span::Token { start, end, next_cursor } -> {
+                    transition start < end && end <= source.length && next_cursor <= source.length {
+                        false -> AssembleOutcome::UnknownMnemonic,
+                        true -> {
+                            let token: @[u8] = @source[start..end];
+                            transition token[token.length - 1u64] == 58u8 {
+                                true -> {
+                                    match parse_hex_word(@token[0..token.length - 1u64]) {
+                                        WordParse::Invalid -> AssembleOutcome::MalformedAssertion,
+                                        WordParse::Ok { value as expected_offset } -> {
+                                            transition expected_offset == write_pos {
+                                                false -> AssembleOutcome::AddressMismatch,
+                                                true -> {
+                                                    counts[0] = counts[0] +% 1u64;
+                                                    assemble_loop(source, next_cursor, output, write_pos, counts, remaining_steps - 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition bytes_eq(token, "dw") {
+                                        true -> {
+                                            transition next_token(source, next_cursor) {
+                                                Span::Done -> AssembleOutcome::MissingDwOperand,
+                                                Span::Token { start as w_start, end as w_end, next_cursor as after_word } -> {
+                                                    transition w_start <= w_end && w_end <= source.length && after_word <= source.length {
+                                                        false -> AssembleOutcome::MalformedDwOperand,
+                                                        true -> {
+                                                            match parse_hex_word(@source[w_start..w_end]) {
+                                                                WordParse::Invalid -> AssembleOutcome::MalformedDwOperand,
+                                                                WordParse::Ok { value as word_value } -> {
+                                                                    match emit_word_le(output, write_pos, word_value) {
+                                                                        false -> AssembleOutcome::OutputTooSmall,
+                                                                        true -> {
+                                                                            counts[2] = counts[2] +% 1u64;
+                                                                            assemble_loop(
+                                                                                source,
+                                                                                after_word,
+                                                                                output,
+                                                                                write_pos +% 8u64,
+                                                                                counts,
+                                                                                remaining_steps - 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            let spec: OpcodeSpec = lookup_opcode(token);
+                                            match spec {
+                                                OpcodeSpec::Unknown -> AssembleOutcome::UnknownMnemonic,
+                                                OpcodeSpec::Spec { opcode,.. } -> {
+                                                    match emit_byte(output, write_pos, opcode) {
+                                                        false -> AssembleOutcome::OutputTooSmall,
+                                                        true -> {
+                                                            let next_cursor_box: [u64; 1] = [next_cursor];
+                                                            let op_res: AssembleOutcome = assemble_operands(
+                                                                source,
+                                                                next_cursor,
+                                                                spec,
+                                                                0u64,
+                                                                output,
+                                                                write_pos +% 1u64,
+                                                                @mutable next_cursor_box
+                                                            );
+                                                            match op_res {
+                                                                AssembleOutcome::Ok { written as end_pos } -> {
+                                                                    counts[1] = counts[1] +% 1u64;
+                                                                    let resume_cursor: u64 = next_cursor_box[0];
+                                                                    transition resume_cursor <= source.length {
+                                                                        false -> AssembleOutcome::MissingOperand,
+                                                                        true ->
+                                                                            assemble_loop(
+                                                                                source,
+                                                                                resume_cursor,
+                                                                                output,
+                                                                                end_pos,
+                                                                                counts,
+                                                                                remaining_steps - 1u64
+                                                                            )
+                                                                    }
+                                                                },
+                                                                other -> other
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine assemble(
+    source: @[u8],
+    output: @mutable [u8],
+    counts: @mutable [u64; 3]
+) -> AssembleOutcome
+    reaches none {
+    counts[0] = 0u64;
+    counts[1] = 0u64;
+    counts[2] = 0u64;
+    let bad_offset: u64 = find_invalid_source_byte(source, 0u64);
+    transition bad_offset < source.length {
+        true -> AssembleOutcome::InvalidByte { offset: bad_offset },
+        false -> assemble_loop(source, 0u64, output, 0u64, counts, source.length +% 1u64)
+    }
+}

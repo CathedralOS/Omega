@@ -9,7 +9,7 @@
 # Encoding: opcodes 1 byte; reg operands 1 byte; imm/addr 8 bytes LE. addr is an
 # absolute tape offset (mem[0] = tape[0]). Trap (unknown opcode / div /0 or
 # INT_MIN/-1) raises SIGILL -> shell exit 132 (128+4).
-# bounds.py checks exact/adjacent fetch, operand, data, stack, and loader ranges.
+# bounds (tests/bootstrap/interpreted/alpha/bounds) checks exact/adjacent fetch, operand, data, stack, and loader ranges.
 TEST_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 OMEGA_REPO_ROOT=$TEST_DIR
 while [ ! -f "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh" ]; do
@@ -22,23 +22,42 @@ unset OMEGA_PATH_PARENT
 . "$OMEGA_REPO_ROOT/tools/bootstrap/alpha/seed_env.sh"
 require_seed_execution_host "alpha conformance"
 cd "$TEST_DIR"
-# Python decodes the explicit byte fixtures and stamps the selected seed. MSYS
-# also uses its subprocess route to observe sign-bit-set exit bytes exactly.
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "alpha conformance: fixture decoding and seed stamping need python3" >&2
-  exit 2
+# Native Omega helpers decode no Python runtime: native_exit observes raw Win32
+# exit DWORDs on MSYS hosts and bounds runs the full exact/adjacent boundary suite.
+NATIVE_EXIT_BIN=""
+if [ "$ALPHA_SEED_EXIT_COLLAPSED" = 1 ]; then
+  NATIVE_EXIT_BIN=$(ensure_bootstrap_tool native_exit "$TEST_DIR/native_exit") || exit $?
 fi
+BOUNDS_BIN=$(ensure_bootstrap_tool bounds "$TEST_DIR/bounds") || exit $?
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 SEED="$OMEGA_PATH_ALPHA/$ALPHA_SEED"
 PASS=0; FAIL=0
 
+decode_hex_to_file() {
+  out_file="$1"
+  shift
+  hex_compact=$(printf '%s' "$*" | tr -d ' \t\r\n')
+  [ -n "$hex_compact" ] || return 1
+  case "$hex_compact" in
+    *[!0-9a-fA-F]*) return 1 ;;
+  esac
+  [ $((${#hex_compact} % 2)) -eq 0 ] || return 1
+  if command -v xxd >/dev/null 2>&1; then
+    printf '%s' "$hex_compact" | xxd -r -p > "$out_file"
+  else
+    octal=$(printf '%s\n' "$hex_compact" | fold -w 2 | while IFS= read -r byte_hex || [ -n "$byte_hex" ]; do
+      printf '\\%03o' "0x$byte_hex"
+    done)
+    printf "$octal" > "$out_file"
+  fi
+}
+
 # tc NAME EXPECT_EXIT EXPECT_OUT STDIN HEX...
 #   EXPECT_OUT="" -> don't check stdout ; STDIN="" -> empty stdin (EOF)
 tc() {
   name="$1"; exp_exit="$2"; exp_out="$3"; stdin="$4"; shift 4
-  if ! python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(" ".join(sys.argv[1:])))' \
-      "$@" > "$TMP/tape"; then
+  if ! decode_hex_to_file "$TMP/tape" "$@"; then
     FAIL=$((FAIL+1)); echo "  FAIL $name : invalid hexadecimal fixture"; return
   fi
   if ! stamp_seed "$TMP/tape" "$SEED" "$TMP/exe" >/dev/null 2>&1; then
@@ -46,7 +65,7 @@ tc() {
   fi
   if [ "$ALPHA_SEED_EXIT_COLLAPSED" = 1 ]; then
     printf '%s' "$stdin" > "$TMP/case-stdin"
-    got_exit=$(python3 "$TEST_DIR/native_exit.py" "$TMP/exe" "$TMP/case-stdin" "$TMP/case-stdout")
+    got_exit=$("$NATIVE_EXIT_BIN" "$TMP/exe" "$TMP/case-stdin" "$TMP/case-stdout")
     out=$(cat "$TMP/case-stdout")
   else
     out=$(printf '%s' "$stdin" | "$TMP/exe" 2>/dev/null); got_exit=$?
@@ -109,7 +128,7 @@ tc io_registers 0 "ABCDEF" "AB" "$(sed 's/;.*//' "$TEST_DIR/io-registers.hex")"
 
 # AlphaBootstrapV5 extends the V4 memory end again without moving the stack
 # origin.  All accesses below are in [0, 0x2000000000); the middle case sits
-# past the entire V4 extent, and bounds.py also exercises traps.
+# past the entire V4 extent, and bounds also exercises traps.
 tc upper_origin_zero 0 "" "" 01 00 0000004000000000 08 01 00 00 01
 tc upper_middle_zero 0 "" "" 01 00 0000000010000000 08 01 00 00 01
 tc upper_final_zero  0 "" "" 01 00 ffffffff01000000 08 01 00 00 01
@@ -178,8 +197,4 @@ fi
 echo ""
 echo "alpha conformance ($SEED): $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ] || exit 1
-if command -v python3 >/dev/null 2>&1; then
-  python3 "$TEST_DIR/bounds.py" || exit $?
-else
-  echo "alpha bounds SKIP — no python3; bounds conformance is not established"
-fi
+"$BOUNDS_BIN" --root "$OMEGA_REPO_ROOT" --tmp-dir "$TMP" || exit $?

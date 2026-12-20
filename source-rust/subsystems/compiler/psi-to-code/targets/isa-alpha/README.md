@@ -1,11 +1,12 @@
 # Alpha bootstrap ISA
 
 Build a standalone program with the Rust compiler and run the resulting raw
-tape in the [reference machine](../../../../../../tests/bootstrap/interpreted/alpha/reference/alpha_ref.py).
+tape in the [reference machine](../../../../../../tests/bootstrap/interpreted/alpha/reference/build.omg).
 
 ```sh
 omega build --target alpha_bootstrap --build-dir /tmp/alpha-out example.omg
-python3 tests/bootstrap/interpreted/alpha/reference/alpha_ref.py /tmp/alpha-out/omega-program.tape
+omega build --build-dir /tmp/alpha-ref tests/bootstrap/interpreted/alpha/reference/build.omg
+/tmp/alpha-ref/omega-program /tmp/alpha-out/omega-program.tape
 ```
 
 The tape starts at byte zero and contains absolute byte offsets. It has no

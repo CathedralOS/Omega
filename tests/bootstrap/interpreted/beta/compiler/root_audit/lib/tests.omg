@@ -1,0 +1,35 @@
+use audit.omg as root_audit;
+
+public trait BetaRootAuditTests {
+    machine run()
+        terminates?
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    reaches none
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_root_audit_rejects_empty_and_checks_constants()
+    satisfies BetaRootAuditTests::run
+    terminates?
+    crashes? Trap {
+    mutable workspace: |root_audit|::AuditWorkspace;
+    let empty: @[u8] = "";
+    match |root_audit|::audit_beta_root(empty, empty, @mutable workspace) {
+        |root_audit|::AuditOutcome::SourceSizeMismatch -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_true(|root_audit|::EXPECTED_SOURCE_SIZE == 12536u64 && |root_audit|::EXPECTED_TAPE_SIZE == 1773u64 && |root_audit|::CODE_END == 0x64Du64);
+}

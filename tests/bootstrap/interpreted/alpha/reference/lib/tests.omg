@@ -1,0 +1,324 @@
+use vm.omg as alpha_vm;
+
+public trait AlphaRefVmTests {
+    machine run()
+        terminates?
+        crashes? Trap;
+}
+
+data TestArena {
+    page_tags: [u64; 32];
+    page_slots: [u64; 32];
+    page_data: [u8; 65536];
+    out_buf: [u8; 256];
+}
+
+machine require_true(
+    condition: bool
+)
+    reaches none
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine run_case(
+    arena: @mutable TestArena,
+    tape: @[u8],
+    stdin_bytes: @[u8]
+) -> |alpha_vm|::VmOutcome
+    terminates?
+    reaches none {
+    |alpha_vm|::observe(
+        tape,
+        stdin_bytes,
+        @mutable arena.page_tags[..],
+        @mutable arena.page_slots[..],
+        @mutable arena.page_data[..],
+        16u64,
+        @mutable arena.out_buf[..]
+    )
+}
+
+public machine test_arithmetic_and_div_edges()
+    satisfies AlphaRefVmTests::run
+    terminates?
+    crashes? Trap {
+    mutable arena: TestArena;
+    // imm r0, -7; imm r1, 2; div r0, r1; halt r0 -> -3 (0xFFFFFFFD -> low8 253)
+    let div_neg: [u8; 25] = [
+        0x01u8,
+        0x00u8,
+        0xF9u8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0x01u8,
+        0x01u8,
+        0x02u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x06u8,
+        0x00u8,
+        0x01u8,
+        0x00u8,
+        0x00u8
+    ];
+    match run_case(@mutable arena, @div_neg[..], "") {
+        |alpha_vm|::VmOutcome::Halted { status, output_len } -> {
+            require_true((status & 0xFFu32) == 253u32 && output_len == 0u64);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // mod -7 % 2 = -1 (low8 255)
+    let mod_neg: [u8; 25] = [
+        0x01u8,
+        0x00u8,
+        0xF9u8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0x01u8,
+        0x01u8,
+        0x02u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x07u8,
+        0x00u8,
+        0x01u8,
+        0x00u8,
+        0x00u8
+    ];
+    match run_case(@mutable arena, @mod_neg[..], "") {
+        |alpha_vm|::VmOutcome::Halted { status, output_len } -> {
+            require_true((status & 0xFFu32) == 255u32 && output_len == 0u64);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // INT_MIN / -1 traps
+    let div_ovf: [u8; 25] = [
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x80u8,
+        0x01u8,
+        0x01u8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0x06u8,
+        0x00u8,
+        0x01u8,
+        0x00u8,
+        0x00u8
+    ];
+    match run_case(@mutable arena, @div_ovf[..], "") {
+        |alpha_vm|::VmOutcome::Trapped { output_len } -> {
+            require_true(output_len == 0u64);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_io_trap_preservation_and_sparse_memory()
+    satisfies AlphaRefVmTests::run
+    terminates?
+    crashes? Trap {
+    mutable arena: TestArena;
+    // read r0; write r0; imm r1, 0x1fffffd (crosses 4k boundary at 0x1fffffd);
+    // imm r2, 0x3837363534333231; store r1, r2; loadb r3, r1; write r3; bad opcode 0xff
+    let cross_page: [u8; 34] = [
+        0x11u8,
+        0x00u8,
+        0x12u8,
+        0x00u8,
+        0x01u8,
+        0x01u8,
+        0xFDu8,
+        0xFFu8,
+        0xFFu8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x01u8,
+        0x02u8,
+        0x41u8,
+        0x42u8,
+        0x43u8,
+        0x44u8,
+        0x45u8,
+        0x46u8,
+        0x47u8,
+        0x48u8,
+        0x0Bu8,
+        0x01u8,
+        0x02u8,
+        0x08u8,
+        0x03u8,
+        0x01u8,
+        0x12u8,
+        0x03u8,
+        0xFFu8,
+        0x00u8
+    ];
+    match run_case(@mutable arena, @cross_page[..], "Z") {
+        |alpha_vm|::VmOutcome::Trapped { output_len } -> {
+            require_true(output_len == 2u64);
+            require_true(arena.out_buf[0] == 90u8 && arena.out_buf[1] == 65u8);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // EOF read sets r0 to 0xFFFFFFFFFFFFFFFF -> low8 = 255
+    let read_eof: [u8; 4] = [0x11u8, 0x00u8, 0x00u8, 0x00u8];
+    match run_case(@mutable arena, @read_eof[..], "") {
+        |alpha_vm|::VmOutcome::Halted { status, output_len } -> {
+            require_true((status & 0xFFu32) == 255u32 && output_len == 0u64);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_signed_jlt_and_call_ret()
+    satisfies AlphaRefVmTests::run
+    terminates?
+    crashes? Trap {
+    mutable arena: TestArena;
+    // call 11; halt r0; imm r0, 42; ret
+    let call_ret: [u8; 22] = [
+        0x13u8,
+        0x0Bu8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x01u8,
+        0x00u8,
+        0x2Au8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x14u8
+    ];
+    match run_case(@mutable arena, @call_ret[..], "") {
+        |alpha_vm|::VmOutcome::Halted { status, output_len } -> {
+            require_true((status & 0xFFu32) == 42u32 && output_len == 0u64);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // jlt -1 < 1 -> target 33 (imm r2, 42; halt r2)
+    let jlt_signed: [u8; 45] = [
+        0x01u8,
+        0x00u8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0xFFu8,
+        0x01u8,
+        0x01u8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x0Fu8,
+        0x00u8,
+        0x01u8,
+        0x21u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x02u8,
+        0x01u8,
+        0x02u8,
+        0x2Au8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x02u8
+    ];
+    match run_case(@mutable arena, @jlt_signed[..], "") {
+        |alpha_vm|::VmOutcome::Halted { status, output_len } -> {
+            require_true((status & 0xFFu32) == 42u32 && output_len == 0u64);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}

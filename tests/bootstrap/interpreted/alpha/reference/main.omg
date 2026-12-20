@@ -1,0 +1,544 @@
+// Independent reference Alpha VM executable.
+// Reads raw bytecode tape from argv[1] and program stdin; writes stdout and exits
+// with low 8 bits of halt status (or 132 on trap).
+
+use {alpha_ref_vm}/vm.omg as alpha_vm;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {system}/arguments/arguments.omg as args_svc;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+const INITIAL_BUF_CAP: u64 = 65536;
+const MAX_BUF_CAP: u64 = 67108864;
+const MAX_PAGES: u64 = 16384;
+
+domain<T> T::ByteStorage;
+domain VmPool::Storage;
+
+data VmPool {
+    page_tags: [u64; 32768];
+    page_slots: [u64; 32768];
+    page_data: [u8; 67108864];
+    out_buf: [u8; 4194304];
+}
+
+data PageBuffer [linear] {
+    storage: |run|::Run<u8 in ByteStorage, u8> in |run|::Run::Live<u8 in ByteStorage, u8>;
+}
+
+data BufferAllocResult {
+    case Ready(buffer: PageBuffer);
+    case Failed;
+}
+
+data ReadBytesOutcome {
+    case Loaded(buffer: PageBuffer, length: u64);
+    case Failed;
+}
+
+machine release_page_buffer(
+    buffer: PageBuffer
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run::<u8 in ByteStorage>(move buffer.storage);
+    |vm|::VirtualMemoryHost::deallocate(move retired);
+}
+
+machine allocate_page_buffer(
+    byte_count: u64
+) -> BufferAllocResult
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let rounded: u64 = |vm|::page_round_up_4k(byte_count);
+    transition rounded == 0u64 || rounded < byte_count {
+        true -> BufferAllocResult::Failed,
+        false -> {
+            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
+                |vm|::VirtualMemoryResult::Ok { extent } -> {
+                    let live: |run|::Run<u8 in ByteStorage, u8> in |run|::Run::Live<u8 in ByteStorage, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in ByteStorage>(move extent);
+                    BufferAllocResult::Ready { buffer: PageBuffer { storage: move live } }
+                },
+                _ -> BufferAllocResult::Failed
+            }
+        }
+    }
+}
+
+machine copy_bytes(
+    destination: @mutable [u8],
+    source: @[u8],
+    offset: u64
+)
+    requires source.length <= destination.length && offset <= source.length
+    reaches none
+    terminates by source.length - offset {
+    transition offset < source.length {
+        true -> {
+            destination[offset] = source[offset];
+            copy_bytes(destination, source, offset + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine transfer_page_prefix(
+    destination_slice: @mutable [u8],
+    source_buffer: @PageBuffer,
+    used_len: u64
+) -> bool
+    reaches none {
+    let source_slice: @[u8] = |run|::Run::as_slice::<u8 in ByteStorage, u8>(@source_buffer.storage);
+    transition used_len <= source_slice.length && used_len <= destination_slice.length {
+        true -> {
+            copy_bytes(destination_slice, @source_slice[0..used_len], 0u64);
+            true
+        },
+        false -> false
+    }
+}
+
+machine grow_page_buffer(
+    old_owned: PageBuffer,
+    used_len: u64,
+    new_cap: u64
+) -> BufferAllocResult
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable old_buf: PageBuffer = move old_owned;
+    transition new_cap <= MAX_BUF_CAP && used_len <= old_buf.storage.count {
+        false -> {
+            release_page_buffer(move old_buf);
+            BufferAllocResult::Failed
+        },
+        true -> {
+            transition allocate_page_buffer(new_cap) {
+                BufferAllocResult::Failed -> {
+                    release_page_buffer(move old_buf);
+                    BufferAllocResult::Failed
+                },
+                BufferAllocResult::Ready { buffer as fresh } -> {
+                    mutable new_buf: PageBuffer = move fresh;
+                    let copied: bool = transfer_page_prefix(|run|::Run::as_mut_slice::<u8 in ByteStorage, u8>(@mutable new_buf.storage), @old_buf, used_len);
+                    release_page_buffer(move old_buf);
+                    transition copied {
+                        true -> BufferAllocResult::Ready { buffer: move new_buf },
+                        false -> {
+                            release_page_buffer(move new_buf);
+                            BufferAllocResult::Failed
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_file_chunk(
+    file: |fs|::File,
+    buf: @mutable PageBuffer,
+    offset: u64
+) -> |fs|::IoResult
+    blocks?
+    reaches |fs_auth|::FilesystemContentRead {
+    let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in ByteStorage, u8>(@mutable buf.storage);
+    transition offset <= slice.length {
+        false -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
+        true -> {
+            let space: u64 = slice.length - offset;
+            let chunk: u64 = match space <= 65536u64 {
+                true -> space,
+                false -> 65536u64
+            };
+            blocks? |fs|::Filesystem::read(file, @mutable slice[offset..slice.length], chunk)
+        }
+    }
+}
+
+machine read_entire_file(
+    path: @[u8]
+) -> ReadBytesOutcome
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_obs|::no_nul(path) {
+        false -> ReadBytesOutcome::Failed,
+        true -> blocks? open_and_read(path)
+    }
+
+    machine open_and_read(
+        path: @[u8]
+    ) -> ReadBytesOutcome
+        requires |byte_obs|::no_nul(path)
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
+            |fs|::OpenResult::Error { .. } -> ReadBytesOutcome::Failed,
+            |fs|::OpenResult::Ok { file } -> blocks? read_and_close(file)
+        }
+    }
+
+    machine read_and_close(
+        file: |fs|::File
+    ) -> ReadBytesOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition allocate_page_buffer(INITIAL_BUF_CAP) {
+            BufferAllocResult::Failed -> {
+                _ = blocks? |fs|::Filesystem::close(file);
+                ReadBytesOutcome::Failed
+            },
+            BufferAllocResult::Ready { buffer } -> {
+                let outcome: ReadBytesOutcome = blocks? read_loop(file, move buffer, 0u64);
+                _ = blocks? |fs|::Filesystem::close(file);
+                outcome
+            }
+        }
+    }
+
+    machine read_loop(
+        file: |fs|::File,
+        owned: PageBuffer,
+        offset: u64
+    ) -> ReadBytesOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        mutable buffer: PageBuffer = move owned;
+        let cap: u64 = buffer.storage.count;
+        transition offset > cap {
+            true -> {
+                release_page_buffer(move buffer);
+                ReadBytesOutcome::Failed
+            },
+            false -> {
+                transition offset == cap {
+                    true -> {
+                        let next_cap: u64 = cap *| 2u64;
+                        match grow_page_buffer(move buffer, offset, next_cap) {
+                            BufferAllocResult::Failed -> ReadBytesOutcome::Failed,
+                            BufferAllocResult::Ready { buffer as grown } -> blocks? read_loop(file, move grown, offset)
+                        }
+                    },
+                    false -> {
+                        let res: |fs|::IoResult = blocks? read_file_chunk(file, @mutable buffer, offset);
+                        match res {
+                            |fs|::IoResult::Error { kind } ->
+                                match kind {
+                                    |fs|::ErrorKind::Interrupted -> blocks? read_loop(file, move buffer, offset),
+                                    _ -> {
+                                        release_page_buffer(move buffer);
+                                        ReadBytesOutcome::Failed
+                                    }
+                                },
+                            |fs|::IoResult::Ok { count } ->
+                                match count == 0u64 {
+                                    true -> ReadBytesOutcome::Loaded { buffer: move buffer, length: offset },
+                                    false ->
+                                        match count <= cap - offset {
+                                            true -> blocks? read_loop(file, move buffer, offset + count),
+                                            false -> {
+                                                release_page_buffer(move buffer);
+                                                ReadBytesOutcome::Failed
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_stdin_chunk(
+    buf: @mutable PageBuffer,
+    offset: u64
+) -> |fs|::IoResult
+    blocks?
+    reaches |proc_auth|::StandardInput {
+    let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in ByteStorage, u8>(@mutable buf.storage);
+    transition offset <= slice.length {
+        false -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
+        true -> blocks? |console|::Console::read_stdin_bytes(@mutable slice[offset..slice.length])
+    }
+}
+
+machine read_all_stdin(
+) -> ReadBytesOutcome
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardInput + |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition allocate_page_buffer(INITIAL_BUF_CAP) {
+        BufferAllocResult::Failed -> ReadBytesOutcome::Failed,
+        BufferAllocResult::Ready { buffer } -> blocks? stdin_loop(move buffer, 0u64)
+    }
+
+    machine stdin_loop(
+        owned: PageBuffer,
+        offset: u64
+    ) -> ReadBytesOutcome
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardInput + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        mutable buffer: PageBuffer = move owned;
+        let cap: u64 = buffer.storage.count;
+        transition offset > cap {
+            true -> {
+                release_page_buffer(move buffer);
+                ReadBytesOutcome::Failed
+            },
+            false -> {
+                transition offset == cap {
+                    true -> {
+                        let next_cap: u64 = cap *| 2u64;
+                        match grow_page_buffer(move buffer, offset, next_cap) {
+                            BufferAllocResult::Failed -> ReadBytesOutcome::Failed,
+                            BufferAllocResult::Ready { buffer as grown } -> blocks? stdin_loop(move grown, offset)
+                        }
+                    },
+                    false -> {
+                        let res: |fs|::IoResult = blocks? read_stdin_chunk(@mutable buffer, offset);
+                        match res {
+                            |fs|::IoResult::Error { kind } ->
+                                match kind {
+                                    |fs|::ErrorKind::Interrupted -> blocks? stdin_loop(move buffer, offset),
+                                    _ -> {
+                                        release_page_buffer(move buffer);
+                                        ReadBytesOutcome::Failed
+                                    }
+                                },
+                            |fs|::IoResult::Ok { count } ->
+                                match count == 0u64 {
+                                    true -> ReadBytesOutcome::Loaded { buffer: move buffer, length: offset },
+                                    false ->
+                                        match count <= cap - offset {
+                                            true -> blocks? stdin_loop(move buffer, offset + count),
+                                            false -> {
+                                                release_page_buffer(move buffer);
+                                                ReadBytesOutcome::Failed
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_vm_with_pool(
+    tape_buf: @PageBuffer,
+    tape_len: u64,
+    stdin_buf: @PageBuffer,
+    stdin_len: u64,
+    pool: @mutable VmPool
+) -> |alpha_vm|::VmOutcome
+    terminates?
+    reaches none {
+    let tape_slice: @[u8] = |run|::Run::as_slice::<u8 in ByteStorage, u8>(@tape_buf.storage);
+    let stdin_slice: @[u8] = |run|::Run::as_slice::<u8 in ByteStorage, u8>(@stdin_buf.storage);
+    let safe_tape: u64 = match tape_len <= tape_slice.length {
+        true -> tape_len,
+        false -> tape_slice.length
+    };
+    let safe_stdin: u64 = match stdin_len <= stdin_slice.length {
+        true -> stdin_len,
+        false -> stdin_slice.length
+    };
+    |alpha_vm|::observe(
+        @tape_slice[0..safe_tape],
+        @stdin_slice[0..safe_stdin],
+        @mutable pool.page_tags[..],
+        @mutable pool.page_slots[..],
+        @mutable pool.page_data[..],
+        MAX_PAGES,
+        @mutable pool.out_buf[..]
+    )
+}
+
+machine read_arg_len(
+    index: u64,
+    out_buf: @mutable [u8; 4096]
+) -> u64
+    reaches |proc_auth|::ProcessArguments {
+    match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable out_buf[..]) {
+        |args_svc|::ArgumentRead::Ok { length } ->
+            match length <= 4096u64 {
+                true -> length,
+                false -> 0u64
+            },
+        _ -> 0u64
+    }
+}
+
+machine check_no_extra_arg(
+    index: u64
+) -> bool
+    reaches |proc_auth|::ProcessArguments {
+    mutable extra_buf: [u8; 64];
+    match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable extra_buf[..]) {
+        |args_svc|::ArgumentRead::End -> true,
+        _ -> false
+    }
+}
+
+public machine main()
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardInput + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    mutable tape_path_buf: [u8; 4096];
+    let tape_path_len: u64 = read_arg_len(1u64, @mutable tape_path_buf);
+    let no_extra: bool = check_no_extra_arg(2u64);
+
+    transition tape_path_len > 0u64 && tape_path_len <= 4096u64 && no_extra {
+        false -> {
+            |stderr|::ErrorConsole::write_line("Usage: alpha_ref TAPE_FILE");
+            |proc_exit|::ProcessExit::exit_process(2);
+        },
+        true -> {
+            let exit_code: i32 = blocks? execute_tape(@tape_path_buf[0..tape_path_len]);
+            |proc_exit|::ProcessExit::exit_process(exit_code);
+        }
+    }
+
+    machine execute_tape(
+        tape_path: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardInput + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        match blocks? read_entire_file(tape_path) {
+            ReadBytesOutcome::Failed -> {
+                |stderr|::ErrorConsole::write_line("alpha_ref: failed to read tape file");
+                1
+            },
+            ReadBytesOutcome::Loaded { buffer as tape_owned, length as tape_len } -> {
+                mutable tape_buffer: PageBuffer = move tape_owned;
+                match blocks? read_all_stdin() {
+                    ReadBytesOutcome::Failed -> {
+                        release_page_buffer(move tape_buffer);
+                        |stderr|::ErrorConsole::write_line("alpha_ref: failed to read stdin");
+                        1
+                    },
+                    ReadBytesOutcome::Loaded { buffer as stdin_owned, length as stdin_len } -> {
+                        mutable stdin_buffer: PageBuffer = move stdin_owned;
+                        let pool_size: u64 = size_of::<VmPool>();
+                        let pool_cap: u64 = |vm|::page_round_up_4k(pool_size);
+                        let code: i32 = match pool_cap == 0u64 || pool_cap < pool_size {
+                            true -> {
+                                |stderr|::ErrorConsole::write_line("alpha_ref: failed to size VM memory");
+                                1
+                            },
+                            false -> {
+                                match |vm|::VirtualMemoryHost::try_allocate(pool_cap) {
+                                    |vm|::VirtualMemoryResult::Failed { .. } -> {
+                                        |stderr|::ErrorConsole::write_line("alpha_ref: failed to allocate VM memory");
+                                        1
+                                    },
+                                    |vm|::VirtualMemoryResult::Ok { extent } -> {
+                                        mutable storage: |run|::Run<VmPool in VmPool::Storage, VmPool> in |run|::Run::Live<VmPool in VmPool::Storage, VmPool> = |run|::Run::initialize_zeroed::<VmPool in VmPool::Storage, VmPool>(move extent);
+                                        let exit_val: i32 = dispatch_with_storage(@tape_buffer, tape_len, @stdin_buffer, stdin_len, @mutable storage);
+                                        let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<VmPool in VmPool::Storage, VmPool>(move storage);
+                                        |vm|::VirtualMemoryHost::deallocate(move retired);
+                                        exit_val
+                                    }
+                                }
+                            }
+                        };
+                        release_page_buffer(move stdin_buffer);
+                        release_page_buffer(move tape_buffer);
+                        code
+                    }
+                }
+            }
+        }
+    }
+
+    machine flush_output(
+        pool: @VmPool,
+        out_len: u64
+    ) -> bool
+        reaches |proc_auth|::StandardOutput {
+        let safe_out: u64 = match out_len <= pool.out_buf.length {
+            true -> out_len,
+            false -> pool.out_buf.length
+        };
+        match |console|::Console::write_stdout_bytes(@pool.out_buf[0..safe_out]) {
+            |fs|::IoResult::Ok { .. } -> true,
+            |fs|::IoResult::Error { .. } -> false
+        }
+    }
+
+    machine dispatch_with_storage(
+        tape_buf: @PageBuffer,
+        tape_len: u64,
+        stdin_buf: @PageBuffer,
+        stdin_len: u64,
+        storage: @mutable |run|::Run<VmPool in VmPool::Storage, VmPool> in |run|::Run::Live<VmPool in VmPool::Storage, VmPool>
+    ) -> i32
+        terminates?
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError {
+        let slots: @mutable [VmPool] = |run|::Run::as_mut_slice::<VmPool in VmPool::Storage, VmPool>(storage);
+        transition slots.length == 0u64 {
+            true -> 1,
+            false -> {
+                let outcome: |alpha_vm|::VmOutcome = run_vm_with_pool(tape_buf, tape_len, stdin_buf, stdin_len, @mutable slots[0]);
+                let out_len: u64 = match outcome {
+                    |alpha_vm|::VmOutcome::Halted { output_len,.. } -> output_len,
+                    |alpha_vm|::VmOutcome::Trapped { output_len } -> output_len,
+                    |alpha_vm|::VmOutcome::MemoryExhausted { output_len } -> output_len
+                };
+                let write_ok: bool = match out_len == 0u64 {
+                    true -> true,
+                    false -> flush_output(@slots[0], out_len)
+                };
+                match write_ok {
+                    false -> {
+                        |stderr|::ErrorConsole::write_line("alpha_ref: failed to write stdout");
+                        1
+                    },
+                    true ->
+                        match outcome {
+                            |alpha_vm|::VmOutcome::Halted { status,.. } -> (status & 0xFFu32) as i32,
+                            |alpha_vm|::VmOutcome::Trapped { .. } -> |alpha_vm|::TRAP_EXIT_CODE as i32,
+                            |alpha_vm|::VmOutcome::MemoryExhausted { .. } -> {
+                                |stderr|::ErrorConsole::write_line("alpha_ref: sparse VM memory exhausted");
+                                1
+                            }
+                        }
+                }
+            }
+        }
+    }
+}

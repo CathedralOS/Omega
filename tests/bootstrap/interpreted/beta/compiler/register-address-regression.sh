@@ -12,10 +12,7 @@ export OMEGA_REPO_ROOT
 # (exit 2) rather than crash on the execs below; the audited host matrix lives
 # in seed_env.sh.
 require_seed_execution_host "Beta addressed regression"
-command -v python3 >/dev/null 2>&1 || {
-  echo "Beta addressed regression: skipped (python3 absent)"
-  exit 0
-}
+BETA_REF_BIN=$(ensure_bootstrap_tool beta_ref "$GATE_DIR/beta_ref") || exit $?
 
 T=$(mktemp -d)
 PUBLICATION_TAPE=
@@ -32,7 +29,7 @@ materialize_beta_compiler "$T/compiler" >/dev/null
 expect_equal() {
   NAME=$1 SOURCE=$2
   "$T/compiler" < "$SOURCE" > "$T/$NAME.tape"
-  python3 "$GATE_DIR/beta_ref.py" < "$SOURCE" > "$T/$NAME.ref"
+  "$BETA_REF_BIN" < "$SOURCE" > "$T/$NAME.ref"
   cmp "$T/$NAME.tape" "$T/$NAME.ref"
 }
 
@@ -164,12 +161,12 @@ printf '%s\n' 'dw 0x10000000000000000' > "$T/dw-wide.beta"
 expect_reject dw-wide 7 "$T/dw-wide.beta"
 
 # The source and output regions are half-open and checked before advancement.
-python3 -c 'import sys; sys.stdout.write(" " * 0x4000000)' > "$T/source-full.beta"
+dd if=/dev/zero bs=65536 count=1024 2>/dev/null | tr '\0' ' ' > "$T/source-full.beta"
 "$T/compiler" < "$T/source-full.beta" > "$T/source-full.tape"
 [ ! -s "$T/source-full.tape" ]
-python3 -c 'import sys; sys.stdout.write(" " * 0x4000001)' > "$T/source-over.beta"
+{ dd if=/dev/zero bs=65536 count=1024 2>/dev/null | tr '\0' ' '; printf ' '; } > "$T/source-over.beta"
 expect_reject source-over 9 "$T/source-over.beta"
-python3 -c 'import sys; sys.stdout.write("jmp 0x0\n" * 1864135)' > "$T/output-over.beta"
+awk 'BEGIN { for (idx = 0; idx < 1864135; idx++) printf "jmp 0x0\n" }' > "$T/output-over.beta"
 expect_reject output-over 9 "$T/output-over.beta"
 
 # The complete byte envelope is checked while loading, including comments.

@@ -1,0 +1,8 @@
+use tests.omg as unit_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "alpha_container_parser" };
+    _ = builder.tests.group::<|unit_tests|::ContainerTests::run>();
+}

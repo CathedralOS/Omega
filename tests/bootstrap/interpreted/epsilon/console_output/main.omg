@@ -1,0 +1,886 @@
+// Run Console output invariants on a packed Epsilon evaluator with a direct
+// Delta interpreter: feeds [u32_le len][source] on stdin and checks exit=0,
+// empty stderr, and the exact 72-byte expected observation sequence on stdout.
+
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/arguments/arguments.omg as args_svc;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
+use {system}/console_process/console_process.omg as cp;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+const TIMEOUT_SECS: u64 = 120u64;
+const POLL_MILLIS: u32 = 1u32;
+const INITIAL_CAP: u64 = 1048576u64;
+
+domain<T> T::ByteStorage;
+
+data PageBuffer [linear] {
+    storage: |run|::Run<u8 in ByteStorage, u8> in |run|::Run::Live<u8 in ByteStorage, u8>;
+}
+
+data BufferAllocResult {
+    case Ready(buffer: PageBuffer);
+    case Failed;
+}
+
+data AppendOutcome [copy] {
+    case Ok(new_len: u64);
+    case Failed;
+}
+
+data CaptureOutcome [copy] {
+    ok: bool;
+    exit_code: u32;
+    stdout_len: u64;
+    stderr_len: u64;
+}
+
+data DrainProgress [copy] {
+    ok: bool;
+    length: u64;
+}
+
+data CliConfig {
+    evaluator_path: [u8; 4096];
+    evaluator_len: u64;
+    interpreter_path: [u8; 4096];
+    interpreter_len: u64;
+    assets_dir: [u8; 4096];
+    assets_len: u64;
+}
+
+machine release_page_buffer(
+    buffer: PageBuffer
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run::<u8 in ByteStorage>(move buffer.storage);
+    |vm|::VirtualMemoryHost::deallocate(move retired);
+}
+
+machine allocate_page_buffer(
+    byte_count: u64
+) -> BufferAllocResult
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let rounded: u64 = |vm|::page_round_up_4k(byte_count);
+    transition rounded == 0u64 || rounded < byte_count {
+        true -> BufferAllocResult::Failed,
+        false -> {
+            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
+                |vm|::VirtualMemoryResult::Ok { extent } -> {
+                    let live: |run|::Run<u8 in ByteStorage, u8> in |run|::Run::Live<u8 in ByteStorage, u8> = |run|::Run::initialize_zeroed_bytes::<u8 in ByteStorage>(move extent);
+                    BufferAllocResult::Ready { buffer: PageBuffer { storage: move live } }
+                },
+                _ -> BufferAllocResult::Failed
+            }
+        }
+    }
+}
+
+machine bytes_eq_loop(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool
+    requires left.length == right.length, index <= left.length
+    reaches none
+    terminates by left.length - index {
+    transition index >= left.length {
+        true -> true,
+        false -> {
+            match left[index] == right[index] {
+                true -> bytes_eq_loop(left, right, index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine bytes_eq(
+    left: @[u8],
+    right: @[u8]
+) -> bool
+    reaches none {
+    transition left.length == right.length {
+        false -> false,
+        true -> bytes_eq_loop(left, right, 0u64)
+    }
+}
+
+machine copy_at(
+    destination: @mutable [u8],
+    destination_offset: u64,
+    source: @[u8],
+    index: u64
+)
+    requires destination_offset <= destination.length, source.length <= destination.length - destination_offset, index <= source.length
+    reaches none
+    terminates by source.length - index {
+    transition index == source.length {
+        true -> {},
+        false -> {
+            let target_offset: u64 = destination_offset +% index;
+            transition target_offset < destination.length {
+                true -> {
+                    destination[target_offset] = source[index];
+                    copy_at(destination, destination_offset, source, index + 1u64)
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+machine append_slice_file(
+    path: @[u8],
+    buf: @mutable [u8],
+    offset: u64
+) -> AppendOutcome
+    blocks?
+    terminates?
+    requires offset <= buf.length
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    transition |byte_obs|::no_nul(path) {
+        false -> AppendOutcome::Failed,
+        true -> blocks? open_and_read(path, buf, offset)
+    }
+
+    machine open_and_read(
+        path: @[u8],
+        buf: @mutable [u8],
+        offset: u64
+    ) -> AppendOutcome
+        requires |byte_obs|::no_nul(path), offset <= buf.length
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        transition blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
+            |fs|::OpenResult::Error { .. } -> AppendOutcome::Failed,
+            |fs|::OpenResult::Ok { file } -> {
+                let res: AppendOutcome = blocks? read_loop(file, buf, offset);
+                _ = blocks? |fs|::Filesystem::close(file);
+                res
+            }
+        }
+    }
+
+    machine read_loop(
+        file: |fs|::File,
+        buf: @mutable [u8],
+        offset: u64
+    ) -> AppendOutcome
+        requires offset <= buf.length
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead {
+        transition offset >= buf.length {
+            true -> AppendOutcome::Failed,
+            false -> {
+                let space: u64 = buf.length - offset;
+                let chunk: u64 = match space <= 65536u64 {
+                    true -> space,
+                    false -> 65536u64
+                };
+                match blocks? |fs|::Filesystem::read(file, @mutable buf[offset..buf.length], chunk) {
+                    |fs|::IoResult::Error { kind } ->
+                        match kind {
+                            |fs|::ErrorKind::Interrupted -> blocks? read_loop(file, buf, offset),
+                            _ -> AppendOutcome::Failed
+                        },
+                    |fs|::IoResult::Ok { count } ->
+                        match count == 0u64 {
+                            true -> AppendOutcome::Ok { new_len: offset },
+                            false ->
+                                match count <= buf.length - offset {
+                                    true -> blocks? read_loop(file, buf, offset + count),
+                                    false -> AppendOutcome::Failed
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine append_byte(
+    buf: @mutable [u8],
+    offset: u64,
+    byte_value: u8
+) -> AppendOutcome
+    requires offset <= buf.length
+    reaches none {
+    transition offset >= buf.length {
+        true -> AppendOutcome::Failed,
+        false -> {
+            buf[offset] = byte_value;
+            AppendOutcome::Ok { new_len: offset + 1u64 }
+        }
+    }
+}
+
+machine join_path(
+    destination: @mutable [u8],
+    dir: @[u8],
+    rel: @[u8]
+) -> u64
+    reaches none {
+    transition dir.length == 0u64 || dir.length > 2000u64 || rel.length > 2000u64 || destination.length < 4096u64 {
+        true -> 0u64,
+        false -> {
+            let need_sep: bool = dir[dir.length - 1u64] != 47u8 && dir[dir.length - 1u64] != 92u8;
+            copy_at(destination, 0u64, dir, 0u64);
+            transition need_sep {
+                true -> {
+                    destination[dir.length] = 47u8;
+                    let after: u64 = dir.length + 1u64;
+                    copy_at(destination, after, rel, 0u64);
+                    after + rel.length
+                },
+                false -> {
+                    copy_at(destination, dir.length, rel, 0u64);
+                    dir.length + rel.length
+                }
+            }
+        }
+    }
+}
+
+machine file_exists(
+    path: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    transition |byte_obs|::no_nul(path) {
+        false -> false,
+        true -> blocks? try_open(path)
+    }
+
+    machine try_open(
+        path: @[u8]
+    ) -> bool
+        requires |byte_obs|::no_nul(path)
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
+            |fs|::OpenResult::Error { .. } -> false,
+            |fs|::OpenResult::Ok { file } -> {
+                _ = blocks? |fs|::Filesystem::close(file);
+                true
+            }
+        }
+    }
+}
+
+machine resolve_assets_dir(
+    cfg: @mutable CliConfig
+) -> bool
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    blocks? probe(cfg, 0u64)
+
+    machine candidate(
+        index: u64
+    ) -> @[u8]
+        reaches none {
+        match index {
+            0u64 -> ".",
+            1u64 -> "..",
+            2u64 -> "tests/bootstrap/interpreted/epsilon",
+            3u64 -> "../tests/bootstrap/interpreted/epsilon",
+            4u64 -> "../../tests/bootstrap/interpreted/epsilon",
+            5u64 -> "../../../tests/bootstrap/interpreted/epsilon",
+            _ -> "../../../../tests/bootstrap/interpreted/epsilon"
+        }
+    }
+
+    machine probe(
+        cfg: @mutable CliConfig,
+        index: u64
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        transition index >= 7u64 {
+            true -> false,
+            false -> {
+                let dir: @[u8] = candidate(index);
+                mutable probe_path: [u8; 4096];
+                let plen: u64 = join_path(@mutable probe_path[..], dir, "console_output.delta");
+                transition plen > 0u64 && plen <= 4096u64 {
+                    false -> blocks? probe(cfg, index + 1u64),
+                    true -> {
+                        match blocks? file_exists(@probe_path[0..plen]) {
+                            false -> blocks? probe(cfg, index + 1u64),
+                            true -> {
+                                transition dir.length <= 4096u64 {
+                                    false -> false,
+                                    true -> {
+                                        copy_at(@mutable cfg.assets_dir[..], 0u64, dir, 0u64);
+                                        cfg.assets_len = dir.length;
+                                        true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_cli(
+    cfg: @mutable CliConfig
+) -> bool
+    blocks?
+    terminates?
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    blocks? walk(cfg, 1u64)
+
+    machine walk(
+        cfg: @mutable CliConfig,
+        index: u64
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        transition index >= 64u64 {
+            true -> false,
+            false -> {
+                mutable arg_buf: [u8; 4096];
+                match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable arg_buf[..]) {
+                    |args_svc|::ArgumentRead::End -> blocks? finish(cfg),
+                    |args_svc|::ArgumentRead::Ok { length } -> {
+                        transition length > 0u64 && length <= 4096u64 {
+                            false -> false,
+                            true -> {
+                                let arg: @[u8] = @arg_buf[0..length];
+                                match bytes_eq(arg, "--assets-dir") {
+                                    true -> blocks? read_assets(cfg, index +% 1u64),
+                                    false -> {
+                                        transition cfg.evaluator_len == 0u64 {
+                                            true -> {
+                                                copy_at(@mutable cfg.evaluator_path[..], 0u64, arg, 0u64);
+                                                cfg.evaluator_len = length;
+                                                blocks? walk(cfg, index +% 1u64)
+                                            },
+                                            false -> {
+                                                transition cfg.interpreter_len == 0u64 {
+                                                    true -> {
+                                                        copy_at(@mutable cfg.interpreter_path[..], 0u64, arg, 0u64);
+                                                        cfg.interpreter_len = length;
+                                                        blocks? walk(cfg, index +% 1u64)
+                                                    },
+                                                    false -> false
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine read_assets(
+        cfg: @mutable CliConfig,
+        index: u64
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        mutable val_buf: [u8; 4096];
+        match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable val_buf[..]) {
+            |args_svc|::ArgumentRead::Ok { length } -> {
+                transition length > 0u64 && length <= 4096u64 {
+                    false -> false,
+                    true -> {
+                        copy_at(@mutable cfg.assets_dir[..], 0u64, @val_buf[0..length], 0u64);
+                        cfg.assets_len = length;
+                        blocks? walk(cfg, index +% 1u64)
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine finish(
+        cfg: @mutable CliConfig
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        transition cfg.evaluator_len > 0u64 && cfg.interpreter_len > 0u64 {
+            false -> false,
+            true -> {
+                transition cfg.assets_len > 0u64 {
+                    true -> true,
+                    false -> blocks? resolve_assets_dir(cfg)
+                }
+            }
+        }
+    }
+}
+
+machine run_child(
+    executable: @[u8],
+    stdin_bytes: @[u8],
+    stdout_buf: @mutable [u8],
+    stderr_buf: @mutable [u8]
+) -> CaptureOutcome
+    blocks?
+    terminates?
+    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    transition |byte_obs|::no_nul(executable) {
+        false -> CaptureOutcome {
+                ok: false,
+                exit_code: 0u32,
+                stdout_len: 0u64,
+                stderr_len: 0u64
+            },
+        true -> {
+            let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
+                stdin: |cp|::StreamMode::Pipe,
+                stdout: |cp|::StreamMode::Pipe,
+                stderr: |cp|::StreamMode::Pipe
+            };
+            let no_args: [@[u8]; 0] = [];
+            let no_env: [@[u8]; 0] = [];
+            transition blocks? |cp|::ConsoleProcessService::spawn(executable, @no_args[..], "", @no_env[..], stdio) {
+                |cp|::SpawnOutcome::Error { .. } -> CaptureOutcome {
+                        ok: false,
+                        exit_code: 0u32,
+                        stdout_len: 0u64,
+                        stderr_len: 0u64
+                    },
+                |cp|::SpawnOutcome::Ok { child } -> blocks? drive(move child, stdin_bytes, stdout_buf, stderr_buf)
+            }
+        }
+    }
+
+    machine write_all_pipe(
+        pipe: @|cp|::PipeWriter,
+        bytes: @[u8],
+        offset: u64
+    ) -> bool
+        requires offset <= bytes.length
+        blocks?
+        terminates? {
+        transition offset == bytes.length {
+            true -> true,
+            false -> {
+                match blocks? |cp|::ConsoleProcessService::write_pipe(pipe, @bytes[offset..bytes.length]) {
+                    |cp|::PipeTransferOutcome::Error { kind } ->
+                        match kind {
+                            |cp|::ProcessErrorKind::Interrupted -> blocks? write_all_pipe(pipe, bytes, offset),
+                            |cp|::ProcessErrorKind::BrokenPipe -> true,
+                            _ -> false
+                        },
+                    |cp|::PipeTransferOutcome::Ok { count } -> {
+                        transition count > 0u64 && count <= bytes.length - offset {
+                            true -> blocks? write_all_pipe(pipe, bytes, offset + count),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine drive(
+        child: |cp|::SpawnedChild,
+        stdin_bytes: @[u8],
+        stdout_buf: @mutable [u8],
+        stderr_buf: @mutable [u8]
+    ) -> CaptureOutcome
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost {
+        let |cp|::SpawnedChild {
+            process as running,
+            stdin as input_pipe,
+            stdout as out_pipe,
+            stderr as err_pipe
+        } = move child;
+        let write_ok: bool = match stdin_bytes.length > 0u64 {
+            true -> blocks? write_all_pipe(@input_pipe, stdin_bytes, 0u64),
+            false -> true
+        };
+        _ = |cp|::ConsoleProcessService::close_writer(move input_pipe);
+        let outcome: CaptureOutcome = match write_ok {
+            false -> {
+                _ = blocks? |cp|::ConsoleProcessService::terminate(move running);
+                CaptureOutcome {
+                    ok: false,
+                    exit_code: 0u32,
+                    stdout_len: 0u64,
+                    stderr_len: 0u64
+                }
+            },
+            true -> {
+                let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
+                let start: u64 = |time_host|::TimeHost::monotonic_ticks();
+                let max_ticks: u64 = freq *| TIMEOUT_SECS;
+                blocks? poll(move running, @out_pipe, @err_pipe, stdout_buf, stderr_buf, 0u64, 0u64, start, max_ticks)
+            }
+        };
+        _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
+        _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
+        outcome
+    }
+
+    machine poll(
+        child: |cp|::ChildProcess,
+        out_pipe: @|cp|::PipeReader,
+        err_pipe: @|cp|::PipeReader,
+        stdout_buf: @mutable [u8],
+        stderr_buf: @mutable [u8],
+        out_len: u64,
+        err_len: u64,
+        start_ticks: u64,
+        max_ticks: u64
+    ) -> CaptureOutcome
+        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost {
+        let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
+        let out_prog: DrainProgress = blocks? drain_pipe(out_pipe, stdout_buf, out_len);
+        let err_prog: DrainProgress = blocks? drain_pipe(err_pipe, stderr_buf, err_len);
+        let both_ok: bool = out_prog.ok && err_prog.ok;
+        transition state {
+            |cp|::WaitPollOutcome::Error { .. } -> CaptureOutcome {
+                    ok: false,
+                    exit_code: 0u32,
+                    stdout_len: 0u64,
+                    stderr_len: 0u64
+                },
+            |cp|::WaitPollOutcome::Exited { status } ->
+                match both_ok {
+                    true ->
+                        match status {
+                            |cp|::ExitStatus::Exited { code } ->
+                                CaptureOutcome {
+                                    ok: true,
+                                    exit_code: code,
+                                    stdout_len: out_prog.length,
+                                    stderr_len: err_prog.length
+                                },
+                            _ -> CaptureOutcome {
+                                    ok: false,
+                                    exit_code: 0u32,
+                                    stdout_len: 0u64,
+                                    stderr_len: 0u64
+                                }
+                        },
+                    false -> CaptureOutcome {
+                            ok: false,
+                            exit_code: 0u32,
+                            stdout_len: 0u64,
+                            stderr_len: 0u64
+                        }
+                },
+            |cp|::WaitPollOutcome::Running { child as live } -> {
+                let now: u64 = |time_host|::TimeHost::monotonic_ticks();
+                transition !both_ok || now < start_ticks || now - start_ticks >= max_ticks {
+                    true -> {
+                        _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
+                        CaptureOutcome {
+                            ok: false,
+                            exit_code: 0u32,
+                            stdout_len: 0u64,
+                            stderr_len: 0u64
+                        }
+                    },
+                    false -> {
+                        match out_prog.length == out_len && err_prog.length == err_len {
+                            true -> blocks? |time_host|::TimeHost::sleep(POLL_MILLIS),
+                            false -> {}
+                        };
+                        blocks? poll(move live, out_pipe, err_pipe, stdout_buf, stderr_buf, out_prog.length, err_prog.length, start_ticks, max_ticks)
+                    }
+                }
+            }
+        }
+    }
+
+    machine drain_pipe(
+        pipe: @|cp|::PipeReader,
+        buffer: @mutable [u8],
+        offset: u64
+    ) -> DrainProgress
+        requires offset <= buffer.length
+        ensures result.length <= buffer.length
+        blocks? {
+        transition blocks? |cp|::PipeProbe::available(pipe) {
+            |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { ok: false, length: 0u64 },
+            |cp|::PipeTransferOutcome::Ok { count } -> {
+                transition count <= buffer.length - offset {
+                    false -> DrainProgress { ok: false, length: 0u64 },
+                    true -> blocks? read_exact(pipe, buffer, offset + count, count)
+                }
+            }
+        }
+    }
+
+    machine read_exact(
+        pipe: @|cp|::PipeReader,
+        buffer: @mutable [u8],
+        end: u64,
+        remaining: u64
+    ) -> DrainProgress
+        requires remaining <= end && end <= buffer.length
+        ensures result.length <= buffer.length
+        blocks?
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> DrainProgress { ok: true, length: end },
+            false -> {
+                let offset: u64 = end - remaining;
+                transition blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable buffer[offset..end], remaining) {
+                    |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { ok: false, length: 0u64 },
+                    |cp|::PipeTransferOutcome::Ok { count } -> {
+                        transition count > 0u64 && count <= remaining {
+                            true -> blocks? read_exact(pipe, buffer, end, remaining - count),
+                            false -> DrainProgress { ok: false, length: 0u64 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expected_stdout_bytes(
+) -> @[u8]
+    reaches none {
+    "\x05A\x00\xff\n\x05A\xff\n\x05A\n\x03\x00\x00\x00\x00\x03\x00\x00\x00\x00\x03\x00\x00\x00\x00\x03\x00\x00\x00\x00\x03\x00\x00\x00\x00\x03\x00\x00\x00\x00\x03\x00\x00\x00\x00\x01\x05A\x05A\x00\n\x05A\x00\x05A\xff\n\x05A\xff\x03\x00\x00\x00\x00\x01\x05A"
+}
+
+machine assemble_request(
+    cfg: @CliConfig,
+    buf: @mutable [u8]
+) -> AppendOutcome
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    transition buf.length < 4u64 {
+        true -> AppendOutcome::Failed,
+        false -> {
+            let e_len: u64 = match cfg.evaluator_len <= 4096u64 {
+                true -> cfg.evaluator_len,
+                false -> 4096u64
+            };
+            let a_len: u64 = match cfg.assets_len <= 4096u64 {
+                true -> cfg.assets_len,
+                false -> 4096u64
+            };
+            let assets_dir: @[u8] = @cfg.assets_dir[0..a_len];
+            // Reserve 4 bytes at [0..4] for u32_le(source.length)
+            let after_eval: AppendOutcome = blocks? append_slice_file(@cfg.evaluator_path[0..e_len], buf, 4u64);
+            match after_eval {
+                AppendOutcome::Failed -> AppendOutcome::Failed,
+                AppendOutcome::Ok { new_len as eval_end } -> {
+                    transition eval_end <= buf.length {
+                        false -> AppendOutcome::Failed,
+                        true -> {
+                            match append_byte(buf, eval_end, 10u8) {
+                                AppendOutcome::Failed -> AppendOutcome::Failed,
+                                AppendOutcome::Ok { new_len as assets_start } -> {
+                                    transition assets_start <= buf.length {
+                                        false -> AppendOutcome::Failed,
+                                        true -> blocks? append_assets(assets_dir, buf, assets_start)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_assets(
+        assets_dir: @[u8],
+        buf: @mutable [u8],
+        start_offset: u64
+    ) -> AppendOutcome
+        requires start_offset <= buf.length, buf.length >= 4u64
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        mutable asset_path: [u8; 4096];
+        let support_path_len: u64 = join_path(@mutable asset_path[..], assets_dir, "runtime-invariants/support.delta");
+        let safe_support_len: u64 = match support_path_len <= 4096u64 {
+            true -> support_path_len,
+            false -> 0u64
+        };
+        match safe_support_len == 0u64 {
+            true -> AppendOutcome::Failed,
+            false ->
+                match blocks? append_slice_file(@asset_path[0..safe_support_len], buf, start_offset) {
+                    AppendOutcome::Failed -> AppendOutcome::Failed,
+                    AppendOutcome::Ok { new_len as support_end } -> {
+                        transition support_end <= buf.length {
+                            false -> AppendOutcome::Failed,
+                            true ->
+                                match append_byte(buf, support_end, 10u8) {
+                                    AppendOutcome::Failed -> AppendOutcome::Failed,
+                                    AppendOutcome::Ok { new_len as observations_start } -> {
+                                        let obs_path_len: u64 = join_path(@mutable asset_path[..], assets_dir, "runtime-invariants/observations.delta");
+                                        let safe_obs_len: u64 = match obs_path_len <= 4096u64 {
+                                            true -> obs_path_len,
+                                            false -> 0u64
+                                        };
+                                        transition safe_obs_len == 0u64 || observations_start > buf.length {
+                                            true -> AppendOutcome::Failed,
+                                            false ->
+                                                match blocks? append_slice_file(@asset_path[0..safe_obs_len], buf, observations_start) {
+                                                    AppendOutcome::Failed -> AppendOutcome::Failed,
+                                                    AppendOutcome::Ok { new_len as obs_end } -> {
+                                                        transition obs_end <= buf.length {
+                                                            false -> AppendOutcome::Failed,
+                                                            true ->
+                                                                match append_byte(buf, obs_end, 10u8) {
+                                                                    AppendOutcome::Failed -> AppendOutcome::Failed,
+                                                                    AppendOutcome::Ok { new_len as console_start } -> {
+                                                                        let console_path_len: u64 = join_path(
+                                                                            @mutable asset_path[..],
+                                                                            assets_dir,
+                                                                            "console_output.delta"
+                                                                        );
+                                                                        let safe_console_len: u64 = match console_path_len <= 4096u64 {
+                                                                            true -> console_path_len,
+                                                                            false -> 0u64
+                                                                        };
+                                                                        transition safe_console_len == 0u64 || console_start > buf.length {
+                                                                            true -> AppendOutcome::Failed,
+                                                                            false ->
+                                                                                match blocks? append_slice_file(
+                                                                                        @asset_path[0..safe_console_len],
+                                                                                        buf,
+                                                                                        console_start
+                                                                                    ) {
+                                                                                    AppendOutcome::Failed -> AppendOutcome::Failed,
+                                                                                    AppendOutcome::Ok { new_len as total_end } -> {
+                                                                                        transition total_end >= 4u64 && total_end - 4u64 <= 0xFFFFFFFFu64 {
+                                                                                            false -> AppendOutcome::Failed,
+                                                                                            true -> {
+                                                                                                |byte_obs|::store_u32_le(buf, 0u64, (total_end - 4u64) as u32);
+                                                                                                AppendOutcome::Ok { new_len: total_end }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                        }
+                                                                    }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+machine execute_check(
+    cfg: @CliConfig,
+    buf_storage: @mutable |run|::Run<u8 in ByteStorage, u8> in |run|::Run::Live<u8 in ByteStorage, u8>
+) -> i32
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in ByteStorage, u8>(buf_storage);
+    match blocks? assemble_request(cfg, slice) {
+        AppendOutcome::Failed -> {
+            |stderr|::ErrorConsole::write_line("console_output: failed to load evaluator or runtime-invariants assets");
+            1
+        },
+        AppendOutcome::Ok { new_len as req_len } -> {
+            let i_len: u64 = match cfg.interpreter_len <= 4096u64 {
+                true -> cfg.interpreter_len,
+                false -> 4096u64
+            };
+            let safe_req: u64 = match req_len <= slice.length {
+                true -> req_len,
+                false -> slice.length
+            };
+            mutable out_buf: [u8; 4096];
+            mutable err_buf: [u8; 4096];
+            let obs: CaptureOutcome = blocks? run_child(@cfg.interpreter_path[0..i_len], @slice[0..safe_req], @mutable out_buf[..], @mutable err_buf[..]);
+            let expected: @[u8] = expected_stdout_bytes();
+            let passed: bool = obs.ok && obs.exit_code == 0u32 && obs.stderr_len == 0u64 && obs.stdout_len <= 4096u64 && bytes_eq(
+                @out_buf[0..obs.stdout_len],
+                expected
+            );
+            match passed {
+                true -> {
+                    |console|::Console::write_line("Console output observations passed");
+                    0
+                },
+                false -> {
+                    |stderr|::ErrorConsole::write_line("Console output observations failed");
+                    1
+                }
+            }
+        }
+    }
+}
+
+public machine main()
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    mutable cfg: CliConfig;
+    cfg.evaluator_len = 0u64;
+    cfg.interpreter_len = 0u64;
+    cfg.assets_len = 0u64;
+    let code: i32 = match blocks? parse_cli(@mutable cfg) {
+        false -> {
+            |stderr|::ErrorConsole::write_line("usage: console_output EVALUATOR_SOURCE INTERPRETER [--assets-dir DIR]");
+            2
+        },
+        true -> {
+            match allocate_page_buffer(INITIAL_CAP) {
+                BufferAllocResult::Failed -> {
+                    |stderr|::ErrorConsole::write_line("console_output: failed to allocate request buffer");
+                    1
+                },
+                BufferAllocResult::Ready { buffer as owned } -> {
+                    mutable buf: PageBuffer = move owned;
+                    let res: i32 = blocks? execute_check(@cfg, @mutable buf.storage);
+                    release_page_buffer(move buf);
+                    res
+                }
+            }
+        }
+    };
+    |proc_exit|::ProcessExit::exit_process(code);
+}

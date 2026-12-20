@@ -1,0 +1,803 @@
+// Hand-encoded Alpha bounds test cases matching `bounds.py` 1:1.
+// No assembler or higher bootstrap rung is used.
+
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+
+public const MEMORY_SIZE: u64 = 0x2000000000u64;
+public const STACK_ORIGIN: u64 = 0x10000000u64;
+public const MAX_TAPE: u64 = 0x00FFFFFCu64;
+public const ALL_ONES: u64 = 0xFFFFFFFFFFFFFFFFu64;
+public const CASE_CAP: u64 = 1024u64;
+
+public data BoundsCaseMeta [copy] {
+    header_len: u64;
+    total_len: u64;
+    has_declared_override: bool;
+    declared_len: u32;
+    expect_trap: bool;
+    expected_status: u32;
+    expected_out_len: u64;
+}
+
+public data BoundsCaseBuf {
+    tape: [u8; 1024];
+    expected_out: [u8; 16];
+    name: [u8; 64];
+    name_len: u64;
+    meta: BoundsCaseMeta;
+}
+
+machine append_byte(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u8
+) -> u64
+    reaches none {
+    transition offset < buf.length {
+        false -> offset,
+        true -> {
+            buf[offset] = value;
+            offset + 1u64
+        }
+    }
+}
+
+machine append_bytes(
+    buf: @mutable [u8],
+    offset: u64,
+    source: @[u8]
+) -> u64
+    reaches none {
+    walk(buf, offset, source, 0u64)
+
+    machine walk(
+        buf: @mutable [u8],
+        offset: u64,
+        source: @[u8],
+        index: u64
+    ) -> u64
+        requires index <= source.length
+        reaches none
+        terminates by source.length - index {
+        transition index == source.length {
+            true -> offset,
+            false -> {
+                let next_offset: u64 = append_byte(buf, offset, source[index]);
+                walk(buf, next_offset, source, index + 1u64)
+            }
+        }
+    }
+}
+
+machine append_word_le(
+    buf: @mutable [u8],
+    offset: u64,
+    word: u64
+) -> u64
+    reaches none {
+    transition buf.length >= 8u64 && offset <= buf.length - 8u64 {
+        false -> offset,
+        true -> {
+            |byte_obs|::store_u64_le(buf, offset, word);
+            offset +% 8u64
+        }
+    }
+}
+
+machine append_imm(
+    buf: @mutable [u8],
+    offset: u64,
+    reg: u8,
+    value: u64
+) -> u64
+    reaches none {
+    let offset1: u64 = append_byte(buf, offset, 0x01u8);
+    let offset2: u64 = append_byte(buf, offset1, reg);
+    append_word_le(buf, offset2, value)
+}
+
+machine append_jump(
+    buf: @mutable [u8],
+    offset: u64,
+    target: u64
+) -> u64
+    reaches none {
+    let offset1: u64 = append_byte(buf, offset, 0x0Cu8);
+    append_word_le(buf, offset1, target)
+}
+
+machine append_prefix(
+    buf: @mutable [u8],
+    offset: u64
+) -> u64
+    reaches none {
+    // jump(11) + halt r255 + imm r0, 'A' + write r0 + imm r1, 1
+    let offset1: u64 = append_jump(buf, offset, 11u64);
+    let offset2: u64 = append_byte(buf, offset1, 0x00u8);
+    let offset3: u64 = append_byte(buf, offset2, 0xFFu8);
+    let offset4: u64 = append_imm(buf, offset3, 0u8, 65u64);
+    let offset5: u64 = append_byte(buf, offset4, 0x12u8);
+    let offset6: u64 = append_byte(buf, offset5, 0x00u8);
+    append_imm(buf, offset6, 1u8, 1u64)
+}
+
+machine append_put(
+    buf: @mutable [u8],
+    offset: u64,
+    address: u64,
+    data: @[u8]
+) -> u64
+    reaches none {
+    walk(buf, offset, address, data, 0u64)
+
+    machine walk(
+        buf: @mutable [u8],
+        offset: u64,
+        address: u64,
+        data: @[u8],
+        index: u64
+    ) -> u64
+        requires index <= data.length
+        reaches none
+        terminates by data.length - index {
+        transition index == data.length {
+            true -> offset,
+            false -> {
+                let offset1: u64 = append_imm(buf, offset, 200u8, address +% index);
+                let offset2: u64 = append_imm(buf, offset1, 201u8, data [index] as u64);
+                let offset3: u64 = append_byte(buf, offset2, 0x09u8);
+                let offset4: u64 = append_byte(buf, offset3, 0xC8u8);
+                let offset5: u64 = append_byte(buf, offset4, 0xC9u8);
+                walk(buf, offset5, address, data, index + 1u64)
+            }
+        }
+    }
+}
+
+machine set_name(
+    case_buf: @mutable BoundsCaseBuf,
+    text: @[u8]
+)
+    reaches none {
+    let copied: u64 = append_bytes(@mutable case_buf.name[..], 0u64, text);
+    case_buf.name_len = copied;
+}
+
+machine set_expected_out(
+    case_buf: @mutable BoundsCaseBuf,
+    out_bytes: @[u8]
+)
+    reaches none {
+    let len: u64 = append_bytes(@mutable case_buf.expected_out[..], 0u64, out_bytes);
+    case_buf.meta.expected_out_len = len;
+}
+
+machine opcode_instruction_bytes(
+    opcode: u64,
+    out_ins: @mutable [u8; 16]
+) -> u64
+    requires opcode <= 20u64
+    reaches none {
+    match opcode {
+        0u64 -> {
+            out_ins[0] = 0x00u8;
+            out_ins[1] = 0xFFu8;
+            2u64
+        },
+        1u64 -> append_imm(@mutable out_ins[..], 0u64, 0u8, 42u64),
+        12u64 -> append_jump(@mutable out_ins[..], 0u64, 9u64),
+        13u64 -> {
+            let offset1: u64 = append_byte(@mutable out_ins[..], 0u64, 0x0Du8);
+            let offset2: u64 = append_byte(@mutable out_ins[..], offset1, 0x02u8);
+            append_word_le(@mutable out_ins[..], offset2, 9u64)
+        },
+        14u64 -> {
+            let offset1: u64 = append_byte(@mutable out_ins[..], 0u64, 0x0Eu8);
+            let offset2: u64 = append_byte(@mutable out_ins[..], offset1, 0x01u8);
+            append_word_le(@mutable out_ins[..], offset2, 9u64)
+        },
+        15u64 -> {
+            let offset1: u64 = append_byte(@mutable out_ins[..], 0u64, 0x0Fu8);
+            let offset2: u64 = append_byte(@mutable out_ins[..], offset1, 0x02u8);
+            let offset3: u64 = append_byte(@mutable out_ins[..], offset2, 0x01u8);
+            append_word_le(@mutable out_ins[..], offset3, 9u64)
+        },
+        16u64 -> {
+            let offset1: u64 = append_byte(@mutable out_ins[..], 0u64, 0x10u8);
+            let offset2: u64 = append_byte(@mutable out_ins[..], offset1, 0x01u8);
+            let offset3: u64 = append_byte(@mutable out_ins[..], offset2, 0x01u8);
+            append_word_le(@mutable out_ins[..], offset3, 9u64)
+        },
+        17u64 -> {
+            out_ins[0] = 0x11u8;
+            out_ins[1] = 0x00u8;
+            2u64
+        },
+        18u64 -> {
+            out_ins[0] = 0x12u8;
+            out_ins[1] = 0x00u8;
+            2u64
+        },
+        19u64 -> {
+            let offset1: u64 = append_byte(@mutable out_ins[..], 0u64, 0x13u8);
+            append_word_le(@mutable out_ins[..], offset1, 9u64)
+        },
+        20u64 -> {
+            out_ins[0] = 0x14u8;
+            1u64
+        },
+        _ -> {
+            // opcode 2..11
+            out_ins[0] = opcode as u8;
+            out_ins[1] = 0x00u8;
+            out_ins[2] = 0x01u8;
+            3u64
+        }
+    }
+}
+
+machine opcode_success_on_exact(
+    opcode: u64
+) -> bool
+    reaches none {
+    opcode == 0u64 || opcode == 12u64 || opcode == 13u64 || opcode == 14u64 || opcode == 15u64 || opcode == 16u64 || opcode == 19u64 || opcode == 20u64
+}
+
+machine set_name_with_hex2(
+    case_buf: @mutable BoundsCaseBuf,
+    prefix: @[u8],
+    byte_val: u64,
+    suffix: @[u8]
+)
+    reaches none {
+    let p1: u64 = append_bytes(@mutable case_buf.name[..], 0u64, prefix);
+    let hi: u64 = (byte_val >> 4u64) & 0xFu64;
+    let lo: u64 = byte_val & 0xFu64;
+    let hex_hi: u8 = match hi < 10u64 {
+        true -> (48u64 + hi) as u8,
+        false -> (87u64 + hi) as u8
+    };
+    let hex_lo: u8 = match lo < 10u64 {
+        true -> (48u64 + lo) as u8,
+        false -> (87u64 + lo) as u8
+    };
+    let p2: u64 = append_byte(@mutable case_buf.name[..], p1, hex_hi);
+    let p3: u64 = append_byte(@mutable case_buf.name[..], p2, hex_lo);
+    case_buf.name_len = append_bytes(@mutable case_buf.name[..], p3, suffix);
+}
+
+// Normal cases:
+// 0..41: op-{00..14}-{exact, adjacent} (42)
+// 42..44: fetch-{MEMORY, MASK, MASK-0x1000} (3)
+// 45: unknown-final-byte (1)
+// 46..49: untaken-{0d,0e,0f,10} (4)
+// 50..52: data-08-{MEMORY, MASK, MASK-3} (3)
+// 53..55: data-09-{MEMORY, MASK, MASK-3} (3)
+// 56..59: data-0a-{MEMORY-7, MEMORY, MASK, MASK-3} (4)
+// 60..63: data-0b-{MEMORY-7, MEMORY, MASK, MASK-3} (4)
+// 64..65: data-1-exact, data-8-exact (2)
+// 66: unaligned-word (1)
+// 67..69: cross-page-load-{left, right, both} (3)
+// 70: cross-page-store (1)
+// 71: ret-above-origin (1)
+// 72: call-operand-overlap (1)
+// 73: call-invalid-target (1)
+// 74: loader-exact (1)
+public const BASE_CASE_COUNT: u64 = 75u64;
+public const STACK_CASE_COUNT: u64 = 5u64;
+
+machine setup_base_header(
+    case_buf: @mutable BoundsCaseBuf
+)
+    reaches none {
+    case_buf.meta.has_declared_override = false;
+    case_buf.meta.declared_len = 0u32;
+    case_buf.meta.expect_trap = false;
+    case_buf.meta.expected_status = 0u32;
+    case_buf.meta.expected_out_len = 0u64;
+    case_buf.name_len = 0u64;
+}
+
+public machine build_base_case(
+    index: u64,
+    case_buf: @mutable BoundsCaseBuf
+) -> bool
+    reaches none {
+    setup_base_header(case_buf);
+    transition index < 42u64 {
+        true -> build_opcode_boundary_case(index / 2u64, (index % 2u64) == 1u64, case_buf),
+        false -> {
+            transition index < 45u64 {
+                true -> build_fetch_case(index - 42u64, case_buf),
+                false -> {
+                    transition index == 45u64 {
+                        true -> {
+                            set_name(case_buf, "unknown-final-byte");
+                            let p1: u64 = append_prefix(@mutable case_buf.tape[..], 0u64);
+                            let p2: u64 = append_put(@mutable case_buf.tape[..], p1, MEMORY_SIZE - 1u64, "\xff");
+                            let p3: u64 = append_jump(@mutable case_buf.tape[..], p2, MEMORY_SIZE - 1u64);
+                            case_buf.meta.header_len = p3;
+                            case_buf.meta.total_len = p3;
+                            case_buf.meta.expect_trap = true;
+                            set_expected_out(case_buf, "A");
+                            true
+                        },
+                        false -> build_base_case_tier_two(index, case_buf)
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_opcode_boundary_case(
+        opcode: u64,
+        adjacent: bool,
+        case_buf: @mutable BoundsCaseBuf
+    ) -> bool
+        reaches none {
+        transition opcode <= 20u64 {
+            false -> false,
+            true -> {
+                mutable ins: [u8; 16];
+                let ins_len: u64 = opcode_instruction_bytes(opcode, @mutable ins);
+                transition ins_len > 0u64 && ins_len <= 16u64 {
+                    false -> false,
+                    true -> {
+                        let p1: u64 = append_prefix(@mutable case_buf.tape[..], 0u64);
+                        let p2: u64 = match opcode == 20u64 {
+                            false -> p1,
+                            true -> {
+                                let step1: u64 = append_imm(@mutable case_buf.tape[..], p1, 200u8, STACK_ORIGIN);
+                                let step2: u64 = append_imm(@mutable case_buf.tape[..], step1, 201u8, 9u64);
+                                let step3: u64 = append_byte(@mutable case_buf.tape[..], step2, 0x0Bu8);
+                                let step4: u64 = append_byte(@mutable case_buf.tape[..], step3, 0xC8u8);
+                                append_byte(@mutable case_buf.tape[..], step4, 0xC9u8)
+                            }
+                        };
+                        let exact_addr: u64 = MEMORY_SIZE - ins_len;
+                        match adjacent {
+                            false -> {
+                                set_name_with_hex2(case_buf, "op-", opcode, "-exact");
+                                let p3: u64 = append_put(@mutable case_buf.tape[..], p2, exact_addr, @ins[0..ins_len]);
+                                let p4: u64 = append_jump(@mutable case_buf.tape[..], p3, exact_addr);
+                                case_buf.meta.header_len = p4;
+                                case_buf.meta.total_len = p4;
+                                case_buf.meta.expect_trap = !opcode_success_on_exact(opcode);
+                                case_buf.meta.expected_status = 0u32;
+                                let out: @[u8] = match opcode == 18u64 {
+                                    true -> "AA",
+                                    false -> "A"
+                                };
+                                set_expected_out(case_buf, out);
+                                true
+                            },
+                            true -> {
+                                set_name_with_hex2(case_buf, "op-", opcode, "-adjacent");
+                                let adj_addr: u64 = exact_addr + 1u64;
+                                let p3: u64 = append_put(@mutable case_buf.tape[..], p2, adj_addr, @ins[0..ins_len - 1u64]);
+                                let p4: u64 = append_jump(@mutable case_buf.tape[..], p3, adj_addr);
+                                case_buf.meta.header_len = p4;
+                                case_buf.meta.total_len = p4;
+                                case_buf.meta.expect_trap = true;
+                                set_expected_out(case_buf, "A");
+                                true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_fetch_case(
+        which: u64,
+        case_buf: @mutable BoundsCaseBuf
+    ) -> bool
+        reaches none {
+        let target: u64 = match which {
+            0u64 -> {
+                set_name(case_buf, "fetch-2000000000");
+                MEMORY_SIZE
+            },
+            1u64 -> {
+                set_name(case_buf, "fetch-ffffffffffffffff");
+                ALL_ONES
+            },
+            _ -> {
+                set_name(case_buf, "fetch-ffffffffffffefff");
+                ALL_ONES - 0x1000u64
+            }
+        };
+        let p1: u64 = append_prefix(@mutable case_buf.tape[..], 0u64);
+        let p2: u64 = append_jump(@mutable case_buf.tape[..], p1, target);
+        case_buf.meta.header_len = p2;
+        case_buf.meta.total_len = p2;
+        case_buf.meta.expect_trap = true;
+        set_expected_out(case_buf, "A");
+        true
+    }
+
+    machine build_base_case_tier_two(
+        index: u64,
+        case_buf: @mutable BoundsCaseBuf
+    ) -> bool
+        requires index >= 46u64
+        reaches none {
+        transition index < 50u64 {
+            true -> {
+                let opcode: u64 = 13u64 + (index - 46u64);
+                set_name_with_hex2(case_buf, "untaken-", opcode, "");
+                let p1: u64 = append_prefix(@mutable case_buf.tape[..], 0u64);
+                let p2: u64 = append_byte(@mutable case_buf.tape[..], p1, opcode as u8);
+                let p3: u64 = match opcode {
+                    13u64 -> append_byte(@mutable case_buf.tape[..], p2, 0x01u8),
+                    14u64 -> append_byte(@mutable case_buf.tape[..], p2, 0x02u8),
+                    _ -> {
+                        let reg_end: u64 = append_byte(@mutable case_buf.tape[..], p2, 0x01u8);
+                        append_byte(@mutable case_buf.tape[..], reg_end, 0x02u8)
+                    }
+                };
+                let p4: u64 = append_word_le(@mutable case_buf.tape[..], p3, ALL_ONES);
+                let p5: u64 = append_byte(@mutable case_buf.tape[..], p4, 0x00u8);
+                let p6: u64 = append_byte(@mutable case_buf.tape[..], p5, 0xFFu8);
+                case_buf.meta.header_len = p6;
+                case_buf.meta.total_len = p6;
+                case_buf.meta.expect_trap = false;
+                case_buf.meta.expected_status = 0u32;
+                set_expected_out(case_buf, "A");
+                true
+            },
+            false -> {
+                transition index < 64u64 {
+                    true -> build_data_trap_case(index - 50u64, case_buf),
+                    false -> build_base_case_tier_three(index, case_buf)
+                }
+            }
+        }
+    }
+
+    machine build_data_trap_case(
+        sub: u64,
+        case_buf: @mutable BoundsCaseBuf
+    ) -> bool
+        reaches none {
+        // 0..2: opcode 8 (M, -1, -4); 3..5: opcode 9 (M, -1, -4);
+        // 6..9: opcode 10 (M-7, M, -1, -4); 10..13: opcode 11 (M-7, M, -1, -4)
+        let opcode: u64 = match sub < 3u64 {
+            true -> 8u64,
+            false -> {
+                match sub < 6u64 {
+                    true -> 9u64,
+                    false -> {
+                        match sub < 10u64 {
+                            true -> 10u64,
+                            false -> 11u64
+                        }
+                    }
+                }
+            }
+        };
+        let addr_index: u64 = match sub < 3u64 {
+            true -> sub + 1u64,
+            false -> {
+                match sub < 6u64 {
+                    true -> (sub - 3u64) + 1u64,
+                    false -> {
+                        match sub < 10u64 {
+                            true -> sub - 6u64,
+                            false -> sub - 10u64
+                        }
+                    }
+                }
+            }
+        };
+        let addr: u64 = match addr_index {
+            0u64 -> MEMORY_SIZE - 7u64,
+            1u64 -> MEMORY_SIZE,
+            2u64 -> ALL_ONES,
+            _ -> ALL_ONES - 3u64
+        };
+        let addr_label: @[u8] = match addr_index {
+            0u64 -> "-1fffffff9",
+            1u64 -> "-2000000000",
+            2u64 -> "-ffffffffffffffff",
+            _ -> "-fffffffffffffffc"
+        };
+        set_name_with_hex2(case_buf, "data-", opcode, addr_label);
+        let p1: u64 = append_prefix(@mutable case_buf.tape[..], 0u64);
+        let p2: u64 = append_imm(@mutable case_buf.tape[..], p1, 1u8, addr);
+        let p3: u64 = append_byte(@mutable case_buf.tape[..], p2, opcode as u8);
+        let p4: u64 = match opcode == 8u64 || opcode == 10u64 {
+            true -> {
+                let first_reg_end: u64 = append_byte(@mutable case_buf.tape[..], p3, 0x02u8);
+                append_byte(@mutable case_buf.tape[..], first_reg_end, 0x01u8)
+            },
+            false -> {
+                let first_reg_end: u64 = append_byte(@mutable case_buf.tape[..], p3, 0x01u8);
+                append_byte(@mutable case_buf.tape[..], first_reg_end, 0x00u8)
+            }
+        };
+        let p5: u64 = append_byte(@mutable case_buf.tape[..], p4, 0x00u8);
+        let p6: u64 = append_byte(@mutable case_buf.tape[..], p5, 0xFFu8);
+        case_buf.meta.header_len = p6;
+        case_buf.meta.total_len = p6;
+        case_buf.meta.expect_trap = true;
+        set_expected_out(case_buf, "A");
+        true
+    }
+
+    machine build_base_case_tier_three(
+        index: u64,
+        case_buf: @mutable BoundsCaseBuf
+    ) -> bool
+        reaches none {
+        match index {
+            64u64 -> build_data_exact(1u64, 9u8, 8u8, 0x41u64, "data-1-exact", case_buf),
+            65u64 -> build_data_exact(8u64, 11u8, 10u8, 0x8877665544332241u64, "data-8-exact", case_buf),
+            66u64 -> {
+                set_name(case_buf, "unaligned-word");
+                let p1: u64 = append_prefix(@mutable case_buf.tape[..], 0u64);
+                let p2: u64 = append_imm(@mutable case_buf.tape[..], p1, 1u8, 257u64);
+                let p3: u64 = append_imm(@mutable case_buf.tape[..], p2, 2u8, 66u64);
+                let p4: u64 = append_bytes(@mutable case_buf.tape[..], p3, "\x0b\x01\x02\x0a\x03\x01\x12\x03\x00\xff");
+                case_buf.meta.header_len = p4;
+                case_buf.meta.total_len = p4;
+                case_buf.meta.expect_trap = false;
+                case_buf.meta.expected_status = 0u32;
+                set_expected_out(case_buf, "AB");
+                true
+            },
+            67u64 -> build_cross_page_load("cross-page-load-left", "abc", 0x1FFFDu64, 0x636261u64, case_buf),
+            68u64 -> build_cross_page_load("cross-page-load-right", "defgh", 0x20000u64, 0x6867666564000000u64, case_buf),
+            69u64 -> build_cross_page_load("cross-page-load-both", "abcdefgh", 0x1FFFDu64, 0x6867666564636261u64, case_buf),
+            70u64 -> {
+                set_name(case_buf, "cross-page-store");
+                let p1: u64 = append_prefix(@mutable case_buf.tape[..], 0u64);
+                let p2: u64 = append_imm(@mutable case_buf.tape[..], p1, 1u8, 0x1FFFDu64);
+                let p3: u64 = append_imm(@mutable case_buf.tape[..], p2, 2u8, 0x6867666564636261u64);
+                let p4: u64 = append_bytes(@mutable case_buf.tape[..], p3, "\x0b\x01\x02");
+                let p5: u64 = append_read_loop(@mutable case_buf.tape[..], p4, 0x1FFFDu64, 0u64);
+                let p6: u64 = append_bytes(@mutable case_buf.tape[..], p5, "\x00\xff");
+                case_buf.meta.header_len = p6;
+                case_buf.meta.total_len = p6;
+                case_buf.meta.expect_trap = false;
+                case_buf.meta.expected_status = 0u32;
+                set_expected_out(case_buf, "Aabcdefgh");
+                true
+            },
+            71u64 -> {
+                set_name(case_buf, "ret-above-origin");
+                let p1: u64 = append_prefix(@mutable case_buf.tape[..], 0u64);
+                let p2: u64 = append_put(@mutable case_buf.tape[..], p1, 256u64, "\x14");
+                let p3: u64 = append_imm(@mutable case_buf.tape[..], p2, 200u8, STACK_ORIGIN);
+                let p4: u64 = append_imm(@mutable case_buf.tape[..], p3, 201u8, 256u64);
+                let p5: u64 = append_bytes(@mutable case_buf.tape[..], p4, "\x0b\xc8\xc9");
+                let p6: u64 = append_imm(@mutable case_buf.tape[..], p5, 200u8, STACK_ORIGIN + 8u64);
+                let p7: u64 = append_imm(@mutable case_buf.tape[..], p6, 201u8, 9u64);
+                let p8: u64 = append_bytes(@mutable case_buf.tape[..], p7, "\x0b\xc8\xc9\x14");
+                case_buf.meta.header_len = p8;
+                case_buf.meta.total_len = p8;
+                case_buf.meta.expect_trap = false;
+                case_buf.meta.expected_status = 0u32;
+                set_expected_out(case_buf, "A");
+                true
+            },
+            72u64 -> {
+                set_name(case_buf, "call-operand-overlap");
+                let loc: u64 = STACK_ORIGIN - 9u64;
+                mutable instr: [u8; 9];
+                instr[0] = 0x13u8;
+                |byte_obs|::store_u64_le(@mutable instr[..], 1u64, 9u64);
+                let p1: u64 = append_prefix(@mutable case_buf.tape[..], 0u64);
+                let p2: u64 = append_put(@mutable case_buf.tape[..], p1, loc, @instr[..]);
+                let p3: u64 = append_jump(@mutable case_buf.tape[..], p2, loc);
+                case_buf.meta.header_len = p3;
+                case_buf.meta.total_len = p3;
+                case_buf.meta.expect_trap = false;
+                case_buf.meta.expected_status = 0u32;
+                set_expected_out(case_buf, "A");
+                true
+            },
+            73u64 -> {
+                set_name(case_buf, "call-invalid-target");
+                let p1: u64 = append_prefix(@mutable case_buf.tape[..], 0u64);
+                let p2: u64 = append_byte(@mutable case_buf.tape[..], p1, 0x13u8);
+                let p3: u64 = append_word_le(@mutable case_buf.tape[..], p2, ALL_ONES);
+                case_buf.meta.header_len = p3;
+                case_buf.meta.total_len = p3;
+                case_buf.meta.expect_trap = true;
+                set_expected_out(case_buf, "A");
+                true
+            },
+            74u64 -> {
+                set_name(case_buf, "loader-exact");
+                case_buf.tape[0] = 0x00u8;
+                case_buf.tape[1] = 0xFFu8;
+                case_buf.meta.header_len = 2u64;
+                case_buf.meta.total_len = MAX_TAPE;
+                case_buf.meta.expect_trap = false;
+                case_buf.meta.expected_status = 0u32;
+                case_buf.meta.expected_out_len = 0u64;
+                true
+            },
+            _ -> false
+        }
+    }
+
+    machine build_data_exact(
+        width: u64,
+        store_op: u8,
+        load_op: u8,
+        value: u64,
+        label: @[u8],
+        case_buf: @mutable BoundsCaseBuf
+    ) -> bool
+        requires width <= MEMORY_SIZE
+        reaches none {
+        set_name(case_buf, label);
+        let p1: u64 = append_prefix(@mutable case_buf.tape[..], 0u64);
+        let p2: u64 = append_imm(@mutable case_buf.tape[..], p1, 1u8, MEMORY_SIZE - width);
+        let p3: u64 = append_imm(@mutable case_buf.tape[..], p2, 2u8, value);
+        let p4: u64 = append_byte(@mutable case_buf.tape[..], p3, store_op);
+        let p5: u64 = append_byte(@mutable case_buf.tape[..], p4, 1u8);
+        let p6: u64 = append_byte(@mutable case_buf.tape[..], p5, 2u8);
+        let p7: u64 = append_byte(@mutable case_buf.tape[..], p6, load_op);
+        let p8: u64 = append_byte(@mutable case_buf.tape[..], p7, 3u8);
+        let p9: u64 = append_byte(@mutable case_buf.tape[..], p8, 1u8);
+        let p10: u64 = append_byte(@mutable case_buf.tape[..], p9, 0x10u8);
+        let p11: u64 = append_byte(@mutable case_buf.tape[..], p10, 2u8);
+        let p12: u64 = append_byte(@mutable case_buf.tape[..], p11, 3u8);
+        let p13: u64 = append_word_le(@mutable case_buf.tape[..], p12, p9 +% 12u64);
+        let p14: u64 = append_bytes(@mutable case_buf.tape[..], p13, "\xff\x12\x03\x00\xff");
+        case_buf.meta.header_len = p14;
+        case_buf.meta.total_len = p14;
+        case_buf.meta.expect_trap = false;
+        case_buf.meta.expected_status = 0u32;
+        set_expected_out(case_buf, "AA");
+        true
+    }
+
+    machine build_cross_page_load(
+        label: @[u8],
+        data: @[u8],
+        first: u64,
+        expected_val: u64,
+        case_buf: @mutable BoundsCaseBuf
+    ) -> bool
+        reaches none {
+        set_name(case_buf, label);
+        let p1: u64 = append_prefix(@mutable case_buf.tape[..], 0u64);
+        let p2: u64 = append_put(@mutable case_buf.tape[..], p1, first, data);
+        let p3: u64 = append_imm(@mutable case_buf.tape[..], p2, 1u8, 0x1FFFDu64);
+        let p4: u64 = append_bytes(@mutable case_buf.tape[..], p3, "\x0a\x03\x01");
+        let p5: u64 = append_imm(@mutable case_buf.tape[..], p4, 2u8, expected_val);
+        let p6: u64 = append_byte(@mutable case_buf.tape[..], p5, 0x10u8);
+        let p7: u64 = append_byte(@mutable case_buf.tape[..], p6, 2u8);
+        let p8: u64 = append_byte(@mutable case_buf.tape[..], p7, 3u8);
+        let p9: u64 = append_word_le(@mutable case_buf.tape[..], p8, p5 +% 12u64);
+        let p10: u64 = append_bytes(@mutable case_buf.tape[..], p9, "\xff\x00\xff");
+        case_buf.meta.header_len = p10;
+        case_buf.meta.total_len = p10;
+        case_buf.meta.expect_trap = false;
+        case_buf.meta.expected_status = 0u32;
+        set_expected_out(case_buf, "A");
+        true
+    }
+
+    machine append_read_loop(
+        buf: @mutable [u8],
+        start_offset: u64,
+        base_addr: u64,
+        offset: u64
+    ) -> u64
+        requires offset <= 8u64
+        reaches none
+        terminates by 8u64 - offset {
+        transition offset == 8u64 {
+            true -> start_offset,
+            false -> {
+                let imm_end: u64 = append_imm(buf, start_offset, 1u8, base_addr +% offset);
+                let tail_end: u64 = append_bytes(buf, imm_end, "\x08\x03\x01\x12\x03");
+                append_read_loop(buf, tail_end, base_addr, offset + 1u64)
+            }
+        }
+    }
+}
+
+public machine build_stack_case(
+    index: u64,
+    case_buf: @mutable BoundsCaseBuf
+) -> bool
+    reaches none {
+    setup_base_header(case_buf);
+    let loc: u64 = STACK_ORIGIN + 4096u64;
+    match index {
+        0u64 -> build_call_stack(false, "call-stack-exact", case_buf, loc),
+        1u64 -> build_call_stack(true, "call-stack-adjacent", case_buf, loc),
+        2u64 -> build_ret_stack(false, "ret-stack-exact", case_buf),
+        3u64 -> build_ret_stack(true, "ret-stack-adjacent", case_buf),
+        4u64 -> {
+            set_name(case_buf, "call-at-memory-end");
+            let p1: u64 = append_prefix(@mutable case_buf.tape[..], 0u64);
+            let p2: u64 = append_put(@mutable case_buf.tape[..], p1, 0u64, "\x14");
+            mutable c_ins: [u8; 9];
+            c_ins[0] = 0x13u8;
+            |byte_obs|::store_u64_le(@mutable c_ins[..], 1u64, 9u64);
+            let p3: u64 = append_put(@mutable case_buf.tape[..], p2, 4096u64, @c_ins[..]);
+            let p4: u64 = append_imm(@mutable case_buf.tape[..], p3, 200u8, MEMORY_SIZE - 8u64);
+            let p5: u64 = append_imm(@mutable case_buf.tape[..], p4, 201u8, 4096u64);
+            let p6: u64 = append_bytes(@mutable case_buf.tape[..], p5, "\x0b\xc8\xc9");
+            let p7: u64 = append_jump(@mutable case_buf.tape[..], p6, 0u64);
+            case_buf.meta.header_len = p7;
+            case_buf.meta.total_len = p7;
+            case_buf.meta.expect_trap = false;
+            case_buf.meta.expected_status = 0u32;
+            set_expected_out(case_buf, "A");
+            true
+        },
+        _ -> false
+    }
+
+    machine build_call_stack(
+        adjacent: bool,
+        label: @[u8],
+        case_buf: @mutable BoundsCaseBuf,
+        loc: u64
+    ) -> bool
+        reaches none {
+        set_name(case_buf, label);
+        mutable loop_buf: [u8; 32];
+        let lp1: u64 = append_bytes(@mutable loop_buf[..], 0u64, "\x04\x04\x01\x0d\x04");
+        let lp2: u64 = append_word_le(@mutable loop_buf[..], lp1, loc +% 22u64);
+        let lp3: u64 = append_byte(@mutable loop_buf[..], lp2, 0x13u8);
+        let lp4: u64 = append_word_le(@mutable loop_buf[..], lp3, loc);
+        let lp5: u64 = match adjacent {
+            true -> {
+                let call_op_end: u64 = append_byte(@mutable loop_buf[..], lp4, 0x13u8);
+                append_word_le(@mutable loop_buf[..], call_op_end, loc)
+            },
+            false -> append_bytes(@mutable loop_buf[..], lp4, "\x00\xff")
+        };
+        let p1: u64 = append_prefix(@mutable case_buf.tape[..], 0u64);
+        let p2: u64 = append_imm(@mutable case_buf.tape[..], p1, 4u8, STACK_ORIGIN / 8u64);
+        let safe_lp: u64 = match lp5 <= 32u64 {
+            true -> lp5,
+            false -> 32u64
+        };
+        let p3: u64 = append_put(@mutable case_buf.tape[..], p2, loc, @loop_buf[0..safe_lp]);
+        let p4: u64 = append_byte(@mutable case_buf.tape[..], p3, 0x13u8);
+        let p5: u64 = append_word_le(@mutable case_buf.tape[..], p4, loc);
+        case_buf.meta.header_len = p5;
+        case_buf.meta.total_len = p5;
+        case_buf.meta.expect_trap = adjacent;
+        case_buf.meta.expected_status = 0u32;
+        set_expected_out(case_buf, "A");
+        true
+    }
+
+    machine build_ret_stack(
+        adjacent: bool,
+        label: @[u8],
+        case_buf: @mutable BoundsCaseBuf
+    ) -> bool
+        reaches none {
+        set_name(case_buf, label);
+        let p1: u64 = append_prefix(@mutable case_buf.tape[..], 0u64);
+        let p2: u64 = append_put(@mutable case_buf.tape[..], p1, 0u64, "\x14");
+        let p3: u64 = match adjacent {
+            true -> p2,
+            false -> {
+                let addr_imm_end: u64 = append_imm(@mutable case_buf.tape[..], p2, 200u8, MEMORY_SIZE - 8u64);
+                let target_imm_end: u64 = append_imm(@mutable case_buf.tape[..], addr_imm_end, 201u8, 9u64);
+                append_bytes(@mutable case_buf.tape[..], target_imm_end, "\x0b\xc8\xc9")
+            }
+        };
+        let p4: u64 = append_jump(@mutable case_buf.tape[..], p3, 0u64);
+        case_buf.meta.header_len = p4;
+        case_buf.meta.total_len = p4;
+        case_buf.meta.expect_trap = adjacent;
+        case_buf.meta.expected_status = 0u32;
+        set_expected_out(case_buf, "A");
+        true
+    }
+}

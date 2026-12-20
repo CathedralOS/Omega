@@ -1,0 +1,8 @@
+use tests.omg as unit_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "beta_ref_asm" };
+    _ = builder.tests.group::<|unit_tests|::BetaRefAsmTests::run>();
+}

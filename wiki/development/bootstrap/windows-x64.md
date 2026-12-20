@@ -32,7 +32,7 @@ All measurements below ran on base revision `4001493820e8772c02f558aed6f511c12cc
 - **Commit charge:** Lazy commit charges only touched pages (~14–43 MiB for the Beta-written Gamma interpreter, ~65 MiB for 64 MiB Beta source limits, ~134 MiB for `program.omg` OCREQ compilation on the Alpha-compiled Epsilon evaluator, and ~1.3 GiB for `--large-alpha`). A 128 GiB free commit limit is no longer needed.
 - **Disk space:** Temporary `build/` folders store stamped 16 MiB PE containers per generated executable (~240 MiB for `build/source-gamma-reference`, ~50 MiB per `portable.py` directory, and ~50 MiB for `omega-executable`). Keep at least 1 GiB free when running multiple suites concurrently.
 - **Git long paths:** `tests/bootstrap/interpreted/chain-hygiene.sh` creates a temporary checkout under `%TEMP%`, which pushes nested `source-rust/` paths past Windows `MAX_PATH` (260 bytes) unless `core.longpaths true` is set on the fixture repo.
-- **Native tools:** Git Bash supplies POSIX `sh`, `dd`, `cmp`, `sha256sum`, and `cygpath`; Windows-native `python3` reads raw Win32 exit DWORDs (`tests/bootstrap/interpreted/alpha/native_exit.py`) and runs `tests/bootstrap/compiled.py` helpers.
+- **Native tools:** Git Bash supplies POSIX `sh`, `dd`, `cmp`, `sha256sum`, and `cygpath`; Omega helpers read raw Win32 exit DWORDs (`tests/bootstrap/interpreted/alpha/native_exit/`) and `tests/bootstrap/compiled.py` runs compiled helpers.
 
 ## Gate observations
 
@@ -52,7 +52,7 @@ All measurements below ran on base revision `4001493820e8772c02f558aed6f511c12cc
 
 | Gate command (run via Git Bash) | Observed result |
 | --- | --- |
-| `python3 tests/bootstrap/conformance/check.py gamma build/win64-delta-gamma/reference` | `gamma: 69 passed, 0 failed` on the seed-rebuilt Beta-written Gamma evaluator |
+| `build/bootstrap-tools/check/omega-program gamma build/win64-delta-gamma/reference` | `gamma: 69 passed, 0 failed` on the seed-rebuilt Beta-written Gamma evaluator |
 | `python3 tests/bootstrap/interpreted/delta/interpreter.py build/win64-delta-gamma --host gamma` | 49/49 direct Delta interpreter tests passed on the Beta-written Gamma evaluator (102,210 Gamma bytes, SHA-256 `81cb5ba8610a…`) |
 | `python3 tests/bootstrap/compiled_vm/source_test.py --large-alpha --compiler-only` | `compiler0 = compiler1 = compiler2` byte-exact (207,681-byte Alpha tape, SHA-256 `c3274d349b53…`, 34.890s); 40/40 differential tests, 33/33 rejections, call-depth (131,072 frames), and 5,030,606-byte packed large-Alpha tape (>16 MiB expanded, 3 guest outcomes + late refusal) passed |
 | `python3 tests/bootstrap/interpreted/delta/interpreter.py build/win64-delta-alpha --host alpha --runner build/source-gamma-reference/compiler2 --epsilon` | Compiled to 342,133-byte Alpha tape (SHA-256 `e9136c37270b…`, 2.47s); 49/49 Delta tests, 5/5 Epsilon language tests, and 14/14 Epsilon syntax tests passed |
@@ -67,8 +67,8 @@ All measurements below ran on base revision `4001493820e8772c02f558aed6f511c12cc
 | `python3 tests/bootstrap/interpreted/epsilon/portable.py build/win64-epsilon-syntax --receipt build/win64-epsilon-cold/evaluator.gamma --profile syntax-controls` | `syntax-controls` 14/14 passed |
 | `python3 tests/bootstrap/interpreted/epsilon/portable.py build/win64-epsilon-envelope --receipt build/win64-epsilon-cold/evaluator.gamma --profile envelope` | `envelope` 49/49 passed |
 | `python3 tests/bootstrap/interpreted/epsilon/portable.py build/win64-epsilon-historical --receipt build/win64-epsilon-cold/evaluator.gamma --profile historical-at` | `historical-at` 2/5 passed; the 3 `@` cases returned `02 02 a7 00 00 00` (invalid token at source byte 167), matching Linux x86-64 byte for byte |
-| `python3 tests/bootstrap/conformance/check.py epsilon [--profile input-view\|syntax-controls] build/source-gamma-reference/epsilon build/source-gamma-reference/epsilon.delta` | `language` 5/5, `input-view` 6/6, `syntax-controls` 14/14 passed on the Alpha-compiled Epsilon evaluator |
-| `python3 tests/bootstrap/interpreted/epsilon/console_output.py build/source-gamma-reference/epsilon.delta build/win64-delta-alpha/interpreter.vm` | `Console output observations passed` |
+| `build/bootstrap-tools/check/omega-program epsilon [--profile input-view\|syntax-controls] build/source-gamma-reference/epsilon build/source-gamma-reference/epsilon.delta` | `language` 5/5, `input-view` 6/6, `syntax-controls` 14/14 passed on the Alpha-compiled Epsilon evaluator |
+| `build/bootstrap-tools/console_output/omega-program build/source-gamma-reference/epsilon.delta build/win64-delta-alpha/interpreter.vm` | `Console output observations passed` |
 
 ### `omega-*` customer gates
 
@@ -77,7 +77,7 @@ All measurements below ran on base revision `4001493820e8772c02f558aed6f511c12cc
 | `sh tests/bootstrap/interpreted/omega-executable/run.sh --identity` | `Omega executable: identity legs green; execution legs need a seed host` |
 | `sh tests/bootstrap/interpreted/omega-executable/run.sh` (Beta-written Gamma interpreter, 256 live call contexts) | Beta and Gamma rebuilds byte-exact; rebuilt the pinned 692,938-byte Epsilon execution output (`cc781abb4ea5bfd276afd316223215bf4b0054ee4ed7b825a85c6fc213b1fb90`) in 343.688s (status 0); running the 1,217,225-byte `omega_compiler.epsilon` + `main_ocreq.epsilon` bundle on the 381-byte canonical OCREQ V1 `program.omg` request exited with evaluator status **250** (`StackExhausted`, empty stdout/stderr) after 1,800.922s |
 | `python3 tests/bootstrap/compiled_vm/source_test.py --omega` (seed-built Gamma-to-Alpha compiler, 131,072 Gamma frames, same Windows x64 Alpha seed) | Rebuilt `compiler0 = compiler1 = compiler2` (30.046s), passed 40+33 Gamma tests, Delta test (152,411 -> 491,064 Alpha bytes `c98cbbd5…` in 5.188s; 3,082-byte output `bbd8d7fa…` in 0.078s matching Gamma interpreter), Epsilon test (identical 700,335-byte output `b2e5836d…` in 21.437s -> 2,181,525 Alpha bytes `19227a38…`), and compiled the same 1,217,225-byte `omega_compiler.epsilon` + `main_ocreq.epsilon` bundle on OCREQ V1 `program.omg` to a 50-byte Alpha tape (`7f22a6c26b9c2876da3ccba9c62fe1cc071cde61fb31399b0d35fb1fa7ca9cae`) in 303.969s, stamped into `alpha_x64_windows.exe` and executed to **exit 42** |
-| `python3 tests/bootstrap/conformance/check.py omega ...` (running the seed-built Alpha Epsilon evaluator on `program.omg`) | `omega: 1 passed, 0 failed` (exit 42, empty stdout/stderr) |
+| `build/bootstrap-tools/check/omega-program omega ...` (running the seed-built Alpha Epsilon evaluator on `program.omg`) | `omega: 1 passed, 0 failed` (exit 42, empty stdout/stderr) |
 | `omega-controls` (`controls_b.epsilon`, 1,200,986 Epsilon bytes on seed-built Alpha Epsilon evaluator) | Emitted exact 22-byte Alpha tape -> **exit 42** in 338.766s |
 
 ### Recorded limit

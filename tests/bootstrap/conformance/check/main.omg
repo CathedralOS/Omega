@@ -1,0 +1,2222 @@
+// Bootstrap conformance checker replacing `tests/bootstrap/conformance/check.py`.
+// Supports `gamma`, `epsilon` (--profile language|historical-at|input-view|syntax-controls),
+// and `omega` conformance suites with optional `--timeout <seconds>`.
+
+use {conformance_vectors}/vectors.omg as vec;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/arguments/arguments.omg as args_svc;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
+use {system}/console_process/console_process.omg as cp;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+const POLL_MILLIS: u32 = 1u32;
+const DEFAULT_TIMEOUT_SECS: u64 = 0u64;
+
+data Rung [copy] {
+    case Gamma;
+    case Epsilon;
+    case Omega;
+}
+
+data EpsilonProfile [copy] {
+    case Language;
+    case HistoricalAt;
+    case InputView;
+    case SyntaxControls;
+}
+
+data CliConfig {
+    has_rung: bool;
+    rung: Rung;
+    profile: EpsilonProfile;
+    has_timeout: bool;
+    timeout_secs: u64;
+    evaluator_path: [u8; 4096];
+    evaluator_len: u64;
+    closure_path: [u8; 4096];
+    closure_len: u64;
+    cmd_args: [[u8; 4096]; 16];
+    cmd_lens: [u64; 16];
+    cmd_count: u64;
+    conformance_dir: [u8; 4096];
+    conformance_len: u64;
+}
+
+data RequestBuffer {
+    closure_digest: [u8; 32];
+    payload: [u8; 1048576];
+}
+
+data CheckWorkspace {
+    closure: [u8; 8388608];
+    closure_len: u64;
+    payload: [u8; 1048576];
+    source_scratch: [u8; 262144];
+    stdin_scratch: [u8; 65536];
+    fixture_scratch: [u8; 262144];
+    console_buf: [u8; 1024];
+    expected_out: [u8; 4096];
+    case_name: [u8; 128];
+}
+
+domain CheckWorkspace::Storage;
+domain RequestBuffer::Storage;
+
+data ReadOutcome [copy] {
+    case Ok(length: u64);
+    case Failed;
+}
+
+data CaptureOutcome [copy] {
+    ok: bool;
+    timed_out: bool;
+    exit_code: u32;
+    stdout_len: u64;
+    stderr_len: u64;
+}
+
+data DrainProgress [copy] {
+    ok: bool;
+    length: u64;
+}
+
+machine parse_u64_decimal(
+    text: @[u8],
+    out_val: @mutable [u64; 1]
+) -> bool
+    reaches none {
+    transition text.length == 0u64 {
+        true -> false,
+        false -> walk(text, 0u64, 0u64, out_val)
+    }
+
+    machine walk(
+        text: @[u8],
+        index: u64,
+        acc: u64,
+        out_val: @mutable [u64; 1]
+    ) -> bool
+        requires index <= text.length
+        reaches none
+        terminates by text.length - index {
+        transition index == text.length {
+            true -> {
+                out_val[0] = acc;
+                true
+            },
+            false -> {
+                let ch: u8 = text[index];
+                transition ch >= 48u8 && ch <= 57u8 {
+                    false -> false,
+                    true -> {
+                        let digit: u64 = (ch - 48u8) as u64;
+                        transition acc <= (0xFFFFFFFFFFFFFFFFu64 - digit) / 10u64 {
+                            false -> false,
+                            true -> walk(text, index + 1u64, acc *% 10u64 +% digit, out_val)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_into(
+    destination: @mutable [u8],
+    source: @[u8]
+) -> u64
+    reaches none {
+    |vec|::append_slice(destination, 0u64, source)
+}
+
+machine join_path(
+    destination: @mutable [u8],
+    dir: @[u8],
+    rel: @[u8]
+) -> u64
+    reaches none {
+    transition dir.length == 0u64 || dir.length > 2000u64 || rel.length > 2000u64 || destination.length < 4096u64 {
+        true -> 0u64,
+        false -> {
+            let need_sep: bool = dir[dir.length - 1u64] != 47u8 && dir[dir.length - 1u64] != 92u8;
+            let dir_end: u64 = |vec|::append_slice(destination, 0u64, dir);
+            let sep_end: u64 = match need_sep {
+                true -> |vec|::append_u8(destination, dir_end, 47u8),
+                false -> dir_end
+            };
+            |vec|::append_slice(destination, sep_end, rel)
+        }
+    }
+}
+
+machine file_exists(
+    path: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    transition |byte_obs|::no_nul(path) {
+        false -> false,
+        true -> blocks? try_open(path)
+    }
+
+    machine try_open(
+        path: @[u8]
+    ) -> bool
+        requires |byte_obs|::no_nul(path)
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
+            |fs|::OpenResult::Error { .. } -> false,
+            |fs|::OpenResult::Ok { file } -> {
+                _ = blocks? |fs|::Filesystem::close(file);
+                true
+            }
+        }
+    }
+}
+
+machine read_entire_into(
+    path: @[u8],
+    destination: @mutable [u8]
+) -> ReadOutcome
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    transition |byte_obs|::no_nul(path) {
+        false -> ReadOutcome::Failed,
+        true -> blocks? open_and_read(path, destination)
+    }
+
+    machine open_and_read(
+        path: @[u8],
+        destination: @mutable [u8]
+    ) -> ReadOutcome
+        requires |byte_obs|::no_nul(path)
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
+            |fs|::OpenResult::Error { .. } -> ReadOutcome::Failed,
+            |fs|::OpenResult::Ok { file } -> {
+                let read_result: ReadOutcome = blocks? read_loop(file, destination, 0u64);
+                _ = blocks? |fs|::Filesystem::close(file);
+                read_result
+            }
+        }
+    }
+
+    machine read_loop(
+        file: |fs|::File,
+        destination: @mutable [u8],
+        offset: u64
+    ) -> ReadOutcome
+        requires offset <= destination.length
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead {
+        transition offset >= destination.length {
+            true -> ReadOutcome::Failed,
+            false -> {
+                let remaining_space: u64 = destination.length - offset;
+                let chunk: u64 = match remaining_space <= 65536u64 {
+                    true -> remaining_space,
+                    false -> 65536u64
+                };
+                match blocks? |fs|::Filesystem::read(file, @mutable destination[offset..destination.length], chunk) {
+                    |fs|::IoResult::Error { kind } ->
+                        match kind {
+                            |fs|::ErrorKind::Interrupted -> blocks? read_loop(file, destination, offset),
+                            _ -> ReadOutcome::Failed
+                        },
+                    |fs|::IoResult::Ok { count } ->
+                        match count == 0u64 {
+                            true -> ReadOutcome::Ok { length: offset },
+                            false ->
+                                match count <= destination.length - offset {
+                                    true -> blocks? read_loop(file, destination, offset + count),
+                                    false -> ReadOutcome::Failed
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_conformance_dir(
+    cfg: @mutable CliConfig
+) -> bool
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    blocks? probe(cfg, 0u64)
+
+    machine candidate(
+        index: u64
+    ) -> @[u8]
+        reaches none {
+        match index {
+            0u64 -> ".",
+            1u64 -> "..",
+            2u64 -> "../..",
+            3u64 -> "tests/bootstrap/conformance",
+            4u64 -> "../tests/bootstrap/conformance",
+            5u64 -> "../../tests/bootstrap/conformance",
+            _ -> "../../../tests/bootstrap/conformance"
+        }
+    }
+
+    machine probe(
+        cfg: @mutable CliConfig,
+        index: u64
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        transition index >= 7u64 {
+            true -> false,
+            false -> {
+                let dir: @[u8] = candidate(index);
+                mutable probe_path: [u8; 4096];
+                let plen: u64 = join_path(@mutable probe_path[..], dir, "epsilon/input_views.epsilon");
+                transition plen > 0u64 && plen <= 4096u64 {
+                    false -> blocks? probe(cfg, index + 1u64),
+                    true ->
+                        match blocks? file_exists(@probe_path[0..plen]) {
+                            false -> blocks? probe(cfg, index + 1u64),
+                            true -> {
+                                cfg.conformance_len = copy_into(@mutable cfg.conformance_dir[..], dir);
+                                true
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine parse_cli(
+    cfg: @mutable CliConfig
+) -> bool
+    blocks?
+    terminates?
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    mutable arg_buf: [u8; 4096];
+    match |args_svc|::ProcessArgumentReader::read_argument(1u64, @mutable arg_buf[..]) {
+        |args_svc|::ArgumentRead::Ok { length } -> {
+            transition length > 0u64 && length <= 4096u64 {
+                false -> false,
+                true -> {
+                    let sub: @[u8] = @arg_buf[0..length];
+                    let rung_ok: bool = match |vec|::bytes_eq(sub, "gamma") {
+                        true -> {
+                            cfg.has_rung = true;
+                            cfg.rung = Rung::Gamma;
+                            true
+                        },
+                        false ->
+                            match |vec|::bytes_eq(sub, "epsilon") {
+                                true -> {
+                                    cfg.has_rung = true;
+                                    cfg.rung = Rung::Epsilon;
+                                    true
+                                },
+                                false ->
+                                    match |vec|::bytes_eq(sub, "omega") {
+                                        true -> {
+                                            cfg.has_rung = true;
+                                            cfg.rung = Rung::Omega;
+                                            true
+                                        },
+                                        false -> false
+                                    }
+                            }
+                    };
+                    match rung_ok {
+                        false -> false,
+                        true -> blocks? walk(cfg, 2u64)
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+
+    machine walk(
+        cfg: @mutable CliConfig,
+        index: u64
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        transition index >= 64u64 {
+            true -> false,
+            false -> {
+                mutable arg_buf: [u8; 4096];
+                match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable arg_buf[..]) {
+                    |args_svc|::ArgumentRead::End -> blocks? finish(cfg),
+                    |args_svc|::ArgumentRead::Ok { length } -> {
+                        transition length > 0u64 && length <= 4096u64 {
+                            false -> false,
+                            true -> {
+                                let arg: @[u8] = @arg_buf[0..length];
+                                match |vec|::bytes_eq(arg, "--timeout") {
+                                    true -> blocks? read_timeout(cfg, index +% 1u64),
+                                    false ->
+                                        match |vec|::bytes_eq(arg, "--profile") {
+                                            true -> blocks? read_profile(cfg, index +% 1u64),
+                                            false ->
+                                                match |vec|::bytes_eq(arg, "--conformance-dir") {
+                                                    true -> blocks? read_conf_dir(cfg, index +% 1u64),
+                                                    false -> blocks? accept_pos(cfg, index, arg)
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine read_timeout(
+        cfg: @mutable CliConfig,
+        index: u64
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        mutable val_buf: [u8; 64];
+        match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable val_buf[..]) {
+            |args_svc|::ArgumentRead::Ok { length } -> {
+                transition length > 0u64 && length <= 64u64 {
+                    false -> false,
+                    true -> {
+                        mutable parsed: [u64; 1] = [0u64];
+                        match parse_u64_decimal(@val_buf[0..length], @mutable parsed) {
+                            false -> false,
+                            true -> {
+                                transition parsed[0] > 0u64 {
+                                    false -> false,
+                                    true -> {
+                                        cfg.has_timeout = true;
+                                        cfg.timeout_secs = parsed[0];
+                                        blocks? walk(cfg, index +% 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine read_profile(
+        cfg: @mutable CliConfig,
+        index: u64
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        let is_eps: bool = match cfg.rung {
+            Rung::Epsilon -> true,
+            _ -> false
+        };
+        transition !is_eps {
+            true -> false,
+            false -> {
+                mutable val_buf: [u8; 64];
+                match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable val_buf[..]) {
+                    |args_svc|::ArgumentRead::Ok { length } -> {
+                        transition length > 0u64 && length <= 64u64 {
+                            false -> false,
+                            true -> {
+                                let profile_name: @[u8] = @val_buf[0..length];
+                                let ok: bool = match |vec|::bytes_eq(profile_name, "language") {
+                                    true -> {
+                                        cfg.profile = EpsilonProfile::Language;
+                                        true
+                                    },
+                                    false ->
+                                        match |vec|::bytes_eq(profile_name, "historical-at") {
+                                            true -> {
+                                                cfg.profile = EpsilonProfile::HistoricalAt;
+                                                true
+                                            },
+                                            false ->
+                                                match |vec|::bytes_eq(profile_name, "input-view") {
+                                                    true -> {
+                                                        cfg.profile = EpsilonProfile::InputView;
+                                                        true
+                                                    },
+                                                    false ->
+                                                        match |vec|::bytes_eq(profile_name, "syntax-controls") {
+                                                            true -> {
+                                                                cfg.profile = EpsilonProfile::SyntaxControls;
+                                                                true
+                                                            },
+                                                            false -> false
+                                                        }
+                                                }
+                                        }
+                                };
+                                match ok {
+                                    false -> false,
+                                    true -> blocks? walk(cfg, index +% 1u64)
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine read_conf_dir(
+        cfg: @mutable CliConfig,
+        index: u64
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        mutable val_buf: [u8; 4096];
+        match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable val_buf[..]) {
+            |args_svc|::ArgumentRead::Ok { length } -> {
+                transition length > 0u64 && length <= 4096u64 {
+                    false -> false,
+                    true -> {
+                        cfg.conformance_len = copy_into(@mutable cfg.conformance_dir[..], @val_buf[0..length]);
+                        blocks? walk(cfg, index +% 1u64)
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine accept_pos(
+        cfg: @mutable CliConfig,
+        index: u64,
+        arg: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        match cfg.rung {
+            Rung::Omega -> {
+                let slot: u64 = cfg.cmd_count;
+                transition slot < 15u64 {
+                    false -> false,
+                    true -> {
+                        let copied: u64 = copy_into(@mutable cfg.cmd_args[slot][..], arg);
+                        cfg.cmd_lens[slot] = copied;
+                        cfg.cmd_count = slot + 1u64;
+                        blocks? walk(cfg, index +% 1u64)
+                    }
+                }
+            },
+            Rung::Gamma -> {
+                transition cfg.evaluator_len == 0u64 {
+                    false -> false,
+                    true -> {
+                        cfg.evaluator_len = copy_into(@mutable cfg.evaluator_path[..], arg);
+                        blocks? walk(cfg, index +% 1u64)
+                    }
+                }
+            },
+            Rung::Epsilon -> {
+                transition cfg.evaluator_len == 0u64 {
+                    true -> {
+                        cfg.evaluator_len = copy_into(@mutable cfg.evaluator_path[..], arg);
+                        blocks? walk(cfg, index +% 1u64)
+                    },
+                    false -> {
+                        transition cfg.closure_len == 0u64 {
+                            false -> false,
+                            true -> {
+                                cfg.closure_len = copy_into(@mutable cfg.closure_path[..], arg);
+                                blocks? walk(cfg, index +% 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish(
+        cfg: @mutable CliConfig
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        let args_ok: bool = match cfg.rung {
+            Rung::Gamma -> cfg.evaluator_len > 0u64,
+            Rung::Epsilon -> cfg.evaluator_len > 0u64 && cfg.closure_len > 0u64,
+            Rung::Omega -> cfg.cmd_count >= 1u64
+        };
+        match args_ok {
+            false -> false,
+            true -> {
+                transition cfg.conformance_len > 0u64 {
+                    true -> true,
+                    false -> blocks? resolve_conformance_dir(cfg)
+                }
+            }
+        }
+    }
+}
+
+machine run_child(
+    executable: @[u8],
+    args: @[@[u8]],
+    stdin_bytes: @[u8],
+    has_timeout: bool,
+    timeout_secs: u64,
+    stdout_buf: @mutable [u8],
+    stderr_buf: @mutable [u8]
+) -> CaptureOutcome
+    blocks?
+    terminates?
+    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    transition |byte_obs|::no_nul(executable) {
+        false -> CaptureOutcome {
+                ok: false,
+                timed_out: false,
+                exit_code: 0u32,
+                stdout_len: 0u64,
+                stderr_len: 0u64
+            },
+        true -> {
+            let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
+                stdin: |cp|::StreamMode::Pipe,
+                stdout: |cp|::StreamMode::Pipe,
+                stderr: |cp|::StreamMode::Pipe
+            };
+            let no_env: [@[u8]; 0] = [];
+            transition blocks? |cp|::ConsoleProcessService::spawn(executable, args, "", @no_env[..], stdio) {
+                |cp|::SpawnOutcome::Error { .. } -> CaptureOutcome {
+                        ok: false,
+                        timed_out: false,
+                        exit_code: 0u32,
+                        stdout_len: 0u64,
+                        stderr_len: 0u64
+                    },
+                |cp|::SpawnOutcome::Ok { child } -> blocks? drive(move child, stdin_bytes, has_timeout, timeout_secs, stdout_buf, stderr_buf)
+            }
+        }
+    }
+
+    machine write_all_pipe(
+        pipe: @|cp|::PipeWriter,
+        bytes: @[u8],
+        offset: u64
+    ) -> bool
+        requires offset <= bytes.length
+        blocks?
+        terminates? {
+        transition offset == bytes.length {
+            true -> true,
+            false -> {
+                match blocks? |cp|::ConsoleProcessService::write_pipe(pipe, @bytes[offset..bytes.length]) {
+                    |cp|::PipeTransferOutcome::Error { kind } ->
+                        match kind {
+                            |cp|::ProcessErrorKind::Interrupted -> blocks? write_all_pipe(pipe, bytes, offset),
+                            |cp|::ProcessErrorKind::BrokenPipe -> true,
+                            _ -> false
+                        },
+                    |cp|::PipeTransferOutcome::Ok { count } -> {
+                        transition count > 0u64 && count <= bytes.length - offset {
+                            true -> blocks? write_all_pipe(pipe, bytes, offset + count),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine drive(
+        child: |cp|::SpawnedChild,
+        stdin_bytes: @[u8],
+        has_timeout: bool,
+        timeout_secs: u64,
+        stdout_buf: @mutable [u8],
+        stderr_buf: @mutable [u8]
+    ) -> CaptureOutcome
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost {
+        let |cp|::SpawnedChild {
+            process as running,
+            stdin as input_pipe,
+            stdout as out_pipe,
+            stderr as err_pipe
+        } = move child;
+        let write_ok: bool = match stdin_bytes.length > 0u64 {
+            true -> blocks? write_all_pipe(@input_pipe, stdin_bytes, 0u64),
+            false -> true
+        };
+        _ = |cp|::ConsoleProcessService::close_writer(move input_pipe);
+        let outcome: CaptureOutcome = match write_ok {
+            false -> {
+                _ = blocks? |cp|::ConsoleProcessService::terminate(move running);
+                CaptureOutcome {
+                    ok: false,
+                    timed_out: false,
+                    exit_code: 0u32,
+                    stdout_len: 0u64,
+                    stderr_len: 0u64
+                }
+            },
+            true -> {
+                let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
+                let start: u64 = |time_host|::TimeHost::monotonic_ticks();
+                let max_ticks: u64 = freq *| timeout_secs;
+                blocks? poll(move running, @out_pipe, @err_pipe, stdout_buf, stderr_buf, 0u64, 0u64, has_timeout, start, max_ticks)
+            }
+        };
+        _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
+        _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
+        outcome
+    }
+
+    machine poll(
+        child: |cp|::ChildProcess,
+        out_pipe: @|cp|::PipeReader,
+        err_pipe: @|cp|::PipeReader,
+        stdout_buf: @mutable [u8],
+        stderr_buf: @mutable [u8],
+        out_len: u64,
+        err_len: u64,
+        has_timeout: bool,
+        start_ticks: u64,
+        max_ticks: u64
+    ) -> CaptureOutcome
+        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost {
+        let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
+        let out_prog: DrainProgress = blocks? drain_pipe(out_pipe, stdout_buf, out_len);
+        let err_prog: DrainProgress = blocks? drain_pipe(err_pipe, stderr_buf, err_len);
+        let both_ok: bool = out_prog.ok && err_prog.ok;
+        transition state {
+            |cp|::WaitPollOutcome::Error { .. } -> CaptureOutcome {
+                    ok: false,
+                    timed_out: false,
+                    exit_code: 0u32,
+                    stdout_len: 0u64,
+                    stderr_len: 0u64
+                },
+            |cp|::WaitPollOutcome::Exited { status } ->
+                match both_ok {
+                    false -> CaptureOutcome {
+                            ok: false,
+                            timed_out: false,
+                            exit_code: 0u32,
+                            stdout_len: 0u64,
+                            stderr_len: 0u64
+                        },
+                    true ->
+                        match status {
+                            |cp|::ExitStatus::Exited { code } ->
+                                CaptureOutcome {
+                                    ok: true,
+                                    timed_out: false,
+                                    exit_code: code,
+                                    stdout_len: out_prog.length,
+                                    stderr_len: err_prog.length
+                                },
+                            _ -> CaptureOutcome {
+                                    ok: false,
+                                    timed_out: false,
+                                    exit_code: 0u32,
+                                    stdout_len: 0u64,
+                                    stderr_len: 0u64
+                                }
+                        }
+                },
+            |cp|::WaitPollOutcome::Running { child as live } -> {
+                let now: u64 = |time_host|::TimeHost::monotonic_ticks();
+                let expired: bool = has_timeout && (now < start_ticks || now - start_ticks >= max_ticks);
+                transition !both_ok || expired {
+                    true -> {
+                        _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
+                        CaptureOutcome {
+                            ok: false,
+                            timed_out: expired,
+                            exit_code: 0u32,
+                            stdout_len: 0u64,
+                            stderr_len: 0u64
+                        }
+                    },
+                    false -> {
+                        match out_prog.length == out_len && err_prog.length == err_len {
+                            true -> blocks? |time_host|::TimeHost::sleep(POLL_MILLIS),
+                            false -> {}
+                        };
+                        blocks? poll(
+                            move live,
+                            out_pipe,
+                            err_pipe,
+                            stdout_buf,
+                            stderr_buf,
+                            out_prog.length,
+                            err_prog.length,
+                            has_timeout,
+                            start_ticks,
+                            max_ticks
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine drain_pipe(
+        pipe: @|cp|::PipeReader,
+        buffer: @mutable [u8],
+        offset: u64
+    ) -> DrainProgress
+        requires offset <= buffer.length
+        ensures result.length <= buffer.length
+        blocks? {
+        transition blocks? |cp|::PipeProbe::available(pipe) {
+            |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { ok: false, length: 0u64 },
+            |cp|::PipeTransferOutcome::Ok { count } -> {
+                transition count <= buffer.length - offset {
+                    false -> DrainProgress { ok: false, length: 0u64 },
+                    true -> blocks? read_exact(pipe, buffer, offset + count, count)
+                }
+            }
+        }
+    }
+
+    machine read_exact(
+        pipe: @|cp|::PipeReader,
+        buffer: @mutable [u8],
+        end: u64,
+        remaining: u64
+    ) -> DrainProgress
+        requires remaining <= end && end <= buffer.length
+        ensures result.length <= buffer.length
+        blocks?
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> DrainProgress { ok: true, length: end },
+            false -> {
+                let offset: u64 = end - remaining;
+                transition blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable buffer[offset..end], remaining) {
+                    |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { ok: false, length: 0u64 },
+                    |cp|::PipeTransferOutcome::Ok { count } -> {
+                        transition count > 0u64 && count <= remaining {
+                            true -> blocks? read_exact(pipe, buffer, end, remaining - count),
+                            false -> DrainProgress { ok: false, length: 0u64 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine observe_case(
+    executable: @[u8],
+    args: @[@[u8]],
+    case_name: @[u8],
+    payload: @[u8],
+    expected_exit: u32,
+    expected_out: @[u8],
+    cfg: @CliConfig,
+    counts: @mutable [u64; 2]
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    mutable out_buf: [u8; 8192];
+    mutable err_buf: [u8; 8192];
+    let cap: CaptureOutcome = blocks? run_child(executable, args, payload, cfg.has_timeout, cfg.timeout_secs, @mutable out_buf[..], @mutable err_buf[..]);
+    let ok: bool = cap.ok && cap.exit_code == expected_exit && cap.stderr_len == 0u64 && cap.stdout_len <= out_buf.length && |vec|::bytes_eq(
+        @out_buf[0..cap.stdout_len],
+        expected_out
+    );
+    match ok {
+        true -> {
+            counts[0] = counts[0] +% 1u64;
+        },
+        false -> {
+            counts[1] = counts[1] +% 1u64;
+            |stderr|::ErrorConsole::write(case_name);
+            match cap.timed_out {
+                true -> |stderr|::ErrorConsole::write_line(": timed out"),
+                false -> |stderr|::ErrorConsole::write_line(": observation mismatch")
+            };
+        }
+    }
+}
+
+machine run_gamma(
+    cfg: @CliConfig,
+    workspace: @mutable CheckWorkspace,
+    counts: @mutable [u64; 2]
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    let elen: u64 = match cfg.evaluator_len <= 4096u64 {
+        true -> cfg.evaluator_len,
+        false -> 4096u64
+    };
+    let exe: @[u8] = @cfg.evaluator_path[0..elen];
+    let no_args: [@[u8]; 0] = [];
+    blocks? walk_valid(cfg, workspace, counts, exe, @no_args[..], 0u64);
+    blocks? walk_invalid(cfg, workspace, counts, exe, @no_args[..], 0u64);
+
+    machine walk_valid(
+        cfg: @CliConfig,
+        workspace: @mutable CheckWorkspace,
+        counts: @mutable [u64; 2],
+        exe: @[u8],
+        args: @[@[u8]],
+        index: u64
+    )
+        requires index <= |vec|::GAMMA_CASE_COUNT
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+        transition index == |vec|::GAMMA_CASE_COUNT {
+            true -> {},
+            false -> {
+                mutable nlen: [u64; 1] = [0u64];
+                let meta: |vec|::CaseMeta = |vec|::gamma_case(
+                    index,
+                    @mutable workspace.payload[..],
+                    @mutable workspace.expected_out[..],
+                    @mutable workspace.case_name[..],
+                    @mutable nlen
+                );
+                let safe_p: u64 = match meta.payload_len <= workspace.payload.length {
+                    true -> meta.payload_len,
+                    false -> workspace.payload.length
+                };
+                let safe_o: u64 = match meta.expected_out_len <= workspace.expected_out.length {
+                    true -> meta.expected_out_len,
+                    false -> workspace.expected_out.length
+                };
+                let safe_n: u64 = match nlen[0] <= workspace.case_name.length {
+                    true -> nlen[0],
+                    false -> workspace.case_name.length
+                };
+                blocks? observe_case(
+                    exe,
+                    args,
+                    @workspace.case_name[0..safe_n],
+                    @workspace.payload[0..safe_p],
+                    meta.expected_exit,
+                    @workspace.expected_out[0..safe_o],
+                    cfg,
+                    counts
+                );
+                blocks? walk_valid(cfg, workspace, counts, exe, args, index + 1u64)
+            }
+        }
+    }
+
+    machine walk_invalid(
+        cfg: @CliConfig,
+        workspace: @mutable CheckWorkspace,
+        counts: @mutable [u64; 2],
+        exe: @[u8],
+        args: @[@[u8]],
+        index: u64
+    )
+        requires index <= |vec|::INVALID_GAMMA_COUNT
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+        transition index == |vec|::INVALID_GAMMA_COUNT {
+            true -> {},
+            false -> {
+                let source: @[u8] = |vec|::invalid_gamma_source(index);
+                let plen: u64 = |vec|::frame_gamma_request(source, "", @mutable workspace.payload[..]);
+                let safe_p: u64 = match plen <= workspace.payload.length {
+                    true -> plen,
+                    false -> workspace.payload.length
+                };
+                blocks? observe_case(exe, args, "invalid Gamma", @workspace.payload[0..safe_p], 1u32, "", cfg, counts);
+                blocks? walk_invalid(cfg, workspace, counts, exe, args, index + 1u64)
+            }
+        }
+    }
+}
+
+machine run_epsilon_obs(
+    exe: @[u8],
+    args: @[@[u8]],
+    name: @[u8],
+    source: @[u8],
+    stdin_bytes: @[u8],
+    expected_out: @[u8],
+    cfg: @CliConfig,
+    req: @mutable RequestBuffer,
+    counts: @mutable [u64; 2]
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    let plen: u64 = |vec|::frame_eereq(@req.closure_digest, source, stdin_bytes, @mutable req.payload[..]);
+    let safe_p: u64 = match plen <= req.payload.length {
+        true -> plen,
+        false -> req.payload.length
+    };
+    blocks? observe_case(exe, args, name, @req.payload[0..safe_p], 0u32, expected_out, cfg, counts);
+}
+
+machine run_epsilon_language(
+    exe: @[u8],
+    args: @[@[u8]],
+    view: @[u8],
+    receiver: @[u8],
+    cfg: @CliConfig,
+    workspace: @mutable CheckWorkspace,
+    req: @mutable RequestBuffer,
+    counts: @mutable [u64; 2]
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    let clen: u64 = |vec|::epsilon_console_prefix(view, receiver, @mutable workspace.console_buf[..]);
+    let safe_c: u64 = match clen <= workspace.console_buf.length {
+        true -> clen,
+        false -> workspace.console_buf.length
+    };
+
+    // 1. empty source
+    blocks? run_epsilon_obs(exe, args, "empty source", "", "", "\x02\x08\x00\x00\x00\x00", cfg, req, counts);
+
+    // 2. exit
+    let p_exit: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], 0u64, @workspace.console_buf[0..safe_c]);
+    let p_exit2: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p_exit, "self.console.write_byte(65); self.console.exit_process(42); }");
+    let safe_exit: u64 = match p_exit2 <= workspace.source_scratch.length {
+        true -> p_exit2,
+        false -> workspace.source_scratch.length
+    };
+    mutable exp_exit: [u8; 6];
+    exp_exit[0] = 0u8;
+    |byte_obs|::store_u32_le(@mutable exp_exit[..], 1u64, 42u32);
+    exp_exit[5] = 65u8;
+    blocks? run_epsilon_obs(exe, args, "exit", @workspace.source_scratch[0..safe_exit], "", @exp_exit[..], cfg, req, counts);
+
+    // 3. stdin
+    let p_in: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], 0u64, @workspace.console_buf[0..safe_c]);
+    let p_in2: u64 = |vec|::append_slice(
+        @mutable workspace.source_scratch[..],
+        p_in,
+        "let x: i32 = self.console.read_byte(); self.console.write_byte(x); self.console.exit_process(x); }"
+    );
+    let safe_in: u64 = match p_in2 <= workspace.source_scratch.length {
+        true -> p_in2,
+        false -> workspace.source_scratch.length
+    };
+    mutable exp_in: [u8; 6];
+    exp_in[0] = 0u8;
+    |byte_obs|::store_u32_le(@mutable exp_in[..], 1u64, 90u32);
+    exp_in[5] = 90u8;
+    blocks? run_epsilon_obs(exe, args, "stdin", @workspace.source_scratch[0..safe_in], "Z", @exp_in[..], cfg, req, counts);
+
+    // 4. trap
+    let p_trap: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], 0u64, @workspace.console_buf[0..safe_c]);
+    let p_trap2: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p_trap, "self.console.write_byte(66); let x: i32 = 1 / 0; }");
+    let safe_trap: u64 = match p_trap2 <= workspace.source_scratch.length {
+        true -> p_trap2,
+        false -> workspace.source_scratch.length
+    };
+    blocks? run_epsilon_obs(exe, args, "trap", @workspace.source_scratch[0..safe_trap], "", "\x01\x02B", cfg, req, counts);
+
+    // 5. empty EEREQ (<8sBBHIQQQ = 40 bytes)
+    mutable mal40: [u8; 40];
+    let x1: u64 = |vec|::append_slice(@mutable mal40[..], 0u64, "\xffEEOUT\x01\x00");
+    let x2: u64 = |vec|::append_u8(@mutable mal40[..], x1, 1u8);
+    let x3: u64 = |vec|::append_u8(@mutable mal40[..], x2, 1u8);
+    let x4: u64 = |vec|::append_u8(@mutable mal40[..], x3, 0u8);
+    let x5: u64 = |vec|::append_u8(@mutable mal40[..], x4, 0u8);
+    let x6: u64 = |vec|::append_u32_le(@mutable mal40[..], x5, 1u32);
+    let x7: u64 = |vec|::append_u32_le(@mutable mal40[..], x6, 0u32);
+    let x8: u64 = |vec|::append_u32_le(@mutable mal40[..], x7, 0u32);
+    let x9: u64 = |vec|::append_u32_le(@mutable mal40[..], x8, 0u32);
+    let x10: u64 = |vec|::append_u32_le(@mutable mal40[..], x9, 0u32);
+    let x11: u64 = |vec|::append_u32_le(@mutable mal40[..], x10, 0u32);
+    let x12: u64 = |vec|::append_u32_le(@mutable mal40[..], x11, 0u32);
+    let safe_x12: u64 = match x12 <= mal40.length {
+        true -> x12,
+        false -> mal40.length
+    };
+    blocks? observe_case(exe, args, "empty EEREQ", "", 0u32, @mal40[0..safe_x12], cfg, counts);
+}
+
+machine load_epsilon_fixture(
+    cfg: @CliConfig,
+    name: @[u8],
+    destination: @mutable [u8]
+) -> ReadOutcome
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    let clen: u64 = match cfg.conformance_len <= 4096u64 {
+        true -> cfg.conformance_len,
+        false -> 4096u64
+    };
+    mutable dir_buf: [u8; 4096];
+    let dlen: u64 = join_path(@mutable dir_buf[..], @cfg.conformance_dir[0..clen], "epsilon");
+    let safe_d: u64 = match dlen <= 4096u64 {
+        true -> dlen,
+        false -> 0u64
+    };
+    mutable full_path: [u8; 4096];
+    let flen: u64 = join_path(@mutable full_path[..], @dir_buf[0..safe_d], name);
+    transition flen == 0u64 || flen > 4096u64 {
+        true -> ReadOutcome::Failed,
+        false -> blocks? read_entire_into(@full_path[0..flen], destination)
+    }
+}
+
+machine make_rejection(
+    reason: u8,
+    offset: u64,
+    out: @mutable [u8; 6]
+)
+    reaches none {
+    out[0] = 2u8;
+    out[1] = reason;
+    |byte_obs|::store_u32_le(@mutable out[..], 2u64, (offset & 0xFFFFFFFFu64) as u32);
+}
+
+machine make_exit42(
+    status: i32,
+    out: @mutable [u8; 5]
+)
+    reaches none {
+    out[0] = 0u8;
+    let bits: u32 = match status >= 0 {
+        true -> status as u32,
+        false -> ((status + 2147483647 + 1) as u32) | 0x80000000u32
+    };
+    |byte_obs|::store_u32_le(@mutable out[..], 1u64, bits);
+}
+
+machine run_epsilon_input_view(
+    exe: @[u8],
+    args: @[@[u8]],
+    cfg: @CliConfig,
+    workspace: @mutable CheckWorkspace,
+    req: @mutable RequestBuffer,
+    counts: @mutable [u64; 2]
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    mutable exited: [u8; 5];
+    make_exit42(42, @mutable exited);
+
+    match blocks? load_epsilon_fixture(cfg, "input_views.epsilon", @mutable workspace.source_scratch[..]) {
+        ReadOutcome::Failed -> {
+            counts[1] = counts[1] +% 1u64;
+        },
+        ReadOutcome::Ok { length as slen } -> {
+            let safe_s: u64 = match slen <= workspace.source_scratch.length {
+                true -> slen,
+                false -> workspace.source_scratch.length
+            };
+            blocks? run_epsilon_obs(exe, args, "empty input", @workspace.source_scratch[0..safe_s], "", @exited[..], cfg, req, counts);
+            let e1: u64 = |vec|::append_slice(@mutable workspace.expected_out[..], 0u64, @exited[..]);
+            let e2: u64 = |vec|::append_slice(@mutable workspace.expected_out[..], e1, "\xff\xff\n");
+            let safe_e2: u64 = match e2 <= workspace.expected_out.length {
+                true -> e2,
+                false -> workspace.expected_out.length
+            };
+            blocks? run_epsilon_obs(
+                exe,
+                args,
+                "view at EOF",
+                @workspace.source_scratch[0..safe_s],
+                "\xff",
+                @workspace.expected_out[0..safe_e2],
+                cfg,
+                req,
+                counts
+            );
+            let e3: u64 = |vec|::append_slice(@mutable workspace.expected_out[..], 0u64, @exited[..]);
+            let e4: u64 = |vec|::append_slice(@mutable workspace.expected_out[..], e3, "\x00\x00Z\xff\n");
+            let safe_e4: u64 = match e4 <= workspace.expected_out.length {
+                true -> e4,
+                false -> workspace.expected_out.length
+            };
+            blocks? run_epsilon_obs(
+                exe,
+                args,
+                "retained and advanced views",
+                @workspace.source_scratch[0..safe_s],
+                "\x00Z\xff",
+                @workspace.expected_out[0..safe_e4],
+                cfg,
+                req,
+                counts
+            );
+        }
+    };
+
+    match blocks? load_epsilon_fixture(cfg, "index_empty_view.epsilon", @mutable workspace.source_scratch[..]) {
+        ReadOutcome::Failed -> {
+            counts[1] = counts[1] +% 1u64;
+        },
+        ReadOutcome::Ok { length as slen } -> {
+            let safe_s: u64 = match slen <= workspace.source_scratch.length {
+                true -> slen,
+                false -> workspace.source_scratch.length
+            };
+            blocks? run_epsilon_obs(exe, args, "index empty view", @workspace.source_scratch[0..safe_s], "", "\x01\x06", cfg, req, counts);
+        }
+    };
+
+    match blocks? load_epsilon_fixture(cfg, "write_input_view.epsilon", @mutable workspace.source_scratch[..]) {
+        ReadOutcome::Failed -> {
+            counts[1] = counts[1] +% 1u64;
+        },
+        ReadOutcome::Ok { length as slen } -> {
+            let safe_s: u64 = match slen <= workspace.source_scratch.length {
+                true -> slen,
+                false -> workspace.source_scratch.length
+            };
+            let off: u64 = |vec|::find_subslice(@workspace.source_scratch[0..safe_s], "self.console", 0u64);
+            mutable rej: [u8; 6];
+            make_rejection(20u8, off, @mutable rej);
+            blocks? run_epsilon_obs(exe, args, "write to input view", @workspace.source_scratch[0..safe_s], "Z", @rej[..], cfg, req, counts);
+        }
+    };
+
+    match blocks? load_epsilon_fixture(cfg, "authored_input_field.epsilon", @mutable workspace.source_scratch[..]) {
+        ReadOutcome::Failed -> {
+            counts[1] = counts[1] +% 1u64;
+        },
+        ReadOutcome::Ok { length as slen } -> {
+            let safe_s: u64 = match slen <= workspace.source_scratch.length {
+                true -> slen,
+                false -> workspace.source_scratch.length
+            };
+            blocks? run_epsilon_obs(exe, args, "authored field with same name", @workspace.source_scratch[0..safe_s], "", @exited[..], cfg, req, counts);
+        }
+    };
+}
+
+machine run_epsilon_syntax_controls(
+    exe: @[u8],
+    args: @[@[u8]],
+    cfg: @CliConfig,
+    workspace: @mutable CheckWorkspace,
+    req: @mutable RequestBuffer,
+    counts: @mutable [u64; 2]
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    mutable admitted: [u8; 5];
+    mutable refused: [u8; 5];
+    make_exit42(42, @mutable admitted);
+    make_exit42(3, @mutable refused);
+
+    // 1. literal_index (4 repetitions)
+    match blocks? load_epsilon_fixture(cfg, "literal_index.epsilon", @mutable workspace.fixture_scratch[..]) {
+        ReadOutcome::Failed -> {
+            counts[1] = counts[1] +% 1u64;
+        },
+        ReadOutcome::Ok { length as tlen } -> {
+            let safe_t: u64 = match tlen <= workspace.fixture_scratch.length {
+                true -> tlen,
+                false -> workspace.fixture_scratch.length
+            };
+            let ep1: u64 = |vec|::append_slice(@mutable workspace.expected_out[..], 0u64, "A\\xff\\x00\\\"\\\\\\nZ");
+            let ep2: u64 = |vec|::append_slice(@mutable workspace.expected_out[..], ep1, "A\\xff\\x00\\\"\\\\\\nZ");
+            let ep3: u64 = |vec|::append_slice(@mutable workspace.expected_out[..], ep2, "A\\xff\\x00\\\"\\\\\\nZ");
+            let ep4: u64 = |vec|::append_slice(@mutable workspace.expected_out[..], ep3, "A\\xff\\x00\\\"\\\\\\nZend");
+            let safe_ep: u64 = match ep4 <= workspace.expected_out.length {
+                true -> ep4,
+                false -> workspace.expected_out.length
+            };
+            let slen: u64 = |vec|::replace_first(
+                @workspace.fixture_scratch[0..safe_t],
+                "@PAYLOAD@",
+                @workspace.expected_out[0..safe_ep],
+                @mutable workspace.source_scratch[..]
+            );
+            let safe_s: u64 = match slen <= workspace.source_scratch.length {
+                true -> slen,
+                false -> workspace.source_scratch.length
+            };
+
+            let c1: u64 = |vec|::append_slice(@mutable workspace.stdin_scratch[..], 0u64, "A\xff\x00\"\\\nZ");
+            let c2: u64 = |vec|::append_slice(@mutable workspace.stdin_scratch[..], c1, "A\xff\x00\"\\\nZ");
+            let c3: u64 = |vec|::append_slice(@mutable workspace.stdin_scratch[..], c2, "A\xff\x00\"\\\nZ");
+            let c4: u64 = |vec|::append_slice(@mutable workspace.stdin_scratch[..], c3, "A\xff\x00\"\\\nZend");
+            let safe_c: u64 = match c4 <= workspace.stdin_scratch.length && c4 >= 1u64 {
+                true -> c4,
+                false -> 1u64
+            };
+
+            blocks? run_epsilon_obs(
+                exe,
+                args,
+                "decoded literal equals stdin",
+                @workspace.source_scratch[0..safe_s],
+                @workspace.stdin_scratch[0..safe_c],
+                @admitted[..],
+                cfg,
+                req,
+                counts
+            );
+            workspace.stdin_scratch[0] = workspace.stdin_scratch[0] ^ 1u8;
+            blocks? run_epsilon_obs(
+                exe,
+                args,
+                "decoded literal differs at 0",
+                @workspace.source_scratch[0..safe_s],
+                @workspace.stdin_scratch[0..safe_c],
+                @refused[..],
+                cfg,
+                req,
+                counts
+            );
+            workspace.stdin_scratch[0] = workspace.stdin_scratch[0] ^ 1u8;
+            let mid: u64 = safe_c / 2u64;
+            workspace.stdin_scratch[mid] = workspace.stdin_scratch[mid] ^ 1u8;
+            blocks? run_epsilon_obs(
+                exe,
+                args,
+                "decoded literal differs at mid",
+                @workspace.source_scratch[0..safe_s],
+                @workspace.stdin_scratch[0..safe_c],
+                @refused[..],
+                cfg,
+                req,
+                counts
+            );
+            workspace.stdin_scratch[mid] = workspace.stdin_scratch[mid] ^ 1u8;
+            workspace.stdin_scratch[safe_c - 1u64] = workspace.stdin_scratch[safe_c - 1u64] ^ 1u8;
+            blocks? run_epsilon_obs(
+                exe,
+                args,
+                "decoded literal differs at end",
+                @workspace.source_scratch[0..safe_s],
+                @workspace.stdin_scratch[0..safe_c],
+                @refused[..],
+                cfg,
+                req,
+                counts
+            );
+            workspace.stdin_scratch[safe_c - 1u64] = workspace.stdin_scratch[safe_c - 1u64] ^ 1u8;
+            blocks? run_epsilon_obs(
+                exe,
+                args,
+                "decoded literal differs in length",
+                @workspace.source_scratch[0..safe_s],
+                @workspace.stdin_scratch[0..safe_c - 1u64],
+                @refused[..],
+                cfg,
+                req,
+                counts
+            );
+        }
+    };
+
+    // 2. retired & in view / receiver
+    blocks? check_retired_syntax(exe, args, "retired & in view type", "&[u8]", "@mutable self", cfg, workspace, req, counts);
+    blocks? check_retired_syntax(exe, args, "retired &mut receiver", "@[u8]", "&mut self", cfg, workspace, req, counts);
+
+    // 3. literal_escapes.epsilon
+    match blocks? load_epsilon_fixture(cfg, "literal_escapes.epsilon", @mutable workspace.fixture_scratch[..]) {
+        ReadOutcome::Failed -> {
+            counts[1] = counts[1] +% 1u64;
+        },
+        ReadOutcome::Ok { length as flen } -> {
+            let safe_f: u64 = match flen <= workspace.fixture_scratch.length {
+                true -> flen,
+                false -> workspace.fixture_scratch.length
+            };
+            mutable exp_esc: [u8; 8];
+            let elen: u64 = |vec|::append_u8(@mutable exp_esc[..], 0u64, 0u8);
+            let elen2: u64 = |vec|::append_i32_le(@mutable exp_esc[..], elen, 1);
+            let elen3: u64 = |vec|::append_slice(@mutable exp_esc[..], elen2, "BA\n");
+            let safe_e3: u64 = match elen3 <= exp_esc.length {
+                true -> elen3,
+                false -> exp_esc.length
+            };
+            blocks? run_epsilon_obs(
+                exe,
+                args,
+                "longest operators and both literal escapes",
+                @workspace.fixture_scratch[0..safe_f],
+                "",
+                @exp_esc[0..safe_e3],
+                cfg,
+                req,
+                counts
+            );
+
+            blocks? check_escape_mutation(exe, args, safe_f, "lone exclamation", "!=", "!", 2u8, "! 'b'", cfg, workspace, req, counts);
+            blocks? check_escape_mutation(exe, args, safe_f, "bad character escape", "'\\x42'", "'\\x4G'", 5u8, "\\x4G", cfg, workspace, req, counts);
+            blocks? check_escape_mutation(exe, args, safe_f, "bad string escape", "\"\\x41\"", "\"\\xG1\"", 5u8, "\\xG1", cfg, workspace, req, counts);
+        }
+    };
+
+    // 4. infix.epsilon
+    match blocks? load_epsilon_fixture(cfg, "infix.epsilon", @mutable workspace.fixture_scratch[..]) {
+        ReadOutcome::Failed -> {
+            counts[1] = counts[1] +% 1u64;
+        },
+        ReadOutcome::Ok { length as flen } -> {
+            let safe_f: u64 = match flen <= workspace.fixture_scratch.length {
+                true -> flen,
+                false -> workspace.fixture_scratch.length
+            };
+            mutable exp_inf: [u8; 11];
+            let i1: u64 = |vec|::append_u8(@mutable exp_inf[..], 0u64, 0u8);
+            let i2: u64 = |vec|::append_i32_le(@mutable exp_inf[..], i1, 42);
+            let i3: u64 = |vec|::append_slice(@mutable exp_inf[..], i2, "\x03\x03\x20\x00\x01\x03");
+            let safe_i3: u64 = match i3 <= exp_inf.length {
+                true -> i3,
+                false -> exp_inf.length
+            };
+            blocks? run_epsilon_obs(
+                exe,
+                args,
+                "infix precedence and left associativity",
+                @workspace.fixture_scratch[0..safe_f],
+                "",
+                @exp_inf[0..safe_i3],
+                cfg,
+                req,
+                counts
+            );
+
+            let mlen: u64 = |vec|::replace_first(@workspace.fixture_scratch[0..safe_f], "1 + 2 * 2", "1 + ", @mutable workspace.source_scratch[..]);
+            let safe_m: u64 = match mlen <= workspace.source_scratch.length {
+                true -> mlen,
+                false -> workspace.source_scratch.length
+            };
+            let anchor_start: u64 = |vec|::find_subslice(@workspace.source_scratch[0..safe_m], "1 + )", 0u64);
+            let close_off: u64 = |vec|::find_subslice(@workspace.source_scratch[0..safe_m], ")", anchor_start);
+            mutable rej: [u8; 6];
+            make_rejection(7u8, close_off, @mutable rej);
+            blocks? run_epsilon_obs(exe, args, "missing right operand before close paren", @workspace.source_scratch[0..safe_m], "", @rej[..], cfg, req, counts);
+        }
+    };
+
+    // 5. quoted_selectors.epsilon
+    match blocks? load_epsilon_fixture(cfg, "quoted_selectors.epsilon", @mutable workspace.source_scratch[..]) {
+        ReadOutcome::Failed -> {
+            counts[1] = counts[1] +% 1u64;
+        },
+        ReadOutcome::Ok { length as slen } -> {
+            let safe_s: u64 = match slen <= workspace.source_scratch.length {
+                true -> slen,
+                false -> workspace.source_scratch.length
+            };
+            mutable exp_q: [u8; 5];
+            make_exit42(42, @mutable exp_q);
+            blocks? run_epsilon_obs(exe, args, "quoted selector slash", @workspace.source_scratch[0..safe_s], "/", @exp_q[..], cfg, req, counts);
+            make_exit42(17, @mutable exp_q);
+            blocks? run_epsilon_obs(exe, args, "quoted selector escaped high byte", @workspace.source_scratch[0..safe_s], "\xff", @exp_q[..], cfg, req, counts);
+            make_exit42(9, @mutable exp_q);
+            blocks? run_epsilon_obs(exe, args, "quoted selector wildcard", @workspace.source_scratch[0..safe_s], "A", @exp_q[..], cfg, req, counts);
+        }
+    };
+
+    // 6. duplicate selectors & arm result controls
+    let clen: u64 = |vec|::epsilon_console_prefix("@[u8]", "@mutable self", @mutable workspace.console_buf[..]);
+    let safe_c: u64 = match clen <= workspace.console_buf.length {
+        true -> clen,
+        false -> workspace.console_buf.length
+    };
+    blocks? check_dup_selector(exe, args, safe_c, "'/'", "47", cfg, workspace, req, counts);
+    blocks? check_dup_selector(exe, args, safe_c, "47", "'\\x2f'", cfg, workspace, req, counts);
+    blocks? check_dup_selector(exe, args, safe_c, "true", "'\\x01'", cfg, workspace, req, counts);
+    blocks? check_arm_controls(exe, args, safe_c, cfg, workspace, req, counts);
+
+    machine check_retired_syntax(
+        exe: @[u8],
+        args: @[@[u8]],
+        label: @[u8],
+        view: @[u8],
+        receiver: @[u8],
+        cfg: @CliConfig,
+        workspace: @mutable CheckWorkspace,
+        req: @mutable RequestBuffer,
+        counts: @mutable [u64; 2]
+    )
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+        let p1: u64 = |vec|::epsilon_console_prefix(view, receiver, @mutable workspace.source_scratch[..]);
+        let p2: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p1, "self.console.exit_process(42); }");
+        let safe_s: u64 = match p2 <= workspace.source_scratch.length {
+            true -> p2,
+            false -> workspace.source_scratch.length
+        };
+        let off: u64 = |vec|::find_subslice(@workspace.source_scratch[0..safe_s], "&", 0u64);
+        mutable rej: [u8; 6];
+        make_rejection(7u8, off, @mutable rej);
+        blocks? run_epsilon_obs(exe, args, label, @workspace.source_scratch[0..safe_s], "", @rej[..], cfg, req, counts);
+    }
+
+    machine check_escape_mutation(
+        exe: @[u8],
+        args: @[@[u8]],
+        safe_f: u64,
+        label: @[u8],
+        old: @[u8],
+        new_tok: @[u8],
+        reason: u8,
+        anchor: @[u8],
+        cfg: @CliConfig,
+        workspace: @mutable CheckWorkspace,
+        req: @mutable RequestBuffer,
+        counts: @mutable [u64; 2]
+    )
+        requires safe_f <= workspace.fixture_scratch.length
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+        let slen: u64 = |vec|::replace_first(@workspace.fixture_scratch[0..safe_f], old, new_tok, @mutable workspace.source_scratch[..]);
+        let safe_s: u64 = match slen <= workspace.source_scratch.length {
+            true -> slen,
+            false -> workspace.source_scratch.length
+        };
+        let off: u64 = |vec|::find_subslice(@workspace.source_scratch[0..safe_s], anchor, 0u64);
+        mutable rej: [u8; 6];
+        make_rejection(reason, off, @mutable rej);
+        blocks? run_epsilon_obs(exe, args, label, @workspace.source_scratch[0..safe_s], "", @rej[..], cfg, req, counts);
+    }
+
+    machine check_dup_selector(
+        exe: @[u8],
+        args: @[@[u8]],
+        safe_c: u64,
+        first: @[u8],
+        second: @[u8],
+        cfg: @CliConfig,
+        workspace: @mutable CheckWorkspace,
+        req: @mutable RequestBuffer,
+        counts: @mutable [u64; 2]
+    )
+        requires safe_c <= workspace.console_buf.length
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+        let p1: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], 0u64, @workspace.console_buf[0..safe_c]);
+        let p2: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p1, "transition 0 { ");
+        let p3: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p2, first);
+        let p4: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p3, " -> {} ");
+        let p5: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p4, second);
+        let p6: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p5, " -> {} } }");
+        let safe_s: u64 = match p6 <= workspace.source_scratch.length {
+            true -> p6,
+            false -> workspace.source_scratch.length
+        };
+        let needle_end: u64 = |vec|::append_slice(@mutable workspace.stdin_scratch[..], 0u64, second);
+        let needle_end2: u64 = |vec|::append_slice(@mutable workspace.stdin_scratch[..], needle_end, " -> {} }");
+        let safe_n: u64 = match needle_end2 <= workspace.stdin_scratch.length {
+            true -> needle_end2,
+            false -> workspace.stdin_scratch.length
+        };
+        let off: u64 = |vec|::find_subslice(@workspace.source_scratch[0..safe_s], @workspace.stdin_scratch[0..safe_n], 0u64);
+        mutable rej: [u8; 6];
+        make_rejection(25u8, off, @mutable rej);
+        blocks? run_epsilon_obs(exe, args, "duplicate selectors", @workspace.source_scratch[0..safe_s], "", @rej[..], cfg, req, counts);
+    }
+
+    machine check_arm_controls(
+        exe: @[u8],
+        args: @[@[u8]],
+        safe_c: u64,
+        cfg: @CliConfig,
+        workspace: @mutable CheckWorkspace,
+        req: @mutable RequestBuffer,
+        counts: @mutable [u64; 2]
+    )
+        requires safe_c <= workspace.console_buf.length
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+        let p1: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], 0u64, @workspace.console_buf[0..safe_c]);
+        let p2: u64 = |vec|::append_slice(
+            @mutable workspace.source_scratch[..],
+            p1,
+            "let b: i32 = self.console.read_byte(); noop(b); let t: Tag = make_tag(b); let extra: i32 = eval(b); transition t { Tag::Zero -> self.console.exit_process(extra) Tag::One { v } -> self.console.exit_process(extra + v) } } "
+        );
+        let p3: u64 = |vec|::append_slice(
+            @mutable workspace.source_scratch[..],
+            p2,
+            "data Tag { case One(value: i32); case Zero; } machine helper(x: i32) -> i32 { return x + 10; } machine noop(x: i32) { transition x { 0 -> {} _ -> {} } } "
+        );
+        let p4: u64 = |vec|::append_slice(
+            @mutable workspace.source_scratch[..],
+            p3,
+            "machine make_tag(x: i32) -> Tag { transition x { 0 -> Tag::Zero _ -> Tag::One(x) } } machine eval(x: i32) -> i32 { transition x { 0 -> 7 1 -> -3 2 -> x + 40 3 -> helper(x) _ -> step(x) } machine step(y: i32) { return y * 2; } }"
+        );
+        let safe_s: u64 = match p4 <= workspace.source_scratch.length {
+            true -> p4,
+            false -> workspace.source_scratch.length
+        };
+
+        mutable exp5: [u8; 5];
+        make_exit42(7, @mutable exp5);
+        blocks? run_epsilon_obs(exe, args, "arm direct literal and empty", @workspace.source_scratch[0..safe_s], "\x00", @exp5[..], cfg, req, counts);
+        make_exit42(-2, @mutable exp5);
+        blocks? run_epsilon_obs(exe, args, "arm direct unary negate", @workspace.source_scratch[0..safe_s], "\x01", @exp5[..], cfg, req, counts);
+        make_exit42(44, @mutable exp5);
+        blocks? run_epsilon_obs(exe, args, "arm direct binary", @workspace.source_scratch[0..safe_s], "\x02", @exp5[..], cfg, req, counts);
+        make_exit42(16, @mutable exp5);
+        blocks? run_epsilon_obs(exe, args, "arm forwarded machine call", @workspace.source_scratch[0..safe_s], "\x03", @exp5[..], cfg, req, counts);
+        make_exit42(15, @mutable exp5);
+        blocks? run_epsilon_obs(exe, args, "arm state transfer", @workspace.source_scratch[0..safe_s], "\x05", @exp5[..], cfg, req, counts);
+
+        blocks? check_arm_body_rej(exe, args, safe_c, "legacy bare arm return", "transition 0 { 0 -> return }", 7u8, "return", cfg, workspace, req, counts);
+        blocks? check_arm_body_rej(exe, args, safe_c, "legacy value arm return", "transition 0 { 0 -> return 1 }", 7u8, "return", cfg, workspace, req, counts);
+        blocks? check_arm_body_rej(exe, args, safe_c, "non-empty brace arm", "transition 0 { 0 -> { 1 } }", 7u8, "1", cfg, workspace, req, counts);
+
+        blocks? check_arm_decl_rej(
+            exe,
+            args,
+            safe_c,
+            "empty arm in value machine",
+            "machine f() -> i32 { transition 0 { _ -> {} } }",
+            18u8,
+            "{}",
+            cfg,
+            workspace,
+            req,
+            counts
+        );
+        blocks? check_arm_decl_rej(
+            exe,
+            args,
+            safe_c,
+            "value arm in resultless machine",
+            "machine f() { transition 0 { _ -> 1 } }",
+            18u8,
+            "1",
+            cfg,
+            workspace,
+            req,
+            counts
+        );
+        blocks? check_arm_decl_rej(
+            exe,
+            args,
+            safe_c,
+            "empty arm in never machine",
+            "machine f() -> never { transition 0 { _ -> {} } }",
+            18u8,
+            "{}",
+            cfg,
+            workspace,
+            req,
+            counts
+        );
+    }
+
+    machine check_arm_body_rej(
+        exe: @[u8],
+        args: @[@[u8]],
+        safe_c: u64,
+        label: @[u8],
+        body: @[u8],
+        reason: u8,
+        anchor: @[u8],
+        cfg: @CliConfig,
+        workspace: @mutable CheckWorkspace,
+        req: @mutable RequestBuffer,
+        counts: @mutable [u64; 2]
+    )
+        requires safe_c <= workspace.console_buf.length
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+        let p1: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], 0u64, @workspace.console_buf[0..safe_c]);
+        let p2: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p1, body);
+        let p3: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p2, " }");
+        let safe_s: u64 = match p3 <= workspace.source_scratch.length {
+            true -> p3,
+            false -> workspace.source_scratch.length
+        };
+        let rel_off: u64 = |vec|::find_subslice(body, anchor, 0u64);
+        mutable rej: [u8; 6];
+        make_rejection(reason, safe_c +% rel_off, @mutable rej);
+        blocks? run_epsilon_obs(exe, args, label, @workspace.source_scratch[0..safe_s], "", @rej[..], cfg, req, counts);
+    }
+
+    machine check_arm_decl_rej(
+        exe: @[u8],
+        args: @[@[u8]],
+        safe_c: u64,
+        label: @[u8],
+        decl: @[u8],
+        reason: u8,
+        anchor: @[u8],
+        cfg: @CliConfig,
+        workspace: @mutable CheckWorkspace,
+        req: @mutable RequestBuffer,
+        counts: @mutable [u64; 2]
+    )
+        requires safe_c <= workspace.console_buf.length
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+        let p1: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], 0u64, @workspace.console_buf[0..safe_c]);
+        let p2: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p1, "self.console.exit_process(0); } ");
+        let p3: u64 = |vec|::append_slice(@mutable workspace.source_scratch[..], p2, decl);
+        let safe_s: u64 = match p3 <= workspace.source_scratch.length {
+            true -> p3,
+            false -> workspace.source_scratch.length
+        };
+        let off: u64 = |vec|::find_subslice(@workspace.source_scratch[0..safe_s], anchor, 0u64);
+        mutable rej: [u8; 6];
+        make_rejection(reason, off, @mutable rej);
+        blocks? run_epsilon_obs(exe, args, label, @workspace.source_scratch[0..safe_s], "", @rej[..], cfg, req, counts);
+    }
+}
+
+machine run_omega(
+    cfg: @CliConfig,
+    counts: @mutable [u64; 2]
+)
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    let clen: u64 = match cfg.conformance_len <= 4096u64 {
+        true -> cfg.conformance_len,
+        false -> 4096u64
+    };
+    mutable exp_path: [u8; 4096];
+    mutable prog_path: [u8; 4096];
+    let elen: u64 = join_path(@mutable exp_path[..], @cfg.conformance_dir[0..clen], "omega/expected.txt");
+    let plen: u64 = join_path(@mutable prog_path[..], @cfg.conformance_dir[0..clen], "omega/program.omg");
+    transition elen > 0u64 && elen <= 4096u64 && plen > 0u64 && plen <= 4096u64 {
+        false -> {
+            counts[1] = counts[1] +% 1u64;
+        },
+        true -> {
+            mutable exp_buf: [u8; 64];
+            match blocks? read_entire_into(@exp_path[0..elen], @mutable exp_buf[..]) {
+                ReadOutcome::Failed -> {
+                    counts[1] = counts[1] +% 1u64;
+                },
+                ReadOutcome::Ok { length as rlen } -> {
+                    let clamped_r: u64 = match rlen <= exp_buf.length {
+                        true -> rlen,
+                        false -> exp_buf.length
+                    };
+                    let safe_r: u64 = trim_ascii_ws(@exp_buf[..], clamped_r);
+                    mutable exp_val: [u64; 1] = [0u64];
+                    match parse_u64_decimal(@exp_buf[0..safe_r], @mutable exp_val) {
+                        false -> {
+                            counts[1] = counts[1] +% 1u64;
+                        },
+                        true -> {
+                            let c0_len: u64 = match cfg.cmd_lens[0] <= 4096u64 {
+                                true -> cfg.cmd_lens[0],
+                                false -> 4096u64
+                            };
+                            let exe: @[u8] = @cfg.cmd_args[0][0..c0_len];
+                            let prog: @[u8] = @prog_path[0..plen];
+                            transition exp_val[0] <= 0xFFFFFFFFu64 {
+                                false -> {
+                                    counts[1] = counts[1] +% 1u64;
+                                },
+                                true -> blocks? dispatch_omega_args(cfg, counts, exe, prog, exp_val[0] as u32)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine trim_ascii_ws(
+        buf: @[u8],
+        len: u64
+    ) -> u64
+        requires len <= buf.length
+        ensures result <= len
+        reaches none
+        terminates by len {
+        transition len == 0u64 {
+            true -> 0u64,
+            false -> {
+                let last: u8 = buf[len - 1u64];
+                match last == 10u8 || last == 13u8 || last == 32u8 || last == 9u8 {
+                    true -> trim_ascii_ws(buf, len - 1u64),
+                    false -> len
+                }
+            }
+        }
+    }
+
+    machine arg_slice(
+        cfg: @CliConfig,
+        slot: u64
+    ) -> @[u8]
+        requires slot < 16u64
+        reaches none {
+        let arg_len: u64 = match cfg.cmd_lens[slot] <= 4096u64 {
+            true -> cfg.cmd_lens[slot],
+            false -> 4096u64
+        };
+        @cfg.cmd_args[slot][0..arg_len]
+    }
+
+    machine dispatch_omega_args(
+        cfg: @CliConfig,
+        counts: @mutable [u64; 2],
+        exe: @[u8],
+        prog: @[u8],
+        expected_exit: u32
+    )
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+        match cfg.cmd_count {
+            1u64 -> {
+                let command_args: [@[u8]; 1] = [prog];
+                blocks? observe_case(exe, @command_args[..], "Omega program", "", expected_exit, "", cfg, counts);
+            },
+            2u64 -> {
+                let command_args: [@[u8]; 2] = [arg_slice(cfg, 1u64), prog];
+                blocks? observe_case(exe, @command_args[..], "Omega program", "", expected_exit, "", cfg, counts);
+            },
+            3u64 -> {
+                let command_args: [@[u8]; 3] = [arg_slice(cfg, 1u64), arg_slice(cfg, 2u64), prog];
+                blocks? observe_case(exe, @command_args[..], "Omega program", "", expected_exit, "", cfg, counts);
+            },
+            4u64 -> {
+                let command_args: [@[u8]; 4] = [
+                    arg_slice(cfg, 1u64),
+                    arg_slice(cfg, 2u64),
+                    arg_slice(cfg, 3u64),
+                    prog
+                ];
+                blocks? observe_case(exe, @command_args[..], "Omega program", "", expected_exit, "", cfg, counts);
+            },
+            5u64 -> {
+                let command_args: [@[u8]; 5] = [
+                    arg_slice(cfg, 1u64),
+                    arg_slice(cfg, 2u64),
+                    arg_slice(cfg, 3u64),
+                    arg_slice(cfg, 4u64),
+                    prog
+                ];
+                blocks? observe_case(exe, @command_args[..], "Omega program", "", expected_exit, "", cfg, counts);
+            },
+            6u64 -> {
+                let command_args: [@[u8]; 6] = [
+                    arg_slice(cfg, 1u64),
+                    arg_slice(cfg, 2u64),
+                    arg_slice(cfg, 3u64),
+                    arg_slice(cfg, 4u64),
+                    arg_slice(cfg, 5u64),
+                    prog
+                ];
+                blocks? observe_case(exe, @command_args[..], "Omega program", "", expected_exit, "", cfg, counts);
+            },
+            7u64 -> {
+                let command_args: [@[u8]; 7] = [
+                    arg_slice(cfg, 1u64),
+                    arg_slice(cfg, 2u64),
+                    arg_slice(cfg, 3u64),
+                    arg_slice(cfg, 4u64),
+                    arg_slice(cfg, 5u64),
+                    arg_slice(cfg, 6u64),
+                    prog
+                ];
+                blocks? observe_case(exe, @command_args[..], "Omega program", "", expected_exit, "", cfg, counts);
+            },
+            8u64 -> {
+                let command_args: [@[u8]; 8] = [
+                    arg_slice(cfg, 1u64),
+                    arg_slice(cfg, 2u64),
+                    arg_slice(cfg, 3u64),
+                    arg_slice(cfg, 4u64),
+                    arg_slice(cfg, 5u64),
+                    arg_slice(cfg, 6u64),
+                    arg_slice(cfg, 7u64),
+                    prog
+                ];
+                blocks? observe_case(exe, @command_args[..], "Omega program", "", expected_exit, "", cfg, counts);
+            },
+            9u64 -> {
+                let command_args: [@[u8]; 9] = [
+                    arg_slice(cfg, 1u64),
+                    arg_slice(cfg, 2u64),
+                    arg_slice(cfg, 3u64),
+                    arg_slice(cfg, 4u64),
+                    arg_slice(cfg, 5u64),
+                    arg_slice(cfg, 6u64),
+                    arg_slice(cfg, 7u64),
+                    arg_slice(cfg, 8u64),
+                    prog
+                ];
+                blocks? observe_case(exe, @command_args[..], "Omega program", "", expected_exit, "", cfg, counts);
+            },
+            10u64 -> {
+                let command_args: [@[u8]; 10] = [
+                    arg_slice(cfg, 1u64),
+                    arg_slice(cfg, 2u64),
+                    arg_slice(cfg, 3u64),
+                    arg_slice(cfg, 4u64),
+                    arg_slice(cfg, 5u64),
+                    arg_slice(cfg, 6u64),
+                    arg_slice(cfg, 7u64),
+                    arg_slice(cfg, 8u64),
+                    arg_slice(cfg, 9u64),
+                    prog
+                ];
+                blocks? observe_case(exe, @command_args[..], "Omega program", "", expected_exit, "", cfg, counts);
+            },
+            11u64 -> {
+                let command_args: [@[u8]; 11] = [
+                    arg_slice(cfg, 1u64),
+                    arg_slice(cfg, 2u64),
+                    arg_slice(cfg, 3u64),
+                    arg_slice(cfg, 4u64),
+                    arg_slice(cfg, 5u64),
+                    arg_slice(cfg, 6u64),
+                    arg_slice(cfg, 7u64),
+                    arg_slice(cfg, 8u64),
+                    arg_slice(cfg, 9u64),
+                    arg_slice(cfg, 10u64),
+                    prog
+                ];
+                blocks? observe_case(exe, @command_args[..], "Omega program", "", expected_exit, "", cfg, counts);
+            },
+            12u64 -> {
+                let command_args: [@[u8]; 12] = [
+                    arg_slice(cfg, 1u64),
+                    arg_slice(cfg, 2u64),
+                    arg_slice(cfg, 3u64),
+                    arg_slice(cfg, 4u64),
+                    arg_slice(cfg, 5u64),
+                    arg_slice(cfg, 6u64),
+                    arg_slice(cfg, 7u64),
+                    arg_slice(cfg, 8u64),
+                    arg_slice(cfg, 9u64),
+                    arg_slice(cfg, 10u64),
+                    arg_slice(cfg, 11u64),
+                    prog
+                ];
+                blocks? observe_case(exe, @command_args[..], "Omega program", "", expected_exit, "", cfg, counts);
+            },
+            13u64 -> {
+                let command_args: [@[u8]; 13] = [
+                    arg_slice(cfg, 1u64),
+                    arg_slice(cfg, 2u64),
+                    arg_slice(cfg, 3u64),
+                    arg_slice(cfg, 4u64),
+                    arg_slice(cfg, 5u64),
+                    arg_slice(cfg, 6u64),
+                    arg_slice(cfg, 7u64),
+                    arg_slice(cfg, 8u64),
+                    arg_slice(cfg, 9u64),
+                    arg_slice(cfg, 10u64),
+                    arg_slice(cfg, 11u64),
+                    arg_slice(cfg, 12u64),
+                    prog
+                ];
+                blocks? observe_case(exe, @command_args[..], "Omega program", "", expected_exit, "", cfg, counts);
+            },
+            14u64 -> {
+                let command_args: [@[u8]; 14] = [
+                    arg_slice(cfg, 1u64),
+                    arg_slice(cfg, 2u64),
+                    arg_slice(cfg, 3u64),
+                    arg_slice(cfg, 4u64),
+                    arg_slice(cfg, 5u64),
+                    arg_slice(cfg, 6u64),
+                    arg_slice(cfg, 7u64),
+                    arg_slice(cfg, 8u64),
+                    arg_slice(cfg, 9u64),
+                    arg_slice(cfg, 10u64),
+                    arg_slice(cfg, 11u64),
+                    arg_slice(cfg, 12u64),
+                    arg_slice(cfg, 13u64),
+                    prog
+                ];
+                blocks? observe_case(exe, @command_args[..], "Omega program", "", expected_exit, "", cfg, counts);
+            },
+            15u64 -> {
+                let command_args: [@[u8]; 15] = [
+                    arg_slice(cfg, 1u64),
+                    arg_slice(cfg, 2u64),
+                    arg_slice(cfg, 3u64),
+                    arg_slice(cfg, 4u64),
+                    arg_slice(cfg, 5u64),
+                    arg_slice(cfg, 6u64),
+                    arg_slice(cfg, 7u64),
+                    arg_slice(cfg, 8u64),
+                    arg_slice(cfg, 9u64),
+                    arg_slice(cfg, 10u64),
+                    arg_slice(cfg, 11u64),
+                    arg_slice(cfg, 12u64),
+                    arg_slice(cfg, 13u64),
+                    arg_slice(cfg, 14u64),
+                    prog
+                ];
+                blocks? observe_case(exe, @command_args[..], "Omega program", "", expected_exit, "", cfg, counts);
+            },
+            _ -> {
+                counts[1] = counts[1] +% 1u64;
+            }
+        }
+    }
+}
+
+machine format_u64_decimal(
+    value: u64,
+    out: @mutable [u8; 24]
+) -> u64
+    reaches none
+    ensures result >= 1u64 && result <= 24u64 {
+    mutable reversed_digits: [u8; 24];
+    let digit_count: u64 = digits(value, @mutable reversed_digits, 0u64);
+    reverse(@reversed_digits, out, digit_count, 0u64);
+    digit_count
+
+    machine digits(
+        remaining: u64,
+        reversed_digits: @mutable [u8; 24],
+        count: u64
+    ) -> u64
+        requires count <= 23u64
+        reaches none
+        ensures result >= 1u64 && result <= 24u64
+        terminates by 24u64 - count {
+        reversed_digits[count] = ((remaining % 10u64) + 48u64) as u8;
+        let next_value: u64 = remaining / 10u64;
+        let next_count: u64 = count + 1u64;
+        transition next_value > 0u64 && next_count < 24u64 {
+            true -> digits(next_value, reversed_digits, next_count),
+            false -> next_count
+        }
+    }
+
+    machine reverse(
+        reversed_digits: @[u8; 24],
+        destination: @mutable [u8; 24],
+        total: u64,
+        index: u64
+    )
+        requires total >= 1u64 && total <= 24u64, index <= total
+        reaches none
+        terminates by total - index {
+        transition index == total {
+            true -> {},
+            false -> {
+                destination[index] = reversed_digits[total - 1u64 - index];
+                reverse(reversed_digits, destination, total, index + 1u64)
+            }
+        }
+    }
+}
+
+machine run_with_workspace(
+    cfg: @CliConfig,
+    workspace: @mutable CheckWorkspace,
+    req: @mutable RequestBuffer
+) -> i32
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    mutable counts: [u64; 2] = [0u64, 0u64];
+    match cfg.rung {
+        Rung::Gamma -> blocks? run_gamma(cfg, workspace, @mutable counts),
+        Rung::Omega -> blocks? run_omega(cfg, @mutable counts),
+        Rung::Epsilon -> {
+            let clen: u64 = match cfg.closure_len <= 4096u64 {
+                true -> cfg.closure_len,
+                false -> 4096u64
+            };
+            match blocks? read_entire_into(@cfg.closure_path[0..clen], @mutable workspace.closure[..]) {
+                ReadOutcome::Failed -> {
+                    counts[1] = counts[1] +% 1u64;
+                },
+                ReadOutcome::Ok { length as rlen } -> {
+                    let safe_r: u64 = match rlen <= workspace.closure.length {
+                        true -> rlen,
+                        false -> workspace.closure.length
+                    };
+                    match |vec|::compute_sha256(@workspace.closure[0..safe_r], @mutable req.closure_digest) {
+                        false -> {
+                            counts[1] = counts[1] +% 1u64;
+                        },
+                        true -> {
+                            let elen: u64 = match cfg.evaluator_len <= 4096u64 {
+                                true -> cfg.evaluator_len,
+                                false -> 4096u64
+                            };
+                            let exe: @[u8] = @cfg.evaluator_path[0..elen];
+                            let no_args: [@[u8]; 0] = [];
+                            match cfg.profile {
+                                EpsilonProfile::Language ->
+                                    blocks? run_epsilon_language(exe, @no_args[..], "@[u8]", "@mutable self", cfg, workspace, req, @mutable counts),
+                                EpsilonProfile::HistoricalAt ->
+                                    blocks? run_epsilon_language(exe, @no_args[..], "@[u8]", "@mut self", cfg, workspace, req, @mutable counts),
+                                EpsilonProfile::InputView -> blocks? run_epsilon_input_view(exe, @no_args[..], cfg, workspace, req, @mutable counts),
+                                EpsilonProfile::SyntaxControls -> blocks? run_epsilon_syntax_controls(exe, @no_args[..], cfg, workspace, req, @mutable counts)
+                            };
+                        }
+                    }
+                }
+            };
+        }
+    };
+    let label: @[u8] = match cfg.rung {
+        Rung::Gamma -> "gamma",
+        Rung::Omega -> "omega",
+        Rung::Epsilon ->
+            match cfg.profile {
+                EpsilonProfile::Language -> "epsilon",
+                EpsilonProfile::HistoricalAt -> "epsilon/historical-at",
+                EpsilonProfile::InputView -> "epsilon/input-view",
+                EpsilonProfile::SyntaxControls -> "epsilon/syntax-controls"
+            }
+    };
+    mutable pbuf: [u8; 24];
+    mutable fbuf: [u8; 24];
+    let plen: u64 = format_u64_decimal(counts[0], @mutable pbuf);
+    let flen: u64 = format_u64_decimal(counts[1], @mutable fbuf);
+    |console|::Console::write(label);
+    |console|::Console::write(": ");
+    |console|::Console::write(@pbuf[0..plen]);
+    |console|::Console::write(" passed, ");
+    |console|::Console::write(@fbuf[0..flen]);
+    |console|::Console::write_line(" failed");
+    match counts[1] == 0u64 {
+        true -> 0,
+        false -> 1
+    }
+}
+
+machine dispatch_req(
+    cfg: @CliConfig,
+    workspace: @mutable CheckWorkspace,
+    req_storage: @mutable |run|::Run<RequestBuffer in RequestBuffer::Storage, RequestBuffer> in |run|::Run::Live<RequestBuffer in RequestBuffer::Storage, RequestBuffer>
+) -> i32
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    let req_slots: @mutable [RequestBuffer] = |run|::Run::as_mut_slice::<RequestBuffer in RequestBuffer::Storage, RequestBuffer>(req_storage);
+    transition req_slots.length == 0u64 {
+        true -> 1,
+        false -> blocks? run_with_workspace(cfg, workspace, @mutable req_slots[0])
+    }
+}
+
+machine dispatch_ws(
+    cfg: @CliConfig,
+    ws_storage: @mutable |run|::Run<CheckWorkspace in CheckWorkspace::Storage, CheckWorkspace> in |run|::Run::Live<CheckWorkspace in CheckWorkspace::Storage, CheckWorkspace>,
+    req_storage: @mutable |run|::Run<RequestBuffer in RequestBuffer::Storage, RequestBuffer> in |run|::Run::Live<RequestBuffer in RequestBuffer::Storage, RequestBuffer>
+) -> i32
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    let ws_slots: @mutable [CheckWorkspace] = |run|::Run::as_mut_slice::<CheckWorkspace in CheckWorkspace::Storage, CheckWorkspace>(ws_storage);
+    transition ws_slots.length == 0u64 {
+        true -> 1,
+        false -> blocks? dispatch_req(cfg, @mutable ws_slots[0], req_storage)
+    }
+}
+
+machine run_with_ws_storage(
+    cfg: @CliConfig,
+    ws_storage: @mutable |run|::Run<CheckWorkspace in CheckWorkspace::Storage, CheckWorkspace> in |run|::Run::Live<CheckWorkspace in CheckWorkspace::Storage, CheckWorkspace>
+) -> i32
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    let req_size: u64 = size_of::<RequestBuffer>();
+    let req_cap: u64 = |vm|::page_round_up_4k(req_size);
+    match req_cap == 0u64 || req_cap < req_size {
+        true -> 1,
+        false ->
+            match |vm|::VirtualMemoryHost::try_allocate(req_cap) {
+                |vm|::VirtualMemoryResult::Failed { .. } -> 1,
+                |vm|::VirtualMemoryResult::Ok { extent as req_ext } -> {
+                    mutable req_storage: |run|::Run<RequestBuffer in RequestBuffer::Storage, RequestBuffer> in |run|::Run::Live<RequestBuffer in RequestBuffer::Storage, RequestBuffer> = |run|::Run::initialize_zeroed::<RequestBuffer in RequestBuffer::Storage, RequestBuffer>(move req_ext);
+                    let res: i32 = blocks? dispatch_ws(cfg, ws_storage, @mutable req_storage);
+                    let req_ret: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<RequestBuffer in RequestBuffer::Storage, RequestBuffer>(move req_storage);
+                    |vm|::VirtualMemoryHost::deallocate(move req_ret);
+                    res
+                }
+            }
+    }
+}
+
+public machine main()
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    mutable cfg: CliConfig;
+    cfg.has_rung = false;
+    cfg.rung = Rung::Gamma;
+    cfg.profile = EpsilonProfile::Language;
+    cfg.has_timeout = false;
+    cfg.timeout_secs = DEFAULT_TIMEOUT_SECS;
+    cfg.evaluator_len = 0u64;
+    cfg.closure_len = 0u64;
+    cfg.cmd_count = 0u64;
+    cfg.conformance_len = 0u64;
+    let code: i32 = match blocks? parse_cli(@mutable cfg) {
+        false -> {
+            |stderr|::ErrorConsole::write_line("usage: check {gamma,epsilon,omega} [--timeout N] ...");
+            2
+        },
+        true -> {
+            let ws_size: u64 = size_of::<CheckWorkspace>();
+            let ws_cap: u64 = |vm|::page_round_up_4k(ws_size);
+            match ws_cap == 0u64 || ws_cap < ws_size {
+                true -> 1,
+                false ->
+                    match |vm|::VirtualMemoryHost::try_allocate(ws_cap) {
+                        |vm|::VirtualMemoryResult::Failed { .. } -> 1,
+                        |vm|::VirtualMemoryResult::Ok { extent as ws_ext } -> {
+                            mutable ws_storage: |run|::Run<CheckWorkspace in CheckWorkspace::Storage, CheckWorkspace> in |run|::Run::Live<CheckWorkspace in CheckWorkspace::Storage, CheckWorkspace> = |run|::Run::initialize_zeroed::<CheckWorkspace in CheckWorkspace::Storage, CheckWorkspace>(move ws_ext);
+                            let inner: i32 = blocks? run_with_ws_storage(@cfg, @mutable ws_storage);
+                            let ws_ret: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<CheckWorkspace in CheckWorkspace::Storage, CheckWorkspace>(move ws_storage);
+                            |vm|::VirtualMemoryHost::deallocate(move ws_ret);
+                            inner
+                        }
+                    }
+            }
+        }
+    };
+    |proc_exit|::ProcessExit::exit_process(code);
+}

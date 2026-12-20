@@ -19,7 +19,7 @@
 #                at its own recorded hole offset, since only its native host's
 #                profile addresses it (and macOS additionally re-signs there).
 #
-# Runs wherever Python 3 does; it inspects bytes, it does not exec them.
+# Runs wherever an Omega compiler binary is available; inspects bytes without exec.
 # Executable conformance remains on the native hosts (conformance.sh).
 set -eu
 
@@ -28,11 +28,6 @@ OMEGA_REPO_ROOT=$(CDPATH= cd -- "$TEST_DIR/../../../.." && pwd -P)
 export OMEGA_REPO_ROOT
 . "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh"
 . "$OMEGA_REPO_ROOT/tools/bootstrap/alpha/seed_env.sh"
-
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "Alpha container SKIP - python3 not found (native structure check needs it)"
-  exit 0
-fi
 
 TMP=$(mktemp -d)
 trap 'rm -rf -- "$TMP"' EXIT
@@ -45,7 +40,7 @@ fail() {
 WIN_SEED="$OMEGA_PATH_ALPHA/alpha_x64_windows.exe"
 MAC_SEED="$OMEGA_PATH_ALPHA/alpha_arm64_macos"
 LIN_SEED="$OMEGA_PATH_ALPHA/alpha_x64_linux"
-CONTAINER_PY="$TEST_DIR/container.py"
+CONTAINER_BIN=$(ensure_bootstrap_tool container "$TEST_DIR/container") || exit $?
 INVENTORY="bootstrap/alpha/README.md"
 
 # The Linux seed's bound identity is parsed from the retention inventory;
@@ -72,15 +67,15 @@ require_bound_identity "alpha_x64_linux" "$LIN_SEED" \
 echo "identity ✓ — all committed containers match the retention inventory"
 
 echo "--- container structure (native format + hole contract) ---"
-python3 "$CONTAINER_PY" "$WIN_SEED" --format pe \
+"$CONTAINER_BIN" "$WIN_SEED" --format pe \
   --hole-off "$ALPHA_SEED_X64_WINDOWS_HOLE_OFF" \
   --hole-size "$ALPHA_SEED_HOLE_SIZE" \
   --max-tape "$ALPHA_MAX_RAW_TAPE_SIZE" || fail "Windows container structure"
-python3 "$CONTAINER_PY" "$MAC_SEED" --format macho \
+"$CONTAINER_BIN" "$MAC_SEED" --format macho \
   --hole-off "$ALPHA_SEED_ARM64_MACOS_HOLE_OFF" \
   --hole-size "$ALPHA_SEED_HOLE_SIZE" \
   --max-tape "$ALPHA_MAX_RAW_TAPE_SIZE" || fail "macOS container structure"
-python3 "$CONTAINER_PY" "$LIN_SEED" --format elf \
+"$CONTAINER_BIN" "$LIN_SEED" --format elf \
   --hole-off "$LIN_HOLE_OFF" \
   --hole-size "$ALPHA_SEED_HOLE_SIZE" \
   --max-tape "$ALPHA_MAX_RAW_TAPE_SIZE" || fail "Linux container structure"
@@ -110,12 +105,12 @@ case "$ALPHA_SEED" in
     ;;
 esac
 if [ -n "$STAMP_PRISTINE" ]; then
-  python3 "$CONTAINER_PY" "$TMP/stamped" --format "$STAMP_FORMAT" \
+  "$CONTAINER_BIN" "$TMP/stamped" --format "$STAMP_FORMAT" \
     --hole-off "$HOLE_OFF" --hole-size "$ALPHA_SEED_HOLE_SIZE" \
     --max-tape "$ALPHA_MAX_RAW_TAPE_SIZE" --stamped --tape "$TMP/probe.tape" \
     --pristine "$STAMP_PRISTINE" || fail "stamped artifact structure"
 else
-  python3 "$CONTAINER_PY" "$TMP/stamped" --format "$STAMP_FORMAT" \
+  "$CONTAINER_BIN" "$TMP/stamped" --format "$STAMP_FORMAT" \
     --hole-off "$HOLE_OFF" --hole-size "$ALPHA_SEED_HOLE_SIZE" \
     --max-tape "$ALPHA_MAX_RAW_TAPE_SIZE" --stamped --tape "$TMP/probe.tape" ||
     fail "stamped artifact structure"
@@ -133,7 +128,7 @@ $(((L >> 16) & 255)) $(((L >> 24) & 255)))" \
     | dd of="$TMP/other-stamped" bs=1 seek="$OTHER_OFF" conv=notrunc status=none
   dd if="$TMP/probe.tape" of="$TMP/other-stamped" bs=1 \
     seek=$((OTHER_OFF + 4)) conv=notrunc status=none
-  python3 "$CONTAINER_PY" "$TMP/other-stamped" --format "$OTHER_FORMAT" \
+  "$CONTAINER_BIN" "$TMP/other-stamped" --format "$OTHER_FORMAT" \
     --hole-off "$OTHER_OFF" --hole-size "$ALPHA_SEED_HOLE_SIZE" \
     --max-tape "$ALPHA_MAX_RAW_TAPE_SIZE" --stamped --tape "$TMP/probe.tape" \
     --pristine "$OTHER_SEED" || fail "non-host container stamp contract"

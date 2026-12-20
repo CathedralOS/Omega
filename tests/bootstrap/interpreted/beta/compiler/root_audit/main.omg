@@ -1,0 +1,424 @@
+// Independent audit executable for the admitted Beta compiler subject:
+// verifies SHA-256 identity, Beta reassembly partition, Alpha decoding,
+// control-flow reachability, mnemonic table, and initial state setup.
+
+use {beta_root_audit_core}/audit.omg as audit_core;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {system}/arguments/arguments.omg as args_svc;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+domain AuditSlotBox::Storage;
+
+data AuditSlotBox {
+    source_bytes: [u8; 16384];
+    tape_bytes: [u8; 4096];
+    audit_workspace: |audit_core|::AuditWorkspace;
+}
+
+data AuditPaths {
+    source_path: [u8; 4096];
+    source_len: u64;
+    tape_path: [u8; 4096];
+    tape_len: u64;
+}
+
+data ReadSliceOutcome [copy] {
+    case Loaded(length: u64);
+    case Failed;
+}
+
+machine read_into_slice(
+    path: @[u8],
+    destination: @mutable [u8]
+) -> ReadSliceOutcome
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    transition |byte_obs|::no_nul(path) {
+        false -> ReadSliceOutcome::Failed,
+        true -> blocks? open_and_read(path, destination)
+    }
+
+    machine open_and_read(
+        path: @[u8],
+        destination: @mutable [u8]
+    ) -> ReadSliceOutcome
+        requires |byte_obs|::no_nul(path)
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        transition blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
+            |fs|::OpenResult::Error { .. } -> ReadSliceOutcome::Failed,
+            |fs|::OpenResult::Ok { file } -> {
+                let outcome: ReadSliceOutcome = blocks? read_loop(file, destination, 0u64);
+                _ = blocks? |fs|::Filesystem::close(file);
+                outcome
+            }
+        }
+    }
+
+    machine read_loop(
+        file: |fs|::File,
+        destination: @mutable [u8],
+        offset: u64
+    ) -> ReadSliceOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead {
+        transition offset >= destination.length {
+            true -> ReadSliceOutcome::Failed,
+            false -> {
+                let space: u64 = destination.length - offset;
+                let io_result: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable destination[offset..destination.length], space);
+                match io_result {
+                    |fs|::IoResult::Error { kind } ->
+                        match kind {
+                            |fs|::ErrorKind::Interrupted -> blocks? read_loop(file, destination, offset),
+                            _ -> ReadSliceOutcome::Failed
+                        },
+                    |fs|::IoResult::Ok { count } ->
+                        match count == 0u64 {
+                            true -> ReadSliceOutcome::Loaded { length: offset },
+                            false ->
+                                match count <= destination.length - offset {
+                                    true -> blocks? read_loop(file, destination, offset + count),
+                                    false -> ReadSliceOutcome::Failed
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine bytes_eq_loop(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool
+    requires left.length == right.length, index <= left.length
+    reaches none
+    terminates by left.length - index {
+    transition index >= left.length {
+        true -> true,
+        false -> {
+            match left[index] == right[index] {
+                true -> bytes_eq_loop(left, right, index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine bytes_eq(
+    left: @[u8],
+    right: @[u8]
+) -> bool
+    reaches none {
+    transition left.length == right.length {
+        false -> false,
+        true -> bytes_eq_loop(left, right, 0u64)
+    }
+}
+
+machine copy_at_offset(
+    destination: @mutable [u8],
+    destination_offset: u64,
+    source: @[u8],
+    index: u64
+)
+    requires destination_offset <= destination.length, source.length <= destination.length - destination_offset, index <= source.length
+    reaches none
+    terminates by source.length - index {
+    transition index == source.length {
+        true -> {},
+        false -> {
+            let write_offset: u64 = destination_offset +% index;
+            transition write_offset < destination.length {
+                true -> {
+                    destination[write_offset] = source[index];
+                    copy_at_offset(destination, destination_offset, source, index + 1u64)
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+machine write_joined_path(
+    destination: @mutable [u8],
+    root: @[u8],
+    suffix: @[u8]
+) -> u64
+    reaches none {
+    transition root.length == 0u64 || root.length > 2000u64 || suffix.length > 2000u64 || destination.length < 4096u64 {
+        true -> 0u64,
+        false -> {
+            let need_sep: bool = root[root.length - 1u64] != 47u8 && root[root.length - 1u64] != 92u8;
+            copy_at_offset(destination, 0u64, root, 0u64);
+            transition need_sep {
+                true -> {
+                    destination[root.length] = 47u8;
+                    let after_sep: u64 = root.length + 1u64;
+                    copy_at_offset(destination, after_sep, suffix, 0u64);
+                    after_sep + suffix.length
+                },
+                false -> {
+                    copy_at_offset(destination, root.length, suffix, 0u64);
+                    root.length + suffix.length
+                }
+            }
+        }
+    }
+}
+
+machine file_exists(
+    path: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    transition |byte_obs|::no_nul(path) {
+        false -> false,
+        true -> blocks? try_open(path)
+    }
+
+    machine try_open(
+        path: @[u8]
+    ) -> bool
+        requires |byte_obs|::no_nul(path)
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
+            |fs|::OpenResult::Error { .. } -> false,
+            |fs|::OpenResult::Ok { file } -> {
+                _ = blocks? |fs|::Filesystem::close(file);
+                true
+            }
+        }
+    }
+}
+
+machine set_paths_from_root(
+    paths_out: @mutable AuditPaths,
+    root: @[u8]
+) -> bool
+    reaches none {
+    let s_len: u64 = write_joined_path(@mutable paths_out.source_path[..], root, "bootstrap/beta/beta_compiler.beta");
+    let t_len: u64 = write_joined_path(@mutable paths_out.tape_path[..], root, "bootstrap/beta/beta_compiler_bytecode.tape");
+    transition s_len > 0u64 && t_len > 0u64 {
+        false -> false,
+        true -> {
+            paths_out.source_len = s_len;
+            paths_out.tape_len = t_len;
+            true
+        }
+    }
+}
+
+machine resolve_paths(
+    paths_out: @mutable AuditPaths
+) -> bool
+    blocks?
+    terminates?
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    mutable flag_buf: [u8; 64];
+    mutable root_buf: [u8; 4096];
+    let flag_len: u64 = read_arg(1u64, @mutable flag_buf[..]);
+    let root_len: u64 = read_arg(2u64, @mutable root_buf[..]);
+    let parsed_cli: bool = match flag_len <= 64u64 && root_len > 0u64 && root_len <= 4096u64 && bytes_eq(@flag_buf[0..flag_len], "--root") {
+        false -> false,
+        true -> set_paths_from_root(paths_out, @root_buf[0..root_len])
+    };
+    match parsed_cli {
+        true -> true,
+        false -> blocks? probe_candidates(paths_out, 0u64)
+    }
+
+    machine read_arg(
+        index: u64,
+        out: @mutable [u8]
+    ) -> u64
+        reaches |proc_auth|::ProcessArguments {
+        match |args_svc|::ProcessArgumentReader::read_argument(index, out) {
+            |args_svc|::ArgumentRead::Ok { length } -> length,
+            _ -> out.length +% 1u64
+        }
+    }
+
+    machine candidate_root(
+        index: u64
+    ) -> @[u8]
+        reaches none {
+        match index {
+            0u64 -> ".",
+            1u64 -> "..",
+            2u64 -> "../..",
+            3u64 -> "../../..",
+            4u64 -> "../../../..",
+            _ -> "../../../../.."
+        }
+    }
+
+    machine probe_candidates(
+        paths_out: @mutable AuditPaths,
+        index: u64
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        transition index >= 6u64 {
+            true -> false,
+            false -> {
+                let root: @[u8] = candidate_root(index);
+                match set_paths_from_root(paths_out, root) {
+                    false -> blocks? probe_candidates(paths_out, index + 1u64),
+                    true -> {
+                        let s_len: u64 = match paths_out.source_len <= 4096u64 {
+                            true -> paths_out.source_len,
+                            false -> 4096u64
+                        };
+                        match blocks? file_exists(@paths_out.source_path[0..s_len]) {
+                            true -> true,
+                            false -> blocks? probe_candidates(paths_out, index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine describe_audit_outcome(
+    outcome: |audit_core|::AuditOutcome
+) -> @[u8]
+    reaches none {
+    match outcome {
+        |audit_core|::AuditOutcome::Ok -> "",
+        |audit_core|::AuditOutcome::SourceSizeMismatch -> "Beta root audit: source size changed",
+        |audit_core|::AuditOutcome::SourceDigestMismatch -> "Beta root audit: source identity changed",
+        |audit_core|::AuditOutcome::TapeSizeMismatch -> "Beta root audit: tape size changed",
+        |audit_core|::AuditOutcome::TapeDigestMismatch -> "Beta root audit: tape identity changed",
+        |audit_core|::AuditOutcome::ReassemblyDisagrees -> "Beta root audit: independent Beta relation disagrees with admitted tape",
+        |audit_core|::AuditOutcome::SourceInventoryMismatch -> "Beta root audit: source-item inventory changed",
+        |audit_core|::AuditOutcome::PartitionSizeMismatch -> "Beta root audit: source items do not partition the complete tape",
+        |audit_core|::AuditOutcome::InvalidInstruction -> "Beta root audit: decoded Alpha instruction partition failed",
+        |audit_core|::AuditOutcome::InventoryMismatch -> "Beta root audit: decoded Alpha instruction inventory changed",
+        |audit_core|::AuditOutcome::UnreachableInstruction -> "Beta root audit: unreachable compiler instruction",
+        |audit_core|::AuditOutcome::TableMismatch -> "Beta root audit: mnemonic table changed",
+        |audit_core|::AuditOutcome::InitialSequenceMismatch -> "Beta root audit: memory/profile initialization changed"
+    }
+}
+
+machine run_audit_in_slot(
+    audit_paths: @AuditPaths,
+    slot: @mutable AuditSlotBox
+) -> i32
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    let s_len: u64 = match audit_paths.source_len <= 4096u64 {
+        true -> audit_paths.source_len,
+        false -> 4096u64
+    };
+    let t_len: u64 = match audit_paths.tape_len <= 4096u64 {
+        true -> audit_paths.tape_len,
+        false -> 4096u64
+    };
+    match blocks? read_into_slice(@audit_paths.source_path[0..s_len], @mutable slot.source_bytes[..]) {
+        ReadSliceOutcome::Failed -> {
+            |stderr|::ErrorConsole::write_line("Beta root audit: failed to read beta_compiler.beta");
+            1
+        },
+        ReadSliceOutcome::Loaded { length as src_len } -> {
+            match blocks? read_into_slice(@audit_paths.tape_path[0..t_len], @mutable slot.tape_bytes[..]) {
+                ReadSliceOutcome::Failed -> {
+                    |stderr|::ErrorConsole::write_line("Beta root audit: failed to read beta_compiler_bytecode.tape");
+                    1
+                },
+                ReadSliceOutcome::Loaded { length as tape_len } -> {
+                    let safe_src: u64 = match src_len <= slot.source_bytes.length {
+                        true -> src_len,
+                        false -> slot.source_bytes.length
+                    };
+                    let safe_tape: u64 = match tape_len <= slot.tape_bytes.length {
+                        true -> tape_len,
+                        false -> slot.tape_bytes.length
+                    };
+                    let outcome: |audit_core|::AuditOutcome = |audit_core|::audit_beta_root(
+                        @slot.source_bytes[0..safe_src],
+                        @slot.tape_bytes[0..safe_tape],
+                        @mutable slot.audit_workspace
+                    );
+                    match outcome {
+                        |audit_core|::AuditOutcome::Ok -> {
+                            |console|::Console::write_line("Beta root audit: 12,536-byte source -> 52 assertions + 273 emitting items -> 253 reachable Alpha instructions + 160 table bytes -> 1,773-byte tape");
+                            0
+                        },
+                        other -> {
+                            |stderr|::ErrorConsole::write_line(describe_audit_outcome(other));
+                            1
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine dispatch_slot(
+    audit_paths: @AuditPaths,
+    storage: @mutable |run|::Run<AuditSlotBox in AuditSlotBox::Storage, AuditSlotBox> in |run|::Run::Live<AuditSlotBox in AuditSlotBox::Storage, AuditSlotBox>
+) -> i32
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    let slots: @mutable [AuditSlotBox] = |run|::Run::as_mut_slice::<AuditSlotBox in AuditSlotBox::Storage, AuditSlotBox>(storage);
+    transition slots.length == 0u64 {
+        true -> 1,
+        false -> blocks? run_audit_in_slot(audit_paths, @mutable slots[0])
+    }
+}
+
+public machine main()
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    mutable audit_paths: AuditPaths;
+    let code: i32 = match blocks? resolve_paths(@mutable audit_paths) {
+        false -> {
+            |stderr|::ErrorConsole::write_line("Beta root audit: could not locate bootstrap/beta/beta_compiler.beta");
+            1
+        },
+        true -> {
+            let box_size: u64 = size_of::<AuditSlotBox>();
+            let box_cap: u64 = |vm|::page_round_up_4k(box_size);
+            match box_cap == 0u64 || box_cap < box_size {
+                true -> 1,
+                false ->
+                    match |vm|::VirtualMemoryHost::try_allocate(box_cap) {
+                        |vm|::VirtualMemoryResult::Failed { .. } -> 1,
+                        |vm|::VirtualMemoryResult::Ok { extent } -> {
+                            mutable slot_storage: |run|::Run<AuditSlotBox in AuditSlotBox::Storage, AuditSlotBox> in |run|::Run::Live<AuditSlotBox in AuditSlotBox::Storage, AuditSlotBox> = |run|::Run::initialize_zeroed::<AuditSlotBox in AuditSlotBox::Storage, AuditSlotBox>(move extent);
+                            let audit_result: i32 = blocks? dispatch_slot(@audit_paths, @mutable slot_storage);
+                            let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<AuditSlotBox in AuditSlotBox::Storage, AuditSlotBox>(move slot_storage);
+                            |vm|::VirtualMemoryHost::deallocate(move retired);
+                            audit_result
+                        }
+                    }
+            }
+        }
+    };
+    |proc_exit|::ProcessExit::exit_process(code);
+}

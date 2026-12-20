@@ -1,0 +1,382 @@
+use parser.omg as container_parser;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+
+public trait ContainerTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    reaches none
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine write_bytes_at(
+    destination: @mutable [u8],
+    offset: u64,
+    source: @[u8]
+)
+    requires source.length <= destination.length, offset <= destination.length - source.length
+    reaches none {
+    walk(destination, offset, source, 0u64)
+
+    machine walk(
+        destination: @mutable [u8],
+        offset: u64,
+        source: @[u8],
+        index: u64
+    )
+        requires source.length <= destination.length, offset <= destination.length - source.length, index <= source.length
+        reaches none
+        terminates by source.length - index {
+        transition index == source.length {
+            true -> {},
+            false -> {
+                let write_at: u64 = offset +% index;
+                let unused: bool = match write_at < destination.length {
+                    true -> {
+                        destination[write_at] = source[index];
+                        true
+                    },
+                    false -> false
+                };
+                walk(destination, offset, source, index + 1u64)
+            }
+        }
+    }
+}
+
+machine put_u16_le(
+    destination: @mutable [u8],
+    offset: u64,
+    value: u16
+)
+    requires destination.length >= 2u64, offset <= destination.length - 2u64
+    reaches none {
+    destination[offset] = (value & 0xFFu16) as u8;
+    destination[offset + 1u64] = ((value >> 8u16) & 0xFFu16) as u8;
+}
+
+machine put_u32_be(
+    destination: @mutable [u8],
+    offset: u64,
+    value: u32
+)
+    requires destination.length >= 4u64, offset <= destination.length - 4u64
+    reaches none {
+    destination[offset] = ((value >> 24u32) & 0xFFu32) as u8;
+    destination[offset + 1u64] = ((value >> 16u32) & 0xFFu32) as u8;
+    destination[offset + 2u64] = ((value >> 8u32) & 0xFFu32) as u8;
+    destination[offset + 3u64] = (value & 0xFFu32) as u8;
+}
+
+// Synthetic minimal PE32+ image (2048 bytes):
+// - headers 0..0x200
+// - .text section: VA 0x1000, raw 0x200..0x400 (contains kernel32 import table & entry at 0x1000)
+// - .tape section: VA 0x2000, raw 0x400..0x420 (32-byte hole)
+machine build_synthetic_pe(
+    buf: @mutable [u8; 2048]
+)
+    reaches none {
+    put_u16_le(@mutable buf[..], 0u64, 0x5A4Du16);
+    |byte_obs|::store_u32_le(@mutable buf[..], 0x3Cu64, 0x80u32);
+    write_bytes_at(@mutable buf[..], 0x80u64, "PE\x00\x00");
+    let coff: u64 = 0x84u64;
+    put_u16_le(@mutable buf[..], coff, |container_parser|::IMAGE_FILE_MACHINE_AMD64);
+    put_u16_le(@mutable buf[..], coff + 2u64, 2u16);
+    put_u16_le(@mutable buf[..], coff + 16u64, 0xF0u16);
+    put_u16_le(@mutable buf[..], coff + 18u64, |container_parser|::IMAGE_FILE_EXECUTABLE_IMAGE | |container_parser|::IMAGE_FILE_LARGE_ADDRESS_AWARE);
+
+    let opt: u64 = coff + 20u64;
+    put_u16_le(@mutable buf[..], opt, |container_parser|::PE32_MAGIC);
+    |byte_obs|::store_u32_le(@mutable buf[..], opt + 16u64, 0x1000u32);
+    |byte_obs|::store_u32_le(@mutable buf[..], opt + 32u64, 0x1000u32);
+    |byte_obs|::store_u32_le(@mutable buf[..], opt + 36u64, 0x200u32);
+    |byte_obs|::store_u32_le(@mutable buf[..], opt + 56u64, 0x3000u32);
+    |byte_obs|::store_u32_le(@mutable buf[..], opt + 60u64, 0x200u32);
+    |byte_obs|::store_u32_le(@mutable buf[..], opt + 108u64, 16u32);
+    |byte_obs|::store_u32_le(@mutable buf[..], opt + 120u64, 0x1010u32);
+
+    // Section 0: .text
+    let s0: u64 = opt + 0xF0u64;
+    write_bytes_at(@mutable buf[..], s0, ".text");
+    |byte_obs|::store_u32_le(@mutable buf[..], s0 + 8u64, 0x200u32);
+    |byte_obs|::store_u32_le(@mutable buf[..], s0 + 12u64, 0x1000u32);
+    |byte_obs|::store_u32_le(@mutable buf[..], s0 + 16u64, 0x200u32);
+    |byte_obs|::store_u32_le(@mutable buf[..], s0 + 20u64, 0x200u32);
+    |byte_obs|::store_u32_le(@mutable buf[..], s0 + 36u64, |container_parser|::IMAGE_SCN_MEM_EXECUTE);
+
+    // Section 1: .tape at 0x400, size 32
+    let s1: u64 = s0 + 40u64;
+    write_bytes_at(@mutable buf[..], s1, ".tape");
+    |byte_obs|::store_u32_le(@mutable buf[..], s1 + 8u64, 32u32);
+    |byte_obs|::store_u32_le(@mutable buf[..], s1 + 12u64, 0x2000u32);
+    |byte_obs|::store_u32_le(@mutable buf[..], s1 + 16u64, 32u32);
+    |byte_obs|::store_u32_le(@mutable buf[..], s1 + 20u64, 0x400u32);
+
+    // Import descriptor at RVA 0x1010 (file 0x210):
+    // lookup_rva=0x1040, name_rva=0x1090, thunk_rva=0x1040
+    |byte_obs|::store_u32_le(@mutable buf[..], 0x210u64, 0x1040u32);
+    |byte_obs|::store_u32_le(@mutable buf[..], 0x21Cu64, 0x1090u32);
+    |byte_obs|::store_u32_le(@mutable buf[..], 0x220u64, 0x1040u32);
+    write_bytes_at(@mutable buf[..], 0x290u64, "KERNEL32.dll\x00");
+
+    // 6 hint/name entries starting at RVA 0x10B0 (file 0x2B0)
+    |byte_obs|::store_u64_le(@mutable buf[..], 0x240u64, 0x10B0u64);
+    write_bytes_at(@mutable buf[..], 0x2B2u64, "GetStdHandle\x00");
+    |byte_obs|::store_u64_le(@mutable buf[..], 0x248u64, 0x10C4u64);
+    write_bytes_at(@mutable buf[..], 0x2C6u64, "ReadFile\x00");
+    |byte_obs|::store_u64_le(@mutable buf[..], 0x250u64, 0x10D4u64);
+    write_bytes_at(@mutable buf[..], 0x2D6u64, "WriteFile\x00");
+    |byte_obs|::store_u64_le(@mutable buf[..], 0x258u64, 0x10E4u64);
+    write_bytes_at(@mutable buf[..], 0x2E6u64, "VirtualAlloc\x00");
+    |byte_obs|::store_u64_le(@mutable buf[..], 0x260u64, 0x10F8u64);
+    write_bytes_at(@mutable buf[..], 0x2FAu64, "VirtualFree\x00");
+    |byte_obs|::store_u64_le(@mutable buf[..], 0x268u64, 0x110Cu64);
+    write_bytes_at(@mutable buf[..], 0x30Eu64, "AddVectoredExceptionHandler\x00");
+}
+
+public machine test_pe_container_and_hole_checks()
+    satisfies ContainerTests::run
+    crashes? Trap {
+    mutable pristine: [u8; 2048];
+    build_synthetic_pe(@mutable pristine);
+    let empty_tape: [u8; 0] = [];
+    match |container_parser|::validate_container(
+            @pristine[..],
+            |container_parser|::ContainerFormat::Pe,
+            0x400u64,
+            32u64,
+            28u64,
+            false,
+            false,
+            @empty_tape[..],
+            false,
+            @empty_tape[..]
+        ) {
+        |container_parser|::CheckOutcome::Ok { stamped_length } -> require_true(stamped_length == 0u64),
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Stamp "abc" into a copy and verify --stamped --tape --pristine
+    mutable stamped: [u8; 2048];
+    build_synthetic_pe(@mutable stamped);
+    |byte_obs|::store_u32_le(@mutable stamped[..], 0x400u64, 3u32);
+    write_bytes_at(@mutable stamped[..], 0x404u64, "abc");
+    match |container_parser|::validate_container(
+            @stamped[..],
+            |container_parser|::ContainerFormat::Pe,
+            0x400u64,
+            32u64,
+            28u64,
+            true,
+            true,
+            "abc",
+            true,
+            @pristine[..]
+        ) {
+        |container_parser|::CheckOutcome::Ok { stamped_length } -> require_true(stamped_length == 3u64),
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Mutate outside the hole -> PristineOutsideHoleChanged
+    stamped[0x200u64] = 0xAAu8;
+    match |container_parser|::validate_container(
+            @stamped[..],
+            |container_parser|::ContainerFormat::Pe,
+            0x400u64,
+            32u64,
+            28u64,
+            true,
+            true,
+            "abc",
+            true,
+            @pristine[..]
+        ) {
+        |container_parser|::CheckOutcome::PristineOutsideHoleChanged -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Non-zero byte in pristine hole -> PristineHoleNonZero
+    pristine[0x410u64] = 1u8;
+    match |container_parser|::validate_container(
+            @pristine[..],
+            |container_parser|::ContainerFormat::Pe,
+            0x400u64,
+            32u64,
+            28u64,
+            false,
+            false,
+            @empty_tape[..],
+            false,
+            @empty_tape[..]
+        ) {
+        |container_parser|::CheckOutcome::PristineHoleNonZero -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_elf_and_macho_and_normalize()
+    satisfies ContainerTests::run
+    crashes? Trap {
+    // Minimal ELF64 (1024 bytes):
+    // phdr at 64 (56 bytes), shstrtab at 128, shdr at 192 (2 * 64 = 128 bytes), .tape at 512 (32 bytes)
+    mutable elf: [u8; 1024];
+    write_bytes_at(@mutable elf[..], 0u64, "\x7fELF");
+    elf[4] = |container_parser|::ELFCLASS64;
+    elf[5] = |container_parser|::ELFDATA2LSB;
+    put_u16_le(@mutable elf[..], 0x10u64, |container_parser|::ET_EXEC);
+    put_u16_le(@mutable elf[..], 0x12u64, |container_parser|::EM_X86_64);
+    |byte_obs|::store_u64_le(@mutable elf[..], 0x18u64, 0x400000u64);
+    |byte_obs|::store_u64_le(@mutable elf[..], 0x20u64, 64u64);
+    |byte_obs|::store_u64_le(@mutable elf[..], 0x28u64, 192u64);
+    put_u16_le(@mutable elf[..], 0x36u64, 56u16);
+    put_u16_le(@mutable elf[..], 0x38u64, 1u16);
+    put_u16_le(@mutable elf[..], 0x3Au64, 64u16);
+    put_u16_le(@mutable elf[..], 0x3Cu64, 2u16);
+    put_u16_le(@mutable elf[..], 0x3Eu64, 0u16);
+
+    // PT_LOAD at 64: flags=PF_X, off=0, vaddr=0x400000, filesz=1024, memsz=1024
+    |byte_obs|::store_u32_le(@mutable elf[..], 64u64, |container_parser|::PT_LOAD);
+    |byte_obs|::store_u32_le(@mutable elf[..], 68u64, |container_parser|::PF_X);
+    |byte_obs|::store_u64_le(@mutable elf[..], 72u64, 0u64);
+    |byte_obs|::store_u64_le(@mutable elf[..], 80u64, 0x400000u64);
+    |byte_obs|::store_u64_le(@mutable elf[..], 96u64, 1024u64);
+    |byte_obs|::store_u64_le(@mutable elf[..], 104u64, 1024u64);
+
+    // shstrtab at 128: "\0.shstrtab\0.tape\0"
+    write_bytes_at(@mutable elf[..], 128u64, "\x00.shstrtab\x00.tape\x00");
+    // shdr 0: .shstrtab
+    |byte_obs|::store_u32_le(@mutable elf[..], 192u64, 1u32);
+    |byte_obs|::store_u64_le(@mutable elf[..], 192u64 + 0x18u64, 128u64);
+    |byte_obs|::store_u64_le(@mutable elf[..], 192u64 + 0x20u64, 17u64);
+    // shdr 1: .tape at 512, size 32
+    |byte_obs|::store_u32_le(@mutable elf[..], 256u64, 11u32);
+    |byte_obs|::store_u64_le(@mutable elf[..], 256u64 + 0x18u64, 512u64);
+    |byte_obs|::store_u64_le(@mutable elf[..], 256u64 + 0x20u64, 32u64);
+
+    let empty_tape: [u8; 0] = [];
+    match |container_parser|::validate_container(
+            @elf[..],
+            |container_parser|::ContainerFormat::Elf,
+            512u64,
+            32u64,
+            28u64,
+            false,
+            false,
+            @empty_tape[..],
+            false,
+            @empty_tape[..]
+        ) {
+        |container_parser|::CheckOutcome::Ok { .. } -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Minimal Mach-O arm64 (1024 bytes) with __TEXT/__text, __tape, zerofill, LC_MAIN, LC_UUID, LC_CODE_SIGNATURE, LC_LOAD_DYLIB, __LINKEDIT
+    mutable macho: [u8; 1024];
+    |byte_obs|::store_u32_le(@mutable macho[..], 0u64, |container_parser|::MACHO_MAGIC_64);
+    |byte_obs|::store_u32_le(@mutable macho[..], 4u64, |container_parser|::CPU_TYPE_ARM64);
+    |byte_obs|::store_u32_le(@mutable macho[..], 12u64, |container_parser|::MH_EXECUTE);
+    |byte_obs|::store_u32_le(@mutable macho[..], 16u64, 6u32);
+    // Commands:
+    // 1. LC_SEGMENT_64 __TEXT with 3 sections (72 + 240 = 312 bytes) at 32..344
+    // 2. LC_SEGMENT_64 __LINKEDIT with 0 sections (72 bytes) at 344..416
+    // 3. LC_MAIN (24 bytes) at 416..440
+    // 4. LC_UUID (24 bytes) at 440..464
+    // 5. LC_CODE_SIGNATURE (16 bytes) at 464..480
+    // 6. LC_LOAD_DYLIB (48 bytes) at 480..528
+    |byte_obs|::store_u32_le(@mutable macho[..], 20u64, 496u32);
+
+    // 1. __TEXT
+    |byte_obs|::store_u32_le(@mutable macho[..], 32u64, |container_parser|::LC_SEGMENT_64);
+    |byte_obs|::store_u32_le(@mutable macho[..], 36u64, 312u32);
+    write_bytes_at(@mutable macho[..], 40u64, "__TEXT");
+    |byte_obs|::store_u64_le(@mutable macho[..], 72u64, 0u64);
+    |byte_obs|::store_u64_le(@mutable macho[..], 80u64, 1024u64);
+    |byte_obs|::store_u32_le(@mutable macho[..], 96u64, 3u32);
+    // sec 0: __text at offset 600, span 32, S_ATTR_PURE_INSTRUCTIONS
+    write_bytes_at(@mutable macho[..], 104u64, "__text");
+    |byte_obs|::store_u64_le(@mutable macho[..], 144u64, 32u64);
+    |byte_obs|::store_u32_le(@mutable macho[..], 152u64, 600u32);
+    |byte_obs|::store_u32_le(@mutable macho[..], 168u64, |container_parser|::S_ATTR_PURE_INSTRUCTIONS);
+    // sec 1: __tape at offset 700, span 32
+    write_bytes_at(@mutable macho[..], 184u64, "__tape");
+    |byte_obs|::store_u64_le(@mutable macho[..], 224u64, 32u64);
+    |byte_obs|::store_u32_le(@mutable macho[..], 232u64, 700u32);
+    // sec 2: __bss zerofill
+    write_bytes_at(@mutable macho[..], 264u64, "__bss");
+    |byte_obs|::store_u32_le(@mutable macho[..], 328u64, |container_parser|::SECTION_TYPE_ZEROFILL);
+
+    // 2. __LINKEDIT at 344
+    |byte_obs|::store_u32_le(@mutable macho[..], 344u64, |container_parser|::LC_SEGMENT_64);
+    |byte_obs|::store_u32_le(@mutable macho[..], 348u64, 72u32);
+    write_bytes_at(@mutable macho[..], 352u64, "__LINKEDIT");
+    |byte_obs|::store_u64_le(@mutable macho[..], 376u64, 0x400u64); // vmsize
+    |byte_obs|::store_u64_le(@mutable macho[..], 392u64, 0x200u64); // filesize
+
+    // 3. LC_MAIN at 416
+    |byte_obs|::store_u32_le(@mutable macho[..], 416u64, |container_parser|::LC_MAIN);
+    |byte_obs|::store_u32_le(@mutable macho[..], 420u64, 24u32);
+    |byte_obs|::store_u64_le(@mutable macho[..], 424u64, 600u64);
+
+    // 4. LC_UUID at 440
+    |byte_obs|::store_u32_le(@mutable macho[..], 440u64, |container_parser|::LC_UUID);
+    |byte_obs|::store_u32_le(@mutable macho[..], 444u64, 24u32);
+    macho[448] = 0xAAu8;
+    macho[463] = 0xBBu8;
+
+    // 5. LC_CODE_SIGNATURE at 464 (offset 800, size 16)
+    |byte_obs|::store_u32_le(@mutable macho[..], 464u64, |container_parser|::LC_CODE_SIGNATURE);
+    |byte_obs|::store_u32_le(@mutable macho[..], 468u64, 16u32);
+    |byte_obs|::store_u32_le(@mutable macho[..], 472u64, 800u32);
+    |byte_obs|::store_u32_le(@mutable macho[..], 476u64, 16u32);
+    put_u32_be(@mutable macho[..], 800u64, |container_parser|::CS_SUPERBLOB_MAGIC);
+
+    // 6. LC_LOAD_DYLIB at 480
+    |byte_obs|::store_u32_le(@mutable macho[..], 480u64, |container_parser|::LC_LOAD_DYLIB);
+    |byte_obs|::store_u32_le(@mutable macho[..], 484u64, 48u32);
+    |byte_obs|::store_u32_le(@mutable macho[..], 488u64, 16u32);
+    write_bytes_at(@mutable macho[..], 496u64, "/usr/lib/libSystem.B.dylib\x00");
+
+    match |container_parser|::validate_container(
+            @macho[..],
+            |container_parser|::ContainerFormat::MachO,
+            700u64,
+            32u64,
+            28u64,
+            false,
+            false,
+            @empty_tape[..],
+            false,
+            @empty_tape[..]
+        ) {
+        |container_parser|::CheckOutcome::Ok { .. } -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    require_true(|container_parser|::normalize_macho_in_place(@mutable macho[..]));
+    require_true(macho[448] == 0u8 && macho[463] == 0u8);
+    require_true(|byte_obs|::load_u64_le(@macho[..], 472u64) == 0u64);
+    require_true(|byte_obs|::load_u64_le(@macho[..], 376u64) == 0u64);
+    require_true(|byte_obs|::load_u64_le(@macho[..], 392u64) == 0u64);
+}

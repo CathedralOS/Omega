@@ -95,7 +95,7 @@ arithmetic or bounds traps.
 
 Five scripts verify complementary properties:
 
-1. `root-audit.py` checks both hashes, independently parses the Beta source,
+1. `root_audit` (`tests/bootstrap/interpreted/beta/compiler/root_audit/`) checks both hashes, independently parses the Beta source,
    verifies all 52 address assertions, partitions every emitted byte once,
    decodes the raw tape against Alpha's opcode table, checks the mnemonic table,
    and confirms full control-flow reachability.
@@ -110,7 +110,7 @@ Five scripts verify complementary properties:
    assertions, `jmp`, and `dw` at both EOF and newline, checking exit status and
    exact output bytes.
 
-The Python decoder and reference assembler are diagnostic checks, not trusted
+The independent Omega decoder and reference assembler are diagnostic checks, not trusted
 bootstrap stages. Trust rests on the small source/tape pair, this audit, the
 Beta and Alpha specs, and the Alpha VM audits. Self-reconstruction confirms
 identity; it does not replace auditing the 253 decoded instructions above.
