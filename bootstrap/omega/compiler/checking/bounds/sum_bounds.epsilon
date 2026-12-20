@@ -706,8 +706,39 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
     machine difference(low: i32, high: i32, strict: i32, reversible: i32, operation: OmegaBinaryExpressionSyntax) {
         transition operation.operator {
             OmegaBinaryOperatorKind::Subtract -> formals(strict, low, operation.right, operation.left)
+            OmegaBinaryOperatorKind::Add -> sum_upper_check(low, high, strict, reversible, operation.left, operation.right)
             _ -> alternate(low, high, strict, reversible)
         }
+    }
+    machine sum_upper_check(low: i32, high: i32, strict: i32, reversible: i32, a_expr: i32, b_expr: i32) {
+        transition (strict < 2) && (self.bound_total < 16384) {
+            true -> sum_upper_slots(low, high, strict, reversible,
+                self.unsigned_formal(source, state, 0, low, 1),
+                self.unsigned_formal(source, state, 0, a_expr, 1),
+                self.unsigned_formal(source, state, 0, b_expr, 1))
+            _ -> alternate(low, high, strict, reversible)
+        }
+    }
+    machine sum_upper_slots(low: i32, high: i32, strict: i32, reversible: i32, x_slot: i32, a_slot: i32, b_slot: i32) {
+        transition (x_slot >= 0) && (a_slot >= 0) && (b_slot >= 0) &&
+            (self.parameter_types[x_slot] == self.parameter_types[a_slot]) &&
+            (self.parameter_types[x_slot] == self.parameter_types[b_slot]) &&
+            (omega_unsigned_width(self.parameter_types[x_slot]) > 0) {
+            true -> save_sum_upper(strict, x_slot, a_slot, b_slot)
+            _ -> alternate(low, high, strict, reversible)
+        }
+    }
+    machine save_sum_upper(strict: i32, x_slot: i32, a_slot: i32, b_slot: i32) {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::SumUpper(strict);
+        self.entry_bounds[self.bound_total].root = x_slot;
+        self.entry_bounds[self.bound_total].offset = 0;
+        self.entry_bounds[self.bound_total].field = -1;
+        self.entry_bounds[self.bound_total].right = a_slot;
+        self.entry_bounds[self.bound_total].right_offset = 0;
+        self.entry_bounds[self.bound_total].right_field = -1;
+        self.entry_bounds[self.bound_total].minimum = b_slot;
+        self.bound_total = self.bound_total + 1;
+        return 1;
     }
     machine alternate(low: i32, high: i32, strict: i32, reversible: i32) {
         transition reversible { 1 -> order(high, low, strict, 0) _ -> unsupported() }

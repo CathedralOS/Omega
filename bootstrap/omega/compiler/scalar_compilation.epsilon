@@ -119,6 +119,7 @@ data OmegaEntryBoundKind {
     case ConditionalOrder(flag_slot: i32, flag_want: i32, bound_strict: i32);
     case ConditionalSliceExtent(flag_slot: i32, flag_want: i32, term: i32, relation: OmegaSumRelation, width: i32);
     case PlaceBool(want: i32);
+    case SumUpper(strict: i32);
     case NoNul;
 }
 
@@ -14442,14 +14443,26 @@ machine OmegaScalarCompiler::guard_bound_pair(
     machine subject_offset_trans_kind(sub: i32) {
         transition self.value_kinds[sub] {
             OmegaCheckedValueKind::ExactAddition -> subject_offset_trans_add(self.parser.binary_expressions[self.value_payloads[sub]])
-            OmegaCheckedValueKind::ExactWordArithmetic -> subject_offset_trans_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0])
-            OmegaCheckedValueKind::WidthBoundArithmetic -> subject_offset_trans_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0])
+            OmegaCheckedValueKind::ExactSubtraction -> subject_offset_trans_sub(sub, self.parser.binary_expressions[self.value_payloads[sub]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> subject_offset_trans_word(sub, self.parser.binary_expressions[self.parser.expressions[sub].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> subject_offset_trans_word(sub, self.parser.binary_expressions[self.parser.expressions[sub].payload0])
             _ -> right_place()
         }
     }
-    machine subject_offset_trans_word(row: OmegaBinaryExpressionSyntax) {
+    machine subject_offset_trans_word(sub: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> subject_offset_trans_add(row)
+            OmegaBinaryOperatorKind::Subtract -> subject_offset_trans_sub(sub, row)
+            _ -> right_place()
+        }
+    }
+    machine subject_offset_trans_sub(sub: i32, row: OmegaBinaryExpressionSyntax) {
+        let kr: i32 = self.interval_literal(row.right);
+        transition (self.guard_place(row.left, root, offset) == 1) &&
+            ((sub == subject) || (self.stable_predicate(self.value_states[sub], row.left) == 1)) &&
+            (kr >= 0) && (kr <= maximum) &&
+            (self.transitive_guard_interval(other, maximum - kr, strict, scope, scope_truth, use_active, stable_only) == 1) {
+            true -> 1
             _ -> right_place()
         }
     }
@@ -14474,14 +14487,26 @@ machine OmegaScalarCompiler::guard_bound_pair(
     machine subject_offset_kind(sub: i32, limit: i32) {
         transition self.value_kinds[sub] {
             OmegaCheckedValueKind::ExactAddition -> subject_offset_add(self.parser.binary_expressions[self.value_payloads[sub]], limit)
-            OmegaCheckedValueKind::ExactWordArithmetic -> subject_offset_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0], limit)
-            OmegaCheckedValueKind::WidthBoundArithmetic -> subject_offset_word(self.parser.binary_expressions[self.parser.expressions[sub].payload0], limit)
+            OmegaCheckedValueKind::ExactSubtraction -> subject_offset_sub(sub, self.parser.binary_expressions[self.value_payloads[sub]], limit)
+            OmegaCheckedValueKind::ExactWordArithmetic -> subject_offset_word(sub, self.parser.binary_expressions[self.parser.expressions[sub].payload0], limit)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> subject_offset_word(sub, self.parser.binary_expressions[self.parser.expressions[sub].payload0], limit)
             _ -> right_place()
         }
     }
-    machine subject_offset_word(row: OmegaBinaryExpressionSyntax, limit: i32) {
+    machine subject_offset_word(sub: i32, row: OmegaBinaryExpressionSyntax, limit: i32) {
         transition row.operator {
             OmegaBinaryOperatorKind::Add -> subject_offset_add(row, limit)
+            OmegaBinaryOperatorKind::Subtract -> subject_offset_sub(sub, row, limit)
+            _ -> right_place()
+        }
+    }
+    machine subject_offset_sub(sub: i32, row: OmegaBinaryExpressionSyntax, limit: i32) {
+        let kr: i32 = self.interval_literal(row.right);
+        transition (self.guard_place(row.left, root, offset) == 1) &&
+            ((sub == subject) || (self.stable_predicate(self.value_states[sub], row.left) == 1)) &&
+            (kr >= 0) && (limit >= strict) && (limit - strict <= maximum) &&
+            (kr <= maximum - (limit - strict)) {
+            true -> 1
             _ -> right_place()
         }
     }
@@ -14596,8 +14621,67 @@ machine OmegaScalarCompiler::guard_bound_pair(
     machine right_place() {
         transition self.guard_place(other, root, offset) {
             1 -> floor()
+            _ -> other_offset(self.immutable_value_source(other))
+        }
+    }
+    machine other_offset(sub: i32) {
+        transition (maximum < 0) && (minimum >= 0) &&
+            (omega_unsigned_width(self.cell_types[98304 + sub]) > 0) {
+            true -> other_offset_subject(sub)
             _ -> 0
         }
+    }
+    machine other_offset_subject(sub: i32) {
+        transition self.value_kinds[subject] {
+            OmegaCheckedValueKind::Literal -> other_offset_kind(sub, self.value_payloads[subject])
+            _ -> 0
+        }
+    }
+    machine other_offset_kind(sub: i32, lo_val: i32) {
+        transition lo_val >= 0 {
+            true -> other_offset_op(sub, lo_val)
+            _ -> 0
+        }
+    }
+    machine other_offset_op(sub: i32, lo_val: i32) {
+        transition self.value_kinds[sub] {
+            OmegaCheckedValueKind::ExactSubtraction -> other_offset_sub(sub, self.parser.binary_expressions[self.value_payloads[sub]], lo_val)
+            OmegaCheckedValueKind::ExactAddition -> other_offset_add(sub, self.parser.binary_expressions[self.value_payloads[sub]], lo_val)
+            OmegaCheckedValueKind::ExactWordArithmetic -> other_offset_word(sub, self.parser.binary_expressions[self.parser.expressions[sub].payload0], lo_val)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> other_offset_word(sub, self.parser.binary_expressions[self.parser.expressions[sub].payload0], lo_val)
+            _ -> 0
+        }
+    }
+    machine other_offset_word(sub: i32, row: OmegaBinaryExpressionSyntax, lo_val: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> other_offset_sub(sub, row, lo_val)
+            OmegaBinaryOperatorKind::Add -> other_offset_add(sub, row, lo_val)
+            _ -> 0
+        }
+    }
+    machine other_offset_sub(sub: i32, row: OmegaBinaryExpressionSyntax, lo_val: i32) {
+        let kr: i32 = self.interval_literal(row.right);
+        return (self.guard_place(row.left, root, offset) == 1) &&
+            ((sub == other) || (self.stable_predicate(self.value_states[sub], row.left) == 1)) &&
+            (kr >= 0) &&
+            ((minimum <= lo_val) || (minimum - lo_val <= strict) || ((minimum - lo_val - strict) <= kr));
+    }
+    machine other_offset_add(sub: i32, row: OmegaBinaryExpressionSyntax, lo_val: i32) {
+        let kr: i32 = self.interval_literal(row.right);
+        transition (self.guard_place(row.left, root, offset) == 1) &&
+            ((sub == other) || (self.stable_predicate(self.value_states[sub], row.left) == 1)) &&
+            (kr >= 0) && (minimum <= 2147483647 - kr) &&
+            ((minimum + kr <= lo_val) || ((strict == 1) && (minimum + kr - 1 == lo_val))) {
+            true -> 1
+            _ -> other_offset_add_swap(sub, row, lo_val)
+        }
+    }
+    machine other_offset_add_swap(sub: i32, row: OmegaBinaryExpressionSyntax, lo_val: i32) {
+        let kl: i32 = self.interval_literal(row.left);
+        return (self.guard_place(row.right, root, offset) == 1) &&
+            ((sub == other) || (self.stable_predicate(self.value_states[sub], row.right) == 1)) &&
+            (kl >= 0) && (minimum <= 2147483647 - kl) &&
+            ((minimum + kl <= lo_val) || ((strict == 1) && (minimum + kl - 1 == lo_val)));
     }
     machine floor() {
         transition self.value_kinds[subject] {
