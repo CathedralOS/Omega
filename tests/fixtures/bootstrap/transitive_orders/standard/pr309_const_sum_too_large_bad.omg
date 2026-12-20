@@ -1,0 +1,11 @@
+const CAP: u64 = 16u64;
+
+machine sum_eq_cap(len: u64, rem: u64) -> u64
+    requires len <= CAP && rem <= CAP && len + rem == CAP
+    ensures result <= 15u64 {
+    len + rem
+}
+
+public machine main() -> u8 {
+    42u8
+}

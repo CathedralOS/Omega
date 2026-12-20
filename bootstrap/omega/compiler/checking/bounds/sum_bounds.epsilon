@@ -882,9 +882,9 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         }
     }
     machine const_or_field_limit(strict: i32, lslot: i32, loff: i32, lfield: i32, rslot: i32, roff: i32, rfield: i32, kind: i32, limit: i32) {
-        transition (strict < 2) && (self.resolve_exit_const_word(source, state, limit, kind) == 1) &&
+        transition (strict <= 2) && (self.resolve_exit_const_word(source, state, limit, kind) == 1) &&
             ((kind == 64) || (self.literal_high == 0)) &&
-            ((strict == 0) || (self.literal_value != 0) || (self.literal_high != 0)) {
+            ((strict != 1) || (self.literal_value != 0) || (self.literal_high != 0)) {
             true -> retain_strict(strict, lslot, loff, lfield, rslot, roff, rfield, self.literal_value, self.literal_high)
             _ -> const_or_field_limit_path(strict, lslot, loff, lfield, rslot, roff, rfield, kind, limit)
         }
@@ -1045,7 +1045,7 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         }
     }
     machine constant(strict: i32, left: i32, right: i32, value: OmegaExpressionSyntax) {
-        transition strict < 2 { true -> scan_at(strict, left, 0, -1, right, 0, -1, self.parameter_types[left], value) _ -> unsupported() }
+        transition strict <= 2 { true -> scan_at(strict, left, 0, -1, right, 0, -1, self.parameter_types[left], value) _ -> unsupported() }
     }
     machine variable(strict: i32, left: i32, right: i32, limit: i32) {
         transition (limit >= 0) && (self.parameter_types[limit] == self.parameter_types[left]) {
@@ -1067,7 +1067,7 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         }
     }
     machine const_at(strict: i32, left: i32, loff: i32, lfield: i32, right: i32, roff: i32, rfield: i32, kind: i32, limit: i32) {
-        transition strict < 2 {
+        transition strict <= 2 {
             true -> const_kind(strict, left, loff, lfield, right, roff, rfield, kind, limit, self.parser.expressions[limit])
             _ -> unsupported()
         }
@@ -1093,7 +1093,7 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
     machine const_resolved(strict: i32, left: i32, loff: i32, lfield: i32, right: i32, roff: i32, rfield: i32, kind: i32, const_idx: i32) {
         transition (const_idx >= 0) && (self.const_types[const_idx] == kind) &&
             ((kind == 64) || (self.const_highs[const_idx] == 0)) &&
-            ((strict == 0) || (self.const_lows[const_idx] != 0) || (self.const_highs[const_idx] != 0)) {
+            ((strict != 1) || (self.const_lows[const_idx] != 0) || (self.const_highs[const_idx] != 0)) {
             true -> retain_strict(strict, left, loff, lfield, right, roff, rfield,
                 self.const_lows[const_idx], self.const_highs[const_idx])
             _ -> unsupported()
@@ -1128,15 +1128,15 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         self.scan_integer(source, value, kind);
         transition ((self.literal_status == 1) || ((self.literal_status == 5) && (kind == 64))) &&
             ((kind == 64) || (self.literal_high == 0)) &&
-            ((strict == 0) || (self.literal_value != 0) || (self.literal_high != 0)) {
+            ((strict != 1) || (self.literal_value != 0) || (self.literal_high != 0)) {
             true -> retain_strict(strict, left, loff, lfield, right, roff, rfield, self.literal_value, self.literal_high)
             _ -> unsupported()
         }
     }
     machine retain_strict(strict: i32, left: i32, loff: i32, lfield: i32, right: i32, roff: i32, rfield: i32, low: i32, high: i32) {
         transition strict {
-            0 -> retain(left, loff, lfield, right, roff, rfield, low, high)
-            _ -> retain(left, loff, lfield, right, roff, rfield, omega_previous_limb(low), omega_previous_high(low, high))
+            1 -> retain(left, loff, lfield, right, roff, rfield, omega_previous_limb(low), omega_previous_high(low, high))
+            _ -> retain(left, loff, lfield, right, roff, rfield, low, high)
         }
     }
     machine retain(left: i32, loff: i32, lfield: i32, right: i32, roff: i32, rfield: i32, maximum: i32, cap_high: i32) {

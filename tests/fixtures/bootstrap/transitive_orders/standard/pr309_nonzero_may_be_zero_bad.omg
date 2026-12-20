@@ -1,0 +1,12 @@
+machine maybe_zero(generation: u32) -> u32 {
+    generation
+}
+
+machine forward_gen(generation: u32) -> u32
+    ensures result != 0u32 {
+    maybe_zero(generation)
+}
+
+public machine main() -> u8 {
+    42u8
+}
