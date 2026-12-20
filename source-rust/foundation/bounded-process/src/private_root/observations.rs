@@ -308,7 +308,14 @@ pub(super) mod linux {
                 for path in outputs {
                     for (byte_index, &byte) in path.iter().enumerate() {
                         if byte == b'/' {
-                            parents.push(&path[..byte_index]);
+                            let parent = &path[..byte_index];
+                            if lookup_initial_file(&files, parent).is_some() {
+                                return Err(io::Error::new(
+                                    io::ErrorKind::InvalidInput,
+                                    "an initial file is also a parent directory",
+                                ));
+                            }
+                            parents.push(parent);
                         }
                     }
                 }
@@ -535,5 +542,22 @@ mod tests {
                 (b"dir/out.txt".as_slice(), false),
             ]
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn protected_output_parent_cannot_collide_with_an_initial_file() {
+        let fixture = PrivateFilesystemFiles {
+            initial: vec![(b"a".to_vec(), std::sync::Arc::from(&b"seed"[..]))],
+            outputs: vec![b"a/out.txt".to_vec()],
+        };
+        assert!(matches!(
+            Setup::new(
+                Path::new("."),
+                fixture,
+                PrivateFilesystemPurpose::ReviewedProgram
+            ),
+            Err(error) if error.kind() == io::ErrorKind::InvalidInput
+        ));
     }
 }
