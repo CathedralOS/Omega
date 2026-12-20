@@ -53,6 +53,46 @@ fn element_view_read(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let (address, byte_offset, byte_count) = element_read_address(function, builder, row)?;
+    let LegalizedScalarInstructionKind::ElementViewRead {
+        source: ref descriptor,
+        index,
+        length,
+        ..
+    } = row.kind
+    else {
+        return Err(invalid());
+    };
+    let definition = row.result.ok_or_else(invalid)?;
+    let output = builder.register(
+        definition.value,
+        definition.definition_site,
+        definition.scalar_type,
+    )?;
+    let (address, displacement) = super::super::memory_pointer(
+        builder,
+        row,
+        descriptor.place,
+        address,
+        byte_offset,
+        byte_count,
+    )?;
+    crate::instruction_selection::selection::construction::scalar_graph::aggregate_memory::load(
+        builder,
+        address,
+        output,
+        displacement,
+        byte_count,
+        operation_provenance(row, vec![index, length, definition.value]),
+    )?;
+    super::super::primitive_locals::normalize_storage_load(builder, definition, output)
+}
+
+pub(crate) fn element_read_address(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+) -> Result<(VirtualRegisterId, u32, u32), SelectedInstructionError> {
     let LegalizedScalarInstructionKind::ElementViewRead {
         source: ref descriptor,
         index,
@@ -149,20 +189,6 @@ fn element_view_read(
         )?;
         address
     };
-    let output = builder.register(
-        definition.value,
-        definition.definition_site,
-        definition.scalar_type,
-    )?;
-    let (address, displacement) =
-        crate::instruction_selection::selection::construction::scalar_graph::structural::memory_pointer(
-            builder,
-            row,
-            source,
-            address,
-            byte_offset,
-            byte_count,
-        )?;
     memory(
         builder,
         row,
@@ -176,15 +202,7 @@ fn element_view_read(
             accepted_fact,
         },
     )?;
-    crate::instruction_selection::selection::construction::scalar_graph::aggregate_memory::load(
-        builder,
-        address,
-        output,
-        displacement,
-        byte_count,
-        operation_provenance(row, vec![index, length, definition.value]),
-    )?;
-    crate::instruction_selection::selection::construction::scalar_graph::structural::primitive_locals::normalize_storage_load(builder, definition, output)
+    Ok((address, byte_offset, byte_count))
 }
 
 fn element_view_length_from_view(

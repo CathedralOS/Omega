@@ -690,7 +690,8 @@ pub(crate) fn try_emit(
             }
             return Ok(false);
         }
-        LegalizedScalarInstructionKind::PrimitiveScalarRead { .. }
+        LegalizedScalarInstructionKind::ElementViewRead { .. }
+        | LegalizedScalarInstructionKind::PrimitiveScalarRead { .. }
         | LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. } => {
             if let Some(integer) = result_wide {
                 storage::emit_wide_read(source, operation, integer, builder)?;

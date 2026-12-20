@@ -1,6 +1,6 @@
 // Lowers memory loads and stores for `65..=4096`-bit wide integers between `ceil(W / 8)`-byte memory layouts and `ceil(W / 64) * 8`-byte stack slots.
 
-use super::{WideEmitter, ensure_wide_slot, limbs, mem_bytes};
+use super::{WideEmitter, ensure_wide_slot, mem_bytes};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::{
     Builder, LegalizedScalarInstructionKind, LocalStorageSlotId, SelectedInstructionKind,
@@ -144,6 +144,33 @@ pub(crate) fn emit_wide_read(
 ) -> Result<(), SelectedInstructionError> {
     let invalid = SelectedInstructionError::custody;
     let definition = row.result.ok_or_else(invalid)?;
+    let (pointer, byte_offset) = if matches!(
+        row.kind,
+        LegalizedScalarInstructionKind::ElementViewRead { .. }
+    ) {
+        let (address, offset, bytes) =
+            structural::element_views::element_read_address(source, builder, row)?;
+        if bytes != mem_bytes(integer) {
+            return Err(invalid());
+        }
+        (address, offset)
+    } else {
+        projected_read_address(source, row, builder)?
+    };
+    let slot = ensure_wide_slot(builder, definition.value, integer);
+    load_wide_from_memory(builder, row, slot, integer, pointer, byte_offset)?;
+    builder
+        .wide_definitions
+        .push((definition.value, slot, definition.definition_site, integer));
+    Ok(())
+}
+
+fn projected_read_address(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+    builder: &mut Builder<'_>,
+) -> Result<(VirtualRegisterId, u32), SelectedInstructionError> {
+    let invalid = SelectedInstructionError::custody;
     let (place, byte_offset, pointer_slots) = read_geometry(source, row).ok_or_else(invalid)?;
     let (pointer, pointer_slots) = structural::runtime_address::projection_origin(
         source,
@@ -182,12 +209,5 @@ pub(crate) fn emit_wide_read(
     let indices = &indices[leaf_index..];
     let pointer =
         structural::runtime_address::scale(builder, row, place, byte_offset, pointer, indices)?;
-    let slot = ensure_wide_slot(builder, definition.value, integer);
-    // Scaling adds the runtime strides. The field displacement is independent.
-    load_wide_from_memory(builder, row, slot, integer, pointer, byte_offset)?;
-    builder
-        .wide_definitions
-        .push((definition.value, slot, definition.definition_site, integer));
-    let _ = limbs(integer);
-    Ok(())
+    Ok((pointer, byte_offset))
 }

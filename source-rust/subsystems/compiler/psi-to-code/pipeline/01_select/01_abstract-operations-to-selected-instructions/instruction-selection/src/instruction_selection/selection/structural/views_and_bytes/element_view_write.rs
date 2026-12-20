@@ -32,15 +32,24 @@ pub(crate) fn write(
         return Err(invalid());
     };
     let (_, index_register, _, index_type) = builder.resolve(index).ok_or_else(|| invalid())?;
-    let (_, value_register, _, value_type) = builder.resolve(value).ok_or_else(|| invalid())?;
+    use crate::instruction_selection::selection::construction::scalar_graph::wide_integer;
+    let wide = builder.resolve_wide(value);
+    let value_type = if let Some((_, integer)) = wide {
+        semantic_vocabulary::ClosedScalarType::Integer(integer)
+    } else {
+        let (_, _, _, scalar) = builder.resolve(value).ok_or_else(invalid)?;
+        crate::instruction_selection::structural_inputs::structural_reference_input::scalar_shape(
+            scalar,
+        )
+        .ok_or_else(invalid)?;
+        scalar
+    };
     if row.result.is_some()
         || index_type
             != semantic_vocabulary::ClosedScalarType::Integer(
                 semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
                     .map_err(|_| invalid())?,
             )
-        || crate::instruction_selection::structural_inputs::structural_reference_input::scalar_shape(value_type)
-            .is_none()
     {
         return Err(invalid());
     }
@@ -142,6 +151,20 @@ pub(crate) fn write(
             accepted_fact,
         },
     )?;
+    if let Some((slot, integer)) = wide {
+        if byte_count != wide_integer::mem_bytes(integer) {
+            return Err(invalid());
+        }
+        return wide_integer::storage::store_wide_to_memory(
+            builder,
+            row,
+            slot,
+            integer,
+            address,
+            byte_offset,
+        );
+    }
+    let (_, value_register, _, _) = builder.resolve(value).ok_or_else(invalid)?;
     crate::instruction_selection::selection::construction::scalar_graph::aggregate_memory::store(
         builder,
         address,
