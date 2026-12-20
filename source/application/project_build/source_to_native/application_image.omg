@@ -265,23 +265,24 @@ machine classify_external_param_kinds(
 machine populate_external_imports(
     checked: @|frontend|::Stage06Workspace,
     target: u8,
-    workspace: @mutable Workspace
+    workspace: @Workspace,
+    imports: @mutable |psiart_bridge|::ExternalImports
 ) -> bool {
-    |psiart_bridge|::reset_external_imports(@mutable workspace.backend_workspace);
     let count: u64 = workspace.publication.publication.published_native_binding_count;
-    let bindings_ok: bool = register_bindings(checked, workspace, 0u64, count);
+    let bindings_ok: bool = register_bindings(checked, workspace, imports, 0u64, count);
     let needs_exit: bool = workspace.publication.publication.input.external_exit_count != 0u64;
     transition {
         !bindings_ok -> false,
         needs_exit && target == |targets|::PROFILE_WINDOWS_X64 ->
-            |psiart_bridge|::register_process_exit_import(@mutable workspace.backend_workspace, "kernel32.dll", "ExitProcess"),
+            |psiart_bridge|::register_import(imports, |psiart_bridge|::ImportSource::ProcessExit, "kernel32.dll", "ExitProcess"),
         needs_exit -> false,
         _ -> true
     }
 
     machine register_bindings(
         checked: @|frontend|::Stage06Workspace,
-        workspace: @mutable Workspace,
+        workspace: @Workspace,
+        imports: @mutable |psiart_bridge|::ExternalImports,
         index: u64,
         limit: u64
     ) -> bool
@@ -294,7 +295,7 @@ machine populate_external_imports(
                 let pub_b: |stage07_pub|::PublishedNativeBinding = workspace.publication.publication.published_native_bindings[index];
                 let b: |lowered_ir|::NativeBinding = pub_b.binding;
                 transition b.binding_kind != |lowered_ir|::NATIVE_BINDING_DLL_IMPORT {
-                    true -> register_bindings(checked, workspace, index + 1u64, limit),
+                    true -> register_bindings(checked, workspace, imports, index + 1u64, limit),
                     false -> {
                         let lib_start: u64 = b.object_start as u64;
                         let lib_len: u64 = b.object_len as u64;
@@ -307,16 +308,18 @@ machine populate_external_imports(
                                 || pcount > 8u64 {
                             true -> false,
                             false -> {
-                                let ok: bool = |psiart_bridge|::register_external_import(
-                                    @mutable workspace.backend_workspace,
-                                    pub_b.boundary_id,
+                                let ok: bool = |psiart_bridge|::register_import(
+                                    imports,
+                                    |psiart_bridge|::ImportSource::Boundary {
+                                        id: pub_b.boundary_id,
+                                        param_count: pcount as u8,
+                                        param_kinds: kinds
+                                    },
                                     @checked.lowered.native_binding_bytes[lib_start..lib_start + lib_len],
-                                    @checked.lowered.native_binding_bytes[sym_start..sym_start + sym_len],
-                                    pcount as u8,
-                                    kinds
+                                    @checked.lowered.native_binding_bytes[sym_start..sym_start + sym_len]
                                 );
                                 transition ok {
-                                    true -> register_bindings(checked, workspace, index + 1u64, limit),
+                                    true -> register_bindings(checked, workspace, imports, index + 1u64, limit),
                                     false -> false
                                 }
                             }
@@ -350,17 +353,19 @@ machine finish_application(
             ),
         false -> published
     };
+    mutable imports: |psiart_bridge|::ExternalImports = |psiart_bridge|::no_imports();
     transition {
         portable -> verify_portable_application(application, slot.owner, workspace),
         !application.ok || application.written == 0 || application.written > workspace.artifact.length -> Outcome::PublicationFailed,
-        !populate_external_imports(checked, slot.owner, workspace) ->
+        !populate_external_imports(checked, slot.owner, workspace, @mutable imports) ->
             Outcome::EmissionFailed {
                 stage: |psiart_bridge|::BRIDGE_STAGE_DECODE,
                 code: |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE,
                 site: 0u64
             },
         _ ->
-            emit_image_with_externals(
+            emit_image(
+                imports,
                 @workspace.artifact[..application.written],
                 slot.owner,
                 application.entry_machine_id,
@@ -529,6 +534,7 @@ public machine emit_published_image(
         true -> Outcome::PublicationFailed,
         false ->
             emit_image(
+                |psiart_bridge|::no_imports(),
                 @workspace.artifact[..artifact_length],
                 target,
                 entry,
@@ -542,6 +548,7 @@ public machine emit_published_image(
 }
 
 machine emit_image(
+    imports: |psiart_bridge|::ExternalImports,
     artifact: @[u8],
     target: u8,
     entry: u64,
@@ -551,32 +558,11 @@ machine emit_image(
     scratch: @mutable |scalar_inspection|::InspectionWorkspace,
     image: @mutable [u8]
 ) -> Outcome {
-    let emitted: |canonical_native|::CanonicalNativeResult = |native_driver|::compile_saved_psi_with_inspection(
+    let emitted: |canonical_native|::CanonicalNativeResult = |native_driver|::compile_saved_psi_to_native(
         artifact,
         |closed|::default_load_limits(),
         target,
-        workspace,
-        image,
-        ids,
-        scratch
-    );
-    native_outcome(emitted, target, entry, fingerprint, image.length)
-}
-
-machine emit_image_with_externals(
-    artifact: @[u8],
-    target: u8,
-    entry: u64,
-    fingerprint: [u8; 32],
-    workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
-    ids: @mutable [|prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace,
-    image: @mutable [u8]
-) -> Outcome {
-    let emitted: |canonical_native|::CanonicalNativeResult = |native_driver|::compile_saved_psi_with_inspection_and_externals(
-        artifact,
-        |closed|::default_load_limits(),
-        target,
+        imports,
         workspace,
         image,
         ids,

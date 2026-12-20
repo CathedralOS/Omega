@@ -79,10 +79,11 @@ machine compile_target(
 ) -> |native|::CanonicalNativeResult
     crashes? Trap {
     require_ok(artifact.ok && artifact.written > 0 && artifact.written <= buffers.application_workspace.artifact.length);
-    let emitted: |native|::CanonicalNativeResult = |native_driver|::compile_saved_psi_with_inspection(
+    let emitted: |native|::CanonicalNativeResult = |native_driver|::compile_saved_psi_to_native(
         @buffers.application_workspace.artifact[..artifact.written],
         |closed|::default_load_limits(),
         target,
+        |psiart_bridge|::no_imports(),
         @mutable buffers.application_workspace.backend_workspace,
         @mutable buffers.image_output[..],
         @mutable buffers.application_workspace.verification.ids[..],

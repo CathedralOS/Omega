@@ -9,7 +9,6 @@ use {backend_wasm}/lowering/lower_activation.omg as wasm_act;
 use {backend_wasm}/wasm.omg as wasm_target;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
-use {native_driver_saved_psi_to_native}/saved_psi_to_native.omg as saved_psi;
 use {native_driver_saved_psi_to_native}/synchronization.omg as driver_sync;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
@@ -44,46 +43,20 @@ public machine canonical_native_abi_for_profile(
     |canonical_native|::abi_for_profile(selected_profile)
 }
 
-// Compiles a saved PSIART v4 artifact through the canonical native pipeline
-// via `native_driver_saved_psi_to_native`.
+// Compiles a saved PSIART v4 artifact through the canonical native pipeline.
 public machine compile_saved_psi_to_native(
     artifact_bytes: @[u8],
     load_limits: |closed_module|::PsiLoadLimits,
     selected_profile: u8,
-    workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
-    image_output: @mutable [u8]
-) -> |canonical_native|::CanonicalNativeResult {
-    |saved_psi|::compile_saved_psi(artifact_bytes, load_limits, selected_profile, workspace, image_output)
-}
-
-// Compiles a saved PSIART v4 artifact using caller-supplied identity and
-// inspection workspaces through `native_driver_saved_psi_to_native`.
-public machine compile_saved_psi_with_inspection(
-    artifact_bytes: @[u8],
-    load_limits: |closed_module|::PsiLoadLimits,
-    selected_profile: u8,
+    imports: |psiart_bridge|::ExternalImports,
     workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
     image_output: @mutable [u8],
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> |canonical_native|::CanonicalNativeResult {
-    |saved_psi|::compile_saved_psi_with_inspection(artifact_bytes, load_limits, selected_profile, workspace, image_output, ids, scratch)
+    |psiart_bridge|::compile_saved_psi(artifact_bytes, load_limits, selected_profile, imports, workspace, image_output, ids, scratch)
 }
 
-public machine compile_saved_psi_with_inspection_and_externals(
-    artifact_bytes: @[u8],
-    load_limits: |closed_module|::PsiLoadLimits,
-    selected_profile: u8,
-    workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
-    image_output: @mutable [u8],
-    ids: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> |canonical_native|::CanonicalNativeResult {
-    |saved_psi|::compile_saved_psi_with_inspection_and_externals(artifact_bytes, load_limits, selected_profile, workspace, image_output, ids, scratch)
-}
-
-// Compiles an already-verified inspected scalar program through
-// `native_driver_saved_psi_to_native`.
 public machine compile_verified_psi_program(
     selected_profile: u8,
     program: @mutable |scalar_inspection|::ScalarProgram,
@@ -93,7 +66,7 @@ public machine compile_verified_psi_program(
     workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
     image_output: @mutable [u8]
 ) -> |canonical_native|::CanonicalNativeResult {
-    |saved_psi|::compile_verified_psi_program(selected_profile, program, parameters, operations, arguments, workspace, image_output)
+    |psiart_bridge|::compile_program(selected_profile, program, parameters, operations, arguments, workspace, image_output)
 }
 
 // Screens synchronization admission for a saved Psi module through
@@ -107,7 +80,7 @@ public machine admit_saved_psi_synchronization(
     reached: @[u64],
     engine: u8
 ) -> |driver_sync|::DriverSyncAdmissionResult {
-    |saved_psi|::admit_driver_synchronization(summary, boundaries, machines, blocks, ops, reached, engine)
+    |driver_sync|::admit_synchronization(summary, boundaries, machines, blocks, ops, reached, engine)
 }
 
 // Checks whether a target profile identifier names one of the hosted native

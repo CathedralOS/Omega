@@ -5,6 +5,7 @@
 use {wire}/codec_bytes.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
@@ -16,13 +17,14 @@ use {image_macho}/dyld_linking/load_commands.omg as macho_commands;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as pipeline;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
 use {emit_native_pipeline}/emit_pipeline.omg as emit;
-use saved_psi_to_native.omg as compiler;
 
 public data SavedPsiTestBuffers {
     publish_input: |canonical_publish|::CanonicalPublishInput;
     publish_scratch: |canonical_publish|::CanonicalPublishScratch;
     artifact_bytes: [u8; 16384];
     compile_workspace: |bridge|::PsiartCanonicalNativeWorkspace;
+    identities: [|semantic_prefix|::IdentitySlot; 8192];
+    inspection: |scalar_inspection|::InspectionWorkspace;
     image_output: [u8; 65536];
 }
 
@@ -139,7 +141,16 @@ machine compile_image(
     profile: u8
 ) -> |pipeline|::CanonicalNativeResult
     requires size <= 16384 {
-    |compiler|::compile_saved_psi(@bufs.artifact_bytes[..size], limits, profile, @mutable bufs.compile_workspace, @mutable bufs.image_output[..])
+    |bridge|::compile_saved_psi(
+        @bufs.artifact_bytes[..size],
+        limits,
+        profile,
+        |bridge|::no_imports(),
+        @mutable bufs.compile_workspace,
+        @mutable bufs.image_output[..],
+        @mutable bufs.identities[..],
+        @mutable bufs.inspection
+    )
 }
 
 machine literal(
@@ -277,12 +288,15 @@ public machine test_saved_psi_to_elf64_and_pe64_x86_64(
     let windows_text: [u8; 6] = [184, 42, 0, 0, 0, 195];
     require_true(|target_profile_mod|::bytes_eq(@buffers.image_output[512..518], @windows_text[..]));
     buffers.image_output[0u64] = 199u8;
-    let short_pe: |pipeline|::CanonicalNativeResult = |compiler|::compile_saved_psi(
+    let short_pe: |pipeline|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @buffers.artifact_bytes[0u64..artifact_length],
         load_limits,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
+        |bridge|::no_imports(),
         @mutable buffers.compile_workspace,
-        @mutable buffers.image_output[0u64..1023u64]
+        @mutable buffers.image_output[0u64..1023u64],
+        @mutable buffers.identities[..],
+        @mutable buffers.inspection
     );
     require_true(!short_pe.admitted && short_pe.failed_stage == |pipeline|::STAGE_EMIT && short_pe.status_code == |emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL
         && short_pe.image_byte_length == 0u64 && buffers.image_output[0u64] == 199u8);
@@ -380,12 +394,15 @@ public machine test_saved_psi_to_native_fail_closed_negative_twins(
     require_true(alpha_result.admitted && alpha_result.object_format == |target_profile_mod|::FMT_ALPHA_TAPE && alpha_result.image_byte_length > 0);
 
     // Negative twin 4: output buffer too small must fail closed cleanly.
-    let tiny_output: |pipeline|::CanonicalNativeResult = |compiler|::compile_saved_psi(
+    let tiny_output: |pipeline|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @buffers.artifact_bytes[0u64..artifact_length],
         load_limits,
         |target_profile_mod|::PROFILE_LINUX_X64,
+        |bridge|::no_imports(),
         @mutable buffers.compile_workspace,
-        @mutable buffers.image_output[0u64..64u64]
+        @mutable buffers.image_output[0u64..64u64],
+        @mutable buffers.identities[..],
+        @mutable buffers.inspection
     );
     require_true(!tiny_output.admitted && tiny_output.failed_stage == |pipeline|::STAGE_EMIT && tiny_output.status_code == |emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL
         && tiny_output.image_byte_length == 0u64);
@@ -778,12 +795,15 @@ public machine test_saved_psi_six_targets_and_register_recycling(
     require_true(read_u32_le(@buffers.image_output[..], 516) == 0xd65f03c0u32);
     require_true(pe_arm64.image_byte_length == 1024u64);
     buffers.image_output[0u64] = 199u8;
-    let short_pe: |pipeline|::CanonicalNativeResult = |compiler|::compile_saved_psi(
+    let short_pe: |pipeline|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @buffers.artifact_bytes[0u64..pub_arm64.written],
         load_limits,
         |target_profile_mod|::PROFILE_WINDOWS_ARM64,
+        |bridge|::no_imports(),
         @mutable buffers.compile_workspace,
-        @mutable buffers.image_output[0u64..1023u64]
+        @mutable buffers.image_output[0u64..1023u64],
+        @mutable buffers.identities[..],
+        @mutable buffers.inspection
     );
     require_true(!short_pe.admitted && short_pe.failed_stage == |pipeline|::STAGE_EMIT && short_pe.status_code == |emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL
         && short_pe.image_byte_length == 0u64 && buffers.image_output[0u64] == 199u8);
@@ -1782,12 +1802,15 @@ public machine test_freestanding_closed_module(
     ];
     require_true(result_image.image_byte_length == expected.length && |target_profile_mod|::bytes_eq(@buffers.image_output[..105], @expected[..]));
     buffers.image_output[0u64] = 199u8;
-    let short: |pipeline|::CanonicalNativeResult = |compiler|::compile_saved_psi(
+    let short: |pipeline|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @buffers.artifact_bytes[..published.written],
         limits,
         profile,
+        |bridge|::no_imports(),
         @mutable buffers.compile_workspace,
-        @mutable buffers.image_output[..104]
+        @mutable buffers.image_output[..104],
+        @mutable buffers.identities[..],
+        @mutable buffers.inspection
     );
     require_true(!short.admitted && short.failed_stage == |pipeline|::STAGE_EMIT && short.status_code == |emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL
         && short.image_byte_length == 0u64 && buffers.image_output[0u64] == 199u8);
@@ -1798,12 +1821,15 @@ public machine test_freestanding_closed_module(
     buffers.publish_input.ops[2].kind = |scalar_body|::SATURATING_INTEGER_ADD;
     let other: |canonical_publish|::CanonicalPublishResult = publish(buffers);
     require_true(other.ok && other.written > 0u64 && other.written <= 16384u64);
-    let guarded: |pipeline|::CanonicalNativeResult = |compiler|::compile_saved_psi(
+    let guarded: |pipeline|::CanonicalNativeResult = |bridge|::compile_saved_psi(
         @buffers.artifact_bytes[..other.written],
         limits,
         profile,
+        |bridge|::no_imports(),
         @mutable buffers.compile_workspace,
-        @mutable buffers.image_output[..105]
+        @mutable buffers.image_output[..105],
+        @mutable buffers.identities[..],
+        @mutable buffers.inspection
     );
     require_true(!guarded.admitted && guarded.failed_stage == |pipeline|::STAGE_EMIT && guarded.status_code == |emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL
         && guarded.image_byte_length == 0u64 && buffers.image_output[0] == 199u8);
