@@ -211,6 +211,8 @@ pub enum FixedArrayExtent {
 /// Fixed-size canonical type row stored densely in [`TypePool::rows`].
 ///
 /// Field layout by [`TypeKind`]:
+/// - `Bool`: `data_first` = 0, `data_second` and `data_third` = low and high width words.
+///   The seeded truth row has no explicit width and keeps both words zero.
 /// - `Int`: `data_first` = signed (`0` unsigned, `1` signed), `data_second` = bit width (`0` for address/isize).
 /// - `Float`: `data_first` = bit width (`32` or `64`).
 /// - `Data` / `GenericParam` / `MathematicalSort`: `data_first` = 1-based symbol ID.
@@ -228,6 +230,25 @@ pub struct TypeRow {
     pub data_first: u32,
     pub data_second: u32,
     pub data_third: u32,
+}
+
+impl TypeRow {
+    /// The truth-only Boolean row has no explicit storage width.
+    pub fn is_truth_only_boolean(self) -> bool {
+        self.kind == TypeKind::Bool
+            && self.data_first == 0
+            && self.data_second == 0
+            && self.data_third == 0
+    }
+
+    /// Width of an explicitly sized Boolean. A truth-only row has no width.
+    pub fn boolean_width(self) -> Option<u64> {
+        if self.kind != TypeKind::Bool || self.data_first != 0 {
+            return None;
+        }
+        let width = u64::from(self.data_second) | (u64::from(self.data_third) << 32);
+        (width != 0).then_some(width)
+    }
 }
 
 const HASH_STEP_MULTIPLIER: u64 = 0x517c_c1b7_2722_0a95;
@@ -360,7 +381,8 @@ impl TypePool {
     pub fn scalar_name(&self, carrier: TypeId) -> Option<String> {
         let row = self.row(carrier)?;
         match row.kind {
-            TypeKind::Bool => Some("bool".into()),
+            TypeKind::Bool if row.is_truth_only_boolean() => Some("bool".into()),
+            TypeKind::Bool => row.boolean_width().map(|width| format!("bool{width}")),
             TypeKind::Int if row.data_second > 0 && row.data_third == 0 => {
                 let sign = if row.data_first == 0 { 'u' } else { 'i' };
                 Some(format!("{sign}{}", row.data_second))
@@ -763,6 +785,14 @@ impl TypePool {
             return builtin_id;
         }
         self.intern_indexed(kind, data_first, data_second, data_third)
+    }
+
+    /// Interns a closed Boolean carrier. Zero must never select the seeded truth row.
+    pub fn intern_boolean(&mut self, width: u64) -> Option<TypeId> {
+        if width == 0 {
+            return None;
+        }
+        Some(self.intern_indexed(TypeKind::Bool, 0, width as u32, (width >> 32) as u32))
     }
 
     /// Interns a reference type (`@T` or `@mutable T`).

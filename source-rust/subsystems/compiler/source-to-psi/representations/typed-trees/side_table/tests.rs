@@ -105,6 +105,26 @@ fn type_pool_preseeds_canonical_builtins_and_deduplicates_structured_types() {
 }
 
 #[test]
+fn explicit_boolean_widths_survive_type_pool_roundtrip() {
+    let mut pool = TypePool::new();
+    assert_eq!(pool.intern_boolean(0), None);
+    assert_eq!(pool.row(TypeId::BOOL).unwrap().boolean_width(), None);
+    assert_eq!(pool.row(TypeId::U8).unwrap().boolean_width(), None);
+    let widths = [1, 8, 1 << 32, (1 << 32) + 8, u64::MAX];
+    let ids = widths.map(|width| pool.intern_boolean(width).unwrap());
+    assert_eq!(pool.len(), 18 + widths.len());
+    let limits = record_storage::RecordLimits::default();
+    let bytes = record_storage::encode(&pool, limits).unwrap();
+    let mut decoded: TypePool = record_storage::decode(&bytes, limits).unwrap();
+    for (width, id) in widths.into_iter().zip(ids) {
+        assert_eq!(decoded.intern_boolean(width), Some(id));
+        assert_eq!(decoded.row(id).unwrap().boolean_width(), Some(width));
+        assert_eq!(decoded.scalar_name(id), Some(format!("bool{width}")));
+        assert!(!decoded.is_numeric(id));
+    }
+}
+
+#[test]
 fn dense_slot_tables_presize_roundtrip_and_reject_out_of_bounds_slots() {
     let counts = TypedSideTableCounts {
         expression_count: 5,

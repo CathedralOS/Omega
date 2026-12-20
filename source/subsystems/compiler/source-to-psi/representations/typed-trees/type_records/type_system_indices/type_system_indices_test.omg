@@ -523,12 +523,33 @@ public machine test_boolean_geometry_preserves_explicit_widths()
 {
     mutable typed: |side|::TypedSyntaxSideTable;
     |side|::init_typed_side_table(@mutable typed);
-    let flag: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_BOOL, 0, 24, 0);
-    let size: |side|::LayoutQueryResult = |side|::primitive_layout_query(@typed.pool, flag, false);
+    require_true(|side|::intern_boolean(@mutable typed.pool, 0) == |side|::TYPE_NONE);
+    require_true(|side|::boolean_width(@typed.pool, |side|::TYPE_BOOL) == 0 && |side|::boolean_width(@typed.pool, |side|::TYPE_U8) == 0);
+    let bit: u32 = |side|::intern_boolean(@mutable typed.pool, 1);
+    let byte: u32 = |side|::intern_boolean(@mutable typed.pool, 8);
+    require_true(bit != 0 && byte != 0 && bit != byte && byte != |side|::TYPE_U8 && byte != |side|::TYPE_BOOL);
+    require_true(!|side|::is_numeric_type(@typed.pool, byte) && |side|::boolean_width(@typed.pool, byte) == 8);
+    let flag: u32 = |side|::intern_boolean(@mutable typed.pool, 24);
+    let flag_size: |side|::LayoutQueryResult = |side|::primitive_layout_query(@typed.pool, flag, false);
     let alignment: |side|::LayoutQueryResult = |side|::primitive_layout_query(@typed.pool, flag, true);
-    require_true(size.known && size.bytes == 3 && alignment.known && alignment.bytes == 4);
-    let wide: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_BOOL, 0, 8, 1);
+    require_true(flag_size.known && flag_size.bytes == 3 && alignment.known && alignment.bytes == 4);
+    let field: u32 = |side|::intern_boolean(@mutable typed.pool, 128);
+    require_true(|side|::primitive_layout_query(@typed.pool, field, true).bytes == 8);
+    match |side|::primitive_geometry(@typed.pool, field, true) {
+        |side|::PrimitiveGeometry::Known { size, align } -> require_true(size == 16 && align == 16),
+        |side|::PrimitiveGeometry::Unknown -> {
+            crash Trap;
+        }
+    };
+    let high: u32 = |side|::intern_boolean(@mutable typed.pool, 4294967296u64);
+    require_true(high != |side|::TYPE_BOOL && |side|::boolean_width(@typed.pool, high) == 4294967296u64);
+    require_true(!|side|::primitive_layout_query(@typed.pool, high, false).known);
+    let wide: u32 = |side|::intern_boolean(@mutable typed.pool, 4294967304u64);
+    require_true(wide != byte && |side|::boolean_width(@typed.pool, wide) == 4294967304u64);
     require_true(!|side|::primitive_layout_query(@typed.pool, wide, false).known);
+    let largest: u32 = |side|::intern_boolean(@mutable typed.pool, 18446744073709551615u64);
+    require_true(|side|::boolean_width(@typed.pool, largest) == 18446744073709551615u64);
+    require_true(|side|::intern_boolean(@mutable typed.pool, 8) == byte);
 }
 
 public machine test_primitive_layout_uses_standalone_integer_geometry()

@@ -2117,7 +2117,7 @@ fn layout_queries_distinguish_extent_from_alignment_for_named_and_typed_operands
             let ty = if bits == 0 {
                 TypeId::UNIT
             } else if name.starts_with("bool") {
-                typed.type_pool.intern(TypeKind::Bool, 0, bits, 0)
+                typed.type_pool.intern_boolean(u64::from(bits)).unwrap()
             } else {
                 typed.type_pool.intern(
                     TypeKind::Int,
@@ -2137,6 +2137,40 @@ fn layout_queries_distinguish_extent_from_alignment_for_named_and_typed_operands
                 );
             }
         }
+    }
+}
+
+#[test]
+fn layout_of_a_boolean_constant_uses_the_carrier_row() {
+    let mut typed = TypedSideTable::from_counts(TypedSideTableCounts::default());
+    let flag = typed.type_pool.intern_const_bool(true);
+    let geometry = super::layout_queries::primitive(
+        &typed,
+        flag,
+        layout_planning::standalone_integer_geometry,
+    )
+    .unwrap();
+    assert_eq!((geometry.byte_size, geometry.byte_alignment), (1, 1));
+}
+
+#[test]
+fn boolean_fields_use_field_alignment_and_never_truncate_widths() {
+    let mut typed = TypedSideTable::from_counts(TypedSideTableCounts::default());
+    let flag = typed.type_pool.intern_boolean(128).unwrap();
+    let field =
+        super::layout_queries::primitive(&typed, flag, layout_planning::field_integer_geometry)
+            .unwrap();
+    assert_eq!((field.byte_size, field.byte_alignment), (16, 16));
+    for width in [4097, 65536 + 8, (1 << 32) + 8, u64::MAX] {
+        let flag = typed.type_pool.intern_boolean(width).unwrap();
+        assert!(
+            super::layout_queries::primitive(
+                &typed,
+                flag,
+                layout_planning::standalone_integer_geometry
+            )
+            .is_none()
+        );
     }
 }
 
