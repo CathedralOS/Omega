@@ -1277,6 +1277,43 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
     pub(in super::super) fn adapt_call_argument(
         &mut self,
+        handle: ExpressionHandle,
+        mut argument: Expression,
+        position: usize,
+        signature: Option<&(Vec<ValueType>, Vec<(usize, language_core::ReferenceAccess)>)>,
+    ) -> Checked<Expression> {
+        // Indexing needs the original place beneath a byte-domain removal.
+        // A call lends that place directly, so express the removal on its
+        // reference descriptor before capturing the argument.
+        if let ExpressionKind::Borrow {
+            access,
+            place,
+            window: None,
+            ..
+        } = &argument.kind
+            && let Some(backing @ ValueType::Record(carrier, before, _)) = place.result
+            && let Some(result @ ValueType::Record(target, after, _)) = argument.result
+            && carrier == target
+            && before.domains != after.domains
+            && matches!(
+                self.context.syntax.expressions.expression(handle),
+                ExpressionNode::Cast(_)
+            )
+            && matches!(
+                access,
+                language_core::ReferenceAccess::Shared | language_core::ReferenceAccess::Mutable
+            )
+        {
+            let access = *access;
+            let source = argument.source;
+            argument.result = Some(backing);
+            argument = self.requalify_borrow(argument, access, Some(result), source)?;
+        }
+        Ok(self.adapt_parameter(handle, argument, position, signature))
+    }
+
+    fn adapt_parameter(
+        &mut self,
         arg_handle: ExpressionHandle,
         mut arg_expr: Expression,
         position: usize,

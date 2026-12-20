@@ -703,7 +703,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .display_name(syntax);
             let recv_expr = self.lower_expression(call.receiver)?;
             let adapted =
-                self.adapt_call_argument(call.receiver, recv_expr, 0, callee_sig_info.as_ref());
+                self.adapt_call_argument(call.receiver, recv_expr, 0, callee_sig_info.as_ref())?;
             if matches!(adapted.kind, ExpressionKind::Borrow { .. }) {
                 self.record_call_loan(call_span, adapted.source, 0, &recv_text);
             }
@@ -887,7 +887,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 return Err(crate::reject(self.machine_id, arg_expr.source, detail));
             }
             let adapted =
-                self.adapt_call_argument(arg_handle, arg_expr, arg_pos, callee_sig_info.as_ref());
+                self.adapt_call_argument(arg_handle, arg_expr, arg_pos, callee_sig_info.as_ref())?;
             if matches!(adapted.kind, ExpressionKind::Borrow { .. }) {
                 let syntax = self.context.syntax;
                 let lender = syntax

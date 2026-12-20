@@ -1237,6 +1237,18 @@ fn partition_transfers_the_residual_before_returning_the_detached_owner() {
 }
 
 #[test]
+fn ordinary_parent_conformer_remains_callable_through_its_declared_requirement() {
+    let root = repo_root();
+    let artifact = publish_sample_entry_with_imports(
+        &root,
+        "samples/spec/build/generic_calling_policy/controls/ordinary_parent_owner/main.omg",
+        &root.join("source/library"),
+    )
+    .expect("an ordinary inherited method can run fused");
+    assert_sealed_psi_artifact(&artifact);
+}
+
+#[test]
 fn direct_boundary_conformer_call_names_the_required_slot() {
     let root = repo_root();
     let Err(errors) = publish_sample_entry_with_imports(
