@@ -1,4 +1,5 @@
 use domain_access_plans_test.omg as plan_tests;
+// Exercise the package-private scans through the public machines in demanded.omg.
 use demanded_test.omg as demanded_tests;
 use returned_plan_test.omg as returned_plan_tests;
 

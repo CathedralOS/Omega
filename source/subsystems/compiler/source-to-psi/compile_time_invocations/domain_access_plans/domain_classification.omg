@@ -1,0 +1,223 @@
+use declaration_lookup.omg;
+use demanded.omg;
+use reflection.omg;
+
+// Mirrors `demanded.rs::unwrap_constrained`.
+machine unwrap_constrained_loop(
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    current_type: u32,
+    remaining_steps: u64
+) -> u32
+    reaches none
+    terminates by remaining_steps {
+    transition remaining_steps > 0u64 && current_type != |demanded|::INVALID_HANDLE {
+        false -> current_type,
+        true -> {
+            let position: u64 = current_type as u64;
+            match position >= type_nodes.length {
+                true -> current_type,
+                false ->
+                    match type_nodes[position].kind == |demanded|::TYPE_KIND_CONSTRAINED {
+                        true -> unwrap_constrained_loop(type_nodes, type_nodes[position].base_type, remaining_steps - 1u64),
+                        false -> current_type
+                    }
+            }
+        }
+    }
+}
+
+machine find_type_alias_loop(
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    target_symbol: |reflection|::SymbolKey,
+    entry_index: u64
+) -> u32
+    reaches none
+    requires entry_index <= type_aliases.length
+    terminates by type_aliases.length - entry_index {
+    transition entry_index < type_aliases.length {
+        false -> |demanded|::INVALID_HANDLE,
+        true ->
+            match |reflection|::symbol_key_equal(type_aliases[entry_index].symbol, target_symbol) {
+                true -> type_aliases[entry_index].expansion_type,
+                false -> find_type_alias_loop(type_aliases, target_symbol, entry_index + 1u64)
+            }
+    }
+}
+
+machine push_alias_expansions_loop(
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    apps_start: u64,
+    apps_length: u64,
+    app_offset: u64,
+    pending_types: @mutable [u32],
+    stack_length: u64
+) -> u64
+    reaches none
+    requires apps_start <= alias_app_symbols.length && apps_length <= alias_app_symbols.length - apps_start
+    requires app_offset <= apps_length
+    requires stack_length <= pending_types.length
+    ensures result <= pending_types.length
+    terminates by apps_length - app_offset {
+    transition app_offset < apps_length {
+        false -> stack_length,
+        true -> {
+            let expansion: u32 = find_type_alias_loop(type_aliases, alias_app_symbols[apps_start + app_offset], 0u64);
+            let next_stack: u64 = match expansion != |demanded|::INVALID_HANDLE && stack_length < pending_types.length {
+                true -> {
+                    pending_types[stack_length] = expansion;
+                    stack_length + 1u64
+                },
+                false -> stack_length
+            };
+            push_alias_expansions_loop(type_aliases, alias_app_symbols, apps_start, apps_length, app_offset + 1u64, pending_types, next_stack)
+        }
+    }
+}
+
+// Mirrors `demanded.rs::is_scalar_domain` (cycle-safe DFS over aliases and constrained layers).
+machine is_scalar_domain_dfs_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    visited_type_epochs: @mutable [u32],
+    current_epoch: u32,
+    pending_types: @mutable [u32],
+    stack_length: u64,
+    remaining_steps: u64
+) -> bool
+    reaches none
+    requires stack_length <= pending_types.length
+    terminates by remaining_steps {
+    transition stack_length > 0u64 && remaining_steps > 0u64 {
+        false -> false,
+        true -> {
+            let popped_stack: u64 = stack_length - 1u64;
+            let current_type: u32 = pending_types[popped_stack];
+            let position: u64 = current_type as u64;
+            match current_type == |demanded|::INVALID_HANDLE || position >= type_nodes.length || position >= visited_type_epochs.length {
+                true ->
+                    is_scalar_domain_dfs_loop(
+                        symbol_metas,
+                        type_nodes,
+                        type_aliases,
+                        alias_app_symbols,
+                        visited_type_epochs,
+                        current_epoch,
+                        pending_types,
+                        popped_stack,
+                        remaining_steps - 1u64
+                    ),
+                false ->
+                    match visited_type_epochs[position] == current_epoch {
+                        true ->
+                            is_scalar_domain_dfs_loop(
+                                symbol_metas,
+                                type_nodes,
+                                type_aliases,
+                                alias_app_symbols,
+                                visited_type_epochs,
+                                current_epoch,
+                                pending_types,
+                                popped_stack,
+                                remaining_steps - 1u64
+                            ),
+                        false -> {
+                            visited_type_epochs[position] = current_epoch;
+                            let node: |demanded|::TypeReferenceNodeRecord = type_nodes[position];
+                            let after_alias_apps: u64 = match node.alias_apps_start <= alias_app_symbols.length && node.alias_apps_length <= alias_app_symbols.length - node.alias_apps_start {
+                                false -> popped_stack,
+                                true ->
+                                    push_alias_expansions_loop(
+                                        type_aliases,
+                                        alias_app_symbols,
+                                        node.alias_apps_start,
+                                        node.alias_apps_length,
+                                        0u64,
+                                        pending_types,
+                                        popped_stack
+                                    )
+                            };
+                            match node.kind == |demanded|::TYPE_KIND_CONSTRAINED {
+                                true -> {
+                                    let next_stack: u64 = match after_alias_apps < pending_types.length {
+                                        true -> {
+                                            pending_types[after_alias_apps] = node.base_type;
+                                            after_alias_apps + 1u64
+                                        },
+                                        false -> after_alias_apps
+                                    };
+                                    is_scalar_domain_dfs_loop(
+                                        symbol_metas,
+                                        type_nodes,
+                                        type_aliases,
+                                        alias_app_symbols,
+                                        visited_type_epochs,
+                                        current_epoch,
+                                        pending_types,
+                                        next_stack,
+                                        remaining_steps - 1u64
+                                    )
+                                },
+                                false ->
+                                    match node.kind == |demanded|::TYPE_KIND_NAMED {
+                                        false ->
+                                            is_scalar_domain_dfs_loop(
+                                                symbol_metas,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                visited_type_epochs,
+                                                current_epoch,
+                                                pending_types,
+                                                after_alias_apps,
+                                                remaining_steps - 1u64
+                                            ),
+                                        true -> {
+                                            let meta_index: u64 = |declaration_lookup|::find_symbol_meta_loop(symbol_metas, node.symbol, 0u64);
+                                            let is_builtin: bool = |reflection|::symbol_key_is_valid(node.symbol) && meta_index < symbol_metas.length
+                                                && symbol_metas[meta_index].is_builtin_type_atom;
+                                            match is_builtin {
+                                                true -> true,
+                                                false -> {
+                                                    let alias_target: u32 = find_type_alias_loop(type_aliases, node.symbol, 0u64);
+                                                    let next_stack: u64 = match alias_target != |demanded|::INVALID_HANDLE && after_alias_apps < pending_types.length {
+                                                        true -> {
+                                                            pending_types[after_alias_apps] = alias_target;
+                                                            after_alias_apps + 1u64
+                                                        },
+                                                        false -> after_alias_apps
+                                                    };
+                                                    is_scalar_domain_dfs_loop(
+                                                        symbol_metas,
+                                                        type_nodes,
+                                                        type_aliases,
+                                                        alias_app_symbols,
+                                                        visited_type_epochs,
+                                                        current_epoch,
+                                                        pending_types,
+                                                        next_stack,
+                                                        remaining_steps - 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine is_access_borrow_or_vocab_call(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    target_symbol: |reflection|::SymbolKey
+) -> bool
+    reaches none {
+    let meta_index: u64 = |declaration_lookup|::find_symbol_meta_loop(symbol_metas, target_symbol, 0u64);
+    let is_factory: bool = meta_index < symbol_metas.length && symbol_metas[meta_index].is_access_borrow_factory;
+    is_factory || |demanded|::is_access_vocabulary_call_or_template(symbol_metas, target_symbol)
+}

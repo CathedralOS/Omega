@@ -1,0 +1,546 @@
+use declaration_lookup.omg;
+use declarations.omg;
+use demanded.omg;
+use live_candidates.omg;
+use policy_roots.omg;
+use reflection.omg;
+
+machine validate_specializations_loop(
+    generic_supplied_methods: @[|demanded|::SymbolPair],
+    specializations: @[|demanded|::SpecializationReceiptRecord],
+    receipt_index: u64,
+    specialized_calls: @mutable [|demanded|::SymbolPair],
+    specialized_count: @mutable u64
+) -> u8
+    reaches none
+    requires receipt_index <= specializations.length
+    terminates by specializations.length - receipt_index {
+    transition receipt_index < specializations.length {
+        false -> |demanded|::DEMAND_OK,
+        true -> {
+            let receipt: |demanded|::SpecializationReceiptRecord = specializations[receipt_index];
+            let template_matches: bool = generic_methods_has_template_loop(generic_supplied_methods, receipt.template_symbol, 0u64);
+            match !template_matches {
+                true -> validate_specializations_loop(generic_supplied_methods, specializations, receipt_index + 1u64, specialized_calls, specialized_count),
+                false ->
+                    match !receipt.binding_valid {
+                        true -> |demanded|::DEMAND_ERR_SPECIALIZATION_BINDING,
+                        false -> {
+                            match receipt.has_closed_requirement && generic_methods_has_pair_loop(
+                                    generic_supplied_methods,
+                                    receipt.requirement_template,
+                                    receipt.template_symbol,
+                                    0u64
+                                ) && $specialized_count < specialized_calls.length {
+                                true -> {
+                                    let slot: u64 = $specialized_count;
+                                    specialized_calls[slot] = |demanded|::SymbolPair {
+                                        key_symbol: receipt.requirement_signature,
+                                        target_symbol: receipt.instance_symbol
+                                    };
+                                    $specialized_count = slot + 1u64;
+                                },
+                                false -> {}
+                            };
+                            validate_specializations_loop(generic_supplied_methods, specializations, receipt_index + 1u64, specialized_calls, specialized_count)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine generic_methods_has_template_loop(
+    generic_methods: @[|demanded|::SymbolPair],
+    template_symbol: |reflection|::SymbolKey,
+    entry_index: u64
+) -> bool
+    reaches none
+    requires entry_index <= generic_methods.length
+    terminates by generic_methods.length - entry_index {
+    transition entry_index < generic_methods.length {
+        false -> false,
+        true ->
+            match |reflection|::symbol_key_equal(generic_methods[entry_index].target_symbol, template_symbol) {
+                true -> true,
+                false -> generic_methods_has_template_loop(generic_methods, template_symbol, entry_index + 1u64)
+            }
+    }
+}
+
+machine generic_methods_has_pair_loop(
+    generic_methods: @[|demanded|::SymbolPair],
+    requirement_template: |reflection|::SymbolKey,
+    template_symbol: |reflection|::SymbolKey,
+    entry_index: u64
+) -> bool
+    reaches none
+    requires entry_index <= generic_methods.length
+    terminates by generic_methods.length - entry_index {
+    transition entry_index < generic_methods.length {
+        false -> false,
+        true ->
+            match |reflection|::symbol_key_equal(generic_methods[entry_index].key_symbol, requirement_template) && |reflection|::symbol_key_equal(
+                    generic_methods[entry_index].target_symbol,
+                    template_symbol
+                ) {
+                true -> true,
+                false -> generic_methods_has_pair_loop(generic_methods, requirement_template, template_symbol, entry_index + 1u64)
+            }
+    }
+}
+
+machine push_matching_pairs_loop(
+    pairs: @[|demanded|::SymbolPair],
+    pair_count: u64,
+    trigger_symbol: |reflection|::SymbolKey,
+    entry_index: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64
+)
+    reaches none
+    requires pair_count <= pairs.length && entry_index <= pair_count
+    terminates by pair_count - entry_index {
+    transition entry_index < pair_count {
+        false -> {},
+        true -> {
+            match |reflection|::symbol_key_equal(pairs[entry_index].key_symbol, trigger_symbol) {
+                true -> {
+                    |live_candidates|::push_pending_root(pending_roots, pending_count, pairs[entry_index].target_symbol);
+                },
+                false -> {}
+            };
+            push_matching_pairs_loop(pairs, pair_count, trigger_symbol, entry_index + 1u64, pending_roots, pending_count)
+        }
+    }
+}
+
+machine find_dependency_row_loop(
+    dependency_rows: @[|demanded|::DependencyRowRecord],
+    target_symbol: |reflection|::SymbolKey,
+    row_index: u64
+) -> u64
+    reaches none
+    requires row_index <= dependency_rows.length
+    ensures result <= dependency_rows.length
+    terminates by dependency_rows.length - row_index {
+    transition row_index < dependency_rows.length {
+        false -> dependency_rows.length,
+        true ->
+            match |reflection|::symbol_key_equal(dependency_rows[row_index].declaration_symbol, target_symbol) {
+                true -> row_index,
+                false -> find_dependency_row_loop(dependency_rows, target_symbol, row_index + 1u64)
+            }
+    }
+}
+
+machine symbol_slice_contains_loop(
+    symbols: @[|reflection|::SymbolKey],
+    range_start: u64,
+    range_length: u64,
+    offset: u64,
+    target_symbol: |reflection|::SymbolKey
+) -> bool
+    reaches none
+    requires range_start <= symbols.length && range_length <= symbols.length - range_start
+    requires offset <= range_length
+    terminates by range_length - offset {
+    transition offset < range_length {
+        false -> false,
+        true ->
+            match |reflection|::symbol_key_equal(symbols[range_start + offset], target_symbol) {
+                true -> true,
+                false -> symbol_slice_contains_loop(symbols, range_start, range_length, offset + 1u64, target_symbol)
+            }
+    }
+}
+
+machine push_non_described_edges_loop(
+    dependency_edge_pool: @[|reflection|::SymbolKey],
+    edges_start: u64,
+    edges_length: u64,
+    edge_offset: u64,
+    only_described_start: u64,
+    only_described_length: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64
+)
+    reaches none
+    requires edges_start <= dependency_edge_pool.length && edges_length <= dependency_edge_pool.length - edges_start
+    requires only_described_start <= dependency_edge_pool.length && only_described_length <= dependency_edge_pool.length - only_described_start
+    requires edge_offset <= edges_length
+    terminates by edges_length - edge_offset {
+    transition edge_offset < edges_length {
+        false -> {},
+        true -> {
+            let edge_symbol: |reflection|::SymbolKey = dependency_edge_pool[edges_start + edge_offset];
+            match |reflection|::symbol_key_is_valid(edge_symbol) {
+                true -> {
+                    // CRITICAL: skip `only_described` edges so mutual `reflect::callable` policies do not form cycles!
+                    let is_only_described: bool = symbol_slice_contains_loop(
+                        dependency_edge_pool,
+                        only_described_start,
+                        only_described_length,
+                        0u64,
+                        edge_symbol
+                    );
+                    match !is_only_described {
+                        true -> {
+                            |live_candidates|::push_pending_root(pending_roots, pending_count, edge_symbol);
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            push_non_described_edges_loop(
+                dependency_edge_pool,
+                edges_start,
+                edges_length,
+                edge_offset + 1u64,
+                only_described_start,
+                only_described_length,
+                pending_roots,
+                pending_count
+            )
+        }
+    }
+}
+
+machine transitive_reachability_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    domain_arena: @[|demanded|::DomainArenaEntry],
+    live_root_domain_handles: @[u32],
+    proof_facts: @[|demanded|::ProofFactRecord],
+    type_nodes: @[|demanded|::TypeReferenceNodeRecord],
+    type_aliases: @[|demanded|::TypeAliasRecord],
+    alias_app_symbols: @[|reflection|::SymbolKey],
+    constraint_domains: @[|reflection|::SymbolKey],
+    type_arg_pool: @[u32],
+    static_type_bindings: @[|demanded|::StaticTypeBindingRecord],
+    data_defs: @[|demanded|::DataDefinitionRecord],
+    data_fields: @[|demanded|::DataFieldRecord],
+    machines: @[|demanded|::MachineRecord],
+    states: @[|demanded|::StateRecord],
+    trait_defs: @[|demanded|::TraitDefinitionRecord],
+    trait_sigs: @[|demanded|::TraitSignatureRecord],
+    const_decls: @[|demanded|::ConstDeclarationRecord],
+    measures: @[|demanded|::MeasureRecord],
+    operators: @[|demanded|::OperatorRecord],
+    params: @[|demanded|::ParameterRecord],
+    contracts: @[|demanded|::SignatureContractRecord],
+    expr_nodes: @[|demanded|::ExpressionNodeRecord],
+    expression_arg_pool: @[u32],
+    statement_nodes: @[|demanded|::StatementNodeRecord],
+    statement_arg_pool: @[u32],
+    destructure_patterns: @[|demanded|::DestructurePatternRecord],
+    match_arms: @[|demanded|::MatchArmRecord],
+    transition_patterns: @[|demanded|::TransitionPatternRecord],
+    transition_targets: @[|demanded|::TransitionTargetRecord],
+    expr_side_domains: @[|reflection|::SymbolKey],
+    selected_provider_targets: @[|demanded|::SymbolPair],
+    direct_supply_targets: @[|demanded|::SymbolPair],
+    specialized_calls: @[|demanded|::SymbolPair],
+    specialized_count: u64,
+    dependency_rows: @[|demanded|::DependencyRowRecord],
+    dependency_edge_pool: @[|reflection|::SymbolKey],
+    visited_dep_rows: @mutable [bool],
+    seen_unindexed: @mutable [|reflection|::SymbolKey],
+    seen_unindexed_count: @mutable u64,
+    locals: @mutable [|demanded|::LocalBinding],
+    seen_expr_epochs: @mutable [u32],
+    seen_expr_epoch_counter: @mutable u32,
+    worklist: @mutable [|demanded|::WorkItem],
+    candidates: @mutable [|demanded|::CandidateDomain],
+    candidate_index: @[|demanded|::CandidateIndexEntry],
+    candidate_count: u64,
+    pending_roots: @mutable [|reflection|::SymbolKey],
+    pending_count: @mutable u64,
+    scratch_arg_stack: @mutable [u32],
+    scratch_policy_roots: @mutable [|reflection|::SymbolKey],
+    visited_full_epochs: @mutable [u32],
+    visited_sig_epochs: @mutable [u32],
+    next_epoch: @mutable u32,
+    scratch_type_frames: @mutable [|demanded|::TypeScanFrame],
+    visited_zero_type_epochs: @mutable [u32],
+    visited_zero_data_epochs: @mutable [u32],
+    zero_epoch_counter: @mutable u32,
+    scratch_zero_types: @mutable [u32],
+    remaining_steps: u64
+)
+    reaches none
+    requires specialized_count <= specialized_calls.length
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+    terminates by remaining_steps {
+    transition $pending_count > 0u64 && remaining_steps > 0u64 {
+        false -> {},
+        true -> {
+            let popped_index: u64 = $pending_count - 1u64;
+            $pending_count = popped_index;
+            match popped_index < pending_roots.length {
+                false -> {},
+                true -> {
+                    let raw_symbol: |reflection|::SymbolKey = pending_roots[popped_index];
+                    let raw_meta_index: u64 = |declaration_lookup|::find_symbol_meta_loop(symbol_metas, raw_symbol, 0u64);
+                    match |reflection|::symbol_key_is_valid(raw_symbol) && raw_meta_index < symbol_metas.length {
+                        false -> {},
+                        true -> {
+                            let remapped: |reflection|::SymbolKey = symbol_metas[raw_meta_index].refusal_declaration;
+                            let symbol: |reflection|::SymbolKey = match |reflection|::symbol_key_is_valid(remapped) {
+                                true -> remapped,
+                                false -> raw_symbol
+                            };
+                            let resolved_meta_index: u64 = |declaration_lookup|::find_symbol_meta_loop(symbol_metas, symbol, 0u64);
+                            match resolved_meta_index < symbol_metas.length {
+                                false -> {},
+                                true -> {
+                                    let row_index: u64 = find_dependency_row_loop(dependency_rows, symbol, 0u64);
+                                    mutable should_visit: bool = false;
+                                    match row_index < dependency_rows.length && row_index < visited_dep_rows.length {
+                                        true -> {
+                                            match !visited_dep_rows[row_index] {
+                                                true -> {
+                                                    visited_dep_rows[row_index] = true;
+                                                    should_visit = true;
+                                                    let dep_row: |demanded|::DependencyRowRecord = dependency_rows[row_index];
+                                                    let safe_only_start: u64 = match dep_row.only_described_start <= dependency_edge_pool.length
+                                                            && dep_row.only_described_length <= dependency_edge_pool.length - dep_row.only_described_start {
+                                                        true -> dep_row.only_described_start,
+                                                        false -> 0u64
+                                                    };
+                                                    let safe_only_length: u64 = match dep_row.only_described_start <= dependency_edge_pool.length
+                                                            && dep_row.only_described_length <= dependency_edge_pool.length - dep_row.only_described_start {
+                                                        true -> dep_row.only_described_length,
+                                                        false -> 0u64
+                                                    };
+                                                    match dep_row.edges_start <= dependency_edge_pool.length && dep_row.edges_length <= dependency_edge_pool.length - dep_row.edges_start
+                                                            && safe_only_start <= dependency_edge_pool.length && safe_only_length <= dependency_edge_pool.length - safe_only_start {
+                                                        true -> {
+                                                            push_non_described_edges_loop(
+                                                                dependency_edge_pool,
+                                                                dep_row.edges_start,
+                                                                dep_row.edges_length,
+                                                                0u64,
+                                                                safe_only_start,
+                                                                safe_only_length,
+                                                                pending_roots,
+                                                                pending_count
+                                                            );
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {
+                                            let current_unindexed: u64 = match $seen_unindexed_count <= seen_unindexed.length {
+                                                true -> $seen_unindexed_count,
+                                                false -> seen_unindexed.length
+                                            };
+                                            match !|policy_roots|::symbol_list_contains(seen_unindexed, current_unindexed, symbol, 0u64) {
+                                                true -> {
+                                                    $seen_unindexed_count = |policy_roots|::push_unique_symbol(seen_unindexed, current_unindexed, symbol);
+                                                    should_visit = true;
+                                                },
+                                                false -> {}
+                                            };
+                                        }
+                                    };
+                                    match should_visit {
+                                        true -> {
+                                            push_matching_pairs_loop(
+                                                selected_provider_targets,
+                                                selected_provider_targets.length,
+                                                symbol,
+                                                0u64,
+                                                pending_roots,
+                                                pending_count
+                                            );
+                                            let sig_index: u64 = |declaration_lookup|::find_trait_signature_loop(trait_sigs, symbol, 0u64);
+                                            match sig_index < trait_sigs.length {
+                                                true -> {
+                                                    push_matching_pairs_loop(
+                                                        selected_provider_targets,
+                                                        selected_provider_targets.length,
+                                                        trait_sigs[sig_index].owner_trait_symbol,
+                                                        0u64,
+                                                        pending_roots,
+                                                        pending_count
+                                                    );
+                                                },
+                                                false -> {}
+                                            };
+                                            push_matching_pairs_loop(
+                                                direct_supply_targets,
+                                                direct_supply_targets.length,
+                                                symbol,
+                                                0u64,
+                                                pending_roots,
+                                                pending_count
+                                            );
+                                            push_matching_pairs_loop(specialized_calls, specialized_count, symbol, 0u64, pending_roots, pending_count);
+                                            |declarations|::scan_declaration(
+                                                symbol_metas,
+                                                static_args,
+                                                static_arg_children,
+                                                domain_arena,
+                                                live_root_domain_handles,
+                                                proof_facts,
+                                                type_nodes,
+                                                type_aliases,
+                                                alias_app_symbols,
+                                                constraint_domains,
+                                                type_arg_pool,
+                                                static_type_bindings,
+                                                data_defs,
+                                                data_fields,
+                                                machines,
+                                                states,
+                                                trait_defs,
+                                                trait_sigs,
+                                                const_decls,
+                                                measures,
+                                                operators,
+                                                params,
+                                                contracts,
+                                                expr_nodes,
+                                                expression_arg_pool,
+                                                statement_nodes,
+                                                statement_arg_pool,
+                                                destructure_patterns,
+                                                match_arms,
+                                                transition_patterns,
+                                                transition_targets,
+                                                expr_side_domains,
+                                                symbol,
+                                                locals,
+                                                seen_expr_epochs,
+                                                seen_expr_epoch_counter,
+                                                worklist,
+                                                candidates,
+                                                candidate_index,
+                                                candidate_count,
+                                                pending_roots,
+                                                pending_count,
+                                                scratch_arg_stack,
+                                                scratch_policy_roots,
+                                                visited_full_epochs,
+                                                visited_sig_epochs,
+                                                next_epoch,
+                                                scratch_type_frames,
+                                                visited_zero_type_epochs,
+                                                visited_zero_data_epochs,
+                                                zero_epoch_counter,
+                                                scratch_zero_types
+                                            );
+                                        },
+                                        false -> {}
+                                    };
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+            transitive_reachability_loop(
+                symbol_metas,
+                static_args,
+                static_arg_children,
+                domain_arena,
+                live_root_domain_handles,
+                proof_facts,
+                type_nodes,
+                type_aliases,
+                alias_app_symbols,
+                constraint_domains,
+                type_arg_pool,
+                static_type_bindings,
+                data_defs,
+                data_fields,
+                machines,
+                states,
+                trait_defs,
+                trait_sigs,
+                const_decls,
+                measures,
+                operators,
+                params,
+                contracts,
+                expr_nodes,
+                expression_arg_pool,
+                statement_nodes,
+                statement_arg_pool,
+                destructure_patterns,
+                match_arms,
+                transition_patterns,
+                transition_targets,
+                expr_side_domains,
+                selected_provider_targets,
+                direct_supply_targets,
+                specialized_calls,
+                specialized_count,
+                dependency_rows,
+                dependency_edge_pool,
+                visited_dep_rows,
+                seen_unindexed,
+                seen_unindexed_count,
+                locals,
+                seen_expr_epochs,
+                seen_expr_epoch_counter,
+                worklist,
+                candidates,
+                candidate_index,
+                candidate_count,
+                pending_roots,
+                pending_count,
+                scratch_arg_stack,
+                scratch_policy_roots,
+                visited_full_epochs,
+                visited_sig_epochs,
+                next_epoch,
+                scratch_type_frames,
+                visited_zero_type_epochs,
+                visited_zero_data_epochs,
+                zero_epoch_counter,
+                scratch_zero_types,
+                remaining_steps - 1u64
+            )
+        }
+    }
+}
+
+machine collect_demanded_handles_loop(
+    candidates: @[|demanded|::CandidateDomain],
+    candidate_count: u64,
+    candidate_position: u64,
+    output_handles: @mutable [u32],
+    output_count: u64
+) -> |demanded|::DemandOutcome
+    reaches none
+    requires candidate_count <= candidates.length
+    requires candidate_position <= candidate_count
+    requires output_count <= output_handles.length
+    ensures result.demanded_count <= output_handles.length
+    terminates by candidate_count - candidate_position {
+    transition candidate_position < candidate_count {
+        false -> |demanded|::DemandOutcome { status: |demanded|::DEMAND_OK, demanded_count: output_count },
+        true ->
+            match candidates[candidate_position].demanded {
+                false -> collect_demanded_handles_loop(candidates, candidate_count, candidate_position + 1u64, output_handles, output_count),
+                true ->
+                    match output_count < output_handles.length {
+                        false -> |demanded|::DemandOutcome {
+                                status: |demanded|::DEMAND_ERR_CAPACITY,
+                                demanded_count: output_count
+                            },
+                        true -> {
+                            output_handles[output_count] = candidates[candidate_position].handle_index;
+                            collect_demanded_handles_loop(candidates, candidate_count, candidate_position + 1u64, output_handles, output_count + 1u64)
+                        }
+                    }
+            }
+    }
+}

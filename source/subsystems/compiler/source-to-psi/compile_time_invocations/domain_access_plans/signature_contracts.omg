@@ -1,0 +1,153 @@
+use demanded.omg;
+use reflection.omg;
+
+// Mirrors `demanded.rs::membership_root_symbol`.
+machine membership_root_symbol_loop(
+    expr_nodes: @[|demanded|::ExpressionNodeRecord],
+    current_expr: u32,
+    remaining_steps: u64
+) -> |reflection|::SymbolKey
+    reaches none
+    terminates by remaining_steps {
+    transition remaining_steps > 0u64 && current_expr != |demanded|::INVALID_HANDLE {
+        false -> |reflection|::invalid_symbol_key(),
+        true -> {
+            let position: u64 = current_expr as u64;
+            match position >= expr_nodes.length {
+                true -> |reflection|::invalid_symbol_key(),
+                false -> {
+                    let node: |demanded|::ExpressionNodeRecord = expr_nodes[position];
+                    match node.kind == |demanded|::EXPR_KIND_NAME {
+                        true ->
+                            match |reflection|::symbol_key_is_valid(node.symbol) && !node.reserved_result_valid && !node.static_application_valid {
+                                true -> node.symbol,
+                                false -> |reflection|::invalid_symbol_key()
+                            },
+                        false ->
+                            match node.kind == |demanded|::EXPR_KIND_MEMBER && |reflection|::symbol_key_is_valid(node.field_symbol) {
+                                true -> membership_root_symbol_loop(expr_nodes, node.primary_expr, remaining_steps - 1u64),
+                                false -> |reflection|::invalid_symbol_key()
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine params_contain_symbol_loop(
+    params: @[|demanded|::ParameterRecord],
+    params_start: u64,
+    params_length: u64,
+    param_offset: u64,
+    target_symbol: |reflection|::SymbolKey
+) -> bool
+    reaches none
+    requires params_start <= params.length && params_length <= params.length - params_start
+    requires param_offset <= params_length
+    terminates by params_length - param_offset {
+    transition param_offset < params_length {
+        false -> false,
+        true ->
+            match |reflection|::symbol_key_equal(params[params_start + param_offset].symbol, target_symbol) {
+                true -> true,
+                false -> params_contain_symbol_loop(params, params_start, params_length, param_offset + 1u64, target_symbol)
+            }
+    }
+}
+
+machine all_facts_plain_param_membership_loop(
+    expr_nodes: @[|demanded|::ExpressionNodeRecord],
+    proof_facts: @[|demanded|::ProofFactRecord],
+    facts_start: u64,
+    facts_length: u64,
+    fact_offset: u64,
+    params: @[|demanded|::ParameterRecord],
+    params_start: u64,
+    params_length: u64
+) -> bool
+    reaches none
+    requires facts_start <= proof_facts.length && facts_length <= proof_facts.length - facts_start
+    requires fact_offset <= facts_length
+    requires params_start <= params.length && params_length <= params.length - params_start
+    terminates by facts_length - fact_offset {
+    transition fact_offset < facts_length {
+        false -> true,
+        true -> {
+            let fact: |demanded|::ProofFactRecord = proof_facts[facts_start + fact_offset];
+            match fact.kind != |demanded|::PROOF_FACT_MEMBERSHIP || fact.has_domain_arguments {
+                true -> false,
+                false -> {
+                    let root_symbol: |reflection|::SymbolKey = |demanded|::membership_root_symbol(expr_nodes, fact.value_expression);
+                    match !|reflection|::symbol_key_is_valid(root_symbol) {
+                        true -> false,
+                        false ->
+                            match params_contain_symbol_loop(params, params_start, params_length, 0u64, root_symbol) {
+                                false -> false,
+                                true ->
+                                    all_facts_plain_param_membership_loop(
+                                        expr_nodes,
+                                        proof_facts,
+                                        facts_start,
+                                        facts_length,
+                                        fact_offset + 1u64,
+                                        params,
+                                        params_start,
+                                        params_length
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `demanded.rs::signature_requires_all_parameters`.
+machine signature_requires_all_parameters_loop(
+    expr_nodes: @[|demanded|::ExpressionNodeRecord],
+    proof_facts: @[|demanded|::ProofFactRecord],
+    params: @[|demanded|::ParameterRecord],
+    contracts: @[|demanded|::SignatureContractRecord],
+    signature: |demanded|::TraitSignatureRecord,
+    contract_offset: u64
+) -> bool
+    reaches none
+    requires signature.contracts_start <= contracts.length && signature.contracts_length <= contracts.length - signature.contracts_start
+    requires contract_offset <= signature.contracts_length
+    terminates by signature.contracts_length - contract_offset {
+    transition contract_offset < signature.contracts_length {
+        false -> false,
+        true -> {
+            let contract: |demanded|::SignatureContractRecord = contracts[signature.contracts_start + contract_offset];
+            match contract.kind == |demanded|::CONTRACT_KIND_CRASHES {
+                true -> signature_requires_all_parameters_loop(expr_nodes, proof_facts, params, contracts, signature, contract_offset + 1u64),
+                false -> {
+                    let requires_all: bool = match contract.kind != |demanded|::CONTRACT_KIND_REQUIRES || contract.has_binding || contract.facts_length == 0u64 {
+                        true -> true,
+                        false ->
+                            match contract.facts_start <= proof_facts.length && contract.facts_length <= proof_facts.length - contract.facts_start
+                                    && signature.params_start <= params.length && signature.params_length <= params.length - signature.params_start {
+                                false -> true,
+                                true ->
+                                    !all_facts_plain_param_membership_loop(
+                                        expr_nodes,
+                                        proof_facts,
+                                        contract.facts_start,
+                                        contract.facts_length,
+                                        0u64,
+                                        params,
+                                        signature.params_start,
+                                        signature.params_length
+                                    )
+                            }
+                    };
+                    match requires_all {
+                        true -> true,
+                        false -> signature_requires_all_parameters_loop(expr_nodes, proof_facts, params, contracts, signature, contract_offset + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}

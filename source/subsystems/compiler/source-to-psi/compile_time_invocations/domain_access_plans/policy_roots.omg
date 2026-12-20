@@ -1,0 +1,150 @@
+use declaration_lookup.omg;
+use demanded.omg;
+use reflection.omg;
+
+// Mirrors `domain_access_plans.rs::policy_roots`.
+machine symbol_list_contains(
+    symbols: @[|reflection|::SymbolKey],
+    symbol_count: u64,
+    target_symbol: |reflection|::SymbolKey,
+    entry_index: u64
+) -> bool
+    reaches none
+    requires symbol_count <= symbols.length
+    requires entry_index <= symbol_count
+    terminates by symbol_count - entry_index {
+    transition entry_index < symbol_count {
+        false -> false,
+        true ->
+            match |reflection|::symbol_key_equal(symbols[entry_index], target_symbol) {
+                true -> true,
+                false -> symbol_list_contains(symbols, symbol_count, target_symbol, entry_index + 1u64)
+            }
+    }
+}
+
+machine push_unique_symbol(
+    output_symbols: @mutable [|reflection|::SymbolKey],
+    current_count: u64,
+    symbol: |reflection|::SymbolKey
+) -> u64
+    reaches none
+    requires current_count <= output_symbols.length
+    ensures result <= output_symbols.length {
+    match !|reflection|::symbol_key_is_valid(symbol) {
+        true -> current_count,
+        false ->
+            match symbol_list_contains(output_symbols, current_count, symbol, 0u64) {
+                true -> current_count,
+                false ->
+                    match current_count < output_symbols.length {
+                        false -> current_count,
+                        true -> {
+                            output_symbols[current_count] = symbol;
+                            current_count + 1u64
+                        }
+                    }
+            }
+    }
+}
+
+machine push_child_nodes_loop(
+    child_indices: @[u32],
+    children_start: u64,
+    children_length: u64,
+    child_offset: u64,
+    pending_stack: @mutable [u32],
+    stack_length: u64
+) -> u64
+    reaches none
+    requires children_start <= child_indices.length && children_length <= child_indices.length - children_start
+    requires child_offset <= children_length
+    requires stack_length <= pending_stack.length
+    ensures result <= pending_stack.length
+    terminates by children_length - child_offset {
+    transition child_offset < children_length {
+        false -> stack_length,
+        true ->
+            match stack_length < pending_stack.length {
+                false -> stack_length,
+                true -> {
+                    pending_stack[stack_length] = child_indices[children_start + child_offset];
+                    push_child_nodes_loop(child_indices, children_start, children_length, child_offset + 1u64, pending_stack, stack_length + 1u64)
+                }
+            }
+    }
+}
+
+machine policy_roots_dfs_loop(
+    symbol_metas: @[|demanded|::SymbolMeta],
+    static_args: @[|demanded|::StaticArgumentNode],
+    static_arg_children: @[u32],
+    pending_stack: @mutable [u32],
+    stack_length: u64,
+    output_roots: @mutable [|reflection|::SymbolKey],
+    root_count: u64,
+    remaining_steps: u64
+) -> u64
+    reaches none
+    requires stack_length <= pending_stack.length
+    requires root_count <= output_roots.length
+    ensures result <= output_roots.length
+    terminates by remaining_steps {
+    transition stack_length > 0u64 && remaining_steps > 0u64 {
+        false -> root_count,
+        true -> {
+            let next_stack_length: u64 = stack_length - 1u64;
+            let arg_handle: u32 = pending_stack[next_stack_length];
+            let arg_position: u64 = arg_handle as u64;
+            match arg_position >= static_args.length {
+                true ->
+                    policy_roots_dfs_loop(
+                        symbol_metas,
+                        static_args,
+                        static_arg_children,
+                        pending_stack,
+                        next_stack_length,
+                        output_roots,
+                        root_count,
+                        remaining_steps - 1u64
+                    ),
+                false -> {
+                    let arg_node: |demanded|::StaticArgumentNode = static_args[arg_position];
+                    let meta_index: u64 = |declaration_lookup|::find_symbol_meta_loop(symbol_metas, arg_node.symbol, 0u64);
+                    let updated_root_count: u64 = match |reflection|::symbol_key_is_valid(arg_node.symbol) && meta_index < symbol_metas.length {
+                        false -> root_count,
+                        true -> {
+                            let kind: u8 = symbol_metas[meta_index].kind;
+                            match kind == |demanded|::SYMBOL_KIND_CONST || kind == |demanded|::SYMBOL_KIND_CONFORMANCE {
+                                true -> push_unique_symbol(output_roots, root_count, arg_node.symbol),
+                                false -> root_count
+                            }
+                        }
+                    };
+                    let after_children_stack: u64 = match arg_node.children_start <= static_arg_children.length && arg_node.children_length <= static_arg_children.length - arg_node.children_start {
+                        false -> next_stack_length,
+                        true ->
+                            push_child_nodes_loop(
+                                static_arg_children,
+                                arg_node.children_start,
+                                arg_node.children_length,
+                                0u64,
+                                pending_stack,
+                                next_stack_length
+                            )
+                    };
+                    policy_roots_dfs_loop(
+                        symbol_metas,
+                        static_args,
+                        static_arg_children,
+                        pending_stack,
+                        after_children_stack,
+                        output_roots,
+                        updated_root_count,
+                        remaining_steps - 1u64
+                    )
+                }
+            }
+        }
+    }
+}
