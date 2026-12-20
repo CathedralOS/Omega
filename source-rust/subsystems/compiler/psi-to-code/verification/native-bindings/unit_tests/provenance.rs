@@ -1562,6 +1562,59 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
     )
     .unwrap();
 
+    // A target-laid table uses the lifecycle schema directly. Unlike a
+    // dedicated AccessView it is constructible, so only the sealed wrapper
+    // can establish provenance and it cannot manufacture a second table.
+    let mut laid = module.clone();
+    let table = laid
+        .types
+        .structural_types
+        .iter_mut()
+        .find(|record| record.id == view_id)
+        .unwrap();
+    table.shape = StructuralTypeShape::Record {
+        fields: Vec::new(),
+        storage: StructuralRecordStorage::TargetLayout(terminal_psi::LayoutApplicationId(0)),
+    };
+    laid.access.access_view_plans.clear();
+    laid.access.access_lifecycle_plans[0].schema = view_id;
+    let check_laid = |program: &TerminalModule| {
+        function_field::check_table_issuers(
+            program,
+            &op_boundary,
+            &evaluated,
+            &empty_retained,
+            profile,
+        )
+    };
+    check_laid(&laid).unwrap();
+    let mut unrelated = laid.clone();
+    unrelated.machines[1].contract.structural_parameters[0].qualifications =
+        vec![granted_domain_id];
+    assert!(check_laid(&unrelated).is_err());
+    let mut wrong_schema = laid.clone();
+    wrong_schema.access.access_lifecycle_plans[0].schema = schema_id;
+    assert!(check_laid(&wrong_schema).is_err());
+
+    let mut forged = laid.clone();
+    forged.machines[1].blocks[0]
+        .operations
+        .push(Operation::unsuspended(
+            OperationId::new(2).unwrap(),
+            OperationResult::Structural(Box::new(StructuralOperationResult {
+                place: PlaceId::new(11).unwrap(),
+                structural_type: view_id,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            })),
+            OperationKind::EstablishRecord { fields: Vec::new() },
+        ));
+    assert!(check_laid(&forged).is_err());
+
     // Negative 1: wrapper taking an unsealed `AccessView` parameter (view laundering) rejects.
     let mut laundering = module.clone();
     laundering.machines[1]
