@@ -391,6 +391,17 @@ impl SideTableTyper<'_> {
                         }
                     }
                     if !e_desc.is_empty() && !a_desc.is_empty() {
+                        // `Destination::Pattern` passes `(subject, pattern)` so
+                        // `expected` names the subject value while `actual` names
+                        // the case pattern. Swap the formatted roles so the
+                        // diagnostic still reports what the case pattern requires
+                        // versus what the subject carries.
+                        let (required_argument, carried_argument) =
+                            if matches!(destination, Destination::Pattern) {
+                                (&a_desc, &e_desc)
+                            } else {
+                                (&e_desc, &a_desc)
+                            };
                         if is_const {
                             let prefix = match destination {
                                 Destination::Argument => {
@@ -410,7 +421,7 @@ impl SideTableTyper<'_> {
                             };
                             let _ = write!(
                                 message,
-                                ": {prefix} `{owner_name}` with `{param_name} = {e_desc}` but this value supplies {a_desc}"
+                                ": {prefix} `{owner_name}` with `{param_name} = {required_argument}` but this value supplies {carried_argument}"
                             );
                         } else {
                             let prefix = match destination {
@@ -429,7 +440,7 @@ impl SideTableTyper<'_> {
                             };
                             let _ = write!(
                                 message,
-                                ": {prefix} `{owner_name}` with `{param_name} = {e_desc}`, but this value carries `{a_desc}`"
+                                ": {prefix} `{owner_name}` with `{param_name} = {required_argument}`, but this value carries `{carried_argument}`"
                             );
                         }
                         break;
