@@ -686,7 +686,9 @@ public machine review_against(
     baseline: ReportConclusion,
     evidence_equal: bool
 ) -> u8 {
-    transition baseline.kind == CONCLUSION_INCOMPLETE || current.kind == CONCLUSION_INCOMPLETE {
+    let baseline_complete_kind: bool = baseline.kind == CONCLUSION_NUMERIC || baseline.kind == CONCLUSION_SYMBOLIC;
+    let current_complete_kind: bool = current.kind == CONCLUSION_NUMERIC || current.kind == CONCLUSION_SYMBOLIC;
+    transition !baseline_complete_kind || !current_complete_kind {
         true -> REVIEW_INCOMPLETE,
         false -> {
             transition baseline.kind == CONCLUSION_NUMERIC && current.kind == CONCLUSION_NUMERIC {

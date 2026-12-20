@@ -2265,3 +2265,199 @@ public machine test_unbounded_report_tarjan_cycles_and_helpers_slices()
     );
     require_true(deep_report.status == |wa|::STATUS_OK && deep_report.bound.has_maximum && deep_report.bound.maximum == 35u64);
 }
+
+machine fill_complexity_sentinel_loop(
+    buf: @mutable [u8],
+    value: u8,
+    cursor: u64
+)
+    requires cursor <= buf.length
+    terminates by buf.length - cursor {
+    transition cursor == buf.length {
+        true -> {},
+        false -> {
+            buf[cursor] = value;
+            fill_complexity_sentinel_loop(buf, value, cursor + 1u64)
+        }
+    }
+}
+
+machine all_complexity_bytes_equal_loop(
+    buf: @[u8],
+    value: u8,
+    cursor: u64
+) -> bool
+    requires cursor <= buf.length
+    terminates by buf.length - cursor {
+    transition cursor == buf.length {
+        true -> true,
+        false -> {
+            transition buf[cursor] != value {
+                true -> false,
+                false -> all_complexity_bytes_equal_loop(buf, value, cursor + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_review_fail_closed_and_render_atomicity_hardening()
+    satisfies SourceComplexityTests::run
+    crashes? Trap {
+    // 1. Unknown conclusion kinds in `review_against` fail closed to REVIEW_INCOMPLETE (never clear review!).
+    let num10: |wa|::ReportConclusion = |wa|::ReportConclusion { kind: |wa|::CONCLUSION_NUMERIC, maximum: 10u64 };
+    let bad99: |wa|::ReportConclusion = |wa|::ReportConclusion { kind: 99u8, maximum: 10u64 };
+    require_true(|wa|::review_against(bad99, bad99, true) == |wa|::REVIEW_INCOMPLETE);
+    require_true(|wa|::review_against(bad99, num10, true) == |wa|::REVIEW_INCOMPLETE);
+    require_true(|wa|::review_against(num10, bad99, true) == |wa|::REVIEW_INCOMPLETE);
+
+    // 2. Defense-in-depth in `review_complexity_reports`: non-OK status, missing entry, or inconsistent numeric/symbolic bound fails closed.
+    let valid_numeric: |report|::ComplexityReport = |report|::ComplexityReport {
+        schedule_marker: |report|::CURRENT_SCHEDULE_MARKER,
+        has_entry: true,
+        entry_machine_index: 0u64,
+        entry_machine_id: 10u64,
+        has_budget: true,
+        budget: 100u64,
+        status: |wa|::STATUS_OK,
+        bound: |wa|::bound_units(10u64),
+        conclusion: num10,
+        steps_used: 4u64,
+        step_limit: 1000u64,
+        cleanup_call_notes: 0u64,
+        partial_helper_count: 0u64,
+        partial_helpers_truncated: false
+    };
+    require_true(|report|::review_complexity_reports(@valid_numeric, @valid_numeric) == |wa|::REVIEW_UNCHANGED);
+
+    mutable bad_status_report: |report|::ComplexityReport = valid_numeric;
+    bad_status_report.status = |wa|::STATUS_LIMIT;
+    require_true(|report|::review_complexity_reports(@bad_status_report, @bad_status_report) == |wa|::REVIEW_INCOMPLETE);
+    require_true(|report|::review_complexity_reports(@bad_status_report, @valid_numeric) == |wa|::REVIEW_INCOMPLETE);
+
+    mutable no_entry_but_numeric: |report|::ComplexityReport = valid_numeric;
+    no_entry_but_numeric.has_entry = false;
+    require_true(|report|::review_complexity_reports(@no_entry_but_numeric, @no_entry_but_numeric) == |wa|::REVIEW_INCOMPLETE);
+
+    mutable mismatched_max_report: |report|::ComplexityReport = valid_numeric;
+    mismatched_max_report.bound = |wa|::bound_input(4u64, 1u64, false, 0u64);
+    require_true(|report|::review_complexity_reports(@mismatched_max_report, @mismatched_max_report) == |wa|::REVIEW_INCOMPLETE);
+
+    mutable mismatched_value_report: |report|::ComplexityReport = valid_numeric;
+    mismatched_value_report.conclusion = |wa|::ReportConclusion { kind: |wa|::CONCLUSION_NUMERIC, maximum: 99u64 };
+    require_true(|report|::review_complexity_reports(@mismatched_value_report, @mismatched_value_report) == |wa|::REVIEW_INCOMPLETE);
+
+    // 3. `render_complexity_review_line` rejects unknown review codes and preserves sentinel bytes on 1-byte-short overflow.
+    mutable review_buf: [u8; 128];
+    fill_complexity_sentinel_loop(@mutable review_buf[..], 165u8, 0u64);
+    let bad_review_render: |report|::RenderOutcome = |report|::render_complexity_review_line(99u8, @mutable review_buf[..]);
+    require_true(!bad_review_render.ok && bad_review_render.written_length == 0u64);
+    require_true(all_complexity_bytes_equal_loop(@review_buf[..], 165u8, 0u64));
+
+    mutable full_review: [u8; 128];
+    let ok_review: |report|::RenderOutcome = |report|::render_complexity_review_line(|wa|::REVIEW_EVIDENCE_CHANGED, @mutable full_review[..]);
+    require_true(ok_review.ok);
+    match ok_review.written_length > 1u64 && ok_review.written_length < 128u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let short_rev_len: u64 = ok_review.written_length - 1u64;
+            let short_rev: |report|::RenderOutcome = |report|::render_complexity_review_line(
+                |wa|::REVIEW_EVIDENCE_CHANGED,
+                @mutable review_buf[0u64..short_rev_len]
+            );
+            require_true(!short_rev.ok && short_rev.written_length == 0u64);
+            require_true(all_complexity_bytes_equal_loop(@review_buf[..], 165u8, 0u64));
+
+            let exact_rev: |report|::RenderOutcome = |report|::render_complexity_review_line(
+                |wa|::REVIEW_EVIDENCE_CHANGED,
+                @mutable review_buf[0u64..ok_review.written_length]
+            );
+            require_true(exact_rev.ok && exact_rev.written_length == ok_review.written_length);
+            require_true(bytes_equal_test(@review_buf[0u64..exact_rev.written_length], @full_review[0u64..ok_review.written_length]));
+            require_true(all_complexity_bytes_equal_loop(@review_buf[exact_rev.written_length..128u64], 165u8, 0u64));
+        }
+    };
+
+    // 4. `render_complexity_report` atomicity: 1-byte-short fails with ok=false, written=0, selection=0..0, all sentinels untouched; exact-fit succeeds!
+    let names: @[u8] = "app::main";
+    let starts: [u64; 1] = [0u64];
+    let lengths: [u64; 1] = [names.length];
+    let empty_helpers: [|report|::PartialHelperEntry; 0] = [];
+    mutable expected_buf: [u8; 512];
+    let baseline_render: |report|::RenderedReport = |report|::render_complexity_report(
+        @valid_numeric,
+        names,
+        @starts[..],
+        @lengths[..],
+        @empty_helpers[..],
+        @mutable expected_buf[..]
+    );
+    require_true(baseline_render.ok);
+    match baseline_render.written_length > 1u64 && baseline_render.written_length < 512u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            mutable sentinel_buf: [u8; 512];
+            fill_complexity_sentinel_loop(@mutable sentinel_buf[..], 90u8, 0u64);
+            let short_rep_len: u64 = baseline_render.written_length - 1u64;
+            let short_render: |report|::RenderedReport = |report|::render_complexity_report(
+                @valid_numeric,
+                names,
+                @starts[..],
+                @lengths[..],
+                @empty_helpers[..],
+                @mutable sentinel_buf[0u64..short_rep_len]
+            );
+            require_true(!short_render.ok && short_render.written_length == 0u64 && short_render.selection_start == 0u64 && short_render.selection_end == 0u64);
+            require_true(all_complexity_bytes_equal_loop(@sentinel_buf[..], 90u8, 0u64));
+
+            let exact_render: |report|::RenderedReport = |report|::render_complexity_report(
+                @valid_numeric,
+                names,
+                @starts[..],
+                @lengths[..],
+                @empty_helpers[..],
+                @mutable sentinel_buf[0u64..baseline_render.written_length]
+            );
+            require_true(exact_render.ok && exact_render.written_length == baseline_render.written_length);
+            require_true(exact_render.selection_start == baseline_render.selection_start && exact_render.selection_end == baseline_render.selection_end);
+            require_true(bytes_equal_test(@sentinel_buf[0u64..exact_render.written_length], @expected_buf[0u64..baseline_render.written_length]));
+            require_true(all_complexity_bytes_equal_loop(@sentinel_buf[exact_render.written_length..512u64], 90u8, 0u64));
+        }
+    };
+
+    // 5. No-entry report 1-byte-short also preserves all sentinel bytes.
+    mutable no_entry_rep: |report|::ComplexityReport = valid_numeric;
+    no_entry_rep.has_entry = false;
+    let no_entry_ok: |report|::RenderedReport = |report|::render_complexity_report(
+        @no_entry_rep,
+        names,
+        @starts[..],
+        @lengths[..],
+        @empty_helpers[..],
+        @mutable expected_buf[..]
+    );
+    require_true(no_entry_ok.ok);
+    match no_entry_ok.written_length > 1u64 && no_entry_ok.written_length < 512u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            mutable sentinel_no_entry: [u8; 512];
+            fill_complexity_sentinel_loop(@mutable sentinel_no_entry[..], 170u8, 0u64);
+            let short_ne_len: u64 = no_entry_ok.written_length - 1u64;
+            let short_ne: |report|::RenderedReport = |report|::render_complexity_report(
+                @no_entry_rep,
+                names,
+                @starts[..],
+                @lengths[..],
+                @empty_helpers[..],
+                @mutable sentinel_no_entry[0u64..short_ne_len]
+            );
+            require_true(!short_ne.ok && short_ne.written_length == 0u64 && short_ne.selection_start == 0u64 && short_ne.selection_end == 0u64);
+            require_true(all_complexity_bytes_equal_loop(@sentinel_no_entry[..], 170u8, 0u64));
+        }
+    };
+}
