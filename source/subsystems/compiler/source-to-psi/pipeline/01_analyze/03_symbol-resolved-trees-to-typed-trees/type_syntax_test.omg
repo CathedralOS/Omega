@@ -1363,6 +1363,8 @@ public machine test_undeclared_type_names_and_type_ref_lowering_twins()
     |trees|::clear(@mutable tables);
 
     // Negative twin: unresolved Named type ref must refuse with TYPE_REFUSAL_UNDECLARED_TYPE.
+    tables.type_references.names[0] = make_ident(10, 21);
+    tables.type_references.used = 1;
     tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named {
         name: |types|::StaticName {
             qualifier: |ids|::ident_missing(),
@@ -1378,6 +1380,39 @@ public machine test_undeclared_type_names_and_type_ref_lowering_twins()
     let missing_ty: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(0u64), @mutable typed);
     require_ok(missing_ty == |tside|::TYPE_NONE);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNDECLARED_TYPE);
+    require_ok(typed.refusal.span_start == 10 && typed.refusal.span_end == 21);
+
+    // The base of `|wire|::Container::Missing<()>` includes the qualifier
+    // and both members, ending before the arguments.
+    tables.type_references.names[1] = make_ident(18, 27);
+    tables.type_references.names[2] = make_ident(29, 36);
+    tables.type_references.used = 3;
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Generic {
+        base_name: |types|::StaticName {
+            qualifier: make_ident(11, 15),
+            qualifier_offset: 10,
+            path: make_span(1, 2)
+        },
+        arguments: make_span(0, 1),
+        lifetime_arguments: |rel|::PageHandleSpan { .. }
+    };
+    tables.type_references.nodes[2] = |types|::TypeReferenceNode::Unit;
+    tables.type_references.arguments[0] = make_handle(2);
+    tables.type_references.argument_count = 1;
+    tables.type_references.count = 3;
+    resolved.type_syms[1] = |rside|::SYMBOL_NONE;
+    typed.refusal = |tside|::TypeRefusal { .. };
+    require_ok(|type_declarations|::lower_type_reference(@tables, @resolved, make_handle(1), @mutable typed) == |tside|::TYPE_NONE);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNDECLARED_TYPE);
+    require_ok(typed.refusal.span_start == 10 && typed.refusal.span_end == 36);
+    require_ok(typed.refusal.expected_type == |tside|::TYPE_NONE && typed.refusal.found_type == |tside|::TYPE_NONE);
+
+    // Do not reuse a stale member beyond the published name page.
+    tables.type_references.used = 2;
+    typed.refusal = |tside|::TypeRefusal { .. };
+    require_ok(|type_declarations|::lower_type_reference(@tables, @resolved, make_handle(1), @mutable typed) == |tside|::TYPE_NONE);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNDECLARED_TYPE);
+    require_ok(typed.refusal.span_start == 0 && typed.refusal.span_end == 0);
 
     require_ok(!|undecl|::should_record_undeclared_type_refusal(0, 6, "Packet", false));
     require_ok(|undecl|::should_record_undeclared_type_refusal(10, 21, "MissingType", true));
