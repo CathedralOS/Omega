@@ -17,6 +17,7 @@ impl TerminalExecution<'_> {
                 StructuralPlaceKind::OperationResult { producer, .. } if producer == operation.id)
             })
             || self.structural_values.contains_key(&result.place)
+            || self.live_affine_discard_at(result.place).is_some()
         {
             return Err(malformed());
         }
@@ -38,15 +39,25 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
-        let identity = self.local_structural_identities.allocate()?;
+        let mut cursor = self.local_structural_identities.cursor();
+        let identity = self
+            .local_structural_identities
+            .allocate_staged(&mut cursor)?;
         let view = TerminalStructuralValue::minted(
             identity,
             result.structural_type,
             result.qualifications.clone(),
         );
-        self.structural_values.insert(result.place, view.clone())?;
+        let storage_key = StructuralRuntimePlace::from(&view);
+        let mut staged_value = crate::storage::runtime_rows::RuntimeRows::from_rows(
+            self.account.as_ref(),
+            [(result.place, view)],
+        )?;
+        self.structural_values.validate_append(&staged_value)?;
         self.structural_primitive_storage
-            .insert(StructuralRuntimePlace::from(&view), scalar)?;
+            .insert(storage_key, scalar)?;
+        self.structural_values.append(&mut staged_value)?;
+        self.local_structural_identities.commit_cursor(cursor);
         Ok(())
     }
 

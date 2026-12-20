@@ -261,17 +261,33 @@ impl TerminalExecution<'_> {
         result: &terminal_psi::StructuralOperationResult,
         prepared: crate::storage::reference::PreparedReference,
     ) -> Result<(), TerminalInterpretError> {
+        if self.structural_values.contains_key(&result.place)
+            || self.live_affine_discard_at(result.place).is_some()
+        {
+            return Err(malformed());
+        }
+        let mut cursor = self.local_structural_identities.cursor();
         let mut carrier = TerminalStructuralValue::minted(
-            self.local_structural_identities.allocate()?,
+            self.local_structural_identities
+                .allocate_staged(&mut cursor)?,
             result.structural_type,
             Vec::new(),
         );
         carrier.projected_qualifications = prepared.projected_qualifications;
-        self.reference_referents.insert(
-            crate::boundary::values::StructuralRuntimePlace::from(&carrier),
-            prepared.referent,
+        let referent_key = crate::boundary::values::StructuralRuntimePlace::from(&carrier);
+        let mut staged_referent = crate::storage::runtime_rows::RuntimeRows::from_rows(
+            self.account.as_ref(),
+            [(referent_key, prepared.referent)],
         )?;
-        self.structural_values.insert(result.place, carrier)?;
+        let mut staged_value = crate::storage::runtime_rows::RuntimeRows::from_rows(
+            self.account.as_ref(),
+            [(result.place, carrier)],
+        )?;
+        self.reference_referents.validate_append(&staged_referent)?;
+        self.structural_values.validate_append(&staged_value)?;
+        self.reference_referents.append(&mut staged_referent)?;
+        self.structural_values.append(&mut staged_value)?;
+        self.local_structural_identities.commit_cursor(cursor);
         self.track_affine_result(result);
         Ok(())
     }
@@ -475,20 +491,38 @@ impl TerminalExecution<'_> {
                 && expected.projected_qualifications.is_empty()
                 && self.supports_byte_sequence_result(declaration) =>
             {
-                if self.byte_sequence_values.contains_key(&declaration.place) {
+                if self.byte_sequence_values.contains_key(&declaration.place)
+                    || self.structural_values.contains_key(&declaration.place)
+                    || self.live_affine_discard_at(declaration.place).is_some()
+                {
                     return Err(malformed());
                 }
                 let bytes = bytes.0.into_account(self.account.as_ref())?;
+                let mut cursor = self.local_structural_identities.cursor();
                 let value = TerminalStructuralValue::minted(
-                    self.local_structural_identities.allocate()?,
+                    self.local_structural_identities
+                        .allocate_staged(&mut cursor)?,
                     declaration.structural_type,
                     Vec::new(),
                 );
-                self.byte_sequence_values.insert(
-                    declaration.place,
-                    crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(bytes),
+                let mut staged_bytes = crate::storage::runtime_rows::RuntimeRows::from_rows(
+                    self.account.as_ref(),
+                    [(
+                        declaration.place,
+                        crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
+                            bytes,
+                        ),
+                    )],
                 )?;
-                self.structural_values.insert(declaration.place, value)?;
+                let mut staged_value = crate::storage::runtime_rows::RuntimeRows::from_rows(
+                    self.account.as_ref(),
+                    [(declaration.place, value)],
+                )?;
+                self.byte_sequence_values.validate_append(&staged_bytes)?;
+                self.structural_values.validate_append(&staged_value)?;
+                self.byte_sequence_values.append(&mut staged_bytes)?;
+                self.structural_values.append(&mut staged_value)?;
+                self.local_structural_identities.commit_cursor(cursor);
                 self.track_affine_result(declaration);
             }
             (OperationResult::Unit, BoundaryMachineResult::Unit, TerminalEffectResult::Unit) => {}
@@ -497,7 +531,8 @@ impl TerminalExecution<'_> {
                 BoundaryMachineResult::Scalar(expected),
                 TerminalEffectResult::Scalar(value),
             ) if declaration.value_type() == *expected
-                && value.scalar_type() == expected.scalar_type =>
+                && value.scalar_type() == expected.scalar_type
+                && crate::engine::scalar_operations::terminal_scalar_belongs_to_type(&value) =>
             {
                 self.values.insert(declaration.id, value)?;
             }
@@ -531,13 +566,25 @@ impl TerminalExecution<'_> {
                     declaration.structural_type,
                 ) =>
             {
+                if self.structural_values.contains_key(&declaration.place)
+                    || self.live_affine_discard_at(declaration.place).is_some()
+                {
+                    return Err(malformed());
+                }
+                let atom_place = crate::boundary::values::StructuralRuntimePlace::from(&value);
+                let atom_identity = value.opaque_identity;
+                let mut staged_value = crate::storage::runtime_rows::RuntimeRows::from_rows(
+                    self.account.as_ref(),
+                    [(declaration.place, value)],
+                )?;
+                self.structural_values.validate_append(&staged_value)?;
                 self.structural_host_atoms.insert(
-                    crate::boundary::values::StructuralRuntimePlace::from(&value),
+                    atom_place,
                     crate::storage::structural_storage::HostStructuralPayload::Opaque(
-                        value.opaque_identity,
+                        atom_identity,
                     ),
                 )?;
-                self.structural_values.insert(declaration.place, value)?;
+                self.structural_values.append(&mut staged_value)?;
                 self.track_affine_result(declaration);
             }
             (
@@ -976,5 +1023,163 @@ pub(crate) mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn commit_boundary_result_rejects_out_of_range_scalars_and_is_transactional_under_storage_budget()
+     {
+        use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType, ValueId};
+        use terminal_psi::ValueDeclaration;
+
+        let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let addr_type = IntegerType::address(64).unwrap();
+        let mut execution = TerminalExecution::start_with_program(
+            empty_program(),
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let u8_decl = ValueDeclaration {
+            id: ValueId::new(1).unwrap(),
+            scalar_type: ScalarType::Integer(u8_type),
+            qualifications: Default::default(),
+        };
+        let u8_expected = BoundaryMachineResult::Scalar(u8_decl.value_type());
+        assert!(
+            execution
+                .commit_boundary_result(
+                    &OperationResult::Scalar(u8_decl),
+                    &u8_expected,
+                    TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+                        scalar_type: u8_type,
+                        value: IntegerValue::Unsigned(300),
+                    }),
+                )
+                .is_err()
+        );
+        assert!(execution.values.get(&u8_decl.id).is_none());
+
+        let addr_decl = ValueDeclaration {
+            id: ValueId::new(2).unwrap(),
+            scalar_type: ScalarType::Integer(addr_type),
+            qualifications: Default::default(),
+        };
+        let addr_expected = BoundaryMachineResult::Scalar(addr_decl.value_type());
+        assert!(
+            execution
+                .commit_boundary_result(
+                    &OperationResult::Scalar(addr_decl),
+                    &addr_expected,
+                    TerminalEffectResult::Scalar(TerminalScalarValue::HostAddress {
+                        scalar_type: addr_type,
+                        address: 0,
+                    }),
+                )
+                .is_err()
+        );
+        assert!(execution.values.get(&addr_decl.id).is_none());
+
+        // Positive control: valid u8 scalar commits cleanly.
+        execution
+            .commit_boundary_result(
+                &OperationResult::Scalar(u8_decl),
+                &u8_expected,
+                TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+                    scalar_type: u8_type,
+                    value: IntegerValue::Unsigned(200),
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            execution.values.get(&u8_decl.id),
+            Some(&TerminalScalarValue::Integer {
+                scalar_type: u8_type,
+                value: IntegerValue::Unsigned(200),
+            })
+        );
+
+        // Transactionality under tight 1-cell storage budget: committing a host
+        // opaque structural value requires 2 cells (atom + structural_values),
+        // so failing on the second cell must leave both tables empty.
+        let measurement = EvaluationMeasurementIdentity::TerminalPsi {
+            work_schedule: terminal_work::WorkSchedule::CURRENT.identity(),
+            storage_schedule: TerminalStorageScheduleIdentity::CURRENT,
+        };
+        let sponsor = BuildEvaluationSponsor::new_with_measurement(
+            BuildEvaluationSponsorLimits::new(100, 8, 2, 2, 2, 100, 100, 100).unwrap(),
+            measurement,
+        )
+        .unwrap();
+        let account = sponsor.begin_invocation(measurement, 100).unwrap();
+        let opaque_id = StructuralTypeId::new(1).unwrap();
+        let mut program = empty_program();
+        Arc::get_mut(&mut program)
+            .unwrap()
+            .fixture_module_mut()
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                quotient_carrier: None,
+                id: opaque_id,
+                identity: Default::default(),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Opaque,
+                scalar_restriction: None,
+            });
+        let mut bounded = TerminalExecution::start_with_program(
+            program,
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            Some(account),
+        )
+        .unwrap();
+        let baseline_cells = sponsor.live_storage_cells();
+        assert_eq!(baseline_cells, 1);
+        let place = PlaceId::new(1).unwrap();
+        let result_decl = terminal_psi::StructuralOperationResult {
+            place,
+            structural_type: opaque_id,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+            claims: Vec::new(),
+            qualification_establishments: Vec::new(),
+        };
+        let expected_opaque =
+            BoundaryMachineResult::Structural(BoundaryStructuralResultDeclaration {
+                structural_type: opaque_id,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+            });
+        assert!(
+            bounded
+                .commit_boundary_result(
+                    &OperationResult::Structural(Box::new(result_decl)),
+                    &expected_opaque,
+                    TerminalEffectResult::Structural(TerminalStructuralValue {
+                        opaque_identity: 99,
+                        structural_type: opaque_id,
+                        path: Vec::new(),
+                        qualifications: Vec::new(),
+                        projected_qualifications: Vec::new(),
+                    }),
+                )
+                .is_err()
+        );
+        assert!(bounded.structural_host_atoms.is_empty());
+        assert!(bounded.structural_values.is_empty());
+        assert_eq!(sponsor.live_storage_cells(), baseline_cells);
     }
 }
