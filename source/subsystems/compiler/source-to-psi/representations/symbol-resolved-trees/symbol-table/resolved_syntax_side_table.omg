@@ -7,6 +7,7 @@
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use source_selection.omg as sources;
 use boundary_primitives.omg as primitives;
+use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
 use {compiler_foundation}/language-core/intrinsics/atomic.omg as atomic_ops;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {source_declarations}/contracts/machine_contracts.omg as contracts;
@@ -416,7 +417,8 @@ public data ResolvedSyntaxSideTable {
     domain_count: u64;
     domains: [MembershipDomain; MAX_DOMAINS];
     alias_targets: [AliasTarget; MAX_SYMBOLS];
-    is_layout_storage: [bool; MAX_SYMBOLS];
+    // Only declarations indexed from the bundled layout file can carry a tag.
+    layout_types: [u8; MAX_SYMBOLS];
     callable_alias: [bool; MAX_SYMBOLS];
     // Parameter declaration spans give each application its arity and each
     // parameter its argument position, independent of symbol insertion order.
@@ -444,6 +446,35 @@ public data ResolvedSyntaxSideTable {
     scalar_guarantee_owner: [u32; |machines|::CONTRACT_ROW_CAPACITY];
     fact_syms: [u32; |machines|::CONTRACT_ROW_CAPACITY];
     refusal: ResolveRefusal;
+}
+
+public const LAYOUT_TYPE_NONE: u8 = 0;
+public const LAYOUT_STORAGE: u8 = 1;
+public const LAYOUT_ACCESSOR: u8 = 2;
+
+public machine bundled_layout_type(
+    file: u8,
+    name: @[u8]
+) -> u8 {
+    let intrinsic: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, name);
+    match {
+        !intrinsic.found -> LAYOUT_TYPE_NONE,
+        intrinsic.intrinsic.tag == |sealed|::SI_LAYOUT_STORAGE_DATA -> LAYOUT_STORAGE,
+        intrinsic.intrinsic.tag == |sealed|::SI_PLACED_ACCESSOR_TEMPLATE -> LAYOUT_ACCESSOR,
+        _ -> LAYOUT_TYPE_NONE
+    }
+}
+
+public machine layout_type(
+    resolved: @ResolvedSyntaxSideTable,
+    symbol: u32
+) -> u8 {
+    let id: u64 = symbol as u64;
+    transition {
+        id == 0 || symbol > resolved.symbol_count || id > resolved.layout_types.length || id > resolved.symbol_kind.length -> LAYOUT_TYPE_NONE,
+        resolved.symbol_kind[id - 1] != KIND_DATA -> LAYOUT_TYPE_NONE,
+        _ -> resolved.layout_types[id - 1]
+    }
 }
 
 public machine symbol_vocabulary(
@@ -1978,7 +2009,7 @@ public machine insert_symbol_raw(
             resolved.machine_name_spans[slot] = |rel|::SyntaxSourceSpan { .. };
             resolved.multiplicity[slot] = |semantics|::MULTIPLICITY_AFFINE;
             resolved.alias_targets[slot] = AliasTarget { .. };
-            resolved.is_layout_storage[slot] = false;
+            resolved.layout_types[slot] = LAYOUT_TYPE_NONE;
             resolved.callable_alias[slot] = false;
             let new_id: u32 = (slot + 1u64) as u32;
             resolved.symbol_count = new_id;

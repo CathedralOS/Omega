@@ -396,20 +396,6 @@ machine compatible_reference_access(
     parent <= limit && lent <= limit && |semantics|::ref_access_forms(parent as u8, lent as u8)
 }
 
-machine data_symbol_has_name(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    data_sym: u32,
-    target_name: @[u8]
-) -> bool {
-    let slot: u64 = (data_sym -| 1u32) as u64;
-    let limit: u64 = resolved.symbol_count as u64;
-    data_sym != |rside|::SYMBOL_NONE && slot < limit && slot < |rside|::MAX_SYMBOLS && resolved.symbol_kind[slot] == |rside|::KIND_DATA && |rside|::name_equals(
-        @resolved.names,
-        resolved.symbol_name[slot],
-        target_name
-    )
-}
-
 machine lookup_data_symbol_by_name(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     target_name: @[u8]
@@ -449,20 +435,32 @@ machine lookup_data_symbol_by_name(
     }
 }
 
+// A generic application can name a local declaration with the same
+// spelling. Only the installed declaration grants a carrier conversion.
+machine layout_argument(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    pool: @|tside|::TypePool,
+    type_id: u32,
+    expected: u8
+) -> u32 {
+    let owner: u32 = |tside|::type_data_a(pool, type_id);
+    let start: u64 = |tside|::type_data_b(pool, type_id) as u64;
+    let count: u64 = |tside|::type_data_c(pool, type_id) as u64;
+    transition {
+        |tside|::type_kind(pool, type_id) != |tside|::TY_KIND_GENERIC_INSTANCE || |rside|::layout_type(resolved, owner) != expected -> |tside|::TYPE_NONE,
+        count == 0 || (expected == |rside|::LAYOUT_ACCESSOR && count != 1) -> |tside|::TYPE_NONE,
+        start >= pool.args.length || count > pool.args.length - start || start +| count >(pool.args_count as u64) -> |tside|::TYPE_NONE,
+        pool.args[start] > pool.count -> |tside|::TYPE_NONE,
+        _ -> pool.args[start]
+    }
+}
+
 machine layout_storage_carrier_type(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     pool: @|tside|::TypePool,
     type_id: u32
 ) -> u32 {
-    let type_kind_tag: u8 = |tside|::type_kind(pool, type_id);
-    let data_sym: u32 = |tside|::type_data_a(pool, type_id);
-    let args_base: u64 = |tside|::type_data_b(pool, type_id) as u64;
-    let args_len: u32 = |tside|::type_data_c(pool, type_id);
-    transition type_kind_tag == |tside|::TY_KIND_GENERIC_INSTANCE && args_len >= 1u32 && data_symbol_has_name(resolved, data_sym, "LayoutStorage")
-            && args_base < (pool.args_count as u64) && args_base < |tside|::MAX_TYPE_ARGS {
-        true -> pool.args[args_base],
-        false -> |tside|::TYPE_NONE
-    }
+    layout_argument(resolved, pool, type_id, |rside|::LAYOUT_STORAGE)
 }
 
 machine accessor_reference_compatible(
@@ -478,15 +476,8 @@ machine accessor_reference_compatible(
         true -> {
             let expected_inner: u32 = |tside|::type_data_a(pool, expected);
             let actual_inner: u32 = |tside|::type_data_a(pool, actual);
-            let inner_kind: u8 = |tside|::type_kind(pool, expected_inner);
-            let inner_sym: u32 = |tside|::type_data_a(pool, expected_inner);
-            let args_base: u64 = |tside|::type_data_b(pool, expected_inner) as u64;
-            let args_len: u32 = |tside|::type_data_c(pool, expected_inner);
-            transition inner_kind == |tside|::TY_KIND_GENERIC_INSTANCE && args_len == 1u32 && data_symbol_has_name(resolved, inner_sym, "Accessor")
-                    && args_base < (pool.args_count as u64) && args_base < |tside|::MAX_TYPE_ARGS {
-                true -> |tside|::types_compatible(pool, pool.args[args_base], actual_inner),
-                false -> false
-            }
+            let element: u32 = layout_argument(resolved, pool, expected_inner, |rside|::LAYOUT_ACCESSOR);
+            element != |tside|::TYPE_NONE && |tside|::types_compatible(pool, element, actual_inner)
         }
     }
 }
