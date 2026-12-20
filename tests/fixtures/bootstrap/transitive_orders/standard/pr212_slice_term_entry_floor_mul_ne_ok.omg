@@ -1,0 +1,19 @@
+machine pack_one(out_params: @mutable [u64], base: u64) -> u64
+    requires out_params.length >= 4u64 && base <= out_params.length - 4u64 {
+    out_params[base] = 42u64;
+    base
+}
+machine pack_all(machine_count: u64, out_params: @mutable [u64], idx: u64) -> u64
+    requires machine_count <= 4u64
+    requires out_params.length >= 16u64
+    requires idx <= machine_count {
+    match idx == machine_count {
+        true -> 0u64,
+        false -> pack_one(out_params, idx * 4u64)
+    }
+}
+public machine main() -> u8 {
+    mutable p: [u64; 16];
+    let b: u64 = pack_all(4u64, @mutable p[..], 3u64);
+    match (b == 12u64) && (p[12u64] == 42u64) { true -> 42u8, false -> 1u8 }
+}

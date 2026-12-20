@@ -1534,7 +1534,17 @@ machine OmegaScalarCompiler::transitive_guard_ordered_depth(
             ((self.parser.machine_parameters[self.parameter_syntax_row(right)].is_mutable == 0) ||
              ((right_offset == 8) && (omega_slice_element(self.parameter_types[right]) > 0) &&
               (self.parameter_types[right] / 100000 == 5))) {
-            true -> self.entry_order_path(state, mid, mid_off, right, right_offset, -1, next_strength)
+            true -> entry_chain_check(u, state, mid, mid_off, next_strength)
+            _ -> call_slice_origin(u, state, next_strength)
+        }
+    }
+    machine entry_chain_check(u: i32, state: i32, mid: i32, mid_off: i32, next_strength: i32) {
+        let before_q: i32 = (((self.arm_query_state == state) && (self.arm_query_before >= 0)) * self.arm_query_before) +
+            ((1 - ((self.arm_query_state == state) && (self.arm_query_before >= 0))) * self.value_befores[u]);
+        transition (self.entry_order_path(state, mid, mid_off, right, right_offset, -1, next_strength) == 1) ||
+            (self.entry_conditional_order_in_scope(state, before_q, mid, mid_off, right, right_offset,
+                next_strength, scope, scope_truth, use_active) == 1) {
+            true -> 1
             _ -> call_slice_origin(u, state, next_strength)
         }
     }
@@ -4380,6 +4390,123 @@ machine OmegaScalarCompiler::guard_signed_i64_fits_binary(
 // Prove that `goal` follows directly from the active expression guard, active
 // operand_facts, or an enclosing stable statement-arm guard without re-entering
 // modus tollens.
+// Non-recursive discharge of ConditionalOrder entry bounds inside
+// transitive_guard_ordered_depth using direct scope/value_guard/operand_facts
+// and direct enclosing statement-arm checks.
+machine OmegaScalarCompiler::entry_conditional_order_in_scope(
+    @mutable self, state: i32, before_q: i32, left: i32, left_offset: i32,
+    right: i32, right_offset: i32, need: i32, scope: i32, scope_truth: i32, use_active: i32
+) -> i32 {
+    transition (state >= 0) && (before_q >= 0) {
+        true -> scan(0)
+        _ -> 0
+    }
+    machine scan(bidx: i32) {
+        transition bidx < self.bound_count[state] {
+            true -> inspect(bidx, self.entry_bounds[self.bound_first[state] + bidx])
+            _ -> 0
+        }
+    }
+    machine inspect(bidx: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::ConditionalOrder{flag_slot, flag_want, bound_strict} ->
+                check_row(bidx, row, flag_slot, flag_want, bound_strict)
+            _ -> scan(bidx + 1)
+        }
+    }
+    machine check_row(bidx: i32, row: OmegaEntryBound, flag_slot: i32, flag_want: i32, bound_strict: i32) {
+        let is_bool: i32 = row.minimum < 0;
+        let is_ne: i32 = (1 - is_bool) * flag_want;
+        let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * row.minimum);
+        let gfield: i32 = row.maximum;
+        let is_slice_flag: i32 = (gfield < 0) && (row.ceiling_high == 8);
+        let goff: i32 = ((gfield >= 0) || (is_slice_flag == 1)) * row.ceiling_high;
+        let gkind: i32 = (is_slice_flag * 64) + ((1 - is_slice_flag) * self.cond_guard_place_type(flag_slot, gfield));
+        let order_ok: i32 = (row.right_field < 0) &&
+            ((((bound_strict == 1) || ((need == 0) && ((bound_strict == 0) || (bound_strict == 2)))) &&
+              (row.root == left) && (row.offset == left_offset) &&
+              (row.right == right) && (row.right_offset == right_offset)) ||
+             ((bound_strict == 2) && (need == 0) &&
+              (row.right == left) && (row.right_offset == left_offset) &&
+              (row.root == right) && (row.offset == right_offset)));
+        transition (order_ok == 1) &&
+            (self.preserve_entry_place(state, before_q, flag_slot, goff) == 1) &&
+            (self.cond_guard_direct_in_scope(state, before_q, flag_slot, goff, gkind, is_ne, gval,
+                scope, scope_truth, use_active) == 1) {
+            true -> 1
+            _ -> scan(bidx + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::cond_guard_direct_in_scope(
+    @mutable self, state: i32, before_q: i32, lroot: i32, off: i32, kind: i32,
+    is_ne: i32, val: i32, scope: i32, scope_truth: i32, use_active: i32
+) -> i32 {
+    transition kind == 1 {
+        true -> direct_goal(OmegaGuardGoal::PlaceBool(lroot, off, 1 - val))
+        _ -> check_unsigned()
+    }
+    machine check_unsigned() {
+        transition (omega_unsigned_width(kind) > 0) && (val >= 0) {
+            true -> dispatch_unsigned()
+            _ -> 0
+        }
+    }
+    machine dispatch_unsigned() {
+        transition is_ne {
+            1 -> direct_goal(OmegaGuardGoal::Interval(lroot, off, val, val))
+            _ -> check_ne()
+        }
+    }
+    machine check_ne() {
+        transition (self.direct_goal_in_scope(state, before_q, OmegaGuardGoal::PlaceNotEqual(lroot, off, val),
+                scope, scope_truth, use_active) == 1) ||
+            (self.direct_goal_in_scope(state, before_q, OmegaGuardGoal::PlaceNotEqualWord(lroot, off, val, 0),
+                scope, scope_truth, use_active) == 1) ||
+            ((val == 0) &&
+             (self.direct_goal_in_scope(state, before_q, OmegaGuardGoal::Interval(lroot, off, 1, -1),
+                scope, scope_truth, use_active) == 1)) {
+            true -> 1
+            _ -> 0
+        }
+    }
+    machine direct_goal(goal: OmegaGuardGoal) {
+        return self.direct_goal_in_scope(state, before_q, goal, scope, scope_truth, use_active);
+    }
+}
+
+machine OmegaScalarCompiler::direct_goal_in_scope(
+    @mutable self, state: i32, before_q: i32, goal: OmegaGuardGoal,
+    scope: i32, scope_truth: i32, use_active: i32
+) -> i32 {
+    transition ((scope >= 0) && (self.guard_implies_direct(goal, scope, scope_truth) == 1)) ||
+        ((use_active == 1) && (self.value_guard.condition >= 0) &&
+         (self.guard_implies_direct(goal, self.value_guard.condition, self.value_guard.truth) == 1)) ||
+        (self.statement_arm_direct_stable_goal(state, before_q, goal) == 1) {
+        true -> 1
+        _ -> scan_facts_start()
+    }
+    machine scan_facts_start() {
+        transition use_active == 1 {
+            true -> scan_facts(self.operand_fact_count)
+            _ -> 0
+        }
+    }
+    machine scan_facts(count: i32) {
+        transition count > self.first_operand_fact {
+            true -> check_fact(count - 1, self.operand_facts[count - 1])
+            _ -> 0
+        }
+    }
+    machine check_fact(idx: i32, row: OmegaBranchFact) {
+        transition (row.condition >= 0) && (self.guard_implies_direct(goal, row.condition, row.truth) == 1) {
+            true -> 1
+            _ -> scan_facts(idx)
+        }
+    }
+}
+
 machine OmegaScalarCompiler::active_scope_goal(
     @mutable self, expr: i32, goal: OmegaGuardGoal, stable_only: i32
 ) -> i32 {

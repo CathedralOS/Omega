@@ -2342,9 +2342,18 @@ machine OmegaScalarCompiler::match_bound_eval(
         }
     }
     machine call_slice_check(callee: i32, slot: i32, strict: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
-        transition (b.outer_field < 0) && (b.field == -1) && (b.is_slice_len == 1) && (b.strict >= strict) &&
-            (b.param_offset >= 0) && (b.param_offset < crow.argument_count) &&
-            (self.arg_forwards_slice(self.parser.call_arguments[crow.first_argument + b.param_offset], slot) == 1) {
+        transition (b.outer_field < 0) && (b.field == -1) && (b.is_slice_len == 1) &&
+            (b.param_offset >= 0) && (b.param_offset < crow.argument_count) {
+            true -> call_slice_arg(callee, slot, strict, crow, offset, b,
+                self.parser.call_arguments[crow.first_argument + b.param_offset])
+            _ -> call_slice_scan(callee, slot, strict, crow, offset + 1)
+        }
+    }
+    machine call_slice_arg(callee: i32, slot: i32, strict: i32, crow: OmegaCallExpressionSyntax,
+        offset: i32, b: OmegaResultFieldBound, arg: i32) {
+        transition ((b.strict >= strict) && (self.arg_forwards_slice(arg, slot) == 1)) ||
+            (self.rf_len_slice_transitive(source, state, before, arg, slot, guard, truth,
+                (strict == 1) && (b.strict == 0)) == 1) {
             true -> 1
             _ -> call_slice_scan(callee, slot, strict, crow, offset + 1)
         }

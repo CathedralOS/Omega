@@ -597,26 +597,67 @@ machine OmegaScalarCompiler::slice_term_const_floor(
 ) -> i32 {
     let actual: i32 = self.evaluate_equation_term(term, first, count, target);
     transition (actual >= 0) && (actual <= 2147483647 - strict) {
-        true -> check_endpoint(actual + strict)
+        true -> check_endpoint(actual + strict, 0)
         _ -> check_upper(self.equation_term_small_upper(source, state, before, term, first, count, target, guard, truth, 6))
     }
     machine check_upper(upper: i32) {
         transition (upper >= 0) && (upper <= 2147483647 - strict) {
-            true -> check_endpoint(upper + strict)
-            _ -> 0
+            true -> check_endpoint(upper + strict, 1)
+            _ -> entry_floor_start()
         }
     }
-    machine check_endpoint(need: i32) {
+    machine check_endpoint(need: i32, try_entry: i32) {
         transition slot_offset {
-            8 -> self.prove_place_bound(source, state, before, slot, 8, -1, 64, need, -1, guard, truth)
-            0 -> check_scalar(need, self.view_cell_type(slot))
+            8 -> check_slice_endpoint(need, try_entry)
+            0 -> check_scalar(need, self.view_cell_type(slot), try_entry)
             _ -> 0
         }
     }
-    machine check_scalar(need: i32, kind: i32) {
-        transition omega_unsigned_width(kind) > 0 {
-            true -> self.prove_place_bound(source, state, before, slot, 0, -1, kind, need, -1, guard, truth)
+    machine check_slice_endpoint(need: i32, try_entry: i32) {
+        transition self.prove_place_bound(source, state, before, slot, 8, -1, 64, need, -1, guard, truth) {
+            1 -> 1
+            _ -> maybe_entry_floor(try_entry)
+        }
+    }
+    machine check_scalar(need: i32, kind: i32, try_entry: i32) {
+        transition (omega_unsigned_width(kind) > 0) &&
+            (self.prove_place_bound(source, state, before, slot, 0, -1, kind, need, -1, guard, truth) == 1) {
+            true -> 1
+            _ -> maybe_entry_floor(try_entry)
+        }
+    }
+    machine maybe_entry_floor(try_entry: i32) {
+        transition try_entry == 1 {
+            true -> entry_floor_start()
             _ -> 0
+        }
+    }
+    machine entry_floor_start() {
+        transition (slot >= 0) && (slot < 65536) &&
+            (self.preserve_entry_place(state, before, slot, slot_offset) == 1) {
+            true -> entry_floor_scan(0)
+            _ -> 0
+        }
+    }
+    machine entry_floor_scan(bidx: i32) {
+        transition bidx < self.bound_count[state] {
+            true -> entry_floor_row(bidx, self.entry_bounds[self.bound_first[state] + bidx])
+            _ -> 0
+        }
+    }
+    machine entry_floor_row(bidx: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::Interval -> entry_floor_match(bidx, row)
+            _ -> entry_floor_scan(bidx + 1)
+        }
+    }
+    machine entry_floor_match(bidx: i32, row: OmegaEntryBound) {
+        transition (row.root == slot) && (row.offset == slot_offset) && (row.field < 0) &&
+            (row.minimum >= strict) &&
+            (self.prove_slice_term_ceiling(source, state, before, term, row.minimum - strict,
+                first, count, target, guard, truth, 4) == 1) {
+            true -> 1
+            _ -> entry_floor_scan(bidx + 1)
         }
     }
 }
