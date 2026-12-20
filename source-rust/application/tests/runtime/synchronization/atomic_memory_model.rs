@@ -460,13 +460,15 @@ stderr: {}",
             "{target}: expected CLREX in compare_exchange failure path"
         );
 
-        // Verify acquire_load_barrier ordering: non-atomic LDR [x0] -> LDAR -> non-atomic LDR [x0, #8]
+        // Verify acquire_load_barrier ordering: non-atomic [base] (LDR, or STR when the
+        // preceding write forwards across inlining) -> ... -> LDAR -> non-atomic LDR [base, #8]
         // (no hoisting or ldp pairing across LDAR).
         let acquire_pattern_found = words.windows(6).any(|window| {
-            let is_ldr_base0 = (window[0] & 0xffff_fc00) == 0xf940_0000;
+            let is_base0_access = (window[0] & 0xffff_fc00) == 0xf940_0000
+                || (window[0] & 0xffff_fc00) == 0xf900_0000;
             let is_ldar_64 = (window[2] & 0xffff_fc00) == 0xc8df_fc00;
             let is_ldr_base8 = (window[3] & 0xffff_fc00) == 0xf940_0400;
-            is_ldr_base0 && is_ldar_64 && is_ldr_base8
+            is_base0_access && is_ldar_64 && is_ldr_base8
         });
         assert!(
             acquire_pattern_found,
