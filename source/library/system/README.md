@@ -200,8 +200,13 @@ until `count`. Linux names are OS bytes; nonzero rename cookies can cross
 batches. Windows names are UTF-8 and rename sides have no cookie. Each
 Windows watch keeps one 16 KiB native request buffer. Overflow, conversion
 failure or a batch too large for caller storage requires a full rescan.
-macOS kqueue always returns `Batch::Rescan`. Close and rearm on invalidation
-or bad records.
+On macOS, kqueue signals changes but supplies no names. `Batch::Delta`
+compares two complete scans of the watched directory using an 8 KiB baseline.
+Parse it like `Entries`, but expect net removals and additions only. A rename
+looks like a removal and an addition; intermediate changes can disappear.
+Neither scan is atomic. A missing, oversized, unchanged or unreadable listing
+gives `Batch::Rescan`, as does insufficient output space. Close and rearm on
+invalidation or bad records.
 
 The caller needs `DirectoryEnumeration` and `FilesystemMetadataQuery`.
 See the [working example](../../../source-rust/application/tests/fixtures/filesystem/run/directory_changes/main.omg) for the

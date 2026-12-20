@@ -267,4 +267,98 @@ machine configure(
             import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "WideCharToMultiByte" }
         }
     );
+    Build::bind_native::<|darwin_watch|::Samples::directory>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_openat"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_watch|::Samples::allocate>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_malloc"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_watch|::Samples::save>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_watch|::Samples::load>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_watch|::Samples::release>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_free" }
+        }
+    );
+    Build::bind_native::<|darwin_watch|::Samples::directory>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_openat"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_watch|::Samples::allocate>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_malloc"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_watch|::Samples::save>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_watch|::Samples::load>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_memcpy"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_watch|::Samples::release>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_free" }
+        }
+    );
 }
