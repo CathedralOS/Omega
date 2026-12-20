@@ -576,6 +576,18 @@ machine resolve_callable_type(
     }
 }
 
+machine boolean_carrier(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    pool: @|tside|::TypePool,
+    carrier: u32
+) -> bool {
+    let kind: u8 = |tside|::type_kind(pool, carrier);
+    kind == |tside|::TY_KIND_BOOL || (kind == |tside|::TY_KIND_GENERIC_INSTANCE && |type_declarations|::boolean_family(
+        resolved,
+        |tside|::type_data_a(pool, carrier)
+    ))
+}
+
 machine comparison_operator(
     operator: |exprs|::BinaryOperator
 ) -> bool {
@@ -600,7 +612,7 @@ machine case_destination_type(
             actual,
         // Stored values and selected operator calls keep their declared carrier.
         // Only built-in truth results can take a destination width.
-        actual == |tside|::TYPE_BOOL && expected != actual && |tside|::type_kind(@typed.pool, expected) == |tside|::TY_KIND_BOOL -> {
+        actual == |tside|::TYPE_BOOL && expected != actual && boolean_carrier(resolved, @typed.pool, expected) -> {
             let fresh: bool = match tables.expressions.nodes[index - 1] {
                 |exprs|::ExpressionNode::Boolean { .. } -> true,
                 |exprs|::ExpressionNode::Unary { expression } -> expression.operator in |exprs|::UnaryOperator::LogicalNot,
@@ -2734,7 +2746,7 @@ machine select_direct_call(
 }
 
 // Substitution preserves generic instances. Rebuild the callable only when
-// a width application has become a concrete integer carrier.
+// a width application has become a concrete carrier.
 machine close_widths(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     signature: u32,
@@ -2751,7 +2763,7 @@ machine close_widths(
             |tside|::TYPE_NONE
         },
         _ -> {
-            let returned: u32 = close_integer(resolved, result, typed);
+            let returned: u32 = close_carrier(resolved, result, typed);
             let before: u32 = typed.pool.args_count;
             let changed: bool = copy_parameters(resolved, first, count, returned != result, typed);
             transition {
@@ -2778,7 +2790,7 @@ machine close_widths(
             slot >= typed.pool.args.length || !|tside|::is_ok(typed) -> false,
             _ -> {
                 let original: u32 = typed.pool.args[slot];
-                let closed: u32 = close_integer(resolved, original, typed);
+                let closed: u32 = close_carrier(resolved, original, typed);
                 let next: bool = changed || original != closed;
                 match |tside|::append_type_arg(@mutable typed.pool, closed) {
                     false -> {
@@ -2791,7 +2803,7 @@ machine close_widths(
         }
     }
 
-    machine close_integer(
+    machine close_carrier(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         original: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable
@@ -2801,19 +2813,22 @@ machine close_widths(
             |tside|::type_kind(@typed.pool, original) != |tside|::TY_KIND_GENERIC_INSTANCE || |tside|::type_data_c(@typed.pool, original) != 1 -> original,
             slot >= typed.pool.args_count || slot >= typed.pool.args.length -> original,
             _ -> {
-                let sign: u8 = |type_declarations|::integer_family(resolved, |tside|::type_data_a(@typed.pool, original));
+                let family: u32 = |tside|::type_data_a(@typed.pool, original);
+                let sign: u8 = |type_declarations|::integer_family(resolved, family);
+                let boolean: bool = |type_declarations|::boolean_family(resolved, family);
                 let length: |tside|::FixedArrayLength = |tside|::argument_extent(@typed.pool, typed.pool.args[slot]);
-                transition sign == 255 {
+                transition sign == 255 && !boolean {
                     true -> original,
                     false ->
                         match length {
                             |tside|::FixedArrayLength::Literal { value } ->
-                                match value == 0 {
-                                    true -> {
+                                match {
+                                    value == 0 -> {
                                         |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, original, 0);
                                         |tside|::TYPE_NONE
                                     },
-                                    false -> |type_declarations|::fixed_integer_type(|carrier|::FixedInteger { sign: sign, width: value }, typed)
+                                    boolean -> |type_declarations|::fixed_boolean_type(value, typed),
+                                    _ -> |type_declarations|::fixed_integer_type(|carrier|::FixedInteger { sign: sign, width: value }, typed)
                                 },
                             _ -> original
                         }
@@ -3022,6 +3037,7 @@ machine check_call_arguments(
         transition {
             actual == |tside|::TYPE_NONE || formal == |tside|::TYPE_NONE -> false,
             |tside|::accepts_call_argument(pool, formal, actual) -> true,
+            boolean_carrier(resolved, pool, formal) && boolean_carrier(resolved, pool, actual) -> false,
             accessor_reference_compatible(resolved, pool, formal, actual) -> true,
             depth == 0 -> false,
             _ -> {
@@ -5116,6 +5132,8 @@ machine types_compatible_with_generic(
     actual: u32
 ) -> bool {
     match {
+        // A width parameter is an index, not a wildcard type argument.
+        boolean_carrier(resolved, pool, expected) && boolean_carrier(resolved, pool, actual) -> expected == actual,
         types_compatible_with_generic_core(pool, expected, actual) -> true,
         accessor_reference_compatible(resolved, pool, expected, actual) -> true,
         _ -> {
@@ -5242,7 +5260,7 @@ machine finish_expression_type(
                             let operand_ty: u32 = get_expr_type(typed, expression.operand);
                             match expression.operator {
                                 |exprs|::UnaryOperator::LogicalNot ->
-                                    match |tside|::type_kind(@typed.pool, operand_ty) == |tside|::TY_KIND_BOOL {
+                                    match boolean_carrier(resolved, @typed.pool, operand_ty) {
                                         true -> |tside|::TYPE_BOOL,
                                         false -> {
                                             |tside|::record_refusal(
@@ -5334,8 +5352,8 @@ machine finish_expression_type(
                             match {
                                 selected != 0 -> selected,
                                 expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or -> {
-                                    let left_bool: bool = |tside|::type_kind(@typed.pool, left_ty) == |tside|::TY_KIND_BOOL;
-                                    match left_bool && |tside|::type_kind(@typed.pool, right_ty) == |tside|::TY_KIND_BOOL {
+                                    let left_bool: bool = boolean_carrier(resolved, @typed.pool, left_ty);
+                                    match left_bool && boolean_carrier(resolved, @typed.pool, right_ty) {
                                         true -> |tside|::TYPE_BOOL,
                                         false -> {
                                             let invalid: u32 = match left_bool {
@@ -6295,7 +6313,7 @@ machine drain_expr_worklist(
                         },
                         work.kind == WORK_CHECK_BOOL -> {
                             let cond_ty: u32 = get_expr_type(typed, work.handle);
-                            match |tside|::type_kind(@typed.pool, cond_ty) == |tside|::TY_KIND_BOOL {
+                            match boolean_carrier(resolved, @typed.pool, cond_ty) {
                                 true -> {},
                                 false ->
                                     |tside|::record_refusal(
@@ -7413,39 +7431,35 @@ machine check_widths(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     clauses: @|machines|::ClausePage,
     contract: |rel|::PageHandleSpan,
-    signature: u32,
+    owner: u32,
+    parameters: |rel|::PageHandleSpan,
     remaining: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     terminates by remaining
 {
-    let first: u64 = |tside|::type_data_a(@typed.pool, signature) as u64;
-    let end: u64 = first + (remaining as u64);
-    let carrier: u32 = match {
-        remaining == 0 -> |tside|::type_data_c(@typed.pool, signature),
-        end > 0 && end - 1 < typed.pool.args.length && end - 1 < (typed.pool.args_count as u64) -> typed.pool.args[end - 1],
-        _ -> 0
-    };
-    let slot: u64 = |tside|::type_data_b(@typed.pool, carrier) as u64;
-    match |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_GENERIC_INSTANCE && |type_declarations|::integer_family(
-            resolved,
-            |tside|::type_data_a(@typed.pool, carrier)
-        ) != 255 {
-        true -> {
-            let binder: u32 = match slot < typed.pool.args_count && slot < typed.pool.args.length {
-                true -> |tside|::type_data_a(@typed.pool, typed.pool.args[slot]),
-                false -> 0
-            };
-            match binder != 0 && positive(tables, resolved, clauses, contract, binder, contract.count) {
-                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, carrier, binder),
-                true -> {}
-            };
-        },
-        false -> {}
-    };
-    transition remaining > 0 && |tside|::is_ok(typed) {
-        true -> check_widths(tables, resolved, clauses, contract, signature, remaining - 1, typed),
-        false -> {}
+    // Check uses in local types too. A signature scan misses those and
+    // can check the same binder repeatedly when it occurs on both sides.
+    transition {
+        remaining == 0 || !|tside|::is_ok(typed) -> {},
+        parameters.start.arena_index == 0 || remaining > parameters.count ->
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, remaining),
+        _ -> {
+            let slot: u32 = (parameters.start.arena_index - 1) +| (remaining - 1);
+            let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot, |rside|::KIND_GENERIC_PARAM);
+            let id: u64 = binder as u64;
+            transition id > 0 && id <= resolved.width_parameter.length && resolved.width_parameter[id - 1] && !positive(
+                    tables,
+                    resolved,
+                    clauses,
+                    contract,
+                    binder,
+                    contract.count
+                ) {
+                true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, owner, binder),
+                false -> check_widths(tables, resolved, clauses, contract, owner, parameters, remaining - 1, typed)
+            }
+        }
     }
 
     machine positive(
@@ -7643,9 +7657,8 @@ public machine type_machine_body(
         type_preconditions(source, tables, resolved, parameters, clauses, declaration.clauses, 0, typed);
         match declaration.generics.type_parameters.count > 0 && |tside|::is_ok(typed) {
             true -> {
-                let signature: u32 = |type_declarations|::get_sym_type(typed, machine_sym);
-                let count: u32 = |tside|::type_data_b(@typed.pool, signature);
-                check_widths(tables, resolved, clauses, declaration.clauses, signature, count, typed);
+                let binders: |rel|::PageHandleSpan = declaration.generics.type_parameters;
+                check_widths(tables, resolved, clauses, declaration.clauses, machine_sym, binders, binders.count, typed);
             },
             false -> {}
         };

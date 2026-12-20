@@ -944,6 +944,49 @@ public machine test_logical_results_choose_width_without_converting_operands()
     check(|envelope|::parse_resolve_and_type_text(call, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
 }
 
+public machine test_boolean_width_requires_the_exact_positive_binder()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage03Workspace;
+    let example: @[u8] = "machine below<const Width: u64>(value: u32, limit: u32) -> bool<Width> requires Width > 0 { value < limit }";
+    check(|envelope|::parse_resolve_and_type_text(example, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let missing: @[u8] = "machine flag<const N: u64>() -> bool<N> { true }";
+    check(|envelope|::parse_resolve_and_type_text(missing, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let local: @[u8] = "machine flag<const N: u64>() { let value: bool<N> = true; }";
+    check(|envelope|::parse_resolve_and_type_text(local, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let unrelated: @[u8] = "machine flag<const N: u64, const M: u64>() -> bool<N> requires M > 0 { true }";
+    check(|envelope|::parse_resolve_and_type_text(unrelated, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let runtime: @[u8] = "machine flag(n: u64) -> bool<n> { true }";
+    check(|envelope|::parse_resolve_and_type_text(runtime, @mutable work) in |envelope|::ParseResolveAndTypeResult::ResolveRefused);
+}
+
+public machine test_symbolic_boolean_operands_keep_their_width()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage03Workspace;
+    let logic: @[u8] = "machine flip<const N: u64>(flag: bool<N>) -> bool<N> requires 0 < N { !flag || flag }";
+    check(|envelope|::parse_resolve_and_type_text(logic, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let guard: @[u8] = "machine choose<const N: u64>(flag: bool<N>) -> u8 requires N > 0 { transition { flag -> 1u8, _ -> 0u8 } }";
+    check(|envelope|::parse_resolve_and_type_text(guard, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let distinct: @[u8] = "machine change<const N: u64, const M: u64>(flag: bool<N>) -> bool<M> requires N > 0 requires M > 0 { flag }";
+    check(|envelope|::parse_resolve_and_type_text(distinct, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+}
+
+public machine test_boolean_width_closes_at_an_explicit_call()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage03Workspace;
+    let applied: @[u8] = "machine keep<const N: u64>(flag: bool<N>) -> bool<N> requires N > 0 { flag } machine use_flag(flag: bool8) -> bool<8> { keep::<8>(flag) }";
+    check(|envelope|::parse_resolve_and_type_text(applied, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let wrong: @[u8] = "machine keep<const N: u64>(flag: bool<N>) -> bool<N> requires N > 0 { flag } machine use_flag(flag: bool1) -> bool8 { keep::<8>(flag) }";
+    check(|envelope|::parse_resolve_and_type_text(wrong, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let zero: @[u8] = "machine flag<const N: u64>() -> bool<N> requires N > 0 { true } machine use_flag() -> bool1 { flag::<0>() }";
+    check(|envelope|::parse_resolve_and_type_text(zero, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+}
+
 public machine test_closed_boolean_types_preserve_width()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
