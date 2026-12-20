@@ -1,6 +1,6 @@
 // File, directory, link, permission, timestamp, and `flock` syscall
 // implementations for `private_filesystem`.
-use super::*;
+use super::{paths::FinalSymlink, *};
 
 impl PrivateLinuxFilesystem {
     pub(super) fn allocate_guest(&mut self, description: usize) -> Result<i64, i64> {
@@ -115,8 +115,12 @@ impl PrivateLinuxFilesystem {
         let writable = access == O_WRONLY || access == O_RDWR;
         let create = flags & O_CREAT != 0;
         let exclusive = create && flags & O_EXCL != 0;
-        let follow = flags & nofollow_flag == 0 && !exclusive;
-        let lookup = self.lookup(at, path, follow)?;
+        let final_symlink = if flags & nofollow_flag == 0 && !exclusive {
+            FinalSymlink::Follow
+        } else {
+            FinalSymlink::NoFollow
+        };
+        let lookup = self.lookup(at, path, final_symlink)?;
         let node = match lookup.node {
             Some(node) => {
                 if exclusive {
@@ -139,12 +143,12 @@ impl PrivateLinuxFilesystem {
         match self.node(node)?.contents {
             Contents::Symlink(_) => return Err(ELOOP),
             Contents::Directory { .. } => {
-                if writable || create {
+                if writable || create || flags & O_TRUNC != 0 {
                     return Err(EISDIR);
                 }
             }
             Contents::File(_) => {
-                if flags & directory_flag != 0 {
+                if lookup.trailing_slash || flags & directory_flag != 0 {
                     return Err(ENOTDIR);
                 }
             }
@@ -277,7 +281,7 @@ impl PrivateLinuxFilesystem {
     }
 
     pub(super) fn mkdirat(&mut self, at: i32, path: &[u8], mode: i64) -> Result<(), i64> {
-        let lookup = self.lookup(at, path, false)?;
+        let lookup = self.lookup(at, path, FinalSymlink::NoFollow)?;
         if lookup.node.is_some() {
             return Err(EEXIST);
         }
@@ -293,7 +297,7 @@ impl PrivateLinuxFilesystem {
     }
 
     pub(super) fn unlinkat(&mut self, at: i32, path: &[u8], flags: i64) -> Result<(), i64> {
-        let lookup = self.lookup(at, path, false)?;
+        let lookup = self.lookup(at, path, FinalSymlink::NoFollow)?;
         let Some(node) = lookup.node else {
             return Err(ENOENT);
         };
@@ -311,13 +315,10 @@ impl PrivateLinuxFilesystem {
                 }
             }
             Contents::File(_) | Contents::Symlink(_) => {
-                if remove_directory {
+                if remove_directory || lookup.trailing_slash {
                     return Err(ENOTDIR);
                 }
             }
-        }
-        if lookup.trailing_slash && !remove_directory {
-            return Err(ENOTDIR);
         }
         self.creatable(&lookup)?;
         self.unlink_entry(lookup.parent, &lookup.name)?;
@@ -356,8 +357,8 @@ impl PrivateLinuxFilesystem {
         to_at: i32,
         to: &[u8],
     ) -> Result<(), i64> {
-        let source = self.lookup(from_at, from, false)?;
-        let destination = self.lookup(to_at, to, false)?;
+        let source = self.lookup(from_at, from, FinalSymlink::NoFollow)?;
+        let destination = self.lookup(to_at, to, FinalSymlink::NoFollow)?;
         let Some(node) = source.node else {
             return Err(ENOENT);
         };
@@ -365,11 +366,16 @@ impl PrivateLinuxFilesystem {
             return Err(EBUSY);
         }
         self.creatable(&source)?;
-        if !self.permits(destination.parent, 2) || !self.permits(destination.parent, 1) {
-            return Err(EACCES);
-        }
+        self.creatable(&destination)?;
         let moving_directory = self.is_directory(node);
         if !moving_directory && (source.trailing_slash || destination.trailing_slash) {
+            return Err(ENOTDIR);
+        }
+        if destination.trailing_slash
+            && destination
+                .node
+                .is_some_and(|replaced| !self.is_directory(replaced))
+        {
             return Err(ENOTDIR);
         }
         if destination.node == Some(node) {
@@ -430,7 +436,14 @@ impl PrivateLinuxFilesystem {
         if self.is_directory(node) {
             return Err(EPERM);
         }
-        let destination = self.lookup(to_at, to, false)?;
+        let destination = self.lookup(to_at, to, FinalSymlink::NoFollow)?;
+        if destination.trailing_slash {
+            return Err(match destination.node {
+                Some(existing) if self.is_directory(existing) => EEXIST,
+                Some(_) => ENOTDIR,
+                None => ENOENT,
+            });
+        }
         if destination.node.is_some() {
             return Err(EEXIST);
         }
@@ -450,7 +463,14 @@ impl PrivateLinuxFilesystem {
         if target.len() >= PATH_MAX {
             return Err(ENAMETOOLONG);
         }
-        let lookup = self.lookup(at, link, false)?;
+        let lookup = self.lookup(at, link, FinalSymlink::NoFollow)?;
+        if lookup.trailing_slash {
+            return Err(match lookup.node {
+                Some(existing) if self.is_directory(existing) => EEXIST,
+                Some(_) => ENOTDIR,
+                None => ENOENT,
+            });
+        }
         if lookup.node.is_some() {
             return Err(EEXIST);
         }
