@@ -76,9 +76,13 @@ machine OmegaScalarCompiler::collect_inline_members(@mutable self, source: @[u8]
     }
     machine provider(index: i32, complete: i32) {
         transition complete {
-            1 -> collected(index, -1)
+            1 -> provider_block(index, self.parser.implementations[index])
             _ -> candidate(index + 1)
         }
+    }
+    machine provider_block(index: i32, row: OmegaImplementationSyntax) {
+        self.bind_provider_block(row, machines + self.parser.machine_count);
+        transition true { true -> collected(index, -1) }
     }
     machine binding(index: i32, row: OmegaImplementationSyntax, owner: i32) {
         transition self.parser.implementation_bindings[row.first_member].realization {

@@ -6068,6 +6068,7 @@ machine OmegaScalarCompiler::compile_prepared_set(@mutable self, source: @[u8], 
     self.family_reference_count = 0;
     self.names.active = 0;
     self.compile_closed_units(source, entry_unit, entry);
+    self.build.selected_provider_count = 0;
     self.release_unit_syntax();
     self.aliases_ready = 0;
     self.names.active = 0;
@@ -6160,8 +6161,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         _ -> {}
     }
 
-    // A memberless service names an effect. An operation-bearing boundary
-    // also needs checked requirements and selection, outside this profile.
+    // Index services and their requirements before checking selected providers.
     machine check_roots() {
         self.index_product_declarations(source);
         transition self.check_service_declarations(source) {
@@ -6238,8 +6238,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine terminal_suppliers() {
-        transition self.check_terminal_suppliers(source) {
-            1 -> discover_demand()
+        transition (self.check_terminal_suppliers(source) == 1) && (self.product_providers_ready() == 1) {
+            true -> discover_demand()
             _ -> {}
         }
     }

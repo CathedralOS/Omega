@@ -175,7 +175,23 @@ machine OmegaScalarCompiler::check_service_calls(@mutable self, source: @[u8]) -
     machine output(index: i32, state: i32, count: i32) {
         transition (self.stdout_calls[state] >= 0) && (self.service_parents.contributes(self.stdout_service) == 1) {
             true -> required(index, state, count, self.stdout_calls[state])
+            _ -> operation(index, state, count)
+        }
+    }
+    // A service call publishes the operation's declared reach even if its
+    // selected body has a tighter ceiling. Keep an explicit body exclusion
+    // in published_reach so a later incoming contribution still fails.
+    machine operation(index: i32, state: i32, count: i32) {
+        transition (self.provider_reach_first[state] >= 0) &&
+            (self.reach_includes(self.provider_reach_first[state], self.provider_reach_end[state]) == 1) {
+            true -> publish_operation(index, state, count)
             _ -> seed(index, state + 1, count)
+        }
+    }
+    machine publish_operation(index: i32, state: i32, count: i32) {
+        transition self.published_reach[state] == 0 {
+            true -> enqueue(index, state, count)
+            _ -> seed_work(index, state, count)
         }
     }
     machine required(index: i32, state: i32, count: i32, site: i32) {
@@ -183,6 +199,9 @@ machine OmegaScalarCompiler::check_service_calls(@mutable self, source: @[u8]) -
     }
     machine seed_work(index: i32, state: i32, count: i32) {
         self.published_reach[state] = 1;
+        transition true { true -> enqueue(index, state, count) }
+    }
+    machine enqueue(index: i32, state: i32, count: i32) {
         self.effect_work[count] = state;
         transition true { true -> seed(index, state + 1, count + 1) }
     }
