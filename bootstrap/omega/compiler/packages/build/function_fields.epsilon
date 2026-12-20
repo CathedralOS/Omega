@@ -80,7 +80,7 @@ machine OmegaScalarCompiler::function_field_type(@mutable self, source: @[u8], b
     }
 }
 
-// Only plain records and their direct CLayout storage aliases are supported.
+// The field belongs to the semantic record, including in a layout application.
 // Resolve the alias and its argument where each was written.
 machine OmegaScalarCompiler::dispatch_table_parameter(@mutable self, source: @[u8],
     signature: OmegaCallableSignatureSyntax, name: OmegaRelativeSpan, owner: i32) -> i32 {
@@ -111,6 +111,7 @@ machine OmegaScalarCompiler::dispatch_table_parameter(@mutable self, source: @[u
             OmegaTypeReferenceKind::Constrained -> carrier(self.parser.type_references[row.payload0], borrowed)
             OmegaTypeReferenceKind::Reference -> borrow(row, borrowed)
             OmegaTypeReferenceKind::Named -> named(row, borrowed)
+            OmegaTypeReferenceKind::Applied -> storage(row, borrowed)
             _ -> 0
         }
     }
@@ -134,11 +135,17 @@ machine OmegaScalarCompiler::dispatch_table_parameter(@mutable self, source: @[u
     }
     machine alias(index: i32) {
         transition (index >= 0) && (self.parser.type_aliases[index].static_parameter_count == 0) {
-            true -> storage(self.parser.type_references[self.parser.type_aliases[index].target])
+            true -> storage(self.parser.type_references[self.parser.type_aliases[index].target], 1)
             _ -> 0
         }
     }
-    machine storage(row: OmegaTypeReferenceSyntax) {
+    machine storage(row: OmegaTypeReferenceSyntax, borrowed: i32) {
+        transition borrowed == 1 {
+            true -> application(row)
+            _ -> 0
+        }
+    }
+    machine application(row: OmegaTypeReferenceSyntax) {
         transition row.kind {
             OmegaTypeReferenceKind::Applied -> layout(self.parser.type_references[row.payload0], self.parser.type_references[row.payload1])
             _ -> 0
@@ -146,13 +153,12 @@ machine OmegaScalarCompiler::dispatch_table_parameter(@mutable self, source: @[u
     }
     machine layout(head: OmegaTypeReferenceSyntax, argument: OmegaTypeReferenceSyntax) {
         transition head.kind {
-            OmegaTypeReferenceKind::Named -> core(self.resolve_declaration(source, head.payload0, head.payload1, OmegaDeclarationKind::Alias), argument)
+            OmegaTypeReferenceKind::Named -> family(self.resolve_declaration(source, head.payload0, head.payload1, OmegaDeclarationKind::Alias), argument)
             _ -> 0
         }
     }
-    machine core(index: i32, argument: OmegaTypeReferenceSyntax) {
-        transition (index >= 0) && (self.core_file_name(source, self.parser.type_aliases[index].name,
-            "memory/c_layout.omg", "CLayout") == 1) {
+    machine family(index: i32, argument: OmegaTypeReferenceSyntax) {
+        transition self.layout_family_policy(source, index) >= 0 {
             true -> semantic(argument)
             _ -> 0
         }
