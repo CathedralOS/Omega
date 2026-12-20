@@ -30,7 +30,6 @@ mod stream;
 mod verify;
 
 use rules::FormatRules;
-use source_syntax::SourceParseError;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,23 +48,20 @@ pub struct FormatReport {
 
 /// Format one in-memory Omega source string using the default internal ruleset.
 pub fn format_text(source: &str) -> Result<String, String> {
-    format_text_with_rules(source, &FormatRules::default())
+    format_source(source, None)
 }
 
-pub(crate) fn format_text_with_rules(source: &str, rules: &FormatRules) -> Result<String, String> {
-    let parsed_source = source_syntax::parse_text(source).map_err(|error| {
-        let (message, span) = match error {
-            SourceParseError::Lex { message, span } | SourceParseError::Parse { message, span } => {
-                (message, span)
-            }
-        };
-        crate::format_source_diagnostic(None, source.as_bytes(), span.start, span.end, &message)
-    })?;
+fn format_source(source: &str, path: Option<&Path>) -> Result<String, String> {
+    let parsed_source = crate::parse_source(source, path)?;
     let formatter_tokens =
         stream::FormatterTokenStream::from_source_tokens(source, &parsed_source.tokens);
-    let formatted_source = printer::print(&formatter_tokens, rules);
+    let formatted_source = printer::print(&formatter_tokens, &FormatRules::default());
     if formatted_source != source {
-        verify::verify_tokens_and_comments_preserved(&formatter_tokens, &formatted_source)?;
+        verify::verify_tokens_and_comments_preserved(&formatter_tokens, &formatted_source)
+            .map_err(|error| match path {
+                Some(path) => format!("{}: {error}", path.display()),
+                None => error,
+            })?;
     }
     Ok(formatted_source)
 }
@@ -99,41 +95,11 @@ pub fn format_paths(paths: &[PathBuf], check: bool) -> Result<FormatReport, Stri
 }
 
 pub fn format_file(path: &Path, check: bool) -> Result<FormatOutcome, String> {
-    let source_bytes =
-        std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let source_text = std::str::from_utf8(&source_bytes).map_err(|error| {
-        let invalid_start_offset = error.valid_up_to();
-        let invalid_end_offset = error
-            .error_len()
-            .map_or(source_bytes.len(), |invalid_byte_count| {
-                invalid_start_offset + invalid_byte_count
-            });
-        crate::format_source_diagnostic(
-            Some(path),
-            &source_bytes,
-            invalid_start_offset,
-            invalid_end_offset,
-            "invalid UTF-8",
-        )
-    })?;
-
-    let parsed_source = source_syntax::parse_text(source_text).map_err(|error| {
-        let (message, span) = match error {
-            SourceParseError::Lex { message, span } | SourceParseError::Parse { message, span } => {
-                (message, span)
-            }
-        };
-        crate::format_source_diagnostic(Some(path), &source_bytes, span.start, span.end, &message)
-    })?;
-
-    let formatter_tokens =
-        stream::FormatterTokenStream::from_source_tokens(source_text, &parsed_source.tokens);
-    let formatted_source = printer::print(&formatter_tokens, &FormatRules::default());
+    let source_text = crate::read_source(path)?;
+    let formatted_source = format_source(&source_text, Some(path))?;
     if formatted_source == source_text {
         return Ok(FormatOutcome::Unchanged);
     }
-    verify::verify_tokens_and_comments_preserved(&formatter_tokens, &formatted_source)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
 
     if !check {
         std::fs::write(path, formatted_source.as_bytes())

@@ -74,21 +74,34 @@ pub(crate) fn format_source_diagnostic(
 
 /// Check the named file's syntax without resolving imports.
 pub fn parse_file(path: &Path) -> Result<(), String> {
+    let source = read_source(path)?;
+    parse_source(&source, Some(path)).map(|_| ())
+}
+
+fn read_source(path: &Path) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let text = std::str::from_utf8(&bytes).map_err(|error| {
-        let start = error.valid_up_to();
-        let end = error
+    String::from_utf8(bytes).map_err(|error| {
+        let bytes = error.as_bytes();
+        let invalid = error.utf8_error();
+        let start = invalid.valid_up_to();
+        let end = invalid
             .error_len()
             .map_or(bytes.len(), |length| start + length);
-        format_source_diagnostic(Some(path), &bytes, start, end, "invalid UTF-8")
-    })?;
-    parse_text(text).map(|_| ()).map_err(|error| {
+        format_source_diagnostic(Some(path), bytes, start, end, "invalid UTF-8")
+    })
+}
+
+fn parse_source<'text>(
+    text: &'text str,
+    path: Option<&Path>,
+) -> Result<source_syntax::ParsedText<'text>, String> {
+    parse_text(text).map_err(|error| {
         let (message, span) = match error {
             SourceParseError::Lex { message, span } | SourceParseError::Parse { message, span } => {
                 (message, span)
             }
         };
-        format_source_diagnostic(Some(path), &bytes, span.start, span.end, &message)
+        format_source_diagnostic(path, text.as_bytes(), span.start, span.end, &message)
     })
 }
 

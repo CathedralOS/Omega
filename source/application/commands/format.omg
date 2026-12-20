@@ -6,7 +6,9 @@
 // off-stack in OS virtual memory (`VirtualMemoryHost`) so the command runs
 // cleanly under Linux's default 8 MiB stack limit (`ulimit -s 8192`).
 
+use parsed_file.omg as parsed;
 use read_file.omg as input;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {cli_options}/subcommands.omg as tokens;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -33,6 +35,7 @@ const MAX_PENDING_DIR_BYTES: u64 = 524288u64;
 public domain FormatScratch::FormatMemory;
 
 public data FormatScratch {
+    parsed_text: |syntax|::ParsedText;
     tokens: [|st|::CodeToken; 131072];
     comments: [|st|::Comment; 16384];
     delim_match: [u32; 131072];
@@ -42,7 +45,7 @@ public data FormatScratch {
     frames: [|pr|::PrintFrame; 32768];
     verify_tokens: [|st|::CodeToken; 131072];
     verify_comments: [|st|::Comment; 16384];
-    out: [u8; 4194304];
+    out: [u8; OUT_BUF_BYTES];
     dir_starts: [u64; 2048];
     dir_lens: [u64; 2048];
     dir_bytes: [u8; 524288];
@@ -209,16 +212,14 @@ machine format_source_bytes(
 ) -> PathFormatStatus
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates? {
-    mutable message: [u8; 1152];
-    transition |src|::validate_source_encoding(source) {
-        |src|::SourceEncoding::Invalid { diagnostic } -> {
-            let length: u64 = |src|::format_parse_diagnostic("", diagnostic, @mutable message[..]);
-            |err|::ErrorConsole::write(path);
-            |err|::ErrorConsole::write_line(@message[0..length]);
-            PathFormatStatus::Error
-        },
-        |src|::SourceEncoding::Valid -> {
+    terminates?
+    crashes? Trap {
+    let query: |parsed|::Query = |parsed|::Query::Syntax;
+    transition {
+        !|parsed|::valid_encoding(query, path, source) -> PathFormatStatus::Error,
+        !|parsed|::parse_in_workspace(query, path, source, @mutable scratch.parsed_text) -> PathFormatStatus::Error,
+        _ -> {
+            mutable message: [u8; 1152];
             let res: |fmt|::FormatResult = |fmt|::format_text_slices(
                 source,
                 |rl|::default_rules(),
@@ -233,8 +234,8 @@ machine format_source_bytes(
                 @mutable scratch.verify_comments[..],
                 @mutable scratch.out[..]
             );
-            transition res.ok {
-                false -> {
+            transition {
+                !res.ok -> {
                     match res.err_code {
                         |fmt|::FMT_ERR_LEX -> {
                             let err_end: u64 = match res.err_pos < source.length {
@@ -272,33 +273,27 @@ machine format_source_bytes(
                     };
                     PathFormatStatus::Error
                 },
-                true -> {
-                    match res.changed {
-                        false -> PathFormatStatus::Ok { any_changed: any_changed },
-                        true ->
-                            match check {
-                                true -> {
-                                    |err|::ErrorConsole::write("needs formatting: ");
-                                    |err|::ErrorConsole::write_line(path);
-                                    PathFormatStatus::Ok { any_changed: true }
-                                },
-                                false -> {
-                                    transition res.out_len <= OUT_BUF_BYTES && |bytes|::no_nul(path) {
-                                        false -> {
-                                            |err|::ErrorConsole::write(path);
-                                            |err|::ErrorConsole::write_line(": invalid formatted output or path");
-                                            PathFormatStatus::Error
-                                        },
-                                        true ->
-                                            match blocks? write_formatted_file(path, @scratch.out[0u64..res.out_len]) {
-                                                true -> PathFormatStatus::Ok { any_changed: true },
-                                                false -> PathFormatStatus::Error
-                                            }
-                                    }
-                                }
-                            }
+                res.out_len > scratch.out.length -> {
+                    |err|::ErrorConsole::write_line("omega: invalid formatted output length");
+                    PathFormatStatus::Error
+                },
+                !res.changed -> PathFormatStatus::Ok { any_changed: any_changed },
+                !|parsed|::parse_in_workspace(query, path, @scratch.out[..res.out_len], @mutable scratch.parsed_text) -> PathFormatStatus::Error,
+                check -> {
+                    |err|::ErrorConsole::write("needs formatting: ");
+                    |err|::ErrorConsole::write_line(path);
+                    PathFormatStatus::Ok { any_changed: true }
+                },
+                !|bytes|::no_nul(path) -> {
+                    |err|::ErrorConsole::write(path);
+                    |err|::ErrorConsole::write_line(": invalid formatted output or path");
+                    PathFormatStatus::Error
+                },
+                _ ->
+                    match blocks? write_formatted_file(path, @scratch.out[..res.out_len]) {
+                        true -> PathFormatStatus::Ok { any_changed: true },
+                        false -> PathFormatStatus::Error
                     }
-                }
             }
         }
     }

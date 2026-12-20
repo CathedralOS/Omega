@@ -71,7 +71,40 @@ machine read_error(
     |err|::ErrorConsole::write_line(|errors|::message(kind, "could not read source file"));
 }
 
+// Callers retain the syntax page. Formatting reuses it for each input and
+// for checking the printed text before writing.
 machine parse_in_workspace(
+    query: Query,
+    path: @[u8],
+    bytes: @[u8],
+    parsed: @mutable |syntax|::ParsedText
+) -> bool
+    reaches |process|::StandardError
+    crashes? Trap {
+    transition |syntax|::parse_text(bytes, parsed) {
+        |syntax|::ParseResult::Complete -> true,
+        |syntax|::ParseResult::Lex { error } -> {
+            mutable reason: [u8; 128];
+            let count: u64 = |lexer|::error_message(bytes, error, @mutable reason[..]);
+            report(query, path, bytes, error.span_start, error.span_end, @reason[0..count])
+        },
+        |syntax|::ParseResult::Parse { error } -> {
+            mutable reason: [u8; 1024];
+            let count: u64 = |expected|::error_message(bytes, error, @mutable reason[..]);
+            report(query, path, bytes, error.start, error.end, @reason[0..count])
+        },
+        |syntax|::ParseResult::TokenCapacity -> {
+            |err|::ErrorConsole::write_line("omega: source exceeds hosted token storage");
+            (false)
+        },
+        |syntax|::ParseResult::Incomplete -> {
+            |err|::ErrorConsole::write_line("omega: source declaration parsing is incomplete");
+            (false)
+        }
+    }
+}
+
+machine inspect_in_slots(
     query: Query,
     path: @[u8],
     bytes: @[u8],
@@ -79,35 +112,14 @@ machine parse_in_workspace(
 ) -> bool
     reaches |process|::StandardOutput + |process|::StandardError
     crashes? Trap {
-    transition slots.length > 0 {
-        false -> allocation_failed(),
-        true -> {
-            transition |syntax|::parse_text(bytes, @mutable slots[0]) {
-                |syntax|::ParseResult::Complete ->
-                    match query {
-                        Query::Syntax -> true,
-                        Query::BuildProfiles -> |profiles|::list(path, bytes, @slots[0].roots)
-                    },
-                |syntax|::ParseResult::Lex { error } -> {
-                    mutable reason: [u8; 128];
-                    let count: u64 = |lexer|::error_message(bytes, error, @mutable reason[..]);
-                    report(query, path, bytes, error.span_start, error.span_end, @reason[0..count])
-                },
-                |syntax|::ParseResult::Parse { error } -> {
-                    mutable reason: [u8; 1024];
-                    let count: u64 = |expected|::error_message(bytes, error, @mutable reason[..]);
-                    report(query, path, bytes, error.start, error.end, @reason[0..count])
-                },
-                |syntax|::ParseResult::TokenCapacity -> {
-                    |err|::ErrorConsole::write_line("omega: source exceeds hosted token storage");
-                    (false)
-                },
-                |syntax|::ParseResult::Incomplete -> {
-                    |err|::ErrorConsole::write_line("omega: source declaration parsing is incomplete");
-                    (false)
-                }
+    transition {
+        slots.length == 0 -> allocation_failed(),
+        !parse_in_workspace(query, path, bytes, @mutable slots[0]) -> false,
+        _ ->
+            match query {
+                Query::Syntax -> true,
+                Query::BuildProfiles -> |profiles|::list(path, bytes, @slots[0].roots)
             }
-        }
     }
 }
 
@@ -137,7 +149,7 @@ machine parse_valid_source(
                 |vm|::VirtualMemoryResult::Failed { code } -> allocation_failed(),
                 |vm|::VirtualMemoryResult::Ok { extent } -> {
                     mutable storage: |run|::Run<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText> in |run|::Run::Live<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText> = |run|::Run::initialize_zeroed::<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText>(move extent);
-                    let success: bool = parse_in_workspace(
+                    let success: bool = inspect_in_slots(
                         query,
                         path,
                         bytes,
@@ -160,6 +172,18 @@ machine parse_bytes(
     reaches |process|::StandardOutput + |process|::StandardError + |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
+    transition valid_encoding(query, path, bytes) {
+        true -> parse_valid_source(query, path, bytes),
+        false -> false
+    }
+}
+
+machine valid_encoding(
+    query: Query,
+    path: @[u8],
+    bytes: @[u8]
+) -> bool
+    reaches |process|::StandardError {
     mutable message: [u8; 1152];
     transition |src|::validate_source_encoding(bytes) {
         |src|::SourceEncoding::Invalid { diagnostic } -> {
@@ -177,9 +201,7 @@ machine parse_bytes(
             };
             (false)
         },
-        |src|::SourceEncoding::Valid -> {
-            parse_valid_source(query, path, bytes)
-        }
+        |src|::SourceEncoding::Valid -> true
     }
 }
 
