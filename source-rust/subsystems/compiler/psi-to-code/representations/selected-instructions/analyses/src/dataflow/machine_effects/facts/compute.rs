@@ -798,8 +798,20 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::Store8Frame { .. } => MachineSemanticKind::Store8Frame,
         SelectedInstructionKind::Store16Frame { .. } => MachineSemanticKind::Store16Frame,
         SelectedInstructionKind::Store32Frame { .. } => MachineSemanticKind::Store32Frame,
+        SelectedInstructionKind::PackedLoad256Frame { .. } => {
+            MachineSemanticKind::PackedLoad256Frame
+        }
+        SelectedInstructionKind::PackedLoad512Frame { .. } => {
+            MachineSemanticKind::PackedLoad512Frame
+        }
         SelectedInstructionKind::PackedLoad128Frame { .. } => {
             MachineSemanticKind::PackedLoad128Frame
+        }
+        SelectedInstructionKind::PackedStore256Frame { .. } => {
+            MachineSemanticKind::PackedStore256Frame
+        }
+        SelectedInstructionKind::PackedStore512Frame { .. } => {
+            MachineSemanticKind::PackedStore512Frame
         }
         SelectedInstructionKind::PackedStore128Frame { .. } => {
             MachineSemanticKind::PackedStore128Frame

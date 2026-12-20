@@ -10,7 +10,7 @@ const MAX_WIDE_PARAMETERS_PER_BLOCK: usize = 8;
 /// The scalar type of every `VECTOR256` register this pass creates. A promoted
 /// register holds 32 raw bytes of lanes, so it carries an unsigned 256-bit type:
 /// Stage 07 reads the width from this type when it spills the register, and a
-/// 256-bit width selects a 32-byte `PackedStore256`/`PackedLoad256` spill slot.
+/// 256-bit width selects a 32-byte spill slot.
 pub(super) fn packed_vec256_scalar_type() -> ScalarType {
     ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 256).expect("u256 integer type"))
 }
@@ -23,6 +23,8 @@ pub(super) fn is_vec256_instruction(kind: &SelectedInstructionKind) -> bool {
         | Kind::PackedStore256Indexed { .. }
         | Kind::PackedLoad256 { .. }
         | Kind::PackedStore256 { .. }
+        | Kind::PackedLoad256Frame { .. }
+        | Kind::PackedStore256Frame { .. }
         | Kind::PackedMaterializeZero256
         | Kind::PackedBroadcastGpr256 { .. }
         | Kind::PackedBroadcastLoad64To256 { .. }
@@ -443,6 +445,8 @@ pub(super) fn is_vec256_instruction(kind: &SelectedInstructionKind) -> bool {
         | Kind::PackedStoreInteger512 { .. }
         | Kind::PackedLoad512 { .. }
         | Kind::PackedStore512 { .. }
+        | Kind::PackedLoad512Frame { .. }
+        | Kind::PackedStore512Frame { .. }
         | Kind::PackedCopy512Reg
         | Kind::PackedUnpackLowBytesU8x16Reg
         | Kind::PackedUnpackHighBytesU8x16Reg

@@ -307,6 +307,151 @@ fn evex_vl_doubles_usable_xmm_homes_only_with_the_required_proof() {
 }
 
 #[test]
+fn wide_vector_pressure_uses_one_operand_frame_transfers() {
+    use target::{X86FeatureSet, X86TargetFeature};
+    let environment = environment();
+    let keys = environment.selected_keys();
+    let address = keys.frame_address.unwrap();
+    let pointer_class = environment.constraint(address).unwrap().operands[0].class;
+    let place = PlaceId::new(1).unwrap();
+    let array = LocalStorageSlotId::Structural {
+        operation: OperationId::new(1).unwrap(),
+        place,
+    };
+    let victim = VirtualRegisterId(1);
+    let spill = LocalStorageSlotId::Spill { register: victim };
+    let slot = slot_of(spill);
+    for (bits, count, feature, load, store, expected_load, expected_store) in [
+        (
+            256,
+            17,
+            X86TargetFeature::Avx2,
+            keys.packed_load_256.unwrap(),
+            keys.packed_store_256.unwrap(),
+            SelectedInstructionKind::PackedLoad256Frame {
+                slot,
+                byte_offset: 0,
+            },
+            SelectedInstructionKind::PackedStore256Frame {
+                slot,
+                byte_offset: 0,
+            },
+        ),
+        (
+            512,
+            33,
+            X86TargetFeature::Avx512f,
+            keys.packed_load_512.unwrap(),
+            keys.packed_store_512.unwrap(),
+            SelectedInstructionKind::PackedLoad512Frame {
+                slot,
+                byte_offset: 0,
+            },
+            SelectedInstructionKind::PackedStore512Frame {
+                slot,
+                byte_offset: 0,
+            },
+        ),
+    ] {
+        let bytes = u32::from(bits) / 8;
+        let class = environment.constraint(load).unwrap().operands[1].class;
+        let mut body = Body {
+            environment: &environment,
+            instructions: Vec::new(),
+        };
+        body.push(
+            SelectedInstructionKind::FrameAddress {
+                slot: slot_of(array),
+                byte_offset: 0,
+            },
+            address,
+            &[0],
+        );
+        let mut registers = vec![scratch(0, pointer_class, unsigned(64))];
+        for vector in 1..=count {
+            let byte_offset = (vector - 1) * bytes;
+            let kind = if bits == 256 {
+                SelectedInstructionKind::PackedLoad256 { byte_offset }
+            } else {
+                SelectedInstructionKind::PackedLoad512 { byte_offset }
+            };
+            let instruction = body.push(kind, load, &[0, vector]);
+            let mut register = scratch(vector, class, unsigned(bits));
+            register.origin = VirtualRegisterOrigin::AbiTransport {
+                instruction,
+                place,
+                byte_offset,
+            };
+            registers.push(register);
+        }
+        for vector in (1..=count).rev() {
+            let byte_offset = (count - vector) * bytes;
+            let kind = if bits == 256 {
+                SelectedInstructionKind::PackedStore256 { byte_offset }
+            } else {
+                SelectedInstructionKind::PackedStore512 { byte_offset }
+            };
+            body.push(kind, store, &[0, vector]);
+        }
+        let mut selected = program(
+            &environment,
+            vec![SelectedLocalStorageSlot {
+                id: array,
+                byte_size: count * bytes,
+                alignment: 16,
+            }],
+            registers,
+            body,
+            Vec::new(),
+        );
+        let plan = Arc::make_mut(&mut selected.plan);
+        plan.contracts = Arc::new(
+            (*plan.contracts)
+                .clone()
+                .with_x86_deployment_features(X86FeatureSet::from_feature(feature)),
+        );
+        assert!(matches!(
+            assign(&environment, &selected),
+            Err(RegisterHomeError::NoCompatibleHome { .. })
+        ));
+        let spilled = spill_selected_runtime_value(
+            &selected,
+            0,
+            victim,
+            &environment,
+            budget(),
+            &dominance(&selected),
+        )
+        .unwrap();
+        let function = &spilled.selected_plan().functions[0];
+        let home = function
+            .local_storage_slots
+            .iter()
+            .find(|row| row.id == spill)
+            .unwrap();
+        assert_eq!((home.byte_size, home.alignment), (bytes, 16));
+        assert_eq!(
+            crate::spill_cost::candidate_bytes(function),
+            Some(2 * bytes as usize)
+        );
+        let instructions = &function.blocks[0].instructions;
+        assert_eq!(
+            instructions
+                .iter()
+                .filter(|row| matches!(row.kind, SelectedInstructionKind::FrameAddress { .. }))
+                .count(),
+            1
+        );
+        for kind in [expected_store, expected_load] {
+            let transfer = instructions.iter().find(|row| row.kind == kind).unwrap();
+            assert_eq!(transfer.operands.len(), 1);
+            assert!(transfer.clobbers.is_empty());
+        }
+        assign(&environment, &spilled).unwrap();
+    }
+}
+
+#[test]
 fn seventeen_live_packed_vectors_spill_whole_through_a_sixteen_byte_slot() {
     let (environment, selected) = seventeen_live_vectors(unsigned(128));
     assert!(matches!(
@@ -6728,7 +6873,7 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
 }
 
 #[test]
-fn x86_word_and_packed128_spill_across_live_flags_while_packed256_rejects() {
+fn x86_word_and_packed_spills_preserve_live_flags() {
     use operation_evidence::provenance::ValueDefinitionSite;
     use semantic_vocabulary::ValueId;
     let environment = environment();
@@ -6932,8 +7077,7 @@ fn x86_word_and_packed128_spill_across_live_flags_while_packed256_rejects() {
         assign(&environment, &spilled).expect("home assignment succeeds after Packed128 spill");
     }
 
-    // Positive twin 3: 256-bit Packed256 spill uses 16-byte stack alignment (unaligned `vmovups`),
-    // so `FrameAddress` encodes as plain `lea` without `and $-32` and preserves RFLAGS.
+    // A direct unaligned YMM move preserves live flags.
     {
         let mut body = Body {
             environment: &environment,
@@ -7386,11 +7530,13 @@ fn deferred_spill_store_across_live_flags_admits_when_safe_and_refuses_on_early_
         );
         assert!(
             insts.iter().any(|inst| {
-                inst.kind == SelectedInstructionKind::PackedStore256 { byte_offset: 0 }
-                    && inst
-                        .operands
-                        .iter()
-                        .any(|op| op.virtual_register == VirtualRegisterId(1))
+                matches!(
+                    inst.kind,
+                    SelectedInstructionKind::PackedStore256Frame { byte_offset: 0, .. }
+                ) && inst
+                    .operands
+                    .iter()
+                    .any(|op| op.virtual_register == VirtualRegisterId(1))
             }),
             "PackedStore256 spill store must be emitted"
         );

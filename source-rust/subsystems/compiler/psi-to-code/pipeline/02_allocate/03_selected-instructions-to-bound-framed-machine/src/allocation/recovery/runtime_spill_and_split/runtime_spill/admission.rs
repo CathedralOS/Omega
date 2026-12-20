@@ -132,30 +132,29 @@ pub(crate) fn reload(
         None
     };
     let reload_register = VirtualRegisterId(fresh(next_register)?);
-    let address_scratch = if direct_frame_load
-        && (admitted.width == SpillWidth::Packed128 || admitted.direct_float_frame)
-    {
-        admitted
-            .load
-            .operands
-            .get(1)
-            .map(|operand| {
-                Ok::<_, RuntimeSpillError>(VirtualRegister {
-                    id: VirtualRegisterId(fresh(next_register)?),
-                    scalar_type: admitted.address_scalar_type,
-                    class: operand.class,
-                    origin: VirtualRegisterOrigin::InstructionScratch {
-                        instruction: load_instruction,
-                        operand: operand.operand,
-                    },
-                    definition_site: None,
-                    entry_fixed_view: None,
+    let address_scratch =
+        if direct_frame_load && (admitted.width.is_packed() || admitted.direct_float_frame) {
+            admitted
+                .load
+                .operands
+                .get(1)
+                .map(|operand| {
+                    Ok::<_, RuntimeSpillError>(VirtualRegister {
+                        id: VirtualRegisterId(fresh(next_register)?),
+                        scalar_type: admitted.address_scalar_type,
+                        class: operand.class,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: load_instruction,
+                            operand: operand.operand,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    })
                 })
-            })
-            .transpose()?
-    } else {
-        None
-    };
+                .transpose()?
+        } else {
+            None
+        };
     let loaded = carrier_id.unwrap_or(reload_register);
     let restating = convert_instruction.unwrap_or(load_instruction);
     let loaded_operand = if direct_frame_load {
@@ -185,28 +184,14 @@ pub(crate) fn reload(
                 },
                 ([loaded, loaded], 1),
             ),
-            SpillWidth::Packed128 => (
-                SelectedInstructionKind::PackedLoad128Frame {
-                    slot: frame(slot),
-                    byte_offset: 0,
-                },
+            SpillWidth::Packed128 | SpillWidth::Packed256 | SpillWidth::Packed512 => (
+                admitted.width.frame_load(frame(slot)),
                 operand_pair(loaded, address_scratch.as_ref().map(|register| register.id)),
             ),
-            SpillWidth::Packed256 | SpillWidth::Packed512 => {
-                unreachable!("wide vectors require indirect loads")
-            }
         }
     } else {
         let addr_reg = address_register.expect("non-direct reload allocates address register");
-        (
-            match admitted.width {
-                SpillWidth::Word => SelectedInstructionKind::Load64 { byte_offset: 0 },
-                SpillWidth::Packed128 => SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
-                SpillWidth::Packed256 => SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
-                SpillWidth::Packed512 => SelectedInstructionKind::PackedLoad512 { byte_offset: 0 },
-            },
-            ([addr_reg, loaded], 2),
-        )
+        (admitted.width.indirect_load(), ([addr_reg, loaded], 2))
     };
     let mut reload = Reload {
         address_register: address_register.map(|id| VirtualRegister {
@@ -366,10 +351,7 @@ pub(crate) fn store(
                 address: None,
                 store: crate::allocation::rewrites::instruction(
                     store_instruction,
-                    SelectedInstructionKind::PackedStore128Frame {
-                        slot: frame(slot),
-                        byte_offset: 0,
-                    },
+                    admitted.width.frame_store(frame(slot)),
                     admitted.store,
                     &store_registers[..store_reg_len],
                 ),
@@ -407,22 +389,14 @@ pub(crate) fn store(
             store: crate::allocation::rewrites::instruction(
                 store_instruction,
                 match admitted.transfer_kind {
-                    SpillTransferKind::Packed256Indirect => {
-                        SelectedInstructionKind::PackedStore256 { byte_offset: 0 }
-                    }
-                    SpillTransferKind::Packed512Indirect => {
-                        SelectedInstructionKind::PackedStore512 { byte_offset: 0 }
-                    }
-                    SpillTransferKind::Packed128Indirect
-                    | SpillTransferKind::Packed128DirectFrame => {
-                        SelectedInstructionKind::PackedStore128 { byte_offset: 0 }
-                    }
-                    SpillTransferKind::GprWordDirectFrame
+                    SpillTransferKind::PackedIndirect(width) => width.indirect_store(),
+                    SpillTransferKind::PackedDirectFrame(_)
+                    | SpillTransferKind::GprWordDirectFrame
                     | SpillTransferKind::GprWordIndirectLoad
                     | SpillTransferKind::FloatWordDirectFrame
                     | SpillTransferKind::FloatWordCarrierDirectFrame
                     | SpillTransferKind::FloatWordCarrierIndirectLoad => {
-                        unreachable!("word spill does not take packed store branch")
+                        unreachable!("expected indirect packed store")
                     }
                 },
                 admitted.store,

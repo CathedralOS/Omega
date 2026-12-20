@@ -1560,14 +1560,13 @@ fn unwrap_local_spill_reload(
         .selected_keys()
         .load_float64_frame
         .and_then(|key| environment.constraint(key));
-    let packed_load_128_frame = environment
-        .selected_keys()
-        .packed_load_128_frame
-        .and_then(|key| environment.constraint(key));
+    let keys = environment.selected_keys();
     if load64_key.is_none()
         && load64_frame.is_none()
         && load_float64_frame.is_none()
-        && packed_load_128_frame.is_none()
+        && keys.packed_load_128_frame.is_none()
+        && keys.packed_load_256_frame.is_none()
+        && keys.packed_load_512_frame.is_none()
     {
         return register;
     }
@@ -1657,8 +1656,28 @@ fn unwrap_local_spill_reload(
             SelectedInstructionKind::PackedLoad128Frame {
                 slot: FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }),
                 byte_offset: 0,
+            }
+            | SelectedInstructionKind::PackedLoad256Frame {
+                slot: FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }),
+                byte_offset: 0,
+            }
+            | SelectedInstructionKind::PackedLoad512Frame {
+                slot: FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }),
+                byte_offset: 0,
             } => {
-                let Some(row) = packed_load_128_frame else {
+                let (key, width) = match load.kind {
+                    SelectedInstructionKind::PackedLoad128Frame { .. } => {
+                        (keys.packed_load_128_frame, SpillWidth::Packed128)
+                    }
+                    SelectedInstructionKind::PackedLoad256Frame { .. } => {
+                        (keys.packed_load_256_frame, SpillWidth::Packed256)
+                    }
+                    SelectedInstructionKind::PackedLoad512Frame { .. } => {
+                        (keys.packed_load_512_frame, SpillWidth::Packed512)
+                    }
+                    _ => return register,
+                };
+                let Some(row) = key.and_then(|key| environment.constraint(key)) else {
                     return register;
                 };
                 let Some(def_op) = load.operands.first() else {
@@ -1684,10 +1703,7 @@ fn unwrap_local_spill_reload(
                 (
                     load_pos,
                     spill_slot,
-                    SelectedInstructionKind::PackedStore128Frame {
-                        slot: FrameStorageSlotId::Local(spill_slot),
-                        byte_offset: 0,
-                    },
+                    width.frame_store(FrameStorageSlotId::Local(spill_slot)),
                 )
             }
             _ => {
@@ -1763,6 +1779,8 @@ fn unwrap_local_spill_reload(
                     | SelectedInstructionKind::Load64Frame { .. }
                     | SelectedInstructionKind::LoadFloat64Frame { .. }
                     | SelectedInstructionKind::PackedLoad128Frame { .. }
+                    | SelectedInstructionKind::PackedLoad256Frame { .. }
+                    | SelectedInstructionKind::PackedLoad512Frame { .. }
                     | SelectedInstructionKind::PackedLoad128FramePair { .. }
                     | SelectedInstructionKind::AddressOffset { .. }
                     | SelectedInstructionKind::CopyI64
@@ -1794,6 +1812,12 @@ fn unwrap_local_spill_reload(
                     slot: FrameStorageSlotId::Local(other),
                     ..
                 } | SelectedInstructionKind::PackedStore128Frame {
+                    slot: FrameStorageSlotId::Local(other),
+                    ..
+                } | SelectedInstructionKind::PackedStore256Frame {
+                    slot: FrameStorageSlotId::Local(other),
+                    ..
+                } | SelectedInstructionKind::PackedStore512Frame {
                     slot: FrameStorageSlotId::Local(other),
                     ..
                 } | SelectedInstructionKind::PackedStore128FramePair {

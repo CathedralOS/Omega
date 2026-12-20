@@ -1345,6 +1345,16 @@ impl Instruction {
                 mem_disp: None,
                 imm8: None,
             }),
+            Self::VmovdquYmmLoad {
+                destination_ymm,
+                base,
+                disp,
+            } => mem_256(2, 0x6f, destination_ymm, base, disp),
+            Self::VmovdquYmmStore {
+                base,
+                disp,
+                source_ymm,
+            } => mem_256(2, 0x7f, source_ymm, base, disp),
             Self::VmovupsYmmLoad {
                 destination_ymm,
                 base,

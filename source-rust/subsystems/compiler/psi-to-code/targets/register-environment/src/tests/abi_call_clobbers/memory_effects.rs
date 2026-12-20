@@ -82,6 +82,22 @@ fn selected_memory_rules(
             MachineSemanticKind::PackedStore128Frame,
         ),
         (
+            keys.packed_load_256_frame,
+            MachineSemanticKind::PackedLoad256Frame,
+        ),
+        (
+            keys.packed_store_256_frame,
+            MachineSemanticKind::PackedStore256Frame,
+        ),
+        (
+            keys.packed_load_512_frame,
+            MachineSemanticKind::PackedLoad512Frame,
+        ),
+        (
+            keys.packed_store_512_frame,
+            MachineSemanticKind::PackedStore512Frame,
+        ),
+        (
             keys.packed_load_128_frame_pair,
             MachineSemanticKind::PackedLoad128FramePair,
         ),
@@ -459,6 +475,16 @@ fn memory_contract(semantic: MachineSemanticKind) -> MemoryContract {
             uses_stack_pointer: true,
             defines_flags: false,
         },
+        PackedStore256Frame | PackedStore512Frame => MemoryContract {
+            accesses: &[Use],
+            early_clobbers: &[],
+            reads: &[0],
+            writes: &[],
+            memory: MachineMemoryEffect::WriteFrameStorageV1,
+            faulting: true,
+            uses_stack_pointer: true,
+            defines_flags: false,
+        },
         PackedStore128Frame | StoreFloat64Frame => MemoryContract {
             accesses: &[Use, Def],
             early_clobbers: &[],
@@ -469,7 +495,8 @@ fn memory_contract(semantic: MachineSemanticKind) -> MemoryContract {
             uses_stack_pointer: true,
             defines_flags: false,
         },
-        Load8Frame | Load16Frame | Load32Frame | Load64Frame => MemoryContract {
+        Load8Frame | Load16Frame | Load32Frame | Load64Frame | PackedLoad256Frame
+        | PackedLoad512Frame => MemoryContract {
             accesses: &[Def],
             early_clobbers: &[],
             reads: &[],
@@ -686,14 +713,26 @@ fn expected_encoded_memory(
             stack_pointer,
             byte_count: 16,
         },
-        PackedLoad128FramePair => MachineEncodedMemoryEffect::ReadFrameStorageV1 {
+        PackedLoad512Frame => MachineEncodedMemoryEffect::ReadFrameStorageV1 {
             stack_pointer,
-            byte_count: 32,
+            byte_count: 64,
         },
-        PackedStore128FramePair => MachineEncodedMemoryEffect::WriteFrameStorageV1 {
+        PackedStore512Frame => MachineEncodedMemoryEffect::WriteFrameStorageV1 {
             stack_pointer,
-            byte_count: 32,
+            byte_count: 64,
         },
+        PackedLoad256Frame | PackedLoad128FramePair => {
+            MachineEncodedMemoryEffect::ReadFrameStorageV1 {
+                stack_pointer,
+                byte_count: 32,
+            }
+        }
+        PackedStore256Frame | PackedStore128FramePair => {
+            MachineEncodedMemoryEffect::WriteFrameStorageV1 {
+                stack_pointer,
+                byte_count: 32,
+            }
+        }
         AddressOffset | FrameAddress => MachineEncodedMemoryEffect::NoneV1,
         other => panic!("{other:?} is not a selected memory rule"),
     }
@@ -746,6 +785,8 @@ fn expected_size(
             PackedLoad128Frame | PackedStore128Frame | LoadFloat64Frame | StoreFloat64Frame => {
                 resolved(4, 30)
             }
+            PackedLoad256Frame | PackedStore256Frame => resolved(5, 11),
+            PackedLoad512Frame | PackedStore512Frame => resolved(7, 11),
             FrameAddress => resolved(4, 23),
             other => panic!("{other:?} is not a selected memory rule"),
         },
@@ -874,6 +915,12 @@ fn every_selected_memory_rule_binds_the_declared_abi_memory_contract() {
                 assert!(operand.fixed_view.is_none(), "{key:?}");
                 use MachineSemanticKind::*;
                 let expected_class = match semantic {
+                    PackedLoad256Frame | PackedStore256Frame => {
+                        model.view_named("ymm0").unwrap().class
+                    }
+                    PackedLoad512Frame | PackedStore512Frame => {
+                        model.view_named("zmm0").unwrap().class
+                    }
                     PackedLoad128Frame | PackedStore128Frame if position == 0 => vector_class,
                     PackedLoad128FramePair | PackedStore128FramePair if position < 2 => {
                         vector_class

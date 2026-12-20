@@ -1,4 +1,4 @@
-// Encodes and validates stack-frame address, scalar, float64, and 128-bit
+// Encodes and validates stack-frame address, scalar, float64, and
 // packed loads and stores, handling both direct RSP-relative displacements and
 // over-aligned frame slots.
 
@@ -14,6 +14,7 @@ enum FrameAccess {
     FloatStore64,
     PackedLoad128,
     PackedStore128,
+    Wide { width: u8, load: bool },
 }
 
 struct FrameRequest {
@@ -165,11 +166,54 @@ fn parse_request(
             slot,
             byte_offset,
         ),
+        Kind::PackedLoad256Frame { slot, byte_offset } => (
+            Family::PackedLoad256Frame,
+            FrameAccess::Wide {
+                width: 32,
+                load: true,
+            },
+            crate::X86_64_PACKED_LOAD_256_FRAME,
+            slot,
+            byte_offset,
+        ),
+        Kind::PackedStore256Frame { slot, byte_offset } => (
+            Family::PackedStore256Frame,
+            FrameAccess::Wide {
+                width: 32,
+                load: false,
+            },
+            crate::X86_64_PACKED_STORE_256_FRAME,
+            slot,
+            byte_offset,
+        ),
+        Kind::PackedLoad512Frame { slot, byte_offset } => (
+            Family::PackedLoad512Frame,
+            FrameAccess::Wide {
+                width: 64,
+                load: true,
+            },
+            crate::X86_64_PACKED_LOAD_512_FRAME,
+            slot,
+            byte_offset,
+        ),
+        Kind::PackedStore512Frame { slot, byte_offset } => (
+            Family::PackedStore512Frame,
+            FrameAccess::Wide {
+                width: 64,
+                load: false,
+            },
+            crate::X86_64_PACKED_STORE_512_FRAME,
+            slot,
+            byte_offset,
+        ),
         _ => return Err(Error::AlternativeMismatch),
     };
     let is_store = matches!(
         access,
-        FrameAccess::Store { .. } | FrameAccess::FloatStore64 | FrameAccess::PackedStore128
+        FrameAccess::Store { .. }
+            | FrameAccess::FloatStore64
+            | FrameAccess::PackedStore128
+            | FrameAccess::Wide { load: false, .. }
     );
     // `ActivationBase` only allows zero-offset address materialization; stores
     // may never target `ActivationBase` or caller-owned `Incoming` argument slots.
@@ -187,7 +231,8 @@ fn parse_request(
                 return Err(Error::EncodedFormMismatch);
             }
         }
-        FrameAccess::Load { .. }
+        FrameAccess::Wide { .. }
+        | FrameAccess::Load { .. }
         | FrameAccess::Store { .. }
         | FrameAccess::FloatLoad64
         | FrameAccess::FloatStore64
@@ -204,6 +249,12 @@ fn parse_request(
         return Err(Error::AlternativeMismatch);
     }
     let (data_or_addr, scratch) = match access {
+        FrameAccess::Wide { .. } => {
+            let &[vector] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            (vector, None)
+        }
         FrameAccess::Address | FrameAccess::Load { .. } => {
             validate_gpr64_operands(physical, operands)?;
             let &[dst] = operands else {
@@ -306,6 +357,24 @@ fn finish(
             },
             Trap::MayArchitecturalFaultV1,
         ),
+        FrameAccess::Wide { width, load: true } => (
+            vec![],
+            vec![0],
+            MemEff::ReadFrameStorageV1 {
+                stack_pointer,
+                byte_count: u16::from(width),
+            },
+            Trap::MayArchitecturalFaultV1,
+        ),
+        FrameAccess::Wide { width, load: false } => (
+            vec![0],
+            vec![],
+            MemEff::WriteFrameStorageV1 {
+                stack_pointer,
+                byte_count: u16::from(width),
+            },
+            Trap::MayArchitecturalFaultV1,
+        ),
         FrameAccess::PackedLoad128 => (
             vec![],
             vec![0, 1],
@@ -360,6 +429,20 @@ pub fn encode(
     let req = parse_request(physical, kind, alternative, operands)?;
     let disp = i32::try_from(displacement).map_err(|_| Error::MemoryDisplacementOutsideI32)?;
     let bytes = match req.access {
+        FrameAccess::Wide { width, load } => {
+            // A dynamic alignment mask would need a scratch register and change flags.
+            if alignment_bytes != 1 {
+                return Err(Error::EncodedFormMismatch);
+            }
+            crate::frame_protocol::encode_frame_memory_signed(
+                physical,
+                req.data_or_addr,
+                disp,
+                width,
+                load,
+            )
+            .map_err(|_| Error::EncodedFormMismatch)?
+        }
         FrameAccess::Address => {
             if alignment_bytes == 1 {
                 crate::frame_protocol::encode_frame_address_signed(physical, req.data_or_addr, disp)
@@ -454,7 +537,10 @@ pub fn encode(
                 FrameAccess::FloatStore64 => (8, false),
                 FrameAccess::PackedLoad128 => (16, true),
                 FrameAccess::PackedStore128 => (16, false),
-                FrameAccess::Address | FrameAccess::Load { .. } | FrameAccess::Store { .. } => {
+                FrameAccess::Wide { .. }
+                | FrameAccess::Address
+                | FrameAccess::Load { .. }
+                | FrameAccess::Store { .. } => {
                     unreachable!()
                 }
             };

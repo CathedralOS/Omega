@@ -384,6 +384,8 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::Store8Frame
         | MachineSemanticKind::Store16Frame
         | MachineSemanticKind::Store32Frame
+        | MachineSemanticKind::PackedStore256Frame
+        | MachineSemanticKind::PackedStore512Frame
         | MachineSemanticKind::PackedStore128Frame
         | MachineSemanticKind::PackedStore128FramePair
         | MachineSemanticKind::StoreFloat64Frame
@@ -394,6 +396,8 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::Load16Frame
         | MachineSemanticKind::Load32Frame
         | MachineSemanticKind::Load64Frame
+        | MachineSemanticKind::PackedLoad256Frame
+        | MachineSemanticKind::PackedLoad512Frame
         | MachineSemanticKind::PackedLoad128Frame
         | MachineSemanticKind::PackedLoad128FramePair
         | MachineSemanticKind::LoadFloat64Frame
@@ -660,7 +664,11 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::Store8Frame
         | MachineSemanticKind::Store16Frame
         | MachineSemanticKind::Store32Frame
+        | MachineSemanticKind::PackedLoad256Frame
+        | MachineSemanticKind::PackedLoad512Frame
         | MachineSemanticKind::PackedLoad128Frame
+        | MachineSemanticKind::PackedStore256Frame
+        | MachineSemanticKind::PackedStore512Frame
         | MachineSemanticKind::PackedStore128Frame
         | MachineSemanticKind::PackedLoad128FramePair
         | MachineSemanticKind::PackedStore128FramePair

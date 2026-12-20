@@ -1070,6 +1070,16 @@ pub enum Instruction {
         b_xmm: u8,
     },
     Vzeroupper,
+    VmovdquYmmLoad {
+        destination_ymm: u8,
+        base: u8,
+        disp: i32,
+    },
+    VmovdquYmmStore {
+        base: u8,
+        disp: i32,
+        source_ymm: u8,
+    },
     VmovupsYmmLoad {
         destination_ymm: u8,
         base: u8,

@@ -345,7 +345,7 @@ fn emit_cold_store(
                 &vregs[..vreg_len],
             ));
         }
-        SpillTransferKind::Packed128DirectFrame => {
+        SpillTransferKind::PackedDirectFrame(width) => {
             let store_id = SelectedInstructionId(*next_inst);
             *next_inst = next_inst.checked_add(1)?;
             let (vregs, vreg_len) = direct_frame_operands(
@@ -358,17 +358,12 @@ fn emit_cold_store(
             )?;
             out_insts.push(crate::allocation::rewrites::instruction(
                 store_id,
-                SelectedInstructionKind::PackedStore128Frame {
-                    slot: frame_slot,
-                    byte_offset: 0,
-                },
+                width.frame_store(frame_slot),
                 constraints.store,
                 &vregs[..vreg_len],
             ));
         }
-        SpillTransferKind::Packed128Indirect
-        | SpillTransferKind::Packed256Indirect
-        | SpillTransferKind::Packed512Indirect => {
+        SpillTransferKind::PackedIndirect(width) => {
             let addr_inst_id = SelectedInstructionId(*next_inst);
             *next_inst = next_inst.checked_add(1)?;
             let store_id = SelectedInstructionId(*next_inst);
@@ -395,23 +390,7 @@ fn emit_cold_store(
                 constraints.address,
                 &[addr_reg_id],
             ));
-            let kind = match constraints.transfer_kind {
-                SpillTransferKind::Packed128Indirect => {
-                    SelectedInstructionKind::PackedStore128 { byte_offset: 0 }
-                }
-                SpillTransferKind::Packed256Indirect => {
-                    SelectedInstructionKind::PackedStore256 { byte_offset: 0 }
-                }
-                SpillTransferKind::Packed512Indirect => {
-                    SelectedInstructionKind::PackedStore512 { byte_offset: 0 }
-                }
-                SpillTransferKind::GprWordDirectFrame
-                | SpillTransferKind::GprWordIndirectLoad
-                | SpillTransferKind::FloatWordDirectFrame
-                | SpillTransferKind::FloatWordCarrierDirectFrame
-                | SpillTransferKind::FloatWordCarrierIndirectLoad
-                | SpillTransferKind::Packed128DirectFrame => unreachable!(),
-            };
+            let kind = width.indirect_store();
             out_insts.push(crate::allocation::rewrites::instruction(
                 store_id,
                 kind,
@@ -513,7 +492,7 @@ fn emit_cold_reload(
                 &vregs[..vreg_len],
             ));
         }
-        SpillTransferKind::Packed128DirectFrame => {
+        SpillTransferKind::PackedDirectFrame(width) => {
             let load_id = SelectedInstructionId(*next_inst);
             *next_inst = next_inst.checked_add(1)?;
             let (vregs, vreg_len) = direct_frame_operands(
@@ -526,17 +505,12 @@ fn emit_cold_reload(
             )?;
             out_insts.push(crate::allocation::rewrites::instruction(
                 load_id,
-                SelectedInstructionKind::PackedLoad128Frame {
-                    slot: frame_slot,
-                    byte_offset: 0,
-                },
+                width.frame_load(frame_slot),
                 constraints.load,
                 &vregs[..vreg_len],
             ));
         }
-        SpillTransferKind::Packed128Indirect
-        | SpillTransferKind::Packed256Indirect
-        | SpillTransferKind::Packed512Indirect => {
+        SpillTransferKind::PackedIndirect(width) => {
             let addr_inst_id = SelectedInstructionId(*next_inst);
             *next_inst = next_inst.checked_add(1)?;
             let load_id = SelectedInstructionId(*next_inst);
@@ -563,23 +537,7 @@ fn emit_cold_reload(
                 constraints.address,
                 &[addr_reg_id],
             ));
-            let kind = match constraints.transfer_kind {
-                SpillTransferKind::Packed128Indirect => {
-                    SelectedInstructionKind::PackedLoad128 { byte_offset: 0 }
-                }
-                SpillTransferKind::Packed256Indirect => {
-                    SelectedInstructionKind::PackedLoad256 { byte_offset: 0 }
-                }
-                SpillTransferKind::Packed512Indirect => {
-                    SelectedInstructionKind::PackedLoad512 { byte_offset: 0 }
-                }
-                SpillTransferKind::GprWordDirectFrame
-                | SpillTransferKind::GprWordIndirectLoad
-                | SpillTransferKind::FloatWordDirectFrame
-                | SpillTransferKind::FloatWordCarrierDirectFrame
-                | SpillTransferKind::FloatWordCarrierIndirectLoad
-                | SpillTransferKind::Packed128DirectFrame => unreachable!(),
-            };
+            let kind = width.indirect_load();
             out_insts.push(crate::allocation::rewrites::instruction(
                 load_id,
                 kind,
@@ -811,16 +769,11 @@ pub(crate) fn try_split_cold_call_register(
         // register units such as x86-64 condition flags.
         let store_uses_address = matches!(
             constraints.transfer_kind,
-            SpillTransferKind::Packed128Indirect
-                | SpillTransferKind::Packed256Indirect
-                | SpillTransferKind::Packed512Indirect
+            SpillTransferKind::PackedIndirect(_)
         );
         let reload_uses_address = matches!(
             constraints.transfer_kind,
-            SpillTransferKind::GprWordIndirectLoad
-                | SpillTransferKind::Packed128Indirect
-                | SpillTransferKind::Packed256Indirect
-                | SpillTransferKind::Packed512Indirect
+            SpillTransferKind::GprWordIndirectLoad | SpillTransferKind::PackedIndirect(_)
         );
         let mut before_call_clobbers: Vec<RegisterUnitId> = constraints
             .store
@@ -1025,6 +978,68 @@ mod tests {
     };
     use target::NativeTarget;
     use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
+
+    #[test]
+    fn wide_cold_call_transfers_allocate_no_address_registers() {
+        let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let keys = environment.selected_keys();
+        for (width, key) in [
+            (SpillWidth::Packed256, keys.packed_load_256_frame),
+            (SpillWidth::Packed512, keys.packed_load_512_frame),
+        ] {
+            let class = environment.constraint(key.unwrap()).unwrap().operands[0].class;
+            let mut victim = make_vreg(0, class, 0);
+            let bytes = width.slot_shape().0;
+            victim.scalar_type = ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, (bytes * 8) as u16).unwrap(),
+            );
+            let constraints =
+                verify_spill_constraints(&environment, &victim, width, false).unwrap();
+            let slot = LocalStorageSlotId::Spill {
+                register: victim.id,
+            };
+            let mut next_register = 1;
+            let mut next_instruction = 1;
+            let mut registers = Vec::new();
+            let mut instructions = Vec::new();
+            emit_cold_store(
+                &constraints,
+                slot,
+                victim.id,
+                &mut next_instruction,
+                &mut next_register,
+                &mut registers,
+                &mut instructions,
+            )
+            .unwrap();
+            emit_cold_reload(
+                &constraints,
+                slot,
+                victim.id,
+                &mut next_instruction,
+                &mut next_register,
+                &mut registers,
+                &mut instructions,
+            )
+            .unwrap();
+            assert!(registers.is_empty());
+            assert_eq!((next_register, next_instruction), (1, 3));
+            assert_eq!(instructions.len(), 2);
+            for (index, instruction) in instructions.iter().enumerate() {
+                assert_eq!(
+                    instruction.kind.direct_frame_access(),
+                    Some((
+                        FrameStorageSlotId::Local(slot),
+                        index == 0,
+                        0,
+                        bytes as usize
+                    ))
+                );
+                assert_eq!(instruction.operands.len(), 1);
+                assert_eq!(instruction.operands[0].virtual_register, victim.id);
+            }
+        }
+    }
 
     fn unsigned64() -> ScalarType {
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap())

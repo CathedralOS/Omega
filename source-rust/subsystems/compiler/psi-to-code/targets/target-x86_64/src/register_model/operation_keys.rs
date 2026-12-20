@@ -383,6 +383,10 @@ pub const X86_64_LOAD64_FRAME: Key = Key::instruction(1243);
 pub const X86_64_STORE8_FRAME: Key = Key::instruction(1244);
 pub const X86_64_STORE16_FRAME: Key = Key::instruction(1245);
 pub const X86_64_STORE32_FRAME: Key = Key::instruction(1246);
+pub const X86_64_PACKED_LOAD_256_FRAME: Key = Key::instruction(2614);
+pub const X86_64_PACKED_STORE_256_FRAME: Key = Key::instruction(2615);
+pub const X86_64_PACKED_LOAD_512_FRAME: Key = Key::instruction(2616);
+pub const X86_64_PACKED_STORE_512_FRAME: Key = Key::instruction(2617);
 pub const X86_64_PACKED_LOAD_128_FRAME: Key = Key::instruction(1247);
 pub const X86_64_PACKED_STORE_128_FRAME: Key = Key::instruction(1248);
 pub const X86_64_LOAD_FLOAT64_FRAME: Key = Key::instruction(1268);
@@ -510,7 +514,7 @@ pub const X86_64_JUMP: Key = Key::instruction(9);
 
 // @Volatile: every key listed here must have a matching row emitted by
 // `constraint_catalog.rs` or `packed_constraints.rs`, or catalog validation fails.
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 452] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 456] = [
     X86_64_PACKED_CLMUL_XOR_U64X2_REG,
     X86_64_PACKED_CONCAT_U8X8_REG,
     X86_64_PACKED_BIT_SELECT_I16X8_REG,
@@ -866,6 +870,10 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 452] = [
     X86_64_STORE8_FRAME,
     X86_64_STORE16_FRAME,
     X86_64_STORE32_FRAME,
+    X86_64_PACKED_LOAD_256_FRAME,
+    X86_64_PACKED_STORE_256_FRAME,
+    X86_64_PACKED_LOAD_512_FRAME,
+    X86_64_PACKED_STORE_512_FRAME,
     X86_64_PACKED_LOAD_128_FRAME,
     X86_64_PACKED_STORE_128_FRAME,
     X86_64_LOAD_FLOAT64_FRAME,

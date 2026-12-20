@@ -409,12 +409,16 @@ impl MatrixClass {
             }
             Self::Vector128 => {
                 if keys.packed_load_128_frame.is_some() && keys.packed_store_128_frame.is_some() {
-                    SpillTransferKind::Packed128DirectFrame
+                    SpillTransferKind::PackedDirectFrame(
+                        super::runtime_spill::SpillWidth::Packed128,
+                    )
                 } else {
-                    SpillTransferKind::Packed128Indirect
+                    SpillTransferKind::PackedIndirect(super::runtime_spill::SpillWidth::Packed128)
                 }
             }
-            Self::Vector256 => SpillTransferKind::Packed256Indirect,
+            Self::Vector256 => {
+                SpillTransferKind::PackedDirectFrame(super::runtime_spill::SpillWidth::Packed256)
+            }
         }
     }
 }

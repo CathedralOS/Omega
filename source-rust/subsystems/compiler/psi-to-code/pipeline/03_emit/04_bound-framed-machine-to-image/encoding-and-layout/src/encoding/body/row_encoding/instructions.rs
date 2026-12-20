@@ -33,7 +33,11 @@ pub(super) fn encode_address_routed(
                             | SelectedInstructionKind::Store8Frame { .. }
                             | SelectedInstructionKind::Store16Frame { .. }
                             | SelectedInstructionKind::Store32Frame { .. }
+                            | SelectedInstructionKind::PackedLoad256Frame { .. }
+                            | SelectedInstructionKind::PackedLoad512Frame { .. }
                             | SelectedInstructionKind::PackedLoad128Frame { .. }
+                            | SelectedInstructionKind::PackedStore256Frame { .. }
+                            | SelectedInstructionKind::PackedStore512Frame { .. }
                             | SelectedInstructionKind::PackedStore128Frame { .. }
                             | SelectedInstructionKind::LoadFloat64Frame { .. }
                             | SelectedInstructionKind::StoreFloat64Frame { .. }

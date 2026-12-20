@@ -373,7 +373,11 @@ pub fn encode_x86_64_selected_memory_form(
             | Kind::Store8Frame { .. }
             | Kind::Store16Frame { .. }
             | Kind::Store32Frame { .. }
+            | Kind::PackedLoad256Frame { .. }
+            | Kind::PackedLoad512Frame { .. }
             | Kind::PackedLoad128Frame { .. }
+            | Kind::PackedStore256Frame { .. }
+            | Kind::PackedStore512Frame { .. }
             | Kind::PackedStore128Frame { .. }
             | Kind::LoadFloat64Frame { .. }
             | Kind::StoreFloat64Frame { .. }
@@ -438,7 +442,11 @@ pub fn validate_x86_64_selected_memory_form(
             | Kind::Store8Frame { .. }
             | Kind::Store16Frame { .. }
             | Kind::Store32Frame { .. }
+            | Kind::PackedLoad256Frame { .. }
+            | Kind::PackedLoad512Frame { .. }
             | Kind::PackedLoad128Frame { .. }
+            | Kind::PackedStore256Frame { .. }
+            | Kind::PackedStore512Frame { .. }
             | Kind::PackedStore128Frame { .. }
             | Kind::LoadFloat64Frame { .. }
             | Kind::StoreFloat64Frame { .. }

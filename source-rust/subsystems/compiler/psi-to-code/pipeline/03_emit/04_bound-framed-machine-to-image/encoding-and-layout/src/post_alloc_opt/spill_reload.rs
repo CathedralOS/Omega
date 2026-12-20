@@ -807,6 +807,43 @@ fn apply_call_effect(state: &mut SlotState, architecture: Architecture, escape: 
     }
 }
 
+// Decode the canonical packed instruction so EVEX disp8 is scaled exactly once.
+fn classify_wide_frame_move(bytes: &[u8]) -> Option<VexMemEffect> {
+    use isa_x86_64::x86_64_encoding::packed_integer::Instruction;
+    if bytes.first() != Some(&0x62) {
+        return None;
+    }
+    let (instruction, []) = Instruction::decode(bytes)? else {
+        return None;
+    };
+    if let Instruction::LoadIntegerZmm { base: X86_RSP, .. }
+    | Instruction::VmovupsYmmLoad { base: X86_RSP, .. } = instruction
+    {
+        return Some(VexMemEffect::NoneOrLoad);
+    }
+    let (displacement, size) = if let Instruction::StoreIntegerZmm {
+        base: X86_RSP,
+        displacement,
+        ..
+    } = instruction
+    {
+        (displacement, 64)
+    } else if let Instruction::VmovupsYmmStore {
+        base: X86_RSP,
+        disp,
+        ..
+    } = instruction
+    {
+        (disp, 32)
+    } else {
+        return None;
+    };
+    Some(VexMemEffect::StoreSp {
+        offset: i64::from(displacement),
+        size,
+    })
+}
+
 fn step_x86_64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeInfo) {
     if let Some((dst, key)) = match_x86_64_stack_operand(bytes, 0x8b) {
         state.set(usize::from(dst), Some(key));
@@ -843,7 +880,7 @@ fn step_x86_64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeIn
     // even when the scheduler keeps their instruction boundaries fixed.
     let d = super::x86_decode::decode_liveness(bytes);
     if d.is_barrier {
-        match classify_vex_simd_mem(bytes) {
+        match classify_wide_frame_move(bytes).or_else(|| classify_vex_simd_mem(bytes)) {
             Some(VexMemEffect::NoneOrLoad) => return,
             Some(VexMemEffect::StoreSp { offset, size }) => {
                 state.invalidate_overlapping_slot(offset, size);
@@ -1228,6 +1265,39 @@ const fn encode_aarch64_mov_x(dst: u8, src: u8) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wide_frame_stores_invalidate_only_overlapping_words() {
+        let escape = StackEscapeInfo {
+            any_escape: false,
+            unknown_escape: false,
+            non_escaping_ranges: Vec::new(),
+        };
+        for (bytes, start, width) in [
+            (&[0xc5, 0xfe, 0x7f, 0x44, 0x24, 0x40][..], 64, 32),
+            (&[0x62, 0xe1, 0x7e, 0x28, 0x7f, 0x44, 0x24, 0xfe], -64, 32),
+            (&[0x62, 0xf1, 0xfe, 0x48, 0x7f, 0x44, 0x24, 0x02], 128, 64),
+            (
+                &[0x62, 0xf1, 0xfe, 0x48, 0x7f, 0x84, 0x24, 0x30, 0, 0, 0],
+                48,
+                64,
+            ),
+        ] {
+            let mut state = SlotState::EMPTY;
+            for (register, offset) in [start - 8, start, start + width - 8, start + width]
+                .into_iter()
+                .enumerate()
+            {
+                state.set(register, SlotKey::new(offset, 8));
+            }
+            let mut load = bytes.to_vec();
+            load[if bytes[0] == 0xc5 { 2 } else { 4 }] = 0x6f;
+            step_x86_64_bytes(&load, &mut state, &escape);
+            assert_eq!(state.occupied, 0b1111);
+            step_x86_64_bytes(bytes, &mut state, &escape);
+            assert_eq!(state.occupied, 0b1001, "{bytes:x?}");
+        }
+    }
 
     #[test]
     fn canonicalized_non_escaping_ranges_match_linear_scan() {

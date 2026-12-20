@@ -2118,6 +2118,10 @@ fn encoded_effects(
         | S::PackedMinU32x8Reg
         | S::PackedMaxU32x8Reg
         | S::PackedLoad512
+        | S::PackedLoad256Frame
+        | S::PackedStore256Frame
+        | S::PackedLoad512Frame
+        | S::PackedStore512Frame
         | S::PackedLoad256
         | S::PackedStore512
         | S::PackedStore256

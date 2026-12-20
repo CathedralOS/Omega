@@ -1269,7 +1269,23 @@ pub enum SelectedInstructionKind {
         slot: crate::FrameStorageSlotId,
         byte_offset: u32,
     },
+    PackedLoad256Frame {
+        slot: crate::FrameStorageSlotId,
+        byte_offset: u32,
+    },
+    PackedLoad512Frame {
+        slot: crate::FrameStorageSlotId,
+        byte_offset: u32,
+    },
     PackedLoad128Frame {
+        slot: crate::FrameStorageSlotId,
+        byte_offset: u32,
+    },
+    PackedStore256Frame {
+        slot: crate::FrameStorageSlotId,
+        byte_offset: u32,
+    },
+    PackedStore512Frame {
         slot: crate::FrameStorageSlotId,
         byte_offset: u32,
     },
@@ -2141,7 +2157,11 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::Store8Frame { .. }
             | $crate::SelectedInstructionKind::Store16Frame { .. }
             | $crate::SelectedInstructionKind::Store32Frame { .. }
+            | $crate::SelectedInstructionKind::PackedLoad256Frame { .. }
+            | $crate::SelectedInstructionKind::PackedLoad512Frame { .. }
             | $crate::SelectedInstructionKind::PackedLoad128Frame { .. }
+            | $crate::SelectedInstructionKind::PackedStore256Frame { .. }
+            | $crate::SelectedInstructionKind::PackedStore512Frame { .. }
             | $crate::SelectedInstructionKind::PackedStore128Frame { .. }
             | $crate::SelectedInstructionKind::PackedLoad128FramePair { .. }
             | $crate::SelectedInstructionKind::PackedStore128FramePair { .. }

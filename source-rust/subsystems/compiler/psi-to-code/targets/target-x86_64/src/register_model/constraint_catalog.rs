@@ -1,6 +1,6 @@
 // Builds and validates the canonical x86-64 instruction and calling-convention register constraint catalog.
 
-use crate::register_model::physical_model::{GPR64, VECTOR128};
+use crate::register_model::physical_model::{GPR64, VECTOR128, VECTOR256, VECTOR512};
 use crate::register_model::{X86_64_ACCESSOR_READ, X86_64_ACCESSOR_WRITE};
 use crate::register_model::{
     X86_64_ADD_I64, X86_64_ADD_I64_IMMEDIATE, X86_64_ADD_MEM_I64, X86_64_ADDRESS_OFFSET,
@@ -17,9 +17,10 @@ use crate::register_model::{
     X86_64_LOAD16_FRAME, X86_64_LOAD32, X86_64_LOAD32_FRAME, X86_64_LOAD64, X86_64_LOAD64_FRAME,
     X86_64_MATERIALIZE_BOOLEAN, X86_64_MATERIALIZE_I64, X86_64_MICROSOFT_CALL,
     X86_64_MICROSOFT_RETURN, X86_64_MICROSOFT_RETURN_UNIT, X86_64_MULTIPLY_I64,
-    X86_64_PACKED_LOAD_128_FRAME, X86_64_PACKED_STORE_128_FRAME, X86_64_REMAINDER_I64,
-    X86_64_REMAINDER_U64, X86_64_SATURATING_ADD_CLAMPED, X86_64_SATURATING_ADD_U64,
-    X86_64_SATURATING_DIVIDE_SIGNED, X86_64_SATURATING_MULTIPLY_CLAMPED,
+    X86_64_PACKED_LOAD_128_FRAME, X86_64_PACKED_LOAD_256_FRAME, X86_64_PACKED_LOAD_512_FRAME,
+    X86_64_PACKED_STORE_128_FRAME, X86_64_PACKED_STORE_256_FRAME, X86_64_PACKED_STORE_512_FRAME,
+    X86_64_REMAINDER_I64, X86_64_REMAINDER_U64, X86_64_SATURATING_ADD_CLAMPED,
+    X86_64_SATURATING_ADD_U64, X86_64_SATURATING_DIVIDE_SIGNED, X86_64_SATURATING_MULTIPLY_CLAMPED,
     X86_64_SATURATING_MULTIPLY_U64, X86_64_SATURATING_SUBTRACT_CLAMPED,
     X86_64_SATURATING_SUBTRACT_UNSIGNED, X86_64_SCALED_INDEXED_LOAD, X86_64_SCAN_BYTE_SEQUENCE,
     X86_64_SHIFT_I64, X86_64_STORE, X86_64_STORE_ENCODED_SCALAR, X86_64_STORE_FLOAT64_FRAME,
@@ -1067,6 +1068,26 @@ pub fn x86_64_register_constraint_catalog(
                 allocatable(0, Access::Use, GPR64),
                 super::early_clobber(allocatable(1, Access::Def, GPR64)),
             ],
+            units(&["rsp"]),
+        ),
+        (
+            X86_64_PACKED_LOAD_256_FRAME,
+            vec![allocatable(0, Access::Def, VECTOR256)],
+            units(&["rsp"]),
+        ),
+        (
+            X86_64_PACKED_STORE_256_FRAME,
+            vec![allocatable(0, Access::Use, VECTOR256)],
+            units(&["rsp"]),
+        ),
+        (
+            X86_64_PACKED_LOAD_512_FRAME,
+            vec![allocatable(0, Access::Def, VECTOR512)],
+            units(&["rsp"]),
+        ),
+        (
+            X86_64_PACKED_STORE_512_FRAME,
+            vec![allocatable(0, Access::Use, VECTOR512)],
             units(&["rsp"]),
         ),
         (

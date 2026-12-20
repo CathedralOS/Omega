@@ -141,7 +141,11 @@ fn keys() -> SelectedConstraintKeys {
             store8_frame: Some(instruction(1224)),
             store16_frame: Some(instruction(1225)),
             store32_frame: Some(instruction(1226)),
+            packed_load_256_frame: Some(instruction(2614)),
+            packed_load_512_frame: Some(instruction(2616)),
             packed_load_128_frame: Some(instruction(1227)),
+            packed_store_256_frame: Some(instruction(2615)),
+            packed_store_512_frame: Some(instruction(2617)),
             packed_store_128_frame: Some(instruction(1228)),
             packed_load_128_frame_pair: Some(instruction(1263)),
             packed_store_128_frame_pair: Some(instruction(1264)),
@@ -1155,7 +1159,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 682] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 686] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -1911,7 +1915,11 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 682] = [
     (MachineAlternativeFamily::Store8Frame, 572),
     (MachineAlternativeFamily::Store16Frame, 573),
     (MachineAlternativeFamily::Store32Frame, 574),
+    (MachineAlternativeFamily::PackedLoad256Frame, 2006),
+    (MachineAlternativeFamily::PackedLoad512Frame, 2008),
     (MachineAlternativeFamily::PackedLoad128Frame, 575),
+    (MachineAlternativeFamily::PackedStore256Frame, 2007),
+    (MachineAlternativeFamily::PackedStore512Frame, 2009),
     (MachineAlternativeFamily::PackedStore128Frame, 576),
     (MachineAlternativeFamily::LoadFloat64Frame, 628),
     (MachineAlternativeFamily::StoreFloat64Frame, 629),

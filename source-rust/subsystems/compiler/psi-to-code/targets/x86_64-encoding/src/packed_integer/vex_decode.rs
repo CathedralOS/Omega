@@ -1930,6 +1930,16 @@ impl Instruction {
                 base: rm,
                 disp,
             },
+            (true, 1, 2, 0x6f) => Self::VmovdquYmmLoad {
+                destination_ymm: reg,
+                base: rm,
+                disp,
+            },
+            (true, 1, 2, 0x7f) => Self::VmovdquYmmStore {
+                base: rm,
+                disp,
+                source_ymm: reg,
+            },
             (true, 1, 0, 0x10) => Self::VmovupsYmmLoad {
                 destination_ymm: reg,
                 base: rm,

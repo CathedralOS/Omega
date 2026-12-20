@@ -75,6 +75,12 @@ fn is_spill_slot_reload_def(function: &SelectedFunction, victim: &VirtualRegiste
         } | SelectedInstructionKind::PackedLoad128Frame {
             slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
             ..
+        } | SelectedInstructionKind::PackedLoad256Frame {
+            slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
+            ..
+        } | SelectedInstructionKind::PackedLoad512Frame {
+            slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
+            ..
         }
     )
 }

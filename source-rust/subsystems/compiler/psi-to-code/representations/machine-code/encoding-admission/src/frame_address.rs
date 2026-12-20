@@ -1438,6 +1438,78 @@ mod tests {
     }
 
     #[test]
+    fn wide_spill_addresses_use_signed_byte_offsets_and_require_the_entire_slot() {
+        for byte_size in [32, 64] {
+            for start in [0, 48, 8128, 8192, 0x7fff_fff0, 0x8000_0000] {
+                let (mut function, mut frame, mut instruction) = fixture();
+                let local = LocalStorageSlotId::Spill {
+                    register: selected_instructions::VirtualRegisterId(7),
+                };
+                let slot = FrameStorageSlotId::Local(local);
+                let extent = u32::from(byte_size);
+                place_local_slot(&mut function, &mut frame, local, (start, extent, 16));
+                let layout = &mut frame.functions[0];
+                layout.frame_size_bytes = start + u64::from(extent);
+                if start == 0 {
+                    layout.red_zone_resident_bytes = u64::from(extent);
+                }
+                layout.return_address =
+                    machine_code::ReturnAddressFrameCustody::CallerActivationStack {
+                        post_prologue_offset_bytes: layout.frame_size_bytes
+                            - layout.red_zone_resident_bytes,
+                        size_bytes: 8,
+                    };
+                for symbolic in [
+                    Address::LoadFrame {
+                        slot,
+                        byte_offset: 0,
+                        byte_size,
+                    },
+                    Address::StoreFrame {
+                        slot,
+                        byte_offset: 0,
+                        byte_size,
+                    },
+                ] {
+                    instruction.address = Some(Box::new(symbolic));
+                    let result = resolve(&function, Some(&frame), &instruction);
+                    if start > i32::MAX as u64 {
+                        assert!(result.is_err());
+                    } else {
+                        let resolved = result.unwrap().unwrap();
+                        assert_eq!(resolved.frame_alignment_bytes, 1);
+                        assert_eq!(
+                            resolved.displacement,
+                            if start == 0 {
+                                -i64::from(extent)
+                            } else {
+                                start as i64
+                            }
+                        );
+                        validate_address(&function, Some(&frame), &instruction, Some(resolved))
+                            .unwrap();
+                        assert_rejected(
+                            &function,
+                            Some(&frame),
+                            &instruction,
+                            ResolvedPhysicalAddress {
+                                displacement: resolved.displacement + 1,
+                                ..resolved
+                            },
+                        );
+                    }
+                }
+                instruction.address = Some(Box::new(Address::StoreFrame {
+                    slot,
+                    byte_offset: 1,
+                    byte_size,
+                }));
+                assert!(resolve(&function, Some(&frame), &instruction).is_err());
+            }
+        }
+    }
+
+    #[test]
     fn red_zone_resident_slots_resolve_below_the_unadjusted_stack_pointer() {
         let (mut function, mut frame, mut instruction) = fixture();
         let slot = LocalStorageSlotId::Spill {
