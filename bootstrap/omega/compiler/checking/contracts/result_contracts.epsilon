@@ -13582,17 +13582,130 @@ machine OmegaScalarCompiler::prove_exit_place_order(
                 self.parser.expressions[row.item_index].payload2)
             OmegaStatementKind::MatchTest -> match_test(base, cursor, active_edge)
             OmegaStatementKind::MatchOtherwise -> match_otherwise(base, cursor, active_edge, row.item_index)
-            OmegaStatementKind::MatchEnd -> step(base, cursor - 1, active_edge)
-            OmegaStatementKind::LocalData -> step(base, cursor - 1, active_edge)
-            OmegaStatementKind::Call -> step(base, cursor - 1, active_edge)
-            OmegaStatementKind::UnitExpression -> step(base, cursor - 1, active_edge)
-            OmegaStatementKind::Discard -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::MatchEnd -> match_end_slice_post(base, cursor, active_edge, row.item_index)
+            OmegaStatementKind::LocalData -> unit_call_or_step(base, cursor, active_edge)
+            OmegaStatementKind::Call -> unit_call_or_step(base, cursor, active_edge)
+            OmegaStatementKind::UnitExpression -> unit_call_or_step(base, cursor, active_edge)
+            OmegaStatementKind::Discard -> unit_call_or_step(base, cursor, active_edge)
             OmegaStatementKind::ArmResult -> step(base, cursor - 1, active_edge)
             OmegaStatementKind::JoinedResult -> step(base, cursor - 1, active_edge)
             OmegaStatementKind::ArmJoin -> step(base, cursor - 1, active_edge)
             OmegaStatementKind::CaseArmBody -> step(base, cursor - 1, active_edge)
             OmegaStatementKind::Transition -> step(base, cursor - 1, active_edge)
             _ -> 0
+        }
+    }
+    machine unit_call_or_step(base: i32, cursor: i32, active_edge: i32) {
+        transition (lfield >= 0) && (rfield < 0) && (roff == 8) &&
+            (self.immutable_slice_length_cell(state_index, rroot, roff, rfield) == 1) &&
+            (self.prove_assigned_place_slice_order(source, state_index, cursor + 1,
+                lroot, loff, lfield, rroot, strict) == 1) {
+            true -> 1
+            _ -> step(base, cursor - 1, active_edge)
+        }
+    }
+    machine match_end_slice_post(base: i32, cursor: i32, active_edge: i32, mtest: i32) {
+        transition (cursor == before - 1) && (lfield >= 0) && (rfield < 0) && (roff == 8) &&
+            (self.immutable_slice_length_cell(state_index, rroot, roff, rfield) == 1) &&
+            (mtest >= base) && (mtest < base + cursor) &&
+            (self.enclosing_match_edges[mtest] == active_edge) {
+            true -> find_slice_post_otherwise(base, cursor, active_edge, mtest, cursor - 1, -1)
+            _ -> step(base, cursor - 1, active_edge)
+        }
+    }
+    machine find_slice_post_otherwise(base: i32, cursor: i32, active_edge: i32,
+        mtest: i32, scan: i32, found: i32) {
+        transition scan > mtest - base {
+            true -> check_slice_post_otherwise(base, cursor, active_edge, mtest, scan, found,
+                self.parser.statements[base + scan])
+            _ -> finish_slice_post_match(base, cursor, active_edge, mtest, found)
+        }
+    }
+    machine check_slice_post_otherwise(base: i32, cursor: i32, active_edge: i32,
+        mtest: i32, scan: i32, found: i32, srow: OmegaStatementSyntax) {
+        transition srow.kind {
+            OmegaStatementKind::MatchOtherwise -> match_slice_post_otherwise(base, cursor, active_edge,
+                mtest, scan, found, srow.item_index)
+            _ -> find_slice_post_otherwise(base, cursor, active_edge, mtest, scan - 1, found)
+        }
+    }
+    machine match_slice_post_otherwise(base: i32, cursor: i32, active_edge: i32,
+        mtest: i32, scan: i32, found: i32, target_test: i32) {
+        transition target_test == mtest {
+            true -> record_slice_post_otherwise(base, cursor, active_edge, mtest, scan, found)
+            _ -> find_slice_post_otherwise(base, cursor, active_edge, mtest, scan - 1, found)
+        }
+    }
+    machine record_slice_post_otherwise(base: i32, cursor: i32, active_edge: i32,
+        mtest: i32, scan: i32, found: i32) {
+        // Fail closed on matches with more than two arms.
+        transition found < 0 {
+            true -> find_slice_post_otherwise(base, cursor, active_edge, mtest, scan - 1, scan)
+            _ -> step(base, cursor - 1, active_edge)
+        }
+    }
+    machine finish_slice_post_match(base: i32, cursor: i32, active_edge: i32, mtest: i32, other: i32) {
+        transition other > mtest - base {
+            true -> slice_post_true_arm(base, cursor, active_edge, mtest - base, other)
+            _ -> step(base, cursor - 1, active_edge)
+        }
+    }
+    machine slice_post_true_arm(base: i32, cursor: i32, active_edge: i32, test_off: i32, other: i32) {
+        transition test_off + 1 == other {
+            true -> slice_post_true_empty(base, cursor, active_edge, test_off, other)
+            _ -> slice_post_true_nonempty(base, cursor, active_edge, test_off, other)
+        }
+    }
+    machine slice_post_true_empty(base: i32, cursor: i32, active_edge: i32, test_off: i32, other: i32) {
+        transition self.prove_exit_place_order(source, state_index, test_off,
+            lroot, loff, lext, lfield, rroot, roff, rext, rfield, kind, strict) {
+            1 -> slice_post_false_arm(base, cursor, active_edge, test_off, other)
+            _ -> step(base, cursor - 1, active_edge)
+        }
+    }
+    machine slice_post_true_nonempty(base: i32, cursor: i32, active_edge: i32, test_off: i32, other: i32) {
+        transition self.prove_assigned_place_slice_order(source, state_index, other,
+            lroot, loff, lfield, rroot, strict) {
+            1 -> slice_post_false_arm(base, cursor, active_edge, test_off, other)
+            _ -> slice_post_true_unchanged(base, cursor, active_edge, test_off, other)
+        }
+    }
+    machine slice_post_true_unchanged(base: i32, cursor: i32, active_edge: i32, test_off: i32, other: i32) {
+        transition (self.preserves_along_path(state_index, test_off + 1, other, lroot, loff, lext) == 1) &&
+            (self.call_effects.preserves_since(state_index, test_off + 1, other - 1, lroot, loff) == 1) &&
+            (self.prove_exit_place_order(source, state_index, test_off,
+                lroot, loff, lext, lfield, rroot, roff, rext, rfield, kind, strict) == 1) {
+            true -> slice_post_false_arm(base, cursor, active_edge, test_off, other)
+            _ -> step(base, cursor - 1, active_edge)
+        }
+    }
+    machine slice_post_false_arm(base: i32, cursor: i32, active_edge: i32, test_off: i32, other: i32) {
+        transition other + 1 == cursor {
+            true -> slice_post_false_empty(base, cursor, active_edge, test_off)
+            _ -> slice_post_false_nonempty(base, cursor, active_edge, test_off, other)
+        }
+    }
+    machine slice_post_false_empty(base: i32, cursor: i32, active_edge: i32, test_off: i32) {
+        transition self.prove_exit_place_order(source, state_index, test_off,
+            lroot, loff, lext, lfield, rroot, roff, rext, rfield, kind, strict) {
+            1 -> 1
+            _ -> step(base, cursor - 1, active_edge)
+        }
+    }
+    machine slice_post_false_nonempty(base: i32, cursor: i32, active_edge: i32, test_off: i32, other: i32) {
+        transition self.prove_assigned_place_slice_order(source, state_index, cursor,
+            lroot, loff, lfield, rroot, strict) {
+            1 -> 1
+            _ -> slice_post_false_unchanged(base, cursor, active_edge, test_off, other)
+        }
+    }
+    machine slice_post_false_unchanged(base: i32, cursor: i32, active_edge: i32, test_off: i32, other: i32) {
+        transition (self.preserves_along_path(state_index, other + 1, cursor, lroot, loff, lext) == 1) &&
+            (self.call_effects.preserves_since(state_index, other + 1, cursor - 1, lroot, loff) == 1) &&
+            (self.prove_exit_place_order(source, state_index, test_off,
+                lroot, loff, lext, lfield, rroot, roff, rext, rfield, kind, strict) == 1) {
+            true -> 1
+            _ -> step(base, cursor - 1, active_edge)
         }
     }
     machine match_test(base: i32, cursor: i32, active_edge: i32) {

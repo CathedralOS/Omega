@@ -1,0 +1,85 @@
+data StampState [copy] {
+    dense_len: u64;
+    overflow_occupied: u64;
+}
+
+machine insert_into(
+    state: @mutable StampState,
+    stamps: @mutable [u32],
+    overflow: @mutable [u32],
+    id: u32
+) -> bool
+    requires state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length
+    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length {
+    let idx: u64 = id as u64;
+    match idx < stamps.length {
+        true -> {
+            stamps[idx] = id;
+            match idx >= state.dense_len {
+                true -> { state.dense_len = idx + 1u64; true },
+                false -> true
+            }
+        },
+        false -> false
+    }
+}
+
+machine maybe_insert_into(
+    enabled: bool,
+    state: @mutable StampState,
+    stamps: @mutable [u32],
+    overflow: @mutable [u32],
+    id: u32
+)
+    requires state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length
+    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length {
+    match enabled {
+        true -> {
+            _ = insert_into(state, stamps, overflow, id);
+        },
+        false -> {}
+    }
+}
+
+machine seed_step(
+    enabled: bool,
+    state_a: @mutable StampState,
+    stamps_a: @mutable [u32],
+    overflow_a: @mutable [u32],
+    state_b: @mutable StampState,
+    stamps_b: @mutable [u32],
+    overflow_b: @mutable [u32],
+    id: u32,
+    rem: u64
+)
+    requires state_a.dense_len <= stamps_a.length && state_a.overflow_occupied <= overflow_a.length &&
+        state_b.dense_len <= stamps_b.length && state_b.overflow_occupied <= overflow_b.length
+    ensures state_a.dense_len <= stamps_a.length && state_a.overflow_occupied <= overflow_a.length &&
+        state_b.dense_len <= stamps_b.length && state_b.overflow_occupied <= overflow_b.length
+    terminates by rem {
+    transition rem > 0u64 {
+        false -> {},
+        true -> {
+            maybe_insert_into(enabled, state_a, stamps_a, overflow_a, id);
+            maybe_insert_into(enabled, state_b, stamps_b, overflow_b, id);
+            seed_step(enabled, state_a, stamps_a, overflow_a, state_b, stamps_b, overflow_b, id, rem - 1u64)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable state_a: StampState = StampState { dense_len: 0u64, overflow_occupied: 0u64 };
+    mutable stamps_a: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable overflow_a: [u32; 2] = [0u32, 0u32];
+    mutable state_b: StampState = StampState { dense_len: 0u64, overflow_occupied: 0u64 };
+    mutable stamps_b: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable overflow_b: [u32; 2] = [0u32, 0u32];
+    seed_step(false, @mutable state_a, @mutable stamps_a[..], @mutable overflow_a[..],
+        @mutable state_b, @mutable stamps_b[..], @mutable overflow_b[..], 2u32, 1u64);
+    seed_step(true, @mutable state_a, @mutable stamps_a[..], @mutable overflow_a[..],
+        @mutable state_b, @mutable stamps_b[..], @mutable overflow_b[..], 2u32, 2u64);
+    match state_a.dense_len == 3u64 && state_b.dense_len == 3u64 && stamps_a[2] == 2u32 && stamps_b[2] == 2u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

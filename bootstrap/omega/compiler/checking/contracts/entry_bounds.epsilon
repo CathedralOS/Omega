@@ -3536,7 +3536,7 @@ machine OmegaScalarCompiler::prove_assigned_place_slice_order(
     machine inspect(base: i32, cursor: i32, row: OmegaStatementSyntax) {
         transition row.kind {
             OmegaStatementKind::LocalData -> check_local_idx(base, cursor, row.item_index)
-            OmegaStatementKind::Call -> step(base, cursor - 1)
+            OmegaStatementKind::Call -> check_stmt_call(base, cursor, row.item_index)
             OmegaStatementKind::UnitExpression -> check_expr_call(base, cursor, row.item_index)
             OmegaStatementKind::Discard -> check_expr_call(base, cursor, row.item_index)
             OmegaStatementKind::MatchTest -> step(base, cursor - 1)
@@ -3579,71 +3579,88 @@ machine OmegaScalarCompiler::prove_assigned_place_slice_order(
             _ -> step(base, cursor - 1)
         }
     }
-    machine check_call_row(base: i32, cursor: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
-        transition (crow.has_receiver == 0) && (crow.first_argument >= 0) &&
-            (self.result_field_bound_first[callee] >= 0) {
-            true -> call_post_scan(base, cursor, callee, crow, 0)
+    machine check_stmt_call(base: i32, cursor: i32, call_idx: i32) {
+        transition (call_idx >= 0) &&
+            (self.call_effects.preserves_range_since(state_index, cursor + 1, before, root, offset, 8) == 1) &&
+            (self.preserve_entry_place(state_index, before, slot, 8) == 1) {
+            true -> check_stmt_call_row(base, cursor, self.call_targets[base + cursor],
+                self.parser.call_statements[call_idx])
             _ -> step(base, cursor - 1)
         }
     }
-    machine call_post_scan(base: i32, cursor: i32, callee: i32, crow: OmegaCallExpressionSyntax, idx: i32) {
+    machine check_stmt_call_row(base: i32, cursor: i32, callee: i32, cstmt: OmegaCallStatementSyntax) {
+        transition (callee >= 0) && (callee < self.program_state_count()) && (callee < 32768) &&
+            (cstmt.receiver_member_count == 0) && (cstmt.receiver_starts_at_self == 0) &&
+            (cstmt.first_argument >= 0) && (self.result_field_bound_first[callee] >= 0) {
+            true -> call_post_scan(base, cursor, callee, cstmt.first_argument, cstmt.argument_count, 0)
+            _ -> step(base, cursor - 1)
+        }
+    }
+    machine check_call_row(base: i32, cursor: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (crow.has_receiver == 0) && (crow.first_argument >= 0) &&
+            (self.result_field_bound_first[callee] >= 0) {
+            true -> call_post_scan(base, cursor, callee, crow.first_argument, crow.argument_count, 0)
+            _ -> step(base, cursor - 1)
+        }
+    }
+    machine call_post_scan(base: i32, cursor: i32, callee: i32, first_arg: i32, arg_count: i32, idx: i32) {
         transition (idx < self.result_field_bound_count[callee]) &&
             (self.result_field_bound_first[callee] + idx < 16384) {
-            true -> call_post_item(base, cursor, callee, crow, idx,
+            true -> call_post_item(base, cursor, callee, first_arg, arg_count, idx,
                 self.result_field_bounds[self.result_field_bound_first[callee] + idx])
             _ -> step(base, cursor - 1)
         }
     }
-    machine call_post_item(base: i32, cursor: i32, callee: i32, crow: OmegaCallExpressionSyntax,
+    machine call_post_item(base: i32, cursor: i32, callee: i32, first_arg: i32, arg_count: i32,
         idx: i32, b: OmegaResultFieldBound) {
         transition (b.is_slice_len == 31) && (b.outer_field == offset) && (b.field == field) &&
-            (b.strict >= strict) && (b.param_offset >= 0) && (b.param_offset < crow.argument_count) &&
-            (b.guard_value >= 0) && (b.guard_value < crow.argument_count) {
-            true -> call_post_rec(base, cursor, callee, crow, idx,
-                self.parser.call_arguments[crow.first_argument + b.param_offset],
-                self.parser.call_arguments[crow.first_argument + b.guard_value])
-            _ -> call_post_scan(base, cursor, callee, crow, idx + 1)
+            (b.strict >= strict) && (b.param_offset >= 0) && (b.param_offset < arg_count) &&
+            (b.guard_value >= 0) && (b.guard_value < arg_count) {
+            true -> call_post_rec(base, cursor, callee, first_arg, arg_count, idx,
+                self.parser.call_arguments[first_arg + b.param_offset],
+                self.parser.call_arguments[first_arg + b.guard_value])
+            _ -> call_post_scan(base, cursor, callee, first_arg, arg_count, idx + 1)
         }
     }
-    machine call_post_rec(base: i32, cursor: i32, callee: i32, crow: OmegaCallExpressionSyntax,
+    machine call_post_rec(base: i32, cursor: i32, callee: i32, first_arg: i32, arg_count: i32,
         idx: i32, rarg: i32, sarg: i32) {
         transition (rarg >= 0) && (rarg < 65536) && (sarg >= 0) && (sarg < 65536) {
-            true -> call_post_rec_kind(base, cursor, callee, crow, idx, rarg, sarg)
-            _ -> call_post_scan(base, cursor, callee, crow, idx + 1)
+            true -> call_post_rec_kind(base, cursor, callee, first_arg, arg_count, idx, rarg, sarg)
+            _ -> call_post_scan(base, cursor, callee, first_arg, arg_count, idx + 1)
         }
     }
-    machine call_post_rec_kind(base: i32, cursor: i32, callee: i32, crow: OmegaCallExpressionSyntax,
+    machine call_post_rec_kind(base: i32, cursor: i32, callee: i32, first_arg: i32, arg_count: i32,
         idx: i32, rarg: i32, sarg: i32) {
         transition self.value_kinds[rarg] {
             OmegaCheckedValueKind::ForwardedReference ->
-                call_post_rec_slot(base, cursor, callee, crow, idx, self.value_payloads[rarg], sarg)
+                call_post_rec_slot(base, cursor, callee, first_arg, arg_count, idx, self.value_payloads[rarg], sarg)
             OmegaCheckedValueKind::Borrow ->
-                call_post_rec_place(base, cursor, callee, crow, idx, self.value_payloads[rarg], sarg)
+                call_post_rec_place(base, cursor, callee, first_arg, arg_count, idx, self.value_payloads[rarg], sarg)
             OmegaCheckedValueKind::Place ->
-                call_post_rec_place(base, cursor, callee, crow, idx, rarg, sarg)
-            _ -> call_post_scan(base, cursor, callee, crow, idx + 1)
+                call_post_rec_place(base, cursor, callee, first_arg, arg_count, idx, rarg, sarg)
+            _ -> call_post_scan(base, cursor, callee, first_arg, arg_count, idx + 1)
         }
     }
-    machine call_post_rec_slot(base: i32, cursor: i32, callee: i32, crow: OmegaCallExpressionSyntax,
+    machine call_post_rec_slot(base: i32, cursor: i32, callee: i32, first_arg: i32, arg_count: i32,
         idx: i32, rslot: i32, sarg: i32) {
         transition rslot == root {
-            true -> call_post_slice(base, cursor, callee, crow, idx, sarg)
-            _ -> call_post_scan(base, cursor, callee, crow, idx + 1)
+            true -> call_post_slice(base, cursor, callee, first_arg, arg_count, idx, sarg)
+            _ -> call_post_scan(base, cursor, callee, first_arg, arg_count, idx + 1)
         }
     }
-    machine call_post_rec_place(base: i32, cursor: i32, callee: i32, crow: OmegaCallExpressionSyntax,
+    machine call_post_rec_place(base: i32, cursor: i32, callee: i32, first_arg: i32, arg_count: i32,
         idx: i32, place: i32, sarg: i32) {
         transition (place >= 0) && (place < 65536) && (self.place_roots[place] == root) &&
             (self.place_offsets[place] == 0) && (self.place_fields[place] < 0) {
-            true -> call_post_slice(base, cursor, callee, crow, idx, sarg)
-            _ -> call_post_scan(base, cursor, callee, crow, idx + 1)
+            true -> call_post_slice(base, cursor, callee, first_arg, arg_count, idx, sarg)
+            _ -> call_post_scan(base, cursor, callee, first_arg, arg_count, idx + 1)
         }
     }
-    machine call_post_slice(base: i32, cursor: i32, callee: i32, crow: OmegaCallExpressionSyntax,
+    machine call_post_slice(base: i32, cursor: i32, callee: i32, first_arg: i32, arg_count: i32,
         idx: i32, sarg: i32) {
         transition self.arg_forwards_slice(sarg, slot) {
             1 -> 1
-            _ -> call_post_scan(base, cursor, callee, crow, idx + 1)
+            _ -> call_post_scan(base, cursor, callee, first_arg, arg_count, idx + 1)
         }
     }
     machine skip_sibling_arm(base: i32, test_off: i32) {

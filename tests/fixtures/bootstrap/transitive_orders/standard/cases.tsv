@@ -1816,3 +1816,10 @@ pr224_signed_ne_missing_zero_bad	refuse	2	0	ensures result >= 0i64
 pr224_signed_ne_wrong_const_bad	refuse	2	0	ensures result >= 0i64
 pr224_call_post_wrong_slice_bad	refuse	2	0	bad_repack(a, b, cursors, n - 1u64)
 pr224_call_post_clobbered_after_bad	refuse	2	0	bad_repack(a, cursors, n - 1u64)
+pr225_signed_i64_add_sign_split_ok	exit	42
+pr225_unit_match_call_post_slice_ok	exit	42
+pr225_signed_i64_add_missing_upper_bad	refuse	2	0	+ b
+pr225_signed_i64_add_missing_lower_bad	refuse	2	0	+ b
+pr225_unit_match_call_post_clobbered_bad	refuse	2	0	ensures state.dense_len <= stamps.length
+pr225_unit_match_call_post_false_mut_bad	refuse	2	0	ensures state.dense_len <= stamps.length
+pr225_unit_match_call_post_wrong_slice_bad	refuse	2	0	insert_into(state, overflow, stamps, id)
