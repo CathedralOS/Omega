@@ -21,8 +21,6 @@ Use the [sample loop](AGENTS.md#the-sample-loop) for a repair. Find Rust owners 
 
 ## Target-adaptive loop optimization
 
-- **LOOP-OPT-PR3.** Implement 128-to-256 contiguous lane pairing (`Contiguous32`) and an explicit lane-equivalence catalog in `SelectedLoopOptimization`.
-  Acceptance: Portable 128-bit `.omg` loops emit YMM on AVX2, remain narrow without AVX2, and preserve exact Psi/native parity on odd trip counts.
 - **LOOP-OPT-PR4.** Add 2D strided row pairing (`Independent16`) and `InLanes` widening, packing, and shuffle support.
   Acceptance: Representative FIR, transform, and clipping kernels emit paired-row AVX2 with zero cross-lane fixups.
 - **LOOP-OPT-PR5.** Implement the joint width/interleave selector, candidate-local simplifier, and Tier 1-3 register-allocation fidelity.

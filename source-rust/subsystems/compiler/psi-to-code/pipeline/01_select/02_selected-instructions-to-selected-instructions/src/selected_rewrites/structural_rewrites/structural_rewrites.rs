@@ -173,6 +173,11 @@ impl StructuralRewrite {
                     environment,
                     Some(contracts),
                 )?;
+                let _ = crate::selected_rewrites::loop_optimization::optimize_program_loops(
+                    functions,
+                    environment,
+                    Some(contracts),
+                );
                 Ok(Vec::new())
             }
         }
