@@ -513,7 +513,7 @@ fn collect_owned_addresses(
                 | StructuralFieldType::PredicateByteSequence { .. } => {
                     return Err("boundary backing contains a borrowed byte descriptor");
                 }
-                StructuralFieldType::Atomic(_) => {
+                StructuralFieldType::Atomic(_) | StructuralFieldType::AtomicBoundedInteger(_) => {
                     return Err("boundary backing contains an atomic cell");
                 }
                 field => {
