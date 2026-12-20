@@ -13,6 +13,7 @@ public const MAP_OK: u8 = 0u8;
 public const MAP_ERR_INVALID: u8 = 1u8;
 
 public data FinalImageLayout [copy] {
+    stack_size: u64;
     text_address: u64;
     data_address: u64;
     bss_address: u64;
@@ -406,7 +407,18 @@ public machine validate_macho_container_mapping(
                                 has_entry: false,
                                 entry_file_offset: 0u64
                             };
-                            let st: ScanState = scan_cmds(bytes, cmd_count, 0u64, 32u64, cmds_end, page_size, is_dylib, expected_install_name, init);
+                            let st: ScanState = scan_cmds(
+                                bytes,
+                                cmd_count,
+                                0u64,
+                                32u64,
+                                cmds_end,
+                                page_size,
+                                is_dylib,
+                                expected_install_name,
+                                layout.stack_size,
+                                init
+                            );
                             let pagezero_ok: bool = match is_dylib {
                                 true -> !st.pagezero.present,
                                 false -> st.pagezero.present
@@ -431,6 +443,7 @@ public machine validate_macho_container_mapping(
         page_size: u64,
         is_dylib: bool,
         expected_install_name: @[u8],
+        stack_size: u64,
         st: ScanState
     ) -> ScanState
         requires idx <= cmd_count
@@ -479,11 +492,23 @@ public machine validate_macho_container_mapping(
                                         },
                                     0xdu32 -> handle_id_dylib(bytes, cursor, sz, next_cur, is_dylib, expected_install_name, st),
                                     0x80000033u32 -> handle_exports_trie(bytes, cursor, sz, is_dylib, st),
-                                    _ -> handle_singleton(bytes, cmd, cursor, sz, is_dylib, st)
+                                    _ -> handle_singleton(bytes, cmd, cursor, sz, is_dylib, stack_size, st)
                                 };
                                 match !next_st.ok || next_st.dylib_count > idx + 1u64 {
                                     true -> next_st,
-                                    false -> scan_cmds(bytes, cmd_count, idx + 1u64, next_cur, cmds_end, page_size, is_dylib, expected_install_name, next_st)
+                                    false ->
+                                        scan_cmds(
+                                            bytes,
+                                            cmd_count,
+                                            idx + 1u64,
+                                            next_cur,
+                                            cmds_end,
+                                            page_size,
+                                            is_dylib,
+                                            expected_install_name,
+                                            stack_size,
+                                            next_st
+                                        )
                                 }
                             }
                         }
@@ -699,6 +724,7 @@ public machine validate_macho_container_mapping(
             cursor: u64,
             sz: u64,
             is_dylib: bool,
+            stack_size: u64,
             st: ScanState
         ) -> ScanState
             requires sz <= bytes.length && cursor <= bytes.length - sz
@@ -739,7 +765,9 @@ public machine validate_macho_container_mapping(
                                 0u64,
                                 14u64
                             ),
-                        0x80000028u32 -> bytes.length >= 24u64 && cursor <= bytes.length - 24u64 && read_le_u64(bytes, cursor + 16u64) == 0u64,
+                        0x80000028u32 ->
+                            bytes.length >= 24u64 && cursor <= bytes.length - 24u64 && read_le_u64(bytes, cursor + 16u64) == stack_size && (stack_size & 65535) == 0
+                                && stack_size <= 9223372036854775807u64,
                         0x80000022u32 ->
                             match bytes.length >= 24u64 && cursor <= bytes.length - 24u64 {
                                 false -> false,

@@ -47,7 +47,7 @@ public machine test_hosted_loader_and_linux_arguments_all_targets()
     assert_true(lin_x64.status == |he|::STATUS_OK);
     assert_true(lin_x64.op_count == 2u64);
     assert_true(lin_x64.import_count == 0u64);
-    assert_true(lin_x64.call_overhead == 0u64);
+    assert_true(lin_x64.call_overhead == 8u64);
 
     let win_x64: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(
         |he|::TARGET_WINDOWS_X64,

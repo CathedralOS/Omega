@@ -1,0 +1,185 @@
+// Compose reachable physical frames after the final batch. Linux may add a
+// guarded stack switch. Mach-O and PE carry their reserve in the image header.
+use {backend_target}/target_profile.omg as profiles;
+use {native_stack_demand}/model/demand.omg;
+use {native_stack_demand}/model/physical_stack.omg as physical;
+use {native_stack_demand}/model/linux_stack.omg;
+use {encoding_and_layout_entry_encoders}/entry_encoders.omg as enc;
+
+public const FUNCTIONS: u64 = 256;
+public const CALLS: u64 = 1024;
+
+public data Frames {
+    functions: [|physical|::PhysicalStackFunction; FUNCTIONS];
+    calls: [|physical|::PhysicalStackCall; CALLS];
+    current: u64;
+    nodes: [|demand|::VisitNode; FUNCTIONS];
+    stack: [|demand|::DfsFrame; FUNCTIONS];
+    path: [u64; FUNCTIONS];
+    contributors: [u64; FUNCTIONS];
+}
+
+public data Entry [copy] {
+    reserve: u64;
+    ok: bool;
+    offset: u64;
+    length: u64;
+}
+
+// The demand walk expects increasing machine identities. Layout order is
+// independent of identity, so insert the row while retaining its call span.
+public machine begin_function(
+    frames: @mutable Frames,
+    index: u64,
+    machine_id: u64,
+    frame_bytes: u64,
+    call_start: u64
+) -> bool {
+    transition {
+        index >= FUNCTIONS || call_start > CALLS || frame_bytes > 2147483647 -> false,
+        _ -> {
+            let pos: u64 = insert(@mutable frames.functions[..], index, machine_id);
+            transition pos < FUNCTIONS {
+                false -> false,
+                true -> {
+                    frames.current = pos;
+                    frames.functions[pos] = |physical|::PhysicalStackFunction {
+                        machine_id: machine_id,
+                        local: |physical|::local_finite(frame_bytes),
+                        call_start: call_start,
+                        call_count: 0,
+                        foreign_start: 0,
+                        foreign_count: 0
+                    };
+                    true
+                }
+            }
+        }
+    }
+    machine insert(
+        rows: @mutable [|physical|::PhysicalStackFunction],
+        pos: u64,
+        id: u64
+    ) -> u64
+        requires pos < rows.length
+        terminates by pos
+    {
+        transition {
+            pos == 0 -> pos,
+            rows[pos - 1].machine_id <= id -> pos,
+            _ -> {
+                rows[pos] = rows[pos - 1];
+                insert(rows, pos - 1, id)
+            }
+        }
+    }
+}
+
+public machine record_call(
+    frames: @mutable Frames,
+    slot: u64,
+    target: u64,
+    outgoing: u64
+) -> bool {
+    let pos: u64 = frames.current;
+    transition {
+        slot >= CALLS || pos >= FUNCTIONS || outgoing > 2147483647 -> false,
+        _ -> {
+            let row: |physical|::PhysicalStackFunction = frames.functions[pos];
+            let live: u64 = row.local.bytes +% outgoing;
+            transition {
+                row.call_start > slot || row.call_count != slot -| row.call_start || row.call_count >= CALLS || live < outgoing || live > 4294967295 -> false,
+                _ -> {
+                    frames.calls[slot] = |physical|::PhysicalStackCall {
+                        target: target,
+                        owner_id: slot,
+                        caller_live_bytes: live as u32
+                    };
+                    frames.functions[pos].call_count = (slot + 1) -| row.call_start;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine finish(
+    frames: @mutable Frames,
+    functions: u64,
+    calls: u64,
+    root: u64,
+    profile: u8,
+    text: @mutable [u8],
+    length: u64,
+    body: u64
+) -> Entry {
+    let failed: Entry = Entry { reserve: 0, ok: false, offset: 0, length: 0 };
+    transition {
+        length > text.length || body >= length -> failed,
+        functions > FUNCTIONS || calls > CALLS -> failed,
+        _ -> {
+            let foreign: [|physical|::PhysicalForeignStackCall; 0] = [];
+            let callbacks: [u64; 0] = [];
+            let private_entries: [|physical|::PrivateDemandEntry; 0] = [];
+            let peak: |demand|::StackDemandResult = |demand|::derive_physical_stack_demand(
+                root,
+                root,
+                profile as u32,
+                @frames.functions[..functions],
+                @frames.calls[..calls],
+                @foreign [..],
+                @callbacks[..],
+                @private_entries[..],
+                @mutable frames.nodes[..functions],
+                @mutable frames.stack[..functions],
+                @mutable frames.path[..functions],
+                @mutable frames.contributors[..functions]
+            );
+            let target: |profiles|::NativeTarget = |profiles|::profile_native_target(profile, |profiles|::target_linux_x64());
+            transition {
+                peak.status != |demand|::ERR_OK -> failed,
+                target.object_format == |profiles|::FMT_COFF || target.object_format == |profiles|::FMT_MACHO -> {
+                    let reserve: |profiles|::OptU64 = match target.object_format == |profiles|::FMT_COFF {
+                        true -> |profiles|::loader_stack_supply_bytes(target, peak.known_stack_bytes),
+                        false -> |profiles|::macho_stack_size(target, peak.known_stack_bytes)
+                    };
+                    Entry {
+                        ok: reserve.some,
+                        reserve: reserve.value,
+                        length: length,
+                        offset: body
+                    }
+                },
+                profile == |profiles|::PROFILE_LINUX_X64 || profile == |profiles|::PROFILE_LINUX_ARM64 -> {
+                    // This emitter enters by JMP/B and lowers Linux services to direct
+                    // syscalls. Neither adds a return address or opaque host frames.
+                    let backing: |linux_stack|::LinuxStack = |linux_stack|::plan(
+                        peak.known_stack_bytes,
+                        0,
+                        |demand|::stack_demand_requires_host_stack(peak),
+                        |profiles|::POSIX_LOADER_STACK_LIMIT_BYTES,
+                        |profiles|::LOADER_STACK_HEADROOM_BYTES
+                    );
+                    transition {
+                        !backing.ok -> failed,
+                        backing.mapping_bytes == 0 -> Entry { reserve: 0, ok: true, offset: body, length: length },
+                        _ -> {
+                            let arch: u64 = match profile == |profiles|::PROFILE_LINUX_X64 {
+                                true -> |enc|::ARCH_X86_64,
+                                false -> |enc|::ARCH_AARCH64
+                            };
+                            let emitted: |enc|::EncodeResult = |enc|::encode_linux_entry(arch, backing.mapping_bytes, text, length, body);
+                            Entry {
+                                reserve: 0,
+                                ok: emitted.ok,
+                                offset: length,
+                                length: emitted.next_pos
+                            }
+                        }
+                    }
+                },
+                _ -> failed
+            }
+        }
+    }
+}

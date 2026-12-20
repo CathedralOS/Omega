@@ -469,3 +469,19 @@ public machine test_encode_hosted_entry_programs()
         @mutable failures[..]
     ).status == |ee|::HOSTED_ENCODE_ERR_MISSING_FAILURE_LABEL);
 }
+
+public machine test_linux_initial_and_guarded_stacks()
+    satisfies EntryEncodersTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 104];
+    buf[0] = 42;
+    let initial: |ee|::EncodeResult = |ee|::encode_linux_stack(|ee|::ARCH_X86_64, 0, @mutable buf[..], 0);
+    assert_true(initial.ok && initial.next_pos == 0 && buf[0] == 42);
+    let mapped: |ee|::EncodeResult = |ee|::encode_linux_stack(|ee|::ARCH_X86_64, 0x1122334455660000u64, @mutable buf[..], 0);
+    assert_true(mapped.ok && mapped.next_pos == 97 && buf[0] == 0x57 && buf[8] == 0x66 && buf[13] == 0x11 && buf[96] == 0x0b);
+    let arm: |ee|::EncodeResult = |ee|::encode_linux_stack(|ee|::ARCH_AARCH64, 0x1122334455660000u64, @mutable buf[..], 0);
+    assert_true(arm.ok && arm.next_pos == 104 && buf[0] == 0xe0 && buf[8] == 0xc1 && buf[9] == 0xac && buf[17] == 0x24 && buf[103] == 0xd4);
+    assert_true(!|ee|::encode_linux_stack(|ee|::ARCH_X86_64, 65537, @mutable buf[..], 0).ok);
+    assert_true(!|ee|::encode_linux_stack(|ee|::ARCH_AARCH64, 16842752, @mutable buf[..103], 0).ok);
+}

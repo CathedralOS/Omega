@@ -846,13 +846,14 @@ public machine loader_stack_supply_bytes(
     target: NativeTarget,
     frame_bytes: u64
 ) -> OptU64 {
-    transition target.object_format == FMT_ELF || target.object_format == FMT_MACHO {
+    transition target.object_format == FMT_ELF {
         true -> OptU64 { some: true, value: POSIX_LOADER_STACK_LIMIT_BYTES },
         _ -> {
-            transition target.object_format == FMT_COFF || target.object_format == FMT_WASM_MODULE || target.object_format == FMT_WASM_COMPONENT {
+            transition target.object_format == FMT_MACHO || target.object_format == FMT_COFF || target.object_format == FMT_WASM_MODULE || target.object_format == FMT_WASM_COMPONENT {
                 true -> {
-                    let min_reserve: u64 = match target.object_format == FMT_COFF {
-                        true -> WINDOWS_LOADER_STACK_RESERVE_BYTES,
+                    let min_reserve: u64 = match {
+                        target.object_format == FMT_MACHO -> POSIX_LOADER_STACK_LIMIT_BYTES,
+                        target.object_format == FMT_COFF -> WINDOWS_LOADER_STACK_RESERVE_BYTES,
                         _ -> WASM_SHADOW_STACK_RESERVE_BYTES
                     };
                     let max_u64: u64 = 18446744073709551615u64;
@@ -878,6 +879,19 @@ public machine loader_stack_supply_bytes(
                 _ -> OptU64 { some: false, value: 0u64 }
             }
         }
+    }
+}
+
+// A zero LC_MAIN stacksize leaves the loader default in force.
+public machine macho_stack_size(
+    target: NativeTarget,
+    frames: u64
+) -> OptU64 {
+    let supply: OptU64 = loader_stack_supply_bytes(target, frames);
+    transition {
+        target.object_format != FMT_MACHO || !supply.some || supply.value > 9223372036854775807u64 -> OptU64 { some: false, value: 0 },
+        supply.value == POSIX_LOADER_STACK_LIMIT_BYTES -> OptU64 { some: true, value: 0 },
+        _ -> supply
     }
 }
 

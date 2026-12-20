@@ -991,6 +991,7 @@ public machine emit_bound_framed_image_with_pe_imports_into(
                             request.target_architecture,
                             assembled_text,
                             padded_text_bytes,
+                            request.committed_frame_bytes,
                             data_section_bytes,
                             request.bss_size,
                             request.bss_alignment
@@ -1171,7 +1172,12 @@ public machine emit_bound_framed_image_with_pe_imports_into(
                             },
                             false -> {
                                 let macho_arch_isa: u8 = |macho_isa|::macho_isa_from_format(request.object_format, request.target_architecture);
-                                match macho_arch_isa == |macho_isa|::MACHO_ISA_NONE || padded_text_bytes > 67108864u64 || request.bss_size > 67108864u64
+                                let target: |target_profile|::NativeTarget = match request.target_architecture == |target_profile|::ARCH_X86_64 {
+                                    true -> |target_profile|::target_macos_x64(),
+                                    false -> |target_profile|::target_macos_arm64()
+                                };
+                                let reserve: |target_profile|::OptU64 = |target_profile|::macho_stack_size(target, request.committed_frame_bytes);
+                                match !reserve.some || macho_arch_isa == |macho_isa|::MACHO_ISA_NONE || padded_text_bytes > 67108864u64 || request.bss_size > 67108864u64
                                         || request.bss_alignment < 1u64 || request.bss_alignment > 65536u64 || data_section_bytes.length > 67108864u64 {
                                     true -> fail_emission(EMIT_ERR_IMAGE_EMISSION, 2u32, request),
                                     false -> {
@@ -1215,6 +1221,7 @@ public machine emit_bound_framed_image_with_pe_imports_into(
                                             request.bss_size,
                                             request.bss_alignment,
                                             0u64,
+                                            reserve.value,
                                             @empty_bytes[..],
                                             @empty_bytes[..],
                                             0u64,

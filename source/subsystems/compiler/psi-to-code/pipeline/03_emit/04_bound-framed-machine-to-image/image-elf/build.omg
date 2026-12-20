@@ -8,6 +8,8 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/machine-code/stack-demand" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../encoding-and-layout/encoding/entry_encoders" }));
     _ = builder.tests.group::<|etest|::LinkedElfTests::run, |etest|::with_elf_bufs>();
     _ = builder.tests.group::<|etest|::ElfImageTests::run, |etest|::with_elf_bufs>();
 }

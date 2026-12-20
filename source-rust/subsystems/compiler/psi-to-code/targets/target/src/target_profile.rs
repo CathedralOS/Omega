@@ -1019,25 +1019,35 @@ impl NativeTarget {
         }
     }
 
-    /// Stack the operating-system loader gives the initial thread of a hosted
-    /// executable whose checked frames need `frame_bytes`. A Windows image
-    /// declares its own reserve, so it is sized to the frames plus headroom
-    /// and is never below 1 MiB. Linux and macOS give the main thread their
-    /// default limit, whatever the image holds. `None` means the reserve
-    /// overflows.
+    /// ELF arrival uses the default limit. PE, Mach-O and Wasm can
+    /// declare larger reserves in the image, rounded up with headroom.
     pub fn loader_stack_supply_bytes(&self, frame_bytes: u64) -> Option<u64> {
-        match self.object_format {
-            ObjectFormat::AlphaTape => None,
-            ObjectFormat::Coff => frame_bytes
-                .checked_add(LOADER_STACK_HEADROOM_BYTES)?
-                .checked_next_multiple_of(LOADER_STACK_HEADROOM_BYTES)
-                .map(|bytes| bytes.max(WINDOWS_LOADER_STACK_RESERVE_BYTES)),
-            ObjectFormat::WasmModule | ObjectFormat::WasmComponent => frame_bytes
-                .checked_add(LOADER_STACK_HEADROOM_BYTES)?
-                .checked_next_multiple_of(LOADER_STACK_HEADROOM_BYTES)
-                .map(|bytes| bytes.max(WASM_SHADOW_STACK_RESERVE_BYTES)),
-            ObjectFormat::Elf | ObjectFormat::MachO => Some(POSIX_LOADER_STACK_LIMIT_BYTES),
+        let minimum = match self.object_format {
+            ObjectFormat::AlphaTape => return None,
+            ObjectFormat::Elf => return Some(POSIX_LOADER_STACK_LIMIT_BYTES),
+            ObjectFormat::MachO => POSIX_LOADER_STACK_LIMIT_BYTES,
+            ObjectFormat::Coff => WINDOWS_LOADER_STACK_RESERVE_BYTES,
+            ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+                WASM_SHADOW_STACK_RESERVE_BYTES
+            }
+        };
+        frame_bytes
+            .checked_add(LOADER_STACK_HEADROOM_BYTES)?
+            .checked_next_multiple_of(LOADER_STACK_HEADROOM_BYTES)
+            .map(|bytes| bytes.max(minimum))
+    }
+
+    /// LC_MAIN uses zero to retain the native main-thread default.
+    pub fn macho_stack_size(&self, frame_bytes: u64) -> Option<u64> {
+        if self.object_format != ObjectFormat::MachO {
+            return None;
         }
+        let supply = self.loader_stack_supply_bytes(frame_bytes)?;
+        (supply <= i64::MAX as u64).then_some(if supply == POSIX_LOADER_STACK_LIMIT_BYTES {
+            0
+        } else {
+            supply
+        })
     }
 
     pub fn identity_bytes(&self) -> [u8; 18] {

@@ -1,6 +1,9 @@
 // Stage 03 hosted program entry mode, loader stack supply, and private RAM storage planning.
 // 1:1 port of source-rust/.../entry-planning/src/hosted/hosted_program/hosted_program.rs.
 
+use {native_stack_demand}/model/linux_stack.omg;
+use {backend_target}/target_profile.omg as profiles;
+
 public const MODE_OWNED_STACK: u64 = 0u64;
 public const MODE_LOADER_STACK: u64 = 1u64;
 public const MODE_RECEIVER: u64 = 2u64;
@@ -265,103 +268,91 @@ public machine plan_hosted_program_entry(
         || !req.receiver_slot_matches || req.program_profile_id != req.receiver_profile_id);
     let custody_bad: bool = !needed || req.demand_psi_hash != req.program_psi_hash || req.demand_target_key != req.program_target_key || req.demand_entry_machine != selected_entry
         || (req.has_entry_override && req.has_receiver) || receiver_mismatch;
-    match custody_bad {
-        true -> fail_hosted_plan(HOST_STATUS_CUSTODY_MISMATCH),
-        false -> {
-            match req.has_receiver && req.receiver_schema == SCHEMA_LINUX_CLI {
-                true -> {
-                    match check_loader_stack_supply(
-                            req.demand_known_stack_bytes,
-                            req.call_overhead_bytes,
-                            req.has_loader_supply,
-                            req.loader_supply_bytes,
-                            req.loader_headroom_bytes
-                        ) {
-                        false -> fail_hosted_plan(HOST_STATUS_LOADER_STACK_EXCEEDED),
-                        true ->
-                            HostedEntryPlanResult {
-                                status: HOST_STATUS_OK,
-                                mode: MODE_LINUX_ARGUMENTS,
-                                selected_entry: selected_entry,
-                                uses_loader_backing: true,
-                                stack_byte_count: 0u64,
-                                minimum_end: 0u64
-                            }
-                    }
-                },
-                false -> {
-                    match req.has_receiver {
-                        true -> {
-                            let storage: HostedStorageResult = plan_hosted_storage(
-                                req.demand_has_finite_ceiling,
-                                req.demand_ceiling_bytes,
-                                req.call_overhead_bytes,
-                                recipes
-                            );
-                            match storage.status == HOST_STATUS_OK {
-                                false -> fail_hosted_plan(storage.status),
-                                true ->
-                                    HostedEntryPlanResult {
-                                        status: HOST_STATUS_OK,
-                                        mode: MODE_RECEIVER,
-                                        selected_entry: selected_entry,
-                                        uses_loader_backing: false,
-                                        stack_byte_count: storage.stack_byte_count,
-                                        minimum_end: storage.minimum_end
-                                    }
-                            }
+    let arguments: bool = req.has_receiver && req.receiver_schema == SCHEMA_LINUX_CLI;
+    let linux: bool = req.program_profile_id == (|profiles|::PROFILE_LINUX_X64 as u64) || req.program_profile_id == (|profiles|::PROFILE_LINUX_ARM64 as u64);
+    transition {
+        custody_bad || (arguments && !linux) -> fail_hosted_plan(HOST_STATUS_CUSTODY_MISMATCH),
+        !req.has_receiver && req.demand_requires_host_stack && req.program_profile_schema != SCHEMA_HOSTED_APP ->
+            fail_hosted_plan(HOST_STATUS_NEEDS_FREE_UNIT_ENTRY),
+        !req.demand_requires_host_stack && (!req.demand_has_finite_ceiling || req.demand_ceiling_bytes != req.demand_known_stack_bytes) ->
+            fail_hosted_plan(HOST_STATUS_MISSING_FINITE_BOUND),
+        arguments || (!req.has_receiver && linux) -> {
+            let stack: |linux_stack|::LinuxStack = |linux_stack|::plan(
+                req.demand_known_stack_bytes,
+                req.call_overhead_bytes,
+                req.demand_requires_host_stack,
+                req.loader_supply_bytes,
+                req.loader_headroom_bytes
+            );
+            transition {
+                !req.has_loader_supply || !stack.ok -> fail_hosted_plan(HOST_STATUS_LOADER_STACK_EXCEEDED),
+                _ ->
+                    HostedEntryPlanResult {
+                        status: HOST_STATUS_OK,
+                        mode: match arguments {
+                            true -> MODE_LINUX_ARGUMENTS,
+                            false -> MODE_LOADER_STACK
                         },
-                        false -> {
-                            match req.demand_requires_host_stack {
-                                true -> {
-                                    match req.program_profile_schema == SCHEMA_HOSTED_APP {
-                                        false -> fail_hosted_plan(HOST_STATUS_NEEDS_FREE_UNIT_ENTRY),
-                                        true -> {
-                                            match check_loader_stack_supply(
-                                                    req.demand_known_stack_bytes,
-                                                    req.call_overhead_bytes,
-                                                    req.has_loader_supply,
-                                                    req.loader_supply_bytes,
-                                                    req.loader_headroom_bytes
-                                                ) {
-                                                false -> fail_hosted_plan(HOST_STATUS_LOADER_STACK_EXCEEDED),
-                                                true ->
-                                                    HostedEntryPlanResult {
-                                                        status: HOST_STATUS_OK,
-                                                        mode: MODE_LOADER_STACK,
-                                                        selected_entry: selected_entry,
-                                                        uses_loader_backing: true,
-                                                        stack_byte_count: 0u64,
-                                                        minimum_end: 0u64
-                                                    }
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    let storage: HostedStorageResult = plan_hosted_storage(
-                                        req.demand_has_finite_ceiling,
-                                        req.demand_ceiling_bytes,
-                                        req.call_overhead_bytes,
-                                        recipes
-                                    );
-                                    match storage.status == HOST_STATUS_OK {
-                                        false -> fail_hosted_plan(storage.status),
-                                        true ->
-                                            HostedEntryPlanResult {
-                                                status: HOST_STATUS_OK,
-                                                mode: MODE_OWNED_STACK,
-                                                selected_entry: selected_entry,
-                                                uses_loader_backing: false,
-                                                stack_byte_count: storage.stack_byte_count,
-                                                minimum_end: storage.minimum_end
-                                            }
-                                    }
-                                }
-                            }
-                        }
+                        selected_entry: selected_entry,
+                        uses_loader_backing: stack.mapping_bytes == 0,
+                        stack_byte_count: stack.mapping_bytes,
+                        minimum_end: 0
                     }
-                }
+            }
+        },
+        !req.has_receiver && (req.program_profile_id == (|profiles|::PROFILE_MACOS_ARM64 as u64) || req.program_profile_id == (|profiles|::PROFILE_MACOS_X64 as u64)) -> {
+            let target: |profiles|::NativeTarget = |profiles|::profile_native_target(req.program_profile_id as u8, |profiles|::target_linux_x64());
+            let needed: CheckedU64 = checked_add_u64(req.demand_known_stack_bytes, req.call_overhead_bytes);
+            let reserve: |profiles|::OptU64 = |profiles|::macho_stack_size(target, needed.value);
+            transition {
+                !needed.ok || !reserve.some -> fail_hosted_plan(HOST_STATUS_LOADER_STACK_EXCEEDED),
+                _ ->
+                    HostedEntryPlanResult {
+                        status: HOST_STATUS_OK,
+                        mode: MODE_LOADER_STACK,
+                        selected_entry: selected_entry,
+                        uses_loader_backing: true,
+                        stack_byte_count: reserve.value,
+                        minimum_end: 0
+                    }
+            }
+        },
+        !req.has_receiver && req.demand_requires_host_stack -> {
+            match check_loader_stack_supply(
+                    req.demand_known_stack_bytes,
+                    req.call_overhead_bytes,
+                    req.has_loader_supply,
+                    req.loader_supply_bytes,
+                    req.loader_headroom_bytes
+                ) {
+                false -> fail_hosted_plan(HOST_STATUS_LOADER_STACK_EXCEEDED),
+                true ->
+                    HostedEntryPlanResult {
+                        status: HOST_STATUS_OK,
+                        mode: MODE_LOADER_STACK,
+                        selected_entry: selected_entry,
+                        uses_loader_backing: true,
+                        stack_byte_count: 0,
+                        minimum_end: 0
+                    }
+            }
+        },
+        _ -> {
+            let storage: HostedStorageResult = plan_hosted_storage(req.demand_has_finite_ceiling, req.demand_ceiling_bytes, req.call_overhead_bytes, recipes);
+            match storage.status == HOST_STATUS_OK {
+                false -> fail_hosted_plan(storage.status),
+                true ->
+                    HostedEntryPlanResult {
+                        status: HOST_STATUS_OK,
+                        mode: match req.has_receiver {
+                            true -> MODE_RECEIVER,
+                            false -> MODE_OWNED_STACK
+                        },
+                        selected_entry: selected_entry,
+                        uses_loader_backing: false,
+                        stack_byte_count: storage.stack_byte_count,
+                        minimum_end: storage.minimum_end
+                    }
             }
         }
     }

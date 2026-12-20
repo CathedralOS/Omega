@@ -310,7 +310,7 @@ pub fn emit_macho_shared_component(
             image.clone(),
             label,
             isa,
-            Some(&install_name),
+            crate::Container::Dylib(&install_name),
             &shared_exports,
         )
         .map(|emitted| (emitted.bytes, emitted.final_text_bytes))
@@ -351,7 +351,7 @@ pub fn emit_macho_foreign_shared_library(
             image.clone(),
             &code_signature_id,
             isa,
-            Some(&identity),
+            crate::Container::Dylib(&identity),
             &exports,
         )
         .map(|emitted| (emitted.bytes, emitted.final_text_bytes))

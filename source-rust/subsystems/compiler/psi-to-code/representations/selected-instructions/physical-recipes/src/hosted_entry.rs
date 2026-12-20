@@ -81,6 +81,9 @@ pub enum A64Template {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Operation {
+    MapLinuxStack {
+        mapping_bytes: u64,
+    },
     X86Fixed(X86Template),
     X86Reference {
         operation: X86Reference,

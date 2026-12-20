@@ -1,5 +1,5 @@
-// Validates hosted `Unit` entry shims that stay on the OS loader stack when foreign calls
-// require an unbounded host stack, including Windows `ExitProcess` import-thunk relocation checks.
+// Validate the hosted Unit body call and exit, including a possible guarded
+// Linux stack switch or a Windows ExitProcess import-thunk relocation.
 
 use super::UnitEntryForm;
 use diagnostics::Diagnostic;
@@ -11,7 +11,7 @@ fn invalid(reason: &str) -> Diagnostic {
 }
 
 fn require_hosted_entry(artifact: &crate::ObjectArtifact) -> Result<(), Diagnostic> {
-    if artifact.profile().is_none_or(|profile| {
+    if artifact.profile().is_some_and(|profile| {
         profile.program_entry_slot().schema != target::ProgramEntrySchema::HostedApplication
     }) || artifact.physical_entry_binding().is_some()
         || artifact.hosted_receiver_binding().is_some()
@@ -21,7 +21,17 @@ fn require_hosted_entry(artifact: &crate::ObjectArtifact) -> Result<(), Diagnost
     }
     let demand = crate::derive_stack_demand(artifact, artifact.entry)
         .map_err(|error| invalid(&error.to_string()))?;
-    if !demand.requires_host_stack() || demand.ceiling_bytes().is_some() {
+    let binding = artifact
+        .hosted_entry
+        .as_ref()
+        .ok_or_else(|| invalid("missing hosted entry"))?;
+    if demand != binding.context().demand
+        || (demand.requires_host_stack() && artifact.profile().is_none())
+    {
+        return Err(invalid("closure lost its stack demand or hosted contract"));
+    }
+    if artifact.target.object_format == target::ObjectFormat::Coff && !demand.requires_host_stack()
+    {
         return Err(invalid("closure has no hosted foreign-stack demand"));
     }
     Ok(())
@@ -41,12 +51,52 @@ pub(super) fn validate(
     let bytes = text
         .get(start..)
         .ok_or_else(|| invalid("entry span is outside its text"))?;
+    // Linux has no loader continuation. Check the exact sealed stack setup,
+    // then independently verify the relative body call and process exit.
+    let prefix = if artifact.target.object_format == target::ObjectFormat::Elf {
+        let expected = crate::hosted_program::prepare_shim(artifact)?
+            .ok_or_else(|| invalid("missing Linux entry"))?;
+        if expected.shim_bytes != bytes {
+            return Err(invalid("Linux entry instructions changed"));
+        }
+        let binding = artifact
+            .hosted_entry
+            .as_ref()
+            .ok_or_else(|| invalid("missing hosted entry"))?;
+        let [call] = binding.program().fixups.as_slice() else {
+            return Err(invalid("expected a single Linux entry body call"));
+        };
+        let opcode = usize::from(artifact.target == target::NativeTarget::linux_x64());
+        let prefix = call
+            .offset
+            .checked_sub(opcode)
+            .ok_or_else(|| invalid("invalid Linux body call"))?;
+        let mapped = matches!(
+            binding.context().backing,
+            physical_recipes::hosted_program::HostedStackBacking::Linux {
+                stack: machine_code::hosted_entry::LinuxStack::Mapped { .. },
+                ..
+            }
+        );
+        if (prefix != 0) != mapped
+            || call.destination != machine_code::hosted_entry::EntrySymbol::Body
+        {
+            return Err(invalid("Linux entry stack switch disagrees with its plan"));
+        }
+        prefix
+    } else {
+        0
+    };
     if text.get(..start) != Some(artifact.text_bytes.as_slice())
         || !crate::hosted_loader::matches_entry(
             artifact.target,
-            start,
+            start
+                .checked_add(prefix)
+                .ok_or_else(|| invalid("entry prefix overflow"))?,
             artifact.entry_function().text_offset,
-            bytes,
+            bytes
+                .get(prefix..)
+                .ok_or_else(|| invalid("truncated Linux stack setup"))?,
         )
     {
         return Err(invalid("loader stack, call, return or image entry changed"));

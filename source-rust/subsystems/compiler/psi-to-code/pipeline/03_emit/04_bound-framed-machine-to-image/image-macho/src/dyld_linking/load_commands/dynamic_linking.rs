@@ -32,6 +32,7 @@ pub(crate) fn write_macho_load_dylinker_command(output: &mut OutputBuffer) {
 pub(crate) fn write_macho_main_command(
     output: &mut OutputBuffer,
     entry_offset: usize,
+    stack_size: u64,
 ) -> Result<(), Diagnostic> {
     let entry_offset = u64::try_from(entry_offset).map_err(|_| {
         Diagnostic::error("Mach-O LC_MAIN entry offset overflows u64")
@@ -40,7 +41,7 @@ pub(crate) fn write_macho_main_command(
     output.write_u32_le(0x8000_0028); // LC_MAIN
     output.write_u32_le(MACHO_MAIN_COMMAND_SIZE as u32);
     output.write_u64_le(entry_offset);
-    output.write_u64_le(0); // stacksize = 0 (use OS default stack)
+    output.write_u64_le(stack_size);
     Ok(())
 }
 

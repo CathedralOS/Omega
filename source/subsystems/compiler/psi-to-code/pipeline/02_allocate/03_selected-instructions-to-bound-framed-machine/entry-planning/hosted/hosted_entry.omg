@@ -2621,8 +2621,16 @@ public machine plan_hosted_entry(
         false -> {
             let arch: u64 = target_arch(target);
             let call_overhead: u64 = match mode {
-                0u64 -> 0u64,
-                1u64 -> 16u64,
+                0u64 ->
+                    match target == TARGET_LINUX_X64 {
+                        true -> 8u64,
+                        false -> 0u64
+                    },
+                1u64 ->
+                    match target == TARGET_LINUX_X64 {
+                        true -> 24u64,
+                        false -> 16u64
+                    },
                 3u64 -> {
                     match target == TARGET_WINDOWS_X64 {
                         true -> 72u64,

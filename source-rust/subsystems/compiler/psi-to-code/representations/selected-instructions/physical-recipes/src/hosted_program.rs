@@ -36,7 +36,10 @@ pub struct PrivateRamExtent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostedStackBacking<R> {
     Loader,
-    LinuxArguments(R),
+    Linux {
+        arguments: Option<R>,
+        stack: machine_code::hosted_entry::LinuxStack,
+    },
     Owned(HostedStackLayout),
     Receiver {
         receipt: R,
@@ -54,8 +57,8 @@ pub struct HostedProgramContext<R> {
 impl<R> HostedProgramContext<R> {
     pub const fn receiver(&self) -> Option<&R> {
         match &self.backing {
-            HostedStackBacking::Receiver { receipt, .. }
-            | HostedStackBacking::LinuxArguments(receipt) => Some(receipt),
+            HostedStackBacking::Receiver { receipt, .. } => Some(receipt),
+            HostedStackBacking::Linux { arguments, .. } => arguments.as_ref(),
             HostedStackBacking::Loader | HostedStackBacking::Owned(_) => None,
         }
     }

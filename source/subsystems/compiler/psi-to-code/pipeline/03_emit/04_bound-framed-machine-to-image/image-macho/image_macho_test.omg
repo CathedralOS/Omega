@@ -517,7 +517,7 @@ public machine test_macho_load_commands(
     let p4: u64 = |mlc|::write_macho_linkedit_segment(@mutable bufs.cmd_buf[..], p3, 0x100008000u64, 0x8000u64, 0x4000u64, 0x4000u64);
     let p5: u64 = |mlc|::write_macho_uuid_command(@mutable bufs.cmd_buf[..], p4);
     let p6: u64 = |mlc|::write_macho_load_dylinker_command(@mutable bufs.cmd_buf[..], p5);
-    let p7: u64 = |mlc|::write_macho_main_command(@mutable bufs.cmd_buf[..], p6, 0x400u64);
+    let p7: u64 = |mlc|::write_macho_main_command(@mutable bufs.cmd_buf[..], p6, 0x400u64, 0u64);
     let p8: u64 = |mlc|::write_macho_executable_build_version_command(@mutable bufs.cmd_buf[..], p7);
     let p9: u64 = |mlc|::write_macho_symtab_command(@mutable bufs.cmd_buf[..], p8, 0u32, 0u32, 0u32, 0u32);
     let p10: u64 = |mlc|::write_macho_dysymtab_command(@mutable bufs.cmd_buf[..], p9, 0u32);
@@ -872,6 +872,7 @@ public machine test_macho_end_to_end_executable_emission_and_loader_mapping(
         16u64,
         8u64,
         0u64,
+        0u64,
         @bufs.rebase_bytes[0..reb.byte_len],
         @bufs.bind_bytes[0..bind.bytes_written],
         1u64,
@@ -909,6 +910,7 @@ public machine test_macho_end_to_end_executable_emission_and_loader_mapping(
         16u64,
         8u64,
         0u64,
+        9109504u64,
         @bufs.rebase_bytes[0..reb.byte_len],
         @bufs.bind_bytes[0..bind.bytes_written],
         1u64,
@@ -925,6 +927,7 @@ public machine test_macho_end_to_end_executable_emission_and_loader_mapping(
 
     // 1. Validate complete loader mapping (headers, segments, sections, BSS zero-tail, byte equality).
     let layout: |mmap|::FinalImageLayout = |mmap|::FinalImageLayout {
+        stack_size: 9109504,
         text_address: emitted.plan.text_address,
         data_address: emitted.plan.data_address,
         bss_address: emitted.plan.bss_address
@@ -1324,6 +1327,7 @@ public machine test_macho_shared_component_dylib_emission_and_export_validation(
         0u64,
         1u64,
         0u64,
+        0u64,
         @bufs.rebase_bytes[0..0],
         @bufs.bind_bytes[0..0],
         0u64,
@@ -1505,6 +1509,7 @@ public machine test_arm64_16k_code_signature_and_emission(
         0u64,
         4u64,
         0u64,
+        0u64,
         @bufs.rebase_bytes[0..0],
         @bufs.bind_bytes[0..0],
         0u64,
@@ -1520,6 +1525,7 @@ public machine test_arm64_16k_code_signature_and_emission(
     assert_true(exe_a64.status == |memit|::EMIT_OK && exe_a64.bytes_written > 0u64 && exe_a64.bytes_written <= 65536u64);
     assert_true(read_le_u32_test(@bufs.arm64_out[..], 4u64) == 0x0100000cu32); // CPU_TYPE_ARM64
     let map_layout: |mmap|::FinalImageLayout = |mmap|::FinalImageLayout {
+        stack_size: 0,
         text_address: exe_a64.plan.text_address,
         data_address: exe_a64.plan.data_address,
         bss_address: exe_a64.plan.bss_address
@@ -1876,6 +1882,7 @@ public machine test_emit_macho_and_imports_fail_closed(
         0u64,
         4u64,
         4u64,
+        0u64,
         @bufs.rebase_bytes[0..0],
         @bufs.bind_bytes[0..0],
         0u64,
@@ -1898,6 +1905,7 @@ public machine test_emit_macho_and_imports_fail_closed(
         0u64,
         4u64,
         0u64,
+        0u64,
         @bufs.rebase_bytes[0..0],
         @bufs.bind_bytes[0..0],
         0u64,
@@ -1919,6 +1927,7 @@ public machine test_emit_macho_and_imports_fail_closed(
         @bufs.data_bytes[0..0],
         0u64,
         4u64,
+        0u64,
         0u64,
         @bufs.rebase_bytes[0..0],
         @bufs.bind_bytes[0..0],
@@ -1943,6 +1952,7 @@ public machine test_emit_macho_and_imports_fail_closed(
         0u64,
         4u64,
         0u64,
+        0u64,
         @bufs.rebase_bytes[0..0],
         @bufs.bind_bytes[0..0],
         0u64,
@@ -1965,6 +1975,7 @@ public machine test_emit_macho_and_imports_fail_closed(
         @bufs.data_bytes[0..0],
         0u64,
         4u64,
+        0u64,
         0u64,
         @bufs.rebase_bytes[0..0],
         @bufs.bind_bytes[0..0],
@@ -2251,6 +2262,7 @@ public machine test_wired_all_image_macho_entrypoints(
     let empty_imps: [|mfix|::MachoImportPointer; 0] = [];
     assert_true(|m_ep|::macho_validate_loader_fixups(@bad_img[..], @empty_bytes[..], "", @empty_ptrs[..], @empty_imps[..], 2u8, @mutable bufs.fixup_scratch) != |mfix|::FIXUP_OK);
     let lay: |mmap|::FinalImageLayout = |mmap|::FinalImageLayout {
+        stack_size: 0,
         text_address: 0x100000000u64,
         data_address: 0u64,
         bss_address: 0u64
@@ -2336,6 +2348,7 @@ public machine test_wired_all_image_macho_entrypoints(
     );
     assert_true(dylib_emitted.status == |memit|::EMIT_OK && dylib_emitted.bytes_written > 0u64);
     let dylib_layout: |mmap|::FinalImageLayout = |mmap|::FinalImageLayout {
+        stack_size: 0,
         text_address: dylib_emitted.plan.text_address,
         data_address: dylib_emitted.plan.data_address,
         bss_address: dylib_emitted.plan.bss_address
@@ -2750,6 +2763,7 @@ public machine test_macho_lifted_4096_path_install_and_ident_caps(
     assert_true(bytes_eq(@bufs.arm64_out[parsed_long_id.start..parsed_long_id.start + parsed_long_id.len], @bufs.arm64_code[0u64..4200u64]));
 
     let layout_4200: |mmap|::FinalImageLayout = |mmap|::FinalImageLayout {
+        stack_size: 0,
         text_address: dylib_4200.plan.text_address,
         data_address: dylib_4200.plan.data_address,
         bss_address: dylib_4200.plan.bss_address

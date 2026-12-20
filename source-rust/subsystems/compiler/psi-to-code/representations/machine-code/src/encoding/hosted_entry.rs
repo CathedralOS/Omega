@@ -92,3 +92,39 @@ pub struct EncodedHostedEntry {
     pub imports: Vec<target::NormalizedForeignLocator>,
     pub effects: StateEffectsEvidence,
 }
+
+/// Linux process entry either inherits the initial stack or maps a guarded
+/// replacement. The mapping includes the inaccessible low 64 KiB (a whole
+/// number of pages on both x86-64 and AArch64, including 64 KiB kernels).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinuxStack {
+    Initial,
+    Mapped { mapping_bytes: u64 },
+}
+
+impl LinuxStack {
+    pub const GUARD: u64 = 65536;
+
+    /// The foreign contribution remains a hosted obligation. Give it at
+    /// least the original loader budget even at peak Omega frame occupancy.
+    pub fn plan(target: NativeTarget, frames: u64, adapter: u64, hosted: bool) -> Option<Self> {
+        if target != NativeTarget::linux_x64() && target != NativeTarget::linux_arm64() {
+            return None;
+        }
+        let needed = frames.checked_add(adapter)?;
+        let supply = target.loader_stack_supply_bytes(needed)?;
+        let minimum = needed.checked_add(target::LOADER_STACK_HEADROOM_BYTES)?;
+        if minimum <= supply {
+            return Some(Self::Initial);
+        }
+        let usable = if hosted {
+            needed.checked_add(supply)?
+        } else {
+            minimum
+        };
+        let mapping_bytes = usable
+            .checked_add(Self::GUARD)?
+            .checked_next_multiple_of(Self::GUARD)?;
+        (mapping_bytes <= i64::MAX as u64).then_some(Self::Mapped { mapping_bytes })
+    }
+}

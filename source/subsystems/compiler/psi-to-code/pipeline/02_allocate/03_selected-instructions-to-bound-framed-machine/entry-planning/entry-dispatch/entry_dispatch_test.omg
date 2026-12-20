@@ -195,12 +195,12 @@ public machine test_hosted_program_mode_selection_and_loader_headroom()
     assert_eq_u64(loader_bad_res.status, |hp|::HOST_STATUS_LOADER_STACK_EXCEEDED);
 
     // LinuxCliApplication receiver selects LinuxArguments with loader backing.
-    let cli_req: |hp|::HostedEntryRequestSpec = |hp|::HostedEntryRequestSpec {
+    mutable cli_req: |hp|::HostedEntryRequestSpec = |hp|::HostedEntryRequestSpec {
         program_psi_hash: 100u64,
         program_target_key: 1u64,
         program_entry_machine: 1u64,
         program_profile_schema: |hp|::SCHEMA_LINUX_CLI,
-        program_profile_id: 9u64,
+        program_profile_id: 1u64,
         supports_unit_entry: true,
         entry_is_free_unit: false,
         has_entry_override: false,
@@ -216,7 +216,7 @@ public machine test_hosted_program_mode_selection_and_loader_headroom()
         receiver_psi_hash: 100u64,
         receiver_entry_machine: 1u64,
         receiver_slot_matches: true,
-        receiver_profile_id: 9u64,
+        receiver_profile_id: 1u64,
         receiver_schema: |hp|::SCHEMA_LINUX_CLI,
         call_overhead_bytes: 32u64,
         has_loader_supply: true,
@@ -227,6 +227,25 @@ public machine test_hosted_program_mode_selection_and_loader_headroom()
     assert_eq_u64(cli_res.status, |hp|::HOST_STATUS_OK);
     assert_eq_u64(cli_res.mode, |hp|::MODE_LINUX_ARGUMENTS);
     assert_true(cli_res.uses_loader_backing);
+
+    cli_req.loader_supply_bytes = 8388608;
+    cli_req.call_overhead_bytes = 16;
+    cli_req.demand_known_stack_bytes = 8323056;
+    assert_true(|hp|::plan_hosted_program_entry(cli_req, @empty_recipes[..]).uses_loader_backing);
+    cli_req.demand_known_stack_bytes = 8323057;
+    let mapped: |hp|::HostedEntryPlanResult = |hp|::plan_hosted_program_entry(cli_req, @empty_recipes[..]);
+    assert_true(mapped.status == |hp|::HOST_STATUS_OK && !mapped.uses_loader_backing);
+    assert_eq_u64(mapped.mode, |hp|::MODE_LINUX_ARGUMENTS);
+    assert_eq_u64(mapped.stack_byte_count, 16842752);
+    cli_req.demand_known_stack_bytes = 18446744073709551615u64;
+    assert_eq_u64(|hp|::plan_hosted_program_entry(cli_req, @empty_recipes[..]).status, |hp|::HOST_STATUS_LOADER_STACK_EXCEEDED);
+
+    cli_req.demand_requires_host_stack = false;
+    cli_req.demand_known_stack_bytes = 32;
+    assert_eq_u64(|hp|::plan_hosted_program_entry(cli_req, @empty_recipes[..]).status, |hp|::HOST_STATUS_MISSING_FINITE_BOUND);
+    cli_req.demand_has_finite_ceiling = true;
+    cli_req.demand_ceiling_bytes = 32;
+    assert_true(|hp|::plan_hosted_program_entry(cli_req, @empty_recipes[..]).uses_loader_backing);
 
     // Loader stack headroom boundary and overflow/underflow checks.
     assert_true(|hp|::check_loader_stack_supply(0u64, 0u64, true, 65536u64, 65536u64));

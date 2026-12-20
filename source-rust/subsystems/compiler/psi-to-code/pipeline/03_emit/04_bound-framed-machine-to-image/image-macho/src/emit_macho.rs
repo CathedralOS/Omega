@@ -98,8 +98,44 @@ pub fn emit_macho_executable_signed(
     image: FinalImage,
     code_signature_identifier: &str,
 ) -> Result<ExecutableImageOutput, Diagnostic> {
+    emit_macho_program(image, Some(code_signature_identifier), 0)
+}
+
+/// Finalize the stack request before hashing the load commands.
+pub fn emit_macho_program(
+    image: FinalImage,
+    identifier: Option<&str>,
+    stack_size: u64,
+) -> Result<ExecutableImageOutput, Diagnostic> {
     let isa = isa::macho_isa_for(image.target)?;
-    emit_macho_container_contents(image, code_signature_identifier, isa, None, &[])
+    emit_macho_container_contents(
+        image,
+        identifier.unwrap_or(OMEGA_EXECUTABLE_LEAF),
+        isa,
+        Container::Executable { stack_size },
+        &[],
+    )
+}
+
+#[derive(Clone, Copy)]
+enum Container<'a> {
+    Executable { stack_size: u64 },
+    Dylib(&'a dyld_linking::load_commands::MachoDylib),
+}
+
+impl<'a> Container<'a> {
+    fn identity(self) -> Option<&'a dyld_linking::load_commands::MachoDylib> {
+        match self {
+            Self::Executable { .. } => None,
+            Self::Dylib(identity) => Some(identity),
+        }
+    }
+    fn stack_size(self) -> u64 {
+        match self {
+            Self::Executable { stack_size } => stack_size,
+            Self::Dylib(_) => 0,
+        }
+    }
 }
 
 fn macho_emission_error(message: impl Into<String>) -> Diagnostic {
@@ -296,9 +332,10 @@ fn emit_macho_container_contents(
     mut image: FinalImage,
     code_signature_identifier: &str,
     isa: MachoIsa,
-    identity: Option<&dyld_linking::load_commands::MachoDylib>,
+    container: Container<'_>,
     exports: &[image::SharedLibraryExport],
 ) -> Result<ExecutableImageOutput, Diagnostic> {
+    let identity = container.identity();
     if identity.is_some() != !exports.is_empty() {
         return Err(Diagnostic::error(
             "Mach-O container kind differs from its exact export roster",
@@ -450,7 +487,7 @@ fn emit_macho_container_contents(
     write_macho_uuid_command(&mut output);
     write_macho_executable_build_version_command(&mut output);
     if let Some(entry_offset) = entry_offset {
-        write_macho_main_command(&mut output, entry_offset)?;
+        write_macho_main_command(&mut output, entry_offset, container.stack_size())?;
     }
     if let Some(identity) = identity {
         write_macho_id_dylib_command(&mut output, identity)?;
@@ -576,7 +613,7 @@ fn emit_macho_container_contents(
             relocated_data,
             image.memory.bss_size,
             isa,
-            identity,
+            container,
         )?;
         let import_pointers: Vec<_> = import_thunks
             .iter()

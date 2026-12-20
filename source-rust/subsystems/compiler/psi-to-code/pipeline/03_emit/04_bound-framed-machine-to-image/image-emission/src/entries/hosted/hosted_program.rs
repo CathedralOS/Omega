@@ -80,7 +80,43 @@ pub(crate) fn prepare_shim(
     use physical_recipes::hosted_program::HostedStackBacking;
     let (mut object, placed) = match (code.mode, &binding.context().backing) {
         (HostedEntryMode::LoaderStack, HostedStackBacking::Loader)
-        | (HostedEntryMode::LinuxArguments, HostedStackBacking::LinuxArguments(_)) => {
+            if artifact.target.object_format != target::ObjectFormat::Elf =>
+        {
+            (artifact.object.clone(), None)
+        }
+        (
+            HostedEntryMode::LinuxArguments,
+            HostedStackBacking::Linux {
+                arguments: Some(_),
+                stack,
+            },
+        )
+        | (
+            HostedEntryMode::LoaderStack,
+            HostedStackBacking::Linux {
+                arguments: None,
+                stack,
+            },
+        ) => {
+            let demand = &binding.context().demand;
+            let adapter = if code.mode == HostedEntryMode::LinuxArguments {
+                16
+            } else {
+                0
+            } + if artifact.target == target::NativeTarget::linux_x64() {
+                8
+            } else {
+                0
+            };
+            if machine_code::hosted_entry::LinuxStack::plan(
+                artifact.target,
+                demand.known_stack_bytes(),
+                adapter,
+                demand.requires_host_stack(),
+            ) != Some(*stack)
+            {
+                return Err(invalid());
+            }
             (artifact.object.clone(), None)
         }
         (HostedEntryMode::OwnedStack, HostedStackBacking::Owned(layout))

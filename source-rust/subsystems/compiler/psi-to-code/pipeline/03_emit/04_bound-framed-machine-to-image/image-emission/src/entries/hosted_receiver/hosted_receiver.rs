@@ -132,7 +132,10 @@ pub(crate) fn validate_image(
         .context();
     if matches!(
         &context.backing,
-        physical_recipes::hosted_program::HostedStackBacking::LinuxArguments(_)
+        physical_recipes::hosted_program::HostedStackBacking::Linux {
+            arguments: Some(_),
+            ..
+        }
     ) {
         if shim_bytes != expected.shim_bytes.as_slice() {
             return Err(invalid());

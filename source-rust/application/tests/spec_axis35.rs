@@ -258,35 +258,54 @@ fn line_input_stops_at_capacity_and_preserves_the_next_delimiter() {
     );
 }
 
-#[test]
-fn the_last_local_byte_fits_the_loader_stack_before_alignment_steps_up() {
-    let source = include_str!("fixtures/effects_and_resources/accept/entry/main.omg");
-    let plan = streams("macos_arm64");
-    // Inlining shortens the call path. Check both sides of the alignment
-    // step for each path with the same 8 MiB stack and 64 KiB headroom.
-    for (no_opt, last_byte) in [(true, 8_322_824), (false, 8_322_968)] {
-        let build = |length: usize| {
-            let program = source
-                .replace("8322824", &length.to_string())
-                .replace("8322823", &(length - 1).to_string());
-            let scratch = project::stage(
-                "entry-stack",
-                &[("main.omg", &program), ("build.omg", &plan)],
-            );
-            let mut arguments = vec!["build", "--target", "macos_arm64", "--every-validator"];
-            if no_opt {
-                arguments.push("--no-opt");
-            }
-            arguments.push("build.omg");
-            project::omega(scratch.path(), &arguments)
-        };
-        let exact = build(last_byte);
-        assert!(exact.status.success(), "{exact:?}");
-        refused(
-            &build(last_byte + 1),
-            "need 8323088 bytes, but the macos_arm64 loader stack supplies 8388608 bytes and keeps 65536",
-        );
+fn macho_stack_size(image: &[u8]) -> u64 {
+    let word = |offset| u32::from_le_bytes(image[offset..offset + 4].try_into().unwrap());
+    let mut offset = 32;
+    for _ in 0..word(16) {
+        if word(offset) == 0x8000_0028 {
+            return u64::from_le_bytes(image[offset + 16..offset + 24].try_into().unwrap());
+        }
+        offset += word(offset + 4) as usize;
     }
+    panic!("missing LC_MAIN");
+}
+
+#[test]
+fn macos_grows_the_loader_stack_only_when_the_checked_path_exceeds_the_default() {
+    let source = include_str!("fixtures/effects_and_resources/accept/entry/main.omg");
+    let stack = |target: &str, no_opt: bool, length: usize| {
+        let plan = streams(target);
+        let program = source
+            .replace("8322824", &length.to_string())
+            .replace("8322823", &(length - 1).to_string());
+        let scratch = project::stage(
+            "entry-stack",
+            &[("main.omg", &program), ("build.omg", &plan)],
+        );
+        let mut arguments = vec![
+            "build",
+            "--target",
+            target,
+            "--every-validator",
+            "--build-dir",
+            "out",
+        ];
+        if no_opt {
+            arguments.push("--no-opt");
+        }
+        arguments.push("build.omg");
+        let output = project::omega(scratch.path(), &arguments);
+        assert!(output.status.success(), "{output:?}");
+        macho_stack_size(&std::fs::read(scratch.path().join("out/omega-program")).unwrap())
+    };
+    // Inlining shortens the call path. LC_MAIN stays zero at each exact
+    // boundary and requests one extra 64 KiB granule on the next byte.
+    for (no_opt, last_byte) in [(true, 8_322_824), (false, 8_322_968)] {
+        assert_eq!(stack("macos_arm64", no_opt, last_byte), 0);
+        assert_eq!(stack("macos_arm64", no_opt, last_byte + 1), 8_454_144);
+    }
+    assert_eq!(stack("macos_x86_64", false, 4096), 0);
+    assert_eq!(stack("macos_x86_64", false, 9_000_000), 9_109_504);
 }
 
 #[test]

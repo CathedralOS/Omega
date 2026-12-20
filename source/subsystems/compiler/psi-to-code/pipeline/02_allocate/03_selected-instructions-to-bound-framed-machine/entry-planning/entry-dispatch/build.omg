@@ -1,8 +1,11 @@
+use {omega}/build/dependency.omg;
 use entry_dispatch_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "entry_planning_entry_dispatch" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/machine-code/stack-demand" }));
     _ = builder.tests.group::<|test|::EntryDispatchTests::run, |test|::run_entry_dispatch_test>();
 }
