@@ -8,9 +8,9 @@
   (match operator
     (EpsilonLogicalOr EpsilonDeltaShortOnTrue)
     (EpsilonLogicalAnd EpsilonDeltaShortOnFalse)
-    (EpsilonBitOr (EpsilonDeltaEvaluateBoth "EpsilonBitOr"))
-    (EpsilonBitXor (EpsilonDeltaEvaluateBoth "EpsilonBitXor"))
-    (EpsilonBitAnd (EpsilonDeltaEvaluateBoth "EpsilonBitAnd"))
+    (EpsilonBitOr (EpsilonDeltaArithmetic "epsilon_compiled_or"))
+    (EpsilonBitXor (EpsilonDeltaArithmetic "epsilon_compiled_xor"))
+    (EpsilonBitAnd (EpsilonDeltaArithmetic "epsilon_compiled_and"))
     (EpsilonEqual (EpsilonDeltaCompare "eq" 0 0))
     (EpsilonNotEqual (EpsilonDeltaCompare "eq" 0 1))
     (EpsilonLess (EpsilonDeltaCompare "lt" 0 0))
