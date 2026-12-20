@@ -6,18 +6,17 @@ use {omega}/language/core/authority/presentation_authority.omg as presentation;
 use {omega}/language/core/authority/process_authority.omg as streams;
 use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/authority/time_authority.omg as time;
-use {omega}/language/core/memory/unsafe.omg as trust;
+use {omega}/language/core/memory/unsafe.omg;
 use main.omg as app;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Application { name: "window_client" };
-    Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
+    Build::enable_unsafe::<|unsafe|::ForeignCodeExecution>(builder);
     let allowed: [BoundaryServiceReference; 19] = [
         Build::service::<|native_exec|::NativeImageLoad>(builder),
-        Build::service::<|trust|::ForeignCodeExecution>(builder),
-        Build::service::<|presentation|::WindowManagement>(builder),
+        Build::service::<|unsafe|::ForeignCodeExecution>(builder),
         Build::service::<|presentation|::SurfacePresentation>(builder),
         Build::service::<|presentation|::WindowEventObservation>(builder),
         Build::service::<|presentation|::WindowEventDispatch>(builder),
@@ -33,10 +32,11 @@ machine build(
         Build::service::<|streams|::StandardInput>(builder),
         Build::service::<|streams|::StandardOutput>(builder),
         Build::service::<|streams|::ProcessArguments>(builder),
+        Build::service::<|presentation|::WindowManagement>(builder),
         Build::service::<|process|::ProcessExit>(builder)
     ];
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    _ = |dependency|::add(builder, system, @allowed[18..19]);
+    _ = |dependency|::add(builder, system, @allowed[17..19]);
     let window: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "window" });
     _ = |dependency|::add(builder, window, @allowed[..]);
 
@@ -54,6 +54,20 @@ machine build(
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "PostMessageW" }
+        }
+    );
+    Build::bind_native::<|app|::Test::position>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "SetWindowPos" }
+        }
+    );
+    Build::bind_native::<|app|::Test::position>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "SetWindowPos" }
         }
     );
 }
