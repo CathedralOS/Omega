@@ -1004,11 +1004,15 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                 self.guard_slice_term(state, term, slice, slice_offset, bindings, width, other, subject)
             OmegaGuardGoal::IndexedOrder{state, left, right, strictness} ->
                 (strict >= strictness) &&
-                    (((stable_only == 0) && (self.same_index_read(subject, left) == 1)) ||
+                    (((stable_only == 0) &&
+                      ((self.same_index_read(subject, left) == 1) ||
+                       ((self.stable_predicate(state, right) == 1) && (self.same_scalar_place(subject, left) == 1)))) ||
                      ((self.stable_predicate(state, left) == 1) && (self.stable_predicate(state, subject) == 1) &&
                       ((self.same_unsigned_value(subject, left) == 1) || (self.same_scalar_place(subject, left) == 1) ||
                        (self.same_index_read(subject, left) == 1)))) &&
-                    (((stable_only == 0) && (self.same_index_read(other, right) == 1)) ||
+                    (((stable_only == 0) &&
+                      ((self.same_index_read(other, right) == 1) ||
+                       ((self.stable_predicate(state, left) == 1) && (self.same_scalar_place(other, right) == 1)))) ||
                      ((self.stable_predicate(state, right) == 1) && (self.stable_predicate(state, other) == 1) &&
                       ((self.same_unsigned_value(other, right) == 1) || (self.same_scalar_place(other, right) == 1) ||
                        (self.same_index_read(other, right) == 1))))

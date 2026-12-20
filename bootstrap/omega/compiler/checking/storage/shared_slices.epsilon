@@ -1961,6 +1961,50 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
                  (self.statement_arm_indexed_goal(state_index, before, left,
                      OmegaGuardGoal::IndexedOrder(state_index, left, right, strict)) == 1))) {
             true -> 1
+            _ -> indexed_place_right()
+        }
+    }
+    machine indexed_place_right() {
+        transition self.stable_predicate(state_index, left) {
+            1 -> indexed_place_right_kind()
+            _ -> indexed_place_left()
+        }
+    }
+    machine indexed_place_right_kind() {
+        transition self.value_kinds[right] {
+            OmegaCheckedValueKind::Place -> indexed_place_right_check()
+            _ -> indexed_place_left()
+        }
+    }
+    machine indexed_place_right_check() {
+        transition (self.place_roots[right] >= 0) && (self.place_offsets[right] >= 0) &&
+            (self.place_extent[right] > 0) &&
+            (self.statement_arm_goal(state_index, before, self.place_roots[right],
+                self.place_offsets[right], self.place_fields[right], self.place_types[right],
+                OmegaGuardGoal::IndexedOrder(state_index, left, right, strict)) == 1) {
+            true -> 1
+            _ -> indexed_place_left()
+        }
+    }
+    machine indexed_place_left() {
+        transition self.stable_predicate(state_index, right) {
+            1 -> indexed_place_left_kind()
+            _ -> not_equal_strict()
+        }
+    }
+    machine indexed_place_left_kind() {
+        transition self.value_kinds[left] {
+            OmegaCheckedValueKind::Place -> indexed_place_left_check()
+            _ -> not_equal_strict()
+        }
+    }
+    machine indexed_place_left_check() {
+        transition (self.place_roots[left] >= 0) && (self.place_offsets[left] >= 0) &&
+            (self.place_extent[left] > 0) &&
+            (self.statement_arm_goal(state_index, before, self.place_roots[left],
+                self.place_offsets[left], self.place_fields[left], self.place_types[left],
+                OmegaGuardGoal::IndexedOrder(state_index, left, right, strict)) == 1) {
+            true -> 1
             _ -> not_equal_strict()
         }
     }
