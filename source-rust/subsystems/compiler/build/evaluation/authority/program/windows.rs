@@ -2,14 +2,18 @@
 // stages read-only inputs into a private scratch directory, and runs the
 // program inside a bounded Job Object.
 
-use super::{PRIVATE_BYTES, RunOutput, RunStatus};
+use super::{PRIVATE_BYTES, RunOutput, RunStatus, validate_windows_relative_path};
 use bounded_process::{
     BoundedProcessChild, BoundedProcessLimits, BoundedProcessPrepared, PrivateFilesystemFiles,
 };
+use platform_custody::capability::{
+    ambient_authority,
+    fs::{Dir as CapabilityDir, FollowSymlinks, OpenOptions as CapabilityOpenOptions},
+};
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::{
-    fs, io,
-    path::{Component, Path, PathBuf},
+    fs,
+    io::{self, Read, Write},
     process::Command,
     time::{Duration, Instant},
 };
@@ -68,53 +72,25 @@ fn limits(timeout: Duration) -> BoundedProcessLimits {
     )
 }
 
-fn safe_relative_path(work_dir: &Path, raw: &[u8]) -> io::Result<PathBuf> {
-    let text = std::str::from_utf8(raw)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "program path must be UTF-8"))?;
-    if text.is_empty() || text.starts_with('/') || text.contains('\\') || text.contains('\0') {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "program resource path must be canonical and relative",
-        ));
+// Remove the private work tree strictly through its open capability handle on
+// drop. `remove_open_dir_all` clears `FILE_ATTRIBUTE_READONLY` and unlinks
+// entries with `FILE_OPEN_REPARSE_POINT`, so a child-created junction or
+// read-only file cannot redirect cleanup outside `work_dir` or strand scratch
+// files.
+struct WorkDirCleanup(Option<CapabilityDir>);
+
+impl WorkDirCleanup {
+    fn dir(&self) -> &CapabilityDir {
+        self.0
+            .as_ref()
+            .expect("work directory handle remains open until drop")
     }
-    let mut joined = work_dir.to_path_buf();
-    for segment in text.split('/') {
-        if segment.is_empty()
-            || segment == "."
-            || segment == ".."
-            || segment.contains(':')
-            || !matches!(
-                Path::new(segment).components().next(),
-                Some(Component::Normal(_))
-            )
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "program resource path contains an invalid segment",
-            ));
-        }
-        joined.push(segment);
-    }
-    Ok(joined)
 }
 
-// Windows refuses to unlink files with `FILE_ATTRIBUTE_READONLY` set. We track
-// every read-only input we stage and clear the attribute on drop before
-// `TemporaryDirectory` removes the scratch tree.
-struct ReadonlyCleanup(Vec<PathBuf>);
-
-impl Drop for ReadonlyCleanup {
+impl Drop for WorkDirCleanup {
     fn drop(&mut self) {
-        for path in &self.0 {
-            if let Ok(metadata) = fs::symlink_metadata(path) {
-                let mut permissions = metadata.permissions();
-                if permissions.readonly() {
-                    // Windows-only module: clears FILE_ATTRIBUTE_READONLY so private scratch cleanup can delete the file.
-                    #[allow(clippy::permissions_set_readonly_false)]
-                    permissions.set_readonly(false);
-                    let _ = fs::set_permissions(path, permissions);
-                }
-            }
+        if let Some(dir) = self.0.take() {
+            let _ = dir.remove_open_dir_all();
         }
     }
 }
@@ -151,32 +127,44 @@ pub(super) fn run(
     let work_dir = scratch.path().join("work");
     fs::create_dir(&bin_dir)?;
     fs::create_dir(&work_dir)?;
+    let work = WorkDirCleanup(Some(CapabilityDir::open_ambient_dir(
+        &work_dir,
+        ambient_authority(),
+    )?));
 
     let exe_path = bin_dir.join("program.exe");
     fs::write(&exe_path, image)?;
 
-    let mut readonly_paths = Vec::new();
+    let mut create_input = CapabilityOpenOptions::new();
+    create_input
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .follow(FollowSymlinks::No);
     let mut bytes_left = PRIVATE_BYTES;
     for (relative, contents) in &files.initial {
         bytes_left = bytes_left
             .checked_sub(contents.len())
             .ok_or_else(|| io::Error::other("program inputs exceed their capture budget"))?;
-        let target = safe_relative_path(&work_dir, relative)?;
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
+        let target = validate_windows_relative_path(relative)?;
+        if let Some(parent) = target.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            work.dir().create_dir_all(parent)?;
         }
-        fs::write(&target, contents)?;
-        let mut permissions = fs::metadata(&target)?.permissions();
+        let mut file = work.dir().open_with(&target, &create_input)?;
+        file.write_all(contents)?;
+        let mut permissions = file.metadata()?.permissions();
         permissions.set_readonly(true);
-        fs::set_permissions(&target, permissions)?;
-        readonly_paths.push(target);
+        file.set_permissions(permissions)?;
     }
-    let _cleanup = ReadonlyCleanup(readonly_paths);
 
     for relative in &files.outputs {
-        let target = safe_relative_path(&work_dir, relative)?;
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
+        let target = validate_windows_relative_path(relative)?;
+        if let Some(parent) = target.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            work.dir().create_dir_all(parent)?;
         }
     }
 
@@ -239,27 +227,47 @@ pub(super) fn run(
             RunStatus::AbnormalExit
         };
 
+    let mut read_output = CapabilityOpenOptions::new();
+    read_output.read(true).follow(FollowSymlinks::No);
     let mut outputs = Vec::with_capacity(files.outputs.len());
     let mut output_budget = PRIVATE_BYTES;
     for relative in &files.outputs {
-        let target = safe_relative_path(&work_dir, relative)?;
-        match fs::symlink_metadata(&target) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => outputs.push(None),
-            Err(error) => return Err(error),
-            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
-                return Err(io::Error::other(
-                    "program output path must be a regular file inside scratch",
-                ));
+        let target = validate_windows_relative_path(relative)?;
+        let file = match work.dir().open_with(&target, &read_output) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                outputs.push(None);
+                continue;
             }
-            Ok(metadata) => {
-                let len = usize::try_from(metadata.len())
-                    .map_err(|_| io::Error::other("program output exceeds its capture budget"))?;
-                output_budget = output_budget.checked_sub(len).ok_or_else(|| {
-                    io::Error::other("program outputs exceed their capture budget")
-                })?;
-                outputs.push(Some(fs::read(&target)?));
+            Err(error) => {
+                return Err(io::Error::other(format!(
+                    "program output path must be a regular file inside scratch: {error}"
+                )));
             }
+        };
+        let metadata = file.metadata()?;
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(io::Error::other(
+                "program output path must be a regular file inside scratch",
+            ));
         }
+        let len = usize::try_from(metadata.len())
+            .map_err(|_| io::Error::other("program output exceeds its capture budget"))?;
+        if len > output_budget {
+            return Err(io::Error::other(
+                "program outputs exceed their capture budget",
+            ));
+        }
+        let mut bytes = Vec::with_capacity(len);
+        file.take(output_budget as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > output_budget {
+            return Err(io::Error::other(
+                "program outputs exceed their capture budget",
+            ));
+        }
+        output_budget -= bytes.len();
+        outputs.push(Some(bytes));
     }
 
     Ok(RunOutput { status, outputs })
