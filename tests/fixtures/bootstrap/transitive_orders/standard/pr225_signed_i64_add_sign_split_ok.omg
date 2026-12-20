@@ -1,0 +1,55 @@
+data AddResult [copy] {
+    ok: bool;
+    value: i64;
+}
+
+machine checked_add_safe(a: i64, b: i64) -> AddResult {
+    let min_safe: i64 = -9223372036854775807i64;
+    let max_safe: i64 = 9223372036854775807i64;
+    match a < min_safe || b < min_safe {
+        true -> AddResult { ok: false, value: 0i64 },
+        false ->
+            match b > 0i64 && a > max_safe - b {
+                true -> AddResult { ok: false, value: 0i64 },
+                false ->
+                    match b < 0i64 && a < min_safe - b {
+                        true -> AddResult { ok: false, value: 0i64 },
+                        false -> AddResult { ok: true, value: a + b }
+                    }
+            }
+    }
+}
+
+machine checked_add_swapped(a: i64, b: i64) -> AddResult {
+    let min_safe: i64 = -9223372036854775807i64;
+    let max_safe: i64 = 9223372036854775807i64;
+    match a < min_safe || b < min_safe {
+        true -> AddResult { ok: false, value: 0i64 },
+        false ->
+            match a > 0i64 && b > max_safe - a {
+                true -> AddResult { ok: false, value: 0i64 },
+                false ->
+                    match a < 0i64 && b < min_safe - a {
+                        true -> AddResult { ok: false, value: 0i64 },
+                        false -> AddResult { ok: true, value: b + a }
+                    }
+            }
+    }
+}
+
+public machine main() -> u8 {
+    let max_v: i64 = 9223372036854775807i64;
+    let min_safe: i64 = -9223372036854775807i64;
+    let r1: AddResult = checked_add_safe(max_v, 1i64);
+    let r2: AddResult = checked_add_safe(min_safe, -1i64);
+    let r3: AddResult = checked_add_safe(max_v, -1i64);
+    let r4: AddResult = checked_add_safe(min_safe, 1i64);
+    let r5: AddResult = checked_add_safe(0i64, 0i64);
+    let r6: AddResult = checked_add_swapped(20i64, 22i64);
+    match !r1.ok && !r2.ok && r3.ok && r3.value == 9223372036854775806i64 &&
+        r4.ok && r4.value == -9223372036854775806i64 && r5.ok && r5.value == 0i64 &&
+        r6.ok && r6.value == 42i64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

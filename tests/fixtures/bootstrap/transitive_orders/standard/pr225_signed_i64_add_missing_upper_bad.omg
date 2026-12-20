@@ -1,0 +1,18 @@
+data AddResult [copy] {
+    ok: bool;
+    value: i64;
+}
+
+machine bad_add(a: i64, b: i64) -> AddResult {
+    let min_safe: i64 = -9223372036854775807i64;
+    match a < min_safe || b < min_safe {
+        true -> AddResult { ok: false, value: 0i64 },
+        false ->
+            match b < 0i64 && a < min_safe - b {
+                true -> AddResult { ok: false, value: 0i64 },
+                false -> AddResult { ok: true, value: a + b }
+            }
+    }
+}
+
+public machine main() -> u8 { 42u8 }

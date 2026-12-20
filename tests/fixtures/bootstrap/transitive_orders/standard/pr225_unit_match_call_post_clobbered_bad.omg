@@ -1,0 +1,39 @@
+data StampState [copy] {
+    dense_len: u64;
+    overflow_occupied: u64;
+}
+
+machine insert_into(
+    state: @mutable StampState,
+    stamps: @mutable [u32],
+    overflow: @mutable [u32],
+    id: u32
+) -> bool
+    requires state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length
+    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length {
+    let idx: u64 = id as u64;
+    match idx < stamps.length {
+        true -> { stamps[idx] = id; true },
+        false -> false
+    }
+}
+
+machine maybe_insert_bad(
+    enabled: bool,
+    state: @mutable StampState,
+    stamps: @mutable [u32],
+    overflow: @mutable [u32],
+    id: u32
+)
+    requires state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length
+    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length {
+    match enabled {
+        true -> {
+            _ = insert_into(state, stamps, overflow, id);
+            state.dense_len = 100u64;
+        },
+        false -> {}
+    }
+}
+
+public machine main() -> u8 { 42u8 }

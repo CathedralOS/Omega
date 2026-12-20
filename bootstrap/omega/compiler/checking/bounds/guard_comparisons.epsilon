@@ -4389,7 +4389,8 @@ machine OmegaScalarCompiler::guard_signed_i64_fits_binary(
     }
     machine match_sub_min(bound_expr: i32, origin: i32, srow: OmegaBinaryExpressionSyntax) {
         transition srow.operator {
-            OmegaBinaryOperatorKind::Subtract -> (self.is_i64_min_literal(srow.left) == 1) &&
+            OmegaBinaryOperatorKind::Subtract -> ((self.is_i64_min_literal(srow.left) == 1) ||
+                    (self.is_neg_i64_max_literal(srow.left) == 1)) &&
                 (self.same_scalar_place(srow.right, right) == 1) &&
                 ((origin == bound_expr) || (self.stable_predicate(self.value_states[origin], srow.right) == 1))
             _ -> 0
@@ -4397,10 +4398,12 @@ machine OmegaScalarCompiler::guard_signed_i64_fits_binary(
     }
     machine match_add_min(bound_expr: i32, origin: i32, srow: OmegaBinaryExpressionSyntax) {
         transition srow.operator {
-            OmegaBinaryOperatorKind::Add -> ((self.is_i64_min_literal(srow.left) == 1) &&
+            OmegaBinaryOperatorKind::Add -> (((self.is_i64_min_literal(srow.left) == 1) ||
+                        (self.is_neg_i64_max_literal(srow.left) == 1)) &&
                     (self.same_scalar_place(srow.right, right) == 1) &&
                     ((origin == bound_expr) || (self.stable_predicate(self.value_states[origin], srow.right) == 1))) ||
-                ((self.is_i64_min_literal(srow.right) == 1) &&
+                (((self.is_i64_min_literal(srow.right) == 1) ||
+                        (self.is_neg_i64_max_literal(srow.right) == 1)) &&
                     (self.same_scalar_place(srow.left, right) == 1) &&
                     ((origin == bound_expr) || (self.stable_predicate(self.value_states[origin], srow.left) == 1)))
             _ -> 0
