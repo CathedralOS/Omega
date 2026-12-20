@@ -45,7 +45,7 @@ impl std::fmt::Display for BitConflict {
             ),
             Self::UnsignedOrder { minimum, maximum } => write!(
                 formatter,
-                "known bits force the left operand to be at least {minimum} and the right operand to be at most {maximum}"
+                "the scalar predicate is false: known bits force the left operand to be at least {minimum} and the right operand to be at most {maximum}"
             ),
         }
     }

@@ -1012,7 +1012,9 @@ impl<'a> Prover<'a> {
         } else if matches!(gap_lhs, IntegerMathTerm::IntegerLiteral(_))
             && matches!(gap_rhs, IntegerMathTerm::IntegerLiteral(_))
         {
-            return Err("the operands' bounds exceed the carrier");
+            return Err(
+                "the operands' bounds exceed the carrier and may lie outside its representable range",
+            );
         } else if self.landing_depth >= MAX_LANDING_DEPTH {
             self.subgoal_landing_truncated = true;
             return Err("arithmetic interval search exceeded its nesting limit");
@@ -1020,7 +1022,7 @@ impl<'a> Prover<'a> {
             self.landing_depth += 1;
             let bridged = self.prove_direct_subgoal(&gap);
             self.landing_depth -= 1;
-            bridged.map_err(|_| "the operands' bounds exceed the carrier")?
+            bridged.map_err(|_| "the operands' bounds exceed the carrier and may lie outside its representable range")?
         };
         let (first_step, second_step) = match direction {
             Direction::Upper => (affine, bridged),

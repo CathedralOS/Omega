@@ -580,13 +580,14 @@ impl<'a> SideTableContext<'a> {
     ) -> Checked<StructuralTypeId> {
         // A layout policy can arrive as a static symbol or as the corresponding
         // type-pool declaration. Use one nominal key for the same closed policy.
+        let layout_storage = self
+            .resolved
+            .layout_storage_symbols
+            .iter()
+            .any(|symbol| symbol.raw() == owner_symbol);
         let normalized;
-        let type_args = if let &[value, policy] = type_args
-            && self
-                .resolved
-                .layout_storage_symbols
-                .iter()
-                .any(|symbol| symbol.raw() == owner_symbol)
+        let type_args = if layout_storage
+            && let &[value, policy] = type_args
             && let Some(row) = TypeId::new(policy).and_then(|ty| self.typed.type_pool.row(ty))
             && matches!(
                 row.kind,
@@ -604,6 +605,24 @@ impl<'a> SideTableContext<'a> {
             type_args
         };
         let (mut canonical_args, _) = self.canonicalize_generic_args(type_args, spec_type_args);
+        // Two applications of the same plan can implement the same trait for
+        // the same schema while assigning different physical tags. Key storage
+        // by the policy declaration and its full argument list.
+        if layout_storage
+            && let &[_, policy] = type_args
+            && let Some(row) = TypeId::new(policy).and_then(|ty| self.typed.type_pool.row(ty))
+            && row.kind == TypeKind::GenericInstance
+        {
+            let arguments = self
+                .typed
+                .type_pool
+                .arguments_slice(row.data_second, row.data_third);
+            let (args, _) = self.canonicalize_generic_args(arguments, spec_type_args);
+            canonical_args[1] = CanonicalGenericArg::GenericInstance {
+                owner_symbol: row.data_first,
+                args,
+            };
+        }
         // Value indices travel as erased witnesses. The names of the caller and
         // callee slots that carry them do not distinguish the storage layout.
         for (argument, parameter) in canonical_args.iter_mut().zip(
