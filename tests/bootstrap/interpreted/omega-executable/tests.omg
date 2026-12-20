@@ -67,9 +67,40 @@ public machine test_entry_identities_and_literal_escaping()
                         @req_raw[0..8],
                         "OCREQ\x01\x00\x00"
                     );
+                    check_grant(@req_buffer, "let approved: @[u8] = \"\";", "let approved: @[u8] = \"\\x04\\x00\\x00\\x00\\x0f\\x00\\x00\\x00alpha_bootstrap\\x00\\x00\\x00\\x00+\\xdak\\xbf\\xf2\\xe4\\x95\\x9d\\xd6\\x90\\xd6Q\\xf9\\x95\\x8b\\xcaV,\\xbdy\\x0b\\x19\\x9d\\x8b\\x84\\xb5\\xcf=T\\xcf\\xb9\\xdf\";");
+                    check_grant(@req_buffer, "missing hook", "");
+                    check_grant(@req_buffer, "let approved: @[u8] = \"\"; let approved: @[u8] = \"\";", "");
                     |byte_buffer|::buffer_close(move req_buffer);
                     require_true(ok);
                 }
             }
     };
+}
+
+machine check_grant(
+    request: @|byte_buffer|::ByteBuffer,
+    entry: @[u8],
+    expected: @[u8]
+)
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_buffer|::buffer_open(256u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as init } ->
+            match |core_dep|::push_fixed_entry(entry, request, move init) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |byte_buffer|::buffer_close(move kept);
+                    require_true(expected.length == 0u64);
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as assembled } -> {
+                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@assembled.run);
+                    let ok: bool = expected.length > 0u64 && assembled.length <= raw.length
+                        && |byte_buffer|::bytes_equal(@raw[0..assembled.length], expected);
+                    |byte_buffer|::buffer_close(move assembled);
+                    require_true(ok);
+                }
+            }
+    }
 }

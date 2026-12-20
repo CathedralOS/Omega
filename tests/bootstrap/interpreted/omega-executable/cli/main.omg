@@ -11,6 +11,7 @@ use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/memory/run.omg as run_mod;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {omega_executable}/literal.omg as literal_mod;
 use {route_report}/route_report.omg as report;
 use {system}/console/console.omg as stdout_svc;
 use {system}/console/stderr.omg as stderr_svc;
@@ -225,8 +226,8 @@ machine entry_info(
                                                                                                 move out_name,
                                                                                                 move out_sha,
                                                                                                 "main_ocreq.epsilon",
-                                                                                                20595u64,
-                                                                                                "422d970a1e3062de54d179abfa9450d2cdfeb10a71e5d4b3cd9c3d8c771b526b"
+                                                                                                21962u64,
+                                                                                                "622adb33f23bdf9ca90d11cf94d2f6277926aa987184e50875c67a7d3048757d"
                                                                                             )
                                                                                     }
                                                                             }
@@ -2394,33 +2395,53 @@ machine run_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_push_slice(move compiler, patched_entry) {
-            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_cust } -> {
-                |byte_buffer|::buffer_close(move kept_cust);
+        let request_route: bool = config.flag_ocreq || !(is_controls || config.flag_diagnostic);
+        match blocks? build_sealed_input(repo_root, is_controls, is_fixed, request_route, fixed_path, fixed_sha, source_path) {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_seal } -> {
+                |byte_buffer|::buffer_close(move kept_seal);
+                |byte_buffer|::buffer_close(move compiler);
                 |byte_buffer|::buffer_close(move image);
                 |byte_buffer|::buffer_close(move request_buffer);
                 |byte_buffer|::buffer_close(move delta_compiler);
                 blocks? fail_exit_blocking()
             },
-            |byte_buffer|::BufferGrowOutcome::Ok { buffer as customer_buffer } -> {
-                let req_route: bool = config.flag_ocreq || !(is_controls || config.flag_diagnostic);
-                blocks? assemble_sealed_and_dispatch(
-                    config,
-                    repo_root,
-                    work_dir,
-                    fixed_path,
-                    fixed_sha,
-                    source_path,
-                    emit_dir,
-                    is_controls,
-                    is_fixed,
-                    req_route,
-                    expected_exit,
-                    move customer_buffer,
-                    move image,
-                    move delta_compiler,
-                    move request_buffer
-                )
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as sealed_buffer } -> {
+                // Only the fixed-point path verifies the exact Alpha invocation
+                // and caller's request pin. Use that same buffer for execution.
+                let customer: |byte_buffer|::BufferGrowOutcome = match is_fixed && request_route {
+                    true -> |literal_mod|::push_fixed_entry(patched_entry, @sealed_buffer, move compiler),
+                    false -> |byte_buffer|::buffer_push_slice(move compiler, patched_entry)
+                };
+                let status: i32 = match customer {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        blocks? fail_exit_blocking()
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as assembled } -> {
+                        let code: i32 = blocks? dispatch_final(
+                            config,
+                            repo_root,
+                            work_dir,
+                            emit_dir,
+                            is_controls,
+                            is_fixed,
+                            request_route,
+                            expected_exit,
+                            @assembled,
+                            @image,
+                            @delta_compiler,
+                            @request_buffer,
+                            @sealed_buffer
+                        );
+                        |byte_buffer|::buffer_close(move assembled);
+                        code
+                    }
+                };
+                |byte_buffer|::buffer_close(move sealed_buffer);
+                |byte_buffer|::buffer_close(move image);
+                |byte_buffer|::buffer_close(move delta_compiler);
+                |byte_buffer|::buffer_close(move request_buffer);
+                status
             }
         }
     }
@@ -2704,63 +2725,6 @@ machine run_gate(
                             false -> blocks? build_ocreq_from_source(repo_root, is_controls, is_fixed, source_path, move seal_init)
                         }
                 }
-        }
-    }
-
-    machine assemble_sealed_and_dispatch(
-        config: @CliConfig,
-        repo_root: @[u8],
-        work_dir: @[u8],
-        fixed_path: @[u8],
-        fixed_sha: @[u8],
-        source_path: @[u8],
-        emit_dir: @[u8],
-        is_controls: bool,
-        is_fixed: bool,
-        request_route: bool,
-        expected_exit: i32,
-        customer_buffer: |byte_buffer|::ByteBuffer,
-        image_buffer: |byte_buffer|::ByteBuffer,
-        delta_compiler: |byte_buffer|::ByteBuffer,
-        request_buffer: |byte_buffer|::ByteBuffer
-    ) -> i32
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
-        crashes? Trap
-        crashes? Abort {
-        match blocks? build_sealed_input(repo_root, is_controls, is_fixed, request_route, fixed_path, fixed_sha, source_path) {
-            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_seal } -> {
-                |byte_buffer|::buffer_close(move kept_seal);
-                |byte_buffer|::buffer_close(move customer_buffer);
-                |byte_buffer|::buffer_close(move image_buffer);
-                |byte_buffer|::buffer_close(move delta_compiler);
-                |byte_buffer|::buffer_close(move request_buffer);
-                blocks? fail_exit_blocking()
-            },
-            |byte_buffer|::BufferGrowOutcome::Ok { buffer as sealed_buffer } -> {
-                let status: i32 = blocks? dispatch_final(
-                    config,
-                    repo_root,
-                    work_dir,
-                    emit_dir,
-                    is_controls,
-                    is_fixed,
-                    request_route,
-                    expected_exit,
-                    @customer_buffer,
-                    @image_buffer,
-                    @delta_compiler,
-                    @request_buffer,
-                    @sealed_buffer
-                );
-                |byte_buffer|::buffer_close(move sealed_buffer);
-                |byte_buffer|::buffer_close(move customer_buffer);
-                |byte_buffer|::buffer_close(move image_buffer);
-                |byte_buffer|::buffer_close(move delta_compiler);
-                |byte_buffer|::buffer_close(move request_buffer);
-                status
-            }
         }
     }
 
