@@ -1,0 +1,55 @@
+use source_lines.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+
+public trait SourceLineTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine count_only_selected_product_text()
+    satisfies SourceLineTests::run
+    crashes? Trap {
+    mutable files: [|custody|::SourceFile; 6];
+    let bytes: @[u8] = "path\na\r\nbextra\n";
+    files[0].source = |custody|::TextSpan { start: 5, len: 4 };
+    files[1].source = |custody|::TextSpan { start: 9, len: 6 };
+    files[2].source = files[0].source;
+    files[2].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    files[3].source = files[0].source;
+    files[3].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    files[4].source = files[0].source;
+    files[4].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT;
+    files[5].source = files[0].source;
+    files[5].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
+    let result: |source_lines|::Count = |source_lines|::product(@files[..], bytes);
+    check(result.available && result.lines == 3);
+    files[1].source.len = 5;
+    check(|source_lines|::product(@files[..], bytes).lines == 3)
+}
+
+public machine distinguish_empty_sources_from_invalid_spans()
+    satisfies SourceLineTests::run
+    crashes? Trap {
+    mutable files: [|custody|::SourceFile; 2];
+    files[0].source.len = 1;
+    files[1].source.start = 1;
+    let empty: |source_lines|::Count = |source_lines|::product(@files[..], "\n");
+    check(empty.available && empty.lines == 1);
+    files[1].source.len = 1;
+    check(!|source_lines|::product(@files[..], "\n").available);
+    files[1].source.start = 18446744073709551615u64;
+    check(!|source_lines|::product(@files[..], "\n").available)
+}
