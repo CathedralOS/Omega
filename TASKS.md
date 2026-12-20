@@ -21,5 +21,5 @@ Use the [sample loop](AGENTS.md#the-sample-loop) for a repair. Find Rust owners 
 
 ## Target-adaptive loop optimization
 
-- **LOOP-OPT-PR7.** Extend `SelectedLoopOptimization` to general scalar counted loops and certified reductions, then retire `post_alloc_opt/aarch64_unroll.rs`.
+- **LOOP-OPT-M4-RETIRE.** Verify Apple M4 kernel parity on `omega-mac` and retire legacy `post_alloc_opt/aarch64_unroll.rs`.
   Acceptance: Parity across M4 and Zen 4 kernels with the legacy post-alloc byte-level unroller removed.
