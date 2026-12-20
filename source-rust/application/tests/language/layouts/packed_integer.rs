@@ -10,9 +10,7 @@ mod support;
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::fs;
 
-/// Packed register promotion and call inlining are opt-in Stage 06 rewrites.
-/// Every packed program must agree on both engines without them, and with
-/// them on every hosted native target (x86-64 and AArch64).
+/// Exercise the default policy and explicitly selected packed rewrites.
 const SELECTIONS: &[&[&str]] = &[
     &[],
     &[
@@ -6381,7 +6379,7 @@ public machine main() crashes? Trap {
 #[test]
 fn if_convert_trampoline_diamond_and_flag_reuse_match_psi_and_native() {
     let source = r#"
-machine step(off_s: u64, rng1: u64, pos_state: u64, neg_state: u64) -> u64 terminates? {
+machine step(off_s: u64, rng1: u64, pos_state: u64, neg_state: u64) -> u64 {
     let ge: bool = off_s >= rng1;
     let next_off: u64 = match ge {
         true -> off_s -% rng1,
@@ -8777,10 +8775,29 @@ fn x86_crypto_deployments_select_only_the_declared_instructions() {
         };
 
         let mut baseline_disassembly = None;
-        for (scratch, expected) in [
-            (project_source(source), &[][..]),
-            (deployed_project(unrelated_deployment), &[][..]),
-            (deployed_project(deployment), expected_instructions),
+        // A package can supply the same logical filenames and declarations.
+        // Even a comment changes the authenticated implementation bytes.
+        let unrecognized = deployed_project(deployment);
+        let hardware = support::repository_root().join("source/library/hardware");
+        let local = unrecognized.path().join("hardware");
+        fs::create_dir_all(local.join("simd")).unwrap();
+        for relative in ["build.omg", "simd/simd.omg"] {
+            fs::copy(hardware.join(relative), local.join(relative)).unwrap();
+        }
+        for relative in ["simd/aes.omg", "simd/sha256.omg"] {
+            let original = fs::read_to_string(hardware.join(relative)).unwrap();
+            fs::write(local.join(relative), format!("{original}\n// Local copy\n")).unwrap();
+        }
+        let path = unrecognized.path().join("build.omg");
+        let build = fs::read_to_string(&path)
+            .unwrap()
+            .replace(&hardware.to_string_lossy().replace('\\', "/"), "hardware");
+        fs::write(path, build).unwrap();
+        for (scratch, expected, compare_baseline) in [
+            (project_source(source), &[][..], true),
+            (deployed_project(unrelated_deployment), &[][..], true),
+            (unrecognized, &[][..], false),
+            (deployed_project(deployment), expected_instructions, false),
         ] {
             let (output, report) = observations::run(
                 &scratch,
@@ -8789,7 +8806,7 @@ fn x86_crypto_deployments_select_only_the_declared_instructions() {
             );
             assert!(output.status.success(), "{report}");
             let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
-            if expected.is_empty() {
+            if compare_baseline {
                 let code = disassembly
                     .split_once("Disassembly of section .data:")
                     .unwrap()
@@ -8926,6 +8943,31 @@ fn ml_tensor_dot_half_and_reductions_match_psi_and_native() {
         let binary = scratch.path().join("build/omega-program");
         let disassembly = disassemble_linux_x86_64(&binary);
         assert!(!disassembly.contains("vpdpbusd"), "{disassembly}");
+        // Returning a 32-byte result in one YMM store requires an AVX-capable
+        // deployment. Keep the baseline check independent of that guarantee.
+        let scratch = standalone_dot_helpers(source);
+        let path = scratch.path().join("build.omg");
+        let build = fs::read_to_string(&path).unwrap().replacen(
+            "    Build::bind(",
+            "    builder.cpu_features.linux_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: |x86|::Feature::Avx2, policy: CpuFeaturePolicy::Guaranteed
+    };
+    Build::bind(",
+            1,
+        );
+        fs::write(
+            path,
+            format!("use {{omega}}/language/core/hardware/x86_64.omg as x86;\n{build}"),
+        )
+        .unwrap();
+        let (output, report) = observations::run(
+            &scratch,
+            &["build", "--target", "linux_x86_64"],
+            &["build.omg"],
+        );
+        assert!(output.status.success(), "{report}");
+        let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
+        assert!(!disassembly.contains("vpdpbusd"), "{disassembly}");
         let register_only_dots = disassembly
             .split("\tret\n")
             .filter(|body| {
@@ -8977,11 +9019,29 @@ fn avx512_vnni_tensor_dot_matches_psi_and_emits_evex_instructions() {
     );
 }
 
+// The register checks need separate helper bodies. Default inlining can
+// merge all three operations into the caller that also checks the results.
+fn standalone_dot_helpers(source: &str) -> TemporaryDirectory {
+    let scratch = project_source(source);
+    let path = scratch.path().join("build.omg");
+    let build = fs::read_to_string(&path).unwrap().replacen(
+        "    Build::bind(",
+        "    Optimizations::disable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);\n    Build::bind(",
+        1,
+    );
+    fs::write(path, build).unwrap();
+    scratch
+}
+
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn check_vnni_tensor_dot(deployment: &str, prefix: u8, available: bool) {
     let source = include_str!("../../fixtures/simd/positive/ml_tensor/main.omg");
     let deployed_project = |selections: &[&str], register_tests: bool| {
-        let scratch = selected_project_source(source, selections);
+        let scratch = if register_tests {
+            selected_project_source(source, selections)
+        } else {
+            standalone_dot_helpers(source)
+        };
         let build_path = scratch.path().join("build.omg");
         let registration = if register_tests {
             "    _ = builder.tests.group::<|app|::SimdChecks::compare>();\n"
