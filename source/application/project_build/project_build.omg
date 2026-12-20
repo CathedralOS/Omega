@@ -1,3 +1,6 @@
+use {application_test_groups}/counts.omg;
+use {build_entry}/activation/returned_groups.omg as registrations;
+use project_build/test_notes.omg;
 use project_build/test_selection.omg as filters;
 use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
 use {build_entry}/product/service_declarations.omg;
@@ -2051,6 +2054,33 @@ machine build_input_error(
 
 // Only an executed Build can register groups. A standalone application
 // still publishes its native image when the comparison roster is empty.
+machine report_build_notes(
+    outcome: TestGroupOutcome,
+    groups: @|registrations|::Executed,
+    target: u8,
+    compare: bool,
+    prefix: @[u8]
+)
+    reaches |process|::StandardError
+{
+    let empty: bool = match outcome {
+        TestGroupOutcome::Empty -> true,
+        TestGroupOutcome::Completed { totals,.. } -> totals.executed == 0,
+        TestGroupOutcome::Failed -> false
+    };
+    match compare && empty {
+        true -> {
+            |err|::ErrorConsole::write(prefix);
+            report_empty_comparison(target);
+        },
+        false -> {}
+    };
+    match outcome {
+        TestGroupOutcome::Completed { totals,.. } -> |test_notes|::write(groups, @totals.unmatched[..], prefix),
+        _ -> {}
+    };
+}
+
 machine report_empty_comparison(
     target: u8
 )
@@ -4296,7 +4326,7 @@ machine select_closed_product(
 
 public data TestGroupOutcome [copy] {
     case Empty;
-    case Passed(admitted_groups: u64, executed_tests: u64, skipped_groups: u64);
+    case Completed(admitted_groups: u64, totals: |counts|::Totals);
     case Failed;
 }
 
@@ -4450,10 +4480,9 @@ machine prepare_test_run(
                         group_count == 0 -> TestStart::Complete { result: TestGroupOutcome::Empty },
                         tests_disabled || selection in |filters|::Outcome::Empty ->
                             TestStart::Complete {
-                                result: TestGroupOutcome::Passed {
+                                result: TestGroupOutcome::Completed {
                                     admitted_groups: group_count,
-                                    executed_tests: 0,
-                                    skipped_groups: group_count
+                                    totals: |counts|::Totals { skipped: group_count, .. }
                                 }
                             },
                         !blocks? prepare_registered_test_product(command, display_path, inputs, build_workspace, execution, inventory, prefix, frozen, pages, page_slabs, product) ->
@@ -4549,8 +4578,8 @@ public machine run_registered_test_groups(
                     source_error(command, "", display_path, "", ": ", "registered test group requires unsupported fixture or private filesystem input");
                     TestGroupOutcome::Failed
                 },
-                |test_entries|::GroupRunResult::Completed { admitted_groups, executed_tests, failed_tests, skipped_groups, last_failure,.. } -> {
-                    transition failed_tests > 0 {
+                |test_entries|::GroupRunResult::Completed { admitted_groups, totals, last_failure,.. } -> {
+                    transition totals.failed > 0 {
                         true -> {
                             let reason: @[u8] = match last_failure {
                                 |engine|::RunEvent::Crashed { .. } -> "registered test crashed on Psi interpreter",
@@ -4560,11 +4589,7 @@ public machine run_registered_test_groups(
                             source_error(command, "", display_path, "", ": ", reason);
                             TestGroupOutcome::Failed
                         },
-                        false -> TestGroupOutcome::Passed {
-                                admitted_groups: admitted_groups,
-                                executed_tests: executed_tests,
-                                skipped_groups: skipped_groups
-                            }
+                        false -> TestGroupOutcome::Completed { admitted_groups: admitted_groups, totals: totals }
                     }
                 }
             }
@@ -4697,17 +4722,13 @@ machine compare_registered_test_groups(
                     source_error(command, "", display_path, "", ": ", "registered test group requires unsupported fixture or private filesystem input");
                     TestGroupOutcome::Failed
                 },
-                |test_compare|::CompareGroupResult::Completed { admitted_groups, executed_tests, failed_tests, skipped_groups, last_failure } -> {
-                    transition failed_tests > 0 {
+                |test_compare|::CompareGroupResult::Completed { admitted_groups, totals, last_failure } -> {
+                    transition totals.failed > 0 {
                         true -> {
                             source_error(command, "", display_path, "", ": ", |test_compare|::failure_message(last_failure));
                             TestGroupOutcome::Failed
                         },
-                        false -> TestGroupOutcome::Passed {
-                                admitted_groups: admitted_groups,
-                                executed_tests: executed_tests,
-                                skipped_groups: skipped_groups
-                            }
+                        false -> TestGroupOutcome::Completed { admitted_groups: admitted_groups, totals: totals }
                     }
                 }
             }
@@ -4934,29 +4955,16 @@ public machine plan_target(
                     transition test_outcome {
                         TestGroupOutcome::Failed -> false,
                         _ -> {
-                            let empty_comparison: bool = match test_outcome {
-                                TestGroupOutcome::Passed { executed_tests,.. } -> request.compare_tests && executed_tests == 0,
-                                _ -> request.compare_tests
-                            };
-                            match empty_comparison {
-                                true -> {
-                                    |err|::ErrorConsole::write("test plan: ");
-                                    report_empty_comparison(directory.target);
-                                },
-                                false -> {}
-                            };
+                            report_build_notes(test_outcome, @project.execution.dependencies.groups, directory.target, request.compare_tests, "test plan: ");
                             transition project.execution.dependencies.host.roots.committed == 0 {
                                 true -> {
-                                    match empty_comparison {
-                                        true -> report_empty_comparison(directory.target),
-                                        false -> {}
-                                    };
+                                    report_build_notes(test_outcome, @project.execution.dependencies.groups, directory.target, request.compare_tests, "");
                                     true
                                 },
                                 false -> {
                                     // Only a registered group can have used the bound Product.
                                     match test_outcome {
-                                        TestGroupOutcome::Passed { .. } -> |bound|::begin(@mutable project.bound),
+                                        TestGroupOutcome::Completed { .. } -> |bound|::begin(@mutable project.bound),
                                         _ -> {}
                                     };
                                     mutable app_request: |planner|::BuildPlanRequest = plan_request;
@@ -4994,8 +5002,15 @@ public machine plan_target(
                                                 bound_slot,
                                                 request.mode in |compile|::ProjectBuildModeKind::EmitPsi
                                             );
-                                            match published && empty_comparison {
-                                                true -> report_empty_comparison(directory.target),
+                                            match published {
+                                                true ->
+                                                    report_build_notes(
+                                                        test_outcome,
+                                                        @project.execution.dependencies.groups,
+                                                        directory.target,
+                                                        request.compare_tests,
+                                                        ""
+                                                    ),
                                                 false -> {}
                                             };
                                             published

@@ -1,3 +1,4 @@
+use {application_test_groups}/counts.omg;
 // Compile, execute, and compare registered Build test entries across the Psi
 // interpreter and the native host executable (`omega build --compare-tests`).
 // Mirrors `source-rust/subsystems/compiler/build/planning/registered_tests/{native.rs, observation.rs, result.rs}`.
@@ -62,7 +63,7 @@ public data CompareGroupResult [copy] {
     case AdmissionRefused(status: u8);
     case DiscoveryFailed;
     case UnsupportedGroup(group: u64);
-    case Completed(admitted_groups: u64, executed_tests: u64, failed_tests: u64, skipped_groups: u64, last_failure: ComparisonFailure);
+    case Completed(admitted_groups: u64, totals: |counts|::Totals, last_failure: ComparisonFailure);
 }
 
 public machine failure_message(
@@ -502,6 +503,7 @@ machine allocate_and_compare_groups(
 ) -> CompareGroupResult
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch
     blocks?
+    requires rows.length <= 512
     terminates?
     crashes? Trap
     crashes? Abort
@@ -535,9 +537,7 @@ machine allocate_and_compare_groups(
                         vm_state,
                         slots,
                         0u64,
-                        0u64,
-                        0u64,
-                        0u64,
+                        |counts|::Totals { .. },
                         ComparisonFailure::None
                     );
                     let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<StreamBuffers in StreamBuffers::Storage, StreamBuffers>(move storage);
@@ -568,26 +568,21 @@ machine compare_groups_loop(
     vm_state: @mutable |storage|::InterpreterState,
     slots: @mutable [StreamBuffers],
     group_index: u64,
-    executed_tests: u64,
-    failed_tests: u64,
-    skipped_groups: u64,
+    totals: |counts|::Totals,
     last_failure: ComparisonFailure
 ) -> CompareGroupResult
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch
     blocks?
-    requires group_index <= rows.length
+    requires group_index <= rows.length && rows.length <= totals.unmatched.length
     terminates?
     crashes? Trap
     crashes? Abort
 {
     transition {
         slots.length == 0u64 -> CompareGroupResult::DiscoveryFailed,
-        group_index == rows.length ->
-            CompareGroupResult::Completed {
+        group_index == rows.length -> CompareGroupResult::Completed {
                 admitted_groups: rows.length,
-                executed_tests: executed_tests,
-                failed_tests: failed_tests,
-                skipped_groups: skipped_groups,
+                totals: totals,
                 last_failure: last_failure
             },
         group_index >= session.groups.rows.length || group_index >= selected.length -> CompareGroupResult::UnsupportedGroup { group: group_index },
@@ -611,9 +606,7 @@ machine compare_groups_loop(
                 vm_state,
                 slots,
                 group_index + 1u64,
-                executed_tests,
-                failed_tests,
-                skipped_groups +| 1u64,
+                |counts|::skip(totals),
                 last_failure
             ),
         rows[group_index].event_ordinal != group_index || rows[group_index].adapter_symbol_id != 0 || rows[group_index].closed_requirement_symbol_id != 0 || session.groups.rows[group_index].private_filesystem || rows[group_index].requirement_symbol_id > 4294967295 ->
@@ -666,9 +659,7 @@ machine compare_groups_loop(
                 vm_state,
                 slots,
                 group_index + 1u64,
-                executed_tests +| step.executed,
-                failed_tests +| step.failed,
-                skipped_groups,
+                |counts|::completed(totals, group_index, step.executed, step.failed),
                 next_failure
             )
         }
