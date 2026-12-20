@@ -1,0 +1,20 @@
+data Out [copy] {
+    place_count: u64;
+}
+machine clobber_out(out: @mutable Out) -> u8 {
+    out.place_count = 999u64;
+    1u8
+}
+machine bad_step(out: @mutable Out, flag: bool) -> u8
+    requires out.place_count <= 64u64
+    ensures out.place_count <= 64u64 {
+    match flag {
+        true -> clobber_out(out),
+        _ -> 0u8
+    }
+}
+public machine main() -> u8 {
+    mutable o: Out = Out { place_count: 0u64 };
+    let _r: u8 = bad_step(@mutable o, true);
+    42u8
+}

@@ -1,0 +1,35 @@
+data Counts [copy] {
+    int_count: u64;
+}
+machine bad_clobber(counts: @mutable Counts) {
+    counts.int_count = 999u64;
+}
+machine insert_into(arr: @mutable [u64], counts: @mutable Counts) -> u8
+    requires counts.int_count <= arr.length
+    ensures counts.int_count <= arr.length {
+    match counts.int_count < arr.length {
+        true -> {
+            counts.int_count = counts.int_count + 1u64;
+            0u8
+        },
+        _ -> 1u8
+    }
+}
+machine bad_closed(arr: @mutable [u64], counts: @mutable Counts, flag: bool, y: u8) -> u8
+    requires counts.int_count <= arr.length
+    ensures counts.int_count <= arr.length {
+    match flag {
+        true -> { bad_clobber(counts); },
+        false -> {}
+    };
+    match y != 0u8 {
+        true -> y,
+        _ -> 0u8
+    }
+}
+public machine main() -> u8 {
+    mutable arr: [u64; 2] = [0u64, 0u64];
+    mutable c: Counts = Counts { int_count: 0u64 };
+    let _r: u8 = bad_closed(@mutable arr[..], @mutable c, true, 1u8);
+    42u8
+}

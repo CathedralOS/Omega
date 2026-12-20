@@ -1,0 +1,24 @@
+data ScratchCounts [copy] {
+    origin_count: u64;
+}
+machine step_strict(counts: @mutable ScratchCounts, out: @mutable [u64]) -> u64
+    requires counts.origin_count < out.length {
+    counts.origin_count
+}
+machine bad_strict(counts: @mutable ScratchCounts, out: @mutable [u64]) -> u64
+    requires counts.origin_count <= out.length {
+    let oc: u64 = counts.origin_count;
+    match oc < out.length {
+        true -> {
+            counts.origin_count = oc + 1u64;
+            step_strict(counts, out)
+        },
+        false -> 0u64
+    }
+}
+public machine main() -> u8 {
+    mutable c: ScratchCounts = ScratchCounts { origin_count: 0u64 };
+    mutable o: [u64; 1] = [0u64];
+    let _r: u64 = bad_strict(@mutable c, @mutable o[..]);
+    42u8
+}
