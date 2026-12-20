@@ -380,6 +380,85 @@ fn a_recursive_view_must_reborrow_its_last_live_carrier() {
 }
 
 #[test]
+fn indexed_record_store_allows_tail_reborrow_after_the_last_use() {
+    let package = PackageKeyIdentity::from_digest([0x54; 32]).unwrap();
+    let source = r#"
+        public data Row [copy] { valid: bool; kind: u32; }
+        public machine fill(rows: @mutable [Row], value: Row)
+        terminates by rows.length {
+            transition rows.length > 0 {
+                true -> {
+                    rows[0] = value;
+                    fill(@mutable rows[1..], value)
+                },
+                false -> {}
+            }
+        }"#;
+    let (files, root) = captured(package, source);
+    let artifact = compile(product(files, root, package, &[]).unwrap(), None).unwrap();
+    let bytes = artifact.to_bytes();
+    let reopened = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    assert_eq!(reopened.to_bytes(), bytes);
+}
+
+#[test]
+fn indexed_record_store_cannot_keep_a_competing_mutable_view() {
+    let package = PackageKeyIdentity::from_digest([0x55; 32]).unwrap();
+    let source = r#"
+        public data Row [copy] { kind: u32; }
+        public machine walk(rows: @mutable [Row], prior: @mutable [Row]) terminates? {
+            transition rows.length > 0 && prior.length > 0 {
+                true -> {
+                    let next: @mutable [Row] = @mutable rows[..];
+                    prior[0] = Row { kind: 1 };
+                    walk(rows, next)
+                },
+                false -> {}
+            }
+        }"#;
+    let (files, root) = captured(package, source);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None).unwrap_err();
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("reference formation overlaps another activation")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn indexed_record_store_keeps_the_stored_reference_live() {
+    let package = PackageKeyIdentity::from_digest([0x56; 32]).unwrap();
+    let source = r#"
+        data Row<'a> { bytes: @'a [u8]; }
+        machine store<'a>(rows: @mutable [Row<'a>], bytes: @'a [u8])
+        requires rows.length > 0 {
+            rows[0] = Row { bytes: bytes };
+        }
+        public machine main() {
+            mutable src: [u8; 2] = [2, 4];
+            let original: [u8; 1] = [0];
+            mutable rows: [Row; 1] = [Row { bytes: @original[..] }];
+            store(@mutable rows[..], @src[..]);
+            {write}
+            let borrowed: @[u8] = rows[0].bytes;
+            let length: u64 = borrowed.length;
+        }"#;
+    let check = |write| {
+        let (files, root) = captured(package, &source.replace("{write}", write));
+        compile(product(files, root, package, &[]).unwrap(), None)
+    };
+    check("").unwrap();
+    let errors = check("src[0] = 3;").unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("conflicting reference remains live")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn a_shared_slice_can_supply_a_later_argument_after_forming_its_tail() {
     let package = PackageKeyIdentity::from_digest([0x79; 32]).unwrap();
     let source = r#"
