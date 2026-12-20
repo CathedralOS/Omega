@@ -1,0 +1,70 @@
+// Stage 05 row indices use caller-owned linear-probing slots. A slot holds
+// a zero-based row number. The row arrays remain authoritative.
+public const INLINE_LIMIT: u64 = 16u64;
+public const EMPTY: u64 = 18446744073709551615u64;
+
+// An empty slot is useful only when all rows already have a slot.
+// Without an index a miss simply appends to the ordered rows.
+public data Probe [copy] {
+    case Found(row: u64);
+    case Vacant(slot: u64);
+    case Missing;
+}
+
+public machine clear(
+    slots: @mutable [u64],
+    slot: u64
+)
+    requires slot <= slots.length
+    terminates by slots.length - slot {
+    transition slot < slots.length {
+        false -> {},
+        true -> {
+            slots[slot] = EMPTY;
+            clear(slots, slot + 1)
+        }
+    }
+}
+
+public machine place(
+    slots: @mutable [u64],
+    slot: u64,
+    row: u64,
+    remaining: u64
+) -> bool
+    requires slot < slots.length
+    terminates by remaining {
+    transition {
+        remaining == 0 -> false,
+        slots[slot] == EMPTY -> {
+            slots[slot] = row;
+            true
+        },
+        _ -> {
+            let next: u64 = match slot + 1 == slots.length {
+                true -> 0,
+                false -> slot + 1
+            };
+            place(slots, next, row, remaining - 1)
+        }
+    }
+}
+
+public machine fill_vacancy(
+    slots: @mutable [u64],
+    row: u64,
+    location: Probe
+) -> bool {
+    transition location {
+        Probe::Vacant { slot } -> {
+            transition slot < slots.length {
+                false -> false,
+                true -> {
+                    slots[slot] = row;
+                    true
+                }
+            }
+        },
+        _ -> false
+    }
+}

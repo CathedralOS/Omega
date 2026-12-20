@@ -22,6 +22,7 @@ use terminal_psi::{
 };
 
 use super::Lowering;
+use crate::lower::index_slots::{IndexSlots, Probe};
 
 struct Observation {
     root: PlaceId,
@@ -32,39 +33,19 @@ struct Observation {
 
 const EMPTY_SLOT: u32 = u32::MAX;
 
+// The root is payload. Repeated demands keep the first root and path order
+// so exact-place IDs remain deterministic across callers.
+type ElementDemand = (StructuralTypeId, PlaceId, Vec<Segment>, ScalarType);
+
 #[derive(Default)]
 struct ElementDemands {
-    /// Open-addressed index into `ordered`, keyed by `(record, segments, scalar_type)`.
-    /// Empty while `ordered.len() <= INLINE_LIMIT` so small demand sets allocate no slot table.
-    slots: Vec<u32>,
-    ordered: Vec<(StructuralTypeId, PlaceId, Vec<Segment>, ScalarType)>, // First-encounter order keeps exact-place IDs deterministic.
+    slots: IndexSlots,
+    ordered: Vec<ElementDemand>,
 }
 
 impl ElementDemands {
-    const INLINE_LIMIT: usize = 16;
-
-    fn hash_key(record: StructuralTypeId, segments: &[Segment], scalar_type: ScalarType) -> usize {
-        arena::BuildIndexHasher.hash_one((record, segments, scalar_type)) as usize
-    }
-
-    fn rebuild_slots(&mut self, slot_capacity: usize) {
-        let mut next_slots = vec![EMPTY_SLOT; slot_capacity];
-        let slot_mask = slot_capacity - 1;
-        for (demand_index, (record, _, segments, scalar_type)) in self.ordered.iter().enumerate() {
-            let demand_slot =
-                u32::try_from(demand_index).expect("element demands table exceeded u32 limit");
-            assert!(
-                demand_slot != EMPTY_SLOT,
-                "element demands table exceeded u32 limit"
-            );
-            let mut slot_index =
-                Self::hash_key(*record, segments.as_slice(), *scalar_type) & slot_mask;
-            while next_slots[slot_index] != EMPTY_SLOT {
-                slot_index = (slot_index + 1) & slot_mask;
-            }
-            next_slots[slot_index] = demand_slot;
-        }
-        self.slots = next_slots;
+    fn hash_key((record, _, segments, scalar_type): &ElementDemand) -> usize {
+        arena::BuildIndexHasher.hash_one((record, segments.as_slice(), scalar_type)) as usize
     }
 
     fn retain(
@@ -74,49 +55,21 @@ impl ElementDemands {
         segments: Vec<Segment>,
         scalar_type: ScalarType,
     ) {
-        if self.slots.is_empty() {
-            if self
-                .ordered
-                .iter()
-                .any(|entry| entry.0 == record && entry.2 == segments && entry.3 == scalar_type)
-            {
-                return;
-            }
-            self.ordered.push((record, root, segments, scalar_type));
-            if self.ordered.len() > Self::INLINE_LIMIT {
-                self.rebuild_slots(64);
-            }
+        let incoming = (record, root, segments, scalar_type);
+        let location = self.slots.find(
+            &self.ordered,
+            || Self::hash_key(&incoming),
+            |entry| entry.0 == record && entry.2 == incoming.2 && entry.3 == scalar_type,
+        );
+        if matches!(location, Probe::Found(_)) {
             return;
         }
-        // Integer cross-multiplication checks the 70% load factor without division.
-        if (self.ordered.len() + 1) * 10 >= self.slots.len() * 7 {
-            self.rebuild_slots(self.slots.len() * 2);
-        }
-        let slot_mask = self.slots.len() - 1;
-        let mut slot_index = Self::hash_key(record, segments.as_slice(), scalar_type) & slot_mask;
-        loop {
-            let demand_slot = self.slots[slot_index];
-            if demand_slot == EMPTY_SLOT {
-                let demand_index = self.ordered.len();
-                let next_slot =
-                    u32::try_from(demand_index).expect("element demands table exceeded u32 limit");
-                assert!(
-                    next_slot != EMPTY_SLOT,
-                    "element demands table exceeded u32 limit"
-                );
-                self.ordered.push((record, root, segments, scalar_type));
-                self.slots[slot_index] = next_slot;
-                return;
-            }
-            let entry = &self.ordered[demand_slot as usize];
-            if entry.0 == record && entry.2 == segments && entry.3 == scalar_type {
-                return;
-            }
-            slot_index = (slot_index + 1) & slot_mask;
-        }
+        self.ordered.push(incoming);
+        self.slots
+            .index_append(&self.ordered, location, Self::hash_key);
     }
 
-    fn into_ordered(self) -> Vec<(StructuralTypeId, PlaceId, Vec<Segment>, ScalarType)> {
+    fn into_ordered(self) -> Vec<ElementDemand> {
         self.ordered
     }
 }
@@ -1704,23 +1657,34 @@ fn snapshot_boundaries_in(
         }
         _ => false,
     };
+    retain_unique_snapshot_calls(&mut calls);
+    Ok((named_entry, calls))
+}
+
+// A call that overwrites the same place through several exclusive
+// arguments has no unique owner. Leave it unnamed for the loan checker.
+fn retain_unique_snapshot_calls(calls: &mut Vec<OperationId>) {
     if calls.len() <= 1 {
-        return Ok((named_entry, calls));
+        return;
     }
     if !calls.is_sorted() {
         calls.sort_unstable();
     }
-    // Overlapping exclusive arguments have no unique snapshot owner. Keep
-    // them unnamed so the loan checker reports the source conflict; a
-    // forged name is independently refused.
-    let unique = calls
-        .chunk_by(|left, right| left == right)
-        .filter_map(|owners| match owners {
-            [call] => Some(*call),
-            _ => None,
-        })
-        .collect();
-    Ok((named_entry, unique))
+    let mut read = 0;
+    let mut write = 0;
+    while read < calls.len() {
+        let call = calls[read];
+        let mut end = read + 1;
+        while end < calls.len() && calls[end] == call {
+            end += 1;
+        }
+        if end == read + 1 {
+            calls[write] = call;
+            write += 1;
+        }
+        read = end;
+    }
+    calls.truncate(write);
 }
 
 pub(crate) fn interned_place(
@@ -2013,6 +1977,26 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_calls_discard_entire_duplicate_runs_in_place() {
+        let call = |number| OperationId::new(number).unwrap();
+        let mut calls = vec![
+            call(9),
+            call(3),
+            call(5),
+            call(3),
+            call(7),
+            call(9),
+            call(3),
+        ];
+        let storage = calls.as_ptr();
+        retain_unique_snapshot_calls(&mut calls);
+        assert_eq!(calls, [call(5), call(7)]);
+        assert_eq!(calls.as_ptr(), storage);
+        retain_unique_snapshot_calls(&mut calls);
+        assert_eq!(calls, [call(5), call(7)]);
+    }
+
+    #[test]
     fn a_meaning_equation_names_both_of_its_structural_sources() {
         use numerics::float_projection::FloatProjectionOperation;
         use semantic_vocabulary::{ClauseIdentity, FloatMeaningClauseValue, IeeeFloatFormat};
@@ -2122,7 +2106,7 @@ mod tests {
                 integer(32),
             );
         }
-        assert!(!demands.slots.is_empty());
+        assert!(demands.slots.len() > 0);
         assert_eq!(demands.ordered.len(), 80);
 
         // Re-requesting existing paths with different roots keeps the first root and count.

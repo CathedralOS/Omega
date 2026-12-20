@@ -1,3 +1,4 @@
+use erased_fields.omg;
 use calls.omg as c;
 use reads.omg as r;
 
@@ -35,6 +36,6 @@ public machine find_structural_type_idx(
 }
 
 public machine new_erased_field_index_table(
-) -> |r|::ErasedFieldIndexTable {
-    |r|::new_erased_field_index_table()
+) -> |erased_fields|::ErasedFieldIndexTable {
+    |erased_fields|::new_erased_field_index_table()
 }

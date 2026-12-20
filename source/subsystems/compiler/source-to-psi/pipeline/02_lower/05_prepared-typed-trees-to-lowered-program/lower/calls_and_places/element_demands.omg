@@ -1,0 +1,162 @@
+// Keep the first root for each requested element, in encounter order.
+// Mirrors ElementDemands in lower/places/contents.rs.
+use index_slots.omg as index;
+
+public data ElementDemandEntry [copy] {
+    record_id: u64;
+    root_id: u64;
+    segment_tag: u64;
+    segment_index: u64;
+    scalar_type_tag: u64;
+}
+
+public data ElementDemandTable [copy] {
+    demand_count: u64;
+    // Zero selects a linear scan. Probing uses the same modulus as the rebuild.
+    indexed_slots: u64;
+}
+
+public machine new_element_demand_table(
+) -> ElementDemandTable {
+    ElementDemandTable { demand_count: 0u64, indexed_slots: 0u64 }
+}
+
+machine element_demand_keys_equal(
+    left_entry: ElementDemandEntry,
+    right_entry: ElementDemandEntry
+) -> bool {
+    left_entry.record_id == right_entry.record_id && left_entry.segment_tag == right_entry.segment_tag && left_entry.segment_index == right_entry.segment_index
+        && left_entry.scalar_type_tag == right_entry.scalar_type_tag
+}
+
+machine element_demand_key_hash(
+    demand: ElementDemandEntry
+) -> u64 {
+    let record_part: u64 = demand.record_id ^ ((demand.segment_tag & 4294967295u64) << 17u64);
+    let index_part: u64 = demand.segment_index ^ ((demand.scalar_type_tag & 4294967295u64) << 23u64);
+    let step_one: u64 = record_part ^ index_part ^ (demand.segment_index >> 11u64);
+    let step_two: u64 = step_one ^ (step_one >> 30u64);
+    let step_three: u64 = step_two ^ ((step_two & 4294967295u64) << 27u64);
+    step_three ^ (step_three >> 31u64)
+}
+
+machine rebuild(
+    rows: @[ElementDemandEntry],
+    limit: u64,
+    slots: @mutable [u64],
+    row: u64
+) -> bool
+    requires slots.length > 0 && row <= limit && limit <= rows.length
+    terminates by limit - row {
+    transition row < limit {
+        false -> true,
+        true -> {
+            let slot: u64 = element_demand_key_hash(rows[row]) % slots.length;
+            let capacity: u64 = slots.length;
+            transition |index|::place(slots, slot, row, capacity) {
+                false -> false,
+                true -> rebuild(rows, limit, slots, row + 1)
+            }
+        }
+    }
+}
+
+machine scan(
+    rows: @[ElementDemandEntry],
+    limit: u64,
+    row: u64,
+    incoming: ElementDemandEntry
+) -> |index|::Probe
+    requires row <= limit && limit <= rows.length
+    terminates by limit - row {
+    transition {
+        row >= limit -> |index|::Probe::Missing,
+        element_demand_keys_equal(rows[row], incoming) -> |index|::Probe::Found { row: row },
+        _ -> scan(rows, limit, row + 1, incoming)
+    }
+}
+
+machine probe(
+    rows: @[ElementDemandEntry],
+    limit: u64,
+    slots: @[u64],
+    slot: u64,
+    remaining: u64,
+    incoming: ElementDemandEntry
+) -> |index|::Probe
+    requires slot < slots.length && limit <= rows.length
+    terminates by remaining {
+    let row: u64 = slots[slot];
+    transition {
+        remaining == 0 -> |index|::Probe::Missing,
+        row == |index|::EMPTY -> |index|::Probe::Vacant { slot: slot },
+        row < limit && element_demand_keys_equal(rows[row], incoming) -> |index|::Probe::Found { row: row },
+        _ -> {
+            let next: u64 = match slot + 1 == slots.length {
+                true -> 0,
+                false -> slot + 1
+            };
+            probe(rows, limit, slots, next, remaining - 1, incoming)
+        }
+    }
+}
+
+machine find(
+    table: ElementDemandTable,
+    rows: @[ElementDemandEntry],
+    slots: @[u64],
+    incoming: ElementDemandEntry
+) -> |index|::Probe {
+    let count: u64 = table.demand_count;
+    transition {
+        count > rows.length -> |index|::Probe::Missing,
+        slots.length == 0 || table.indexed_slots != slots.length -> scan(rows, count, 0, incoming),
+        _ -> probe(rows, count, slots, element_demand_key_hash(incoming) % slots.length, slots.length, incoming)
+    }
+}
+
+// The row has been appended. Publish the index only if it covers every row.
+machine index_append(
+    rows: @[ElementDemandEntry],
+    slots: @mutable [u64],
+    row: u64,
+    location: |index|::Probe
+) -> u64
+    requires row < rows.length {
+    let count: u64 = row + 1;
+    transition {
+        |index|::fill_vacancy(slots, row, location) -> slots.length,
+        count <= |index|::INLINE_LIMIT || count > slots.length -> 0,
+        _ -> {
+            |index|::clear(slots, 0);
+            transition rebuild(rows, count, slots, 0) {
+                true -> slots.length,
+                false -> 0
+            }
+        }
+    }
+}
+
+public machine retain_element_demand(
+    table: @mutable ElementDemandTable,
+    ordered: @mutable [ElementDemandEntry],
+    slots: @mutable [u64],
+    incoming: ElementDemandEntry
+) -> bool {
+    let count: u64 = table.demand_count;
+    let location: |index|::Probe = find($table, @ordered[..], @slots[..], incoming);
+    transition location {
+        |index|::Probe::Found { row } -> false,
+        _ -> {
+            transition count < ordered.length {
+                false -> false,
+                true -> {
+                    ordered[count] = incoming;
+                    table.indexed_slots = index_append(@ordered[..], slots, count, location);
+                    table.demand_count = count + 1;
+                    true
+                }
+            }
+        }
+    }
+}
