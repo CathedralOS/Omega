@@ -425,17 +425,17 @@ fn resolve(
             return program;
         }
         if let Some(member) = member {
-            if !member.references.is_empty()
-                && let Some(scope) = sink.item_symbol(member.owner)
-            {
-                resolve_member_dependencies(
-                    ast,
-                    &mut sink,
-                    &mut symbol_index,
-                    scope,
-                    &member.references,
-                    declarations,
-                );
+            if let Some(scope) = sink.item_symbol(member.owner) {
+                if !member.references.is_empty() {
+                    resolve_member_dependencies(
+                        ast,
+                        &mut sink,
+                        &mut symbol_index,
+                        scope,
+                        &member.references,
+                        declarations,
+                    );
+                }
             } else {
                 SideTableSymbolIndex::record_refusal(
                     sink.side_table,

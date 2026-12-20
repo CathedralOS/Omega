@@ -1525,7 +1525,7 @@ impl<'a> super::super::Storage<'a> {
                         RefusalReason::Violation,
                         self.machine,
                         concerns,
-                        "a reference retained in caller storage cannot borrow local storage",
+                        "a reference retained in caller storage cannot borrow local storage; local storage cannot establish that promise",
                     ));
                 }
             }

@@ -671,8 +671,9 @@ pub fn finish_assembled_in_project(
             assembled.check_only_build_stage_source(&mut catalogue)?
         };
         if let Some(check_stage) = check_only_stage {
+            let check_files = Arc::clone(&check_stage.parsed.files);
             check_provisional_subject_via_side_tables_result(check_stage, &mut scratch)
-                .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?
+                .map_err(|rows| locate_failure(rows.into(), &check_files, inputs))?
         } else {
             source_compiler::DeclarationUsageAdvisories::default()
         }

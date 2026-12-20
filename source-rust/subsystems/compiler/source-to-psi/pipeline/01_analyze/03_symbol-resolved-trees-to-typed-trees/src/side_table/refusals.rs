@@ -299,33 +299,139 @@ impl SideTableTyper<'_> {
                 let (Some(e_ty), Some(a_ty)) = (TypeId::new(e_raw), TypeId::new(a_raw)) else {
                     continue;
                 };
-                if let Some(param_name) = self
+                if let Some((param_name, is_const)) = self
                     .generic_params
                     .iter()
                     .find(|p| p.owner_symbol == owner_sym && p.param_index as usize == index)
-                    .map(|p| p.param_name.clone())
+                    .map(|p| (p.param_name.clone(), p.is_const))
                 {
-                    let e_desc = self.type_description(e_ty, 0, None).unwrap_or_default();
-                    let a_desc = self.type_description(a_ty, 0, None).unwrap_or_default();
-                    if !e_desc.is_empty() && !a_desc.is_empty() {
-                        let prefix = match destination {
-                            Destination::Pattern => "the case pattern requires",
-                            Destination::RecordPattern => "the record pattern requires",
-                            Destination::Value
-                            | Destination::Local(_)
-                            | Destination::ArrayElement
-                            | Destination::Field { .. }
-                            | Destination::Assignment
-                            | Destination::Result
-                            | Destination::Argument
-                            | Destination::Arm(_)
-                            | Destination::DomainMembership
-                            | Destination::RemovedDomain(_) => "requires",
+                    let mut e_desc = self.type_description(e_ty, 0, None).unwrap_or_default();
+                    let mut a_desc = self.type_description(a_ty, 0, None).unwrap_or_default();
+                    if !e_desc.is_empty() && e_desc == a_desc {
+                        let owner_source =
+                            self.ast
+                                .root_item_handles()
+                                .iter()
+                                .copied()
+                                .find_map(|handle| {
+                                    (self
+                                        .resolved
+                                        .item_symbol(self.dense_index, handle)
+                                        .map(|sym| sym.raw())
+                                        == Some(owner_sym))
+                                    .then(|| match self.ast.root_item(handle) {
+                                        Item::Data(data) => Some(data.name.source_span().source_id),
+                                        Item::TypeAlias(alias) => {
+                                            Some(alias.name.source_span().source_id)
+                                        }
+                                        Item::Capability(_)
+                                        | Item::Conformance(_)
+                                        | Item::Const(_)
+                                        | Item::Domain(_)
+                                        | Item::Machine(_)
+                                        | Item::Measure(_)
+                                        | Item::Package(_)
+                                        | Item::Proposition(_)
+                                        | Item::Trait(_)
+                                        | Item::Use(_) => None,
+                                    })
+                                    .flatten()
+                                });
+                        let qualify_nominal = |ty: TypeId, base: &str| -> Option<String> {
+                            let row = pool.row(pool.peel_references(ty))?;
+                            if !matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) {
+                                return None;
+                            }
+                            let target_source =
+                                self.ast.root_item_handles().iter().copied().find_map(
+                                    |handle| {
+                                        (self
+                                            .resolved
+                                            .item_symbol(self.dense_index, handle)
+                                            .map(|sym| sym.raw())
+                                            == Some(row.data_first))
+                                        .then(|| {
+                                            let Item::Data(data) = self.ast.root_item(handle)
+                                            else {
+                                                return None;
+                                            };
+                                            Some(data.name.source_span().source_id)
+                                        })
+                                        .flatten()
+                                    },
+                                )?;
+                            let aliases = || {
+                                self.resolved
+                                    .file_alias_spellings
+                                    .iter()
+                                    .chain(self.resolved.product_aliases.iter())
+                            };
+                            let alias = owner_source
+                                .and_then(|src| {
+                                    aliases()
+                                        .find(|(importer, _, target)| {
+                                            *importer == src && *target == target_source
+                                        })
+                                        .map(|(_, alias, _)| alias.as_str())
+                                })
+                                .or_else(|| {
+                                    aliases()
+                                        .find(|(_, _, target)| *target == target_source)
+                                        .map(|(_, alias, _)| alias.as_str())
+                                })?;
+                            Some(format!("|{alias}|::{base}"))
                         };
-                        let _ = write!(
-                            message,
-                            ": {prefix} `{owner_name}` with `{param_name} = {e_desc}`, but this value carries `{a_desc}`"
-                        );
+                        if let (Some(eq), Some(aq)) = (
+                            qualify_nominal(e_ty, &e_desc),
+                            qualify_nominal(a_ty, &a_desc),
+                        ) && eq != aq
+                        {
+                            e_desc = eq;
+                            a_desc = aq;
+                        }
+                    }
+                    if !e_desc.is_empty() && !a_desc.is_empty() {
+                        if is_const {
+                            let prefix = match destination {
+                                Destination::Argument => {
+                                    "type mismatch: the parameter it is passed for requires"
+                                }
+                                Destination::Pattern => "the case pattern requires",
+                                Destination::RecordPattern => "the record pattern requires",
+                                Destination::Value
+                                | Destination::Local(_)
+                                | Destination::ArrayElement
+                                | Destination::Field { .. }
+                                | Destination::Assignment
+                                | Destination::Result
+                                | Destination::Arm(_)
+                                | Destination::DomainMembership
+                                | Destination::RemovedDomain(_) => "requires",
+                            };
+                            let _ = write!(
+                                message,
+                                ": {prefix} `{owner_name}` with `{param_name} = {e_desc}` but this value supplies {a_desc}"
+                            );
+                        } else {
+                            let prefix = match destination {
+                                Destination::Pattern => "the case pattern requires",
+                                Destination::RecordPattern => "the record pattern requires",
+                                Destination::Value
+                                | Destination::Local(_)
+                                | Destination::ArrayElement
+                                | Destination::Field { .. }
+                                | Destination::Assignment
+                                | Destination::Result
+                                | Destination::Argument
+                                | Destination::Arm(_)
+                                | Destination::DomainMembership
+                                | Destination::RemovedDomain(_) => "requires",
+                            };
+                            let _ = write!(
+                                message,
+                                ": {prefix} `{owner_name}` with `{param_name} = {e_desc}`, but this value carries `{a_desc}`"
+                            );
+                        }
                         break;
                     }
                 }
@@ -625,19 +731,25 @@ impl SideTableTyper<'_> {
                         );
                     }
                     if let Some(handle) = expression
-                        && !self.receiving.machine.is_empty()
                         && !matches!(destination, Destination::Arm(_))
                     {
                         let explicit = matches!(self.ast.expressions.expression(handle),
                             super::ExpressionNode::Integer(literal) if literal.landing().is_some());
-                        let (subject, receiver) = if explicit {
-                            ("literal", "its context")
-                        } else {
-                            ("value", destination.receiver())
-                        };
-                        return self.receiving.describe(format!(
-                            "this {subject} has scalar carrier `{actual}` but {receiver} requires `{required}`: there is no implicit scalar conversion at a receiving type (TypeMismatch)"
-                        ));
+                        if !self.receiving.machine.is_empty() {
+                            let (subject, receiver) = if explicit {
+                                ("literal", "its context")
+                            } else {
+                                ("value", destination.receiver())
+                            };
+                            return self.receiving.describe(format!(
+                                "this {subject} has scalar carrier `{actual}` but {receiver} requires `{required}`: there is no implicit scalar conversion at a receiving type (TypeMismatch)"
+                            ));
+                        }
+                        if explicit {
+                            return format!(
+                                "this literal has scalar carrier `{actual}` but its context requires `{required}` (TypeMismatch)"
+                            );
+                        }
                     }
                     return format!(
                         "this value has scalar carrier `{actual}` but {place} requires `{required}` (TypeMismatch)"

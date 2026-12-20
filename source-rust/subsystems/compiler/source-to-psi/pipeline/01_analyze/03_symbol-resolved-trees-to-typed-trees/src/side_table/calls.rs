@@ -3297,11 +3297,20 @@ impl<'input> SideTableTyper<'input> {
                 } else if self.is_generic_parameter_type(right_type) {
                     Some(right_type)
                 } else {
-                    self.record_refusal(
+                    let right_span = self.ast.expressions.source_span(right_handle);
+                    let message = self.refusal_message(
                         TypeRefusalKind::TypeMismatch,
-                        span,
                         Some(left_type),
                         Some(right_type),
+                        super::refusals::Destination::Value,
+                        Some(right_handle),
+                    );
+                    self.record_diagnostic(
+                        TypeRefusalKind::TypeMismatch,
+                        right_span,
+                        Some(left_type),
+                        Some(right_type),
+                        message,
                     );
                     None
                 }

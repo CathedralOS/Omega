@@ -56,12 +56,23 @@ impl<'input> SideTableTyper<'input> {
     }
 
     pub(super) fn check_static_arithmetic(&mut self, expression: ExpressionHandle) {
-        if self.unrestricted_boundary_parameters.is_empty()
-            || !matches!(
-                self.ast.expressions.expression(expression),
-                ExpressionNode::Binary(_)
-            )
-        {
+        if !matches!(
+            self.ast.expressions.expression(expression),
+            ExpressionNode::Binary(_)
+        ) {
+            return;
+        }
+        if let Err(span) = self.fold_const_u64(expression, 0) {
+            self.record_diagnostic(
+                TypeRefusalKind::ContractMismatch,
+                span,
+                Some(TypeId::U64),
+                None,
+                "exact arithmetic in a static argument may overflow `u64`".into(),
+            );
+            return;
+        }
+        if self.unrestricted_boundary_parameters.is_empty() {
             return;
         }
         for &symbol in &self.unrestricted_boundary_parameters {

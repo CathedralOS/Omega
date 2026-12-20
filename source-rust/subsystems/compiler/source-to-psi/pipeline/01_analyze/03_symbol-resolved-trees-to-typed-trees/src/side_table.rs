@@ -258,9 +258,35 @@ pub fn type_resolved_member_types(
             | Item::TypeAlias(_) => None,
         });
     for (reference, span) in domains.chain(references.iter().copied()) {
+        let saved_lifetimes = typer.active_lifetimes.len();
+        for &item_handle in &ast.roots.items {
+            match ast.items.item(item_handle) {
+                Item::Data(data) if data.name.source_span().source_id == span.source_id => {
+                    typer.push_lifetimes(&data.lifetime_parameters);
+                }
+                Item::Trait(trait_def)
+                    if trait_def.name.source_span().source_id == span.source_id =>
+                {
+                    typer.push_lifetimes(&trait_def.lifetime_parameters);
+                }
+                Item::Capability(_)
+                | Item::Conformance(_)
+                | Item::Const(_)
+                | Item::Data(_)
+                | Item::Domain(_)
+                | Item::Machine(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Proposition(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_)
+                | Item::Use(_) => {}
+            }
+        }
         if typer.lower_type_reference(reference, span).is_none() {
             typer.record_refusal(TypeRefusalKind::UndeclaredType, span, None, None);
         }
+        typer.active_lifetimes.truncate(saved_lifetimes);
     }
     let typed = typer.typed;
     TypedMemberTypes(TypedSyntaxProgram {

@@ -571,6 +571,26 @@ pub(super) fn try_lower_designated_build_expression(
         };
         let path = extract_build_operand_path(syntax, operand)
             .ok_or_else(|| missing("a Product description lost its declaration path"))?;
+        let description_operand = if let ExpressionNode::Name {
+            members,
+            application: Some(app),
+        } = syntax.expressions.expression(operand)
+        {
+            let synthetic = syntax_trees::expression::StaticMachineArgument {
+                type_reference: syntax_trees::types::TypeReferenceHandle::invalid(),
+                path: syntax
+                    .expressions
+                    .identifier_path_members(*members)
+                    .to_vec()
+                    .into_boxed_slice(),
+                application: Some(app.clone()),
+                const_literal: None,
+                evidence_projection: None,
+            };
+            declaration_operand(lowerer, &synthetic)
+        } else {
+            None
+        };
         let (_, boundary) = lowerer
             .context
             .description_boundaries
@@ -596,6 +616,7 @@ pub(super) fn try_lower_designated_build_expression(
                 selecting_machine,
                 operand_span,
                 path,
+                operand: description_operand,
             },
         );
         let recording = DesignatedOperands {

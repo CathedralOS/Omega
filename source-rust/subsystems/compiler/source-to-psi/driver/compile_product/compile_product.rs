@@ -1537,6 +1537,13 @@ fn compile_product_for_extent_target(
         return Err(diagnostics);
     }
 
+    validate_side_table_typed_member_scope(
+        &typed,
+        &source.parsed.files,
+        source.product.declaration_scope.as_deref(),
+        source.product.policy.activation_scope,
+    )?;
+
     // Stage 04 can close a provider-dependent constant only if every
     // realized target selects the same implementation. Keep target-varying
     // choices in the existing per-target supply work below.
@@ -4449,6 +4456,95 @@ pub fn interpreted_provider_selections_from_parts(
         overrides,
         defaults,
     }
+}
+
+fn validate_side_table_typed_member_scope(
+    typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    files: &crate::source_inputs::SourceMap,
+    product_scope: Option<&declaration_scope::ProductDeclarationScope>,
+    build_scope: Option<&declaration_scope::PackageDeclarationScope>,
+) -> Result<(), Vec<Diagnostic>> {
+    use syntax_trees::expression::ExpressionNode;
+    use syntax_trees::item::Item;
+    use typed_trees::side_table::TypeKind;
+
+    if product_scope.is_none() && build_scope.is_none() {
+        return Ok(());
+    }
+    let mut data_owners: Vec<(u32, source_text::SourceId, &str)> = Vec::new();
+    for &handle in typed.ast.root_item_handles() {
+        let Item::Data(data_def) = typed.ast.root_item(handle) else {
+            continue;
+        };
+        let Some(symbol) = typed.resolved.item_symbol(&typed.dense_index, handle) else {
+            continue;
+        };
+        data_owners.push((
+            symbol.raw(),
+            data_def.name.source_span().source_id,
+            data_def.name.as_str(&typed.ast),
+        ));
+    }
+    data_owners.sort_unstable_by_key(|entry| entry.0);
+
+    for (_slot, handle) in typed.dense_index.expressions.handles() {
+        let ExpressionNode::Member(member) = typed.ast.expressions.expression(handle) else {
+            continue;
+        };
+        let Some(receiver_ty) = typed
+            .dense_index
+            .expression_slot(member.receiver)
+            .and_then(|slot| typed.typed.expr_types.get_raw(slot))
+            .and_then(typed_trees::side_table::TypeId::new)
+        else {
+            continue;
+        };
+        let carrier = typed.typed.type_pool.peel_references(receiver_ty);
+        let Some(row) = typed.typed.type_pool.row(carrier) else {
+            continue;
+        };
+        if !matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) {
+            continue;
+        }
+        let Ok(index) = data_owners.binary_search_by_key(&row.data_first, |entry| entry.0) else {
+            continue;
+        };
+        let (_, owner_source, owner_name) = data_owners[index];
+        let span = member.member.source_span();
+        let requester_source = span.source_id;
+        if requester_source == owner_source {
+            continue;
+        }
+        let Some(requester) = files.get(requester_source) else {
+            continue;
+        };
+        let requester_pkg = requester.package_identity;
+        let owner_pkg = files
+            .get(owner_source)
+            .and_then(|file| file.package_identity);
+        let (Some(requester_pkg), Some(owner_pkg)) = (requester_pkg, owner_pkg) else {
+            continue;
+        };
+        if requester_pkg == owner_pkg {
+            continue;
+        }
+        let scope = match requester.dependency_scope {
+            source_provenance::DependencyScope::Build => build_scope.or(product_scope),
+            source_provenance::DependencyScope::Product => product_scope,
+        };
+        if let Some(scope) = scope
+            && !scope.allows_declaration_selection(requester_pkg, owner_pkg)
+        {
+            let field_name = member.member.as_str(&typed.ast);
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "member `{owner_name}::{field_name}` belongs to another package without direct dependency authority"
+                ))
+                .with_source_span(span),
+            ]);
+        }
+    }
+    Ok(())
 }
 
 #[deny(clippy::wildcard_enum_match_arm)]

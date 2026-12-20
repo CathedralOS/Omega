@@ -28,7 +28,7 @@ use source_admission::{SourceFile, SourceOrigin};
 use source_text::SourceSpan;
 use symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram;
 use syntax_trees::item::{
-    DataDefinition, DataField, StateParameterNode, StateSignature, TraitDefinition,
+    DataDefinition, DataField, DataVariant, StateParameterNode, StateSignature, TraitDefinition,
 };
 use syntax_trees::types::TypeReferenceNode;
 
@@ -195,29 +195,133 @@ pub(super) struct FieldIdentities {
     pub qualified_type: Vec<u8>, // Package-qualified closed type encoding of the selected field.
 }
 
+pub(super) struct CaseIdentities {
+    pub owner_identity: Vec<u8>,
+    pub owner_application: Vec<u8>,
+    pub member_identity: Vec<u8>,
+}
+
+pub(super) fn encode_nominal_type(
+    files: &SourceMap,
+    declared_at: SourceSpan,
+    local: &str,
+) -> Result<String, String> {
+    let nominal = nominal_name(files, declared_at, local, false)?;
+    Ok(compound(TypeForm::Named, [atom(Label::Name, &nominal)]))
+}
+
+pub(super) fn applied_owner_application(
+    files: &SourceMap,
+    owner_span: SourceSpan,
+    owner_name: &str,
+    applied_lifetimes: &[String],
+    applied_types: &[String],
+) -> Result<Vec<u8>, String> {
+    let nominal = nominal_name(files, owner_span, owner_name, false)?;
+    if applied_lifetimes.is_empty() && applied_types.is_empty() {
+        return Ok(compound(TypeForm::Named, [atom(Label::Name, &nominal)]).into_bytes());
+    }
+    let mut parts = vec![atom(Label::Name, &nominal)];
+    if !applied_lifetimes.is_empty() {
+        parts.push(atom(
+            Label::Encoding,
+            &format!("regions({})", applied_lifetimes.join(",")),
+        ));
+    }
+    if !applied_types.is_empty() {
+        parts.push(atom(
+            Label::Encoding,
+            &format!("args({})", applied_types.join(",")),
+        ));
+    }
+    Ok(compound(TypeForm::Named, parts).into_bytes())
+}
+
+pub(super) fn case_identities(
+    program: &TypedSyntaxProgram,
+    files: &SourceMap,
+    owner: &DataDefinition,
+    variant: &DataVariant,
+    applied_lifetimes: &[String],
+    applied_types: &[String],
+) -> Result<CaseIdentities, String> {
+    let name = owner.name.as_str(&program.ast);
+    let span = owner.name.source_span();
+    let (source, path) = source_path(files, span, name)?;
+    let member = format!("{path}::{}", variant.name.as_str(&program.ast));
+    Ok(CaseIdentities {
+        owner_identity: declaration_identity(source, &path)?.into_bytes(),
+        owner_application: applied_owner_application(
+            files,
+            span,
+            name,
+            applied_lifetimes,
+            applied_types,
+        )?,
+        member_identity: declaration_identity(source, &member)?.into_bytes(),
+    })
+}
+
 pub(super) fn field_identities(
     program: &TypedSyntaxProgram,
     files: &SourceMap,
     owner: &DataDefinition,
+    variant: Option<&DataVariant>,
     field: &DataField,
+    applied_lifetimes: &[String],
+    applied_types: &[String],
+    substituted_type: Option<String>,
 ) -> Result<FieldIdentities, String> {
     let name = owner.name.as_str(&program.ast);
     let span = owner.name.source_span();
     let (source, path) = source_path(files, span, name)?;
-    let nominal = nominal_name(files, span, name, false)?;
-    let member = format!("{path}::{}", field.name.as_str(&program.ast));
-    Ok(FieldIdentities {
-        owner_identity: declaration_identity(source, &path)?.into_bytes(),
-        owner_application: compound(TypeForm::Named, [atom(Label::Name, &nominal)]).into_bytes(),
-        member_identity: declaration_identity(source, &member)?.into_bytes(),
-        qualified_type: member_type(
+    let member = match variant {
+        Some(variant) => format!(
+            "{path}::{}::{}",
+            variant.name.as_str(&program.ast),
+            field.name.as_str(&program.ast)
+        ),
+        None => format!("{path}::{}", field.name.as_str(&program.ast)),
+    };
+    let mut qualified_type = match substituted_type {
+        Some(encoded) => encoded,
+        None => member_type(
             program,
             files,
             field.type_reference,
             Qualification::PackageQualified,
             false,
-        )?
-        .into_bytes(),
+        )?,
+    };
+    if !applied_lifetimes.is_empty()
+        && let syntax_trees::types::TypeReferenceNode::Reference {
+            lifetime: Some(lt), ..
+        } = program
+            .ast
+            .type_references
+            .type_reference(field.type_reference)
+    {
+        let lt_name = lt.as_str(&program.ast).trim_start_matches('\'');
+        if let Some(lt_index) = owner
+            .lifetime_parameters
+            .iter()
+            .position(|param| param.as_str(&program.ast).trim_start_matches('\'') == lt_name)
+            && let Some(applied) = applied_lifetimes.get(lt_index)
+        {
+            qualified_type = format!("{qualified_type}@[{applied}]");
+        }
+    }
+    Ok(FieldIdentities {
+        owner_identity: declaration_identity(source, &path)?.into_bytes(),
+        owner_application: applied_owner_application(
+            files,
+            span,
+            name,
+            applied_lifetimes,
+            applied_types,
+        )?,
+        member_identity: declaration_identity(source, &member)?.into_bytes(),
+        qualified_type: qualified_type.into_bytes(),
     })
 }
 

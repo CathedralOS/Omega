@@ -325,6 +325,11 @@ pub(crate) fn index_file_aliases(
         {
             let target_scope = symbols.ensure_source_module(target_source);
             let same_instance = sources_share_instance(source_map, importer_source, target_source);
+            sink.side_table.file_alias_spellings.push((
+                importer_source,
+                alias_text.to_owned(),
+                target_source,
+            ));
             if source_map.get(target_source).is_some_and(|file| {
                 file.dependency_scope == source_provenance::DependencyScope::Product
             }) {
@@ -397,18 +402,24 @@ fn register_explicit_top_level_file_aliases(
             let target_scope = symbols.ensure_source_module(target_source);
             // Product operands can use a normal Product import as well as a
             // designated Build import. Keep the two lookup scopes separate.
-            if sources
-                .and_then(|files| files.get(target_source))
-                .is_some_and(|file| {
-                    file.dependency_scope == source_provenance::DependencyScope::Product
-                })
-                && let Some(alias) = symbols.names.spelling(alias_name)
-            {
-                sink.side_table.product_aliases.push((
+            if let Some(alias) = symbols.names.spelling(alias_name) {
+                sink.side_table.file_alias_spellings.push((
                     importer_source,
                     alias.to_owned(),
                     target_source,
                 ));
+                if sources
+                    .and_then(|files| files.get(target_source))
+                    .is_some_and(|file| {
+                        file.dependency_scope == source_provenance::DependencyScope::Product
+                    })
+                {
+                    sink.side_table.product_aliases.push((
+                        importer_source,
+                        alias.to_owned(),
+                        target_source,
+                    ));
+                }
             }
             let same_instance = sources.is_some_and(|source_map| {
                 sources_share_instance(source_map, importer_source, target_source)

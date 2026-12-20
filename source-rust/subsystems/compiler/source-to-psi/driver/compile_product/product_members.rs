@@ -1,25 +1,35 @@
-// Support resolver that checks and describes a Build's direct Product parameter or field operand without running any Product code.
+// Support resolver that checks and describes a Build's direct or applied Product parameter, field, or case operand without running any Product code.
 
-use super::member_identities::{field_identities, parameter_identities};
+use super::member_identities::{
+    case_identities, encode_nominal_type, field_identities, parameter_identities,
+};
 use super::policy::declaration_lookup::authored_requests::refusal;
 use crate::SideTablePipelineRequest;
+use crate::declaration_selection::product_operands::{
+    ProductStaticEnvironment, ProductStaticOperand, ProductStaticOperandGraph,
+};
 use crate::declaration_selection::{BuildOperation, ProductDeclarationRequest};
 use crate::driver::compile_build::resolve_and_type_declarations;
 use crate::source_inputs::SourceMap;
+use crate::source_symbols::SourceScopedTopLevelBinding;
 use diagnostics::{Diagnostic, DriverRefusalKind};
-use semantic_vocabulary::{FieldInfoDescription, ParameterDescription};
+use semantic_vocabulary::{
+    CaseInfoDescription, FieldInfoDescription, PackageKeyIdentity, ParameterDescription,
+};
 use source_admission::source_identity::canonical_source_entry;
 use source_provenance::DependencyScope;
 use source_text::{SourceId, SourceSpan};
 use symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::item::{DataMember, Item, ItemHandle, StateSignatureHandle};
+use syntax_trees::types::TypeReferenceNode;
 use syntax_trees_to_symbol_resolved_trees::MemberTypes;
 
 #[derive(Debug)]
 pub enum CheckedProductMember {
     Parameter(ParameterDescription), // Closed formal parameter on a non-generic boundary trait requirement.
-    Field(FieldInfoDescription),     // Closed field on a non-generic checked-shape data record.
+    Field(FieldInfoDescription),     // Closed field on a record or variant payload.
+    Case(CaseInfoDescription),       // Closed sum variant case.
 }
 
 impl SideTablePipelineRequest {
@@ -29,6 +39,8 @@ impl SideTablePipelineRequest {
         self,
         request: &ProductDeclarationRequest,
         selecting_machine: SourceSpan,
+        static_environment: Option<&ProductStaticEnvironment>,
+        dependency_aliases: &[(String, PackageKeyIdentity)],
     ) -> Result<CheckedProductMember, Vec<Diagnostic>> {
         let invalid = |reason| {
             refusal(
@@ -63,7 +75,6 @@ impl SideTablePipelineRequest {
             || operand.source_span.span.start < occurrence.span.start
             || operand.source_span.span.end > occurrence.span.end
             || author.text_at(operand.source_span.span).is_empty()
-            || operand.application.is_some()
         {
             return Err(invalid(
                 "Product description needs a direct authored operand".to_owned(),
@@ -72,38 +83,51 @@ impl SideTablePipelineRequest {
         let Some(path) = semantic_vocabulary::SourceLocator::parse(&operand.path) else {
             return Err(invalid("invalid Product member path".to_owned()));
         };
-        let Some(alias) = path.alias else {
-            return Err(invalid(
-                "Product description requires a file-qualified name".to_owned(),
-            ));
+
+        let bindings = &self.resolution.top_level_bindings;
+        let (target_scope, declaration_path) = if let Some(alias) = path.alias {
+            let target_source =
+                resolve_file_alias(bindings, &files, author.source_id, alias).map_err(invalid)?;
+            (
+                TargetScope::File(target_source),
+                path.declaration.to_owned(),
+            )
+        } else {
+            // Bare package-alias selector such as `api::Status::Ready`.
+            let Some((dep_alias, rest)) = path.declaration.split_once("::") else {
+                return Err(invalid(
+                    "Product description requires a file-qualified name".to_owned(),
+                ));
+            };
+            let Some((_, package)) = dependency_aliases
+                .iter()
+                .find(|(alias, _)| alias == dep_alias)
+            else {
+                return Err(invalid(
+                    "Product description requires a file-qualified name".to_owned(),
+                ));
+            };
+            (TargetScope::Package(*package), rest.to_owned())
         };
-        let mut targets = self
-            .resolution
-            .top_level_bindings
-            .iter()
-            .filter_map(|binding| {
-                let (name, target) = binding.file_alias_target()?;
-                (binding.reference_source() == author.source_id
-                    && name == alias
-                    && files.source_is_selected(target)
-                    && files.get(target)?.dependency_scope == DependencyScope::Product)
-                    .then_some(target)
-            });
-        let target_source = targets
-            .next()
-            .ok_or_else(|| invalid("Product description has no selected module".to_owned()))?;
-        if targets.next().is_some() {
-            return Err(invalid(
-                "Product declaration lost its unique imported file".to_owned(),
-            ));
-        }
+
         let frontier = MemberFrontier {
             files: &files,
+            bindings,
             occurrence,
-            target_source,
+            author_source: author.source_id,
+            selecting_machine,
+            target_scope,
+            dependency_aliases,
         };
         let member = frontier
-            .select(&self.resolution.syntax, request.operation, path)
+            .select(
+                &self.resolution.syntax,
+                request.operation,
+                &operand.path,
+                &declaration_path,
+                operand.application.as_deref(),
+                static_environment,
+            )
             .map_err(invalid)?;
         let typed = resolve_and_type_declarations(self.resolution, &member.types)?;
         let program = typed.declarations();
@@ -116,7 +140,7 @@ impl SideTablePipelineRequest {
                 matches!(program.ast.root_item(handle), Item::Machine(machine)
                 if machine.name.source_span() == selecting_machine)
             });
-        let Some(author) = authors.next() else {
+        let Some(author_item) = authors.next() else {
             return Err(invalid(
                 "Product declaration has no selecting machine".to_owned(),
             ));
@@ -124,27 +148,100 @@ impl SideTablePipelineRequest {
         if authors.next().is_some()
             || program
                 .resolved
-                .item_symbol(&program.dense_index, author)
+                .item_symbol(&program.dense_index, author_item)
                 .is_none()
         {
             return Err(invalid(
                 "Product declaration lost its selecting machine identity".to_owned(),
             ));
         }
-        frontier.describe(program, member).map_err(invalid)
+        describe_selected_member(&files, program, member).map_err(invalid)
     }
+}
+
+#[derive(Clone, Copy)]
+enum TargetScope {
+    File(SourceId),
+    Package(PackageKeyIdentity),
+}
+
+impl TargetScope {
+    fn contains(&self, files: &SourceMap, source_id: SourceId) -> bool {
+        match *self {
+            Self::File(expected) => source_id == expected,
+            Self::Package(expected) => {
+                files.source_is_selected(source_id)
+                    && files.get(source_id).is_some_and(|file| {
+                        file.dependency_scope == DependencyScope::Product
+                            && file.package_identity == Some(expected)
+                    })
+            }
+        }
+    }
+}
+
+fn resolve_file_alias(
+    bindings: &[SourceScopedTopLevelBinding],
+    files: &SourceMap,
+    author_source: SourceId,
+    alias: &str,
+) -> Result<SourceId, String> {
+    let mut targets = bindings.iter().filter_map(|binding| {
+        let (name, target) = binding.file_alias_target()?;
+        (binding.reference_source() == author_source
+            && name == alias
+            && files.source_is_selected(target)
+            && files.get(target)?.dependency_scope == DependencyScope::Product)
+            .then_some(target)
+    });
+    let target_source = targets
+        .next()
+        .ok_or_else(|| "Product description has no selected module".to_owned())?;
+    if targets.next().is_some() {
+        return Err("Product declaration lost its unique imported file".to_owned());
+    }
+    Ok(target_source)
+}
+
+enum SelectedKind {
+    Parameter {
+        requirement: StateSignatureHandle,
+        position: usize,
+    },
+    RecordField {
+        position: usize,
+        applied_lifetimes: Vec<String>,
+        applied_types: Vec<String>,
+        substituted_type: Option<String>,
+    },
+    VariantCase {
+        variant_index: usize,
+        applied_lifetimes: Vec<String>,
+        applied_types: Vec<String>,
+    },
+    VariantField {
+        variant_index: usize,
+        field_index: usize,
+        applied_lifetimes: Vec<String>,
+        applied_types: Vec<String>,
+        substituted_type: Option<String>,
+    },
 }
 
 struct SelectedMember {
     types: MemberTypes, // Owner item and all type references that must be typed in Stage 03.
-    requirement: Option<StateSignatureHandle>, // `Some` for boundary trait parameters, `None` for data fields.
-    position: usize, // Zero-based declaration ordinal among formals or record fields.
+    target_source: SourceId,
+    kind: SelectedKind,
 }
 
 struct MemberFrontier<'program> {
     files: &'program SourceMap,
+    bindings: &'program [SourceScopedTopLevelBinding],
     occurrence: SourceSpan, // Rejoined Build call span used for package and stratum visibility checks.
-    target_source: SourceId, // Unique imported Product file resolved from the operand's `|alias|`.
+    author_source: SourceId,
+    selecting_machine: SourceSpan,
+    target_scope: TargetScope,
+    dependency_aliases: &'program [(String, PackageKeyIdentity)],
 }
 
 impl MemberFrontier<'_> {
@@ -152,30 +249,88 @@ impl MemberFrontier<'_> {
         &self,
         syntax: &SyntaxTrees,
         operation: BuildOperation,
-        operand: semantic_vocabulary::SourceLocator<'_>,
+        full_path: &str,
+        declaration_path: &str,
+        application: Option<&ProductStaticOperandGraph>,
+        static_environment: Option<&ProductStaticEnvironment>,
     ) -> Result<SelectedMember, String> {
-        let target = self
-            .files
-            .get(self.target_source)
-            .ok_or("Product module is absent")?;
         let supplier = self
             .files
             .product_owner_at(self.occurrence)
             .ok_or("Product description has no named package")?;
-        let path = operand.declaration;
-        let (parent, member) = operand.member().ok_or("Product member has no owner")?;
-        let (owner_name, requirement) = match operation {
-            BuildOperation::ParameterDescription => {
-                let (owner, machine) = parent
-                    .direct_member()
-                    .ok_or("Product parameter requires one requirement owner")?;
-                (owner, Some(machine))
+
+        // Extract owner name, chained member names, and any explicit static application.
+        let (owner_name, member_chain, app_info) = if let Some(graph) = application {
+            let root = graph.operands.get(graph.root);
+            let mut chain = Vec::new();
+            let mut app_ref = None;
+            if root.application.is_valid() {
+                let app = graph.applications.get(root.application);
+                app_ref = Some((graph, app));
+                let mut next = app.member;
+                while next.is_valid() {
+                    let node = graph.operands.get(next);
+                    for name in graph.names.span_or_empty(node.path) {
+                        chain.push(name.text.clone());
+                    }
+                    if node.application.is_valid() {
+                        next = graph.applications.get(node.application).member;
+                    } else {
+                        break;
+                    }
+                }
             }
-            BuildOperation::FieldDescription if parent.member().is_none() => {
-                (parent.declaration, None)
+            (declaration_path.to_owned(), chain, app_ref)
+        } else {
+            let segments: Vec<&str> = declaration_path.split("::").collect();
+            if segments.len() < 2 {
+                return Err(match operation {
+                    BuildOperation::CaseDescription => format!(
+                        "product case `{full_path}` names no case in this build occurrence's package"
+                    ),
+                    BuildOperation::ParameterDescription => format!(
+                        "product parameter `{full_path}` names no formal in this build occurrence's package"
+                    ),
+                    _ => format!(
+                        "product field `{full_path}` names no field in this build occurrence's package"
+                    ),
+                });
             }
-            _ => return Err("Product member has an invalid owner".into()),
+            (
+                segments[0].to_owned(),
+                segments[1..].iter().map(|s| (*s).to_owned()).collect(),
+                None,
+            )
         };
+
+        let (requirement_name, leaf_member) = match operation {
+            BuildOperation::ParameterDescription => {
+                if member_chain.len() != 2 {
+                    return Err(format!(
+                        "product parameter `{full_path}` names no formal in this build occurrence's package"
+                    ));
+                }
+                (Some(member_chain[0].as_str()), member_chain[1].as_str())
+            }
+            BuildOperation::FieldDescription => {
+                if member_chain.is_empty() || member_chain.len() > 2 {
+                    return Err(format!(
+                        "product field `{full_path}` names no field in this build occurrence's package"
+                    ));
+                }
+                (None, member_chain.last().map(String::as_str).unwrap_or(""))
+            }
+            BuildOperation::CaseDescription => {
+                if member_chain.len() != 1 {
+                    return Err(format!(
+                        "product case `{full_path}` names no case in this build occurrence's package"
+                    ));
+                }
+                (None, member_chain[0].as_str())
+            }
+            _ => return Err("Product member has an invalid operation".into()),
+        };
+
         let mut owners = syntax
             .root_item_handles()
             .iter()
@@ -187,29 +342,43 @@ impl MemberFrontier<'_> {
                     {
                         (&owner.name, owner.is_public)
                     }
-                    (BuildOperation::FieldDescription, Item::Data(owner)) => {
-                        (&owner.name, owner.is_public)
-                    }
+                    (
+                        BuildOperation::FieldDescription | BuildOperation::CaseDescription,
+                        Item::Data(owner),
+                    ) => (&owner.name, owner.is_public),
                     _ => return None,
                 };
                 let span = name.source_span();
-                (span.source_id == self.target_source && name.as_str(syntax) == owner_name)
+                (self.target_scope.contains(self.files, span.source_id)
+                    && name.as_str(syntax) == owner_name)
                     .then_some((handle, span, public))
             });
         let missing = || match operation {
             BuildOperation::ParameterDescription => {
                 format!(
-                    "product parameter `{path}` names no formal in this build occurrence's package"
+                    "product parameter `{full_path}` names no formal in this build occurrence's package"
+                )
+            }
+            BuildOperation::CaseDescription => {
+                format!(
+                    "product case `{full_path}` names no case in this build occurrence's package"
                 )
             }
             _ => {
-                format!("product field `{path}` names no field in this build occurrence's package")
+                format!(
+                    "product field `{full_path}` names no field in this build occurrence's package"
+                )
             }
         };
         let (owner, declaration, public) = owners.next().ok_or_else(missing)?;
         if owners.next().is_some() {
             return Err("Product description requires one resolved declaration owner".into());
         }
+        let target_source = declaration.source_id;
+        let target = self
+            .files
+            .get(target_source)
+            .ok_or("Product module is absent")?;
         if !self
             .files
             .product_description_visible(supplier, target, public)
@@ -217,23 +386,301 @@ impl MemberFrontier<'_> {
                 .files
                 .reference_can_see_stratum(self.occurrence, declaration)
         {
-            return Err("Product declaration is not visible from this Build occurrence".into());
+            return Err(match operation {
+                BuildOperation::CaseDescription => format!(
+                    "product case `{full_path}` is not a case visible from this build occurrence's package"
+                ),
+                _ => "Product declaration is not visible from this Build occurrence".to_owned(),
+            });
         }
-        match requirement {
-            Some(machine) => Self::parameter(syntax, owner, machine, member),
-            None => Self::field(syntax, owner, member),
+        match (operation, requirement_name) {
+            (BuildOperation::ParameterDescription, Some(requirement)) => {
+                Self::parameter(syntax, owner, target_source, requirement, leaf_member)
+            }
+            (BuildOperation::CaseDescription, None) => self.case(
+                syntax,
+                owner,
+                target_source,
+                supplier,
+                full_path,
+                leaf_member,
+                app_info,
+                static_environment,
+            ),
+            (BuildOperation::FieldDescription, None) => self.field(
+                syntax,
+                owner,
+                target_source,
+                supplier,
+                full_path,
+                &member_chain,
+                app_info,
+                static_environment,
+            ),
+            _ => Err("Product description lost its member kind".into()),
         }
+    }
+
+    fn resolve_application(
+        &self,
+        syntax: &SyntaxTrees,
+        declaration: &syntax_trees::item::DataDefinition,
+        supplier: PackageKeyIdentity,
+        app_info: Option<(
+            &ProductStaticOperandGraph,
+            &crate::declaration_selection::product_operands::ProductStaticApplication,
+        )>,
+        static_environment: Option<&ProductStaticEnvironment>,
+    ) -> Result<(Vec<String>, Vec<String>), String> {
+        let expected_types = declaration.type_parameters.len();
+        let expected_lifetimes = declaration.lifetime_parameters.len();
+        let Some((graph, app)) = app_info else {
+            if expected_types != 0 || expected_lifetimes != 0 {
+                return Err(format!(
+                    "`{}` needs {} type argument(s) and {} lifetime argument(s)",
+                    declaration.name.as_str(syntax),
+                    expected_types,
+                    expected_lifetimes
+                ));
+            }
+            return Ok((Vec::new(), Vec::new()));
+        };
+        let supplied_lifetimes = graph.names.span_or_empty(app.lifetimes);
+        let supplied_type_handles = graph.static_arguments.span_or_empty(app.arguments);
+        if supplied_type_handles.len() != expected_types {
+            return Err(format!(
+                "`{}` needs {expected_types} type argument(s), found {}",
+                declaration.name.as_str(syntax),
+                supplied_type_handles.len()
+            ));
+        }
+        if supplied_lifetimes.len() != expected_lifetimes {
+            return Err(format!(
+                "`{}` needs {expected_lifetimes} lifetime argument(s), found {}",
+                declaration.name.as_str(syntax),
+                supplied_lifetimes.len()
+            ));
+        }
+
+        // Find selecting machine's lifetime and type parameters so generic Build helpers
+        // (`ready_case::<u64>()`, `selected<'source, 'other>`) anchor cleanly.
+        let selecting_machine_def =
+            syntax
+                .root_item_handles()
+                .iter()
+                .copied()
+                .find_map(|h| match syntax.root_item(h) {
+                    Item::Machine(m) if m.name.source_span() == self.selecting_machine => Some(m),
+                    _ => None,
+                });
+
+        let mut encoded_lifetimes = Vec::with_capacity(supplied_lifetimes.len());
+        for lt in supplied_lifetimes {
+            let lt_name = lt.text.trim_start_matches('\'');
+            let ordinal = selecting_machine_def
+                .and_then(|m| {
+                    m.lifetime_parameters
+                        .iter()
+                        .position(|p| p.as_str(syntax).trim_start_matches('\'') == lt_name)
+                })
+                .ok_or_else(|| {
+                    format!(
+                        "lifetime argument `'{lt_name}` is not declared on the selecting helper"
+                    )
+                })?;
+            let author_entry = self
+                .files
+                .get(self.selecting_machine.source_id)
+                .and_then(|file| canonical_source_entry(file).ok())
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                .unwrap_or_default();
+            encoded_lifetimes.push(format!(
+                "helper_region({author_entry}:{}:{ordinal})",
+                self.selecting_machine.span.start
+            ));
+        }
+
+        let mut encoded_types = Vec::with_capacity(supplied_type_handles.len());
+        for &arg_handle in supplied_type_handles {
+            let arg = graph.operands.get(arg_handle);
+            let encoded = self.encode_static_type_operand(
+                syntax,
+                supplier,
+                graph,
+                arg,
+                selecting_machine_def,
+                static_environment,
+                0,
+            )?;
+            encoded_types.push(encoded);
+        }
+        Ok((encoded_lifetimes, encoded_types))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_static_type_operand(
+        &self,
+        syntax: &SyntaxTrees,
+        supplier: PackageKeyIdentity,
+        graph: &ProductStaticOperandGraph,
+        operand: &ProductStaticOperand,
+        selecting_machine_def: Option<&syntax_trees::item::Machine>,
+        static_environment: Option<&ProductStaticEnvironment>,
+        depth: usize,
+    ) -> Result<String, String> {
+        if depth > 16 {
+            return Err("Product type argument exceeds substitution depth".into());
+        }
+        let path_names = graph.names.span_or_empty(operand.path);
+        let raw_text: String = if !path_names.is_empty() {
+            path_names
+                .iter()
+                .map(|n| n.text.as_str())
+                .collect::<Vec<_>>()
+                .join("::")
+        } else if operand.structural_type.is_valid() {
+            match graph.types.get(operand.structural_type) {
+                crate::declaration_selection::product_operands::ProductOperandType::Named(id) => {
+                    graph.names.get(*id).text.clone()
+                }
+                crate::declaration_selection::product_operands::ProductOperandType::Unit => {
+                    "Unit".to_owned()
+                }
+                _ => return Err("Product type argument uses an unsupported structural type".into()),
+            }
+        } else {
+            return Err("Product type argument is missing its type path".into());
+        };
+
+        // Substitute a type parameter of the enclosing generic Build helper (e.g. `Payload` -> `u64`).
+        if path_names.len() == 1
+            && let Some(env) = static_environment
+            && let Some(machine) = selecting_machine_def
+            && let Some(param) = syntax
+                .items
+                .type_parameters(machine.type_parameters)
+                .iter()
+                .find(|p| p.name.as_str(syntax) == raw_text)
+        {
+            let param_span = param.name.source_span();
+            if let Some((_, binding)) = env.bindings.iter().find(|(_, b)| b.parameter == param_span)
+            {
+                let bound = env.graph.operands.get(binding.argument);
+                return self.encode_static_type_operand(
+                    syntax,
+                    supplier,
+                    &env.graph,
+                    bound,
+                    None,
+                    None,
+                    depth + 1,
+                );
+            }
+        }
+
+        // Builtin scalar primitive types.
+        if matches!(
+            raw_text.as_str(),
+            "bool"
+                | "u8"
+                | "u16"
+                | "u32"
+                | "u64"
+                | "u128"
+                | "i8"
+                | "i16"
+                | "i32"
+                | "i64"
+                | "i128"
+                | "f32"
+                | "f64"
+                | "usize"
+                | "isize"
+                | "Address"
+                | "Unit"
+                | "Never"
+        ) {
+            return Ok(format!("scalar({raw_text})"));
+        }
+
+        // File-qualified or package-qualified nominal Product type argument.
+        let locator = semantic_vocabulary::SourceLocator::parse(&raw_text)
+            .ok_or_else(|| format!("invalid type argument `{raw_text}`"))?;
+        let arg_scope = if let Some(alias) = locator.alias {
+            let src = resolve_file_alias(self.bindings, self.files, self.author_source, alias)?;
+            TargetScope::File(src)
+        } else if let Some((dep_alias, _)) = locator.declaration.split_once("::")
+            && let Some((_, pkg)) = self
+                .dependency_aliases
+                .iter()
+                .find(|(alias, _)| alias == dep_alias)
+        {
+            TargetScope::Package(*pkg)
+        } else {
+            return Err(format!(
+                "type argument `{raw_text}` is not a visible Product type"
+            ));
+        };
+        let decl_name = if locator.alias.is_some() {
+            locator.declaration
+        } else {
+            locator
+                .declaration
+                .split_once("::")
+                .map(|(_, rest)| rest)
+                .unwrap_or(locator.declaration)
+        };
+        let mut matches = syntax.root_item_handles().iter().copied().filter_map(|h| {
+            let Item::Data(data) = syntax.root_item(h) else {
+                return None;
+            };
+            let span = data.name.source_span();
+            (arg_scope.contains(self.files, span.source_id)
+                && data.name.as_str(syntax) == decl_name)
+                .then_some((span, data.is_public))
+        });
+        let (decl_span, is_public) = matches.next().ok_or_else(|| {
+            format!(
+                "type argument `{raw_text}` is not visible from this build occurrence's package"
+            )
+        })?;
+        if matches.next().is_some() {
+            return Err(format!("type argument `{raw_text}` is ambiguous"));
+        }
+        let target_file = self
+            .files
+            .get(decl_span.source_id)
+            .ok_or("type argument file is absent")?;
+        if !self
+            .files
+            .product_description_visible(supplier, target_file, is_public)
+            || !self
+                .files
+                .reference_can_see_stratum(self.occurrence, decl_span)
+        {
+            return Err(format!(
+                "type argument `{raw_text}` is not visible from this build occurrence's package"
+            ));
+        }
+        encode_nominal_type(self.files, decl_span, decl_name)
     }
 
     fn parameter(
         syntax: &SyntaxTrees,
         owner: ItemHandle,
+        target_source: SourceId,
         machine: &str,
         formal: &str,
     ) -> Result<SelectedMember, String> {
         let Item::Trait(declaration) = syntax.root_item(owner) else {
-            return Err("Product parameter needs a boundary trait".into());
+            return Err("Product parameter needs a boundary trait owner".into());
         };
+        if !declaration.is_boundary
+            || !declaration.type_parameters.is_empty()
+            || !declaration.lifetime_parameters.is_empty()
+        {
+            return Err("Product parameter requires a closed boundary trait owner".into());
+        }
         let mut requirements = syntax
             .items
             .state_signatures(declaration.machines)
@@ -242,15 +689,13 @@ impl MemberFrontier<'_> {
             .filter(|&handle| syntax.items.state_signature(handle).name.as_str(syntax) == machine);
         let requirement = requirements
             .next()
-            .ok_or("Product parameter names no boundary requirement")?;
+            .ok_or("Product parameter names no requirement in this build occurrence's package")?;
+        if requirements.next().is_some() {
+            return Err("Product parameter requires one requirement".into());
+        }
         let signature = syntax.items.state_signature(requirement);
-        if requirements.next().is_some()
-            || !declaration.type_parameters.is_empty()
-            || !declaration.lifetime_parameters.is_empty()
-            || !signature.type_parameters.is_empty()
-            || !signature.lifetime_parameters.is_empty()
-        {
-            return Err("Product parameter requires one closed requirement application".into());
+        if !signature.type_parameters.is_empty() || !signature.lifetime_parameters.is_empty() {
+            return Err("Product parameter requires a closed requirement application".into());
         }
         let mut parameters = syntax
             .items
@@ -281,26 +726,169 @@ impl MemberFrontier<'_> {
         }
         Ok(SelectedMember {
             types: MemberTypes { owner, references },
-            requirement: Some(requirement),
-            position,
+            target_source,
+            kind: SelectedKind::Parameter {
+                requirement,
+                position,
+            },
         })
     }
 
-    fn field(
+    #[allow(clippy::too_many_arguments)]
+    fn case(
+        &self,
         syntax: &SyntaxTrees,
         owner: ItemHandle,
-        name: &str,
+        target_source: SourceId,
+        supplier: PackageKeyIdentity,
+        full_path: &str,
+        case_name: &str,
+        app_info: Option<(
+            &ProductStaticOperandGraph,
+            &crate::declaration_selection::product_operands::ProductStaticApplication,
+        )>,
+        static_environment: Option<&ProductStaticEnvironment>,
+    ) -> Result<SelectedMember, String> {
+        let Item::Data(declaration) = syntax.root_item(owner) else {
+            return Err(format!(
+                "product case `{full_path}` names no case in this build occurrence's package"
+            ));
+        };
+        if declaration.generic_instance.is_some()
+            || declaration.supply_mode != language_core::DataSupplyMode::CheckedShape
+        {
+            return Err("Product case requires a checked data owner".into());
+        }
+        let (applied_lifetimes, applied_types) =
+            self.resolve_application(syntax, declaration, supplier, app_info, static_environment)?;
+        let mut variants = syntax
+            .items
+            .data_members(declaration.members)
+            .iter()
+            .filter_map(|member| match member {
+                DataMember::Variant(variant) => Some(variant),
+                DataMember::Field(_) | DataMember::Retired(_) => None,
+            })
+            .enumerate()
+            .filter(|(_, variant)| variant.name.as_str(syntax) == case_name);
+        let (variant_index, _) = variants.next().ok_or_else(|| {
+            format!("product case `{full_path}` names no case in this build occurrence's package")
+        })?;
+        if variants.next().is_some() {
+            return Err("Product description requires one case".into());
+        }
+        Ok(SelectedMember {
+            types: MemberTypes {
+                owner,
+                references: Vec::new(),
+            },
+            target_source,
+            kind: SelectedKind::VariantCase {
+                variant_index,
+                applied_lifetimes,
+                applied_types,
+            },
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn field(
+        &self,
+        syntax: &SyntaxTrees,
+        owner: ItemHandle,
+        target_source: SourceId,
+        supplier: PackageKeyIdentity,
+        full_path: &str,
+        member_chain: &[String],
+        app_info: Option<(
+            &ProductStaticOperandGraph,
+            &crate::declaration_selection::product_operands::ProductStaticApplication,
+        )>,
+        static_environment: Option<&ProductStaticEnvironment>,
     ) -> Result<SelectedMember, String> {
         let Item::Data(declaration) = syntax.root_item(owner) else {
             return Err("Product field needs a data declaration".into());
         };
-        if !declaration.type_parameters.is_empty()
-            || !declaration.lifetime_parameters.is_empty()
-            || declaration.generic_instance.is_some()
+        if declaration.generic_instance.is_some()
             || declaration.supply_mode != language_core::DataSupplyMode::CheckedShape
         {
             return Err("Product field requires a closed checked data owner".into());
         }
+        let (applied_lifetimes, applied_types) =
+            self.resolve_application(syntax, declaration, supplier, app_info, static_environment)?;
+
+        let substitute_type_param =
+            |field_ref: syntax_trees::types::TypeReferenceHandle| -> Option<String> {
+                if applied_types.is_empty() {
+                    return None;
+                }
+                let TypeReferenceNode::Named(ident) =
+                    syntax.type_references.type_reference(field_ref)
+                else {
+                    return None;
+                };
+                let name = ident.as_str(syntax);
+                let index = syntax
+                    .items
+                    .type_parameters(declaration.type_parameters)
+                    .iter()
+                    .position(|p| p.name.as_str(syntax) == name)?;
+                applied_types.get(index).cloned()
+            };
+
+        if member_chain.len() == 2 {
+            // Variant payload field: `Owner::Case::field`
+            let case_name = member_chain[0].as_str();
+            let field_name = member_chain[1].as_str();
+            let mut variants = syntax
+                .items
+                .data_members(declaration.members)
+                .iter()
+                .filter_map(|member| match member {
+                    DataMember::Variant(variant) => Some(variant),
+                    DataMember::Field(_) | DataMember::Retired(_) => None,
+                })
+                .enumerate()
+                .filter(|(_, variant)| variant.name.as_str(syntax) == case_name);
+            let (variant_index, variant) = variants.next().ok_or_else(|| {
+                format!(
+                    "product field `{full_path}` names no field in this build occurrence's package"
+                )
+            })?;
+            let mut fields = syntax
+                .items
+                .data_payload_fields(variant.payload)
+                .iter()
+                .enumerate()
+                .filter(|(_, field)| field.name.as_str(syntax) == field_name);
+            let (field_index, field) = fields.next().ok_or_else(|| {
+                format!(
+                    "product field `{full_path}` names no field in this build occurrence's package"
+                )
+            })?;
+            if fields.next().is_some() {
+                return Err("Product description requires one field".into());
+            }
+            let substituted_type = substitute_type_param(field.type_reference);
+            let references = if substituted_type.is_some() {
+                Vec::new()
+            } else {
+                vec![(field.type_reference, field.name.source_span())]
+            };
+            return Ok(SelectedMember {
+                types: MemberTypes { owner, references },
+                target_source,
+                kind: SelectedKind::VariantField {
+                    variant_index,
+                    field_index,
+                    applied_lifetimes,
+                    applied_types,
+                    substituted_type,
+                },
+            });
+        }
+
+        let name = member_chain[0].as_str();
         let mut fields = syntax
             .items
             .data_members(declaration.members)
@@ -317,102 +905,225 @@ impl MemberFrontier<'_> {
         if fields.next().is_some() {
             return Err("Product description requires one field".into());
         }
+        let substituted_type = substitute_type_param(field.type_reference);
+        let references = if substituted_type.is_some() {
+            Vec::new()
+        } else {
+            vec![(field.type_reference, field.name.source_span())]
+        };
         Ok(SelectedMember {
-            types: MemberTypes {
-                owner,
-                references: vec![(field.type_reference, field.name.source_span())],
+            types: MemberTypes { owner, references },
+            target_source,
+            kind: SelectedKind::RecordField {
+                position,
+                applied_lifetimes,
+                applied_types,
+                substituted_type,
             },
-            requirement: None,
-            position,
         })
     }
+}
 
-    fn describe(
-        &self,
-        program: &TypedSyntaxProgram,
-        member: SelectedMember,
-    ) -> Result<CheckedProductMember, String> {
-        let syntax = &program.ast;
-        let owner = member.types.owner;
-        if program
-            .resolved
-            .item_symbol(&program.dense_index, owner)
-            .is_none()
-            || member
-                .types
-                .references
+fn describe_selected_member(
+    files: &SourceMap,
+    program: &TypedSyntaxProgram,
+    member: SelectedMember,
+) -> Result<CheckedProductMember, String> {
+    let syntax = &program.ast;
+    let owner = member.types.owner;
+    if program
+        .resolved
+        .item_symbol(&program.dense_index, owner)
+        .is_none()
+        || member
+            .types
+            .references
+            .iter()
+            .any(|&(reference, _)| program.type_reference_type(reference).is_none())
+    {
+        return Err("Product description lost its checked declaration types".into());
+    }
+    let source_revision = canonical_source_entry(
+        files
+            .get(member.target_source)
+            .ok_or("Product module is absent")?,
+    )?;
+    match (syntax.root_item(owner), member.kind) {
+        (
+            Item::Trait(declaration),
+            SelectedKind::Parameter {
+                requirement,
+                position,
+            },
+        ) => {
+            let signature = syntax.items.state_signature(requirement);
+            let handle = syntax
+                .items
+                .state_parameters(signature.parameters)
+                .get(position)
+                .ok_or("Product description lost its formal")?;
+            let parameter = syntax.items.state_parameter(*handle);
+            let identities =
+                parameter_identities(program, files, declaration, signature, parameter)?;
+            if identities.requirement_identity.is_empty()
+                || identities.requirement_application.is_empty()
+                || identities.parameter_identity.is_empty()
+                || identities.qualified_type.is_empty()
+            {
+                return Err("Product parameter lost its checked signature identity".into());
+            }
+            Ok(CheckedProductMember::Parameter(ParameterDescription {
+                requirement_identity: identities.requirement_identity,
+                requirement_application: identities.requirement_application,
+                parameter_identity: identities.parameter_identity,
+                qualified_type: identities.qualified_type,
+                declaration_position: position as u64,
+                source_revision,
+            }))
+        }
+        (
+            Item::Data(declaration),
+            SelectedKind::RecordField {
+                position,
+                applied_lifetimes,
+                applied_types,
+                substituted_type,
+            },
+        ) => {
+            let field = syntax
+                .items
+                .data_members(declaration.members)
                 .iter()
-                .any(|&(reference, _)| program.type_reference_type(reference).is_none())
-        {
-            return Err("Product description lost its checked declaration types".into());
-        }
-        let position = member.position;
-        let source_revision = canonical_source_entry(
-            self.files
-                .get(self.target_source)
-                .ok_or("Product module is absent")?,
-        )?;
-        match (syntax.root_item(owner), member.requirement) {
-            (Item::Trait(declaration), Some(requirement)) => {
-                let signature = syntax.items.state_signature(requirement);
-                let handle = syntax
-                    .items
-                    .state_parameters(signature.parameters)
-                    .get(position)
-                    .ok_or("Product description lost its formal")?;
-                let parameter = syntax.items.state_parameter(*handle);
-                let identities =
-                    parameter_identities(program, self.files, declaration, signature, parameter)?;
-                if identities.requirement_identity.is_empty()
-                    || identities.requirement_application.is_empty()
-                    || identities.parameter_identity.is_empty()
-                    || identities.qualified_type.is_empty()
-                {
-                    return Err("Product parameter lost its checked signature identity".into());
-                }
-                Ok(CheckedProductMember::Parameter(ParameterDescription {
-                    requirement_identity: identities.requirement_identity,
-                    requirement_application: identities.requirement_application,
-                    parameter_identity: identities.parameter_identity,
-                    qualified_type: identities.qualified_type,
-                    declaration_position: position as u64,
-                    source_revision,
-                }))
+                .filter_map(|member| match member {
+                    DataMember::Field(field) => Some(field),
+                    DataMember::Variant(_) | DataMember::Retired(_) => None,
+                })
+                .nth(position)
+                .ok_or("Product description lost its record field")?;
+            let identities = field_identities(
+                program,
+                files,
+                declaration,
+                None,
+                field,
+                &applied_lifetimes,
+                &applied_types,
+                substituted_type,
+            )?;
+            if identities.owner_identity.is_empty()
+                || identities.owner_application.is_empty()
+                || identities.member_identity.is_empty()
+                || identities.qualified_type.is_empty()
+            {
+                return Err("Product field lost its checked member identity".into());
             }
-            (Item::Data(declaration), None) => {
-                let field = syntax
-                    .items
-                    .data_members(declaration.members)
-                    .iter()
-                    .filter_map(|member| match member {
-                        DataMember::Field(field) => Some(field),
-                        DataMember::Variant(_) | DataMember::Retired(_) => None,
-                    })
-                    .nth(position)
-                    .ok_or("Product description lost its record field")?;
-                let identities = field_identities(program, self.files, declaration, field)?;
-                if identities.owner_identity.is_empty()
-                    || identities.owner_application.is_empty()
-                    || identities.member_identity.is_empty()
-                    || identities.qualified_type.is_empty()
-                {
-                    return Err("Product field lost its checked member identity".into());
-                }
-                Ok(CheckedProductMember::Field(FieldInfoDescription {
-                    member_identity: identities.member_identity,
-                    case_identity: Vec::new(),
-                    owner_identity: identities.owner_identity,
-                    owner_application: identities.owner_application,
-                    name: field.name.as_str(syntax).as_bytes().to_vec(),
-                    qualified_type: identities.qualified_type,
-                    declaration_position: position as u64,
-                    has_stable_number: field.identity.is_some(),
-                    is_erased: field.relevance.is_erased(),
-                    stable_number: field.identity.unwrap_or_default(),
-                    source_revision,
-                }))
-            }
-            _ => Err("Product description changed its checked owner".into()),
+            Ok(CheckedProductMember::Field(FieldInfoDescription {
+                member_identity: identities.member_identity,
+                case_identity: Vec::new(),
+                owner_identity: identities.owner_identity,
+                owner_application: identities.owner_application,
+                name: field.name.as_str(syntax).as_bytes().to_vec(),
+                qualified_type: identities.qualified_type,
+                declaration_position: position as u64,
+                has_stable_number: field.identity.is_some(),
+                is_erased: field.relevance.is_erased(),
+                stable_number: field.identity.unwrap_or_default(),
+                source_revision,
+            }))
         }
+        (
+            Item::Data(declaration),
+            SelectedKind::VariantCase {
+                variant_index,
+                applied_lifetimes,
+                applied_types,
+            },
+        ) => {
+            let variant = syntax
+                .items
+                .data_members(declaration.members)
+                .iter()
+                .filter_map(|member| match member {
+                    DataMember::Variant(variant) => Some(variant),
+                    DataMember::Field(_) | DataMember::Retired(_) => None,
+                })
+                .nth(variant_index)
+                .ok_or("Product description lost its sum case")?;
+            let identities = case_identities(
+                program,
+                files,
+                declaration,
+                variant,
+                &applied_lifetimes,
+                &applied_types,
+            )?;
+            Ok(CheckedProductMember::Case(CaseInfoDescription {
+                member_identity: identities.member_identity,
+                owner_identity: identities.owner_identity,
+                owner_application: identities.owner_application,
+                name: variant.name.as_str(syntax).as_bytes().to_vec(),
+                declaration_position: variant_index as u64,
+                has_stable_number: variant.identity.is_some(),
+                stable_number: variant.identity.unwrap_or_default(),
+            }))
+        }
+        (
+            Item::Data(declaration),
+            SelectedKind::VariantField {
+                variant_index,
+                field_index,
+                applied_lifetimes,
+                applied_types,
+                substituted_type,
+            },
+        ) => {
+            let variant = syntax
+                .items
+                .data_members(declaration.members)
+                .iter()
+                .filter_map(|member| match member {
+                    DataMember::Variant(variant) => Some(variant),
+                    DataMember::Field(_) | DataMember::Retired(_) => None,
+                })
+                .nth(variant_index)
+                .ok_or("Product description lost its sum case")?;
+            let field = syntax
+                .items
+                .data_payload_fields(variant.payload)
+                .get(field_index)
+                .ok_or("Product description lost its variant field")?;
+            let case_ids = case_identities(
+                program,
+                files,
+                declaration,
+                variant,
+                &applied_lifetimes,
+                &applied_types,
+            )?;
+            let field_ids = field_identities(
+                program,
+                files,
+                declaration,
+                Some(variant),
+                field,
+                &applied_lifetimes,
+                &applied_types,
+                substituted_type,
+            )?;
+            Ok(CheckedProductMember::Field(FieldInfoDescription {
+                member_identity: field_ids.member_identity,
+                case_identity: case_ids.member_identity,
+                owner_identity: field_ids.owner_identity,
+                owner_application: field_ids.owner_application,
+                name: field.name.as_str(syntax).as_bytes().to_vec(),
+                qualified_type: field_ids.qualified_type,
+                declaration_position: field_index as u64,
+                has_stable_number: field.identity.is_some(),
+                is_erased: field.relevance.is_erased(),
+                stable_number: field.identity.unwrap_or_default(),
+                source_revision,
+            }))
+        }
+        _ => Err("Product description changed its checked owner".into()),
     }
 }

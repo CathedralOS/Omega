@@ -1340,7 +1340,8 @@ fn resolve_and_type_stage_via_side_tables(
     );
     if !resolved.is_ok() {
         if deferred.is_empty() || !deferred.all_refusals_are_deferred(&resolved) {
-            return Err(deferred.resolution_diagnostics(&resolved));
+            return Err(diagnostics::DiagnosticStage::Checking
+                .attribute(deferred.resolution_diagnostics(&resolved)));
         }
         let program = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
         let pruned = prune_unreachable_deferred_build_declarations(
@@ -1359,7 +1360,8 @@ fn resolve_and_type_stage_via_side_tables(
         let clean_resolved =
             syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(clean_resolution);
         if !clean_resolved.is_ok() {
-            return Err(deferred.resolution_diagnostics(&clean_resolved));
+            return Err(diagnostics::DiagnosticStage::Checking
+                .attribute(deferred.resolution_diagnostics(&clean_resolved)));
         }
         let clean_symbols = crate::driver::frontend_stats::ResolvedStageCounts::from_side_table(
             &clean_resolved.side_table,

@@ -1149,6 +1149,7 @@ fn resolve_machine_body_inner(
                     })
             })
     {
+        sink.side_table.deferred_body_symbols.push(machine_scope);
         return;
     }
     resolve_type_parameter_types(
@@ -3947,6 +3948,12 @@ fn resolve_call_expression(
     } else {
         None
     };
+    if build_call == Some(symbol_resolved_trees::side_table::BuildCall::Bind)
+        && !call.machine_arguments.is_empty()
+    {
+        missing_call(sink, call.target.source_span(), receiver_symbol);
+        return None;
+    }
     let designated_build_operation = build_call
         .and_then(|operation| operation.selection())
         .or_else(|| {

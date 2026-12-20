@@ -44,6 +44,7 @@ impl PlanningSource {
                 BuildRequest::ArtifactOnly | BuildRequest::Dependency { .. } => None,
             });
         let mut selections = Vec::with_capacity(dependencies.len());
+        let mut dependency_aliases = Vec::with_capacity(dependencies.len());
         for (request_ordinal, dependency) in dependencies.iter().enumerate() {
             let alias = issued.next().ok_or_else(|| {
                 refusal("Product query received an unregistered dependency".into())
@@ -58,6 +59,7 @@ impl PlanningSource {
                         .into(),
                 ));
             }
+            dependency_aliases.push((dependency.alias.clone(), package));
             selections.push(BuildDependencySelection {
                 purpose: DependencyPurpose::Product,
                 request_ordinal,
@@ -145,9 +147,11 @@ impl PlanningSource {
         let request = parsed.into_side_table_request(primary)?;
         let description = if matches!(
             query.operation,
-            TerminalBuildQueryOperation::Parameter | TerminalBuildQueryOperation::Field
+            TerminalBuildQueryOperation::Parameter
+                | TerminalBuildQueryOperation::Field
+                | TerminalBuildQueryOperation::Case
         ) {
-            describe_member(request, &authors, query)?
+            describe_member(request, &authors, query, &dependency_aliases)?
         } else {
             let files =
                 request.resolution.sources.as_deref().ok_or_else(|| {
@@ -223,6 +227,7 @@ fn describe_member(
     product: source_compiler::SideTablePipelineRequest,
     authors: &SourceMap,
     query: &BuildProductQuery,
+    dependency_aliases: &[(String, semantic_vocabulary::PackageKeyIdentity)],
 ) -> Result<BuildProductDescription, CompileFailure> {
     use source_compiler::compile_product::CheckedProductMember;
 
@@ -243,15 +248,32 @@ fn describe_member(
     let rejoined = files
         .rejoined_source_id(source)
         .ok_or_else(|| refusal("Product description lost its admitted author".into()))?;
+    let remap_span = |span: SourceSpan| {
+        authors
+            .file_at(span)
+            .and_then(|file| files.rejoined_source_id(file))
+            .map(|id| SourceSpan::new(id, span.span))
+            .unwrap_or_else(|| SourceSpan::new(rejoined, span.span))
+    };
     let mut request = selected.clone();
-    request.remap_source_spans(|span| SourceSpan::new(rejoined, span.span));
+    request.remap_source_spans(remap_span);
+    let mut static_environment = query.static_environment.as_deref().cloned();
+    if let Some(env) = &mut static_environment {
+        env.remap_source_spans(remap_span);
+    }
     let selecting = SourceSpan::new(rejoined, selecting.span);
-    let checked = product.checked_product_member(&request, selecting)?;
+    let checked = product.checked_product_member(
+        &request,
+        selecting,
+        static_environment.as_ref(),
+        dependency_aliases,
+    )?;
     Ok(match checked {
         CheckedProductMember::Parameter(description) => {
             BuildProductDescription::Parameter(description)
         }
         CheckedProductMember::Field(description) => BuildProductDescription::Field(description),
+        CheckedProductMember::Case(description) => BuildProductDescription::Case(description),
     })
 }
 
@@ -280,9 +302,6 @@ fn member_origin(
         || query.slot.is_some()
     {
         return Err("Product description changed its authored selection".into());
-    }
-    if operand.application.is_some() || query.static_environment.is_some() {
-        return Err("Product description requires a checked applied owner".into());
     }
     Ok(selecting)
 }
