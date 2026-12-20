@@ -1,0 +1,132 @@
+// One returning edge of a structural result. Claim identity orders bindings.
+// Only structural paths identify entries in the catalogue.
+use partial_affine.omg as partial_core;
+use claim_catalogue.omg as catalog;
+
+public data ReturnBinding [copy] {
+    claim_id: u64;
+    path: |partial_core|::PathSlice;
+}
+
+machine complete_ordered_return(
+    pool: @[|partial_core|::PathSeg],
+    paths: @[|partial_core|::PathSlice],
+    bindings: @[ReturnBinding],
+    index: u64
+) -> bool
+    requires paths.length == bindings.length
+    requires index <= bindings.length
+    terminates by bindings.length - index {
+    transition {
+        index == bindings.length -> true,
+        index > 0u64 && bindings[index - 1u64].claim_id >= bindings[index].claim_id -> false,
+        _ -> {
+            let comparison: |partial_core|::PathComparison = |partial_core|::compare_paths(pool, paths[index], bindings[index].path);
+            transition {
+                comparison.order != 0i8 || !comparison.prefix_overlap -> false,
+                _ -> complete_ordered_return(pool, paths, bindings, index + 1u64)
+            }
+        }
+    }
+}
+
+machine clear_seen(
+    seen: @mutable [u8],
+    index: u64
+)
+    requires index <= seen.length
+    terminates by seen.length - index {
+    transition index < seen.length {
+        true -> {
+            seen[index] = 0u8;
+            clear_seen(seen, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine mark_bindings(
+    pool: @[|partial_core|::PathSeg],
+    paths: @[|partial_core|::PathSlice],
+    bindings: @[ReturnBinding],
+    seen: @mutable [u8],
+    index: u64
+) -> bool
+    requires paths.length <= seen.length
+    requires index <= bindings.length
+    terminates by bindings.length - index {
+    transition {
+        index == bindings.length -> true,
+        index > 0u64 && bindings[index - 1u64].claim_id >= bindings[index].claim_id -> false,
+        _ -> {
+            let slot: u64 = |catalog|::catalogue_slot(pool, paths, bindings[index].path);
+            transition {
+                slot >= paths.length -> false,
+                seen[slot] != 0u8 -> false,
+                _ -> {
+                    seen[slot] = 1u8;
+                    mark_bindings(pool, paths, bindings, seen, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine contains_case(
+    pool: @[|partial_core|::PathSeg],
+    index: u64
+) -> bool
+    requires index <= pool.length
+    terminates by pool.length - index {
+    transition {
+        index == pool.length -> false,
+        pool[index].kind == |partial_core|::SEG_CASE -> true,
+        _ -> contains_case(pool, index + 1u64)
+    }
+}
+
+machine required_paths_seen(
+    pool: @[|partial_core|::PathSeg],
+    paths: @[|partial_core|::PathSlice],
+    seen: @[u8],
+    index: u64
+) -> bool
+    requires paths.length <= seen.length
+    requires index <= paths.length
+    terminates by paths.length - index {
+    transition {
+        index == paths.length -> true,
+        _ -> {
+            let path: |partial_core|::PathSlice = paths[index];
+            transition {
+                path.start > pool.length || path.len > pool.length - path.start -> false,
+                seen[index] == 0u8 && !contains_case(@pool[path.start..path.start + path.len], 0u64) -> false,
+                _ -> required_paths_seen(pool, paths, seen, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine verify_return_claims(
+    pool: @[|partial_core|::PathSeg],
+    paths: @mutable [|partial_core|::PathSlice],
+    maximum: u64,
+    bindings: @[ReturnBinding],
+    seen: @mutable [u8]
+) -> u8 {
+    let status: u8 = |catalog|::canonicalize_claim_catalogue(pool, paths, maximum);
+    transition {
+        status != |catalog|::CAT_OK -> status,
+        bindings.length > paths.length -> |catalog|::CAT_ERR_RETURN,
+        bindings.length == paths.length && complete_ordered_return(pool, @paths[..], bindings, 0u64) -> |catalog|::CAT_OK,
+        seen.length < paths.length -> |catalog|::CAT_ERR_LIMIT,
+        _ -> {
+            clear_seen(@mutable seen[..paths.length], 0u64);
+            transition {
+                !mark_bindings(pool, @paths[..], bindings, seen, 0u64) -> |catalog|::CAT_ERR_RETURN,
+                !required_paths_seen(pool, @paths[..], @seen[..], 0u64) -> |catalog|::CAT_ERR_RETURN,
+                _ -> |catalog|::CAT_OK
+            }
+        }
+    }
+}

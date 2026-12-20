@@ -25,7 +25,7 @@ use {psi_semantics_nominal_cleanup_and_carriers}/nominal_cleanup.omg as sem_p2_0
 use {psi_semantics_numeric_primitives}/numeric_primitives.omg as sem_p2_024;
 use {psi_semantics_operation_cohorts}/structural_effect.omg as sem_p2_025;
 use {psi_semantics_operation_rows}/byte_sequence_predicates.omg as sem_p2_026;
-use {psi_semantics_owned_structure_claims}/claim_transfer_and_catalog.omg as sem_p2_027;
+use {psi_semantics_owned_structure_claims}/claim_roster_and_intrinsic.omg as sem_p2_027;
 use {psi_semantics_package_construction}/construction.omg as sem_p2_028;
 use {psi_semantics_package_opening}/opening.omg as sem_p2_029;
 use {psi_semantics_package_restoration}/fields.omg as sem_p2_030;
@@ -237,7 +237,7 @@ machine check_phase2_packages_and_payloads(
     let ok024: bool = |sem_p2_024|::is_float_format(|sem_p2_024|::FMT_F32);
     let ok025: bool = |sem_p2_025|::is_pure_structural_effect_tag(|sem_p2_025|::SE_TAG_BORROW_AT);
     let ok026: bool = |sem_p2_026|::byte_predicates_implied(1u8, 3u8);
-    let ok027: bool = |sem_p2_027|::path_starts_with(|sem_p2_027|::path_1(1u64, false), |sem_p2_027|::path_empty());
+    let ok027: bool = |sem_p2_027|::intrinsic_claim_required(2u64, 0u64, false);
     let decls028: [|sem_p2_028|::DeclaredFieldRow; 0] = [];
     let sup028: [|sem_p2_028|::SuppliedInitRow; 0] = [];
     let ok028: bool = |sem_p2_028|::validate_construction_fields(@decls028[..], @sup028[..], false) == |sem_p2_028|::CONS_OK;

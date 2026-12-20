@@ -1,8 +1,4 @@
 use claim_roster_and_intrinsic.omg as cri;
-use claim_transfer_and_catalog.omg as ctc;
-use flat_claim_catalogue.omg as fcc;
-use owned_structure_claims_entrypoints.omg as entry;
-
 public trait PsiSemanticsOwnedStructureClaimsTests {
     machine run()
         crashes? Trap;
@@ -148,172 +144,11 @@ public machine test_claim_roster_cycle_detection()
     assert_true(acyclic.ok && !acyclic.has_claim);
 }
 
-public machine test_claim_path_overlap_and_return_catalog()
+public machine test_intrinsic_claim_multiplicity()
     satisfies PsiSemanticsOwnedStructureClaimsTests::run
     crashes? Trap {
-    mutable seen: [u8; 3];
-    let p_root: |ctc|::ClaimPath4 = |ctc|::path_1(1u64, false);
-    let p_child: |ctc|::ClaimPath4 = |ctc|::path_2(1u64, 2u64, false);
-    let p_sib: |ctc|::ClaimPath4 = |ctc|::path_1(2u64, false);
-
-    assert_true(|ctc|::claim_paths_may_overlap(p_root, p_child));
-    assert_true(|ctc|::claim_paths_may_overlap(p_child, p_root));
-    assert_true(!|ctc|::claim_paths_may_overlap(p_root, p_sib));
-
-    let catalogue: [|ctc|::CatalogEntry; 3] = [
-        |ctc|::CatalogEntry { path_id: 10u64, unconditional: true },
-        |ctc|::CatalogEntry { path_id: 20u64, unconditional: false },
-        |ctc|::CatalogEntry { path_id: 30u64, unconditional: true }
-    ];
-
-    // Valid: covers both unconditional paths (10, 30) with strictly increasing claim IDs
-    let complete: [|ctc|::ReturnBinding; 2] = [
-        |ctc|::ReturnBinding { claim_id: 1u64, path_id: 10u64 },
-        |ctc|::ReturnBinding { claim_id: 4u64, path_id: 30u64 }
-    ];
-    assert_true(|ctc|::return_matches_catalog_slice(@catalogue[..], @complete[..], @mutable seen[..]));
-
-    // Invalid: missing unconditional path 30 (only covers 10 and optional 20)
-    let missing_required: [|ctc|::ReturnBinding; 2] = [
-        |ctc|::ReturnBinding { claim_id: 1u64, path_id: 10u64 },
-        |ctc|::ReturnBinding { claim_id: 2u64, path_id: 20u64 }
-    ];
-    assert_true(!|ctc|::return_matches_catalog_slice(@catalogue[..], @missing_required[..], @mutable seen[..]));
-
-    // Invalid: non-increasing claim IDs
-    let repeated_claim: [|ctc|::ReturnBinding; 2] = [
-        |ctc|::ReturnBinding { claim_id: 5u64, path_id: 10u64 },
-        |ctc|::ReturnBinding { claim_id: 5u64, path_id: 30u64 }
-    ];
-    assert_true(!|ctc|::return_matches_catalog_slice(@catalogue[..], @repeated_claim[..], @mutable seen[..]));
-}
-
-public machine test_ordered_and_reordered_return_claims()
-    satisfies PsiSemanticsOwnedStructureClaimsTests::run
-    crashes? Trap {
-    mutable seen: [u8; 3];
-    let required: |ctc|::CatalogEntry = |ctc|::CatalogEntry { path_id: 2u64, unconditional: true };
-    let optional: |ctc|::CatalogEntry = |ctc|::CatalogEntry { path_id: 9u64, unconditional: false };
-    let first: |ctc|::ReturnBinding = |ctc|::ReturnBinding { claim_id: 1u64, path_id: 2u64 };
-    let second: |ctc|::ReturnBinding = |ctc|::ReturnBinding { claim_id: 3u64, path_id: 9u64 };
-    mutable catalogue: [|ctc|::CatalogEntry; 3];
-    mutable bindings: [|ctc|::ReturnBinding; 2];
-    catalogue[0u64] = required;
-    catalogue[1u64] = optional;
-    bindings[0u64] = first;
-    bindings[1u64] = second;
-    assert_true(|ctc|::return_matches_catalog_slice(@catalogue[..0u64], @bindings[..0u64], @mutable seen[..]));
-    assert_true(|ctc|::return_matches_catalog_slice(@catalogue[..2u64], @bindings[..2u64], @mutable seen[..]));
-    bindings[1u64] = |ctc|::ReturnBinding { claim_id: 1u64, path_id: 9u64 };
-    assert_true(!|ctc|::return_matches_catalog_slice(@catalogue[..2u64], @bindings[..2u64], @mutable seen[..]));
-    bindings[1u64] = |ctc|::ReturnBinding { claim_id: 3u64, path_id: 2u64 };
-    assert_true(!|ctc|::return_matches_catalog_slice(@catalogue[..2u64], @bindings[..2u64], @mutable seen[..]));
-    bindings[1u64] = second;
-    catalogue[0u64] = optional;
-    catalogue[1u64] = required;
-    assert_true(|ctc|::return_matches_catalog_slice(@catalogue[..2u64], @bindings[..2u64], @mutable seen[..]));
-    assert_true(|ctc|::return_matches_catalog_slice(@catalogue[..2u64], @bindings[..1u64], @mutable seen[..]));
-    catalogue[2u64] = optional;
-    assert_true(!|ctc|::return_matches_catalog_slice(@catalogue[..3u64], @bindings[..1u64], @mutable seen[..]));
-}
-
-public machine test_return_views_cover_the_high_bit()
-    satisfies PsiSemanticsOwnedStructureClaimsTests::run
-    crashes? Trap {
-    mutable seen: [u8; 65];
-    mutable catalogue: [|ctc|::CatalogEntry; 65];
-    fill(@mutable catalogue[..], 0u64);
-    catalogue[0u64].unconditional = true;
-    catalogue[64u64].unconditional = true;
-    mutable bindings: [|ctc|::ReturnBinding; 2];
-    bindings[0u64] = |ctc|::ReturnBinding { claim_id: 2u64, path_id: 1u64 };
-    bindings[1u64] = |ctc|::ReturnBinding { claim_id: 5u64, path_id: 64u64 };
-    assert_true(|ctc|::return_matches_catalog_slice(@catalogue[1u64..], @bindings[1u64..], @mutable seen[..]));
-    assert_true(!|ctc|::return_matches_catalog_slice(@catalogue[1u64..], @bindings[..1u64], @mutable seen[..]));
-    bindings[0u64].path_id = 64u64;
-    assert_true(!|ctc|::return_matches_catalog_slice(@catalogue[1u64..], @bindings[..], @mutable seen[..]));
-
-    machine fill(
-        entries: @mutable [|ctc|::CatalogEntry],
-        index: u64
-    )
-        requires index <= entries.length
-        terminates by entries.length - index {
-        transition index < entries.length {
-            true -> {
-                entries[index].path_id = index;
-                fill(entries, index + 1u64)
-            },
-            false -> {}
-        }
-    }
-}
-
-public machine test_claim_catalogue_orders_only_the_requested_prefix()
-    satisfies PsiSemanticsOwnedStructureClaimsTests::run
-    crashes? Trap {
-    let first: |ctc|::ClaimPath4 = |ctc|::path_1(1u64, false);
-    let middle: |ctc|::ClaimPath4 = |ctc|::path_1(2u64, false);
-    let last: |ctc|::ClaimPath4 = |ctc|::path_1(3u64, false);
-    let tail: |ctc|::ClaimPath4 = |ctc|::path_1(0u64, false);
-    mutable paths: [|ctc|::ClaimPath4; 5] = [first, middle, last, first, tail];
-    let limited: |fcc|::CanonicalCatalogueResult = |fcc|::canonicalize_claim_catalogue(@mutable paths[..], 4u64, 3u64);
-    assert_true(limited.status == |fcc|::CAT_ERR_LIMIT && paths[3u64].segs[0u64] == 1u64);
-    let prefix: |fcc|::CanonicalCatalogueResult = |fcc|::canonicalize_claim_catalogue(@mutable paths[..], 3u64, 3u64);
-    assert_true(prefix.status == |fcc|::CAT_OK && prefix.fast_path);
-    let duplicate: |fcc|::CanonicalCatalogueResult = |fcc|::canonicalize_claim_catalogue(@mutable paths[..], 4u64, 4u64);
-    assert_true(duplicate.status == |fcc|::CAT_ERR_DUPLICATE && !duplicate.fast_path);
-    assert_true(paths[1u64].segs[0u64] == 1u64 && paths[3u64].segs[0u64] == 3u64);
-    assert_true(paths[4u64].segs[0u64] == 0u64);
-}
-
-public machine test_flat_claim_catalogue_canonicalize_overlap_and_lookup()
-    satisfies PsiSemanticsOwnedStructureClaimsTests::run
-    crashes? Trap {
-    let p_1_2: |ctc|::ClaimPath4 = |ctc|::path_2(1u64, 2u64, false);
-    let p_1_5: |ctc|::ClaimPath4 = |ctc|::path_2(1u64, 5u64, false);
-    let p_2: |ctc|::ClaimPath4 = |ctc|::path_1(2u64, false);
-    let p_1: |ctc|::ClaimPath4 = |ctc|::path_1(1u64, false);
-    let p_9: |ctc|::ClaimPath4 = |ctc|::path_1(9u64, false);
-
-    // 1. Positive twin: already-sorted disjoint paths hit O(N) fast path with no overlaps.
-    mutable sorted_cat: [|ctc|::ClaimPath4; 3] = [p_1_2, p_1_5, p_2];
-    let r_fast: |fcc|::CanonicalCatalogueResult = |fcc|::canonicalize_claim_catalogue(@mutable sorted_cat[..], 3u64, 4u64);
-    assert_true(r_fast.status == |fcc|::CAT_OK && r_fast.fast_path);
-    assert_true(!|fcc|::sorted_catalogue_has_overlap(@sorted_cat[..], 3u64));
-    assert_true(|fcc|::catalogue_contains_path(@sorted_cat[..], 3u64, p_1_5));
-    assert_true(!|fcc|::catalogue_contains_path(@sorted_cat[..], 3u64, p_9));
-
-    // 2. Unsorted disjoint paths sort in place into canonical order.
-    mutable unsorted_cat: [|ctc|::ClaimPath4; 3] = [p_2, p_1_5, p_1_2];
-    let r_sort: |fcc|::CanonicalCatalogueResult = |fcc|::canonicalize_claim_catalogue(@mutable unsorted_cat[..], 3u64, 4u64);
-    assert_true(r_sort.status == |fcc|::CAT_OK && !r_sort.fast_path);
-    assert_true(unsorted_cat[0u64].len == 2u64 && unsorted_cat[0u64].segs[0u64] == 1u64 && unsorted_cat[0u64].segs[1u64] == 2u64);
-    assert_true(unsorted_cat[2u64].len == 1u64 && unsorted_cat[2u64].segs[0u64] == 2u64);
-
-    // 3. Negative twins: duplicate path, maximum limit exceeded, and prefix overlap.
-    mutable dup_cat: [|ctc|::ClaimPath4; 3] = [p_2, p_1_2, p_2];
-    let r_dup: |fcc|::CanonicalCatalogueResult = |fcc|::canonicalize_claim_catalogue(@mutable dup_cat[..], 3u64, 4u64);
-    assert_true(r_dup.status == |fcc|::CAT_ERR_DUPLICATE && !r_dup.fast_path);
-
-    let r_lim: |fcc|::CanonicalCatalogueResult = |fcc|::canonicalize_claim_catalogue(@mutable sorted_cat[..], 3u64, 2u64);
-    assert_true(r_lim.status == |fcc|::CAT_ERR_LIMIT);
-
-    mutable overlap_cat: [|ctc|::ClaimPath4; 3] = [p_1_5, p_2, p_1];
-    let r_ov_sort: |fcc|::CanonicalCatalogueResult = |fcc|::canonicalize_claim_catalogue(@mutable overlap_cat[..], 3u64, 4u64);
-    assert_true(r_ov_sort.status == |fcc|::CAT_OK);
-    assert_true(|fcc|::sorted_catalogue_has_overlap(@overlap_cat[..], 3u64));
-}
-
-public machine test_wired_all_owned_structure_claims_entrypoints()
-    satisfies PsiSemanticsOwnedStructureClaimsTests::run
-    crashes? Trap {
-    assert_true(|entry|::owned_structure_claims_intrinsic_claim_required(2u64, 0u64, false));
-    assert_true(!|entry|::owned_structure_claims_intrinsic_claim_required(1u64, 0u64, false));
-
-    let empty_p: |ctc|::ClaimPath4 = |entry|::owned_structure_claims_path_empty();
-    assert_true(empty_p.len == 0u64);
-    assert_true(|entry|::owned_structure_claims_compare_claim_paths(empty_p, empty_p) == 0i8);
+    assert_true(|cri|::intrinsic_claim_required(2u64, 0u64, false));
+    assert_true(!|cri|::intrinsic_claim_required(1u64, 0u64, false));
 }
 
 machine init_csr_chain_80(
@@ -384,40 +219,22 @@ public machine test_csr_claim_roster_and_zero_init_unbounded()
     mutable worklist: [u64; 80];
     mutable seen: [u8; 80];
 
-    let ok_res: |cri|::RosterOutcome = |entry|::owned_structure_claims_type_contains_claim_csr(
-        @nodes[..],
-        @children[..],
-        0u64,
-        @mutable stack[..],
-        @mutable color[..]
-    );
+    let ok_res: |cri|::RosterOutcome = |cri|::type_contains_claim_csr(@nodes[..], @children[..], 0u64, @mutable stack[..], @mutable color[..]);
     assert_true(ok_res.ok && ok_res.has_claim);
-    assert_true(|entry|::owned_structure_claims_zero_establishes_linear_csr(@nodes[..], @children[..], 0u64, @mutable worklist[..], @mutable seen[..]));
+    assert_true(|cri|::zero_establishes_linear_csr(@nodes[..], @children[..], 0u64, @mutable worklist[..], @mutable seen[..]));
 
     // Sum node at slot 78 whose active zero-init branch has zero_child_len = 0,
     // while full child_len = 1 reaches linear leaf 79:
     // type_contains_claim is true, zero_establishes_linear is false!
     nodes[78u64].zero_child_len = 0u64;
-    let sum_res: |cri|::RosterOutcome = |entry|::owned_structure_claims_type_contains_claim_csr(
-        @nodes[..],
-        @children[..],
-        0u64,
-        @mutable stack[..],
-        @mutable color[..]
-    );
+    let sum_res: |cri|::RosterOutcome = |cri|::type_contains_claim_csr(@nodes[..], @children[..], 0u64, @mutable stack[..], @mutable color[..]);
     assert_true(sum_res.ok && sum_res.has_claim);
-    assert_true(!|entry|::owned_structure_claims_zero_establishes_linear_csr(@nodes[..], @children[..], 0u64, @mutable worklist[..], @mutable seen[..]));
+    assert_true(!|cri|::zero_establishes_linear_csr(@nodes[..], @children[..], 0u64, @mutable worklist[..], @mutable seen[..]));
 
     // Negative twin 1: undersized scratch fails closed
-    let bad_stack: |cri|::RosterOutcome = |entry|::owned_structure_claims_type_contains_claim_csr(
-        @nodes[..],
-        @children[..],
-        0u64,
-        @mutable stack[0u64..40u64],
-        @mutable color[..]
-    );
+    let bad_stack: |cri|::RosterOutcome = |cri|::type_contains_claim_csr(@nodes[..], @children[..], 0u64, @mutable stack[0u64..40u64], @mutable color[..]);
     assert_true(!bad_stack.ok);
-    assert_true(|entry|::owned_structure_claims_zero_establishes_linear_csr(@nodes[..], @children[..], 0u64, @mutable worklist[0u64..40u64], @mutable seen[..]));
+    assert_true(|cri|::zero_establishes_linear_csr(@nodes[..], @children[..], 0u64, @mutable worklist[0u64..40u64], @mutable seen[..]));
 
     // Negative twin 2: cycle at node 79 back to node 0 fails closed
     nodes[79u64] = |cri|::TypeNodeSpan {
@@ -428,161 +245,13 @@ public machine test_csr_claim_roster_and_zero_init_unbounded()
         zero_child_len: 1u64
     };
     children[81u64] = 0u64;
-    let cyc_res: |cri|::RosterOutcome = |entry|::owned_structure_claims_type_contains_claim_csr(
-        @nodes[..],
-        @children[..],
-        0u64,
-        @mutable stack[..],
-        @mutable color[..]
-    );
+    let cyc_res: |cri|::RosterOutcome = |cri|::type_contains_claim_csr(@nodes[..], @children[..], 0u64, @mutable stack[..], @mutable color[..]);
     assert_true(!cyc_res.ok);
 
     // Negative twin 3: out-of-range child fails closed
     children[81u64] = 80u64;
-    let oob_res: |cri|::RosterOutcome = |entry|::owned_structure_claims_type_contains_claim_csr(
-        @nodes[..],
-        @children[..],
-        0u64,
-        @mutable stack[..],
-        @mutable color[..]
-    );
+    let oob_res: |cri|::RosterOutcome = |cri|::type_contains_claim_csr(@nodes[..], @children[..], 0u64, @mutable stack[..], @mutable color[..]);
     assert_true(!oob_res.ok);
     nodes[78u64].zero_child_len = 1u64;
-    assert_true(|entry|::owned_structure_claims_zero_establishes_linear_csr(@nodes[..], @children[..], 0u64, @mutable worklist[..], @mutable seen[..]));
-}
-
-machine fill_catalog_80(
-    cat: @mutable [|ctc|::CatalogEntry],
-    idx: u64
-)
-    requires cat.length == 80u64
-    requires idx <= 80u64
-    terminates by 80u64 - idx {
-    transition idx == 80u64 {
-        true -> {},
-        false -> {
-            cat[idx] = |ctc|::CatalogEntry {
-                path_id: 1000u64 + idx,
-                unconditional: idx == 0u64 || idx == 79u64
-            };
-            fill_catalog_80(cat, idx + 1u64)
-        }
-    }
-}
-
-public machine test_return_catalog_and_csr_paths_unbounded()
-    satisfies PsiSemanticsOwnedStructureClaimsTests::run
-    crashes? Trap {
-    // 1. 80-entry CatalogEntry slice (past legacy 64-entry bitmask cap)
-    mutable cat: [|ctc|::CatalogEntry; 80];
-    fill_catalog_80(@mutable cat[..], 0u64);
-    mutable seen: [u8; 80];
-
-    // Covers both unconditional slots (0 and 79) plus optional slot 42 in non-trivial order
-    mutable ok_bindings: [|ctc|::ReturnBinding; 3] = [
-        |ctc|::ReturnBinding { claim_id: 1u64, path_id: 1079u64 },
-        |ctc|::ReturnBinding { claim_id: 5u64, path_id: 1042u64 },
-        |ctc|::ReturnBinding { claim_id: 9u64, path_id: 1000u64 }
-    ];
-    assert_true(|entry|::owned_structure_claims_return_matches_catalog_slice(@cat[..], @ok_bindings[..], @mutable seen[..]));
-
-    // Negative twin: undersized seen fails closed
-    assert_true(!|entry|::owned_structure_claims_return_matches_catalog_slice(@cat[..], @ok_bindings[..], @mutable seen[0u64..64u64]));
-
-    // Negative twin: missing unconditional slot 79 fails closed
-    assert_true(!|entry|::owned_structure_claims_return_matches_catalog_slice(@cat[..], @ok_bindings[1u64..3u64], @mutable seen[..]));
-
-    // Negative twin: duplicate path_id in catalogue fails closed
-    mutable dup_cat: [|ctc|::CatalogEntry; 80] = cat;
-    dup_cat[75u64].path_id = 1000u64;
-    assert_true(!|entry|::owned_structure_claims_return_matches_catalog_slice(@dup_cat[..], @ok_bindings[..], @mutable seen[..]));
-
-    // 2. 10-segment deep CSR ClaimPathSpan paths (past legacy ClaimPath4 4-segment cap)
-    let pool: [u64; 34] = [
-        // Path A (0..10): [1,2,3,4,5,6,7,8,9,20]
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        20u64,
-        // Path B (10..20): [1,2,3,4,5,6,7,8,9,10]
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        10u64,
-        // Path C (20..29): [1,2,3,4,5,6,7,8,9] (prefix of A and B!)
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        // Path D (29..34): [1,2,3,4,6]
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        6u64
-    ];
-    assert_true(|entry|::owned_structure_claims_path_starts_with_slice(@pool[0u64..10u64], @pool[20u64..29u64]));
-    assert_true(|entry|::owned_structure_claims_paths_may_overlap_slice(@pool[0u64..10u64], @pool[20u64..29u64]));
-    assert_true(!|entry|::owned_structure_claims_paths_may_overlap_slice(@pool[0u64..10u64], @pool[10u64..20u64]));
-    assert_true(|entry|::owned_structure_claims_compare_claim_path_slices(@pool[10u64..20u64], @pool[0u64..10u64]) < 0i8);
-
-    // Canonicalize unsorted disjoint 10-segment paths [D, A, B] -> [B, A, D]
-    mutable spans: [|fcc|::ClaimPathSpan; 3] = [
-        |fcc|::ClaimPathSpan { start: 29u64, len: 5u64, has_case: false },
-        |fcc|::ClaimPathSpan { start: 0u64, len: 10u64, has_case: false },
-        |fcc|::ClaimPathSpan { start: 10u64, len: 10u64, has_case: false }
-    ];
-    let canon_res: |fcc|::CanonicalCatalogueResult = |entry|::owned_structure_claims_canonicalize_claim_catalogue_csr(@pool[..], @mutable spans[..], 3u64, 8u64);
-    assert_true(canon_res.status == |fcc|::CAT_OK && !canon_res.fast_path);
-    assert_true(spans[0u64].start == 10u64 && spans[1u64].start == 0u64 && spans[2u64].start == 29u64);
-    assert_true(!|entry|::owned_structure_claims_sorted_catalogue_has_overlap_csr(@pool[..], @spans[..], 3u64));
-    assert_true(|entry|::owned_structure_claims_catalogue_contains_path_csr(@pool[..], @spans[..], 3u64, @pool[0u64..10u64]));
-    assert_true(|entry|::owned_structure_claims_catalogue_contains_path_csr(@pool[..], @spans[..], 3u64, @pool[10u64..20u64]));
-    assert_true(!|entry|::owned_structure_claims_catalogue_contains_path_csr(@pool[..], @spans[..], 3u64, @pool[20u64..29u64]));
-
-    // Negative twin: prefix overlap [C, B, A] detected by O(N) adjacent check
-    mutable ov_spans: [|fcc|::ClaimPathSpan; 3] = [
-        |fcc|::ClaimPathSpan { start: 0u64, len: 10u64, has_case: false },
-        |fcc|::ClaimPathSpan { start: 20u64, len: 9u64, has_case: false },
-        |fcc|::ClaimPathSpan { start: 10u64, len: 10u64, has_case: false }
-    ];
-    let ov_canon: |fcc|::CanonicalCatalogueResult = |entry|::owned_structure_claims_canonicalize_claim_catalogue_csr(
-        @pool[..],
-        @mutable ov_spans[..],
-        3u64,
-        8u64
-    );
-    assert_true(ov_canon.status == |fcc|::CAT_OK);
-    assert_true(|entry|::owned_structure_claims_sorted_catalogue_has_overlap_csr(@pool[..], @ov_spans[..], 3u64));
-
-    // Negative twin: out-of-bounds span fails closed
-    mutable bad_spans: [|fcc|::ClaimPathSpan; 2] = [
-        |fcc|::ClaimPathSpan { start: 30u64, len: 10u64, has_case: false },
-        |fcc|::ClaimPathSpan { start: 0u64, len: 10u64, has_case: false }
-    ];
-    let bad_canon: |fcc|::CanonicalCatalogueResult = |entry|::owned_structure_claims_canonicalize_claim_catalogue_csr(
-        @pool[..],
-        @mutable bad_spans[..],
-        2u64,
-        8u64
-    );
-    assert_true(bad_canon.status == |fcc|::CAT_ERR_DUPLICATE);
-    assert_true(|entry|::owned_structure_claims_sorted_catalogue_has_overlap_csr(@pool[..], @bad_spans[..], 2u64));
+    assert_true(|cri|::zero_establishes_linear_csr(@nodes[..], @children[..], 0u64, @mutable worklist[..], @mutable seen[..]));
 }
