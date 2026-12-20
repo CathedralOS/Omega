@@ -5290,7 +5290,25 @@ fn resolve_provider_operand_type(
                 .typed
                 .symbol_type(sym.zero_based_index() as u32)
                 .map_or(0, |ty| ty.raw());
-            (ty_raw, alias_ref, Vec::new())
+            let mut domains = Vec::new();
+            if alias_ref.is_valid()
+                && let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } =
+                    typed.ast.type_references.type_reference(alias_ref)
+            {
+                let count = typed.ast.type_references.constraints(*constraints).len();
+                for idx in 0..count {
+                    if let Some(domain_sym) =
+                        typed
+                            .resolved
+                            .constraint_domain(&typed.dense_index, alias_ref, idx)
+                    {
+                        domains.push(domain_sym.raw());
+                    }
+                }
+                domains.sort_unstable();
+                domains.dedup();
+            }
+            (ty_raw, alias_ref, domains)
         }
         ProductOperandType::Generic {
             name, arguments, ..
