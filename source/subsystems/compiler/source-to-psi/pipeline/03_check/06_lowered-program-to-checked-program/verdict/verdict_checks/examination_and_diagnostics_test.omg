@@ -794,6 +794,109 @@ public machine test_conclude_examination_precedence_windows_and_sync()
         @mutable further_out[..]
     );
     assert_true(deadlock_res.summary.outcome == |vd|::VERDICT_REJECTED && deadlock_res.summary.violations_count == 1u64);
+
+    // Static-contract refusal alongside incomplete unproved obligations (#24021):
+    // Positive twin: clean static contracts keep VERDICT_INCOMPLETE.
+    let incomplete_headers: [|ed|::MachineDischargeHeader; 1] = [|ed|::MachineDischargeHeader { machine: 1u64, is_requirement: false, has_tables: true, has_sources: true, expected_obligations: 1u64, verdicts_start: 0u64, verdicts_count: 1u64, windows_start: 0u64, windows_count: 0u64, conflicts_start: 0u64, conflicts_count: 0u64, uses_start: 0u64, uses_count: 0u64 }];
+    let incomplete_verdicts: [|ed|::MachineObligationVerdictRow; 1] = [|ed|::MachineObligationVerdictRow { machine: 1u64, obligation_id: 50u64, ok: false, refusal: |ed|::LocatedRefusal { refusal: |vd|::Refusal { reason: |ed|::REASON_UNPROVED, site_kind: |vd|::SITE_MACHINE, machine: 1u64, construct: 50u64, detail_code: 0u64 }, construct_kind: |ed|::CONSTRUCT_OBLIGATION, payload_tag: |ed|::UNPROVED_CAUSE_NO_RULE_FOR_GOAL_FORM, span: |ed|::empty_span(), has_machine_name: false, machine_name_id: 0u64 }, cause: |ed|::UNPROVED_CAUSE_NO_RULE_FOR_GOAL_FORM, obligation_kind: |ed|::OBL_KIND_CALL_REQUIREMENT, published_target: 0u64, proposition_kind: 0u8, has_claim_span: false, claim_span: |ed|::empty_span(), has_counterexample: false, starts_with_premises_prefix: false }];
+    let clean_incomplete: |ed|::ConcludeResult = |ed|::conclude_examination(
+        @roster[..],
+        @origins[..],
+        @incomplete_headers[..],
+        @incomplete_verdicts[..],
+        @empty_windows[..],
+        @empty_conflicts[..],
+        @empty_uses[..],
+        0u64,
+        |ed|::APPLIED_UNDECIDED,
+        |ed|::SUBJECT_SELECTED_CLOSURE,
+        no_sync_failure,
+        default_clean_gates(),
+        @mutable reported_scratch[..],
+        @mutable unproved_scratch[..],
+        @mutable filtered_unproved_out[..],
+        @mutable unsupported_scratch[..],
+        @mutable further_out[..]
+    );
+    assert_true(clean_incomplete.summary.outcome == |vd|::VERDICT_INCOMPLETE && clean_incomplete.summary.violations_count == 0u64 && clean_incomplete.further_count == 0u64);
+
+    // Negative twin 1: static-contract Violation/Unproved promotes Incomplete to Rejected RuleViolation.
+    mutable violation_gates: |ed|::PublicationGateInput = default_clean_gates();
+    violation_gates.static_contracts_ok = false;
+    violation_gates.static_contracts_refusal = |ed|::LocatedRefusal {
+        refusal: |vd|::Refusal {
+            reason: |ed|::REASON_UNPROVED,
+            site_kind: |vd|::SITE_PROGRAM,
+            machine: 0u64,
+            construct: 7u64,
+            detail_code: 33u64
+        },
+        construct_kind: |ed|::CONSTRUCT_OBLIGATION,
+        payload_tag: 0u8,
+        span: |ed|::empty_span(),
+        has_machine_name: false,
+        machine_name_id: 0u64
+    };
+    let promoted_violation: |ed|::ConcludeResult = |ed|::conclude_examination(
+        @roster[..],
+        @origins[..],
+        @incomplete_headers[..],
+        @incomplete_verdicts[..],
+        @empty_windows[..],
+        @empty_conflicts[..],
+        @empty_uses[..],
+        0u64,
+        |ed|::APPLIED_UNDECIDED,
+        |ed|::SUBJECT_SELECTED_CLOSURE,
+        no_sync_failure,
+        violation_gates,
+        @mutable reported_scratch[..],
+        @mutable unproved_scratch[..],
+        @mutable filtered_unproved_out[..],
+        @mutable unsupported_scratch[..],
+        @mutable further_out[..]
+    );
+    assert_true(promoted_violation.summary.outcome == |vd|::VERDICT_REJECTED && promoted_violation.summary.violations_count == 1u64 && promoted_violation.summary.primary_machine == 1u64
+        && promoted_violation.primary_refusal_kind == |ed|::CHECK_REFUSAL_RULE_VIOLATION && promoted_violation.further_count == 0u64);
+
+    // Negative twin 2: non-Violation/Unproved static-contract refusal is recorded in further without fabricating a RuleViolation.
+    mutable further_gates: |ed|::PublicationGateInput = default_clean_gates();
+    further_gates.static_contracts_ok = false;
+    further_gates.static_contracts_refusal = |ed|::LocatedRefusal {
+        refusal: |vd|::Refusal {
+            reason: |vd|::REASON_UNSUPPORTED,
+            site_kind: |vd|::SITE_MACHINE,
+            machine: 2u64,
+            construct: 9u64,
+            detail_code: 44u64
+        },
+        construct_kind: |ed|::CONSTRUCT_OPERATION,
+        payload_tag: 0u8,
+        span: |ed|::empty_span(),
+        has_machine_name: false,
+        machine_name_id: 0u64
+    };
+    let recorded_further: |ed|::ConcludeResult = |ed|::conclude_examination(
+        @roster[..],
+        @origins[..],
+        @incomplete_headers[..],
+        @incomplete_verdicts[..],
+        @empty_windows[..],
+        @empty_conflicts[..],
+        @empty_uses[..],
+        0u64,
+        |ed|::APPLIED_UNDECIDED,
+        |ed|::SUBJECT_SELECTED_CLOSURE,
+        no_sync_failure,
+        further_gates,
+        @mutable reported_scratch[..],
+        @mutable unproved_scratch[..],
+        @mutable filtered_unproved_out[..],
+        @mutable unsupported_scratch[..],
+        @mutable further_out[..]
+    );
+    assert_true(recorded_further.summary.outcome == |vd|::VERDICT_INCOMPLETE && recorded_further.summary.violations_count == 0u64 && recorded_further.further_count == 1u64
+        && further_out[0u64].reason == |vd|::REASON_UNSUPPORTED && further_out[0u64].machine == 2u64);
 }
 
 // 6. accepted.rs: two-entry source arm deduplication and full advisory aggregation.

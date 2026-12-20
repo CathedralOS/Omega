@@ -3466,7 +3466,18 @@ public machine conclude_examination(
                         exceeded_count: 0u64,
                         primary_refusal_kind: CHECK_REFUSAL_NONE
                     },
-                false -> conclude_after_machines(roster, origins, subject_kind, sync_failure, gates, machine_state, unproved_scratch, filtered_unproved_out)
+                false ->
+                    conclude_after_machines(
+                        roster,
+                        origins,
+                        subject_kind,
+                        sync_failure,
+                        gates,
+                        machine_state,
+                        unproved_scratch,
+                        filtered_unproved_out,
+                        further_out
+                    )
             }
         }
     }
@@ -3480,7 +3491,8 @@ machine conclude_after_machines(
     gates: PublicationGateInput,
     machine_state: ConcludeMachineState,
     unproved_scratch: @mutable [|vd|::UnprovedObligation],
-    filtered_unproved_out: @mutable [|vd|::UnprovedObligation]
+    filtered_unproved_out: @mutable [|vd|::UnprovedObligation],
+    further_out: @mutable [|vd|::Refusal]
 ) -> ConcludeResult
     requires machine_state.unproved_count <= unproved_scratch.length {
     match gates.ceilings_ok {
@@ -3522,7 +3534,8 @@ machine conclude_after_machines(
                         gates,
                         unproved_scratch,
                         machine_state.unproved_count,
-                        filtered_unproved_out
+                        filtered_unproved_out,
+                        further_out
                     )
             }
         }
@@ -3551,7 +3564,8 @@ machine conclude_sync_and_unproved(
     gates: PublicationGateInput,
     unproved_scratch: @mutable [|vd|::UnprovedObligation],
     unproved_count: u64,
-    filtered_unproved_out: @mutable [|vd|::UnprovedObligation]
+    filtered_unproved_out: @mutable [|vd|::UnprovedObligation],
+    further_out: @mutable [|vd|::Refusal]
 ) -> ConcludeResult
     requires unproved_count <= unproved_scratch.length {
     match subject_kind == SUBJECT_SELECTED_CLOSURE && sync_failure.cause == PROGRESS_DEADLOCK {
@@ -3612,11 +3626,41 @@ machine conclude_sync_and_unproved(
                     );
                     match total_unproved > 0u64 {
                         true -> {
-                            let summary: |vd|::VerdictSummary = |vd|::conclude_verdict(
+                            mutable static_violations_count: u64 = 0u64;
+                            mutable static_violation_machine: u64 = 0u64;
+                            mutable static_further_count: u64 = 0u64;
+                            mutable static_refusal_kind: u8 = CHECK_REFUSAL_NONE;
+                            match gates.static_contracts_ok {
+                                true -> {},
+                                false -> {
+                                    let located_static: LocatedRefusal = locate_refusal(roster, origins, gates.static_contracts_refusal);
+                                    let reason_code: u8 = located_static.refusal.reason;
+                                    match reason_code == |vd|::REASON_VIOLATION || reason_code == REASON_UNPROVED {
+                                        true -> {
+                                            static_violations_count = 1u64;
+                                            static_refusal_kind = CHECK_REFUSAL_RULE_VIOLATION;
+                                            static_violation_machine = match located_static.refusal.site_kind == |vd|::SITE_MACHINE {
+                                                true -> located_static.refusal.machine,
+                                                false -> 1u64
+                                            };
+                                        },
+                                        false -> {
+                                            static_further_count = 1u64;
+                                            match further_out.length > 0u64 {
+                                                true -> {
+                                                    further_out[0u64] = located_static.refusal;
+                                                },
+                                                false -> {}
+                                            };
+                                        }
+                                    };
+                                }
+                            };
+                            let raw_summary: |vd|::VerdictSummary = |vd|::conclude_verdict(
                                 false,
                                 0u64,
                                 0u64,
-                                0u64,
+                                static_violations_count,
                                 0u64,
                                 0u64,
                                 0u64,
@@ -3624,16 +3668,31 @@ machine conclude_sync_and_unproved(
                                 total_unproved,
                                 filtered_unproved_out
                             );
+                            let summary: |vd|::VerdictSummary = match static_violations_count > 0u64 {
+                                true ->
+                                    |vd|::VerdictSummary {
+                                        outcome: raw_summary.outcome,
+                                        primary_reason: raw_summary.primary_reason,
+                                        primary_machine: static_violation_machine,
+                                        formations_count: raw_summary.formations_count,
+                                        violations_count: raw_summary.violations_count,
+                                        unproved_count: raw_summary.unproved_count,
+                                        unestablished_count: raw_summary.unestablished_count,
+                                        conflicts_count: raw_summary.conflicts_count,
+                                        exceeded_count: raw_summary.exceeded_count
+                                    },
+                                false -> raw_summary
+                            };
                             ConcludeResult {
                                 summary: summary,
                                 first_unsupported: empty_refusal(),
-                                further_count: 0u64,
+                                further_count: static_further_count,
                                 emit_operation_seals: false,
                                 kept_unproved_count: summary.unproved_count,
                                 unestablished_count: 0u64,
                                 conflicts_count: 0u64,
                                 exceeded_count: 0u64,
-                                primary_refusal_kind: CHECK_REFUSAL_NONE
+                                primary_refusal_kind: static_refusal_kind
                             }
                         },
                         false -> conclude_publication_gates(roster, origins, subject_kind, gates)

@@ -5033,6 +5033,123 @@ data CpuGuardBuildResult [copy] {
     node_count: u64;
 }
 
+// Disabled CPU feature guard construction from `discharge/machine.rs`:
+// a `CrashCoverage(Operation, Trap)` obligation refused as `Unsupported` due to
+// `CpuFeaturePolicy::Disabled` is discharged only when `CpuSupports(feature)`
+// (or the conjunction of all disabled features at that operation) is formally
+// proved at the operation site.
+public data DisabledCpuGuardResult [copy] {
+    has_guard: bool;
+    root_index: u32;
+    node_count: u64;
+}
+
+machine build_disabled_cpu_feature_guard_step(
+    cpu_obligations: @[CpuFeatureObligationRow],
+    obligation_index: u64,
+    obligation_count: u64,
+    target_operation_id: u64,
+    prop_buffer: @mutable [PropNode],
+    node_count: u64,
+    has_accumulated: bool,
+    accumulated_root: u32
+) -> DisabledCpuGuardResult
+    requires obligation_index <= obligation_count
+    requires obligation_count <= cpu_obligations.length
+    requires node_count <= prop_buffer.length
+    ensures result.node_count <= prop_buffer.length
+    terminates by obligation_count - obligation_index {
+    transition obligation_index == obligation_count {
+        true -> DisabledCpuGuardResult {
+                has_guard: has_accumulated,
+                root_index: accumulated_root,
+                node_count: node_count
+            },
+        false -> {
+            let obligation_row: CpuFeatureObligationRow = cpu_obligations[obligation_index];
+            match obligation_row.operation_id == target_operation_id && obligation_row.policy == CPU_POLICY_DISABLED {
+                false ->
+                    build_disabled_cpu_feature_guard_step(
+                        cpu_obligations,
+                        obligation_index + 1u64,
+                        obligation_count,
+                        target_operation_id,
+                        prop_buffer,
+                        node_count,
+                        has_accumulated,
+                        accumulated_root
+                    ),
+                true -> {
+                    let feature_node: PropBuildResult = push_prop_node(
+                        prop_buffer,
+                        node_count,
+                        PropNode {
+                            kind: PROP_CPU_SUPPORTS,
+                            atom_or_feature_id: obligation_row.feature_id,
+                            first_index: 0u32,
+                            second_index: 0u32
+                        }
+                    );
+                    match has_accumulated {
+                        false ->
+                            build_disabled_cpu_feature_guard_step(
+                                cpu_obligations,
+                                obligation_index + 1u64,
+                                obligation_count,
+                                target_operation_id,
+                                prop_buffer,
+                                feature_node.node_count,
+                                true,
+                                feature_node.root_index
+                            ),
+                        true -> {
+                            let combined_node: PropBuildResult = push_prop_node(
+                                prop_buffer,
+                                feature_node.node_count,
+                                PropNode {
+                                    kind: PROP_CONJUNCTION,
+                                    atom_or_feature_id: 0u32,
+                                    first_index: accumulated_root,
+                                    second_index: feature_node.root_index
+                                }
+                            );
+                            build_disabled_cpu_feature_guard_step(
+                                cpu_obligations,
+                                obligation_index + 1u64,
+                                obligation_count,
+                                target_operation_id,
+                                prop_buffer,
+                                combined_node.node_count,
+                                true,
+                                combined_node.root_index
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine build_disabled_cpu_feature_guard(
+    cpu_obligations: @[CpuFeatureObligationRow],
+    obligation_count: u64,
+    site_kind: u8,
+    target_operation_id: u64,
+    cause: u8,
+    refusal_reason: u8,
+    prop_buffer: @mutable [PropNode],
+    node_count: u64
+) -> DisabledCpuGuardResult
+    requires obligation_count <= cpu_obligations.length
+    requires node_count <= prop_buffer.length
+    ensures result.node_count <= prop_buffer.length {
+    match site_kind == CRASH_SITE_OPERATION && cause == CRASH_CAUSE_TRAP && refusal_reason == REFUSAL_UNSUPPORTED {
+        false -> DisabledCpuGuardResult { has_guard: false, root_index: 0u32, node_count: node_count },
+        true -> build_disabled_cpu_feature_guard_step(cpu_obligations, 0u64, obligation_count, target_operation_id, prop_buffer, node_count, false, 0u32)
+    }
+}
+
 machine baseline_feature_for_arch(
     arch: u8
 ) -> u32 {
