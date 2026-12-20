@@ -1494,12 +1494,8 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
         }
     }
     machine neq_upper_ab_headroom(a: i32, a_off: i32, a_fld: i32, b: i32, b_off: i32, b_fld: i32) {
-        let lw: i32 = omega_unsigned_width(omega_integer_policy_carrier(self.parameter_types[left]));
-        let rw: i32 = omega_unsigned_width(omega_integer_policy_carrier(self.parameter_types[b]));
-        transition (b_fld < 0) &&
-            (((b_off == 8) && (lw == 64)) ||
-             ((b_off == 0) && (lw > 0) && (rw > 0) && (lw >= rw))) {
-            true -> 1
+        transition self.strict_upper_headroom(left, b, b_off, b_fld) {
+            1 -> 1
             _ -> neq_try_ba(a, a_off, a_fld, b, b_off, b_fld)
         }
     }
@@ -1545,16 +1541,26 @@ machine OmegaScalarCompiler::entry_guarded_strict_pred(
                     (self.guard_implies(OmegaGuardGoal::OrderedCells(b, b_off, right, offset, 0), scope_guard, scope_truth) == 1)) ||
                 (self.statement_arm_stable_goal(state_index, before,
                     OmegaGuardGoal::OrderedCells(b, b_off, right, offset, 0)) == 1)
-            _ -> check_headroom_guard(b, b_off, b_fld)
+            _ -> self.strict_upper_headroom(left, b, b_off, b_fld)
         }
     }
-    machine check_headroom_guard(b: i32, b_off: i32, b_fld: i32) {
-        transition b_fld < 0 {
-            true -> check_headroom(b, b_off)
-            _ -> 0
-        }
+}
+
+// A preserved left <= a < b leaves room for one increment when b fits
+// the counter width. For a projected bound use the leaf type, even when
+// that field is at offset zero or shares the offset of slice metadata.
+machine OmegaScalarCompiler::strict_upper_headroom(
+    @mutable self, left: i32, b: i32, b_off: i32, b_fld: i32
+) -> i32 {
+    transition b_fld < 0 {
+        true -> check_headroom()
+        _ -> field_headroom(self.field_types[b_fld])
     }
-    machine check_headroom(b: i32, b_off: i32) {
+    machine field_headroom(kind: i32) {
+        let width: i32 = omega_unsigned_width(omega_integer_policy_carrier(self.parameter_types[left]));
+        return (width > 0) && (width == omega_unsigned_width(kind));
+    }
+    machine check_headroom() {
         let lw: i32 = omega_unsigned_width(omega_integer_policy_carrier(self.parameter_types[left]));
         let rw: i32 = omega_unsigned_width(omega_integer_policy_carrier(self.parameter_types[b]));
         return ((b_off == 8) && (lw == 64)) ||
