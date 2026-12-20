@@ -849,9 +849,12 @@ public machine primitive_geometry(
         false -> subject
     };
     let kind: u8 = type_kind(pool, carrier);
-    let bits: u32 = type_data_b(pool, carrier);
+    let bits: u64 = match kind == TY_KIND_BOOL {
+        true -> boolean_width(pool, carrier),
+        false -> type_data_b(pool, carrier) as u64
+    };
     transition {
-        kind == TY_KIND_INT && bits <= (|integers|::MAX_INTEGER_BITS as u32) -> {
+        (kind == TY_KIND_INT || (kind == TY_KIND_BOOL && !wrapped)) && bits > 0 && bits <= (|integers|::MAX_INTEGER_BITS as u64) -> {
             let layout: |integers|::OptionalGeometry = match field {
                 true -> |integers|::field_integer_geometry(bits as u16),
                 false -> |integers|::standalone_integer_geometry(bits as u16)
@@ -866,7 +869,7 @@ public machine primitive_geometry(
         },
         wrapped -> PrimitiveGeometry::Unknown,
         kind == TY_KIND_UNIT -> PrimitiveGeometry::Known { size: 0, align: 1 },
-        kind == TY_KIND_BOOL -> PrimitiveGeometry::Known { size: 1, align: 1 },
+        kind == TY_KIND_BOOL && bits == 0 && type_data_a(pool, carrier) == 0 -> PrimitiveGeometry::Known { size: 1, align: 1 },
         kind == TY_KIND_FLOAT && type_data_a(pool, carrier) == 32 -> PrimitiveGeometry::Known { size: 4, align: 4 },
         kind == TY_KIND_FLOAT && type_data_a(pool, carrier) == 64 -> PrimitiveGeometry::Known { size: 8, align: 8 },
         _ -> PrimitiveGeometry::Unknown
@@ -934,6 +937,28 @@ public machine type_data_c(
                 false -> 0u32
             }
         }
+    }
+}
+
+// Closed Boolean rows use the low and high width words in data_b and
+// data_c. The seeded truth row keeps both words zero.
+public machine intern_boolean(
+    pool: @mutable TypePool,
+    width: u64
+) -> u32 {
+    transition width == 0 {
+        true -> TYPE_NONE,
+        false -> intern_type(pool, TY_KIND_BOOL, 0, (width & 4294967295u64) as u32, (width >> 32u64) as u32)
+    }
+}
+
+public machine boolean_width(
+    pool: @TypePool,
+    id: u32
+) -> u64 {
+    transition type_kind(pool, id) == TY_KIND_BOOL && type_data_a(pool, id) == 0 {
+        true -> (type_data_b(pool, id) as u64) | ((type_data_c(pool, id) as u64) << 32u64),
+        false -> 0
     }
 }
 

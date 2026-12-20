@@ -1,7 +1,7 @@
 // We compute closed `StorageGeometry` for `size_of` and `align_of` queries over primitives, fixed arrays, and non-generic records using the same placement rules as storage, leaving target-dependent carriers deferred.
 use super::{DeclarationIndex, unwrap_carrier_type_row};
 use layout_plans::{LayoutSummary, StorageGeometry};
-use numerics::integer_carrier::FixedInteger;
+use numerics::integer_carrier::{FixedInteger, positive_decimal_width};
 use prepared_source::side_table::{PreparedConstValue, PreparedSideTable};
 use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::expression::StaticMachineArgument;
@@ -42,9 +42,13 @@ pub(super) fn geometry(
                 "bool" => Some(word(1)),
                 "f32" | "char" => Some(word(4)),
                 "f64" | "address" | "usize" | "isize" => Some(word(8)),
-                name => layout_planning::standalone_integer_geometry(
-                    u16::try_from(FixedInteger::from_decimal_spelling(name)?.width()).ok()?,
-                ),
+                name => {
+                    let width = match name.strip_prefix("bool") {
+                        Some(digits) => positive_decimal_width(digits)?.get(),
+                        None => FixedInteger::from_decimal_spelling(name)?.width(),
+                    };
+                    layout_planning::standalone_integer_geometry(u16::try_from(width).ok()?)
+                }
             };
         }
     };
@@ -112,7 +116,7 @@ fn field_geometry(
         .map(|array| array.geometry)
 }
 
-fn primitive(
+pub(super) fn primitive(
     typed: &TypedSideTable,
     ty: TypeId,
     integer: fn(u16) -> Option<StorageGeometry>,
@@ -120,7 +124,8 @@ fn primitive(
     let row = unwrap_carrier_type_row(ty, typed)?;
     match row.kind {
         TypeKind::Unit => Some(unit()),
-        TypeKind::Bool => Some(word(1)),
+        TypeKind::Bool if row.is_truth_only_boolean() => Some(word(1)),
+        TypeKind::Bool => integer(u16::try_from(row.boolean_width()?).ok()?),
         TypeKind::Int => integer(u16::try_from(row.data_second).ok()?),
         TypeKind::Float if matches!(row.data_first, 32 | 64) => {
             Some(word(u64::from(row.data_first) / 8))
