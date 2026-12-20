@@ -247,3 +247,23 @@ public machine test_boundary_reach_heapsort_and_scratch()
     assert_true(exact_res.status == |cvt|::ERR_OK && exact_res.boundary_count == 150u64);
     verify_ascending_boundaries(@exact_out[..], 0u64);
 }
+
+public machine test_expand_step_worker_roots_transitive_and_capacity()
+    satisfies CallableValuesTerminalTests::run
+    crashes? Trap {
+    let edges: [|cvt|::StepWorkerEdge; 4] = [
+        |cvt|::StepWorkerEdge { source_root: 10u64, worker_root: 20u64 },
+        |cvt|::StepWorkerEdge { source_root: 20u64, worker_root: 30u64 },
+        |cvt|::StepWorkerEdge { source_root: 30u64, worker_root: 10u64 },
+        |cvt|::StepWorkerEdge { source_root: 99u64, worker_root: 100u64 }
+    ];
+    mutable roots: [u64; 4];
+    let ok_res: |cvt|::StepWorkerReachResult = |cvt|::expand_step_worker_roots(10u64, @edges[..], @mutable roots[..]);
+    assert_true(ok_res.status == |cvt|::ERR_OK && ok_res.root_count == 3u64);
+    assert_true(roots[0u64] == 10u64 && roots[1u64] == 20u64 && roots[2u64] == 30u64);
+
+    // Undersized output buffer fails closed with ERR_CAPACITY.
+    mutable small_roots: [u64; 2];
+    let small_res: |cvt|::StepWorkerReachResult = |cvt|::expand_step_worker_roots(10u64, @edges[..], @mutable small_roots[..]);
+    assert_true(small_res.status == |cvt|::ERR_CAPACITY && small_res.root_count == 0u64);
+}

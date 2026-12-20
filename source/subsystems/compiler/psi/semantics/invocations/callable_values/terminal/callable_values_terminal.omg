@@ -682,3 +682,101 @@ public machine lookup_flow_position(
         }
     }
 }
+
+public data StepWorkerEdge [copy] {
+    source_root: u64;
+    worker_root: u64;
+}
+
+public data StepWorkerReachResult [copy] {
+    status: u32;
+    root_count: u64;
+}
+
+machine u64_prefix_contains(
+    values: @[u64],
+    count: u64,
+    needle: u64,
+    scan_cursor: u64
+) -> bool
+    requires count <= values.length
+    requires scan_cursor <= count
+    terminates by count - scan_cursor {
+    transition scan_cursor < count {
+        false -> false,
+        true ->
+            match values[scan_cursor] == needle {
+                true -> true,
+                false -> u64_prefix_contains(values, count, needle, scan_cursor + 1u64)
+            }
+    }
+}
+
+machine expand_step_worker_edges_for_root(
+    edges: @[StepWorkerEdge],
+    active_root: u64,
+    edge_cursor: u64,
+    out_roots: @mutable [u64],
+    root_count: u64
+) -> StepWorkerReachResult
+    requires edge_cursor <= edges.length
+    requires root_count <= out_roots.length
+    ensures result.status != ERR_OK || (result.root_count >= root_count && result.root_count <= out_roots.length)
+    terminates by edges.length - edge_cursor {
+    transition edge_cursor < edges.length {
+        false -> StepWorkerReachResult { status: ERR_OK, root_count: root_count },
+        true -> {
+            let edge: StepWorkerEdge = edges[edge_cursor];
+            match edge.source_root == active_root && !u64_prefix_contains($out_roots, root_count, edge.worker_root, 0u64) {
+                false -> expand_step_worker_edges_for_root(edges, active_root, edge_cursor + 1u64, out_roots, root_count),
+                true ->
+                    match root_count < out_roots.length {
+                        false -> StepWorkerReachResult { status: ERR_CAPACITY, root_count: 0u64 },
+                        true -> {
+                            out_roots[root_count] = edge.worker_root;
+                            expand_step_worker_edges_for_root(edges, active_root, edge_cursor + 1u64, out_roots, root_count + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine expand_step_worker_roots_loop(
+    edges: @[StepWorkerEdge],
+    out_roots: @mutable [u64],
+    read_cursor: u64,
+    root_count: u64
+) -> StepWorkerReachResult
+    requires root_count <= out_roots.length
+    requires read_cursor <= root_count
+    terminates by out_roots.length - read_cursor {
+    transition read_cursor < root_count {
+        false -> StepWorkerReachResult { status: ERR_OK, root_count: root_count },
+        true -> {
+            let active_root: u64 = out_roots[read_cursor];
+            let step: StepWorkerReachResult = expand_step_worker_edges_for_root(edges, active_root, 0u64, out_roots, root_count);
+            transition step.status == ERR_OK {
+                false -> step,
+                true -> expand_step_worker_roots_loop(edges, out_roots, read_cursor + 1u64, step.root_count)
+            }
+        }
+    }
+}
+
+// Mirrors `boundary_call_reach_in`'s fixed-point `step_worker` expansion:
+// starts from `entry_root` and transitively adds every prepared step worker
+// reachable from an already-discovered root without duplicating roots.
+public machine expand_step_worker_roots(
+    entry_root: u64,
+    edges: @[StepWorkerEdge],
+    out_roots: @mutable [u64]
+) -> StepWorkerReachResult {
+    match out_roots.length == 0u64 {
+        true -> StepWorkerReachResult { status: ERR_CAPACITY, root_count: 0u64 },
+        false -> {
+            out_roots[0u64] = entry_root;
+            expand_step_worker_roots_loop(edges, out_roots, 0u64, 1u64)
+        }
+    }
+}

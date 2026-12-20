@@ -6,12 +6,6 @@ use bindings/provider_model.omg as prov;
 
 public const MAX_MEMBERSHIPS: u64 = 64u64;
 
-public const PROGRESS_CLOSED: u8 = 0u8;
-public const PROGRESS_WAITING: u8 = 1u8;
-public const PROGRESS_EFFECTS: u8 = 2u8;
-public const PROGRESS_LOCK_ORDER: u8 = 3u8;
-public const PROGRESS_UNRESOLVED: u8 = 4u8;
-
 public const SCOPE_EXECUTABLE: u8 = 0u8;
 public const SCOPE_OPEN_INTERFACE: u8 = 1u8;
 
@@ -43,10 +37,7 @@ public data AdmittedComponentProvider [copy] {
     provider_boundary: u32;
     candidate: u32;
     selection: |prov|::AdmittedProviderSelections;
-    progress_kind: u8;
-    effects_require_progress: bool;
-    has_lock_order: bool;
-    lock_order_has_progress: bool;
+    progress_is_open_interface: bool;
     input_memberships: [MembershipMapEntry; 64];
     input_membership_count: u64;
     result_memberships: [MembershipMapEntry; 64];
@@ -56,17 +47,9 @@ public data AdmittedComponentProvider [copy] {
 public machine component_invocation_scope(
     comp: @AdmittedComponentProvider
 ) -> u8 {
-    match comp.progress_kind == PROGRESS_WAITING {
+    match comp.progress_is_open_interface {
         true -> SCOPE_OPEN_INTERFACE,
-        _ ->
-            match comp.progress_kind == PROGRESS_EFFECTS && (comp.effects_require_progress || (comp.has_lock_order && comp.lock_order_has_progress)) {
-                true -> SCOPE_OPEN_INTERFACE,
-                _ ->
-                    match comp.progress_kind == PROGRESS_LOCK_ORDER && comp.lock_order_has_progress {
-                        true -> SCOPE_OPEN_INTERFACE,
-                        _ -> SCOPE_EXECUTABLE
-                    }
-            }
+        false -> SCOPE_EXECUTABLE
     }
 }
 
@@ -312,10 +295,7 @@ public machine admit_component_provider(
             out.provider = provider_id;
             out.provider_boundary = selected.boundary;
             out.candidate = selected.candidate;
-            out.progress_kind = PROGRESS_CLOSED;
-            out.effects_require_progress = false;
-            out.has_lock_order = false;
-            out.lock_order_has_progress = false;
+            out.progress_is_open_interface = false;
             out.input_membership_count = 0u64;
             out.result_membership_count = 0u64;
             COMP_OK
