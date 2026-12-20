@@ -1210,7 +1210,7 @@ fn canonical_nominal_key(
     ))
 }
 
-fn canonical_unapplied_trait_key(
+pub(super) fn canonical_unapplied_trait_key(
     schema: &PackageReviewNominalIdentity,
 ) -> Result<String, Vec<Diagnostic>> {
     use application_identity::type_identity::encoding::{CoordinateTag, atom};
