@@ -15,6 +15,46 @@ fn temp_dir_path(label: &str) -> PathBuf {
 }
 
 #[test]
+fn keeps_header_delimiters_out_of_trailing_clause_comments() {
+    let input = "\
+machine finish() reaches none // last effect
+{ transition true // condition
+// branches
+{ true -> {}, false -> {} } }
+trait Channel {machine close() requires true // final condition
+; }
+data Counter requires true // invariant
+{ value: u32; }
+";
+    let expected = "\
+machine finish()
+    reaches none // last effect
+{
+    transition true // condition
+    // branches
+    {
+        true -> {},
+        false -> {}
+    }
+}
+
+trait Channel {
+    machine close()
+        requires true // final condition
+    ;
+}
+data Counter
+    requires true // invariant
+{
+    value: u32;
+}
+";
+    let formatted = format_text(input).expect("format declarations with comments");
+    assert_eq!(formatted, expected);
+    assert_eq!(format_text(&formatted).unwrap(), expected);
+}
+
+#[test]
 fn formats_nested_assembly_machines_and_keeps_transitions_inline() {
     let input = "\
 asm machine drain(count: u32) registers ecx = count {transition -> check; // enter

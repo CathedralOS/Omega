@@ -101,6 +101,16 @@ machine contains_bytes(
     }
 }
 
+public machine fmt_header_delimiters_after_clause_comments(
+    buffers: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap {
+    let input: @[u8] = "machine finish() reaches none // last effect\n{ transition true // condition\n// branches\n{ true -> {}, false -> {} } }\ntrait Channel {machine close() requires true // final condition\n; }\ndata Counter requires true // invariant\n{ value: u32; }\n";
+    let expected: @[u8] = "machine finish()\n    reaches none // last effect\n{\n    transition true // condition\n    // branches\n    {\n        true -> {},\n        false -> {}\n    }\n}\n\ntrait Channel {\n    machine close()\n        requires true // final condition\n    ;\n}\ndata Counter\n    requires true // invariant\n{\n    value: u32;\n}\n";
+    require_true(check_format_exact(buffers, input, expected));
+}
+
 public machine fmt_nested_assembly_machines_and_transitions(
     buffers: @mutable FormatTestBufs
 )
