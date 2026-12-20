@@ -434,6 +434,9 @@ const MAX_CALLER_INSTRUCTIONS_AFTER_SMALL_LEAF_INLINE: usize = 32768;
 // Cap inlined frame size so large-frame callees (e.g. struct zero-initializers)
 // do not stack up non-overlapping `LocalStorageSlotId::Inlined` slots on 512 KiB stacks.
 const MAX_INLINED_CALLEE_LOCAL_BYTES: u64 = 8192;
+// Repeated calls clone private homes at every site. Keep large aggregates in
+// the shared callee frame instead of relying on later coloring across copies.
+const MAX_REPEATED_INLINE_LOCAL_BYTES: u64 = 512;
 const MAX_CALLER_LOCAL_BYTES_AFTER_INLINE: u64 = 32768;
 // Multi-callsite callees carrying constant byte-literal tables can duplicate large cold
 // scalar helpers across dozens of call sites if allowed the full 1536-instruction budget.
@@ -1135,9 +1138,14 @@ fn check_inline_eligibility(
         .local_storage_slots
         .iter()
         .fold(0u64, |acc, s| acc.saturating_add(u64::from(s.byte_size)));
+    let site_limit = if callee_call_count > 1 {
+        MAX_REPEATED_INLINE_LOCAL_BYTES
+    } else {
+        MAX_INLINED_CALLEE_LOCAL_BYTES
+    };
     let new_slot_budget = MAX_CALLER_LOCAL_BYTES_AFTER_INLINE
         .checked_sub(caller_local_bytes)?
-        .min(MAX_INLINED_CALLEE_LOCAL_BYTES)
+        .min(site_limit)
         .checked_sub(callee_local_bytes)?;
     if callee_has_byte_literal(callee) {
         let total_growth = callee_inst_count.saturating_mul(callee_call_count.max(1));
