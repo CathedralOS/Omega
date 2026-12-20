@@ -3687,7 +3687,7 @@ machine OmegaScalarCompiler::prove_result_predicate(
     }
     machine field_result_equal_signed_param(right_expr: i32, field: i32, field_kind: i32, slot: i32) {
         transition (omega_signed_width(field_kind) > 0) && (slot >= 0) {
-            true -> field_result_equal_signed_param_prove(field, slot)
+            true -> field_result_equal_exact_param(field, slot)
             _ -> field_result_equal_signed_const(right_expr, field, field_kind)
         }
     }
@@ -3704,13 +3704,26 @@ machine OmegaScalarCompiler::prove_result_predicate(
             _ -> field_result_equal_param_field(right_expr, field, field_kind)
         }
     }
-    machine field_result_equal_signed_param_prove(field: i32, slot: i32) {
+    machine field_result_equal_exact_param(field: i32, slot: i32) {
         transition self.prove_result_field_eq_param_exact(state_index, before, result_expression, field, slot, 16) {
             1 -> 1
             _ -> unsupported()
         }
     }
     machine field_result_equal_param_field(right_expr: i32, field: i32, field_kind: i32) {
+        transition field_kind == 64 {
+            true -> field_result_equal_slice(right_expr, field, field_kind,
+                self.resolve_exit_upper_slice(source, state_index, right_expr))
+            _ -> field_result_equal_projection(right_expr, field, field_kind)
+        }
+    }
+    machine field_result_equal_slice(right_expr: i32, field: i32, field_kind: i32, slot: i32) {
+        transition slot >= 0 {
+            true -> field_result_equal_exact_param(field, slot)
+            _ -> field_result_equal_projection(right_expr, field, field_kind)
+        }
+    }
+    machine field_result_equal_projection(right_expr: i32, field: i32, field_kind: i32) {
         transition omega_unsigned_width(field_kind) > 0 {
             true -> field_result_equal_param_field_match(field,
                 self.resolve_exit_param_field_plus(source, state_index, right_expr, field_kind))
@@ -4061,7 +4074,7 @@ machine OmegaScalarCompiler::prove_result_predicate(
     }
     machine result_signed_field_param(row: OmegaBinaryExpressionSyntax, field: i32, slot: i32) {
         transition slot >= 0 {
-            true -> field_result_equal_signed_param_prove(field, slot)
+            true -> field_result_equal_exact_param(field, slot)
             _ -> unsupported()
         }
     }
@@ -14338,7 +14351,7 @@ machine OmegaScalarCompiler::expr_is_slice_len_zero(
     }
 }
 
-// Prove `result.<field> == <param>` (exact identity for signed/scalar fields)
+// Prove exact field identity with a scalar parameter or its slice length
 // across record literals, matches, and immutable locals.
 machine OmegaScalarCompiler::prove_result_field_eq_param_exact(
     @mutable self, state_index: i32, before: i32, value: i32,
@@ -14379,6 +14392,19 @@ machine OmegaScalarCompiler::prove_result_field_eq_param_exact(
         }
     }
     machine field_val_kind(origin: i32) {
+        transition origin >= 0 {
+            true -> exact_operand(origin)
+            _ -> 0
+        }
+    }
+    machine exact_operand(origin: i32) {
+        transition omega_slice_element(self.parameter_types[param_slot]) > 0 {
+            true -> (self.checked_slice_length_slot(origin) == param_slot) &&
+                (self.immutable_slice_length_cell(state_index, param_slot, 8, -1) == 1)
+            _ -> scalar_operand(origin)
+        }
+    }
+    machine scalar_operand(origin: i32) {
         transition self.value_kinds[origin] {
             OmegaCheckedValueKind::Place -> (self.place_roots[origin] == param_slot) &&
                 (self.place_offsets[origin] == 0) && (self.place_fields[origin] < 0) &&

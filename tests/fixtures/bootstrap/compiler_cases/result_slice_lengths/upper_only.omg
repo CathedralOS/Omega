@@ -1,0 +1,16 @@
+data Counts [copy] {
+    first: u64;
+    second: u64;
+}
+
+machine measure(left: @mutable [u8], right: @[u8]) -> Counts
+    ensures result.first == left.length && result.second == right.length {
+    Counts { second: right.length, first: 0u64 }
+}
+
+machine main() -> u8 {
+    mutable left: [u8; 2];
+    mutable right: [u8; 3];
+    let counts: Counts = measure(@mutable left[..], @right[..]);
+    match counts.first == 2u64 && counts.second == 3u64 { true -> 42u8, _ -> 1u8 }
+}
