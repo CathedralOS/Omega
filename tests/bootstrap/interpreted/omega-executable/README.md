@@ -291,7 +291,7 @@ bytes does the gate publish `fixed-point/` with `compiler.ocreq`,
 `omega0_compiler_bytecode.tape`, `omega_compiler_bytecode.tape`, and
 `manifest.json`. A previous bundle prevents a rerun in that directory.
 
-For the fixed-point check, the Epsilon evaluator receives a four-byte
+By default, the Epsilon evaluator receives a four-byte
 length, the D compiler source with its entry, the entire OCREQ request and
 a copy of the installed core image. The gate captures the core sources in
 `source/library/core` independently and embeds the exact image in the
@@ -309,6 +309,16 @@ from Alpha and Beta with live pairs and publishes that receipt with the
 deployment input guard. The temporary build is private to the check.
 Both successors still run on the audited Alpha seed. The verified
 manifest records which evaluator ran D.
+
+On Linux x86-64, add `--compiled` to the fixed-point command to compile D
+through [the mixed route](../../route.py). This starts a cold native build
+with live pairs and the construction profile. The route compiles the same
+customer as source. The 192 MiB input limit now covers only the request and
+installed core. The gate compares the packed Delta compiler, support and
+Epsilon closure with its pinned inputs and checks the route’s source, input
+and observation hashes. The interpreted receipt cache is unused. The gate
+records `compiled-linux-live` and applies the same two successor checks.
+`OMEGA_EXECUTABLE_OBSERVATION_SECONDS` covers the whole cold route.
 
 To frame the working compiler capture for this gate, run
 
