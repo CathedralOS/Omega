@@ -3587,13 +3587,15 @@ impl<'syntax> Reader<'_, 'syntax> {
             self.proof_value(expression, bindings, 0)?;
             return Some(());
         }
-        // Internal citations must refer to an already lowered law. The kernel
-        // checks its instantiated premises at the citation site.
+        // Internal citations must refer to an already lowered law; a public
+        // law machine on the same carrier may be lowered on demand here. The
+        // kernel checks its instantiated premises at the citation site.
         let void_or_discarded = discards_result || !target_state.return_type.is_valid();
         if !target.boundary
             && (!void_or_discarded
                 || law_carrier(context, target) != Some(self.carrier.symbol)
-                || find_existing_law_statement(self.signature, owner).is_none())
+                || (!target.is_public
+                    && find_existing_law_statement(self.signature, owner).is_none()))
         {
             return None;
         }
@@ -3624,7 +3626,10 @@ impl<'syntax> Reader<'_, 'syntax> {
             .ok()?;
         }
         for law in &self.signature.laws {
-            if law.machine == SymbolHandle::from_parts(owner, 1) {
+            if law.machine == SymbolHandle::from_parts(owner, 1)
+                && law.formals.len() == operands.len()
+                && !is_internal_helper_law(self.signature, law)
+            {
                 cited.push((law.statement, operands.clone()));
             }
         }
@@ -3775,6 +3780,17 @@ fn find_existing_function(signature: &MathematicalSignature, machine_symbol: u32
         .and_then(|pos| u32::try_from(pos).ok())
 }
 
+fn is_internal_helper_law(signature: &MathematicalSignature, law: &Law) -> bool {
+    signature
+        .entries
+        .get(law.statement as usize)
+        .is_some_and(|entry| {
+            entry.name.ends_with(" fuel bound")
+                || entry.name.contains("#premise_")
+                || entry.name.contains("#descent_")
+        })
+}
+
 fn find_existing_law_statement(
     signature: &MathematicalSignature,
     machine_symbol: u32,
@@ -3783,7 +3799,9 @@ fn find_existing_law_statement(
     signature
         .laws
         .iter()
-        .find(|law| law.machine == handle && law.clause == 0)
+        .find(|law| {
+            law.machine == handle && law.clause == 0 && !is_internal_helper_law(signature, law)
+        })
         .map(|law| law.statement)
 }
 
