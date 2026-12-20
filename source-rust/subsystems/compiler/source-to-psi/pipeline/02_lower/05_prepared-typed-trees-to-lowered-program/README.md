@@ -55,6 +55,11 @@ The witness receives a bodyless requirement that permits writes to the entire
 mutable argument. If the root body has a narrower write frame, lowering
 records the original declaration and root machine for stage 06 to check.
 
+For `@mutable T in Domain`, lowering puts the domain predicates in both
+the entry requirements and the normal guarantees. Both refer to current
+storage, so the same predicate can hold for different field values before
+and after the call.
+
 An integer `Identity<T>(x, y)` in a contract retains its declared type and both operands in Psi. Naming that proposition with a `let` produces the same clause as writing it directly. The checker can then verify where a proof moves between typed identity and integer comparison.
 
 For an executable contract comparing two exact conversions to core `Nat`,

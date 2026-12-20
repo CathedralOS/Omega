@@ -85,3 +85,43 @@ machine main() {}
         .replace("original as -Stamped;", "original;");
     assert_denied(&bare, "u64::Stamped");
 }
+
+#[test]
+fn mutable_domain_is_restored_on_return_and_available_to_the_caller() {
+    let source = r#"
+public data Idx [copy] { i: u64; }
+public domain Idx::InBounds requires self.i < 4u64;
+public machine bump(index: @mutable Idx in Idx::InBounds) {
+    index.i = 9999u64;
+    index.i = 2u64;
+}
+machine consume(index: Idx in Idx::InBounds) {}
+machine main() {
+    mutable index: Idx in Idx::InBounds = Idx { i: 1u64 } as +Idx::InBounds;
+    bump(@mutable index);
+    consume(index);
+}
+"#;
+    let (output, report) = program::invoke(source, &["--check"]);
+    assert!(output.status.success(), "{report}");
+
+    let corrupt = source.replace("index.i = 2u64;", "");
+    let (output, report) = program::invoke(&corrupt, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove ensures contract for exit from bump"),
+        "{report}"
+    );
+
+    // The caller cannot reuse the old field value after the mutable call.
+    let stale = source.replace(
+        "machine consume(index: Idx in Idx::InBounds) {}",
+        "machine consume(index: Idx in Idx::InBounds) requires index.i == 1u64 {}",
+    );
+    let (output, report) = program::invoke(&stale, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot prove requires contract for call consume"),
+        "{report}"
+    );
+}

@@ -237,7 +237,9 @@ pub(crate) fn lower_machine_contracts(
                 &requires_scope,
                 position,
                 param.type_reference,
+                signature,
                 &mut requires_clauses,
+                &mut ensures_clauses,
             )?;
         }
         if state_node.return_type.is_valid() {
@@ -1106,7 +1108,9 @@ pub(crate) fn lower_state_signature_contracts(
             &requires_scope,
             position,
             param.type_reference,
+            signature,
             &mut requires_clauses,
+            &mut ensures_clauses,
         )?;
     }
     if state_sig.return_type.is_valid() {

@@ -394,6 +394,12 @@ module while the checker holds it.
 | `RankComparison` | on an edge inside a ranked cycle, the rank the edge arrives with against the rank of the block it leaves: `<` where the edge claims strict descent, `<=` where it claims to keep the rank ([Rankings](#rankings)) | the same, on that edge |
 | `WellFoundedness` | a structural `FiniteIntegerRanking` judgment retaining the component's complete checked rank bindings and finite integer carriers | no prover hypotheses; graph, tuple and carrier admission must pass |
 
+A mutable parameter's declared domain predicates are normal guarantees.
+The checker proves them against the final referent on each normal exit.
+A write can temporarily violate a predicate if the machine restores it
+before returning. The caller learns the predicate on the updated argument
+through `CalleeGuarantee`. Earlier field equalities still expire on mutation.
+
 A `Loan` is not proved: it is judged by structure ([Loans](#loans)). Any
 other kind is refused as `Unsupported`.
 
