@@ -1,0 +1,6 @@
+use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "private_effects" };
+    Build::select_provider::<|app|::Reading, |app|::LinuxReading>(builder, linux_x86_64);
+    Build::select_provider::<|app|::Reading, |app|::MacReading>(builder, macos_arm64);
+}

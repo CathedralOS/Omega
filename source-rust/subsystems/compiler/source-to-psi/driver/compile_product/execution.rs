@@ -1190,9 +1190,10 @@ pub(super) fn compile_product_for_extent_target(
         })
         .collect();
 
-    // The full Build roster has been admitted. Keep the same target set for
-    // ABI publication and for checking supplies against the published declarations.
-    if !fallback_targets.is_empty() {
+    // Full package review retains declarations for every admitted target, including
+    // their callback registration sites. Keep the same ABI and supply evidence
+    // for those sites. Executable products still select their requested targets.
+    if !review_all && !fallback_targets.is_empty() {
         prepared_product
             .native_supplies
             .retain(|supply| fallback_targets.contains(&supply.selection.target.canonical_name()));
