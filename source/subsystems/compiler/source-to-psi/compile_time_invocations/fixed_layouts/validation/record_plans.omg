@@ -1,6 +1,6 @@
 // Freeze a validated plain-record plan before the CTI scratch pages are
 // reused. The schema order is independent of the record's field order.
-use {compiler_compile_time_fixed_layouts_schema}/record_layouts.omg as layouts;
+use {compiler_foundation}/semantic-records/storage/record_layouts.omg as layouts;
 use {compiler_compile_time_fixed_layouts_schema}/schema.omg as checked_schema;
 use validation.omg;
 

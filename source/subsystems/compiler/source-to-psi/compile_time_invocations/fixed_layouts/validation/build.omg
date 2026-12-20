@@ -5,6 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "compiler_compile_time_fixed_layouts_validation" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../schema" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/layouts/geometry" }));
     _ = builder.tests.group::<|test|::CompileTimeFixedLayoutsValidationTests::run>();

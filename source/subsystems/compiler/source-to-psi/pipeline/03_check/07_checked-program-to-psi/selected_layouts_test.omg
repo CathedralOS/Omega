@@ -1,0 +1,209 @@
+// Exercise the storage declaration entry point after validation has
+// released its scratch. No source page is available to publication.
+use {compiler_foundation}/semantic-records/storage/record_layouts.omg as plans;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {psi_artifact_codec}/publication/canonical_publish.omg as canon;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as wire;
+use production/storage_types.omg as storage;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_codec}/publication/closed_module.omg as cm;
+use {psi_artifact_codec}/envelope.omg as env;
+
+public trait SelectedLayoutTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine symbol(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    kind: u8,
+    owner: u32,
+    text: @[u8]
+) -> u32 {
+    let name: u32 = |symbols|::intern_name(@mutable resolved.names, text);
+    |symbols|::insert_symbol_raw(resolved, kind, owner, name, true, 0, 0, text.length)
+}
+
+public machine test_selected_layout_declaration()
+    satisfies SelectedLayoutTests::run
+    crashes? Trap {
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable program: |ir|::LoweredProgram;
+    mutable map: |storage|::TypeMap;
+    mutable input: |canon|::CanonicalPublishInput;
+    |symbols|::init_side_table(@mutable resolved);
+    |types|::init_typed_side_table(@mutable typed);
+    |ir|::init_lowered_program(@mutable program);
+    |canon|::reset_publish_input(@mutable input);
+    let owner: u32 = symbol(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Schema");
+    let byte: u32 = symbol(@mutable resolved, |symbols|::KIND_FIELD, owner, "byte");
+    let flag: u32 = symbol(@mutable resolved, |symbols|::KIND_FIELD, owner, "flag");
+    let selected: u32 = symbol(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Selected");
+    let schema: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, owner, 0, 0);
+    let record: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, selected, 0, 0);
+    check(owner > 0 && (owner as u64) <= program.records.length && (owner as u64) <= resolved.multiplicity.length);
+    check(byte > 0 && (byte as u64) <= typed.sym_types.length && flag > 0 && (flag as u64) <= typed.sym_types.length);
+    check(record > 0 && (record as u64) <= map.ids.length);
+    resolved.multiplicity[(owner - 1) as u64] = |semantics|::MULTIPLICITY_UNRESTRICTED;
+    typed.sym_types[(byte - 1) as u64] = |types|::TYPE_U8;
+    typed.sym_types[(flag - 1) as u64] = |types|::TYPE_BOOL;
+    program.records[(owner - 1) as u64] = |ir|::SourceRecord::Fields { first: 0, count: 2 };
+    program.fields[0] = |ir|::SourceField { symbol: byte, type_id: |types|::TYPE_U8, .. };
+    program.fields[1] = |ir|::SourceField { symbol: flag, type_id: |types|::TYPE_BOOL, .. };
+    program.field_count = 2;
+    let app: |plans|::Application = |plans|::Application {
+        record_type: record,
+        schema_type: schema,
+        record_name: |symbols|::intern_name(@mutable resolved.names, "root::Selected"),
+        policy_name: |symbols|::intern_name(@mutable resolved.names, "Bits"),
+        plan_name: |symbols|::intern_name(@mutable resolved.names, "Bits::plan")
+    };
+    let later: u32 = |symbols|::intern_name(@mutable resolved.names, "linux_x86_64");
+    let earlier: u32 = |symbols|::intern_name(@mutable resolved.names, "linux_aarch64");
+    program.record_plans.count = 2;
+    program.record_plans.entries[0] = |plans|::Plan {
+        application: app,
+        target: |plans|::Target {
+            name: later,
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true
+        },
+        byte_size: 2,
+        byte_alignment: 1,
+        field_count: 2,
+        retired_count: 1,
+        ..
+    };
+    program.record_plans.entries[1] = program.record_plans.entries[0];
+    program.record_plans.entries[1].target.name = earlier;
+    program.record_plans.entries[1].byte_size = 4;
+    program.record_plans.entries[1].byte_alignment = 4;
+    program.record_plans.retired[0] = 1;
+    program.record_plans.retired_count = 1;
+    program.record_plans.field_count = 2;
+    program.record_plans.fields[0] = |plans|::Field {
+        key: 21,
+        declaration_position: 1,
+        has_identity: true,
+        identity: 2,
+        byte_size: 1,
+        byte_alignment: 1,
+        layout_source: 1,
+        first_placement: 0,
+        placement_count: 1,
+        ..
+    };
+    program.record_plans.fields[1] = |plans|::Field {
+        key: 34,
+        declaration_position: 0,
+        has_identity: true,
+        identity: 3,
+        byte_size: 1,
+        byte_alignment: 1,
+        layout_source: 1,
+        first_placement: 1,
+        placement_count: 1,
+        ..
+    };
+    program.record_plans.declaration_order[0] = 1;
+    program.record_plans.declaration_order[1] = 0;
+    program.record_plans.placement_count = 2;
+    program.record_plans.placements[0] = |plans|::Placement::Bits {
+        container: 1,
+        container_width: 8,
+        destination_lsb: 7,
+        source_lsb: 0,
+        width: 1
+    };
+    program.record_plans.placements[1] = |plans|::Placement::Direct { byte_offset: 0 };
+    // A cold lookup has to declare the schema first. Even if the last
+    // target runs out of fragment slots, the completed schema stays usable.
+    let limit: u64 = input.layouts.fragments.length -| 1;
+    input.layouts.fragment_count = limit;
+    check(|storage|::declare(@resolved, @typed, @program, record, false, @mutable map, @mutable input) in |storage|::Declaration::Full);
+    check(input.layouts.fragment_count == limit && input.structural_type_count == 1 && input.layouts.retired_count == 0);
+    input.layouts.fragment_count = 0;
+    check(|storage|::declare(@resolved, @typed, @program, schema, false, @mutable map, @mutable input) in |storage|::Declaration::Ready);
+    let baseline: u64 = input.name_len;
+    program.record_plans.entries[1].target.name = later;
+    check(|storage|::declare(@resolved, @typed, @program, record, false, @mutable map, @mutable input) in |storage|::Declaration::Unsupported);
+    check(map.ids[(record - 1) as u64] == 0 && input.structural_type_count == 1 && input.structural_field_count == 2);
+    check(input.layouts.count == 0 && input.layouts.target_count == 0 && input.layouts.field_count == 0 && input.layouts.fragment_count == 0 && input.name_len == baseline);
+    program.record_plans.entries[1].target.name = earlier;
+    check(|storage|::declare(@resolved, @typed, @program, record, false, @mutable map, @mutable input) in |storage|::Declaration::Ready);
+    check(input.structural_type_count == 2 && input.structural_field_count == 4 && input.layouts.count == 1);
+    check(input.structural_types[0].shape_tag == |wire|::TAG_RECORD_PACKED && input.structural_types[1].shape_tag == |wire|::TAG_RECORD_TARGET_LAYOUT);
+    check(input.layouts.records[0].schema_slot == 0 && input.layouts.records[0].record_slot == 1 && input.layouts.records[0].target_count == 2);
+    check(input.layouts.records[0].policy_len == 4 && input.layouts.records[0].plan_len == 10);
+    check(input.layouts.targets[0].byte_size == 4 && input.layouts.targets[1].byte_size == 2);
+    check(input.layouts.field_count == 4 && input.layouts.retired_count == 2 && input.layouts.retired[1] == 1);
+    check(input.layouts.schema_fields[0].key == 21 && input.layouts.schema_fields[0].schema_field == 2 && input.layouts.schema_fields[0].record_field == 4);
+    check(input.layouts.storage[0].field == 3 && input.layouts.storage[0].tag == |wire|::FIELD_STORAGE_DIRECT);
+    check(input.layouts.storage[1].field == 4 && input.layouts.storage[1].tag == |wire|::FIELD_STORAGE_FRAGMENTED);
+    check(input.layouts.fragment_count == 2 && input.layouts.fragments[1].container_byte_offset == 1 && input.layouts.fragments[1].destination_lsb == 7);
+    check(|storage|::declare(@resolved, @typed, @program, record, true, @mutable map, @mutable input) in |storage|::Declaration::Ready);
+    check(input.structural_type_count == 2 && input.layouts.count == 1);
+    round_trip(@mutable input);
+}
+
+machine round_trip(
+    input: @mutable |canon|::CanonicalPublishInput
+)
+    crashes? Trap {
+    // A minimal unit entry makes the declared types publishable without
+    // building unrelated source machines or replacing the layout tables.
+    input.entry = |prefix|::CallableEntry::Machine { id: 1 };
+    let main_name: u64 = |canon|::push_name_bytes(input, "root::main");
+    input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1, exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 }, .. };
+    input.blocks.count = 1;
+    mutable key: [u8; 32];
+    key[0] = 17;
+    input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: key,
+        promises: |canon|::ScalarPromises { termination: true, .. },
+        id: 1,
+        name_start: main_name,
+        name_len: 10,
+        block_count: 1,
+        entry_block: 1,
+        result: |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() },
+        ..
+    };
+    input.machine_count = 1;
+    mutable scratch: |canon|::CanonicalPublishScratch;
+    mutable bytes: [u8; 16384];
+    let result: |canon|::CanonicalPublishResult = |canon|::publish_source_psiart_v4(input, @mutable scratch, @mutable bytes[..]);
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    let envelope: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bytes[..result.written], |cm|::default_load_limits());
+    let start: u64 = envelope.slices.semantic_start;
+    let len: u64 = envelope.slices.semantic_len;
+    check(envelope.status == |env|::ENV_OK && start <= bytes.length && len <= bytes.length - start);
+    mutable ids: [|prefix|::IdentitySlot; 8192];
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(@bytes[start..start + len], @mutable ids[..], @mutable tables);
+    check(module.status == 0 && module.next == len && module.counts.structural_type_count == 2);
+    check(module.counts.target_layout_application_count == 1 && tables.target_layout_applications[0].schema_id == 1 && tables.target_layout_applications[0].record_id == 2);
+    check(tables.target_layout_applications[0].realization_count == 2 && tables.target_layout_applications[0].first_byte_size == 4);
+}
