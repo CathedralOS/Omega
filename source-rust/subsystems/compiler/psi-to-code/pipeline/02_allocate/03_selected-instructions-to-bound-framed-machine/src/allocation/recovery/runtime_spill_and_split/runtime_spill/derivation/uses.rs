@@ -299,6 +299,7 @@ pub(super) fn collect_victim_uses<'source>(
     {
         return Err(RuntimeSpillError::UnsupportedUse);
     }
+    let mut predecessor_store_count = 0;
     let (mut definitions, self_pass_edges) = if let Some(instruction) = definition {
         (
             vec![StorageDefinition {
@@ -314,19 +315,23 @@ pub(super) fn collect_victim_uses<'source>(
         let VictimLineage::Scalar(source_value) = lineage else {
             return Err(RuntimeSpillError::UnsupportedValue);
         };
-        parameter_definitions(
+        match parameter_definitions(
             function,
             environment,
             block_index,
             victim,
             source_value,
             dominance,
-        )?
-    };
-    let parameter_definition_count = if definition.is_none() && !entry_boundary {
-        definitions.len()
-    } else {
-        0
+        )? {
+            ParameterStores::BlockEntry => (entry_definitions(block_index, victim), Vec::new()),
+            ParameterStores::Predecessors {
+                definitions,
+                self_pass_edges,
+            } => {
+                predecessor_store_count = definitions.len();
+                (definitions, self_pass_edges)
+            }
+        }
     };
     let mut redefinitions: SparseBlockLists<usize> = SparseBlockLists::empty();
     let mut dedicated_tie_uses: SparseBlockLists<(usize, u16)> = SparseBlockLists::empty();
@@ -854,7 +859,7 @@ pub(super) fn collect_victim_uses<'source>(
     // before a remaining use of the current `victim` value in the same
     // predecessor block (including parallel edge bindings reloaded at
     // end-of-block).
-    for parameter_definition in &mut definitions[..parameter_definition_count] {
+    for parameter_definition in &mut definitions[..predecessor_store_count] {
         let pred_block = parameter_definition.block_index;
         if use_positions[pred_block].end_of_block
             || structural_uses
@@ -941,6 +946,14 @@ pub(super) fn collect_victim_uses<'source>(
     })
 }
 
+enum ParameterStores {
+    BlockEntry,
+    Predecessors {
+        definitions: Vec<StorageDefinition>,
+        self_pass_edges: Vec<SelfPassBackEdge>,
+    },
+}
+
 fn parameter_definitions(
     function: &SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -948,7 +961,7 @@ fn parameter_definitions(
     victim: &VirtualRegister,
     source_value: ValueId,
     dominance: &BlockDominance,
-) -> Result<(Vec<StorageDefinition>, Vec<SelfPassBackEdge>), RuntimeSpillError> {
+) -> Result<ParameterStores, RuntimeSpillError> {
     use register_model::RegisterOperandAccess;
     use selected_instructions::{
         SelectedBlockOrigin, SelectedCasePayloadTransport, SelectedSuccessorRole,
@@ -957,6 +970,7 @@ fn parameter_definitions(
     use slot::physical_definition;
     let mut definitions = Vec::new();
     let mut self_pass_edges = Vec::new();
+    let mut store_at_entry = false;
     for (block_index, block) in function.blocks.iter().enumerate() {
         for successor in control(&block.terminator).1.into_iter().flatten() {
             if successor.block != function.blocks[destination].id {
@@ -966,14 +980,24 @@ fn parameter_definitions(
                 == SelectedSuccessorRole::EdgeTransferContinuation
                 && matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { edge, target }
                     if Some(edge) == successor.psi_edge && target == successor.source_target);
-            let is_direct_jump_transfer = successor.role == SelectedSuccessorRole::Semantic
+            let is_direct_transfer = successor.role == SelectedSuccessorRole::Semantic
                 && successor.structural_case.is_none()
                 && successor.structural_bindings.iter().all(|binding| {
                     matches!(binding.transport, SelectedStructuralTransport::Unused)
                 });
-            if !matches!(block.terminator, SelectedTerminator::Jump { .. })
-                || (!is_edge_transfer && !is_direct_jump_transfer)
+            if matches!(block.terminator, SelectedTerminator::Jump { .. }) {
+                if !is_edge_transfer && !is_direct_transfer {
+                    return Err(RuntimeSpillError::UnsupportedControlFlow);
+                }
+            } else if is_direct_transfer
+                && successor.psi_edge.is_some()
+                && successor.source_target == function.blocks[destination].source_block()
             {
+                // A predecessor store would also execute on the other arm.
+                // Validate every incoming value, then store the selected parameter
+                // once on entry. All transfers, including self copies, must survive.
+                store_at_entry = true;
+            } else {
                 return Err(RuntimeSpillError::UnsupportedControlFlow);
             }
             if let Some(case) = &successor.structural_case {
@@ -1293,7 +1317,14 @@ fn parameter_definitions(
     if definitions.is_empty() {
         return Err(RuntimeSpillError::UnsupportedUse);
     }
-    Ok((definitions, self_pass_edges))
+    if store_at_entry {
+        Ok(ParameterStores::BlockEntry)
+    } else {
+        Ok(ParameterStores::Predecessors {
+            definitions,
+            self_pass_edges,
+        })
+    }
 }
 
 /// Checks whether `argument` in `EdgeTransfer` block `block_index` is produced
