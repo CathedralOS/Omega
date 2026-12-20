@@ -1818,13 +1818,23 @@ impl<'a> Scope<'a> {
             return Err(incomplete());
         }
         let last = argument.path.last().ok_or_else(incomplete)?;
-        if argument.application.is_none()
-            && argument.path.len() == 1
-            && primitive_operand_type(last.as_str(ast)).is_some()
-        {
-            return Ok(application_identity::type_identity::compiler_type_identity(
-                last.as_str(ast),
-            ));
+        if argument.application.is_none() && argument.path.len() == 1 {
+            if primitive_operand_type(last.as_str(ast)).is_some() {
+                return Ok(application_identity::type_identity::compiler_type_identity(
+                    last.as_str(ast),
+                ));
+            }
+            if let Scope::Callable(_, _, _, _, owner_params, type_params, _, _) = self
+                && owner_params.iter().chain(type_params.iter()).any(|param| {
+                    matches!(param.kind, syntax_trees::item::TypeParameterKind::Type)
+                        && param.name.as_str(ast) == last.as_str(ast)
+                })
+            {
+                return Ok(compound(
+                    TypeForm::Named,
+                    [atom(Label::Name, last.as_str(ast))],
+                ));
+            }
         }
         let symbol = syntax
             .resolved
