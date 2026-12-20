@@ -311,79 +311,106 @@ machine collect_reference_origins(
     transition {
         fuel == 0 || id == 0 || id > input.machine_count || id > input.machines.length || id > cache.length -> false,
         _ -> {
-            let spec: |canon|::PublishedMachineSpec = input.machines[id - 1];
-            mutable origins: |canon|::ReferenceOriginList = cache[id - 1];
-            let ext_slot: u64 = (spec.first_block_ext as u64) +| origins.cursor;
-            origins.active = true;
+            let step: OriginStep = visit_reference_machine(input, ty, id, cache);
             transition {
-                spec.id != id || spec.result_structural_type != ty.id -> false,
-                origins.cursor == spec.block_ext_count as u64 -> {
-                    origins.active = false;
-                    cache[id - 1] = origins;
-                    transition {
-                        origins.count == 0 -> false,
-                        origins.parent == 0 -> true,
-                        _ -> collect_reference_origins(input, ty, origins.parent, cache, fuel - 1)
-                    }
-                },
-                ext_slot >= input.block_ext_count || ext_slot >= input.block_exts.length -> false,
-                input.block_exts[ext_slot].term_kind != |twire|::TAG_RETURN_STRUCTURAL -> {
-                    origins.cursor = origins.cursor +| 1;
-                    cache[id - 1] = origins;
-                    collect_reference_origins(input, ty, id, cache, fuel - 1)
-                },
+                !step.valid -> false,
+                step.next_machine == 0 -> true,
+                _ -> collect_reference_origins(input, ty, step.next_machine, cache, fuel - 1)
+            }
+        }
+    }
+}
+
+// A valid step with no parent completes the traversal.
+data OriginStep [copy] {
+    valid: bool;
+    next_machine: u64;
+}
+
+machine visit_reference_machine(
+    input: @|canon|::CanonicalPublishInput,
+    ty: |canon|::PublishedStructuralTypeSpec,
+    id: u64,
+    cache: @mutable [|canon|::ReferenceOriginList]
+) -> OriginStep
+    requires id > 0, id <= input.machines.length, id <= cache.length {
+    let spec: |canon|::PublishedMachineSpec = input.machines[id - 1];
+    mutable origins: |canon|::ReferenceOriginList = cache[id - 1];
+    let ext_slot: u64 = (spec.first_block_ext as u64) +| origins.cursor;
+    origins.active = true;
+    transition {
+        spec.id != id || spec.result_structural_type != ty.id -> OriginStep { .. },
+        origins.cursor == spec.block_ext_count as u64 -> {
+            origins.active = false;
+            cache[id - 1] = origins;
+            OriginStep { valid: origins.count != 0, next_machine: origins.parent }
+        },
+        ext_slot >= input.block_ext_count || ext_slot >= input.block_exts.length -> OriginStep { .. },
+        input.block_exts[ext_slot].term_kind != |twire|::TAG_RETURN_STRUCTURAL -> {
+            origins.cursor = origins.cursor +| 1;
+            cache[id - 1] = origins;
+            OriginStep { valid: true, next_machine: id }
+        },
+        _ -> {
+            let block: u64 = input.block_exts[ext_slot].block_slot as u64;
+            let source: u64 = input.block_exts[ext_slot].term_source_place;
+            transition {
+                block < spec.first_block || block >= spec.first_block +| spec.block_count || block >= input.blocks.count || block >= input.blocks.rows.length ->
+                    OriginStep { .. },
                 _ -> {
-                    let block: u64 = input.block_exts[ext_slot].block_slot as u64;
-                    let source: u64 = input.block_exts[ext_slot].term_source_place;
-                    transition {
-                        block < spec.first_block || block >= spec.first_block +| spec.block_count || block >= input.blocks.count || block >= input.blocks.rows.length ->
-                            false,
-                        _ -> {
-                            let row: |scalar|::ScalarBlock = input.blocks.rows[block];
-                            let producer: |canon|::PublishedStructOp = reference_producer(input, spec, source, row.first_op, row.op_count);
-                            let target: u64 = producer.id_a;
-                            let direct: bool = producer.op_tag == |sop_enc|::OP_CALL_STRUCTURAL || producer.op_tag == |sop_enc|::OP_CALL_STRUCTURAL_WITH_SCALARS;
-                            transition {
-                                direct && (target == id || target == 0 || target > input.machine_count || target > input.machines.length || target > cache.length) ->
-                                    false,
-                                direct && target > 0 && target <= cache.length && cache[target -1].active -> false,
-                                direct && target > 0 && target <= cache.length && cache[target -1].count == 0 -> {
-                                    cache[id - 1] = origins;
-                                    cache[target -1].parent = id;
-                                    collect_reference_origins(input, ty, target, cache, fuel - 1)
-                                },
-                                _ -> {
-                                    let valid: bool = match {
-                                        producer.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE && producer.count_a == 1 ->
-                                            add_reference_arg(input, spec, ty, producer.first_a as u64, @mutable origins),
-                                        direct && target > 0 && target <= input.machines.length && target <= cache.length -> {
-                                            let callee: |canon|::PublishedMachineSpec = input.machines[target -1];
-                                            producer.count_a == callee.structural_param_count && map_reference_args(
-                                                input,
-                                                spec,
-                                                ty,
-                                                producer,
-                                                callee,
-                                                @cache[target -1],
-                                                @mutable origins,
-                                                0,
-                                                0
-                                            )
-                                        },
-                                        _ -> false
-                                    };
-                                    origins.cursor = origins.cursor +| 1;
-                                    cache[id - 1] = origins;
-                                    transition valid {
-                                        false -> false,
-                                        true -> collect_reference_origins(input, ty, id, cache, fuel - 1)
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    let row: |scalar|::ScalarBlock = input.blocks.rows[block];
+                    let producer: |canon|::PublishedStructOp = reference_producer(input, spec, source, row.first_op, row.op_count);
+                    follow_reference_producer(input, spec, ty, producer, origins, cache)
                 }
             }
+        }
+    }
+}
+
+machine follow_reference_producer(
+    input: @|canon|::CanonicalPublishInput,
+    spec: |canon|::PublishedMachineSpec,
+    ty: |canon|::PublishedStructuralTypeSpec,
+    producer: |canon|::PublishedStructOp,
+    current: |canon|::ReferenceOriginList,
+    cache: @mutable [|canon|::ReferenceOriginList]
+) -> OriginStep
+    requires spec.id > 0, spec.id <= cache.length {
+    mutable origins: |canon|::ReferenceOriginList = current;
+    let target: u64 = producer.id_a;
+    let direct: bool = producer.op_tag == |sop_enc|::OP_CALL_STRUCTURAL || producer.op_tag == |sop_enc|::OP_CALL_STRUCTURAL_WITH_SCALARS;
+    transition {
+        direct && (target == spec.id || target == 0 || target > input.machine_count || target > input.machines.length || target > cache.length) ->
+            OriginStep { .. },
+        direct && target > 0 && target <= cache.length && cache[target -1].active -> OriginStep { .. },
+        direct && target > 0 && target <= cache.length && cache[target -1].count == 0 -> {
+            cache[spec.id - 1] = origins;
+            cache[target -1].parent = spec.id;
+            OriginStep { valid: true, next_machine: target }
+        },
+        _ -> {
+            let valid: bool = match {
+                producer.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE && producer.count_a == 1 ->
+                    add_reference_arg(input, spec, ty, producer.first_a as u64, @mutable origins),
+                direct && target > 0 && target <= input.machines.length && target <= cache.length -> {
+                    let callee: |canon|::PublishedMachineSpec = input.machines[target -1];
+                    producer.count_a == callee.structural_param_count && map_reference_args(
+                        input,
+                        spec,
+                        ty,
+                        producer,
+                        callee,
+                        @cache[target -1],
+                        @mutable origins,
+                        0,
+                        0
+                    )
+                },
+                _ -> false
+            };
+            origins.cursor = origins.cursor +| 1;
+            cache[spec.id - 1] = origins;
+            OriginStep { valid: valid, next_machine: spec.id }
         }
     }
 }
