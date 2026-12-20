@@ -351,18 +351,51 @@ impl Analysis<'_> {
         (!machines.is_empty()).then_some(machines)
     }
 
-    fn pure_callback_contract(&self, contract_id: semantic_vocabulary::CallableContractId) -> bool {
+    fn pure_callback_contract(
+        &self,
+        contract_id: semantic_vocabulary::CallableContractId,
+        caller_holds_tokens: bool,
+    ) -> bool {
         let Some(contract) = self.module.execution.callables.contract(contract_id) else {
             return false;
         };
         let envelope = &contract.envelope;
         let proof = &contract.proof;
+        let allowed_atoms: Vec<(
+            semantic_vocabulary::ServiceId,
+            &[semantic_vocabulary::ServiceId],
+        )> = if caller_holds_tokens {
+            Vec::new()
+        } else {
+            [
+                language_core::core_vocabulary::UnsafeAtom::BorrowMutabilityUpgrade,
+                language_core::core_vocabulary::UnsafeAtom::RawMemoryRead,
+                language_core::core_vocabulary::UnsafeAtom::RawMemoryWrite,
+            ]
+            .into_iter()
+            .filter_map(|atom| {
+                let service = self.module.retained_core_unsafe_service(atom).ok()??;
+                Some((service.id, service.parents.as_slice()))
+            })
+            .collect()
+        };
+        let reach_is_pure = |reach: &[semantic_vocabulary::ServiceId]| {
+            reach.iter().all(|service_id| {
+                allowed_atoms.iter().any(|&(atom_id, parents)| {
+                    *service_id == atom_id
+                        || (parents.contains(service_id) && reach.contains(&atom_id))
+                })
+            })
+        };
         // A pure callback contract guarantees termination, never blocks/suspends,
-        // reaches or invokes no services, carries no recoverable trap crashes, and
-        // neither accepts nor returns linear synchronization tokens.
+        // invokes no services, neither accepts nor returns linear synchronization
+        // tokens, and — when the caller holds tokens — reaches no services and
+        // carries no recoverable trap crashes. When the caller holds no tokens,
+        // non-waiting raw memory / mutability-upgrade services (with their
+        // `Unsafe` parent) and trap crashes cannot affect token progress.
         !envelope.suspends
             && !envelope.blocks
-            && envelope.service_reach.is_empty()
+            && reach_is_pure(&envelope.service_reach)
             && envelope.invocations.is_empty()
             && matches!(
                 envelope.termination,
@@ -370,14 +403,15 @@ impl Analysis<'_> {
             )
             && !proof.published_may_suspend
             && !proof.published_may_block
-            && proof.published_service_ceiling.is_empty()
+            && reach_is_pure(&proof.published_service_ceiling)
             && proof.published_synchronous_entries.is_empty()
             && proof.termination == Termination::Terminates
             && proof.termination_premises.is_empty()
-            && proof
-                .crash_routes
-                .iter()
-                .all(|route| route.cause != CrashCause::Trap)
+            && (!caller_holds_tokens
+                || proof
+                    .crash_routes
+                    .iter()
+                    .all(|route| route.cause != CrashCause::Trap))
             && contract
                 .structural_parameters
                 .iter()
@@ -562,7 +596,7 @@ impl Analysis<'_> {
                                 }
                             }
                         }
-                    } else if self.pure_callback_contract(call.contract)
+                    } else if self.pure_callback_contract(call.contract, !state.live.is_empty())
                         && call.structural_arguments.iter().all(|argument| {
                             machine
                                 .structural_place_type(argument.place)

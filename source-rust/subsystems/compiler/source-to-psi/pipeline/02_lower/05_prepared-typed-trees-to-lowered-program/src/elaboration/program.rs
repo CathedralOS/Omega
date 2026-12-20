@@ -450,7 +450,12 @@ pub(super) fn lower_program_with_parallel(
             let _ = qualifications.scalar(diagnostic, scalar_type, qualification)?;
         }
     }
-    qualifications.mirror_policy_primitive_domains(domains, diagnostic, records)?;
+    qualifications.mirror_policy_primitive_domains(
+        domains,
+        diagnostic,
+        records,
+        declared.records.primitive_homes(),
+    )?;
     // A standalone atomic cell is a primitive home of its resident. Every
     // atomic cell starts at zero, so each resident domain must hold of zero
     // (concurrency.md, "Atomic operations").
@@ -723,7 +728,12 @@ pub(super) fn lower_program_with_parallel(
             .sites
             .sort_unstable_by_key(|site| (site.machine, site.operation));
     }
-    qualifications.mirror_policy_primitive_domains(domains, diagnostic, records)?;
+    qualifications.mirror_policy_primitive_domains(
+        domains,
+        diagnostic,
+        records,
+        declared.records.primitive_homes(),
+    )?;
     if !signatures.theorems.is_empty() {
         module
             .proofs

@@ -1728,14 +1728,15 @@ impl Qualifications {
     }
 
     /// Mirrors arithmetic-policy and user scalar domains onto `PrimitiveScalar` storage
-    /// records (including element carriers of qualified `FixedArray`/`ElementView` records)
-    /// so scalar array element checks (`primitive_scalar_memberships`) find the exact
-    /// structural domain corresponding to each element's scalar qualification.
+    /// records (including element carriers of qualified `FixedArray`/`ElementView` records
+    /// and declared primitive scalar homes) so scalar element and reference checks find the
+    /// exact structural domain corresponding to each scalar qualification.
     pub(crate) fn mirror_policy_primitive_domains(
         &mut self,
         applications: &[ScalarApplication],
         machine: MachineId,
         records: &arena::IdTable<StructuralTypeId, crate::RecordType>,
+        primitive_homes: &[(ValueType, String, StructuralTypeId)],
     ) -> Checked<()> {
         let mut pending: Vec<(
             StructuralTypeId,
@@ -1791,6 +1792,19 @@ impl Qualifications {
                 _ => {}
             }
         }
+        // Plain primitive scalar homes live in `declared.records.primitives`
+        // rather than `records`, and still serve as `StorageShape::Reference`
+        // referents when lending qualified primitive locals.
+        for (value_type, _, carrier_id) in primitive_homes {
+            let carrier_id = *carrier_id;
+            if records.get(carrier_id).is_some() {
+                continue;
+            }
+            if let ValueType::Scalar(scalar_type, qualification) = *value_type {
+                collect(carrier_id, scalar_type, qualification);
+            }
+        }
+        drop(collect);
         for (_, record) in records.iter() {
             let target_scalar_record = match record.shape {
                 crate::StorageShape::Reference { referent, .. } => Some(referent),
@@ -1808,6 +1822,22 @@ impl Qualifications {
                         .is_some_and(|row| row.carrier == scalar_type)
                     {
                         pending.push((target, scalar_type, Some(instance), scalar_id));
+                    }
+                }
+            }
+        }
+        for (value_type, _, carrier_id) in primitive_homes {
+            let carrier_id = *carrier_id;
+            if records.get(carrier_id).is_some() {
+                continue;
+            }
+            if let ValueType::Scalar(scalar_type, _) = *value_type {
+                for &(instance, scalar_id) in &self.domains {
+                    if self
+                        .scalar_domain_row(scalar_id)
+                        .is_some_and(|row| row.carrier == scalar_type)
+                    {
+                        pending.push((carrier_id, scalar_type, Some(instance), scalar_id));
                     }
                 }
             }
@@ -1832,7 +1862,13 @@ impl Qualifications {
             }
         }
         for (carrier_id, scalar_type, instance_opt, scalar_id) in pending {
-            let Some(record) = records.get(carrier_id) else {
+            let carrier_identity = if let Some(record) = records.get(carrier_id) {
+                record.identity.as_str()
+            } else if let Some((_, home, _)) =
+                primitive_homes.iter().find(|&&(_, _, id)| id == carrier_id)
+            {
+                home.as_str()
+            } else {
                 continue;
             };
             let Some(scalar_row) = self.scalar_domain_row(scalar_id).cloned() else {
@@ -1895,13 +1931,13 @@ impl Qualifications {
                         }
                         None => None,
                     };
-                    let subject_identity = self.identities.intern(&record.identity);
+                    let subject_identity = self.identities.intern(carrier_identity);
                     let identity = match self.identities.text(row.identity) {
                         Some(family) => {
                             let qualified =
                                 terminal_psi::StructuralDomainDeclaration::carrier_qualified_identity(
                                     family,
-                                    &record.identity,
+                                    carrier_identity,
                                 );
                             self.identities.intern(&qualified)
                         }
