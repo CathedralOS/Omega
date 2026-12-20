@@ -1,27 +1,8 @@
-// Unit & parity tests for `lowered-program/names.omg`.
-
-use lowered_program.omg as ep;
 use values/names.omg as nm;
 
-public data NamesTestBufs {
-    names: |nm|::MachineNames;
-    clause: |nm|::ClauseText;
-    rendered: |nm|::RenderedClause;
-}
-
 public trait NamesTests {
-    machine run(
-        bufs: @mutable NamesTestBufs
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data NamesTestFn = machine(bufs: @mutable NamesTestBufs) crashes? Trap;
-
-public machine with_names_bufs<const Test: NamesTestFn>()
-    crashes? Trap {
-    mutable bufs: NamesTestBufs;
-    Test(@mutable bufs);
 }
 
 machine require_true(
@@ -37,92 +18,80 @@ machine require_true(
     }
 }
 
-public machine test_slab_lookups_formal_projection_and_authored_rendering(
-    bufs: @mutable NamesTestBufs
-)
+public machine test_slab_lookups_formal_projection_and_authored_rendering()
     satisfies NamesTests::run
     crashes? Trap {
-    |nm|::names_init(@mutable bufs.names);
-    bufs.names.fall_off = 5u32;
+    mutable text: [u8; 32];
+    mutable formals: [|nm|::NameSpan; 2];
+    let empty: |nm|::InternTextOutcome = |nm|::intern_text(@mutable text[..], 0, "");
+    require_true(empty.ok && empty.span.start == 0 && empty.span.len == 0 && empty.next_text_len == 0);
+    let first: |nm|::PushTextEntryOutcome = |nm|::push_name(@mutable text[..], 0, @mutable formals[..], 0, "count");
+    let second: |nm|::PushTextEntryOutcome = |nm|::push_name(@mutable text[..], first.next_text_len, @mutable formals[..], first.next_count, "limit");
+    require_true(first.ok && second.ok && second.next_text_len == 10);
+    mutable sources: [u32; 1];
+    let direct: |nm|::LookupNameResult = |nm|::formal_name(@formals[..], 2, @sources[..], 0, 0);
+    require_true(direct.found && direct.span.start == 0 && direct.span.len == 5);
+    require_true(!|nm|::formal_name(@formals[..], 2, @sources[..], 0, 2).found);
+    require_true(|nm|::push_formal_source(@mutable sources[..], 0, 1).ok);
+    let projected: |nm|::LookupNameResult = |nm|::formal_name(@formals[..], 2, @sources[..], 1, 0);
+    require_true(projected.found && projected.span.start == 5);
+    require_true(!|nm|::formal_name(@formals[..], 2, @sources[..], 1, 1).found);
 
-    // Intern empty string shares (0, 0)
-    let empty_sp: |nm|::NameSpan = |nm|::names_intern_text(@mutable bufs.names, "");
-    require_true(empty_sp.start == 0u32 && empty_sp.len == 0u32 && bufs.names.text_len == 0u64);
-
-    // Formals: "count", "limit"
-    require_true(|nm|::names_push_formal(@mutable bufs.names, "count"));
-    require_true(|nm|::names_push_formal(@mutable bufs.names, "limit"));
-    let f0: |nm|::LookupNameResult = |nm|::names_formal_name(@bufs.names, 0u64);
-    let f1: |nm|::LookupNameResult = |nm|::names_formal_name(@bufs.names, 1u64);
-    let f_oob: |nm|::LookupNameResult = |nm|::names_formal_name(@bufs.names, 2u64);
-    require_true(f0.found && f0.span.len == 5u32);
-    require_true(f1.found && f1.span.len == 5u32);
-    require_true(!f_oob.found);
-
-    // Projected formal_sources: checked pos 0 -> authored pos 1 ("limit")
-    require_true(|nm|::names_push_formal_source(@mutable bufs.names, 1u32));
-    let proj0: |nm|::LookupNameResult = |nm|::names_formal_name(@bufs.names, 0u64);
-    let proj1: |nm|::LookupNameResult = |nm|::names_formal_name(@bufs.names, 1u64);
-    require_true(proj0.found && proj0.span.start == f1.span.start);
-    require_true(!proj1.found);
-
-    // Bindings, callees, loans, arms, exits
-    let site_a: |nm|::SourceSpanKey = |nm|::SourceSpanKey { source_id: 1u32, start: 10u32, end: 20u32 };
-    let site_b: |nm|::SourceSpanKey = |nm|::SourceSpanKey { source_id: 1u32, start: 30u32, end: 40u32 };
-    let local_sp: |nm|::NameSpan = |nm|::names_intern_text(@mutable bufs.names, "total");
-    require_true(|nm|::names_push_binding(@mutable bufs.names, site_a, |nm|::BinderRef { kind: |nm|::BINDER_LOCAL, name: local_sp }));
-    require_true(|nm|::names_push_binding(@mutable bufs.names, site_b, |nm|::BinderRef { kind: |nm|::BINDER_RETURN_VALUE, name: empty_sp }));
-    let b_a: |nm|::BinderRef = |nm|::names_lookup_binder(@bufs.names, site_a);
-    let b_b: |nm|::BinderRef = |nm|::names_lookup_binder(@bufs.names, site_b);
-    require_true(b_a.kind == |nm|::BINDER_LOCAL && b_a.name.len == 5u32);
-    require_true(b_b.kind == |nm|::BINDER_RETURN_VALUE);
-
-    require_true(|nm|::names_push_callee(@mutable bufs.names, site_a, "halve"));
-    require_true(|nm|::names_push_loan(@mutable bufs.names, site_a, 1u32, "buf"));
-    require_true(|nm|::names_push_arm(@mutable bufs.names, site_b, "true"));
-    require_true(|nm|::names_push_exit(@mutable bufs.names, site_a, 3u32));
-
-    let cal: |nm|::LookupNameResult = |nm|::names_lookup_callee(@bufs.names, site_a);
-    let lend_hit: |nm|::LookupNameResult = |nm|::names_lookup_lender(@bufs.names, site_a, 1u32);
-    let lend_miss: |nm|::LookupNameResult = |nm|::names_lookup_lender(@bufs.names, site_a, 0u32);
-    let arm_hit: |nm|::LookupNameResult = |nm|::names_lookup_arm(@bufs.names, site_b);
-    require_true(cal.found && cal.span.len == 5u32);
-    require_true(lend_hit.found && lend_hit.span.len == 3u32 && !lend_miss.found);
-    require_true(arm_hit.found && arm_hit.span.len == 4u32);
-
-    // Exit statement resolution: Authored -> 3, ImplicitReturn -> fall_off (5), OtherUnpositioned -> none
-    let ex_auth: |nm|::LookupU32Result = |nm|::names_exit_statement(@bufs.names, |nm|::EXIT_ORIGIN_AUTHORED, site_a);
-    let ex_imp: |nm|::LookupU32Result = |nm|::names_exit_statement(@bufs.names, |nm|::EXIT_ORIGIN_IMPLICIT_RETURN, site_b);
-    let ex_other: |nm|::LookupU32Result = |nm|::names_exit_statement(@bufs.names, |nm|::EXIT_ORIGIN_OTHER_UNPOSITIONED, site_a);
-    require_true(ex_auth.found && ex_auth.value == 3u32);
-    require_true(ex_imp.found && ex_imp.value == 5u32);
-    require_true(!ex_other.found);
-
-    // ClauseText coalescing + authored rendering: formal(0) + " > " + formal(99) -> "count > ?" (9 bytes)
-    bufs.clause.piece_count = 0u64;
-    require_true(|nm|::clause_push_formal(@mutable bufs.clause, 0u32));
-    require_true(|nm|::clause_push_text(@mutable bufs.names, @mutable bufs.clause, " >"));
-    require_true(|nm|::clause_push_text(@mutable bufs.names, @mutable bufs.clause, " "));
-    require_true(bufs.clause.piece_count == 2u64);
-    require_true(|nm|::clause_push_formal(@mutable bufs.clause, 99u32));
-    require_true(bufs.clause.piece_count == 3u64);
-
-    |nm|::names_render_authored(@bufs.names, @bufs.clause, @mutable bufs.rendered);
-    require_true(bufs.rendered.len == 9u64);
-    // "count > ?" -> 'c'(99), 't'(116), ' '(32), '>'(62), ' '(32), '?'(63)
-    require_true(bufs.rendered.bytes[0u64] == 99u8 && bufs.rendered.bytes[4u64] == 116u8);
-    require_true(bufs.rendered.bytes[5u64] == 32u8 && bufs.rendered.bytes[6u64] == 62u8 && bufs.rendered.bytes[7u64] == 32u8 && bufs.rendered.bytes[8u64] == 63u8);
+    // An authored clause uses the unprojected spelling and substitutes
+    // a question mark when the authored position is absent.
+    mutable pieces: [|nm|::ClausePiece; 3];
+    require_true(|nm|::clause_push_formal(@mutable pieces[..], 0, 0).ok);
+    let left: |nm|::PushTextEntryOutcome = |nm|::clause_push_text(@mutable text[..], 10, @mutable pieces[..], 1, " >");
+    let right: |nm|::PushTextEntryOutcome = |nm|::clause_push_text(@mutable text[..], left.next_text_len, @mutable pieces[..], left.next_count, " ");
+    require_true(left.ok && right.ok && right.next_count == 2);
+    require_true(|nm|::clause_push_formal(@mutable pieces[..], 2, 99).ok);
+    mutable rendered: [u8; 9];
+    let result: |nm|::RenderClauseOutcome = |nm|::render_authored(@text[..], right.next_text_len, @formals[..], 2, @pieces[..], 3, @mutable rendered[..]);
+    require_true(result.ok && result.len == 9 && rendered[0] == 99 && rendered[4] == 116 && rendered[5] == 32 && rendered[6] == 62 && rendered[7] == 32
+        && rendered[8] == 63);
 }
 
-public machine test_names_slice_apis_exceed_legacy_caps_and_fail_closed(
-    bufs: @mutable NamesTestBufs
-)
+public machine test_sites_and_call_argument_ranges()
     satisfies NamesTests::run
     crashes? Trap {
-    |nm|::names_init(@mutable bufs.names);
+    let a: |nm|::SourceSpanKey = |nm|::SourceSpanKey { source_id: 1, start: 10, end: 20 };
+    let b: |nm|::SourceSpanKey = |nm|::SourceSpanKey { source_id: 2, start: 10, end: 20 };
+    let c: |nm|::SourceSpanKey = |nm|::SourceSpanKey { source_id: 2, start: 11, end: 20 };
+    mutable bindings: [|nm|::BindingEntry; 1];
+    require_true(|nm|::push_binding(@mutable bindings[..], 0, b, |nm|::BinderRef::ReturnValue).ok);
+    require_true(|nm|::lookup_binder(@bindings[..], 1, b) in |nm|::BinderRef::ReturnValue);
+    require_true(|nm|::lookup_binder(@bindings[..], 1, a) in |nm|::BinderRef::Missing);
+    mutable exits: [|nm|::ExitEntry; 1];
+    require_true(|nm|::push_exit(@mutable exits[..], 0, a, 3).ok);
+    let explicit: |nm|::LookupU32Result = |nm|::exit_statement(@exits[..], 1, 5, |nm|::EXIT_ORIGIN_AUTHORED, a);
+    let implicit: |nm|::LookupU32Result = |nm|::exit_statement(@exits[..], 1, 5, |nm|::EXIT_ORIGIN_IMPLICIT_RETURN, b);
+    require_true(explicit.found && explicit.value == 3 && implicit.found && implicit.value == 5);
+    require_true(!|nm|::exit_statement(@exits[..], 1, 5, |nm|::EXIT_ORIGIN_OTHER_UNPOSITIONED, a).found);
 
-    // Exceed all 4 legacy caps: 1024-byte text slab (> 512), 48 formals/bindings/callees/loans/exits (> 32),
-    // 24 clause pieces (> 16), and 256-byte rendered clause (> 128).
+    mutable text: [u8; 9];
+    mutable args: [|nm|::NameSpan; 2];
+    mutable calls: [|nm|::CallEntry; 3];
+    let first_arg: |nm|::PushTextEntryOutcome = |nm|::push_name(@mutable text[..], 0, @mutable args[..], 0, "count");
+    let arg: |nm|::PushTextEntryOutcome = |nm|::push_name(@mutable text[..], first_arg.next_text_len, @mutable args[..], first_arg.next_count, "item");
+    require_true(first_arg.ok && arg.ok && arg.next_text_len == 9);
+    require_true(|nm|::push_call(@mutable calls[..], 0, a, @args[..1]).ok);
+    require_true(|nm|::push_call(@mutable calls[..], 1, b, @args[..1]).ok);
+    require_true(!|nm|::push_call(@mutable calls[..], 2, c, @args[..0]).ok);
+    require_true(!|nm|::lookup_call(@calls[..2], @args[..], c).found);
+    require_true(|nm|::push_call(@mutable calls[..], 2, c, @args[..]).ok);
+    let empty: |nm|::LookupCallResult = |nm|::lookup_call(@calls[..], @args[..], b);
+    let last: |nm|::LookupCallResult = |nm|::lookup_call(@calls[..], @args[..], c);
+    require_true(empty.found && empty.arg_start == 1 && empty.arg_len == 0);
+    require_true(last.found && last.arg_start == 1 && last.arg_len == 1 && args[1].start == 5 && args[1].len == 4);
+    require_true(!|nm|::lookup_call(@calls[..], @args[..1], c).found);
+    require_true(!|nm|::push_call(@mutable calls[..], 3, a, @args[..]).ok);
+    let original: |nm|::LookupCallResult = |nm|::lookup_call(@calls[..], @args[..], a);
+    require_true(original.found && original.arg_start == 0 && original.arg_len == 1);
+}
+
+public machine test_large_tables_and_short_output()
+    satisfies NamesTests::run
+    crashes? Trap {
     mutable text_slab: [u8; 1024];
     mutable formals: [|nm|::NameSpan; 48];
     mutable formal_sources: [u32; 48];
@@ -138,19 +107,19 @@ public machine test_names_slice_apis_exceed_legacy_caps_and_fail_closed(
     require_true(after_formals_text == 576u64);
 
     // Check projected formal 0 -> authored 47, and projected formal 47 -> authored 0.
-    let f0: |nm|::LookupNameResult = |ep|::lp_names_formal_name_slice(@formals[..], 48u64, @formal_sources[..], 48u64, 0u64);
-    let f47: |nm|::LookupNameResult = |ep|::lp_names_formal_name_slice(@formals[..], 48u64, @formal_sources[..], 48u64, 47u64);
+    let f0: |nm|::LookupNameResult = |nm|::formal_name(@formals[..], 48u64, @formal_sources[..], 48u64, 0u64);
+    let f47: |nm|::LookupNameResult = |nm|::formal_name(@formals[..], 48u64, @formal_sources[..], 48u64, 47u64);
     require_true(f0.found && f0.span.start == 564u32 && f0.span.len == 12u32);
     require_true(f47.found && f47.span.start == 0u32 && f47.span.len == 12u32);
 
+    mutable calls: [|nm|::CallEntry; 1];
+    let call: |nm|::SourceSpanKey = |nm|::SourceSpanKey { source_id: 1, start: 2, end: 3 };
+    require_true(|nm|::push_call(@mutable calls[..], 0, call, @formals[..]).ok);
+    let range: |nm|::LookupCallResult = |nm|::lookup_call(@calls[..], @formals[..], call);
+    require_true(range.found && range.arg_len == 48);
+
     // Negative twin: 49th formal fails closed without mutating text_len.
-    let f_overflow: |nm|::PushTextEntryOutcome = |ep|::lp_names_push_formal_slice(
-        @mutable text_slab[..],
-        after_formals_text,
-        @mutable formals[..],
-        48u64,
-        "extra_formal"
-    );
+    let f_overflow: |nm|::PushTextEntryOutcome = |nm|::push_name(@mutable text_slab[..], after_formals_text, @mutable formals[..], 48u64, "extra_formal");
     require_true(!f_overflow.ok && f_overflow.next_text_len == after_formals_text && f_overflow.next_count == 48u64);
 
     // Push 48 bindings, callees, loans, and exits (> 32 legacy entry cap) and verify lookups.
@@ -165,11 +134,15 @@ public machine test_names_slice_apis_exceed_legacy_caps_and_fail_closed(
     );
     require_true(after_tables_text == 576u64 + 48u64 * 6u64);
     let site_47: |nm|::SourceSpanKey = |nm|::SourceSpanKey { source_id: 2u32, start: 470u32, end: 475u32 };
-    let b47: |nm|::BinderRef = |ep|::lp_names_lookup_binder_slice(@bindings[..], 48u64, site_47);
-    let c47: |nm|::LookupNameResult = |ep|::lp_names_lookup_span_name_slice(@callees[..], 48u64, site_47);
-    let l47: |nm|::LookupNameResult = |ep|::lp_names_lookup_lender_slice(@loans[..], 48u64, site_47, 47u32);
-    let e47: |nm|::LookupU32Result = |ep|::lp_names_exit_statement_slice(@exits[..], 48u64, 99u32, |nm|::EXIT_ORIGIN_AUTHORED, site_47);
-    require_true(b47.kind == |nm|::BINDER_LOCAL && b47.name.len == 12u32);
+    let b47: |nm|::BinderRef = |nm|::lookup_binder(@bindings[..], 48u64, site_47);
+    let c47: |nm|::LookupNameResult = |nm|::lookup_span_name(@callees[..], 48u64, site_47);
+    let l47: |nm|::LookupNameResult = |nm|::lookup_lender(@loans[..], 48u64, site_47, 47u32);
+    let e47: |nm|::LookupU32Result = |nm|::exit_statement(@exits[..], 48u64, 99u32, |nm|::EXIT_ORIGIN_AUTHORED, site_47);
+    let local: bool = match b47 {
+        |nm|::BinderRef::Local { name } -> name.len == 12,
+        _ -> false
+    };
+    require_true(local);
     require_true(c47.found && c47.span.len == 3u32);
     require_true(l47.found && l47.span.len == 3u32);
     require_true(e47.found && e47.value == 147u32);
@@ -179,14 +152,14 @@ public machine test_names_slice_apis_exceed_legacy_caps_and_fail_closed(
     require_true(clause_text_end == 576u64 + 48u64 * 6u64 + 36u64);
 
     // Coalescing adjacent text still succeeds at piece_count == 24 without allocating a 25th piece.
-    let piece_overflow: |nm|::PushTextEntryOutcome = |ep|::lp_clause_push_text_slice(@mutable text_slab[..], clause_text_end, @mutable pieces[..], 24u64, "!");
+    let piece_overflow: |nm|::PushTextEntryOutcome = |nm|::clause_push_text(@mutable text_slab[..], clause_text_end, @mutable pieces[..], 24u64, "!");
     require_true(piece_overflow.ok && piece_overflow.next_count == 24u64);
     // Negative twin: pushing a 25th formal fails closed!
-    let formal_piece_overflow: |nm|::PushCountOutcome = |ep|::lp_clause_push_formal_slice(@mutable pieces[..], 24u64, 0u32);
+    let formal_piece_overflow: |nm|::PushCountOutcome = |nm|::clause_push_formal(@mutable pieces[..], 24u64, 0u32);
     require_true(!formal_piece_overflow.ok && formal_piece_overflow.next_count == 24u64);
 
     // Render all 24 pieces (181 bytes > 128 legacy render cap) into 256-byte caller slice.
-    let render_ok: |nm|::RenderClauseOutcome = |ep|::lp_names_render_authored_slice(
+    let render_ok: |nm|::RenderClauseOutcome = |nm|::render_authored(
         @text_slab[..],
         piece_overflow.next_text_len,
         @formals[..],
@@ -199,7 +172,7 @@ public machine test_names_slice_apis_exceed_legacy_caps_and_fail_closed(
     require_true(rendered[0u64] == 112u8 && rendered[180u64] == 33u8);
 
     // Negative twin: rendering 181 bytes into a 128-byte buffer reports ok = false and caps len at 128.
-    let render_short: |nm|::RenderClauseOutcome = |ep|::lp_names_render_authored_slice(
+    let render_short: |nm|::RenderClauseOutcome = |nm|::render_authored(
         @text_slab[..],
         piece_overflow.next_text_len,
         @formals[..],
@@ -223,9 +196,9 @@ public machine test_names_slice_apis_exceed_legacy_caps_and_fail_closed(
         transition idx < 48u64 {
             false -> text_len,
             true -> {
-                let res: |nm|::PushTextEntryOutcome = |nm|::names_push_formal_slice(text, text_len, formals, idx, "param_formal");
+                let res: |nm|::PushTextEntryOutcome = |nm|::push_name(text, text_len, formals, idx, "param_formal");
                 require_true(res.ok && res.next_count == idx + 1u64);
-                let sres: |nm|::PushCountOutcome = |nm|::names_push_formal_source_slice(sources, idx, (47u64 - idx) as u32);
+                let sres: |nm|::PushCountOutcome = |nm|::push_formal_source(sources, idx, (47u64 - idx) as u32);
                 require_true(sres.ok && sres.next_count == idx + 1u64);
                 fill_formals(text, res.next_text_len, formals, sources, idx + 1u64)
             }
@@ -253,21 +226,18 @@ public machine test_names_slice_apis_exceed_legacy_caps_and_fail_closed(
                     start: idx_u32 * 10u32,
                     end: idx_u32 * 10u32 + 5u32
                 };
-                let bres: |nm|::PushCountOutcome = |nm|::names_push_binding_slice(
+                let bres: |nm|::PushCountOutcome = |nm|::push_binding(
                     bindings,
                     idx,
                     site,
-                    |nm|::BinderRef {
-                        kind: |nm|::BINDER_LOCAL,
-                        name: |nm|::NameSpan { start: 0u32, len: 12u32 }
-                    }
+                    |nm|::BinderRef::Local { name: |nm|::NameSpan { start: 0u32, len: 12u32 } }
                 );
                 require_true(bres.ok && bres.next_count == idx + 1u64);
-                let cres: |nm|::PushTextEntryOutcome = |nm|::names_push_span_name_slice(text, text_len, callees, idx, site, "cal");
+                let cres: |nm|::PushTextEntryOutcome = |nm|::push_span_name(text, text_len, callees, idx, site, "cal");
                 require_true(cres.ok && cres.next_count == idx + 1u64);
-                let lres: |nm|::PushTextEntryOutcome = |nm|::names_push_loan_slice(text, cres.next_text_len, loans, idx, site, idx_u32, "buf");
+                let lres: |nm|::PushTextEntryOutcome = |nm|::push_loan(text, cres.next_text_len, loans, idx, site, idx_u32, "buf");
                 require_true(lres.ok && lres.next_count == idx + 1u64);
-                let eres: |nm|::PushCountOutcome = |nm|::names_push_exit_slice(exits, idx, site, 100u32 + idx_u32);
+                let eres: |nm|::PushCountOutcome = |nm|::push_exit(exits, idx, site, 100u32 + idx_u32);
                 require_true(eres.ok && eres.next_count == idx + 1u64);
                 fill_tables(text, lres.next_text_len, bindings, callees, loans, exits, idx + 1u64)
             }
@@ -287,9 +257,9 @@ public machine test_names_slice_apis_exceed_legacy_caps_and_fail_closed(
             false -> text_len,
             true -> {
                 let piece_count: u64 = pair_idx * 2u64;
-                let pf: |nm|::PushCountOutcome = |nm|::clause_push_formal_slice(pieces, piece_count, pair_idx as u32);
+                let pf: |nm|::PushCountOutcome = |nm|::clause_push_formal(pieces, piece_count, pair_idx as u32);
                 require_true(pf.ok && pf.next_count == piece_count + 1u64);
-                let pt: |nm|::PushTextEntryOutcome = |nm|::clause_push_text_slice(text, text_len, pieces, pf.next_count, " + ");
+                let pt: |nm|::PushTextEntryOutcome = |nm|::clause_push_text(text, text_len, pieces, pf.next_count, " + ");
                 require_true(pt.ok && pt.next_count == piece_count + 2u64);
                 fill_clause(text, pt.next_text_len, pieces, pair_idx + 1u64)
             }

@@ -1,20 +1,8 @@
-// Diagnostic names and clause text slab for a lowered machine, ported 1:1 from
+// Diagnostic names and clause text for a lowered machine. Rust counterpart
 // `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/names.rs`.
 //
 // Keeps a contiguous byte slab indexed by `NameSpan` alongside flat span-keyed
 // tables for bindings, call arguments, callees, loans, exits, and arm labels.
-
-public const NAMES_MAX_TEXT: u64 = 512u64;
-public const NAMES_MAX_ENTRIES: u64 = 32u64;
-public const NAMES_MAX_PIECES: u64 = 16u64;
-public const NAMES_MAX_RENDER: u64 = 128u64;
-
-public const BINDER_NONE: u8 = 0u8;
-public const BINDER_LOCAL: u8 = 1u8;
-public const BINDER_RETURN_VALUE: u8 = 2u8;
-
-public const PIECE_TEXT: u8 = 0u8;
-public const PIECE_FORMAL: u8 = 1u8;
 
 public const EXIT_ORIGIN_AUTHORED: u8 = 0u8;
 public const EXIT_ORIGIN_IMPLICIT_RETURN: u8 = 1u8;
@@ -32,8 +20,9 @@ public data NameSpan [copy] {
 }
 
 public data BinderRef [copy] {
-    kind: u8;
-    name: NameSpan;
+    case Missing;
+    case Local(name: NameSpan);
+    case ReturnValue;
 }
 
 public data BindingEntry [copy] {
@@ -64,19 +53,8 @@ public data ExitEntry [copy] {
 }
 
 public data ClausePiece [copy] {
-    kind: u8;
-    text: NameSpan;
-    formal_index: u32;
-}
-
-public data ClauseText {
-    piece_count: u64;
-    pieces: [ClausePiece; 16];
-}
-
-public data RenderedClause {
-    len: u64;
-    bytes: [u8; 128];
+    case Text(span: NameSpan);
+    case Formal(position: u32);
 }
 
 public data LookupNameResult [copy] {
@@ -118,51 +96,11 @@ public data RenderClauseOutcome [copy] {
     len: u64;
 }
 
-public data MachineNames {
-    text_len: u64;
-    text: [u8; 512];
-    formal_count: u64;
-    formals: [NameSpan; 32];
-    formal_source_count: u64;
-    formal_sources: [u32; 32];
-    binding_count: u64;
-    bindings: [BindingEntry; 32];
-    call_arg_count: u64;
-    call_args: [NameSpan; 32];
-    call_count: u64;
-    calls: [CallEntry; 32];
-    callee_count: u64;
-    callees: [SpanNameEntry; 32];
-    loan_count: u64;
-    loans: [LoanEntry; 32];
-    exit_count: u64;
-    exits: [ExitEntry; 32];
-    fall_off: u32;
-    arm_count: u64;
-    arms: [SpanNameEntry; 32];
-}
-
 machine span_key_equals(
     a: SourceSpanKey,
     b: SourceSpanKey
 ) -> bool {
     a.source_id == b.source_id && a.start == b.start && a.end == b.end
-}
-
-public machine names_init(
-    names: @mutable MachineNames
-) {
-    names.text_len = 0u64;
-    names.formal_count = 0u64;
-    names.formal_source_count = 0u64;
-    names.binding_count = 0u64;
-    names.call_arg_count = 0u64;
-    names.call_count = 0u64;
-    names.callee_count = 0u64;
-    names.loan_count = 0u64;
-    names.exit_count = 0u64;
-    names.fall_off = 0u32;
-    names.arm_count = 0u64;
 }
 
 machine copy_to_slab(
@@ -184,7 +122,7 @@ machine copy_to_slab(
 }
 
 // Interns `value` into a caller-owned byte slab. Empty slices share `(0, 0)`.
-public machine names_intern_text_slice(
+public machine intern_text(
     text: @mutable [u8],
     text_len: u64,
     value: @[u8]
@@ -213,38 +151,38 @@ public machine names_intern_text_slice(
     }
 }
 
-public machine names_push_formal_slice(
+public machine push_name(
     text: @mutable [u8],
     text_len: u64,
-    formals: @mutable [NameSpan],
-    formal_count: u64,
+    spans: @mutable [NameSpan],
+    count: u64,
     name: @[u8]
 ) -> PushTextEntryOutcome
-    ensures result.next_count <= formals.length || !result.ok {
+    ensures result.next_count <= spans.length || !result.ok {
     let empty: NameSpan = NameSpan { start: 0u32, len: 0u32 };
-    transition formal_count < formals.length {
+    transition count < spans.length {
         false -> PushTextEntryOutcome {
                 ok: false,
                 next_text_len: text_len,
-                next_count: formal_count,
+                next_count: count,
                 span: empty
             },
         true -> {
-            let interned: InternTextOutcome = names_intern_text_slice(text, text_len, name);
+            let interned: InternTextOutcome = intern_text(text, text_len, name);
             match interned.ok {
                 true -> {
-                    formals[formal_count] = interned.span;
+                    spans[count] = interned.span;
                     PushTextEntryOutcome {
                         ok: true,
                         next_text_len: interned.next_text_len,
-                        next_count: formal_count + 1u64,
+                        next_count: count + 1u64,
                         span: interned.span
                     }
                 },
                 _ -> PushTextEntryOutcome {
                         ok: false,
                         next_text_len: text_len,
-                        next_count: formal_count,
+                        next_count: count,
                         span: empty
                     }
             }
@@ -252,7 +190,7 @@ public machine names_push_formal_slice(
     }
 }
 
-public machine names_push_formal_source_slice(
+public machine push_formal_source(
     formal_sources: @mutable [u32],
     formal_source_count: u64,
     authored_pos: u32
@@ -267,7 +205,7 @@ public machine names_push_formal_source_slice(
     }
 }
 
-public machine names_formal_name_slice(
+public machine formal_name(
     formals: @[NameSpan],
     formal_count: u64,
     formal_sources: @[u32],
@@ -299,7 +237,7 @@ public machine names_formal_name_slice(
     }
 }
 
-public machine names_push_binding_slice(
+public machine push_binding(
     bindings: @mutable [BindingEntry],
     binding_count: u64,
     site: SourceSpanKey,
@@ -315,14 +253,14 @@ public machine names_push_binding_slice(
     }
 }
 
-public machine names_lookup_binder_slice(
+public machine lookup_binder(
     bindings: @[BindingEntry],
     binding_count: u64,
     site: SourceSpanKey
 ) -> BinderRef {
     transition binding_count <= bindings.length {
         true -> find_binding(bindings, site, 0u64, binding_count),
-        _ -> BinderRef { kind: BINDER_NONE, name: NameSpan { start: 0u32, len: 0u32 } }
+        _ -> BinderRef::Missing
     }
 
     machine find_binding(
@@ -341,7 +279,7 @@ public machine names_lookup_binder_slice(
                     _ -> find_binding(entries, site, i + 1u64, n)
                 }
             },
-            _ -> BinderRef { kind: BINDER_NONE, name: NameSpan { start: 0u32, len: 0u32 } }
+            _ -> BinderRef::Missing
         }
     }
 }
@@ -366,7 +304,7 @@ machine find_span_name(
     }
 }
 
-public machine names_push_span_name_slice(
+public machine push_span_name(
     text: @mutable [u8],
     text_len: u64,
     entries: @mutable [SpanNameEntry],
@@ -384,7 +322,7 @@ public machine names_push_span_name_slice(
                 span: empty
             },
         true -> {
-            let interned: InternTextOutcome = names_intern_text_slice(text, text_len, name);
+            let interned: InternTextOutcome = intern_text(text, text_len, name);
             match interned.ok {
                 true -> {
                     entries[count] = SpanNameEntry { site: site, name: interned.span };
@@ -406,7 +344,7 @@ public machine names_push_span_name_slice(
     }
 }
 
-public machine names_lookup_span_name_slice(
+public machine lookup_span_name(
     entries: @[SpanNameEntry],
     count: u64,
     site: SourceSpanKey
@@ -417,7 +355,7 @@ public machine names_lookup_span_name_slice(
     }
 }
 
-public machine names_push_loan_slice(
+public machine push_loan(
     text: @mutable [u8],
     text_len: u64,
     loans: @mutable [LoanEntry],
@@ -436,7 +374,7 @@ public machine names_push_loan_slice(
                 span: empty
             },
         true -> {
-            let interned: InternTextOutcome = names_intern_text_slice(text, text_len, lender);
+            let interned: InternTextOutcome = intern_text(text, text_len, lender);
             match interned.ok {
                 true -> {
                     loans[loan_count] = LoanEntry { site: site, position: position, lender: interned.span };
@@ -458,7 +396,7 @@ public machine names_push_loan_slice(
     }
 }
 
-public machine names_lookup_lender_slice(
+public machine lookup_lender(
     loans: @[LoanEntry],
     loan_count: u64,
     site: SourceSpanKey,
@@ -491,7 +429,7 @@ public machine names_lookup_lender_slice(
     }
 }
 
-public machine names_push_exit_slice(
+public machine push_exit(
     exits: @mutable [ExitEntry],
     exit_count: u64,
     site: SourceSpanKey,
@@ -507,7 +445,7 @@ public machine names_push_exit_slice(
     }
 }
 
-public machine names_exit_statement_slice(
+public machine exit_statement(
     exits: @[ExitEntry],
     exit_count: u64,
     fall_off: u32,
@@ -550,8 +488,60 @@ public machine names_exit_statement_slice(
     }
 }
 
-// Appends text to a caller-owned clause piece slice, coalescing consecutive adjacent slab runs.
-public machine clause_push_text_slice(
+// Record the new argument suffix for a call. An empty suffix is a
+// zero-argument call, distinct from a site with no entry.
+public machine push_call(
+    calls: @mutable [CallEntry],
+    count: u64,
+    site: SourceSpanKey,
+    arguments: @[NameSpan]
+) -> PushCountOutcome {
+    let full: PushCountOutcome = PushCountOutcome { next_count: count, .. };
+    transition count >= calls.length || arguments.length > 4294967295u64 {
+        true -> full,
+        false -> {
+            let start: u64 = match count > 0 {
+                false -> 0u64,
+                true -> {
+                    let prev: CallEntry = calls[count - 1];
+                    (prev.arg_start as u64) + (prev.arg_len as u64)
+                }
+            };
+            transition start <= arguments.length {
+                false -> full,
+                true -> {
+                    calls[count] = CallEntry {
+                        site: site,
+                        arg_start: start as u32,
+                        arg_len: (arguments.length - start) as u32
+                    };
+                    PushCountOutcome { ok: true, next_count: count + 1 }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_call(
+    calls: @[CallEntry],
+    arguments: @[NameSpan],
+    site: SourceSpanKey
+) -> LookupCallResult
+    terminates by calls.length {
+    transition {
+        calls.length == 0 -> LookupCallResult { .. },
+        !span_key_equals(calls[0].site, site) -> lookup_call(@calls[1..], arguments, site),
+        _ -> {
+            let row: CallEntry = calls[0];
+            match (row.arg_start as u64) + (row.arg_len as u64) <= arguments.length {
+                true -> LookupCallResult { found: true, arg_start: row.arg_start, arg_len: row.arg_len },
+                false -> LookupCallResult { .. }
+            }
+        }
+    }
+}
+
+public machine clause_push_text(
     text: @mutable [u8],
     text_len: u64,
     pieces: @mutable [ClausePiece],
@@ -559,75 +549,54 @@ public machine clause_push_text_slice(
     value: @[u8]
 ) -> PushTextEntryOutcome
     ensures result.next_count <= pieces.length || !result.ok {
-    let empty: NameSpan = NameSpan { start: 0u32, len: 0u32 };
-    transition piece_count > pieces.length || text_len > text.length {
-        true -> PushTextEntryOutcome {
-                ok: false,
-                next_text_len: text_len,
-                next_count: piece_count,
-                span: empty
-            },
+    let refused: PushTextEntryOutcome = PushTextEntryOutcome { next_text_len: text_len, next_count: piece_count, .. };
+    transition {
+        piece_count > pieces.length || text_len > text.length -> refused,
         _ -> {
-            let expected_start: u64 = match value.length == 0u64 {
-                true -> 0u64,
-                _ -> text_len
-            };
-            let can_coalesce: bool = match piece_count > 0u64 {
+            let previous: LookupNameResult = match piece_count > 0 {
+                false -> LookupNameResult { .. },
                 true -> {
-                    let prev: ClausePiece = pieces[piece_count - 1u64];
-                    prev.kind == PIECE_TEXT && (prev.text.start as u64) + (prev.text.len as u64) == expected_start && value.length <= 4294967295u64 - (prev.text.len as u64)
-                },
-                _ -> false
+                    let tail: ClausePiece = pieces[piece_count - 1];
+                    match tail {
+                        ClausePiece::Text { span } -> LookupNameResult { found: true, span: span },
+                        _ -> LookupNameResult { .. }
+                    }
+                }
             };
-            transition !can_coalesce && piece_count >= pieces.length {
-                true -> PushTextEntryOutcome {
-                        ok: false,
-                        next_text_len: text_len,
-                        next_count: piece_count,
-                        span: empty
-                    },
+            let prior: u64 = previous.span.len as u64;
+            let merge: bool = previous.found && ((previous.span.start as u64) + prior == text_len || prior == 0 || value.length == 0) && value.length <= 4294967295u64 - prior;
+            transition {
+                !merge && piece_count == pieces.length -> refused,
                 _ -> {
-                    let interned: InternTextOutcome = names_intern_text_slice(text, text_len, value);
-                    transition interned.ok {
-                        false -> PushTextEntryOutcome {
-                                ok: false,
-                                next_text_len: text_len,
+                    let added: InternTextOutcome = intern_text(text, text_len, value);
+                    transition {
+                        !added.ok -> refused,
+                        merge && piece_count > 0 -> {
+                            let span: NameSpan = match prior == 0 {
+                                true -> added.span,
+                                false -> NameSpan {
+                                        start: previous.span.start,
+                                        len: (prior + value.length) as u32
+                                    }
+                            };
+                            pieces[piece_count - 1] = ClausePiece::Text { span: span };
+                            PushTextEntryOutcome {
+                                ok: true,
                                 next_count: piece_count,
-                                span: empty
-                            },
-                        true ->
-                            match can_coalesce && piece_count > 0u64 {
-                                true -> {
-                                    let prev_len: u64 = pieces[piece_count - 1u64].text.len as u64;
-                                    let add_len: u64 = interned.span.len as u64;
-                                    match add_len <= 4294967295u64 - prev_len {
-                                        true -> {
-                                            pieces[piece_count - 1u64].text.len = (prev_len + add_len) as u32;
-                                            PushTextEntryOutcome {
-                                                ok: true,
-                                                next_text_len: interned.next_text_len,
-                                                next_count: piece_count,
-                                                span: interned.span
-                                            }
-                                        },
-                                        _ -> PushTextEntryOutcome {
-                                                ok: false,
-                                                next_text_len: text_len,
-                                                next_count: piece_count,
-                                                span: empty
-                                            }
-                                    }
-                                },
-                                _ -> {
-                                    pieces[piece_count] = ClausePiece { kind: PIECE_TEXT, text: interned.span, formal_index: 0u32 };
-                                    PushTextEntryOutcome {
-                                        ok: true,
-                                        next_text_len: interned.next_text_len,
-                                        next_count: piece_count + 1u64,
-                                        span: interned.span
-                                    }
-                                }
+                                next_text_len: added.next_text_len,
+                                span: added.span
                             }
+                        },
+                        piece_count < pieces.length -> {
+                            pieces[piece_count] = ClausePiece::Text { span: added.span };
+                            PushTextEntryOutcome {
+                                ok: true,
+                                next_count: piece_count + 1,
+                                next_text_len: added.next_text_len,
+                                span: added.span
+                            }
+                        },
+                        _ -> refused
                     }
                 }
             }
@@ -635,7 +604,7 @@ public machine clause_push_text_slice(
     }
 }
 
-public machine clause_push_formal_slice(
+public machine clause_push_formal(
     pieces: @mutable [ClausePiece],
     piece_count: u64,
     formal_index: u32
@@ -643,11 +612,7 @@ public machine clause_push_formal_slice(
     ensures result.next_count <= pieces.length || !result.ok {
     match piece_count < pieces.length {
         true -> {
-            pieces[piece_count] = ClausePiece {
-                kind: PIECE_FORMAL,
-                text: NameSpan { start: 0u32, len: 0u32 },
-                formal_index: formal_index
-            };
+            pieces[piece_count] = ClausePiece::Formal { position: formal_index };
             PushCountOutcome { ok: true, next_count: piece_count + 1u64 }
         },
         _ -> PushCountOutcome { ok: false, next_count: piece_count }
@@ -656,7 +621,7 @@ public machine clause_push_formal_slice(
 
 // Renders `pieces[0..piece_count]` over caller-owned `text` and `formals` into `out_bytes`
 // with `?` fallback. Sets `ok = false` if any slice count is invalid or output truncates.
-public machine names_render_authored_slice(
+public machine render_authored(
     text: @[u8],
     text_len: u64,
     formals: @[NameSpan],
@@ -741,10 +706,10 @@ public machine names_render_authored_slice(
         transition i < n {
             true -> {
                 let p: ClausePiece = pieces[i];
-                let next_state: RenderClauseOutcome = match p.kind == PIECE_TEXT {
-                    true -> push_span(text, text_len, p.text, out_bytes, state),
-                    _ -> {
-                        let fidx: u64 = p.formal_index as u64;
+                let next_state: RenderClauseOutcome = match p {
+                    ClausePiece::Text { span } -> push_span(text, text_len, span, out_bytes, state),
+                    ClausePiece::Formal { position } -> {
+                        let fidx: u64 = position as u64;
                         match fidx < formal_count {
                             true -> push_span(text, text_len, formals[fidx], out_bytes, state),
                             _ -> push_byte(out_bytes, state, 63u8)
@@ -756,245 +721,4 @@ public machine names_render_authored_slice(
             _ -> state
         }
     }
-}
-
-// --- Legacy fixed-capacity compatibility wrappers delegating to caller-owned slice APIs ---
-
-// Interns `value` into the contiguous `names.text` slab. Empty slices share `(0, 0)`.
-public machine names_intern_text(
-    names: @mutable MachineNames,
-    value: @[u8]
-) -> NameSpan {
-    let outcome: InternTextOutcome = names_intern_text_slice(@mutable names.text[..], names.text_len, value);
-    match outcome.ok {
-        true -> {
-            names.text_len = outcome.next_text_len;
-            outcome.span
-        },
-        _ -> NameSpan { start: 0u32, len: 0u32 }
-    }
-}
-
-public machine names_push_formal(
-    names: @mutable MachineNames,
-    name: @[u8]
-) -> bool {
-    let outcome: PushTextEntryOutcome = names_push_formal_slice(@mutable names.text[..], names.text_len, @mutable names.formals[..], names.formal_count, name);
-    match outcome.ok {
-        true -> {
-            names.text_len = outcome.next_text_len;
-            names.formal_count = outcome.next_count;
-            true
-        },
-        _ -> false
-    }
-}
-
-public machine names_push_formal_source(
-    names: @mutable MachineNames,
-    authored_pos: u32
-) -> bool {
-    let outcome: PushCountOutcome = names_push_formal_source_slice(@mutable names.formal_sources[..], names.formal_source_count, authored_pos);
-    match outcome.ok {
-        true -> {
-            names.formal_source_count = outcome.next_count;
-            true
-        },
-        _ -> false
-    }
-}
-
-// Maps `checked_position` through `formal_sources` when present, or directly into `formals`.
-public machine names_formal_name(
-    names: @MachineNames,
-    checked_position: u64
-) -> LookupNameResult {
-    names_formal_name_slice(@names.formals[..], names.formal_count, @names.formal_sources[..], names.formal_source_count, checked_position)
-}
-
-public machine names_push_binding(
-    names: @mutable MachineNames,
-    site: SourceSpanKey,
-    binder: BinderRef
-) -> bool {
-    let outcome: PushCountOutcome = names_push_binding_slice(@mutable names.bindings[..], names.binding_count, site, binder);
-    match outcome.ok {
-        true -> {
-            names.binding_count = outcome.next_count;
-            true
-        },
-        _ -> false
-    }
-}
-
-public machine names_lookup_binder(
-    names: @MachineNames,
-    site: SourceSpanKey
-) -> BinderRef {
-    names_lookup_binder_slice(@names.bindings[..], names.binding_count, site)
-}
-
-public machine names_push_callee(
-    names: @mutable MachineNames,
-    site: SourceSpanKey,
-    name: @[u8]
-) -> bool {
-    let outcome: PushTextEntryOutcome = names_push_span_name_slice(
-        @mutable names.text[..],
-        names.text_len,
-        @mutable names.callees[..],
-        names.callee_count,
-        site,
-        name
-    );
-    match outcome.ok {
-        true -> {
-            names.text_len = outcome.next_text_len;
-            names.callee_count = outcome.next_count;
-            true
-        },
-        _ -> false
-    }
-}
-
-public machine names_lookup_callee(
-    names: @MachineNames,
-    site: SourceSpanKey
-) -> LookupNameResult {
-    names_lookup_span_name_slice(@names.callees[..], names.callee_count, site)
-}
-
-public machine names_push_arm(
-    names: @mutable MachineNames,
-    site: SourceSpanKey,
-    label: @[u8]
-) -> bool {
-    let outcome: PushTextEntryOutcome = names_push_span_name_slice(
-        @mutable names.text[..],
-        names.text_len,
-        @mutable names.arms[..],
-        names.arm_count,
-        site,
-        label
-    );
-    match outcome.ok {
-        true -> {
-            names.text_len = outcome.next_text_len;
-            names.arm_count = outcome.next_count;
-            true
-        },
-        _ -> false
-    }
-}
-
-public machine names_lookup_arm(
-    names: @MachineNames,
-    site: SourceSpanKey
-) -> LookupNameResult {
-    names_lookup_span_name_slice(@names.arms[..], names.arm_count, site)
-}
-
-public machine names_push_loan(
-    names: @mutable MachineNames,
-    site: SourceSpanKey,
-    position: u32,
-    lender: @[u8]
-) -> bool {
-    let outcome: PushTextEntryOutcome = names_push_loan_slice(
-        @mutable names.text[..],
-        names.text_len,
-        @mutable names.loans[..],
-        names.loan_count,
-        site,
-        position,
-        lender
-    );
-    match outcome.ok {
-        true -> {
-            names.text_len = outcome.next_text_len;
-            names.loan_count = outcome.next_count;
-            true
-        },
-        _ -> false
-    }
-}
-
-public machine names_lookup_lender(
-    names: @MachineNames,
-    site: SourceSpanKey,
-    position: u32
-) -> LookupNameResult {
-    names_lookup_lender_slice(@names.loans[..], names.loan_count, site, position)
-}
-
-public machine names_push_exit(
-    names: @mutable MachineNames,
-    site: SourceSpanKey,
-    statement_index: u32
-) -> bool {
-    let outcome: PushCountOutcome = names_push_exit_slice(@mutable names.exits[..], names.exit_count, site, statement_index);
-    match outcome.ok {
-        true -> {
-            names.exit_count = outcome.next_count;
-            true
-        },
-        _ -> false
-    }
-}
-
-public machine names_exit_statement(
-    names: @MachineNames,
-    origin_kind: u8,
-    site: SourceSpanKey
-) -> LookupU32Result {
-    names_exit_statement_slice(@names.exits[..], names.exit_count, names.fall_off, origin_kind, site)
-}
-
-// Appends text to `clause`, coalescing consecutive adjacent slab text runs.
-public machine clause_push_text(
-    names: @mutable MachineNames,
-    clause: @mutable ClauseText,
-    value: @[u8]
-) -> bool {
-    let outcome: PushTextEntryOutcome = clause_push_text_slice(@mutable names.text[..], names.text_len, @mutable clause.pieces[..], clause.piece_count, value);
-    match outcome.ok {
-        true -> {
-            names.text_len = outcome.next_text_len;
-            clause.piece_count = outcome.next_count;
-            true
-        },
-        _ -> false
-    }
-}
-
-public machine clause_push_formal(
-    clause: @mutable ClauseText,
-    formal_index: u32
-) -> bool {
-    let outcome: PushCountOutcome = clause_push_formal_slice(@mutable clause.pieces[..], clause.piece_count, formal_index);
-    match outcome.ok {
-        true -> {
-            clause.piece_count = outcome.next_count;
-            true
-        },
-        _ -> false
-    }
-}
-
-// Renders `clause` over `names.formals` directly into `out` with `?` fallback.
-public machine names_render_authored(
-    names: @MachineNames,
-    clause: @ClauseText,
-    out: @mutable RenderedClause
-) {
-    let outcome: RenderClauseOutcome = names_render_authored_slice(
-        @names.text[..],
-        names.text_len,
-        @names.formals[..],
-        names.formal_count,
-        @clause.pieces[..],
-        clause.piece_count,
-        @mutable out.bytes[..]
-    );
-    out.len = outcome.len;
 }
