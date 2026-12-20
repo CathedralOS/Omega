@@ -1,0 +1,706 @@
+use {packages}/packages.omg as package_catalog;
+use {psi_semantics_package_construction}/construction.omg as package_construction;
+use {psi_semantics_package_construction}/store.omg as package_checked_store;
+use {package_field_paths}/package_field_paths.omg;
+use {psi_semantics_package_opening}/opening.omg as package_opening;
+use {psi_semantics_package_opening}/versions.omg as package_versions;
+use {psi_semantics_package_restoration}/fields.omg as restoration_fields;
+use {psi_semantics_package_restoration}/restoration.omg as restoration_homes;
+use {psi_semantics_package_subjects_and_owned}/package_subjects_and_owned.omg as package_owned;
+use {package_witnesses}/package_witnesses.omg;
+use {psi_semantics_supply_contracts}/body_services.omg as supply_services;
+use {psi_semantics_supply_contracts}/domain_issuance.omg as supply_issuance;
+use {psi_semantics_supply_packages_and_issuance}/domain_issuance_and_conservation.omg as supply_package_issuance;
+use {psi_semantics_supply_packages_and_issuance}/package_requirements_and_owned.omg as supply_owned;
+use pillars/packages_and_supply_verifier.omg;
+use callables_packages_and_content_verifier.omg as refusals;
+use tests/workspace.omg;
+
+public data Fixture [copy] {
+    // 1. packages inputs.
+    catalog_types: [|package_catalog|::TypeMeta; 4];
+    catalog_type_count: u64;
+    catalog_schemas: [|package_catalog|::PackageSchemaRow; 2];
+    catalog_schema_count: u64;
+    catalog_openings: [|package_catalog|::PackageOpeningRow; 2];
+    catalog_opening_count: u64;
+    catalog_sites: [|package_catalog|::PackageSiteRow; 2];
+    catalog_site_count: u64;
+    catalog_witness_ids: [u64; 4];
+    catalog_witness_id_count: u64;
+    catalog_opened_witnesses: [u64; 2];
+    catalog_opened_witness_count: u64;
+    catalog_subst_pairs: [|package_catalog|::TypePair; 2];
+    catalog_subst_pair_count: u64;
+    catalog_op_checks: [|package_catalog|::OperationCheckRow; 2];
+    catalog_op_check_count: u64;
+
+    // 2. package-construction inputs.
+    construction_schema_witness_count: u64;
+    construction_witnesses: [u64; 2];
+    construction_witness_resolved: [bool; 2];
+    construction_witness_count: u64;
+    construction_abstract_types: [u64; 2];
+    construction_abstract_type_count: u64;
+    construction_openings: [|package_construction|::OpeningWitnessRow; 2];
+    construction_opening_count: u64;
+    construction_machine_id: u64;
+    construction_declared_fields: [|package_construction|::DeclaredFieldRow; 2];
+    construction_declared_field_count: u64;
+    construction_supplied_inits: [|package_construction|::SuppliedInitRow; 2];
+    construction_supplied_init_count: u64;
+    construction_checked_store: |package_checked_store|::CheckedStoreInput;
+
+    // 3. package-field-paths inputs.
+    field_path_types: [|package_field_paths|::TypeDecl; 4];
+    field_path_type_count: u64;
+    field_path_fields: [|package_field_paths|::FieldDecl; 4];
+    field_path_field_count: u64;
+    field_path_actual_id: u64;
+    field_path_public_id: u64;
+    field_path_array_len: u64;
+    field_path_array_quals: [|package_field_paths|::ProjectedQual; 2];
+    field_path_array_qual_count: u64;
+
+    // 4. package-opening inputs.
+    opening_projection: |package_opening|::ProjectionCheckInput;
+    opening_invocation_arg: |package_opening|::OpenedInvocationArg;
+    opening_witness_preserve_op: |package_versions|::WitnessPreserveOp;
+    opening_same_block: bool;
+    opening_read_ordinal: u32;
+    opening_use_ordinal: u32;
+    opening_between_ops: [|package_versions|::BetweenOpRow; 2];
+    opening_between_op_count: u64;
+
+    // 5. package-restoration inputs.
+    restoration_field_opening: |restoration_fields|::FieldOpeningInput;
+    restoration_schemas_empty: bool;
+    restoration_is_release_ref_hidden_field: bool;
+    restoration_event_kind: u8;
+    restoration_has_checked_store_type: bool;
+    restoration_storage_uses: [|restoration_fields|::StorageUseRow; 2];
+    restoration_storage_use_count: u64;
+    restoration_path_empty: bool;
+    restoration_has_hidden_member: bool;
+    restoration_member_access: u8;
+    restoration_member_has_runtime_index: bool;
+    restoration_member_record: u64;
+    restoration_establish_sites: [|restoration_homes|::EstablishSiteRow; 2];
+    restoration_establish_site_count: u64;
+    restoration_path_ends_with_referent: bool;
+    restoration_carrier_has_field_tail: bool;
+    restoration_location_root: u64;
+    restoration_call_write_args: [|restoration_homes|::CallWriteArgRow; 2];
+    restoration_call_write_arg_count: u64;
+    restoration_homes_found: bool;
+    restoration_any_home_runtime_index: bool;
+
+    // 6. package-subjects-and-owned inputs.
+    owned_write_spec: |package_owned|::OwnedWriteSpec;
+    owned_reach_links: [|package_owned|::ReachLink; 16];
+    owned_start_place: u64;
+    owned_start_cut: u64;
+    owned_expected_opening_index: u64;
+
+    // 7. package-witnesses inputs.
+    witness_schemas: [|package_witnesses|::SchemaRow; 2];
+    witness_schema_count: u64;
+    witness_openings: [|package_witnesses|::OpeningRow; 2];
+    witness_opening_count: u64;
+    witness_pool: [u64; 4];
+    witness_pool_count: u64;
+    witness_use_opening_index: u64;
+    witness_use_operation_id: u64;
+    witness_use_copy_observed: bool;
+    witness_opened_list: [u64; 2];
+    witness_opened_list_count: u64;
+    witness_known_types: [u64; 4];
+    witness_known_type_count: u64;
+    witness_required_params: [u64; 2];
+    witness_supplied_params: [u64; 2];
+    witness_param_count: u64;
+    witness_store_check: |package_witnesses|::StoreCheckInput;
+
+    // 8. supply-contracts inputs.
+    supply_services: [|supply_services|::ServiceDeclRow; 4];
+    supply_service_count: u64;
+    supply_contract_mask: u64;
+    supply_call_edges: [|supply_services|::CallEdgeRow; 2];
+    supply_call_edge_count: u64;
+    supply_machine_count: u64;
+    supply_machine_initial_rows: [u64; 4];
+    supply_declaration: |supply_issuance|::CheckedMachineDeclRow;
+    supply_issuance_route: |supply_issuance|::IssuanceRouteRow;
+    supply_conformances: [|supply_issuance|::ConformanceRow; 2];
+    supply_conformance_count: u64;
+    supply_candidates: [|supply_issuance|::ProviderCandidateRow; 2];
+    supply_candidate_count: u64;
+
+    // 9. supply-packages-and-issuance inputs.
+    supply_route_check: |supply_package_issuance|::IssuerRouteCheck;
+    supply_formal_rows: [|supply_package_issuance|::FormalParamRow; 2];
+    supply_formal_row_count: u64;
+    supply_result_place: u64;
+    supply_boundary_result_type: u64;
+    supply_actual_result_type: u64;
+    supply_owned_nodes: [|supply_owned|::OwnedOriginNode; 4];
+    supply_owned_node_count: u64;
+    supply_owned_start_place: u64;
+}
+
+public machine sample(
+) -> Fixture {
+    mutable bundle: Fixture;
+
+    // 1. packages: valid package schema (record 10, witness 100), opening (witness 200), site.
+    bundle.catalog_types[0u64] = |package_catalog|::TypeMeta {
+        id: 10u64,
+        shape_kind: |package_catalog|::SHAPE_RECORD,
+        has_cleanup: false,
+        has_requires: false
+    };
+    bundle.catalog_types[1u64] = |package_catalog|::TypeMeta {
+        id: 100u64,
+        shape_kind: |package_catalog|::SHAPE_OPAQUE,
+        has_cleanup: false,
+        has_requires: false
+    };
+    bundle.catalog_types[2u64] = |package_catalog|::TypeMeta {
+        id: 200u64,
+        shape_kind: |package_catalog|::SHAPE_OPAQUE,
+        has_cleanup: false,
+        has_requires: false
+    };
+    bundle.catalog_type_count = 3u64;
+    bundle.catalog_schemas[0u64] = |package_catalog|::PackageSchemaRow { record: 10u64, witnesses_start: 0u64, witnesses_len: 1u64 };
+    bundle.catalog_schema_count = 1u64;
+    bundle.catalog_openings[0u64] = |package_catalog|::PackageOpeningRow {
+        machine_id: 1u64,
+        record: 10u64,
+        subject_type: 10u64,
+        witnesses_start: 1u64,
+        witnesses_len: 1u64
+    };
+    bundle.catalog_opening_count = 1u64;
+    bundle.catalog_sites[0u64] = |package_catalog|::PackageSiteRow {
+        machine_id: 1u64,
+        operation_id: 5u64,
+        event_kind: |package_catalog|::EVENT_PROJECT,
+        opening_index: 0u64,
+        projected_kind: |package_catalog|::PROJ_OWNER,
+        projected_id: 1u64
+    };
+    bundle.catalog_site_count = 1u64;
+    bundle.catalog_witness_ids[0u64] = 100u64;
+    bundle.catalog_witness_ids[1u64] = 200u64;
+    bundle.catalog_witness_id_count = 2u64;
+    bundle.catalog_opened_witnesses[0u64] = 200u64;
+    bundle.catalog_opened_witness_count = 1u64;
+    bundle.catalog_subst_pairs[0u64] = |package_catalog|::TypePair { formal: 200u64, actual: 200u64 };
+    bundle.catalog_subst_pair_count = 1u64;
+    bundle.catalog_op_checks[0u64] = |package_catalog|::OperationCheckRow {
+        machine_id: 1u64,
+        operation_id: 5u64,
+        is_establish_record: false,
+        result_type: 10u64,
+        is_call_machine: false,
+        callee_id: 0u64,
+        callee_uses_abstract_witness: false,
+        terminator_enters_package: false
+    };
+    bundle.catalog_op_check_count = 1u64;
+
+    // 2. package-construction: valid witness tuple, owned field init, checked package store.
+    bundle.construction_schema_witness_count = 1u64;
+    bundle.construction_witnesses[0u64] = 200u64;
+    bundle.construction_witness_resolved[0u64] = true;
+    bundle.construction_witness_count = 1u64;
+    bundle.construction_abstract_types[0u64] = 200u64;
+    bundle.construction_abstract_type_count = 1u64;
+    bundle.construction_openings[0u64] = |package_construction|::OpeningWitnessRow { machine_id: 1u64, witness_type: 200u64 };
+    bundle.construction_opening_count = 1u64;
+    bundle.construction_machine_id = 1u64;
+    bundle.construction_declared_fields[0u64] = |package_construction|::DeclaredFieldRow {
+        field_id: 1u64,
+        is_erased: false,
+        uses_repacked_witness: true,
+        nominal_uses_witness: true
+    };
+    bundle.construction_declared_field_count = 1u64;
+    bundle.construction_supplied_inits[0u64] = |package_construction|::SuppliedInitRow {
+        field_id: 1u64,
+        kind: |package_construction|::INIT_STRUCTURAL,
+        access: |package_construction|::ACCESS_OWNED,
+        path_empty: true,
+        has_producer_type: true,
+        substitution_admits: true,
+        has_opening_origin: true,
+        contributor_has_witness: true,
+        same_storage_version: true
+    };
+    bundle.construction_supplied_init_count = 1u64;
+    bundle.construction_checked_store = |package_checked_store|::CheckedStoreInput {
+        op_kind: |package_checked_store|::STORE_OP_STRUCTURAL,
+        structural_value_owned_whole: true,
+        scalar_is_callable_no_range: false,
+        field_present_non_erased: true,
+        has_explicit_field: true,
+        explicit_field_matches: true,
+        path_tail_field_matches: true,
+        same_storage_at_parent: true,
+        parent_enters_package: false,
+        has_projected_source: true,
+        source_kind: |package_checked_store|::PROJ_DESCRIPTOR,
+        source_record_matches: true,
+        source_witnesses_match: true,
+        same_storage_version: true,
+        field_uses_any_witness: true,
+        substitution_admits: true
+    };
+
+    // 3. package-field-paths: matching actual/public record field walk and uniform array quals.
+    bundle.field_path_types[0u64] = |package_field_paths|::TypeDecl {
+        id: 1u64,
+        shape: |package_field_paths|::SHAPE_RECORD,
+        decl_identity: 50u64,
+        fields_start: 0u64,
+        fields_len: 1u64,
+        elem_type: 0u64,
+        array_len: 0u64
+    };
+    bundle.field_path_types[1u64] = |package_field_paths|::TypeDecl {
+        id: 2u64,
+        shape: |package_field_paths|::SHAPE_SCALAR,
+        decl_identity: 51u64,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        elem_type: 0u64,
+        array_len: 0u64
+    };
+    bundle.field_path_type_count = 2u64;
+    bundle.field_path_fields[0u64] = |package_field_paths|::FieldDecl {
+        field_id: 1u64,
+        decl_identity: 60u64,
+        relevance: 1u8,
+        is_erased: false,
+        is_structural: false,
+        structural_type: 2u64
+    };
+    bundle.field_path_field_count = 1u64;
+    bundle.field_path_actual_id = 1u64;
+    bundle.field_path_public_id = 1u64;
+    bundle.field_path_array_len = 4u64;
+    bundle.field_path_array_quals[0u64] = |package_field_paths|::ProjectedQual {
+        starts_with_fixed_index: false,
+        fixed_index: 0u64,
+        domain_bit: 1u64
+    };
+    bundle.field_path_array_qual_count = 1u64;
+
+    // 4. package-opening: valid owned owner projection, valid opened arg, witness & version preserved.
+    bundle.opening_projection = |package_opening|::ProjectionCheckInput {
+        op_kind: |package_opening|::PROJ_OP_MOVE,
+        move_source_is_owned: true,
+        tail_identity_matches: true,
+        same_storage_at_parent: true,
+        result_is_callable_scalar: false,
+        result_is_shared_ref: false,
+        public_uses_witness: true,
+        has_structural_result: true,
+        substitution_admits: true
+    };
+    bundle.opening_invocation_arg = |package_opening|::OpenedInvocationArg {
+        formal_nominal_uses_witness: true,
+        formal_is_direct_witness: false,
+        formal_access: |package_opening|::ACCESS_OWNED,
+        arg_access: |package_opening|::ACCESS_OWNED,
+        arg_path_empty: true,
+        arg_place_type_matches: true,
+        owner_origin_matches: true,
+        parent_same_storage: true,
+        field_substitution_admits: true,
+        subject_ref_found: false,
+        subject_ref_matches_witness: false,
+        subject_ref_access: |package_opening|::ACCESS_OWNED
+    };
+    bundle.opening_witness_preserve_op = |package_versions|::WitnessPreserveOp {
+        is_field_store_op: true,
+        subject_path_static: true,
+        in_package_sites: true,
+        site_is_matching_store: true,
+        is_scalar_field_store: true,
+        dest_matches_subject: true,
+        field_is_ordinary_scalar: true,
+        field_needs_opening: false
+    };
+    bundle.opening_same_block = true;
+    bundle.opening_read_ordinal = 1u32;
+    bundle.opening_use_ordinal = 3u32;
+    bundle.opening_between_ops[0u64] = |package_versions|::BetweenOpRow {
+        kind: |package_versions|::BETWEEN_TRIVIAL_READ_OR_CONST,
+        envelope_pure_sync: true,
+        arity_matches: true,
+        same_opening: true,
+        has_witness_formal: false,
+        all_args_safe: true
+    };
+    bundle.opening_between_op_count = 1u64;
+
+    // 5. package-restoration: valid opened field access, resolved local mutable home & write origins.
+    bundle.restoration_field_opening = |restoration_fields|::FieldOpeningInput {
+        has_package_schema: true,
+        field_kind: |restoration_fields|::FIELD_STRUCTURAL,
+        callable_contract_present: false,
+        structural_type_found: true,
+        structural_is_copyable: false,
+        structural_is_reference: false,
+        uses_any_witness: true
+    };
+    bundle.restoration_schemas_empty = false;
+    bundle.restoration_is_release_ref_hidden_field = false;
+    bundle.restoration_event_kind = |restoration_fields|::EVENT_PROJECT;
+    bundle.restoration_has_checked_store_type = true;
+    bundle.restoration_storage_uses[0u64] = |restoration_fields|::StorageUseRow {
+        kind: |restoration_fields|::USE_PROJECTION,
+        enters_package: true,
+        matches_tested_invoke_arg: false,
+        canonical_enters_opening_field: false
+    };
+    bundle.restoration_storage_use_count = 1u64;
+    bundle.restoration_path_empty = false;
+    bundle.restoration_has_hidden_member = true;
+    bundle.restoration_member_access = |restoration_homes|::ACCESS_MUTABLE_BORROW;
+    bundle.restoration_member_has_runtime_index = false;
+    bundle.restoration_member_record = 10u64;
+    bundle.restoration_establish_sites[0u64] = |restoration_homes|::EstablishSiteRow {
+        is_establish_record: true,
+        result_record_type: 10u64,
+        has_checked_field: true,
+        has_matching_arg: true,
+        initializer_matches_pending: true
+    };
+    bundle.restoration_establish_site_count = 1u64;
+    bundle.restoration_path_ends_with_referent = true;
+    bundle.restoration_carrier_has_field_tail = true;
+    bundle.restoration_location_root = 3u64;
+    bundle.restoration_call_write_args[0u64] = |restoration_homes|::CallWriteArgRow {
+        arg_place: 3u64,
+        arg_access: |restoration_homes|::ACCESS_MUTABLE_BORROW,
+        direct_path_covers_package: true,
+        is_mutable_elem_view: false,
+        backing_place: 0u64,
+        backing_path_covers_package: false
+    };
+    bundle.restoration_call_write_arg_count = 1u64;
+    bundle.restoration_homes_found = true;
+    bundle.restoration_any_home_runtime_index = false;
+
+    // 6. package-subjects-and-owned: opening producer write traced to opening 0.
+    bundle.owned_write_spec = |package_owned|::OwnedWriteSpec {
+        op_kind: |package_owned|::OP_MOVE_VALUE,
+        is_owner_opening_producer: true,
+        opening_index: 0u64,
+        producer_op: 5u64,
+        call_mut_whole_place: false,
+        call_arg_place: 0u64,
+        dest_place: 2u64,
+        dest_type: 10u64,
+        dest_is_established_local: true,
+        store_has_field: false,
+        store_path_empty: true,
+        input_place: 1u64,
+        input_type: 10u64,
+        input_access: |package_owned|::ACCESS_OWNED,
+        input_path_empty: true
+    };
+    bundle.owned_reach_links[0u64] = |package_owned|::ReachLink {
+        source_count: 1u64,
+        src_kind: |package_owned|::WRITE_OPENING,
+        a: 0u64,
+        b: 5u64
+    };
+    bundle.owned_start_place = 0u64;
+    bundle.owned_start_cut = 0u64;
+    bundle.owned_expected_opening_index = 0u64;
+
+    // 7. package-witnesses: build witness binders, valid witness use, opened witness binding & store.
+    bundle.witness_schemas[0u64] = |package_witnesses|::SchemaRow { record: 10u64, witness_start: 0u64, witness_len: 1u64 };
+    bundle.witness_schema_count = 1u64;
+    bundle.witness_openings[0u64] = |package_witnesses|::OpeningRow {
+        machine: 1u64,
+        record: 10u64,
+        witness_start: 1u64,
+        witness_len: 1u64
+    };
+    bundle.witness_opening_count = 1u64;
+    bundle.witness_pool[0u64] = 100u64;
+    bundle.witness_pool[1u64] = 200u64;
+    bundle.witness_pool_count = 2u64;
+    bundle.witness_use_opening_index = 0u64;
+    bundle.witness_use_operation_id = 5u64;
+    bundle.witness_use_copy_observed = true;
+    bundle.witness_opened_list[0u64] = 200u64;
+    bundle.witness_opened_list_count = 1u64;
+    bundle.witness_known_types[0u64] = 10u64;
+    bundle.witness_known_types[1u64] = 200u64;
+    bundle.witness_known_type_count = 2u64;
+    bundle.witness_required_params[0u64] = 200u64;
+    bundle.witness_supplied_params[0u64] = 200u64;
+    bundle.witness_param_count = 1u64;
+    bundle.witness_store_check = |package_witnesses|::StoreCheckInput {
+        has_selected_field: true,
+        selected_field: 1u64,
+        declared_field: 1u64,
+        declared_identity: 60u64,
+        path_len: 1u64,
+        last_segment_is_field: true,
+        last_segment_identity: 60u64,
+        source_record: 10u64,
+        opened_record: 10u64,
+        same_witnesses: true,
+        same_storage_version: true,
+        uses_any_witness: true,
+        substitution_admits: true
+    };
+
+    // 8. supply-contracts: acyclic service hierarchy, valid contract mask, authorized exact issuer.
+    bundle.supply_services[0u64] = |supply_services|::ServiceDeclRow { service_id: 1u32, parents_mask: 0u64 };
+    bundle.supply_services[1u64] = |supply_services|::ServiceDeclRow { service_id: 2u32, parents_mask: 1u64 };
+    bundle.supply_service_count = 2u64;
+    bundle.supply_contract_mask = 3u64;
+    bundle.supply_call_edges[0u64] = |supply_services|::CallEdgeRow { caller_idx: 0u64, callee_idx: 1u64 };
+    bundle.supply_call_edge_count = 1u64;
+    bundle.supply_machine_count = 2u64;
+    bundle.supply_machine_initial_rows[0u64] = 1u64;
+    bundle.supply_machine_initial_rows[1u64] = 3u64;
+    bundle.supply_declaration = |supply_issuance|::CheckedMachineDeclRow {
+        machine_id: 1u32,
+        has_declaration: true,
+        callable_identity: 90u32,
+        callable_evidence_identity: 90u32,
+        semantic_declaration_id: 50u32,
+        has_specialization: false,
+        template_callable_identity: 0u32,
+        template_callable_nonempty: false,
+        template_semantic_declaration_id: 0u32
+    };
+    bundle.supply_issuance_route = |supply_issuance|::IssuanceRouteRow {
+        kind: |supply_issuance|::ROUTE_EXACT_MACHINE,
+        issuer_declaration_id: 50u32,
+        target_identity: 90u32
+    };
+    bundle.supply_conformance_count = 0u64;
+    bundle.supply_candidate_count = 0u64;
+
+    // 9. supply-packages-and-issuance: authorized issuer route, valid formal mapping, traceable owned origin.
+    bundle.supply_route_check = |supply_package_issuance|::IssuerRouteCheck {
+        route_kind: 0u64,
+        issuer_identity: 50u64,
+        route_target_identity: 90u64,
+        machine_semantic_decl: 50u64,
+        machine_callable_id: 90u64,
+        has_specialization: false,
+        template_callable_id: 0u64,
+        template_semantic_decl: 0u64,
+        template_text_non_empty: false,
+        evidence_matches: false,
+        closed_conformance_matches: false,
+        provider_candidate_matches: false
+    };
+    bundle.supply_formal_rows[0u64] = |supply_package_issuance|::FormalParamRow {
+        boundary_index: 0u64,
+        candidate_index: 0u64,
+        boundary_place: 1u64,
+        boundary_type: 10u64,
+        boundary_position: 0u64,
+        actual_type: 10u64,
+        actual_position: 0u64
+    };
+    bundle.supply_formal_row_count = 1u64;
+    bundle.supply_result_place = 2u64;
+    bundle.supply_boundary_result_type = 11u64;
+    bundle.supply_actual_result_type = 11u64;
+    bundle.supply_owned_nodes[0u64] = |supply_owned|::OwnedOriginNode { kind: 1u64, opening_or_prev_place: 7u64 };
+    bundle.supply_owned_node_count = 1u64;
+    bundle.supply_owned_start_place = 1u64;
+
+    bundle
+}
+
+public machine check_catalog_construction_and_paths(
+    bundle: @Fixture,
+    scratch: @mutable |workspace|::VerifierScratch
+) -> |refusals|::Verification
+    crashes? Trap {
+    let bounds_ok: bool = bundle.catalog_type_count <= bundle.catalog_types.length && bundle.catalog_schema_count <= bundle.catalog_schemas.length
+        && bundle.catalog_opening_count <= bundle.catalog_openings.length && bundle.catalog_site_count <= bundle.catalog_sites.length && bundle.catalog_witness_id_count <= bundle.catalog_witness_ids.length
+        && bundle.catalog_opened_witness_count <= bundle.catalog_opened_witnesses.length && bundle.catalog_subst_pair_count <= bundle.catalog_subst_pairs.length
+        && bundle.catalog_op_check_count <= bundle.catalog_op_checks.length && bundle.construction_witness_count <= bundle.construction_witness_resolved.length
+        && bundle.construction_witness_count <= bundle.construction_witnesses.length && bundle.construction_abstract_type_count <= bundle.construction_abstract_types.length
+        && bundle.construction_opening_count <= bundle.construction_openings.length && bundle.construction_declared_field_count <= bundle.construction_declared_fields.length
+        && bundle.construction_supplied_init_count <= bundle.construction_supplied_inits.length && bundle.field_path_type_count <= bundle.field_path_types.length
+        && bundle.field_path_field_count <= bundle.field_path_fields.length && bundle.field_path_array_qual_count <= bundle.field_path_array_quals.length;
+    transition bounds_ok {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            mutable bindings: [|package_catalog|::TypePair; 2];
+            mutable projected: [|package_catalog|::ProjectedOrigin; 2];
+            mutable active_public: [bool; 4];
+            mutable field_path_work: [|package_field_paths|::WorkFrame; 16];
+            mutable common_domains: [bool; 64];
+            mutable index_domains: [bool; 64];
+            let cfg: |packages_and_supply_verifier|::PackageCatalogConstructionPathsScalarConfig = |packages_and_supply_verifier|::PackageCatalogConstructionPathsScalarConfig {
+                construction_schema_witness_count: bundle.construction_schema_witness_count,
+                construction_machine_id: bundle.construction_machine_id,
+                construction_checked_store: bundle.construction_checked_store,
+                field_path_actual_id: bundle.field_path_actual_id,
+                field_path_public_id: bundle.field_path_public_id,
+                field_path_array_len: bundle.field_path_array_len,
+                field_path_domain_count: 64u64
+            };
+            |packages_and_supply_verifier|::verify_catalog_construction_and_paths(
+                @cfg,
+                @bundle.catalog_types[..bundle.catalog_type_count],
+                @bundle.catalog_schemas[..bundle.catalog_schema_count],
+                @bundle.catalog_openings[..bundle.catalog_opening_count],
+                @bundle.catalog_sites[..bundle.catalog_site_count],
+                @bundle.catalog_witness_ids[..bundle.catalog_witness_id_count],
+                @bundle.catalog_opened_witnesses[..bundle.catalog_opened_witness_count],
+                @bundle.catalog_subst_pairs[..bundle.catalog_subst_pair_count],
+                @mutable bindings[..],
+                @bundle.catalog_op_checks[..bundle.catalog_op_check_count],
+                @mutable projected[..],
+                @bundle.construction_witnesses[..bundle.construction_witness_count],
+                @bundle.construction_witness_resolved[..bundle.construction_witness_count],
+                @bundle.construction_abstract_types[..bundle.construction_abstract_type_count],
+                @bundle.construction_openings[..bundle.construction_opening_count],
+                @bundle.construction_declared_fields[..bundle.construction_declared_field_count],
+                @bundle.construction_supplied_inits[..bundle.construction_supplied_init_count],
+                @bundle.field_path_types[..bundle.field_path_type_count],
+                @bundle.field_path_fields[..bundle.field_path_field_count],
+                @mutable active_public[..],
+                @mutable field_path_work[..],
+                @mutable scratch.field_path_pairs[..],
+                @mutable scratch.field_path_pool[..],
+                @bundle.field_path_array_quals[..bundle.field_path_array_qual_count],
+                @mutable common_domains[..],
+                @mutable index_domains[..]
+            )
+        }
+    }
+}
+
+public machine check_opening_restoration_and_owned(
+    bundle: @Fixture
+) -> |refusals|::Verification
+    crashes? Trap {
+    let bounds_ok: bool = bundle.opening_between_op_count <= bundle.opening_between_ops.length && bundle.restoration_storage_use_count <= bundle.restoration_storage_uses.length
+        && bundle.restoration_establish_site_count <= bundle.restoration_establish_sites.length && bundle.restoration_call_write_arg_count <= bundle.restoration_call_write_args.length;
+    transition bounds_ok {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            mutable owned_seen: [bool; 16];
+            let cfg: |packages_and_supply_verifier|::PackageOpeningRestorationOwnedScalarConfig = |packages_and_supply_verifier|::PackageOpeningRestorationOwnedScalarConfig {
+                opening_projection: bundle.opening_projection,
+                opening_invocation_arg: bundle.opening_invocation_arg,
+                opening_witness_preserve_op: bundle.opening_witness_preserve_op,
+                opening_same_block: bundle.opening_same_block,
+                opening_read_ordinal: bundle.opening_read_ordinal,
+                opening_use_ordinal: bundle.opening_use_ordinal,
+                restoration_field_opening: bundle.restoration_field_opening,
+                restoration_schemas_empty: bundle.restoration_schemas_empty,
+                restoration_is_release_ref_hidden_field: bundle.restoration_is_release_ref_hidden_field,
+                restoration_event_kind: bundle.restoration_event_kind,
+                restoration_has_checked_store_type: bundle.restoration_has_checked_store_type,
+                restoration_path_empty: bundle.restoration_path_empty,
+                restoration_has_hidden_member: bundle.restoration_has_hidden_member,
+                restoration_member_access: bundle.restoration_member_access,
+                restoration_member_has_runtime_index: bundle.restoration_member_has_runtime_index,
+                restoration_member_record: bundle.restoration_member_record,
+                restoration_path_ends_with_referent: bundle.restoration_path_ends_with_referent,
+                restoration_carrier_has_field_tail: bundle.restoration_carrier_has_field_tail,
+                restoration_location_root: bundle.restoration_location_root,
+                restoration_homes_found: bundle.restoration_homes_found,
+                restoration_any_home_runtime_index: bundle.restoration_any_home_runtime_index,
+                owned_write_spec: bundle.owned_write_spec,
+                owned_place_count: 4u64,
+                owned_cut_count: 4u64,
+                owned_start_place: bundle.owned_start_place,
+                owned_start_cut: bundle.owned_start_cut,
+                owned_expected_opening_index: bundle.owned_expected_opening_index
+            };
+            |packages_and_supply_verifier|::verify_opening_restoration_and_owned(
+                @cfg,
+                @bundle.opening_between_ops[..bundle.opening_between_op_count],
+                @bundle.restoration_storage_uses[..bundle.restoration_storage_use_count],
+                @bundle.restoration_establish_sites[..bundle.restoration_establish_site_count],
+                @bundle.restoration_call_write_args[..bundle.restoration_call_write_arg_count],
+                @bundle.owned_reach_links[..],
+                @mutable owned_seen[..]
+            )
+        }
+    }
+}
+
+public machine check_witnesses_and_supply(
+    bundle: @Fixture,
+    scratch: @mutable |workspace|::VerifierScratch
+) -> |refusals|::Verification
+    crashes? Trap {
+    let bounds_ok: bool = bundle.witness_schema_count <= bundle.witness_schemas.length && bundle.witness_opening_count <= bundle.witness_openings.length
+        && bundle.witness_pool_count <= bundle.witness_pool.length && bundle.witness_opened_list_count <= bundle.witness_opened_list.length && bundle.witness_known_type_count <= bundle.witness_known_types.length
+        && bundle.witness_param_count <= bundle.witness_required_params.length && bundle.witness_param_count <= bundle.witness_supplied_params.length
+        && bundle.supply_service_count <= bundle.supply_services.length && bundle.supply_call_edge_count <= bundle.supply_call_edges.length && bundle.supply_machine_count <= bundle.supply_machine_initial_rows.length
+        && bundle.supply_conformance_count <= bundle.supply_conformances.length && bundle.supply_candidate_count <= bundle.supply_candidates.length
+        && bundle.supply_formal_row_count <= bundle.supply_formal_rows.length && bundle.supply_owned_node_count <= bundle.supply_owned_nodes.length;
+    transition bounds_ok {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            mutable supply_owned_seen: [bool; 4];
+            let cfg: |packages_and_supply_verifier|::PackageWitnessesAndSupplyScalarConfig = |packages_and_supply_verifier|::PackageWitnessesAndSupplyScalarConfig {
+                witness_use_opening_index: bundle.witness_use_opening_index,
+                witness_use_operation_id: bundle.witness_use_operation_id,
+                witness_use_copy_observed: bundle.witness_use_copy_observed,
+                witness_store_check: bundle.witness_store_check,
+                supply_contract_mask: bundle.supply_contract_mask,
+                supply_declaration: bundle.supply_declaration,
+                supply_issuance_route: bundle.supply_issuance_route,
+                supply_route_check: bundle.supply_route_check,
+                supply_result_place: bundle.supply_result_place,
+                supply_boundary_result_type: bundle.supply_boundary_result_type,
+                supply_actual_result_type: bundle.supply_actual_result_type,
+                supply_owned_start_place: bundle.supply_owned_start_place
+            };
+            |packages_and_supply_verifier|::verify_witnesses_and_supply(
+                @cfg,
+                @bundle.witness_schemas[..bundle.witness_schema_count],
+                @bundle.witness_openings[..bundle.witness_opening_count],
+                @bundle.witness_pool[..bundle.witness_pool_count],
+                @mutable scratch.witness_occurrences[..],
+                @mutable scratch.witness_types[..],
+                @mutable scratch.witness_states[..],
+                @mutable scratch.witness_observations[..],
+                @bundle.witness_opened_list[..bundle.witness_opened_list_count],
+                @bundle.witness_known_types[..bundle.witness_known_type_count],
+                @bundle.witness_required_params[..bundle.witness_param_count],
+                @bundle.witness_supplied_params[..bundle.witness_param_count],
+                @mutable scratch.witness_bindings[..],
+                @bundle.supply_services[..bundle.supply_service_count],
+                @bundle.supply_call_edges[..bundle.supply_call_edge_count],
+                @bundle.supply_machine_initial_rows[..bundle.supply_machine_count],
+                @mutable scratch.service_reach_rows[..],
+                @bundle.supply_conformances[..bundle.supply_conformance_count],
+                @bundle.supply_candidates[..bundle.supply_candidate_count],
+                @bundle.supply_formal_rows[..bundle.supply_formal_row_count],
+                @bundle.supply_owned_nodes[..bundle.supply_owned_node_count],
+                @mutable supply_owned_seen[..]
+            )
+        }
+    }
+}

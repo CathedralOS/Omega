@@ -1,64 +1,47 @@
-// Positive and negative twin tests for the canonical Psi callables, packages,
-// and membership/content semantic verifier composing 29 canonical `psi/semantics/`
-// subpackages fail-closed.
-
 use {callable_envelopes}/callable_envelopes.omg;
 use {callable_reachable}/callable_reachable.omg;
 use {callable_refinement}/callable_refinement.omg;
 use {callable_solver}/callable_solver.omg;
-use {callable_values_terminal_projection}/callable_values_terminal.omg as terminal_projection;
 use {caller_matching}/caller_matching.omg;
-use {call_composition_and_layout_target}/call_composition_and_layout_target.omg as call_layout_target;
 use {psi_semantics_boundary_access_permissions}/boundary_access_rules.omg as boundary_access;
 use {psi_semantics_boundary_invocations}/boundary.omg as boundary_invocations;
-use {boundary_results}/boundary_results.omg;
 use {packages}/packages.omg as package_catalog;
-use {psi_semantics_package_construction}/construction.omg as package_construction;
-use {psi_semantics_package_construction}/store.omg as package_checked_store;
 use {package_field_paths}/package_field_paths.omg;
-use {psi_semantics_package_opening}/opening.omg as package_opening;
-use {psi_semantics_package_opening}/versions.omg as package_versions;
 use {psi_semantics_package_restoration}/fields.omg as restoration_fields;
-use {psi_semantics_package_restoration}/restoration.omg as restoration_homes;
 use {psi_semantics_package_subjects_and_owned}/package_subjects_and_owned.omg as package_owned;
-use {package_witnesses}/package_witnesses.omg;
 use {psi_semantics_supply_contracts}/body_services.omg as supply_services;
 use {psi_semantics_supply_contracts}/domain_issuance.omg as supply_issuance;
-use {psi_semantics_supply_packages_and_issuance}/domain_issuance_and_conservation.omg as supply_package_issuance;
 use {psi_semantics_supply_packages_and_issuance}/package_requirements_and_owned.omg as supply_owned;
 use {membership_contracts}/membership_contracts.omg;
 use {membership_promises}/membership_promises.omg;
-use {membership_state}/membership_state.omg;
-use {membership_validation}/membership_validation.omg;
 use {psi_semantics_content_intervals_and_quotients}/interval_partition.omg as content_intervals;
-use {psi_semantics_content_intervals_and_quotients}/quotient_opacity_and_reps.omg as quotient_reps;
 use {content_quotient_opacity}/content_quotient_opacity.omg as quotient_opacity;
-use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg;
 use {psi_semantics_content_forwarding_and_shape}/content_shape_and_memberships.omg as content_shape;
-use {closed_conformances}/closed_conformances.omg;
 use {omega_bignum}/bignum.omg;
 use {psi_closed_predicates}/evaluators/budget.omg as predicate_budget;
 use {psi_closed_predicates}/evaluators/ieee.omg as predicate_ieee;
-use {psi_closed_predicates}/evaluators/integer.omg as predicate_integer;
 use {closed_reach}/closed_reach.omg;
-use refusals.omg;
 use pillars/callables_verifier.omg;
 use pillars/packages_and_supply_verifier.omg;
 use pillars/membership_and_content_verifier.omg;
-use callables_packages_and_content_verifier.omg as combined_verifier;
+use callables_packages_and_content_verifier.omg as refusals;
+use tests/workspace.omg;
+use tests/callables.omg as callable_sample;
+use tests/packages.omg as package_sample;
+use tests/content.omg as content_sample;
 
 public trait CallablesPackagesAndContentVerifierTests {
     machine run(
-        scratch: @mutable |refusals|::VerifierScratch
+        scratch: @mutable |workspace|::VerifierScratch
     )
         crashes? Trap;
 }
 
-public data VerifierTestFn = machine(scratch: @mutable |refusals|::VerifierScratch) crashes? Trap;
+public data VerifierTestFn = machine(scratch: @mutable |workspace|::VerifierScratch) crashes? Trap;
 
 public machine with_verifier_test_scratch<const Test: VerifierTestFn>()
     crashes? Trap {
-    mutable scratch: |refusals|::VerifierScratch;
+    mutable scratch: |workspace|::VerifierScratch;
     Test(@mutable scratch);
 }
 
@@ -75,1577 +58,203 @@ machine require_true(
     }
 }
 
-machine expect_cluster_refusal(
-    outcome: |refusals|::ClusterVerifyOutcome,
+machine expect_refusal(
+    outcome: |refusals|::Verification,
     expected_code: u32
 )
     crashes? Trap {
     match outcome {
-        |refusals|::ClusterVerifyOutcome::Refused { reason } -> require_true(reason.code == expected_code),
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> require_true(false)
+        |refusals|::Verification::Refused { reason } -> require_true(reason.code == expected_code),
+        |refusals|::Verification::Admitted -> require_true(false)
     }
 }
 
-machine expect_combined_refusal(
-    outcome: |refusals|::CombinedVerifyOutcome,
-    expected_code: u32
-)
-    crashes? Trap {
-    match outcome {
-        |refusals|::CombinedVerifyOutcome::Refused { reason } -> require_true(reason.code == expected_code),
-        |refusals|::CombinedVerifyOutcome::Admitted { .. } -> require_true(false)
-    }
-}
-
-machine valid_callable_bundle(
-) -> |callables_verifier|::CallableVerificationBundle {
-    mutable bundle: |callables_verifier|::CallableVerificationBundle;
-
-    // 1. callable-envelopes: valid envelope with published service 1, refined by selected flags.
-    bundle.envelope_types[0u64] = |callable_envelopes|::StructuralTypeDecl {
-        id: 1u64,
-        shape: |callable_envelopes|::SHAPE_RECORD,
-        fields_start: 0u64,
-        fields_len: 0u64,
-        cases_start: 0u64,
-        cases_len: 0u64,
-        child_type: 0u64,
-        array_length: 0u64,
-        scalar_kind: |callable_envelopes|::SCALAR_PLAIN,
-        callable_contract: 0u64
-    };
-    bundle.envelope_type_count = 1u64;
-    bundle.envelope_field_count = 0u64;
-    bundle.envelope_services[0u64] = 1u64;
-    bundle.envelope_service_count = 1u64;
-    bundle.envelope_param_order[0u64] = |callable_envelopes|::PARAM_STRUCTURAL;
-    bundle.envelope_param_order_count = 1u64;
-    bundle.envelope_scalar_kind_count = 0u64;
-    bundle.envelope_struct_types[0u64] = 1u64;
-    bundle.envelope_struct_type_count = 1u64;
-    bundle.envelope_required_services[0u64] = 1u64;
-    bundle.envelope_required_service_count = 1u64;
-    bundle.envelope_selected_services[0u64] = 1u64;
-    bundle.envelope_selected_service_count = 1u64;
-    bundle.envelope_required_invocations[0u64] = |callable_envelopes|::TerminalCallableInvocation::Service { service: 1u64 };
-    bundle.envelope_required_invocation_count = 1u64;
-    bundle.envelope_selected_invocations[0u64] = |callable_envelopes|::TerminalCallableInvocation::Service { service: 1u64 };
-    bundle.envelope_selected_invocation_count = 1u64;
-    bundle.envelope_required_flags = |callable_envelopes|::EnvelopeFlags { suspends: true, blocks: false, terminates: false };
-    bundle.envelope_selected_flags = |callable_envelopes|::EnvelopeFlags { suspends: false, blocks: false, terminates: true };
-
-    // 2. callable-reachable: root machine 0 calls machine 1 directly.
-    bundle.reachable_machine_count = 2u64;
-    bundle.reachable_sites[0u64] = |callable_reachable|::CallSiteDesc {
-        caller: 0u64,
-        target_kind: |callable_reachable|::TARGET_DIRECT,
-        direct_callee: 1u64,
-        constructed_mask: 0u64,
-        actual_kind: |callable_reachable|::ACTUAL_NONE,
-        actual_mask: 0u64,
-        registrar_roots_mask: 0u64
-    };
-    bundle.reachable_site_count = 1u64;
-    bundle.reachable_initial_roots_mask = 1u64;
-    bundle.reachable_expected_mask = 3u64;
-
-    // 3. callable-refinement: closed crash policy, matching scalar formal, canonical evidence roster.
-    bundle.refinement_req_crash_policy = |callable_refinement|::CRASH_POLICY_CLOSED;
-    bundle.refinement_sel_crash_policy = |callable_refinement|::CRASH_POLICY_CLOSED;
-    bundle.refinement_param_order[0u64] = 0u64;
-    bundle.refinement_param_order_count = 1u64;
-    bundle.refinement_req_scalars[0u64] = |callable_refinement|::ScalarFormal { id: 10u64, scalar_type: 1u64 };
-    bundle.refinement_sel_scalars[0u64] = |callable_refinement|::ScalarFormal { id: 20u64, scalar_type: 1u64 };
-    bundle.refinement_scalar_count = 1u64;
-    bundle.refinement_req_result = |callable_refinement|::ResultShape {
-        kind: |callable_refinement|::RESULT_SCALAR,
-        id_or_place: 11u64,
-        type_id: 1u64,
-        multiplicity: 0u64
-    };
-    bundle.refinement_sel_result = |callable_refinement|::ResultShape {
-        kind: |callable_refinement|::RESULT_SCALAR,
-        id_or_place: 21u64,
-        type_id: 1u64,
-        multiplicity: 0u64
-    };
-    bundle.refinement_contract_id = 7u64;
-    bundle.refinement_runtime_owner_kind = 1u64;
-    bundle.refinement_ensures_obligations[0u64] = 10u64;
-    bundle.refinement_ensures_obligations[1u64] = 20u64;
-    bundle.refinement_ensures_count = 2u64;
-    bundle.refinement_prop_decls[0u64] = |callable_refinement|::PropDeclaration { id: 1u64, body_hash: 999u64 };
-    bundle.refinement_prop_decl_count = 1u64;
-    bundle.refinement_prop_apps[0u64] = |callable_refinement|::PropApplication {
-        id: 100u64,
-        declaration_id: 1u64,
-        binder_hash: 77u64,
-        has_interface: true,
-        interface_hash: 55u64,
-        arg_start: 0u64,
-        arg_len: 2u64
-    };
-    bundle.refinement_prop_app_count = 1u64;
-    bundle.refinement_evidence_terms[0u64] = |callable_refinement|::EvidenceTerm { id: 10u64, interface_hash: 55u64, proposition_id: 100u64 };
-    bundle.refinement_evidence_term_count = 1u64;
-    bundle.refinement_evidence_subjects[0u64] = |callable_refinement|::EvidenceSubject {
-        kind: |callable_refinement|::SUBJECT_CLOSED,
-        position: 0u64,
-        tag_hash: 111u64
-    };
-    bundle.refinement_evidence_subjects[1u64] = |callable_refinement|::EvidenceSubject {
-        kind: |callable_refinement|::SUBJECT_POSITIONAL,
-        position: 1u64,
-        tag_hash: 222u64
-    };
-    bundle.refinement_evidence_subject_count = 2u64;
-    bundle.refinement_expected_lanes[0u64] = |callable_refinement|::ExpectedEvidenceLane {
-        lane_kind: |callable_refinement|::LANE_ENSURES,
-        position: 0u64,
-        term_id: 10u64,
-        term_interface_hash: 55u64,
-        term_proposition_id: 100u64,
-        app_id: 100u64,
-        app_declaration_id: 1u64,
-        app_binder_hash: 77u64,
-        app_has_interface: true,
-        app_interface_hash: 55u64,
-        app_arg_len: 2u64,
-        decl_id: 1u64,
-        decl_body_hash: 999u64,
-        subject_start: 0u64,
-        subject_len: 2u64
-    };
-    bundle.refinement_expected_lane_count = 1u64;
-    bundle.refinement_all_lanes[0u64] = |callable_refinement|::EvidenceLane {
-        owner_kind: 1u64,
-        owner_id: 7u64,
-        lane_kind: |callable_refinement|::LANE_ENSURES,
-        position: 0u64,
-        term_id: 10u64,
-        has_output_field: true,
-        output_field_position: 0u64,
-        subject_start: 0u64,
-        subject_len: 2u64
-    };
-    bundle.refinement_all_lane_count = 1u64;
-
-    // 4. callable-solver: scalar query resolves descriptor bit 2 with matching contract 7.
-    bundle.solver_defs[0u64] = |callable_solver|::QueryDef {
-        key: |callable_solver|::QueryKey {
-            kind: |callable_solver|::QUERY_SCALAR,
-            machine: 1u64,
-            node_id: 10u64,
-            root: 0u64,
-            path_start: 0u64,
-            path_len: 0u64,
-            contract: 7u64
-        },
-        sources_start: 0u64,
-        sources_len: 1u64
-    };
-    bundle.solver_def_count = 1u64;
-    bundle.solver_sources[0u64] = |callable_solver|::SourceRow {
-        kind: |callable_solver|::SRC_CONSTRUCTED,
-        target_query_idx: 0u64,
-        descriptor_bit: 2u64,
-        descriptor_contract: 7u64,
-        input_bit: 0u64
-    };
-    bundle.solver_source_count = 1u64;
-    bundle.solver_root_def_index = 0u64;
-    bundle.solver_contract_types[0u64] = |callable_solver|::ContractTypeRow {
-        id: 1u64,
-        shape_kind: |callable_solver|::SHAPE_RECORD,
-        callable_contract: 0u64,
-        elem_or_ref_type: 0u64,
-        array_len: 0u64,
-        has_literal_len: false,
-        items_start: 0u64,
-        items_len: 1u64
-    };
-    bundle.solver_contract_type_count = 1u64;
-    bundle.solver_contract_fields[0u64] = |callable_solver|::ContractFieldRow {
-        id: 10u64,
-        is_erased: false,
-        kind: |callable_solver|::FIELD_CALLABLE,
-        payload_id: 7u64
-    };
-    bundle.solver_contract_field_count = 1u64;
-    bundle.solver_contract_root_type = 1u64;
-    bundle.solver_contract_path[0u64] = |callable_solver|::PathSeg { kind: |callable_solver|::SEG_FIELD, id: 10u64 };
-    bundle.solver_contract_path_len = 1u64;
-    bundle.solver_expected_contract = 7u64;
-
-    // 5. callable-values-terminal-projection: valid declared boundary call and retained cleanup.
-    bundle.terminal_has_boundary = true;
-    bundle.terminal_boundary_declared = true;
-    bundle.terminal_target_kind = |terminal_projection|::REACH_TARGET_CALLABLE;
-    bundle.terminal_unresolved_ceiling = false;
-    bundle.terminal_ceiling_contract_found = true;
-    bundle.terminal_ceiling_envelope_nonempty = true;
-    bundle.terminal_invocation_op_kind = |terminal_projection|::OP_BOUNDARY_CALL;
-    bundle.terminal_cleanup_retained_found = true;
-    bundle.terminal_cleanup_callee_matches = true;
-    bundle.terminal_cleanup_scalars_empty = true;
-    bundle.terminal_cleanup_struct_args_match = true;
-    bundle.terminal_cleanup_owned_type_matches = true;
-
-    // 6. caller-matching: exact machine caller route and authorized routed domain.
-    let nominal: |caller_matching|::CallerNominal = |caller_matching|::CallerNominal {
-        owner: |caller_matching|::OWNER_PACKAGE,
-        has_digest: true,
-        digest: 42u64,
-        path_id: 9u64
-    };
-    bundle.caller_actual_nominal = nominal;
-    bundle.caller_declared_nominal = nominal;
-    bundle.caller_revision_digest = 42u64;
-    bundle.caller_machine_input = |caller_matching|::MachineCallerInput {
-        is_exact_machine_route: true,
-        description_is_boundary: false,
-        route_owner: |caller_matching|::OWNER_PACKAGE,
-        expected_owner: |caller_matching|::OWNER_PACKAGE,
-        route_semantic: 5u64,
-        expected_semantic: 5u64,
-        route_machine_identity: 11u64,
-        expected_machine_identity: 11u64,
-        described_sig: 3u64,
-        expected_sig: 3u64,
-        actual_decl: nominal,
-        described_decl: nominal,
-        actual_entry: nominal,
-        described_entry: nominal,
-        revision_digest: 42u64,
-        has_specialization: false,
-        has_closed_reach_app: false,
-        spec_has_capture: false,
-        app_has_capture: false,
-        spec_commitment: 0u64,
-        app_commitment: 0u64,
-        spec_template_id: 0u64,
-        app_template_id: 0u64
-    };
-    bundle.caller_telescope_count = 0u64;
-    bundle.caller_domains[0u64] = |caller_matching|::DomainDeclRow {
-        id: 1u64,
-        req_start: 0u64,
-        req_len: 0u64,
-        has_routes: true,
-        caller_authorized: true
-    };
-    bundle.caller_domain_count = 1u64;
-    bundle.caller_req_edge_count = 0u64;
-    bundle.caller_required_seeds[0u64] = 1u64;
-    bundle.caller_required_seed_count = 1u64;
-    bundle.caller_delivered_seed_count = 0u64;
-
-    // 7. call-composition-and-layout-target: valid stored view presentation and layout snapshot.
-    bundle.layout_arg_access = |call_layout_target|::ACCESS_SHARED;
-    bundle.layout_expected_access = |call_layout_target|::ACCESS_SHARED;
-    bundle.layout_expected_has_projected_quals = false;
-    bundle.layout_path_empty = false;
-    bundle.layout_expected_is_shared_byte_view = true;
-    bundle.layout_field_carrier = |call_layout_target|::CARRIER_BORROWED_SHARED;
-    bundle.layout_sealed_decl_matches = true;
-    bundle.layout_pure_contract_matches = true;
-    bundle.layout_single_structural_param = true;
-    bundle.layout_input_is_shared_opaque_target = true;
-    bundle.layout_result_is_copyable_packed_4_fields = true;
-    bundle.layout_all_fields_relevant_and_typed = true;
-
-    // 8. boundary-access-permissions: shared read-only boundary arg, pure inline scalar, witness root supplied.
-    bundle.boundary_formal_access = 2u64;
-    bundle.boundary_arg_shape_kind = 2u64;
-    bundle.boundary_has_shared_mutation = false;
-    bundle.boundary_inline_decls[0u64] = |boundary_access|::InlineTypeDecl {
-        type_id: 1u64,
-        has_erased_lifetimes: false,
-        shape_kind: 0u64,
-        scalar_kind: 1u64,
-        has_custom_storage: false,
-        leaf_fields_inline_ok: true,
-        child_a: 0u64,
-        child_b: 0u64
-    };
-    bundle.boundary_inline_decl_count = 1u64;
-    bundle.boundary_inline_root = 1u64;
-    bundle.boundary_witness_formal_place = 5u64;
-    bundle.boundary_witness_formal_owned = true;
-    bundle.boundary_witness_actual_owned = true;
-    bundle.boundary_witness_actual_place = 5u64;
-    bundle.boundary_witness_actual_path_empty = true;
-    bundle.boundary_witness_root = 5u64;
-    bundle.boundary_witness_forward_op_id = 1u64;
-    bundle.boundary_witness_op_count = 0u64;
-    bundle.boundary_witness_other_terminator_uses_root = false;
-
-    // 9. boundary-invocations: pure read-only boundary write effect, preserves storage, unique provider.
-    bundle.invocation_ref_outputs_empty = true;
-    bundle.invocation_arity_matches = true;
-    bundle.invocation_is_pure_run_custody = true;
-    bundle.invocation_service_ceiling_empty = true;
-    bundle.invocation_all_owned = true;
-    bundle.invocation_is_planned_access_lifecycle = false;
-    bundle.invocation_all_owned_or_shared = true;
-    bundle.invocation_has_completion_receipts = false;
-    bundle.invocation_has_native_write_reach = false;
-    bundle.invocation_accessor_kind = |boundary_invocations|::ACCESSOR_NONE;
-    bundle.invocation_accessor_read_shared_only = true;
-    bundle.invocation_plain_read_only_ok = true;
-    bundle.invocation_allow_checked_provider = false;
-    bundle.invocation_has_checked_provider = false;
-    bundle.invocation_closed_provider = false;
-    bundle.invocation_completion_arg_count = 0u64;
-    bundle.invocation_provider_choices[0u64] = |boundary_invocations|::ProviderChoiceRow { provider_id: 1u32, provider_decl: 10u32 };
-    bundle.invocation_provider_choice_count = 1u64;
-
-    // 10. boundary-results: valid mutable ref output, clean lifetime frontier, anchored provider origin.
-    bundle.result_is_lease_get_mut = false;
-    bundle.result_covers_writable = true;
-    bundle.result_param_accesses[0u64] = |boundary_results|::ACCESS_MUTABLE_BORROW;
-    bundle.result_param_accesses[1u64] = |boundary_results|::ACCESS_SHARED_BORROW;
-    bundle.result_param_access_count = 2u64;
-    bundle.result_ref_outputs[0u64] = |boundary_results|::BoundaryRefOutputRow {
-        dest_param: 0u64,
-        path_hash: 100u64,
-        access: |boundary_results|::ACCESS_SHARED_BORROW,
-        leaf_valid: true,
-        dep_start: 0u64,
-        dep_len: 1u64
-    };
-    bundle.result_ref_output_count = 1u64;
-    bundle.result_deps[0u64] = |boundary_results|::BoundaryDepRow {
-        kind: |boundary_results|::DEP_REFERENT,
-        argument_index: 1u64,
-        path_hash: 200u64,
-        access: |boundary_results|::ACCESS_SHARED_BORROW,
-        leaf_valid: true
-    };
-    bundle.result_dep_count = 1u64;
-    bundle.result_has_regions = false;
-    bundle.result_has_declared_lifetimes = true;
-    bundle.result_is_structural = true;
-    bundle.result_has_borrowed_storage = true;
-    bundle.result_group_count = 1u64;
-    bundle.result_keeps_input = true;
-    bundle.result_preserves_storage = true;
-    bundle.result_provider_anchors[0u64] = |boundary_results|::ProviderAnchorRow {
-        kind: |boundary_results|::ORIGIN_PARAM,
-        position: 1u64,
-        path_hash: 200u64,
-        access: |boundary_results|::ACCESS_SHARED_BORROW
-    };
-    bundle.result_provider_anchor_count = 1u64;
-    bundle.result_provider_origins[0u64] = |boundary_results|::ProviderOriginRow {
-        kind: |boundary_results|::ORIGIN_PARAM,
-        position: 1u64,
-        path_hash: 200u64
-    };
-    bundle.result_provider_origin_count = 1u64;
-    bundle.result_output_access = |boundary_results|::ACCESS_SHARED_BORROW;
-
-    bundle
-}
-
-machine valid_package_and_supply_bundle(
-) -> |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle {
-    mutable bundle: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle;
-
-    // 1. packages: valid package schema (record 10, witness 100), opening (witness 200), site.
-    bundle.catalog_types[0u64] = |package_catalog|::TypeMeta {
-        id: 10u64,
-        shape_kind: |package_catalog|::SHAPE_RECORD,
-        has_cleanup: false,
-        has_requires: false
-    };
-    bundle.catalog_types[1u64] = |package_catalog|::TypeMeta {
-        id: 100u64,
-        shape_kind: |package_catalog|::SHAPE_OPAQUE,
-        has_cleanup: false,
-        has_requires: false
-    };
-    bundle.catalog_types[2u64] = |package_catalog|::TypeMeta {
-        id: 200u64,
-        shape_kind: |package_catalog|::SHAPE_OPAQUE,
-        has_cleanup: false,
-        has_requires: false
-    };
-    bundle.catalog_type_count = 3u64;
-    bundle.catalog_schemas[0u64] = |package_catalog|::PackageSchemaRow { record: 10u64, witnesses_start: 0u64, witnesses_len: 1u64 };
-    bundle.catalog_schema_count = 1u64;
-    bundle.catalog_openings[0u64] = |package_catalog|::PackageOpeningRow {
-        machine_id: 1u64,
-        record: 10u64,
-        subject_type: 10u64,
-        witnesses_start: 1u64,
-        witnesses_len: 1u64
-    };
-    bundle.catalog_opening_count = 1u64;
-    bundle.catalog_sites[0u64] = |package_catalog|::PackageSiteRow {
-        machine_id: 1u64,
-        operation_id: 5u64,
-        event_kind: |package_catalog|::EVENT_PROJECT,
-        opening_index: 0u64,
-        projected_kind: |package_catalog|::PROJ_OWNER,
-        projected_id: 1u64
-    };
-    bundle.catalog_site_count = 1u64;
-    bundle.catalog_witness_ids[0u64] = 100u64;
-    bundle.catalog_witness_ids[1u64] = 200u64;
-    bundle.catalog_witness_id_count = 2u64;
-    bundle.catalog_opened_witnesses[0u64] = 200u64;
-    bundle.catalog_opened_witness_count = 1u64;
-    bundle.catalog_subst_pairs[0u64] = |package_catalog|::TypePair { formal: 200u64, actual: 200u64 };
-    bundle.catalog_subst_pair_count = 1u64;
-    bundle.catalog_op_checks[0u64] = |package_catalog|::OperationCheckRow {
-        machine_id: 1u64,
-        operation_id: 5u64,
-        is_establish_record: false,
-        result_type: 10u64,
-        is_call_machine: false,
-        callee_id: 0u64,
-        callee_uses_abstract_witness: false,
-        terminator_enters_package: false
-    };
-    bundle.catalog_op_check_count = 1u64;
-
-    // 2. package-construction: valid witness tuple, owned field init, checked package store.
-    bundle.construction_schema_witness_count = 1u64;
-    bundle.construction_witnesses[0u64] = 200u64;
-    bundle.construction_witness_resolved[0u64] = true;
-    bundle.construction_witness_count = 1u64;
-    bundle.construction_abstract_types[0u64] = 200u64;
-    bundle.construction_abstract_type_count = 1u64;
-    bundle.construction_openings[0u64] = |package_construction|::OpeningWitnessRow { machine_id: 1u64, witness_type: 200u64 };
-    bundle.construction_opening_count = 1u64;
-    bundle.construction_machine_id = 1u64;
-    bundle.construction_declared_fields[0u64] = |package_construction|::DeclaredFieldRow {
-        field_id: 1u64,
-        is_erased: false,
-        uses_repacked_witness: true,
-        nominal_uses_witness: true
-    };
-    bundle.construction_declared_field_count = 1u64;
-    bundle.construction_supplied_inits[0u64] = |package_construction|::SuppliedInitRow {
-        field_id: 1u64,
-        kind: |package_construction|::INIT_STRUCTURAL,
-        access: |package_construction|::ACCESS_OWNED,
-        path_empty: true,
-        has_producer_type: true,
-        substitution_admits: true,
-        has_opening_origin: true,
-        contributor_has_witness: true,
-        same_storage_version: true
-    };
-    bundle.construction_supplied_init_count = 1u64;
-    bundle.construction_checked_store = |package_checked_store|::CheckedStoreInput {
-        op_kind: |package_checked_store|::STORE_OP_STRUCTURAL,
-        structural_value_owned_whole: true,
-        scalar_is_callable_no_range: false,
-        field_present_non_erased: true,
-        has_explicit_field: true,
-        explicit_field_matches: true,
-        path_tail_field_matches: true,
-        same_storage_at_parent: true,
-        parent_enters_package: false,
-        has_projected_source: true,
-        source_kind: |package_checked_store|::PROJ_DESCRIPTOR,
-        source_record_matches: true,
-        source_witnesses_match: true,
-        same_storage_version: true,
-        field_uses_any_witness: true,
-        substitution_admits: true
-    };
-
-    // 3. package-field-paths: matching actual/public record field walk and uniform array quals.
-    bundle.field_path_types[0u64] = |package_field_paths|::TypeDecl {
-        id: 1u64,
-        shape: |package_field_paths|::SHAPE_RECORD,
-        decl_identity: 50u64,
-        fields_start: 0u64,
-        fields_len: 1u64,
-        elem_type: 0u64,
-        array_len: 0u64
-    };
-    bundle.field_path_types[1u64] = |package_field_paths|::TypeDecl {
-        id: 2u64,
-        shape: |package_field_paths|::SHAPE_SCALAR,
-        decl_identity: 51u64,
-        fields_start: 0u64,
-        fields_len: 0u64,
-        elem_type: 0u64,
-        array_len: 0u64
-    };
-    bundle.field_path_type_count = 2u64;
-    bundle.field_path_fields[0u64] = |package_field_paths|::FieldDecl {
-        field_id: 1u64,
-        decl_identity: 60u64,
-        relevance: 1u8,
-        is_erased: false,
-        is_structural: false,
-        structural_type: 2u64
-    };
-    bundle.field_path_field_count = 1u64;
-    bundle.field_path_actual_id = 1u64;
-    bundle.field_path_public_id = 1u64;
-    bundle.field_path_array_len = 4u64;
-    bundle.field_path_array_quals[0u64] = |package_field_paths|::ProjectedQual {
-        starts_with_fixed_index: false,
-        fixed_index: 0u64,
-        domain_bit: 1u64
-    };
-    bundle.field_path_array_qual_count = 1u64;
-
-    // 4. package-opening: valid owned owner projection, valid opened arg, witness & version preserved.
-    bundle.opening_projection = |package_opening|::ProjectionCheckInput {
-        op_kind: |package_opening|::PROJ_OP_MOVE,
-        move_source_is_owned: true,
-        tail_identity_matches: true,
-        same_storage_at_parent: true,
-        result_is_callable_scalar: false,
-        result_is_shared_ref: false,
-        public_uses_witness: true,
-        has_structural_result: true,
-        substitution_admits: true
-    };
-    bundle.opening_invocation_arg = |package_opening|::OpenedInvocationArg {
-        formal_nominal_uses_witness: true,
-        formal_is_direct_witness: false,
-        formal_access: |package_opening|::ACCESS_OWNED,
-        arg_access: |package_opening|::ACCESS_OWNED,
-        arg_path_empty: true,
-        arg_place_type_matches: true,
-        owner_origin_matches: true,
-        parent_same_storage: true,
-        field_substitution_admits: true,
-        subject_ref_found: false,
-        subject_ref_matches_witness: false,
-        subject_ref_access: |package_opening|::ACCESS_OWNED
-    };
-    bundle.opening_witness_preserve_op = |package_versions|::WitnessPreserveOp {
-        is_field_store_op: true,
-        subject_path_static: true,
-        in_package_sites: true,
-        site_is_matching_store: true,
-        is_scalar_field_store: true,
-        dest_matches_subject: true,
-        field_is_ordinary_scalar: true,
-        field_needs_opening: false
-    };
-    bundle.opening_same_block = true;
-    bundle.opening_read_ordinal = 1u32;
-    bundle.opening_use_ordinal = 3u32;
-    bundle.opening_between_ops[0u64] = |package_versions|::BetweenOpRow {
-        kind: |package_versions|::BETWEEN_TRIVIAL_READ_OR_CONST,
-        envelope_pure_sync: true,
-        arity_matches: true,
-        same_opening: true,
-        has_witness_formal: false,
-        all_args_safe: true
-    };
-    bundle.opening_between_op_count = 1u64;
-
-    // 5. package-restoration: valid opened field access, resolved local mutable home & write origins.
-    bundle.restoration_field_opening = |restoration_fields|::FieldOpeningInput {
-        has_package_schema: true,
-        field_kind: |restoration_fields|::FIELD_STRUCTURAL,
-        callable_contract_present: false,
-        structural_type_found: true,
-        structural_is_copyable: false,
-        structural_is_reference: false,
-        uses_any_witness: true
-    };
-    bundle.restoration_schemas_empty = false;
-    bundle.restoration_is_release_ref_hidden_field = false;
-    bundle.restoration_event_kind = |restoration_fields|::EVENT_PROJECT;
-    bundle.restoration_has_checked_store_type = true;
-    bundle.restoration_storage_uses[0u64] = |restoration_fields|::StorageUseRow {
-        kind: |restoration_fields|::USE_PROJECTION,
-        enters_package: true,
-        matches_tested_invoke_arg: false,
-        canonical_enters_opening_field: false
-    };
-    bundle.restoration_storage_use_count = 1u64;
-    bundle.restoration_path_empty = false;
-    bundle.restoration_has_hidden_member = true;
-    bundle.restoration_member_access = |restoration_homes|::ACCESS_MUTABLE_BORROW;
-    bundle.restoration_member_has_runtime_index = false;
-    bundle.restoration_member_record = 10u64;
-    bundle.restoration_establish_sites[0u64] = |restoration_homes|::EstablishSiteRow {
-        is_establish_record: true,
-        result_record_type: 10u64,
-        has_checked_field: true,
-        has_matching_arg: true,
-        initializer_matches_pending: true
-    };
-    bundle.restoration_establish_site_count = 1u64;
-    bundle.restoration_path_ends_with_referent = true;
-    bundle.restoration_carrier_has_field_tail = true;
-    bundle.restoration_location_root = 3u64;
-    bundle.restoration_call_write_args[0u64] = |restoration_homes|::CallWriteArgRow {
-        arg_place: 3u64,
-        arg_access: |restoration_homes|::ACCESS_MUTABLE_BORROW,
-        direct_path_covers_package: true,
-        is_mutable_elem_view: false,
-        backing_place: 0u64,
-        backing_path_covers_package: false
-    };
-    bundle.restoration_call_write_arg_count = 1u64;
-    bundle.restoration_homes_found = true;
-    bundle.restoration_any_home_runtime_index = false;
-
-    // 6. package-subjects-and-owned: opening producer write traced to opening 0.
-    bundle.owned_write_spec = |package_owned|::OwnedWriteSpec {
-        op_kind: |package_owned|::OP_MOVE_VALUE,
-        is_owner_opening_producer: true,
-        opening_index: 0u64,
-        producer_op: 5u64,
-        call_mut_whole_place: false,
-        call_arg_place: 0u64,
-        dest_place: 2u64,
-        dest_type: 10u64,
-        dest_is_established_local: true,
-        store_has_field: false,
-        store_path_empty: true,
-        input_place: 1u64,
-        input_type: 10u64,
-        input_access: |package_owned|::ACCESS_OWNED,
-        input_path_empty: true
-    };
-    bundle.owned_reach_links[0u64] = |package_owned|::ReachLink {
-        source_count: 1u64,
-        src_kind: |package_owned|::WRITE_OPENING,
-        a: 0u64,
-        b: 5u64
-    };
-    bundle.owned_start_place = 0u64;
-    bundle.owned_start_cut = 0u64;
-    bundle.owned_expected_opening_index = 0u64;
-
-    // 7. package-witnesses: build witness binders, valid witness use, opened witness binding & store.
-    bundle.witness_schemas[0u64] = |package_witnesses|::SchemaRow { record: 10u64, witness_start: 0u64, witness_len: 1u64 };
-    bundle.witness_schema_count = 1u64;
-    bundle.witness_openings[0u64] = |package_witnesses|::OpeningRow {
-        machine: 1u64,
-        record: 10u64,
-        witness_start: 1u64,
-        witness_len: 1u64
-    };
-    bundle.witness_opening_count = 1u64;
-    bundle.witness_pool[0u64] = 100u64;
-    bundle.witness_pool[1u64] = 200u64;
-    bundle.witness_pool_count = 2u64;
-    bundle.witness_use_opening_index = 0u64;
-    bundle.witness_use_operation_id = 5u64;
-    bundle.witness_use_copy_observed = true;
-    bundle.witness_opened_list[0u64] = 200u64;
-    bundle.witness_opened_list_count = 1u64;
-    bundle.witness_known_types[0u64] = 10u64;
-    bundle.witness_known_types[1u64] = 200u64;
-    bundle.witness_known_type_count = 2u64;
-    bundle.witness_required_params[0u64] = 200u64;
-    bundle.witness_supplied_params[0u64] = 200u64;
-    bundle.witness_param_count = 1u64;
-    bundle.witness_store_check = |package_witnesses|::StoreCheckInput {
-        has_selected_field: true,
-        selected_field: 1u64,
-        declared_field: 1u64,
-        declared_identity: 60u64,
-        path_len: 1u64,
-        last_segment_is_field: true,
-        last_segment_identity: 60u64,
-        source_record: 10u64,
-        opened_record: 10u64,
-        same_witnesses: true,
-        same_storage_version: true,
-        uses_any_witness: true,
-        substitution_admits: true
-    };
-
-    // 8. supply-contracts: acyclic service hierarchy, valid contract mask, authorized exact issuer.
-    bundle.supply_services[0u64] = |supply_services|::ServiceDeclRow { service_id: 1u32, parents_mask: 0u64 };
-    bundle.supply_services[1u64] = |supply_services|::ServiceDeclRow { service_id: 2u32, parents_mask: 1u64 };
-    bundle.supply_service_count = 2u64;
-    bundle.supply_contract_mask = 3u64;
-    bundle.supply_call_edges[0u64] = |supply_services|::CallEdgeRow { caller_idx: 0u64, callee_idx: 1u64 };
-    bundle.supply_call_edge_count = 1u64;
-    bundle.supply_machine_count = 2u64;
-    bundle.supply_machine_initial_rows[0u64] = 1u64;
-    bundle.supply_machine_initial_rows[1u64] = 3u64;
-    bundle.supply_declaration = |supply_issuance|::CheckedMachineDeclRow {
-        machine_id: 1u32,
-        has_declaration: true,
-        callable_identity: 90u32,
-        callable_evidence_identity: 90u32,
-        semantic_declaration_id: 50u32,
-        has_specialization: false,
-        template_callable_identity: 0u32,
-        template_callable_nonempty: false,
-        template_semantic_declaration_id: 0u32
-    };
-    bundle.supply_issuance_route = |supply_issuance|::IssuanceRouteRow {
-        kind: |supply_issuance|::ROUTE_EXACT_MACHINE,
-        issuer_declaration_id: 50u32,
-        target_identity: 90u32
-    };
-    bundle.supply_conformance_count = 0u64;
-    bundle.supply_candidate_count = 0u64;
-
-    // 9. supply-packages-and-issuance: authorized issuer route, valid formal mapping, traceable owned origin.
-    bundle.supply_route_check = |supply_package_issuance|::IssuerRouteCheck {
-        route_kind: 0u64,
-        issuer_identity: 50u64,
-        route_target_identity: 90u64,
-        machine_semantic_decl: 50u64,
-        machine_callable_id: 90u64,
-        has_specialization: false,
-        template_callable_id: 0u64,
-        template_semantic_decl: 0u64,
-        template_text_non_empty: false,
-        evidence_matches: false,
-        closed_conformance_matches: false,
-        provider_candidate_matches: false
-    };
-    bundle.supply_formal_rows[0u64] = |supply_package_issuance|::FormalParamRow {
-        boundary_index: 0u64,
-        candidate_index: 0u64,
-        boundary_place: 1u64,
-        boundary_type: 10u64,
-        boundary_position: 0u64,
-        actual_type: 10u64,
-        actual_position: 0u64
-    };
-    bundle.supply_formal_row_count = 1u64;
-    bundle.supply_result_place = 2u64;
-    bundle.supply_boundary_result_type = 11u64;
-    bundle.supply_actual_result_type = 11u64;
-    bundle.supply_owned_nodes[0u64] = |supply_owned|::OwnedOriginNode { kind: 1u64, opening_or_prev_place: 7u64 };
-    bundle.supply_owned_node_count = 1u64;
-    bundle.supply_owned_start_place = 1u64;
-
-    bundle
-}
-
-machine valid_membership_and_content_bundle(
-) -> |membership_and_content_verifier|::MembershipAndContentVerificationBundle {
-    mutable bundle: |membership_and_content_verifier|::MembershipAndContentVerificationBundle;
-
-    // 1. membership-contracts: matching structural result binding, bound fact, restored mutable borrow.
-    bundle.contract_formal_result = |membership_contracts|::SubjectBinding {
-        kind: |membership_contracts|::BIND_STRUCTURAL,
-        formal_id: 1u64,
-        carrier_id: 10u64,
-        actual_id: 2u64
-    };
-    bundle.contract_actual_result = |membership_contracts|::SubjectBinding {
-        kind: |membership_contracts|::BIND_STRUCTURAL,
-        formal_id: 1u64,
-        carrier_id: 10u64,
-        actual_id: 2u64
-    };
-    bundle.contract_fact_row = |membership_contracts|::ContractRow {
-        kind: |membership_contracts|::ROW_STRUCTURAL,
-        root_id: 1u64,
-        version: |membership_contracts|::VER_CURRENT,
-        subject_carrier_id: 10u64,
-        domain_id: 1u64
-    };
-    bundle.contract_domains[0u64] = |membership_contracts|::DomainCarrier {
-        kind: |membership_contracts|::DOM_STRUCTURAL,
-        domain_id: 1u64,
-        carrier_id: 10u64
-    };
-    bundle.contract_domain_count = 1u64;
-    bundle.contract_resolved_tip_carrier = 10u64;
-    bundle.contract_mutable_pairs[0u64] = |membership_contracts|::MutableParamPair {
-        formal_access: |membership_contracts|::ACCESS_MUTABLE,
-        actual_access: |membership_contracts|::ACCESS_MUTABLE,
-        actual_place: 3u64,
-        actual_path_start: 0u64,
-        actual_path_len: 0u64,
-        whole_start: 0u64,
-        whole_len: 1u64,
-        proj_start: 0u64,
-        proj_len: 0u64
-    };
-    bundle.contract_mutable_pair_count = 1u64;
-    bundle.contract_whole_pool[0u64] = 1u64;
-    bundle.contract_whole_pool_count = 1u64;
-
-    // 2. membership-promises: exact issuer establishes result, normal refinement satisfied, domain supplies.
-    bundle.promise_domains[0u64] = |membership_promises|::DomainDecl {
-        kind: |membership_promises|::DOM_STRUCTURAL,
-        id: 12u64,
-        has_establishment_routes: true,
-        has_required_memberships: false,
-        complete_predicate_theory: true,
-        predicate_is_truth: true,
-        has_byte_predicate: false,
-        has_content_projection: false,
-        content_projection_id: 0u64,
-        exact_issuer_machine_id: 7u64,
-        authorizes_boundary_id: 0u64
-    };
-    bundle.promise_domain_count = 1u64;
-    bundle.promise_machine_id = 7u64;
-    bundle.promise_result_spec = |membership_promises|::MachineResultSpec { kind: |membership_promises|::RESULT_STRUCTURAL, id: 1u64 };
-    bundle.promise_candidate = |membership_promises|::CandidatePromiseRow {
-        machine_id: 7u64,
-        is_result: true,
-        subject_kind: |membership_promises|::SUBJ_STORAGE,
-        subject_id: 1u64,
-        version: |membership_promises|::VER_CURRENT,
-        is_whole_location: true,
-        needs_projection_evidence: false,
-        domain_kind: |membership_promises|::DOM_STRUCTURAL,
-        domain_id: 12u64,
-        from_boundary_id: 0u64
-    };
-    let refinement_fact: |membership_promises|::RefinementFact = |membership_promises|::RefinementFact {
-        is_result: true,
-        subject_kind: |membership_promises|::SUBJ_STORAGE,
-        subject_id: 1u64,
-        domain_kind: |membership_promises|::DOM_STRUCTURAL,
-        domain_id: 12u64,
-        has_case_projection: false
-    };
-    bundle.promise_required_facts[0u64] = refinement_fact;
-    bundle.promise_required_fact_count = 1u64;
-    bundle.promise_selected_explicit[0u64] = refinement_fact;
-    bundle.promise_selected_explicit_count = 1u64;
-    bundle.promise_selected_declared[0u64] = refinement_fact;
-    bundle.promise_selected_declared_count = 1u64;
-    bundle.promise_domain_edges[0u64] = |membership_promises|::DomainEdge {
-        domain_kind: |membership_promises|::DOM_STRUCTURAL,
-        from_id: 13u64,
-        req_id: 12u64
-    };
-    bundle.promise_domain_edge_count = 1u64;
-    bundle.promise_actual_domain_id = 13u64;
-    bundle.promise_required_domain_id = 12u64;
-
-    // 3. membership-state: clean location transport, own-carrier rewrite, non-overlapping write preserves fact.
-    let field_zero: |membership_state|::PathSeg = |membership_state|::PathSeg { kind: |membership_state|::SEG_FIELD, id: 0u32 };
-    let field_one: |membership_state|::PathSeg = |membership_state|::PathSeg { kind: |membership_state|::SEG_FIELD, id: 1u32 };
-    let referent_seg: |membership_state|::PathSeg = |membership_state|::PathSeg { kind: |membership_state|::SEG_REFERENT, id: 0u32 };
-    bundle.state_location = |membership_state|::LocPath {
-        root: 1u32,
-        len: 1u64,
-        s0: field_zero,
-        s1: field_zero,
-        s2: field_zero,
-        s3: field_zero
-    };
-    bundle.state_source_location = |membership_state|::LocPath {
-        root: 1u32,
-        len: 0u64,
-        s0: field_zero,
-        s1: field_zero,
-        s2: field_zero,
-        s3: field_zero
-    };
-    bundle.state_destination_location = |membership_state|::LocPath {
-        root: 2u32,
-        len: 0u64,
-        s0: field_zero,
-        s1: field_zero,
-        s2: field_zero,
-        s3: field_zero
-    };
-    bundle.state_referent_location = |membership_state|::LocPath {
-        root: 2u32,
-        len: 1u64,
-        s0: referent_seg,
-        s1: field_zero,
-        s2: field_zero,
-        s3: field_zero
-    };
-    bundle.state_written_location = |membership_state|::LocPath {
-        root: 2u32,
-        len: 0u64,
-        s0: field_zero,
-        s1: field_zero,
-        s2: field_zero,
-        s3: field_zero
-    };
-    bundle.state_dep_pool[0u64] = |membership_state|::DepItem {
-        kind: |membership_state|::DEP_VALUE_IMAGE,
-        loc: |membership_state|::LocPath {
-            root: 2u32,
-            len: 1u64,
-            s0: field_zero,
-            s1: field_zero,
-            s2: field_zero,
-            s3: field_zero
-        },
-        is_private: false
-    };
-    bundle.state_dep_pool_count = 1u64;
-    bundle.state_fact_entry = |membership_state|::FactEntry {
-        subj_kind: |membership_state|::SUBJ_STORAGE_CURRENT,
-        subj_id: 2u32,
-        domain_kind: |membership_state|::DOM_STRUCTURAL,
-        domain_id: 12u32,
-        deps_known: true,
-        deps_mask: 1u64
-    };
-    bundle.state_writes[0u64] = |membership_state|::LocPath {
-        root: 3u32,
-        len: 1u64,
-        s0: field_one,
-        s1: field_zero,
-        s2: field_zero,
-        s3: field_zero
-    };
-    bundle.state_write_count = 1u64;
-    bundle.state_unknown_writes = false;
-
-    // 4. membership-validation: strictly canonical roster and dense 1-based structural domains.
-    bundle.validation_roster[0u64] = |membership_validation|::RosterRow {
-        subject_kind: 0u8,
-        subject_id: 1u64,
-        domain_kind: 1u8,
-        domain_id: 1u64
-    };
-    bundle.validation_roster[1u64] = |membership_validation|::RosterRow {
-        subject_kind: 0u8,
-        subject_id: 2u64,
-        domain_kind: 1u8,
-        domain_id: 2u64
-    };
-    bundle.validation_roster_count = 2u64;
-    bundle.validation_domains[0u64] = |membership_validation|::DomainDeclRow { id: 1u64, carrier_id: 10u64 };
-    bundle.validation_domains[1u64] = |membership_validation|::DomainDeclRow { id: 2u64, carrier_id: 20u64 };
-    bundle.validation_domain_count = 2u64;
-    bundle.validation_target_domain_id = 2u64;
-
-    // 5. content-intervals-and-quotients: [0, 8) partitioned into [0, 4) and [4, 8), valid quotient rep & carrier.
-    bundle.interval_inputs[0u64] = |content_intervals|::HalfOpenInterval { start: 0u64, end: 8u64 };
-    bundle.interval_input_count = 1u64;
-    bundle.interval_outputs[0u64] = |content_intervals|::HalfOpenInterval { start: 0u64, end: 4u64 };
-    bundle.interval_outputs[1u64] = |content_intervals|::HalfOpenInterval { start: 4u64, end: 8u64 };
-    bundle.interval_output_count = 2u64;
-    bundle.quotient_rep_check = |quotient_reps|::QuotientRepCheck {
-        quotient_id: 10u64,
-        carrier_id: 20u64,
-        quotient_declared_carrier: 20u64,
-        has_formation_decl: true,
-        has_formation_relation: true,
-        same_shape: true,
-        same_scalar_restriction: true,
-        same_descriptor_cleanup: true,
-        same_owns_linear_claim: true,
-        same_no_code_affine_cleanup: true
-    };
-    bundle.quotient_carrier_owns_linear = false;
-    bundle.quotient_carrier_kind = 1u64;
-    bundle.quotient_carrier_has_custody_field = false;
-
-    // 6. content-quotient-opacity: non-opaque leaf projection, valid window, legal transport move, non-opaque case.
-    bundle.opacity_nodes[0u64] = |quotient_opacity|::QuotientTypeNode {
-        present: true,
-        is_opaque_quotient: false,
-        shape_kind: |quotient_opacity|::SHAPE_FIXED_ARRAY,
-        child_start: 0u64,
-        child_end: 0u64
-    };
-    bundle.opacity_nodes[1u64] = |quotient_opacity|::QuotientTypeNode {
-        present: true,
-        is_opaque_quotient: true,
-        shape_kind: |quotient_opacity|::SHAPE_LEAF,
-        child_start: 0u64,
-        child_end: 0u64
-    };
-    bundle.opacity_node_count = 2u64;
-    bundle.opacity_edge_count = 0u64;
-    bundle.opacity_source_id = 0u64;
-    bundle.opacity_segment_kind = |quotient_opacity|::SEG_ORDINARY;
-    bundle.opacity_view_target_id = 0u64;
-    bundle.opacity_window_tip_id = 0u64;
-    bundle.opacity_op_spec = |quotient_opacity|::OpOpacityCheckSpec {
-        op_kind: |quotient_opacity|::OP_MOVE_VALUE,
-        has_result: true,
-        result_type_id: 1u64,
-        result_is_opaque: true,
-        has_tip: true,
-        tip_type_id: 1u64,
-        tip_is_opaque: true,
-        has_copy_adaptation: false,
-        projection_tip_is_representation_quotient: false
-    };
-    bundle.opacity_case_has_tip = true;
-    bundle.opacity_case_tip_is_opaque = false;
-
-    // 7. content-forwarding-and-shape: clean forwarding body, disjoint owned operands, covered result memberships.
-    bundle.forwarding_law = |content_forwarding|::ContentLaw {
-        algebra: 1u64,
-        left: |content_forwarding|::ContentLawSide {
-            is_projection: true,
-            projection: 7u64,
-            root_place: 1u64,
-            version: 0u64,
-            path_tag: 10u64,
-            has_case_step: false
-        },
-        right: |content_forwarding|::ContentLawSide {
-            is_projection: true,
-            projection: 7u64,
-            root_place: 2u64,
-            version: 1u64,
-            path_tag: 10u64,
-            has_case_step: false
-        }
-    };
-    bundle.forwarding_result_place = 2u64;
-    bundle.forwarding_formal_is_owned = true;
-    bundle.forwarding_entry_claims[0u64] = |content_forwarding|::EntryClaimRow {
-        claim: 99u64,
-        input_place: 1u64,
-        path_tag: 10u64,
-        projection: 7u64,
-        algebra: 1u64,
-        owned_entry_matches: true
-    };
-    bundle.forwarding_entry_claim_count = 1u64;
-    bundle.forwarding_ops[0u64] = |content_forwarding|::ForwardingOp {
-        kind: 1u64,
-        has_structural_result: true,
-        all_structural_args_owned: true
-    };
-    bundle.forwarding_op_count = 1u64;
-    bundle.forwarding_blocks[0u64] = |content_forwarding|::ForwardingBlockTerm {
-        kind: 1u64,
-        has_invoked_cleanup: false,
-        has_unique_returned_claim_at_path: true,
-        returned_single_root_claim: 99u64
-    };
-    bundle.forwarding_block_count = 1u64;
-    bundle.shape_source_operand = |content_shape|::OperandArg {
-        place: 1u64,
-        access_owned: true,
-        path_len: 1u64,
-        seg0: 1u64,
-        seg1: 0u64
-    };
-    bundle.shape_parent_operands[0u64] = |content_shape|::OperandArg {
-        place: 1u64,
-        access_owned: true,
-        path_len: 1u64,
-        seg0: 2u64,
-        seg1: 0u64
-    };
-    bundle.shape_parent_operand_count = 1u64;
-    bundle.shape_result_place = 2u64;
-    bundle.shape_inherited_memberships[0u64] = |content_shape|::PathMembership { path_tag: 10u64, domain: 12u64 };
-    bundle.shape_inherited_count = 1u64;
-    bundle.shape_derived_count = 0u64;
-    bundle.shape_declared_memberships[0u64] = |content_shape|::PathMembership { path_tag: 10u64, domain: 12u64 };
-    bundle.shape_declared_count = 1u64;
-
-    // 8. closed-conformances: non-generic schema, matching row coverage, pure clause, matched effects.
-    bundle.conformance_schema_kind = |closed_conformances|::SCHEMA_NONGENERIC;
-    bundle.conformance_lifetime_param_count = 0u32;
-    bundle.conformance_param_kind_count = 0u64;
-    bundle.conformance_schema_id = 1u32;
-    bundle.conformance_expected_realization = 44u64;
-    bundle.conformance_rows[0u64] = |closed_conformances|::SchemaRowSummary {
-        schema_id: 1u32,
-        tuple_key: 0u64,
-        tuple_empty: true,
-        realization_id: 44u64
-    };
-    bundle.conformance_row_count = 1u64;
-    bundle.conformance_clause_purity = |closed_conformances|::ClausePurityFlags {
-        terminates: true,
-        declared_reach_empty: true,
-        declared_crash_empty: true,
-        sync_entries_empty: true,
-        may_suspend: false,
-        may_block: false,
-        requires_empty: true,
-        source_requires_empty: true,
-        membership_requires_empty: true,
-        entry_claims_empty: true,
-        content_claims_empty: true,
-        erased_proof_empty: true,
-        erased_scalar_empty: true,
-        published_writes_empty: true
-    };
-    bundle.conformance_selected_effects = |closed_conformances|::SelectedEffectsFlags {
-        has_declared_reach: true,
-        reach_matches_body: true,
-        has_declared_sync: true,
-        sync_matches_body: true,
-        has_declared_crash: true,
-        crash_matches_body: true,
-        deferred_invocations_match: true
-    };
-
-    // 9. closed-predicates: closed integer inequality 3u64 < 10u64 evaluates to TRI_TRUE.
-    bundle.predicate_scalars[0u64] = |predicate_budget|::ScalarNode {
-        kind: |predicate_budget|::SCALAR_INT,
-        type_kind: |predicate_integer|::SCALAR_TYPE_UINT,
-        bit_width: 64u16,
-        bool_val: false,
-        int_neg: false,
-        val_lo: 3u64,
-        val_hi: 0u64,
-        wide_bits: 0u64,
-        left: 0u32,
-        right: 0u32,
-        path_len: 0u32
-    };
-    bundle.predicate_scalars[1u64] = |predicate_budget|::ScalarNode {
-        kind: |predicate_budget|::SCALAR_INT,
-        type_kind: |predicate_integer|::SCALAR_TYPE_UINT,
-        bit_width: 64u16,
-        bool_val: false,
-        int_neg: false,
-        val_lo: 10u64,
-        val_hi: 0u64,
-        wide_bits: 0u64,
-        left: 0u32,
-        right: 0u32,
-        path_len: 0u32
-    };
-    bundle.predicate_scalar_count = 2u64;
-    bundle.predicate_props[0u64] = |predicate_budget|::PropNode {
-        kind: |predicate_budget|::PROP_SCALAR_LT,
-        cmp_kind: 0u8,
-        format: 0u8,
-        left: 0u32,
-        right: 1u32,
-        extra_a: 0u32,
-        extra_b: 0u32
-    };
-    bundle.predicate_prop_count = 1u64;
-    bundle.predicate_prop_child_count = 0u64;
-    bundle.predicate_root_id = 0u32;
-
-    // 10. closed-reach: canonical telescope, parent-closed service row, bounded callback reach union.
-    bundle.reach_telescope_kinds[0u64] = |closed_reach|::PARAM_CONST;
-    bundle.reach_telescope_params[0u64] = |closed_reach|::TelescopeParam { kind: |closed_reach|::PARAM_CONST, const_is_canonical: true };
-    bundle.reach_telescope_count = 1u64;
-    bundle.reach_services[0u64] = |closed_reach|::ServiceDecl { id: 1u64, parents_start: 0u64, parents_len: 0u64 };
-    bundle.reach_services[1u64] = |closed_reach|::ServiceDecl { id: 2u64, parents_start: 0u64, parents_len: 1u64 };
-    bundle.reach_service_count = 2u64;
-    bundle.reach_parent_ids[0u64] = 1u64;
-    bundle.reach_parent_id_count = 1u64;
-    bundle.reach_service_row[0u64] = 1u64;
-    bundle.reach_service_row[1u64] = 2u64;
-    bundle.reach_service_row_len = 2u64;
-    bundle.reach_callback_bindings[0u64] = |closed_reach|::CallbackBinding {
-        has_nominal_requirement: true,
-        selected_may_suspend: false,
-        upper_bound_may_suspend: true,
-        selected_may_block: false,
-        upper_bound_may_block: false,
-        selected_trap: false,
-        upper_bound_trap: true,
-        selected_abort: false,
-        upper_bound_abort: false,
-        selected_terminates: true,
-        upper_bound_terminates: true,
-        selected_reach_mask: 2u64,
-        has_upper_bound: true,
-        upper_bound_mask: 3u64
-    };
-    bundle.reach_callback_binding_count = 1u64;
-    bundle.reach_concrete_mask = 1u64;
-    bundle.reach_dependencies[0u64] = 0u64;
-    bundle.reach_dependency_count = 1u64;
-    bundle.reach_called_mask = 1u64;
-    bundle.reach_forwarded_mask = 0u64;
-    bundle.reach_published_ceiling_mask = 3u64;
-
-    bundle
-}
-
-public machine test_cluster1_positive_twin(
-    scratch: @mutable |refusals|::VerifierScratch
+public machine test_envelope_and_reach(
+    scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
     crashes? Trap {
-    let callable_bundle: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
-    match |callables_verifier|::verify_callables_refinement_and_boundary(@callable_bundle, scratch) {
-        |refusals|::ClusterVerifyOutcome::Admitted { summary } -> require_true(summary.verified_subpackage_count == 10u64),
-        |refusals|::ClusterVerifyOutcome::Refused { .. } -> require_true(false)
-    }
-}
-
-public machine test_cluster2_positive_twin(
-    scratch: @mutable |refusals|::VerifierScratch
-)
-    satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
-    let package_bundle: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
-    match |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(@package_bundle, scratch) {
-        |refusals|::ClusterVerifyOutcome::Admitted { summary } -> require_true(summary.verified_subpackage_count == 9u64),
-        |refusals|::ClusterVerifyOutcome::Refused { .. } -> require_true(false)
-    }
-}
-
-public machine test_cluster3_positive_twin(
-    scratch: @mutable |refusals|::VerifierScratch
-)
-    satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
-    let content_bundle: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
-    match |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@content_bundle, scratch) {
-        |refusals|::ClusterVerifyOutcome::Admitted { summary } -> require_true(summary.verified_subpackage_count == 10u64),
-        |refusals|::ClusterVerifyOutcome::Refused { .. } -> require_true(false)
-    }
-}
-
-public machine test_combined_positive_twin_admits_all_29_subpackages(
-    scratch: @mutable |refusals|::VerifierScratch
-)
-    satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
-    let callable_bundle: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
-    let package_bundle: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
-    let content_bundle: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
-
-    match |combined_verifier|::verify_callables_packages_and_content(@callable_bundle, @package_bundle, @content_bundle, scratch) {
-        |refusals|::CombinedVerifyOutcome::Admitted { summary } -> {
-            require_true(summary.callable_subpackages_verified == 10u64);
-            require_true(summary.package_subpackages_verified == 9u64);
-            require_true(summary.content_subpackages_verified == 10u64);
-            require_true(summary.total_subpackages_verified == 29u64);
-            require_true(summary.total_checks_verified > 60u64);
-        },
-        |refusals|::CombinedVerifyOutcome::Refused { .. } -> require_true(false)
-    }
-}
-
-public machine test_cluster1_callable_refinement_and_boundary_negative_twins(
-    scratch: @mutable |refusals|::VerifierScratch
-)
-    satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
-    let package_bundle: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
-    let content_bundle: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
-
-    // 1. Envelope refinement failure: selected suspends when required forbids suspension.
-    mutable bad_envelope: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
+    let valid: |callable_sample|::Fixture = |callable_sample|::sample();
+    require_true(|callable_sample|::check_envelope_and_reach(@valid, scratch) in |refusals|::Verification::Admitted);
+    mutable bad_envelope: |callable_sample|::Fixture = |callable_sample|::sample();
     bad_envelope.envelope_required_flags.suspends = false;
     bad_envelope.envelope_selected_flags.suspends = true;
-    expect_combined_refusal(
-        |combined_verifier|::verify_callables_packages_and_content(@bad_envelope, @package_bundle, @content_bundle, scratch),
-        |refusals|::REFUSAL_CALLABLE_ENVELOPE_REFINEMENT
-    );
-
-    // 2. Unresolved opaque dynamic callable target.
-    mutable bad_reach: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
+    expect_refusal(|callable_sample|::check_envelope_and_reach(@bad_envelope, scratch), |refusals|::REFUSAL_CALLABLE_ENVELOPE_REFINEMENT);
+    mutable bad_reach: |callable_sample|::Fixture = |callable_sample|::sample();
     bad_reach.reachable_sites[0u64].target_kind = |callable_reachable|::TARGET_OPAQUE;
-    expect_cluster_refusal(|callables_verifier|::verify_callables_refinement_and_boundary(@bad_reach, scratch), |refusals|::REFUSAL_CALLABLE_REACH_UNRESOLVED);
+    expect_refusal(|callable_sample|::check_envelope_and_reach(@bad_reach, scratch), |refusals|::REFUSAL_CALLABLE_REACH_UNRESOLVED);
+}
 
-    // 3. Open crash policy refused in callable refinement.
-    mutable bad_refinement: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
+public machine test_refinement_solver_and_terminal(
+    scratch: @mutable |workspace|::VerifierScratch
+)
+    satisfies CallablesPackagesAndContentVerifierTests::run
+    crashes? Trap {
+    let valid: |callable_sample|::Fixture = |callable_sample|::sample();
+    require_true(|callable_sample|::check_refinement_solver_and_terminal(@valid, scratch) in |refusals|::Verification::Admitted);
+    mutable bad_refinement: |callable_sample|::Fixture = |callable_sample|::sample();
     bad_refinement.refinement_sel_crash_policy = |callable_refinement|::CRASH_POLICY_OPEN;
-    expect_cluster_refusal(
-        |callables_verifier|::verify_callables_refinement_and_boundary(@bad_refinement, scratch),
-        |refusals|::REFUSAL_CALLABLE_REFINEMENT_SUBSTITUTION
-    );
-
-    // 4. Solver descriptor contract mismatch.
-    mutable bad_solver: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
+    expect_refusal(|callable_sample|::check_refinement_solver_and_terminal(@bad_refinement, scratch), |refusals|::REFUSAL_CALLABLE_REFINEMENT_SUBSTITUTION);
+    mutable bad_solver: |callable_sample|::Fixture = |callable_sample|::sample();
     bad_solver.solver_sources[0u64].descriptor_contract = 999u64;
-    expect_cluster_refusal(|callables_verifier|::verify_callables_refinement_and_boundary(@bad_solver, scratch), |refusals|::REFUSAL_CALLABLE_SOLVER_MISMATCH);
-
-    // 5. Terminal projection missing boundary declaration.
-    mutable bad_terminal: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
+    expect_refusal(|callable_sample|::check_refinement_solver_and_terminal(@bad_solver, scratch), |refusals|::REFUSAL_CALLABLE_SOLVER_MISMATCH);
+    mutable bad_terminal: |callable_sample|::Fixture = |callable_sample|::sample();
     bad_terminal.terminal_boundary_declared = false;
-    expect_cluster_refusal(
-        |callables_verifier|::verify_callables_refinement_and_boundary(@bad_terminal, scratch),
-        |refusals|::REFUSAL_CALLABLE_TERMINAL_PROJECTION
-    );
+    expect_refusal(|callable_sample|::check_refinement_solver_and_terminal(@bad_terminal, scratch), |refusals|::REFUSAL_CALLABLE_TERMINAL_PROJECTION);
+}
 
-    // 6. Unmatched caller machine identity.
-    mutable bad_caller: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
+public machine test_caller_and_layout(
+    scratch: @mutable |workspace|::VerifierScratch
+)
+    satisfies CallablesPackagesAndContentVerifierTests::run
+    crashes? Trap {
+    let valid: |callable_sample|::Fixture = |callable_sample|::sample();
+    require_true(|callable_sample|::check_caller_and_layout(@valid, scratch) in |refusals|::Verification::Admitted);
+    mutable bad_caller: |callable_sample|::Fixture = |callable_sample|::sample();
     bad_caller.caller_machine_input.route_machine_identity = 999u64;
-    expect_cluster_refusal(|callables_verifier|::verify_callables_refinement_and_boundary(@bad_caller, scratch), |refusals|::REFUSAL_CALLER_MATCH_FAILED);
-
-    // 7. Unauthorized routed domain in caller matching.
-    mutable bad_routed_domain: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
+    expect_refusal(|callable_sample|::check_caller_and_layout(@bad_caller, scratch), |refusals|::REFUSAL_CALLER_MATCH_FAILED);
+    mutable bad_routed_domain: |callable_sample|::Fixture = |callable_sample|::sample();
     bad_routed_domain.caller_domains[0u64].caller_authorized = false;
-    expect_cluster_refusal(
-        |callables_verifier|::verify_callables_refinement_and_boundary(@bad_routed_domain, scratch),
-        |refusals|::REFUSAL_CALLER_UNAUTHORIZED_DOMAIN
-    );
+    expect_refusal(|callable_sample|::check_caller_and_layout(@bad_routed_domain, scratch), |refusals|::REFUSAL_CALLER_UNAUTHORIZED_DOMAIN);
+}
 
-    // 8. Forbidden boundary argument shape (Other >= 5).
-    mutable bad_boundary_access: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
+public machine test_boundary_gates(
+    scratch: @mutable |workspace|::VerifierScratch
+)
+    satisfies CallablesPackagesAndContentVerifierTests::run
+    crashes? Trap {
+    let valid: |callable_sample|::Fixture = |callable_sample|::sample();
+    require_true(|callable_sample|::check_boundary_gates(@valid) in |refusals|::Verification::Admitted);
+    mutable bad_boundary_access: |callable_sample|::Fixture = |callable_sample|::sample();
     bad_boundary_access.boundary_arg_shape_kind = 5u64;
-    expect_cluster_refusal(
-        |callables_verifier|::verify_callables_refinement_and_boundary(@bad_boundary_access, scratch),
-        |refusals|::REFUSAL_BOUNDARY_ACCESS_DENIED
-    );
-
-    // 9. Ambiguous boundary provider choice (two distinct providers).
-    mutable bad_provider: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
+    expect_refusal(|callable_sample|::check_boundary_gates(@bad_boundary_access), |refusals|::REFUSAL_BOUNDARY_ACCESS_DENIED);
+    mutable bad_provider: |callable_sample|::Fixture = |callable_sample|::sample();
     bad_provider.invocation_provider_choices[1u64] = |boundary_invocations|::ProviderChoiceRow { provider_id: 2u32, provider_decl: 20u32 };
     bad_provider.invocation_provider_choice_count = 2u64;
-    expect_cluster_refusal(
-        |callables_verifier|::verify_callables_refinement_and_boundary(@bad_provider, scratch),
-        |refusals|::REFUSAL_BOUNDARY_PROVIDER_CHOICE_AMBIGUOUS
-    );
-
-    // 10. Boundary result lifetime frontier violation (joint spatial + logical regions).
-    mutable bad_frontier: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
+    expect_refusal(|callable_sample|::check_boundary_gates(@bad_provider), |refusals|::REFUSAL_BOUNDARY_PROVIDER_CHOICE_AMBIGUOUS);
+    mutable bad_frontier: |callable_sample|::Fixture = |callable_sample|::sample();
     bad_frontier.result_has_regions = true;
-    expect_cluster_refusal(
-        |callables_verifier|::verify_callables_refinement_and_boundary(@bad_frontier, scratch),
-        |refusals|::REFUSAL_BOUNDARY_RESULT_FRONTIER_INVALID
-    );
+    expect_refusal(|callable_sample|::check_boundary_gates(@bad_frontier), |refusals|::REFUSAL_BOUNDARY_RESULT_FRONTIER_INVALID);
 }
 
-public machine test_cluster2_packages_witnesses_and_supply_negative_twins(
-    scratch: @mutable |refusals|::VerifierScratch
+public machine test_catalog_construction_and_paths(
+    scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
     crashes? Trap {
-    let callable_bundle: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
-    let content_bundle: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
-
-    // 1. Package terminator escapes opened package.
-    mutable bad_site: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
+    let valid: |package_sample|::Fixture = |package_sample|::sample();
+    require_true(|package_sample|::check_catalog_construction_and_paths(@valid, scratch) in |refusals|::Verification::Admitted);
+    mutable bad_site: |package_sample|::Fixture = |package_sample|::sample();
     bad_site.catalog_op_checks[0u64].terminator_enters_package = true;
-    expect_combined_refusal(
-        |combined_verifier|::verify_callables_packages_and_content(@callable_bundle, @bad_site, @content_bundle, scratch),
-        |refusals|::REFUSAL_PACKAGE_SITE_INVALID
-    );
-
-    // 2. Forged/unresolved witness tuple in package construction.
-    mutable bad_witness_tuple: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
+    expect_refusal(|package_sample|::check_catalog_construction_and_paths(@bad_site, scratch), |refusals|::REFUSAL_PACKAGE_SITE_INVALID);
+    mutable bad_witness_tuple: |package_sample|::Fixture = |package_sample|::sample();
     bad_witness_tuple.construction_witness_resolved[0u64] = false;
-    expect_cluster_refusal(
-        |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(@bad_witness_tuple, scratch),
-        |refusals|::REFUSAL_PACKAGE_WITNESS_TUPLE_INVALID
-    );
-
-    // 3. Stale storage version in checked package store.
-    mutable bad_store: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
+    expect_refusal(|package_sample|::check_catalog_construction_and_paths(@bad_witness_tuple, scratch), |refusals|::REFUSAL_PACKAGE_WITNESS_TUPLE_INVALID);
+    mutable bad_store: |package_sample|::Fixture = |package_sample|::sample();
     bad_store.construction_checked_store.same_storage_version = false;
-    expect_cluster_refusal(
-        |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(@bad_store, scratch),
-        |refusals|::REFUSAL_PACKAGE_CHECKED_STORE_INVALID
-    );
-
-    // 4. Disallowed package projection (move source is not owned).
-    mutable bad_opening: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
-    bad_opening.opening_projection.move_source_is_owned = false;
-    expect_cluster_refusal(
-        |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(@bad_opening, scratch),
-        |refusals|::REFUSAL_PACKAGE_OPENING_PROJECTION_DENIED
-    );
-
-    // 5. Unopened field access during package restoration.
-    mutable bad_access: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
-    bad_access.restoration_event_kind = |restoration_fields|::EVENT_NONE;
-    expect_cluster_refusal(
-        |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(@bad_access, scratch),
-        |refusals|::REFUSAL_PACKAGE_FIELD_ACCESS_UNOPENED
-    );
-
-    // 6. Unrestored / unresolved local mutable field home.
-    mutable bad_home: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
-    bad_home.restoration_establish_sites[0u64].initializer_matches_pending = false;
-    expect_cluster_refusal(
-        |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(@bad_home, scratch),
-        |refusals|::REFUSAL_PACKAGE_RESTORATION_HOMES_UNRESOLVED
-    );
-
-    // 7. Untraceable owned package origin.
-    mutable bad_origin: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
-    bad_origin.owned_reach_links[0u64].source_count = 0u64;
-    expect_cluster_refusal(
-        |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(@bad_origin, scratch),
-        |refusals|::REFUSAL_PACKAGE_OWNED_ORIGIN_UNTRACEABLE
-    );
-
-    // 8. Package witness store witness mismatch.
-    mutable bad_witness_store: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
-    bad_witness_store.witness_store_check.same_witnesses = false;
-    expect_cluster_refusal(
-        |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(@bad_witness_store, scratch),
-        |refusals|::REFUSAL_PACKAGE_WITNESS_STORE_INVALID
-    );
-
-    // 9. Cyclic supply service hierarchy.
-    mutable bad_service_cycle: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
-    bad_service_cycle.supply_services[0u64].parents_mask = 2u64;
-    expect_cluster_refusal(
-        |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(@bad_service_cycle, scratch),
-        |refusals|::REFUSAL_SUPPLY_SERVICE_HIERARCHY_INVALID
-    );
-
-    // 10. Unauthorized supply domain issuance route.
-    mutable bad_issuance: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
-    bad_issuance.supply_issuance_route.target_identity = 777u32;
-    expect_cluster_refusal(
-        |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(@bad_issuance, scratch),
-        |refusals|::REFUSAL_SUPPLY_ISSUANCE_UNAUTHORIZED
-    );
-
-    // 11. Mismatched formal places result type in supply package issuance.
-    mutable bad_formal_map: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
-    bad_formal_map.supply_actual_result_type = 99u64;
-    expect_cluster_refusal(
-        |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(@bad_formal_map, scratch),
-        |refusals|::REFUSAL_SUPPLY_FORMAL_PLACES_INVALID
-    );
+    expect_refusal(|package_sample|::check_catalog_construction_and_paths(@bad_store, scratch), |refusals|::REFUSAL_PACKAGE_CHECKED_STORE_INVALID);
 }
 
-public machine test_cluster3_membership_quotients_and_closed_predicates_negative_twins(
-    scratch: @mutable |refusals|::VerifierScratch
+public machine test_opening_restoration_and_owned(
+    scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
     crashes? Trap {
-    let callable_bundle: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
-    let package_bundle: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
+    let valid: |package_sample|::Fixture = |package_sample|::sample();
+    require_true(|package_sample|::check_opening_restoration_and_owned(@valid) in |refusals|::Verification::Admitted);
+    mutable bad_opening: |package_sample|::Fixture = |package_sample|::sample();
+    bad_opening.opening_projection.move_source_is_owned = false;
+    expect_refusal(|package_sample|::check_opening_restoration_and_owned(@bad_opening), |refusals|::REFUSAL_PACKAGE_OPENING_PROJECTION_DENIED);
+    mutable bad_access: |package_sample|::Fixture = |package_sample|::sample();
+    bad_access.restoration_event_kind = |restoration_fields|::EVENT_NONE;
+    expect_refusal(|package_sample|::check_opening_restoration_and_owned(@bad_access), |refusals|::REFUSAL_PACKAGE_FIELD_ACCESS_UNOPENED);
+    mutable bad_home: |package_sample|::Fixture = |package_sample|::sample();
+    bad_home.restoration_establish_sites[0u64].initializer_matches_pending = false;
+    expect_refusal(|package_sample|::check_opening_restoration_and_owned(@bad_home), |refusals|::REFUSAL_PACKAGE_RESTORATION_HOMES_UNRESOLVED);
+    mutable bad_origin: |package_sample|::Fixture = |package_sample|::sample();
+    bad_origin.owned_reach_links[0u64].source_count = 0u64;
+    expect_refusal(|package_sample|::check_opening_restoration_and_owned(@bad_origin), |refusals|::REFUSAL_PACKAGE_OWNED_ORIGIN_UNTRACEABLE);
+}
 
-    // 1. Violated membership promise (wrong issuer machine).
-    mutable bad_promise: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
+public machine test_witnesses_and_supply(
+    scratch: @mutable |workspace|::VerifierScratch
+)
+    satisfies CallablesPackagesAndContentVerifierTests::run
+    crashes? Trap {
+    let valid: |package_sample|::Fixture = |package_sample|::sample();
+    require_true(|package_sample|::check_witnesses_and_supply(@valid, scratch) in |refusals|::Verification::Admitted);
+    mutable bad_witness_store: |package_sample|::Fixture = |package_sample|::sample();
+    bad_witness_store.witness_store_check.same_witnesses = false;
+    expect_refusal(|package_sample|::check_witnesses_and_supply(@bad_witness_store, scratch), |refusals|::REFUSAL_PACKAGE_WITNESS_STORE_INVALID);
+    mutable bad_service_cycle: |package_sample|::Fixture = |package_sample|::sample();
+    bad_service_cycle.supply_services[0u64].parents_mask = 2u64;
+    expect_refusal(|package_sample|::check_witnesses_and_supply(@bad_service_cycle, scratch), |refusals|::REFUSAL_SUPPLY_SERVICE_HIERARCHY_INVALID);
+    mutable bad_issuance: |package_sample|::Fixture = |package_sample|::sample();
+    bad_issuance.supply_issuance_route.target_identity = 777u32;
+    expect_refusal(|package_sample|::check_witnesses_and_supply(@bad_issuance, scratch), |refusals|::REFUSAL_SUPPLY_ISSUANCE_UNAUTHORIZED);
+    mutable bad_formal_map: |package_sample|::Fixture = |package_sample|::sample();
+    bad_formal_map.supply_actual_result_type = 99u64;
+    expect_refusal(|package_sample|::check_witnesses_and_supply(@bad_formal_map, scratch), |refusals|::REFUSAL_SUPPLY_FORMAL_PLACES_INVALID);
+}
+
+public machine test_membership_cluster(
+    scratch: @mutable |workspace|::VerifierScratch
+)
+    satisfies CallablesPackagesAndContentVerifierTests::run
+    crashes? Trap {
+    let valid: |content_sample|::Fixture = |content_sample|::sample();
+    require_true(|content_sample|::check_membership_cluster(@valid, scratch) in |refusals|::Verification::Admitted);
+    mutable bad_promise: |content_sample|::Fixture = |content_sample|::sample();
     bad_promise.promise_machine_id = 99u64;
-    expect_combined_refusal(
-        |combined_verifier|::verify_callables_packages_and_content(@callable_bundle, @package_bundle, @bad_promise, scratch),
-        |refusals|::REFUSAL_MEMBERSHIP_PROMISE_UNESTABLISHED
-    );
-
-    // 2. Violated normal membership refinement (case-projected declaration cannot establish required promise).
-    mutable bad_mem_refine: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
+    expect_refusal(|content_sample|::check_membership_cluster(@bad_promise, scratch), |refusals|::REFUSAL_MEMBERSHIP_PROMISE_UNESTABLISHED);
+    mutable bad_mem_refine: |content_sample|::Fixture = |content_sample|::sample();
     bad_mem_refine.promise_selected_explicit_count = 0u64;
     bad_mem_refine.promise_selected_declared[0u64].has_case_projection = true;
-    expect_cluster_refusal(
-        |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@bad_mem_refine, scratch),
-        |refusals|::REFUSAL_MEMBERSHIP_REFINEMENT_VIOLATED
-    );
-
-    // 3. Membership state invalidated by overlapping write to root 2 field 0.
-    mutable bad_state_write: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
+    expect_refusal(|content_sample|::check_membership_cluster(@bad_mem_refine, scratch), |refusals|::REFUSAL_MEMBERSHIP_REFINEMENT_VIOLATED);
+    mutable bad_state_write: |content_sample|::Fixture = |content_sample|::sample();
     bad_state_write.state_writes[0u64].root = 2u32;
     bad_state_write.state_writes[0u64].s0.id = 0u32;
-    expect_cluster_refusal(
-        |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@bad_state_write, scratch),
-        |refusals|::REFUSAL_MEMBERSHIP_STATE_INVALIDATED
-    );
-
-    // 4. Non-canonical (duplicate) membership roster.
-    mutable bad_roster: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
+    expect_refusal(|content_sample|::check_membership_cluster(@bad_state_write, scratch), |refusals|::REFUSAL_MEMBERSHIP_STATE_INVALIDATED);
+    mutable bad_roster: |content_sample|::Fixture = |content_sample|::sample();
     bad_roster.validation_roster[1u64] = bad_roster.validation_roster[0u64];
-    expect_cluster_refusal(
-        |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@bad_roster, scratch),
-        |refusals|::REFUSAL_MEMBERSHIP_ROSTER_NON_CANONICAL
-    );
-
-    // 5. Unconserved interval partition ([0, 8) -> [0, 4), [4, 7)).
-    mutable bad_partition: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
-    bad_partition.interval_outputs[1u64].end = 7u64;
-    expect_cluster_refusal(
-        |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@bad_partition, scratch),
-        |refusals|::REFUSAL_CONTENT_PARTITION_UNCONSERVED
-    );
-
-    // 6. Opaque quotient leakage via ordinary projection segment on opaque node 1.
-    mutable bad_quotient_proj: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
-    bad_quotient_proj.opacity_source_id = 1u64;
-    expect_cluster_refusal(
-        |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@bad_quotient_proj, scratch),
-        |refusals|::REFUSAL_CONTENT_QUOTIENT_PROJECTION_LEAK
-    );
-
-    // 7. Opaque quotient leakage via case terminator observing opaque quotient.
-    mutable bad_quotient_case: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
-    bad_quotient_case.opacity_case_tip_is_opaque = true;
-    expect_cluster_refusal(
-        |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@bad_quotient_case, scratch),
-        |refusals|::REFUSAL_CONTENT_QUOTIENT_CASE_LEAK
-    );
-
-    // 8. Overlapping owned operands in content shape check.
-    mutable bad_owned_overlap: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
-    bad_owned_overlap.shape_parent_operands[0u64].seg0 = 1u64;
-    expect_cluster_refusal(
-        |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@bad_owned_overlap, scratch),
-        |refusals|::REFUSAL_CONTENT_OWNED_OPERANDS_OVERLAP
-    );
-
-    // 9. Impure closed conformance clause contract (may suspend).
-    mutable bad_conformance: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
-    bad_conformance.conformance_clause_purity.may_suspend = true;
-    expect_cluster_refusal(
-        |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@bad_conformance, scratch),
-        |refusals|::REFUSAL_CLOSED_CLAUSE_IMPURE
-    );
-
-    // 10. Unclosed predicate (SCALAR_OPEN -> TRI_UNKNOWN) refused fail-closed.
-    mutable unclosed_predicate: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
-    unclosed_predicate.predicate_scalars[0u64].kind = |predicate_budget|::SCALAR_OPEN;
-    expect_cluster_refusal(
-        |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@unclosed_predicate, scratch),
-        |refusals|::REFUSAL_CLOSED_PREDICATE_UNCLOSED_OR_FALSE
-    );
-
-    // 11. False closed predicate (10u64 < 3u64 -> TRI_FALSE) refused fail-closed.
-    mutable false_predicate: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
-    false_predicate.predicate_scalars[0u64].val_lo = 10u64;
-    false_predicate.predicate_scalars[1u64].val_lo = 3u64;
-    expect_cluster_refusal(
-        |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@false_predicate, scratch),
-        |refusals|::REFUSAL_CLOSED_PREDICATE_UNCLOSED_OR_FALSE
-    );
-
-    // 12. Closed-reach callback binding exceeds published ceiling.
-    mutable bad_reach_union: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
-    bad_reach_union.reach_published_ceiling_mask = 1u64;
-    expect_cluster_refusal(
-        |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@bad_reach_union, scratch),
-        |refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING
-    );
+    expect_refusal(|content_sample|::check_membership_cluster(@bad_roster, scratch), |refusals|::REFUSAL_MEMBERSHIP_ROSTER_NON_CANONICAL);
 }
 
-public machine test_wired_callables_packages_and_content_verifier_entrypoints(
-    scratch: @mutable |refusals|::VerifierScratch
+public machine test_content_quotients_and_forwarding(
+    scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
     crashes? Trap {
-    let c_bundle: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
-    let p_bundle: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
-    let m_bundle: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
+    let valid: |content_sample|::Fixture = |content_sample|::sample();
+    require_true(|content_sample|::check_content_quotients_and_forwarding(@valid, scratch) in |refusals|::Verification::Admitted);
+    mutable bad_partition: |content_sample|::Fixture = |content_sample|::sample();
+    bad_partition.interval_outputs[1u64].end = 7u64;
+    expect_refusal(|content_sample|::check_content_quotients_and_forwarding(@bad_partition, scratch), |refusals|::REFUSAL_CONTENT_PARTITION_UNCONSERVED);
+    mutable bad_quotient_proj: |content_sample|::Fixture = |content_sample|::sample();
+    bad_quotient_proj.opacity_source_id = 1u64;
+    expect_refusal(|content_sample|::check_content_quotients_and_forwarding(@bad_quotient_proj, scratch), |refusals|::REFUSAL_CONTENT_QUOTIENT_PROJECTION_LEAK);
+    mutable bad_quotient_case: |content_sample|::Fixture = |content_sample|::sample();
+    bad_quotient_case.opacity_case_tip_is_opaque = true;
+    expect_refusal(|content_sample|::check_content_quotients_and_forwarding(@bad_quotient_case, scratch), |refusals|::REFUSAL_CONTENT_QUOTIENT_CASE_LEAK);
+    mutable bad_owned_overlap: |content_sample|::Fixture = |content_sample|::sample();
+    bad_owned_overlap.shape_parent_operands[0u64].seg0 = 1u64;
+    expect_refusal(|content_sample|::check_content_quotients_and_forwarding(@bad_owned_overlap, scratch), |refusals|::REFUSAL_CONTENT_OWNED_OPERANDS_OVERLAP);
+}
 
-    let c_ok: bool = match |combined_verifier|::callables_packages_and_content_verify_callables(@c_bundle, scratch) {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
-        _ -> false
-    };
-    let p_ok: bool = match |combined_verifier|::callables_packages_and_content_verify_packages_and_supply(@p_bundle, scratch) {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
-        _ -> false
-    };
-    let m_ok: bool = match |combined_verifier|::callables_packages_and_content_verify_membership_and_content(@m_bundle, scratch) {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
-        _ -> false
-    };
-    let all_ok: bool = match |combined_verifier|::verify_callables_packages_and_content(@c_bundle, @p_bundle, @m_bundle, scratch) {
-        |refusals|::CombinedVerifyOutcome::Admitted { .. } -> true,
-        _ -> false
-    };
-    let adm_ok: bool = match |combined_verifier|::callables_packages_and_content_cluster_admitted(1u64, 1u64) {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
-        _ -> false
-    };
-    require_true(c_ok && p_ok && m_ok && all_ok && adm_ok);
-
-    mutable bad_m: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = m_bundle;
-    bad_m.reach_published_ceiling_mask = 1u64;
-    expect_cluster_refusal(
-        |combined_verifier|::callables_packages_and_content_verify_membership_and_content(@bad_m, scratch),
-        |refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING
-    );
-
-    expect_cluster_refusal(
-        |combined_verifier|::callables_packages_and_content_cluster_refused(|refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING, 7u64),
+public machine test_closed_conformances_predicates_and_reach(
+    scratch: @mutable |workspace|::VerifierScratch
+)
+    satisfies CallablesPackagesAndContentVerifierTests::run
+    crashes? Trap {
+    let valid: |content_sample|::Fixture = |content_sample|::sample();
+    require_true(|content_sample|::check_closed_conformances_predicates_and_reach(@valid, scratch) in |refusals|::Verification::Admitted);
+    mutable bad_conformance: |content_sample|::Fixture = |content_sample|::sample();
+    bad_conformance.conformance_clause_purity.may_suspend = true;
+    expect_refusal(|content_sample|::check_closed_conformances_predicates_and_reach(@bad_conformance, scratch), |refusals|::REFUSAL_CLOSED_CLAUSE_IMPURE);
+    mutable bad_reach_union: |content_sample|::Fixture = |content_sample|::sample();
+    bad_reach_union.reach_published_ceiling_mask = 1u64;
+    expect_refusal(
+        |content_sample|::check_closed_conformances_predicates_and_reach(@bad_reach_union, scratch),
         |refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING
     );
 }
@@ -1761,8 +370,8 @@ machine init_inline_type_chain(
     }
 }
 
-machine test_c1_stage1_2_envelope_reach_slices(
-    base: @|callables_verifier|::CallableVerificationBundle
+machine check_envelope_reach_tables(
+    base: @|callable_sample|::Fixture
 )
     crashes? Trap {
     // 40 reachable machines (> 32 legacy MAX_MACHINES cap) and 39 call sites (> 4 legacy cap),
@@ -1804,7 +413,7 @@ machine test_c1_stage1_2_envelope_reach_slices(
         reachable_expected_mask: expected_40
     };
 
-    let ok_res: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_envelope_and_reach_slices(
+    let ok_res: |refusals|::Verification = |callables_verifier|::verify_envelope_and_reach(
         @cfg,
         @env_types[..],
         @empty_fields[..],
@@ -1833,13 +442,13 @@ machine test_c1_stage1_2_envelope_reach_slices(
         @mutable f_ceiling[..]
     );
     let ok_adm: bool = match ok_res {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        |refusals|::Verification::Admitted -> true,
         _ -> false
     };
     require_true(ok_adm);
 
     // Negative twin: undersized formal_desc scratch (32 < 40) fails closed.
-    let small_formal: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_envelope_and_reach_slices(
+    let small_formal: |refusals|::Verification = |callables_verifier|::verify_envelope_and_reach(
         @cfg,
         @env_types[..],
         @empty_fields[..],
@@ -1867,10 +476,10 @@ machine test_c1_stage1_2_envelope_reach_slices(
         @mutable f_active[..],
         @mutable f_ceiling[..]
     );
-    expect_cluster_refusal(small_formal, |refusals|::REFUSAL_CALLABLE_CAPACITY_EXCEEDED);
+    expect_refusal(small_formal, |refusals|::REFUSAL_CALLABLE_CAPACITY_EXCEEDED);
 
     // Negative twin: dropping edge 38 -> 39 leaves machine 39 unreached.
-    let short_sites: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_envelope_and_reach_slices(
+    let short_sites: |refusals|::Verification = |callables_verifier|::verify_envelope_and_reach(
         @cfg,
         @env_types[..],
         @empty_fields[..],
@@ -1898,11 +507,11 @@ machine test_c1_stage1_2_envelope_reach_slices(
         @mutable f_active[..],
         @mutable f_ceiling[..]
     );
-    expect_cluster_refusal(short_sites, |refusals|::REFUSAL_CALLABLE_REACH_UNRESOLVED);
+    expect_refusal(short_sites, |refusals|::REFUSAL_CALLABLE_REACH_UNRESOLVED);
 }
 
-machine test_c1_stage3_5_refinement_solver_slices(
-    base: @|callables_verifier|::CallableVerificationBundle
+machine check_refinement_solver_tables(
+    base: @|callable_sample|::Fixture
 )
     crashes? Trap {
     // 6 scalar formals (> 2 legacy cap) and 6 solver query defs (> 4 legacy cap).
@@ -2083,7 +692,7 @@ machine test_c1_stage3_5_refinement_solver_slices(
         terminal_cleanup_owned_type_matches: base.terminal_cleanup_owned_type_matches
     };
 
-    let ok_res: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_refinement_solver_and_terminal_slices(
+    let ok_res: |refusals|::Verification = |callables_verifier|::verify_refinement_solver_and_terminal(
         @cfg,
         @param_order[..],
         @param_order[..],
@@ -2116,13 +725,13 @@ machine test_c1_stage3_5_refinement_solver_slices(
         @base.solver_contract_path[0u64..1u64]
     );
     let ok_adm: bool = match ok_res {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        |refusals|::Verification::Admitted -> true,
         _ -> false
     };
     require_true(ok_adm);
 
     // Negative twin: undersized refinement_value_pairs scratch (2 < 7) fails closed.
-    let small_pairs: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_refinement_solver_and_terminal_slices(
+    let small_pairs: |refusals|::Verification = |callables_verifier|::verify_refinement_solver_and_terminal(
         @cfg,
         @param_order[..],
         @param_order[..],
@@ -2154,11 +763,11 @@ machine test_c1_stage3_5_refinement_solver_slices(
         @empty_cases[..],
         @base.solver_contract_path[0u64..1u64]
     );
-    expect_cluster_refusal(small_pairs, |refusals|::REFUSAL_CALLABLE_REFINEMENT_SUBSTITUTION);
+    expect_refusal(small_pairs, |refusals|::REFUSAL_CALLABLE_REFINEMENT_SUBSTITUTION);
 }
 
-machine test_c1_stage6_10_caller_and_boundary_slices(
-    base: @|callables_verifier|::CallableVerificationBundle
+machine check_caller_and_boundary_tables(
+    base: @|callable_sample|::Fixture
 )
     crashes? Trap {
     // Stages 6–7: 20 caller domains (> 4 bundle cap & > 16 scratch closure cap) with fuel 64 (> 32).
@@ -2192,7 +801,7 @@ machine test_c1_stage6_10_caller_and_boundary_slices(
         layout_all_fields_relevant_and_typed: base.layout_all_fields_relevant_and_typed
     };
 
-    let caller_ok: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_caller_and_layout_slices(
+    let caller_ok: |refusals|::Verification = |callables_verifier|::verify_caller_and_layout(
         @caller_cfg,
         @empty_static[..],
         @empty_tel[..],
@@ -2204,13 +813,13 @@ machine test_c1_stage6_10_caller_and_boundary_slices(
         @mutable deliv_closure[..]
     );
     let caller_adm: bool = match caller_ok {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        |refusals|::Verification::Admitted -> true,
         _ -> false
     };
     require_true(caller_adm);
 
     // Negative twin: undersized req_closure scratch (8 < 20) fails closed.
-    let caller_small: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_caller_and_layout_slices(
+    let caller_small: |refusals|::Verification = |callables_verifier|::verify_caller_and_layout(
         @caller_cfg,
         @empty_static[..],
         @empty_tel[..],
@@ -2221,11 +830,11 @@ machine test_c1_stage6_10_caller_and_boundary_slices(
         @mutable req_closure[0u64..8u64],
         @mutable deliv_closure[..]
     );
-    expect_cluster_refusal(caller_small, |refusals|::REFUSAL_CALLER_UNAUTHORIZED_DOMAIN);
+    expect_refusal(caller_small, |refusals|::REFUSAL_CALLER_UNAUTHORIZED_DOMAIN);
 
     // Negative twin: unauthorized domain at depth 19 (beyond 16-entry scratch cap) is caught.
     domains[19u64].caller_authorized = false;
-    let caller_unauth: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_caller_and_layout_slices(
+    let caller_unauth: |refusals|::Verification = |callables_verifier|::verify_caller_and_layout(
         @caller_cfg,
         @empty_static[..],
         @empty_tel[..],
@@ -2236,7 +845,7 @@ machine test_c1_stage6_10_caller_and_boundary_slices(
         @mutable req_closure[..],
         @mutable deliv_closure[..]
     );
-    expect_cluster_refusal(caller_unauth, |refusals|::REFUSAL_CALLER_UNAUTHORIZED_DOMAIN);
+    expect_refusal(caller_unauth, |refusals|::REFUSAL_CALLER_UNAUTHORIZED_DOMAIN);
 
     // Stages 8–10: 36 inline type declarations (> 32 legacy inline_data_is_pure cap & > 4 bundle cap).
     mutable inline_decls: [|boundary_access|::InlineTypeDecl; 36];
@@ -2284,7 +893,7 @@ machine test_c1_stage6_10_caller_and_boundary_slices(
         result_output_access: base.result_output_access
     };
 
-    let bound_ok: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_boundary_gates_slices(
+    let bound_ok: |refusals|::Verification = |callables_verifier|::verify_boundary_gates(
         @boundary_cfg,
         @inline_decls[..],
         @mutable inline_sched[..],
@@ -2298,13 +907,13 @@ machine test_c1_stage6_10_caller_and_boundary_slices(
         @base.result_provider_origins[0u64..1u64]
     );
     let bound_adm: bool = match bound_ok {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        |refusals|::Verification::Admitted -> true,
         _ -> false
     };
     require_true(bound_adm);
 
     // Negative twin: undersized inline_sched scratch (16 < 36) fails closed.
-    let bound_small: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_boundary_gates_slices(
+    let bound_small: |refusals|::Verification = |callables_verifier|::verify_boundary_gates(
         @boundary_cfg,
         @inline_decls[..],
         @mutable inline_sched[0u64..16u64],
@@ -2317,11 +926,11 @@ machine test_c1_stage6_10_caller_and_boundary_slices(
         @base.result_provider_anchors[0u64..1u64],
         @base.result_provider_origins[0u64..1u64]
     );
-    expect_cluster_refusal(bound_small, |refusals|::REFUSAL_BOUNDARY_INLINE_DATA_IMPURE);
+    expect_refusal(bound_small, |refusals|::REFUSAL_BOUNDARY_INLINE_DATA_IMPURE);
 
     // Negative twin: impure leaf at depth 35 (beyond legacy 32-type cap) fails closed.
     inline_decls[35u64].has_erased_lifetimes = true;
-    let bound_impure: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_boundary_gates_slices(
+    let bound_impure: |refusals|::Verification = |callables_verifier|::verify_boundary_gates(
         @boundary_cfg,
         @inline_decls[..],
         @mutable inline_sched[..],
@@ -2334,52 +943,35 @@ machine test_c1_stage6_10_caller_and_boundary_slices(
         @base.result_provider_anchors[0u64..1u64],
         @base.result_provider_origins[0u64..1u64]
     );
-    expect_cluster_refusal(bound_impure, |refusals|::REFUSAL_BOUNDARY_INLINE_DATA_IMPURE);
+    expect_refusal(bound_impure, |refusals|::REFUSAL_BOUNDARY_INLINE_DATA_IMPURE);
 }
 
-public machine test_cluster1_stage1_2_envelope_reach_slices(
-    scratch: @mutable |refusals|::VerifierScratch
+public machine test_envelope_reach_tables(
+    scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
     crashes? Trap {
-    let base: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
-    let base_ok: bool = match |callables_verifier|::verify_callables_refinement_and_boundary(@base, scratch) {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
-        _ -> false
-    };
-    require_true(base_ok);
-    test_c1_stage1_2_envelope_reach_slices(@base);
+    let base: |callable_sample|::Fixture = |callable_sample|::sample();
+    check_envelope_reach_tables(@base);
 }
 
-public machine test_cluster1_stage3_5_refinement_solver_slices(
-    scratch: @mutable |refusals|::VerifierScratch
+public machine test_refinement_solver_tables(
+    scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
     crashes? Trap {
-    let base: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
-    let base_ok: bool = match |callables_verifier|::verify_callables_refinement_and_boundary(@base, scratch) {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
-        _ -> false
-    };
-    require_true(base_ok);
-    test_c1_stage3_5_refinement_solver_slices(@base);
+    let base: |callable_sample|::Fixture = |callable_sample|::sample();
+    check_refinement_solver_tables(@base);
 }
 
-public machine test_cluster1_stage6_10_caller_and_boundary_slices(
-    scratch: @mutable |refusals|::VerifierScratch
+public machine test_caller_and_boundary_tables(
+    scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
     crashes? Trap {
-    let base: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
-    let base_ok: bool = match |callables_verifier|::verify_callables_refinement_and_boundary(@base, scratch) {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
-        _ -> false
-    };
-    require_true(base_ok);
-    test_c1_stage6_10_caller_and_boundary_slices(@base);
+    let base: |callable_sample|::Fixture = |callable_sample|::sample();
+    check_caller_and_boundary_tables(@base);
 }
-
-// ---------- Cluster 2 Unbounded Slice-Stage Helpers & Tests ----------
 
 machine init_catalog_witness_pool_and_types(
     types: @mutable [|package_catalog|::TypeMeta],
@@ -2499,17 +1091,12 @@ machine init_supply_owned_chain(
     }
 }
 
-public machine test_cluster2_stage1_3_catalog_construction_paths_slices(
-    scratch: @mutable |refusals|::VerifierScratch
+public machine test_catalog_construction_paths_tables(
+    scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
     crashes? Trap {
-    let base: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
-    let base_ok: bool = match |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(@base, scratch) {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
-        _ -> false
-    };
-    require_true(base_ok);
+    let base: |package_sample|::Fixture = |package_sample|::sample();
 
     // 20 distinct opened witnesses (> 16 legacy cap), 36 projected sites (> 32 legacy cap),
     // and domain_bit 68 with 70 domains (> 64 legacy u64 bitmask cap).
@@ -2548,7 +1135,7 @@ public machine test_cluster2_stage1_3_catalog_construction_paths_slices(
         field_path_domain_count: 70u64
     };
 
-    let ok_res: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_catalog_construction_and_paths_slices(
+    let ok_res: |refusals|::Verification = |packages_and_supply_verifier|::verify_catalog_construction_and_paths(
         @cfg,
         @cat_types[..],
         @cat_schemas[..],
@@ -2577,13 +1164,13 @@ public machine test_cluster2_stage1_3_catalog_construction_paths_slices(
         @mutable index_dom[..]
     );
     let ok_adm: bool = match ok_res {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        |refusals|::Verification::Admitted -> true,
         _ -> false
     };
     require_true(ok_adm);
 
     // Negative twin: undersized witness-substitution scratch (16 < 20) fails closed.
-    let small_subst: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_catalog_construction_and_paths_slices(
+    let small_subst: |refusals|::Verification = |packages_and_supply_verifier|::verify_catalog_construction_and_paths(
         @cfg,
         @cat_types[..],
         @cat_schemas[..],
@@ -2611,10 +1198,10 @@ public machine test_cluster2_stage1_3_catalog_construction_paths_slices(
         @mutable common_dom[..],
         @mutable index_dom[..]
     );
-    expect_cluster_refusal(small_subst, |refusals|::REFUSAL_PACKAGE_WITNESS_SUBSTITUTION);
+    expect_refusal(small_subst, |refusals|::REFUSAL_PACKAGE_WITNESS_SUBSTITUTION);
 
     // Negative twin: undersized projected-origin scratch (32 < 36) fails closed.
-    let small_proj: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_catalog_construction_and_paths_slices(
+    let small_proj: |refusals|::Verification = |packages_and_supply_verifier|::verify_catalog_construction_and_paths(
         @cfg,
         @cat_types[..],
         @cat_schemas[..],
@@ -2642,10 +1229,10 @@ public machine test_cluster2_stage1_3_catalog_construction_paths_slices(
         @mutable common_dom[..],
         @mutable index_dom[..]
     );
-    expect_cluster_refusal(small_proj, |refusals|::REFUSAL_PACKAGE_SITE_INVALID);
+    expect_refusal(small_proj, |refusals|::REFUSAL_PACKAGE_SITE_INVALID);
 
     // Negative twin: undersized domain scratch (64 < 70) fails closed.
-    let small_dom: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_catalog_construction_and_paths_slices(
+    let small_dom: |refusals|::Verification = |packages_and_supply_verifier|::verify_catalog_construction_and_paths(
         @cfg,
         @cat_types[..],
         @cat_schemas[..],
@@ -2673,10 +1260,10 @@ public machine test_cluster2_stage1_3_catalog_construction_paths_slices(
         @mutable common_dom[0u64..64u64],
         @mutable index_dom[..]
     );
-    expect_cluster_refusal(small_dom, |refusals|::REFUSAL_PACKAGE_ARRAY_MEMBERSHIPS_INVALID);
+    expect_refusal(small_dom, |refusals|::REFUSAL_PACKAGE_ARRAY_MEMBERSHIPS_INVALID);
 
     // Negative twin: mismatched construction_witnesses / witness_resolved lengths fails closed.
-    let bad_len: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_catalog_construction_and_paths_slices(
+    let bad_len: |refusals|::Verification = |packages_and_supply_verifier|::verify_catalog_construction_and_paths(
         @cfg,
         @cat_types[..],
         @cat_schemas[..],
@@ -2704,20 +1291,15 @@ public machine test_cluster2_stage1_3_catalog_construction_paths_slices(
         @mutable common_dom[..],
         @mutable index_dom[..]
     );
-    expect_cluster_refusal(bad_len, |refusals|::REFUSAL_PACKAGE_CAPACITY_EXCEEDED);
+    expect_refusal(bad_len, |refusals|::REFUSAL_PACKAGE_CAPACITY_EXCEEDED);
 }
 
-public machine test_cluster2_stage4_6_opening_restoration_owned_slices(
-    scratch: @mutable |refusals|::VerifierScratch
+public machine test_opening_restoration_owned_tables(
+    scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
     crashes? Trap {
-    let base: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
-    let base_ok: bool = match |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(@base, scratch) {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
-        _ -> false
-    };
-    require_true(base_ok);
+    let base: |package_sample|::Fixture = |package_sample|::sample();
 
     // 6x6 = 36 reach links (> 4x4 = 16 legacy trace_owned_origin cap):
     // (5, 5) -> (4, 4) -> (3, 3) -> (2, 2) -> (1, 1) -> (0, 0) -> opening 9.
@@ -2790,7 +1372,7 @@ public machine test_cluster2_stage4_6_opening_restoration_owned_slices(
         owned_expected_opening_index: 9u64
     };
 
-    let ok_res: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_opening_restoration_and_owned_slices(
+    let ok_res: |refusals|::Verification = |packages_and_supply_verifier|::verify_opening_restoration_and_owned(
         @cfg,
         @base.opening_between_ops[0u64..1u64],
         @base.restoration_storage_uses[0u64..1u64],
@@ -2800,13 +1382,13 @@ public machine test_cluster2_stage4_6_opening_restoration_owned_slices(
         @mutable seen[..]
     );
     let ok_adm: bool = match ok_res {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        |refusals|::Verification::Admitted -> true,
         _ -> false
     };
     require_true(ok_adm);
 
     // Negative twin: undersized seen scratch (16 < 36) fails closed.
-    let small_seen: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_opening_restoration_and_owned_slices(
+    let small_seen: |refusals|::Verification = |packages_and_supply_verifier|::verify_opening_restoration_and_owned(
         @cfg,
         @base.opening_between_ops[0u64..1u64],
         @base.restoration_storage_uses[0u64..1u64],
@@ -2815,7 +1397,7 @@ public machine test_cluster2_stage4_6_opening_restoration_owned_slices(
         @links[..],
         @mutable seen[0u64..16u64]
     );
-    expect_cluster_refusal(small_seen, |refusals|::REFUSAL_PACKAGE_OWNED_ORIGIN_UNTRACEABLE);
+    expect_refusal(small_seen, |refusals|::REFUSAL_PACKAGE_OWNED_ORIGIN_UNTRACEABLE);
 
     // Negative twin: cycle in the 6x6 link grid ((0, 0) -> (5, 5)) fails closed.
     links[0u64] = |package_owned|::ReachLink {
@@ -2824,7 +1406,7 @@ public machine test_cluster2_stage4_6_opening_restoration_owned_slices(
         a: 5u64,
         b: 5u64
     };
-    let cycle_res: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_opening_restoration_and_owned_slices(
+    let cycle_res: |refusals|::Verification = |packages_and_supply_verifier|::verify_opening_restoration_and_owned(
         @cfg,
         @base.opening_between_ops[0u64..1u64],
         @base.restoration_storage_uses[0u64..1u64],
@@ -2833,20 +1415,15 @@ public machine test_cluster2_stage4_6_opening_restoration_owned_slices(
         @links[..],
         @mutable seen[..]
     );
-    expect_cluster_refusal(cycle_res, |refusals|::REFUSAL_PACKAGE_OWNED_ORIGIN_UNTRACEABLE);
+    expect_refusal(cycle_res, |refusals|::REFUSAL_PACKAGE_OWNED_ORIGIN_UNTRACEABLE);
 }
 
-public machine test_cluster2_stage7_9_witnesses_and_supply_slices(
-    scratch: @mutable |refusals|::VerifierScratch
+public machine test_witnesses_and_supply_tables(
+    scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
     crashes? Trap {
-    let base: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
-    let base_ok: bool = match |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(@base, scratch) {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
-        _ -> false
-    };
-    require_true(base_ok);
+    let base: |package_sample|::Fixture = |package_sample|::sample();
 
     // 8 services & 8 machines (> 4 legacy bundle cap) and 20 supply owned-origin nodes
     // (> 16 legacy follow_owned_origin cap) chaining 20 -> 19 -> ... -> 1 -> opening 77.
@@ -2878,7 +1455,7 @@ public machine test_cluster2_stage7_9_witnesses_and_supply_slices(
         supply_owned_start_place: 20u64
     };
 
-    let ok_res: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_witnesses_and_supply_slices(
+    let ok_res: |refusals|::Verification = |packages_and_supply_verifier|::verify_witnesses_and_supply(
         @cfg,
         @base.witness_schemas[0u64..1u64],
         @base.witness_openings[0u64..1u64],
@@ -2903,13 +1480,13 @@ public machine test_cluster2_stage7_9_witnesses_and_supply_slices(
         @mutable owned_seen[..]
     );
     let ok_adm: bool = match ok_res {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        |refusals|::Verification::Admitted -> true,
         _ -> false
     };
     require_true(ok_adm);
 
     // Negative twin: undersized reach_rows scratch (4 < 8) fails closed.
-    let small_reach: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_witnesses_and_supply_slices(
+    let small_reach: |refusals|::Verification = |packages_and_supply_verifier|::verify_witnesses_and_supply(
         @cfg,
         @base.witness_schemas[0u64..1u64],
         @base.witness_openings[0u64..1u64],
@@ -2933,10 +1510,10 @@ public machine test_cluster2_stage7_9_witnesses_and_supply_slices(
         @owned_nodes[..],
         @mutable owned_seen[..]
     );
-    expect_cluster_refusal(small_reach, |refusals|::REFUSAL_PACKAGE_CAPACITY_EXCEEDED);
+    expect_refusal(small_reach, |refusals|::REFUSAL_PACKAGE_CAPACITY_EXCEEDED);
 
     // Negative twin: undersized supply_owned_seen scratch (16 < 20) fails closed.
-    let small_owned: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_witnesses_and_supply_slices(
+    let small_owned: |refusals|::Verification = |packages_and_supply_verifier|::verify_witnesses_and_supply(
         @cfg,
         @base.witness_schemas[0u64..1u64],
         @base.witness_openings[0u64..1u64],
@@ -2960,11 +1537,11 @@ public machine test_cluster2_stage7_9_witnesses_and_supply_slices(
         @owned_nodes[..],
         @mutable owned_seen[0u64..16u64]
     );
-    expect_cluster_refusal(small_owned, |refusals|::REFUSAL_SUPPLY_OWNED_ORIGIN_UNTRACEABLE);
+    expect_refusal(small_owned, |refusals|::REFUSAL_SUPPLY_OWNED_ORIGIN_UNTRACEABLE);
 
     // Negative twin: cycle in 20-node supply owned-origin chain (node 1 -> place 20) fails closed.
     owned_nodes[0u64] = |supply_owned|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: 20u64 };
-    let cycle_owned: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_witnesses_and_supply_slices(
+    let cycle_owned: |refusals|::Verification = |packages_and_supply_verifier|::verify_witnesses_and_supply(
         @cfg,
         @base.witness_schemas[0u64..1u64],
         @base.witness_openings[0u64..1u64],
@@ -2988,10 +1565,8 @@ public machine test_cluster2_stage7_9_witnesses_and_supply_slices(
         @owned_nodes[..],
         @mutable owned_seen[..]
     );
-    expect_cluster_refusal(cycle_owned, |refusals|::REFUSAL_SUPPLY_OWNED_ORIGIN_UNTRACEABLE);
+    expect_refusal(cycle_owned, |refusals|::REFUSAL_SUPPLY_OWNED_ORIGIN_UNTRACEABLE);
 }
-
-// ---------- Cluster 3 Unbounded Slice-Stage Helpers & Tests ----------
 
 machine init_promise_domain_edge_chain(
     edges: @mutable [|membership_promises|::DomainEdge],
@@ -3122,17 +1697,12 @@ machine fill_callback_bindings(
     }
 }
 
-public machine test_cluster3_stage1_4_membership_slices(
-    scratch: @mutable |refusals|::VerifierScratch
+public machine test_membership_tables(
+    scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
     crashes? Trap {
-    let base: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
-    let base_ok: bool = match |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@base, scratch) {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
-        _ -> false
-    };
-    require_true(base_ok);
+    let base: |content_sample|::Fixture = |content_sample|::sample();
 
     // 20-edge domain supply chain 32 -> 31 -> ... -> 12 (> 16 legacy visited cap).
     mutable edges: [|membership_promises|::DomainEdge; 20];
@@ -3163,7 +1733,7 @@ public machine test_cluster3_stage1_4_membership_slices(
         validation_target_domain_id: base.validation_target_domain_id
     };
 
-    let ok_res: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_membership_cluster_slices(
+    let ok_res: |refusals|::Verification = |membership_and_content_verifier|::verify_membership_cluster(
         @cfg,
         @base.contract_domains[0u64..1u64],
         @empty_u64[..],
@@ -3186,13 +1756,13 @@ public machine test_cluster3_stage1_4_membership_slices(
         @base.validation_domains[0u64..2u64]
     );
     let ok_adm: bool = match ok_res {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        |refusals|::Verification::Admitted -> true,
         _ -> false
     };
     require_true(ok_adm);
 
     // Negative twin: undersized promise_visited_scratch (16 < 21) fails closed.
-    let small_vis: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_membership_cluster_slices(
+    let small_vis: |refusals|::Verification = |membership_and_content_verifier|::verify_membership_cluster(
         @cfg,
         @base.contract_domains[0u64..1u64],
         @empty_u64[..],
@@ -3214,11 +1784,11 @@ public machine test_cluster3_stage1_4_membership_slices(
         @base.validation_roster[0u64..2u64],
         @base.validation_domains[0u64..2u64]
     );
-    expect_cluster_refusal(small_vis, |refusals|::REFUSAL_MEMBERSHIP_DOMAIN_UNSUPPLIED);
+    expect_refusal(small_vis, |refusals|::REFUSAL_MEMBERSHIP_DOMAIN_UNSUPPLIED);
 
     // Negative twin: breaking edge 0 (13 -> 12) at depth 20 fails closed.
     edges[0u64].req_id = 999u64;
-    let broken_chain: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_membership_cluster_slices(
+    let broken_chain: |refusals|::Verification = |membership_and_content_verifier|::verify_membership_cluster(
         @cfg,
         @base.contract_domains[0u64..1u64],
         @empty_u64[..],
@@ -3240,20 +1810,15 @@ public machine test_cluster3_stage1_4_membership_slices(
         @base.validation_roster[0u64..2u64],
         @base.validation_domains[0u64..2u64]
     );
-    expect_cluster_refusal(broken_chain, |refusals|::REFUSAL_MEMBERSHIP_DOMAIN_UNSUPPLIED);
+    expect_refusal(broken_chain, |refusals|::REFUSAL_MEMBERSHIP_DOMAIN_UNSUPPLIED);
 }
 
-public machine test_cluster3_stage5_7_content_quotients_slices(
-    scratch: @mutable |refusals|::VerifierScratch
+public machine test_content_quotients_tables(
+    scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
     crashes? Trap {
-    let base: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
-    let base_ok: bool = match |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@base, scratch) {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
-        _ -> false
-    };
-    require_true(base_ok);
+    let base: |content_sample|::Fixture = |content_sample|::sample();
 
     // 20 output intervals partitioning [0, 20) (> 16 legacy interval_partition_conserved cap),
     // and 20 quotient opacity nodes with fuel 32 (> 16 legacy fuel & > 4 bundle cap).
@@ -3289,7 +1854,7 @@ public machine test_cluster3_stage5_7_content_quotients_slices(
         shape_result_place: base.shape_result_place
     };
 
-    let ok_res: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_content_quotients_and_forwarding_slices(
+    let ok_res: |refusals|::Verification = |membership_and_content_verifier|::verify_content_quotients_and_forwarding(
         @cfg,
         @iv_inputs[..],
         @iv_outputs[..],
@@ -3306,13 +1871,13 @@ public machine test_cluster3_stage5_7_content_quotients_slices(
         @base.shape_declared_memberships[0u64..1u64]
     );
     let ok_adm: bool = match ok_res {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        |refusals|::Verification::Admitted -> true,
         _ -> false
     };
     require_true(ok_adm);
 
     // Negative twin: undersized opacity_visited_scratch (16 < 20) fails closed.
-    let small_vis: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_content_quotients_and_forwarding_slices(
+    let small_vis: |refusals|::Verification = |membership_and_content_verifier|::verify_content_quotients_and_forwarding(
         @cfg,
         @iv_inputs[..],
         @iv_outputs[..],
@@ -3328,10 +1893,10 @@ public machine test_cluster3_stage5_7_content_quotients_slices(
         @empty_derived[..],
         @base.shape_declared_memberships[0u64..1u64]
     );
-    expect_cluster_refusal(small_vis, |refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED);
+    expect_refusal(small_vis, |refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED);
 
     // Negative twin: dropping output interval 19 breaks partition conservation.
-    let bad_part: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_content_quotients_and_forwarding_slices(
+    let bad_part: |refusals|::Verification = |membership_and_content_verifier|::verify_content_quotients_and_forwarding(
         @cfg,
         @iv_inputs[..],
         @iv_outputs[0u64..19u64],
@@ -3347,11 +1912,11 @@ public machine test_cluster3_stage5_7_content_quotients_slices(
         @empty_derived[..],
         @base.shape_declared_memberships[0u64..1u64]
     );
-    expect_cluster_refusal(bad_part, |refusals|::REFUSAL_CONTENT_PARTITION_UNCONSERVED);
+    expect_refusal(bad_part, |refusals|::REFUSAL_CONTENT_PARTITION_UNCONSERVED);
 
     // Negative twin: opaque leaf at depth 19 (beyond legacy 16 fuel & 4 bundle cap) leaks.
     op_nodes[19u64].is_opaque_quotient = true;
-    let leak_res: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_content_quotients_and_forwarding_slices(
+    let leak_res: |refusals|::Verification = |membership_and_content_verifier|::verify_content_quotients_and_forwarding(
         @cfg,
         @iv_inputs[..],
         @iv_outputs[..],
@@ -3367,20 +1932,15 @@ public machine test_cluster3_stage5_7_content_quotients_slices(
         @empty_derived[..],
         @base.shape_declared_memberships[0u64..1u64]
     );
-    expect_cluster_refusal(leak_res, |refusals|::REFUSAL_CONTENT_QUOTIENT_PROJECTION_LEAK);
+    expect_refusal(leak_res, |refusals|::REFUSAL_CONTENT_QUOTIENT_PROJECTION_LEAK);
 }
 
-public machine test_cluster3_stage8_10_closed_predicates_reach_slices(
-    scratch: @mutable |refusals|::VerifierScratch
+public machine test_closed_predicates_reach_tables(
+    scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
     crashes? Trap {
-    let base: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
-    let base_ok: bool = match |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@base, scratch) {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
-        _ -> false
-    };
-    require_true(base_ok);
+    let base: |content_sample|::Fixture = |content_sample|::sample();
 
     // 6 services (> 4 legacy bundle cap) and binder 70 (> 63 legacy single-word occurrence cap)
     // tracked in word 1 of the multi-word occurrences bitset.
@@ -3417,7 +1977,7 @@ public machine test_cluster3_stage8_10_closed_predicates_reach_slices(
         reach_published_ceiling_mask: base.reach_published_ceiling_mask
     };
 
-    let ok_res: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_closed_conformances_predicates_and_reach_slices(
+    let ok_res: |refusals|::Verification = |membership_and_content_verifier|::verify_closed_conformances_predicates_and_reach(
         @cfg,
         @empty_u8[..],
         @empty_u64[..],
@@ -3443,13 +2003,13 @@ public machine test_cluster3_stage8_10_closed_predicates_reach_slices(
         @occ_present[..]
     );
     let ok_adm: bool = match ok_res {
-        |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
+        |refusals|::Verification::Admitted -> true,
         _ -> false
     };
     require_true(ok_adm);
 
     // Negative twin: missing occurrence bit 70 in word 1 fails closed.
-    let missing_occ: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_closed_conformances_predicates_and_reach_slices(
+    let missing_occ: |refusals|::Verification = |membership_and_content_verifier|::verify_closed_conformances_predicates_and_reach(
         @cfg,
         @empty_u8[..],
         @empty_u64[..],
@@ -3474,7 +2034,7 @@ public machine test_cluster3_stage8_10_closed_predicates_reach_slices(
         @deps[..],
         @occ_missing[..]
     );
-    expect_cluster_refusal(missing_occ, |refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING);
+    expect_refusal(missing_occ, |refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING);
 
     // Negative twin: out-of-range predicate_root_id fails closed.
     let bad_root_cfg: |membership_and_content_verifier|::ClosedConformancesPredicatesReachScalarConfig = |membership_and_content_verifier|::ClosedConformancesPredicatesReachScalarConfig {
@@ -3489,7 +2049,7 @@ public machine test_cluster3_stage8_10_closed_predicates_reach_slices(
         reach_concrete_mask: base.reach_concrete_mask,
         reach_published_ceiling_mask: base.reach_published_ceiling_mask
     };
-    let bad_root: |refusals|::ClusterVerifyOutcome = |combined_verifier|::callables_packages_and_content_verify_closed_conformances_predicates_and_reach_slices(
+    let bad_root: |refusals|::Verification = |membership_and_content_verifier|::verify_closed_conformances_predicates_and_reach(
         @bad_root_cfg,
         @empty_u8[..],
         @empty_u64[..],
@@ -3514,5 +2074,5 @@ public machine test_cluster3_stage8_10_closed_predicates_reach_slices(
         @deps[..],
         @occ_present[..]
     );
-    expect_cluster_refusal(bad_root, |refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED);
+    expect_refusal(bad_root, |refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED);
 }

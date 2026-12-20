@@ -1,0 +1,772 @@
+use {membership_contracts}/membership_contracts.omg;
+use {membership_promises}/membership_promises.omg;
+use {membership_state}/membership_state.omg;
+use {membership_validation}/membership_validation.omg;
+use {psi_semantics_content_intervals_and_quotients}/interval_partition.omg as content_intervals;
+use {psi_semantics_content_intervals_and_quotients}/quotient_opacity_and_reps.omg as quotient_reps;
+use {content_quotient_opacity}/content_quotient_opacity.omg as quotient_opacity;
+use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg;
+use {psi_semantics_content_forwarding_and_shape}/content_shape_and_memberships.omg as content_shape;
+use {closed_conformances}/closed_conformances.omg;
+use {omega_bignum}/bignum.omg;
+use {psi_closed_predicates}/evaluators/budget.omg as predicate_budget;
+use {psi_closed_predicates}/evaluators/ieee.omg as predicate_ieee;
+use {psi_closed_predicates}/evaluators/integer.omg as predicate_integer;
+use {closed_reach}/closed_reach.omg;
+use pillars/membership_and_content_verifier.omg;
+use callables_packages_and_content_verifier.omg as refusals;
+use tests/workspace.omg;
+
+public data Fixture [copy] {
+    // 1. membership-contracts inputs.
+    contract_formal_result: |membership_contracts|::SubjectBinding;
+    contract_actual_result: |membership_contracts|::SubjectBinding;
+    contract_fact_row: |membership_contracts|::ContractRow;
+    contract_domains: [|membership_contracts|::DomainCarrier; 2];
+    contract_domain_count: u64;
+    contract_resolved_tip_carrier: u64;
+    contract_mutable_pairs: [|membership_contracts|::MutableParamPair; 2];
+    contract_mutable_pair_count: u64;
+    contract_whole_pool: [u64; 2];
+    contract_whole_pool_count: u64;
+
+    // 2. membership-promises inputs.
+    promise_domains: [|membership_promises|::DomainDecl; 2];
+    promise_domain_count: u64;
+    promise_machine_id: u64;
+    promise_result_spec: |membership_promises|::MachineResultSpec;
+    promise_candidate: |membership_promises|::CandidatePromiseRow;
+    promise_required_facts: [|membership_promises|::RefinementFact; 2];
+    promise_required_fact_count: u64;
+    promise_selected_explicit: [|membership_promises|::RefinementFact; 2];
+    promise_selected_explicit_count: u64;
+    promise_selected_declared: [|membership_promises|::RefinementFact; 2];
+    promise_selected_declared_count: u64;
+    promise_domain_edges: [|membership_promises|::DomainEdge; 2];
+    promise_domain_edge_count: u64;
+    promise_actual_domain_id: u64;
+    promise_required_domain_id: u64;
+
+    // 3. membership-state inputs.
+    state_location: |membership_state|::LocPath;
+    state_source_location: |membership_state|::LocPath;
+    state_destination_location: |membership_state|::LocPath;
+    state_referent_location: |membership_state|::LocPath;
+    state_written_location: |membership_state|::LocPath;
+    state_fact_entry: |membership_state|::FactEntry;
+    state_dep_pool: [|membership_state|::DepItem; 2];
+    state_dep_pool_count: u64;
+    state_writes: [|membership_state|::LocPath; 2];
+    state_write_count: u64;
+    state_unknown_writes: bool;
+
+    // 4. membership-validation inputs.
+    validation_roster: [|membership_validation|::RosterRow; 4];
+    validation_roster_count: u64;
+    validation_domains: [|membership_validation|::DomainDeclRow; 4];
+    validation_domain_count: u64;
+    validation_target_domain_id: u64;
+
+    // 5. content-intervals-and-quotients inputs.
+    interval_inputs: [|content_intervals|::HalfOpenInterval; 4];
+    interval_input_count: u64;
+    interval_outputs: [|content_intervals|::HalfOpenInterval; 4];
+    interval_output_count: u64;
+    quotient_rep_check: |quotient_reps|::QuotientRepCheck;
+    quotient_carrier_owns_linear: bool;
+    quotient_carrier_kind: u64;
+    quotient_carrier_has_custody_field: bool;
+
+    // 6. content-quotient-opacity inputs.
+    opacity_nodes: [|quotient_opacity|::QuotientTypeNode; 4];
+    opacity_node_count: u64;
+    opacity_edges: [u64; 4];
+    opacity_edge_count: u64;
+    opacity_source_id: u64;
+    opacity_segment_kind: u8;
+    opacity_view_target_id: u64;
+    opacity_window_tip_id: u64;
+    opacity_op_spec: |quotient_opacity|::OpOpacityCheckSpec;
+    opacity_case_has_tip: bool;
+    opacity_case_tip_is_opaque: bool;
+
+    // 7. content-forwarding-and-shape inputs.
+    forwarding_law: |content_forwarding|::ContentLaw;
+    forwarding_result_place: u64;
+    forwarding_formal_is_owned: bool;
+    forwarding_entry_claims: [|content_forwarding|::EntryClaimRow; 2];
+    forwarding_entry_claim_count: u64;
+    forwarding_ops: [|content_forwarding|::ForwardingOp; 2];
+    forwarding_op_count: u64;
+    forwarding_blocks: [|content_forwarding|::ForwardingBlockTerm; 2];
+    forwarding_block_count: u64;
+    shape_source_operand: |content_shape|::OperandArg;
+    shape_parent_operands: [|content_shape|::OperandArg; 2];
+    shape_parent_operand_count: u64;
+    shape_result_place: u64;
+    shape_inherited_memberships: [|content_shape|::PathMembership; 2];
+    shape_inherited_count: u64;
+    shape_derived_memberships: [|content_shape|::PathMembership; 2];
+    shape_derived_count: u64;
+    shape_declared_memberships: [|content_shape|::PathMembership; 2];
+    shape_declared_count: u64;
+
+    // 8. closed-conformances inputs.
+    conformance_schema_kind: u8;
+    conformance_lifetime_param_count: u32;
+    conformance_param_kinds: [u8; 2];
+    conformance_param_kind_count: u64;
+    conformance_schema_id: u32;
+    conformance_expected_realization: u64;
+    conformance_rows: [|closed_conformances|::SchemaRowSummary; 2];
+    conformance_row_count: u64;
+    conformance_clause_purity: |closed_conformances|::ClausePurityFlags;
+    conformance_selected_effects: |closed_conformances|::SelectedEffectsFlags;
+
+    // 9. closed-predicates inputs.
+    predicate_props: [|predicate_budget|::PropNode; 4];
+    predicate_prop_count: u64;
+    predicate_prop_children: [u32; 4];
+    predicate_prop_child_count: u64;
+    predicate_scalars: [|predicate_budget|::ScalarNode; 4];
+    predicate_scalar_count: u64;
+    predicate_root_id: u32;
+
+    // 10. closed-reach inputs.
+    reach_telescope_kinds: [u8; 2];
+    reach_telescope_params: [|closed_reach|::TelescopeParam; 2];
+    reach_telescope_count: u64;
+    reach_services: [|closed_reach|::ServiceDecl; 4];
+    reach_service_count: u64;
+    reach_parent_ids: [u64; 4];
+    reach_parent_id_count: u64;
+    reach_service_row: [u64; 4];
+    reach_service_row_len: u64;
+    reach_callback_bindings: [|closed_reach|::CallbackBinding; 2];
+    reach_callback_binding_count: u64;
+    reach_concrete_mask: u64;
+    reach_dependencies: [u64; 2];
+    reach_dependency_count: u64;
+    reach_called_mask: u64;
+    reach_forwarded_mask: u64;
+    reach_published_ceiling_mask: u64;
+}
+
+public machine sample(
+) -> Fixture {
+    mutable bundle: Fixture;
+
+    // 1. membership-contracts: matching structural result binding, bound fact, restored mutable borrow.
+    bundle.contract_formal_result = |membership_contracts|::SubjectBinding {
+        kind: |membership_contracts|::BIND_STRUCTURAL,
+        formal_id: 1u64,
+        carrier_id: 10u64,
+        actual_id: 2u64
+    };
+    bundle.contract_actual_result = |membership_contracts|::SubjectBinding {
+        kind: |membership_contracts|::BIND_STRUCTURAL,
+        formal_id: 1u64,
+        carrier_id: 10u64,
+        actual_id: 2u64
+    };
+    bundle.contract_fact_row = |membership_contracts|::ContractRow {
+        kind: |membership_contracts|::ROW_STRUCTURAL,
+        root_id: 1u64,
+        version: |membership_contracts|::VER_CURRENT,
+        subject_carrier_id: 10u64,
+        domain_id: 1u64
+    };
+    bundle.contract_domains[0u64] = |membership_contracts|::DomainCarrier {
+        kind: |membership_contracts|::DOM_STRUCTURAL,
+        domain_id: 1u64,
+        carrier_id: 10u64
+    };
+    bundle.contract_domain_count = 1u64;
+    bundle.contract_resolved_tip_carrier = 10u64;
+    bundle.contract_mutable_pairs[0u64] = |membership_contracts|::MutableParamPair {
+        formal_access: |membership_contracts|::ACCESS_MUTABLE,
+        actual_access: |membership_contracts|::ACCESS_MUTABLE,
+        actual_place: 3u64,
+        actual_path_start: 0u64,
+        actual_path_len: 0u64,
+        whole_start: 0u64,
+        whole_len: 1u64,
+        proj_start: 0u64,
+        proj_len: 0u64
+    };
+    bundle.contract_mutable_pair_count = 1u64;
+    bundle.contract_whole_pool[0u64] = 1u64;
+    bundle.contract_whole_pool_count = 1u64;
+
+    // 2. membership-promises: exact issuer establishes result, normal refinement satisfied, domain supplies.
+    bundle.promise_domains[0u64] = |membership_promises|::DomainDecl {
+        kind: |membership_promises|::DOM_STRUCTURAL,
+        id: 12u64,
+        has_establishment_routes: true,
+        has_required_memberships: false,
+        complete_predicate_theory: true,
+        predicate_is_truth: true,
+        has_byte_predicate: false,
+        has_content_projection: false,
+        content_projection_id: 0u64,
+        exact_issuer_machine_id: 7u64,
+        authorizes_boundary_id: 0u64
+    };
+    bundle.promise_domain_count = 1u64;
+    bundle.promise_machine_id = 7u64;
+    bundle.promise_result_spec = |membership_promises|::MachineResultSpec { kind: |membership_promises|::RESULT_STRUCTURAL, id: 1u64 };
+    bundle.promise_candidate = |membership_promises|::CandidatePromiseRow {
+        machine_id: 7u64,
+        is_result: true,
+        subject_kind: |membership_promises|::SUBJ_STORAGE,
+        subject_id: 1u64,
+        version: |membership_promises|::VER_CURRENT,
+        is_whole_location: true,
+        needs_projection_evidence: false,
+        domain_kind: |membership_promises|::DOM_STRUCTURAL,
+        domain_id: 12u64,
+        from_boundary_id: 0u64
+    };
+    let refinement_fact: |membership_promises|::RefinementFact = |membership_promises|::RefinementFact {
+        is_result: true,
+        subject_kind: |membership_promises|::SUBJ_STORAGE,
+        subject_id: 1u64,
+        domain_kind: |membership_promises|::DOM_STRUCTURAL,
+        domain_id: 12u64,
+        has_case_projection: false
+    };
+    bundle.promise_required_facts[0u64] = refinement_fact;
+    bundle.promise_required_fact_count = 1u64;
+    bundle.promise_selected_explicit[0u64] = refinement_fact;
+    bundle.promise_selected_explicit_count = 1u64;
+    bundle.promise_selected_declared[0u64] = refinement_fact;
+    bundle.promise_selected_declared_count = 1u64;
+    bundle.promise_domain_edges[0u64] = |membership_promises|::DomainEdge {
+        domain_kind: |membership_promises|::DOM_STRUCTURAL,
+        from_id: 13u64,
+        req_id: 12u64
+    };
+    bundle.promise_domain_edge_count = 1u64;
+    bundle.promise_actual_domain_id = 13u64;
+    bundle.promise_required_domain_id = 12u64;
+
+    // 3. membership-state: clean location transport, own-carrier rewrite, non-overlapping write preserves fact.
+    let field_zero: |membership_state|::PathSeg = |membership_state|::PathSeg { kind: |membership_state|::SEG_FIELD, id: 0u32 };
+    let field_one: |membership_state|::PathSeg = |membership_state|::PathSeg { kind: |membership_state|::SEG_FIELD, id: 1u32 };
+    let referent_seg: |membership_state|::PathSeg = |membership_state|::PathSeg { kind: |membership_state|::SEG_REFERENT, id: 0u32 };
+    bundle.state_location = |membership_state|::LocPath {
+        root: 1u32,
+        len: 1u64,
+        s0: field_zero,
+        s1: field_zero,
+        s2: field_zero,
+        s3: field_zero
+    };
+    bundle.state_source_location = |membership_state|::LocPath {
+        root: 1u32,
+        len: 0u64,
+        s0: field_zero,
+        s1: field_zero,
+        s2: field_zero,
+        s3: field_zero
+    };
+    bundle.state_destination_location = |membership_state|::LocPath {
+        root: 2u32,
+        len: 0u64,
+        s0: field_zero,
+        s1: field_zero,
+        s2: field_zero,
+        s3: field_zero
+    };
+    bundle.state_referent_location = |membership_state|::LocPath {
+        root: 2u32,
+        len: 1u64,
+        s0: referent_seg,
+        s1: field_zero,
+        s2: field_zero,
+        s3: field_zero
+    };
+    bundle.state_written_location = |membership_state|::LocPath {
+        root: 2u32,
+        len: 0u64,
+        s0: field_zero,
+        s1: field_zero,
+        s2: field_zero,
+        s3: field_zero
+    };
+    bundle.state_dep_pool[0u64] = |membership_state|::DepItem {
+        kind: |membership_state|::DEP_VALUE_IMAGE,
+        loc: |membership_state|::LocPath {
+            root: 2u32,
+            len: 1u64,
+            s0: field_zero,
+            s1: field_zero,
+            s2: field_zero,
+            s3: field_zero
+        },
+        is_private: false
+    };
+    bundle.state_dep_pool_count = 1u64;
+    bundle.state_fact_entry = |membership_state|::FactEntry {
+        subj_kind: |membership_state|::SUBJ_STORAGE_CURRENT,
+        subj_id: 2u32,
+        domain_kind: |membership_state|::DOM_STRUCTURAL,
+        domain_id: 12u32,
+        deps_known: true,
+        deps_mask: 1u64
+    };
+    bundle.state_writes[0u64] = |membership_state|::LocPath {
+        root: 3u32,
+        len: 1u64,
+        s0: field_one,
+        s1: field_zero,
+        s2: field_zero,
+        s3: field_zero
+    };
+    bundle.state_write_count = 1u64;
+    bundle.state_unknown_writes = false;
+
+    // 4. membership-validation: strictly canonical roster and dense 1-based structural domains.
+    bundle.validation_roster[0u64] = |membership_validation|::RosterRow {
+        subject_kind: 0u8,
+        subject_id: 1u64,
+        domain_kind: 1u8,
+        domain_id: 1u64
+    };
+    bundle.validation_roster[1u64] = |membership_validation|::RosterRow {
+        subject_kind: 0u8,
+        subject_id: 2u64,
+        domain_kind: 1u8,
+        domain_id: 2u64
+    };
+    bundle.validation_roster_count = 2u64;
+    bundle.validation_domains[0u64] = |membership_validation|::DomainDeclRow { id: 1u64, carrier_id: 10u64 };
+    bundle.validation_domains[1u64] = |membership_validation|::DomainDeclRow { id: 2u64, carrier_id: 20u64 };
+    bundle.validation_domain_count = 2u64;
+    bundle.validation_target_domain_id = 2u64;
+
+    // 5. content-intervals-and-quotients: [0, 8) partitioned into [0, 4) and [4, 8), valid quotient rep & carrier.
+    bundle.interval_inputs[0u64] = |content_intervals|::HalfOpenInterval { start: 0u64, end: 8u64 };
+    bundle.interval_input_count = 1u64;
+    bundle.interval_outputs[0u64] = |content_intervals|::HalfOpenInterval { start: 0u64, end: 4u64 };
+    bundle.interval_outputs[1u64] = |content_intervals|::HalfOpenInterval { start: 4u64, end: 8u64 };
+    bundle.interval_output_count = 2u64;
+    bundle.quotient_rep_check = |quotient_reps|::QuotientRepCheck {
+        quotient_id: 10u64,
+        carrier_id: 20u64,
+        quotient_declared_carrier: 20u64,
+        has_formation_decl: true,
+        has_formation_relation: true,
+        same_shape: true,
+        same_scalar_restriction: true,
+        same_descriptor_cleanup: true,
+        same_owns_linear_claim: true,
+        same_no_code_affine_cleanup: true
+    };
+    bundle.quotient_carrier_owns_linear = false;
+    bundle.quotient_carrier_kind = 1u64;
+    bundle.quotient_carrier_has_custody_field = false;
+
+    // 6. content-quotient-opacity: non-opaque leaf projection, valid window, legal transport move, non-opaque case.
+    bundle.opacity_nodes[0u64] = |quotient_opacity|::QuotientTypeNode {
+        present: true,
+        is_opaque_quotient: false,
+        shape_kind: |quotient_opacity|::SHAPE_FIXED_ARRAY,
+        child_start: 0u64,
+        child_end: 0u64
+    };
+    bundle.opacity_nodes[1u64] = |quotient_opacity|::QuotientTypeNode {
+        present: true,
+        is_opaque_quotient: true,
+        shape_kind: |quotient_opacity|::SHAPE_LEAF,
+        child_start: 0u64,
+        child_end: 0u64
+    };
+    bundle.opacity_node_count = 2u64;
+    bundle.opacity_edge_count = 0u64;
+    bundle.opacity_source_id = 0u64;
+    bundle.opacity_segment_kind = |quotient_opacity|::SEG_ORDINARY;
+    bundle.opacity_view_target_id = 0u64;
+    bundle.opacity_window_tip_id = 0u64;
+    bundle.opacity_op_spec = |quotient_opacity|::OpOpacityCheckSpec {
+        op_kind: |quotient_opacity|::OP_MOVE_VALUE,
+        has_result: true,
+        result_type_id: 1u64,
+        result_is_opaque: true,
+        has_tip: true,
+        tip_type_id: 1u64,
+        tip_is_opaque: true,
+        has_copy_adaptation: false,
+        projection_tip_is_representation_quotient: false
+    };
+    bundle.opacity_case_has_tip = true;
+    bundle.opacity_case_tip_is_opaque = false;
+
+    // 7. content-forwarding-and-shape: clean forwarding body, disjoint owned operands, covered result memberships.
+    bundle.forwarding_law = |content_forwarding|::ContentLaw {
+        algebra: 1u64,
+        left: |content_forwarding|::ContentLawSide {
+            is_projection: true,
+            projection: 7u64,
+            root_place: 1u64,
+            version: 0u64,
+            path_tag: 10u64,
+            has_case_step: false
+        },
+        right: |content_forwarding|::ContentLawSide {
+            is_projection: true,
+            projection: 7u64,
+            root_place: 2u64,
+            version: 1u64,
+            path_tag: 10u64,
+            has_case_step: false
+        }
+    };
+    bundle.forwarding_result_place = 2u64;
+    bundle.forwarding_formal_is_owned = true;
+    bundle.forwarding_entry_claims[0u64] = |content_forwarding|::EntryClaimRow {
+        claim: 99u64,
+        input_place: 1u64,
+        path_tag: 10u64,
+        projection: 7u64,
+        algebra: 1u64,
+        owned_entry_matches: true
+    };
+    bundle.forwarding_entry_claim_count = 1u64;
+    bundle.forwarding_ops[0u64] = |content_forwarding|::ForwardingOp {
+        kind: 1u64,
+        has_structural_result: true,
+        all_structural_args_owned: true
+    };
+    bundle.forwarding_op_count = 1u64;
+    bundle.forwarding_blocks[0u64] = |content_forwarding|::ForwardingBlockTerm {
+        kind: 1u64,
+        has_invoked_cleanup: false,
+        has_unique_returned_claim_at_path: true,
+        returned_single_root_claim: 99u64
+    };
+    bundle.forwarding_block_count = 1u64;
+    bundle.shape_source_operand = |content_shape|::OperandArg {
+        place: 1u64,
+        access_owned: true,
+        path_len: 1u64,
+        seg0: 1u64,
+        seg1: 0u64
+    };
+    bundle.shape_parent_operands[0u64] = |content_shape|::OperandArg {
+        place: 1u64,
+        access_owned: true,
+        path_len: 1u64,
+        seg0: 2u64,
+        seg1: 0u64
+    };
+    bundle.shape_parent_operand_count = 1u64;
+    bundle.shape_result_place = 2u64;
+    bundle.shape_inherited_memberships[0u64] = |content_shape|::PathMembership { path_tag: 10u64, domain: 12u64 };
+    bundle.shape_inherited_count = 1u64;
+    bundle.shape_derived_count = 0u64;
+    bundle.shape_declared_memberships[0u64] = |content_shape|::PathMembership { path_tag: 10u64, domain: 12u64 };
+    bundle.shape_declared_count = 1u64;
+
+    // 8. closed-conformances: non-generic schema, matching row coverage, pure clause, matched effects.
+    bundle.conformance_schema_kind = |closed_conformances|::SCHEMA_NONGENERIC;
+    bundle.conformance_lifetime_param_count = 0u32;
+    bundle.conformance_param_kind_count = 0u64;
+    bundle.conformance_schema_id = 1u32;
+    bundle.conformance_expected_realization = 44u64;
+    bundle.conformance_rows[0u64] = |closed_conformances|::SchemaRowSummary {
+        schema_id: 1u32,
+        tuple_key: 0u64,
+        tuple_empty: true,
+        realization_id: 44u64
+    };
+    bundle.conformance_row_count = 1u64;
+    bundle.conformance_clause_purity = |closed_conformances|::ClausePurityFlags {
+        terminates: true,
+        declared_reach_empty: true,
+        declared_crash_empty: true,
+        sync_entries_empty: true,
+        may_suspend: false,
+        may_block: false,
+        requires_empty: true,
+        source_requires_empty: true,
+        membership_requires_empty: true,
+        entry_claims_empty: true,
+        content_claims_empty: true,
+        erased_proof_empty: true,
+        erased_scalar_empty: true,
+        published_writes_empty: true
+    };
+    bundle.conformance_selected_effects = |closed_conformances|::SelectedEffectsFlags {
+        has_declared_reach: true,
+        reach_matches_body: true,
+        has_declared_sync: true,
+        sync_matches_body: true,
+        has_declared_crash: true,
+        crash_matches_body: true,
+        deferred_invocations_match: true
+    };
+
+    // 9. closed-predicates: closed integer inequality 3u64 < 10u64 evaluates to TRI_TRUE.
+    bundle.predicate_scalars[0u64] = |predicate_budget|::ScalarNode {
+        kind: |predicate_budget|::SCALAR_INT,
+        type_kind: |predicate_integer|::SCALAR_TYPE_UINT,
+        bit_width: 64u16,
+        bool_val: false,
+        int_neg: false,
+        val_lo: 3u64,
+        val_hi: 0u64,
+        wide_bits: 0u64,
+        left: 0u32,
+        right: 0u32,
+        path_len: 0u32
+    };
+    bundle.predicate_scalars[1u64] = |predicate_budget|::ScalarNode {
+        kind: |predicate_budget|::SCALAR_INT,
+        type_kind: |predicate_integer|::SCALAR_TYPE_UINT,
+        bit_width: 64u16,
+        bool_val: false,
+        int_neg: false,
+        val_lo: 10u64,
+        val_hi: 0u64,
+        wide_bits: 0u64,
+        left: 0u32,
+        right: 0u32,
+        path_len: 0u32
+    };
+    bundle.predicate_scalar_count = 2u64;
+    bundle.predicate_props[0u64] = |predicate_budget|::PropNode {
+        kind: |predicate_budget|::PROP_SCALAR_LT,
+        cmp_kind: 0u8,
+        format: 0u8,
+        left: 0u32,
+        right: 1u32,
+        extra_a: 0u32,
+        extra_b: 0u32
+    };
+    bundle.predicate_prop_count = 1u64;
+    bundle.predicate_prop_child_count = 0u64;
+    bundle.predicate_root_id = 0u32;
+
+    // 10. closed-reach: canonical telescope, parent-closed service row, bounded callback reach union.
+    bundle.reach_telescope_kinds[0u64] = |closed_reach|::PARAM_CONST;
+    bundle.reach_telescope_params[0u64] = |closed_reach|::TelescopeParam { kind: |closed_reach|::PARAM_CONST, const_is_canonical: true };
+    bundle.reach_telescope_count = 1u64;
+    bundle.reach_services[0u64] = |closed_reach|::ServiceDecl { id: 1u64, parents_start: 0u64, parents_len: 0u64 };
+    bundle.reach_services[1u64] = |closed_reach|::ServiceDecl { id: 2u64, parents_start: 0u64, parents_len: 1u64 };
+    bundle.reach_service_count = 2u64;
+    bundle.reach_parent_ids[0u64] = 1u64;
+    bundle.reach_parent_id_count = 1u64;
+    bundle.reach_service_row[0u64] = 1u64;
+    bundle.reach_service_row[1u64] = 2u64;
+    bundle.reach_service_row_len = 2u64;
+    bundle.reach_callback_bindings[0u64] = |closed_reach|::CallbackBinding {
+        has_nominal_requirement: true,
+        selected_may_suspend: false,
+        upper_bound_may_suspend: true,
+        selected_may_block: false,
+        upper_bound_may_block: false,
+        selected_trap: false,
+        upper_bound_trap: true,
+        selected_abort: false,
+        upper_bound_abort: false,
+        selected_terminates: true,
+        upper_bound_terminates: true,
+        selected_reach_mask: 2u64,
+        has_upper_bound: true,
+        upper_bound_mask: 3u64
+    };
+    bundle.reach_callback_binding_count = 1u64;
+    bundle.reach_concrete_mask = 1u64;
+    bundle.reach_dependencies[0u64] = 0u64;
+    bundle.reach_dependency_count = 1u64;
+    bundle.reach_called_mask = 1u64;
+    bundle.reach_forwarded_mask = 0u64;
+    bundle.reach_published_ceiling_mask = 3u64;
+
+    bundle
+}
+
+public machine check_membership_cluster(
+    bundle: @Fixture,
+    scratch: @mutable |workspace|::VerifierScratch
+) -> |refusals|::Verification
+    crashes? Trap {
+    let bounds_ok: bool = bundle.contract_domain_count <= bundle.contract_domains.length && bundle.contract_mutable_pair_count <= bundle.contract_mutable_pairs.length
+        && bundle.contract_whole_pool_count <= bundle.contract_whole_pool.length && bundle.promise_domain_count <= bundle.promise_domains.length
+        && bundle.promise_required_fact_count <= bundle.promise_required_facts.length && bundle.promise_selected_explicit_count <= bundle.promise_selected_explicit.length
+        && bundle.promise_selected_declared_count <= bundle.promise_selected_declared.length && bundle.promise_domain_edge_count <= bundle.promise_domain_edges.length
+        && bundle.state_dep_pool_count <= bundle.state_dep_pool.length && bundle.state_write_count <= bundle.state_writes.length && bundle.validation_roster_count <= bundle.validation_roster.length
+        && bundle.validation_domain_count <= bundle.validation_domains.length;
+    transition bounds_ok {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let empty_u64: [u64; 0] = [];
+            let empty_proj: [|membership_contracts|::ProjectedQual; 0] = [];
+            let empty_path_segs: [|membership_contracts|::PathSeg; 0] = [];
+            mutable promise_visited: [u64; 16];
+            let cfg: |membership_and_content_verifier|::MembershipClusterScalarConfig = |membership_and_content_verifier|::MembershipClusterScalarConfig {
+                contract_formal_result: bundle.contract_formal_result,
+                contract_actual_result: bundle.contract_actual_result,
+                contract_fact_row: bundle.contract_fact_row,
+                contract_resolved_tip_carrier: bundle.contract_resolved_tip_carrier,
+                promise_machine_id: bundle.promise_machine_id,
+                promise_result_spec: bundle.promise_result_spec,
+                promise_candidate: bundle.promise_candidate,
+                promise_actual_domain_id: bundle.promise_actual_domain_id,
+                promise_required_domain_id: bundle.promise_required_domain_id,
+                state_location: bundle.state_location,
+                state_source_location: bundle.state_source_location,
+                state_destination_location: bundle.state_destination_location,
+                state_referent_location: bundle.state_referent_location,
+                state_written_location: bundle.state_written_location,
+                state_fact_entry: bundle.state_fact_entry,
+                state_unknown_writes: bundle.state_unknown_writes,
+                validation_target_domain_id: bundle.validation_target_domain_id
+            };
+            |membership_and_content_verifier|::verify_membership_cluster(
+                @cfg,
+                @bundle.contract_domains[..bundle.contract_domain_count],
+                @empty_u64[..],
+                @empty_u64[..],
+                @mutable scratch.membership_bound_path[..],
+                @bundle.contract_mutable_pairs[..bundle.contract_mutable_pair_count],
+                @bundle.contract_whole_pool[..bundle.contract_whole_pool_count],
+                @empty_proj[..],
+                @empty_path_segs[..],
+                @mutable scratch.membership_restored_facts[..],
+                @bundle.promise_domains[..bundle.promise_domain_count],
+                @bundle.promise_required_facts[..bundle.promise_required_fact_count],
+                @bundle.promise_selected_explicit[..bundle.promise_selected_explicit_count],
+                @bundle.promise_selected_declared[..bundle.promise_selected_declared_count],
+                @bundle.promise_domain_edges[..bundle.promise_domain_edge_count],
+                @mutable promise_visited[..],
+                @bundle.state_dep_pool[..bundle.state_dep_pool_count],
+                @bundle.state_writes[..bundle.state_write_count],
+                @bundle.validation_roster[..bundle.validation_roster_count],
+                @bundle.validation_domains[..bundle.validation_domain_count]
+            )
+        }
+    }
+}
+
+public machine check_content_quotients_and_forwarding(
+    bundle: @Fixture,
+    scratch: @mutable |workspace|::VerifierScratch
+) -> |refusals|::Verification
+    crashes? Trap {
+    let bounds_ok: bool = bundle.interval_input_count <= bundle.interval_inputs.length && bundle.interval_output_count <= bundle.interval_outputs.length
+        && bundle.opacity_node_count <= bundle.opacity_nodes.length && bundle.opacity_node_count <= bundle.opacity_nodes.length && bundle.opacity_edge_count <= bundle.opacity_edges.length
+        && bundle.forwarding_entry_claim_count <= bundle.forwarding_entry_claims.length && bundle.forwarding_op_count <= bundle.forwarding_ops.length
+        && bundle.forwarding_block_count <= bundle.forwarding_blocks.length && bundle.shape_parent_operand_count <= bundle.shape_parent_operands.length
+        && bundle.shape_inherited_count <= bundle.shape_inherited_memberships.length && bundle.shape_derived_count <= bundle.shape_derived_memberships.length
+        && bundle.shape_declared_count <= bundle.shape_declared_memberships.length;
+    transition bounds_ok {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let cfg: |membership_and_content_verifier|::ContentQuotientsForwardingScalarConfig = |membership_and_content_verifier|::ContentQuotientsForwardingScalarConfig {
+                quotient_rep_check: bundle.quotient_rep_check,
+                quotient_carrier_owns_linear: bundle.quotient_carrier_owns_linear,
+                quotient_carrier_kind: bundle.quotient_carrier_kind,
+                quotient_carrier_has_custody_field: bundle.quotient_carrier_has_custody_field,
+                opacity_source_id: bundle.opacity_source_id,
+                opacity_segment_kind: bundle.opacity_segment_kind,
+                opacity_view_target_id: bundle.opacity_view_target_id,
+                opacity_window_tip_id: bundle.opacity_window_tip_id,
+                opacity_fuel: 16u64,
+                opacity_op_spec: bundle.opacity_op_spec,
+                opacity_case_has_tip: bundle.opacity_case_has_tip,
+                opacity_case_tip_is_opaque: bundle.opacity_case_tip_is_opaque,
+                forwarding_law: bundle.forwarding_law,
+                forwarding_result_place: bundle.forwarding_result_place,
+                forwarding_formal_is_owned: bundle.forwarding_formal_is_owned,
+                shape_source_operand: bundle.shape_source_operand,
+                shape_result_place: bundle.shape_result_place
+            };
+            |membership_and_content_verifier|::verify_content_quotients_and_forwarding(
+                @cfg,
+                @bundle.interval_inputs[..bundle.interval_input_count],
+                @bundle.interval_outputs[..bundle.interval_output_count],
+                @bundle.opacity_nodes[..bundle.opacity_node_count],
+                @bundle.opacity_edges[..bundle.opacity_edge_count],
+                @mutable scratch.quotient_visited[..bundle.opacity_node_count],
+                @mutable scratch.quotient_stack[..bundle.opacity_node_count],
+                @bundle.forwarding_entry_claims[..bundle.forwarding_entry_claim_count],
+                @bundle.forwarding_ops[..bundle.forwarding_op_count],
+                @bundle.forwarding_blocks[..bundle.forwarding_block_count],
+                @bundle.shape_parent_operands[..bundle.shape_parent_operand_count],
+                @bundle.shape_inherited_memberships[..bundle.shape_inherited_count],
+                @bundle.shape_derived_memberships[..bundle.shape_derived_count],
+                @bundle.shape_declared_memberships[..bundle.shape_declared_count]
+            )
+        }
+    }
+}
+
+public machine check_closed_conformances_predicates_and_reach(
+    bundle: @Fixture,
+    scratch: @mutable |workspace|::VerifierScratch
+) -> |refusals|::Verification
+    crashes? Trap {
+    let bounds_ok: bool = bundle.conformance_param_kind_count <= bundle.conformance_param_kinds.length && bundle.conformance_row_count <= bundle.conformance_rows.length
+        && bundle.predicate_prop_count <= bundle.predicate_props.length && bundle.predicate_prop_child_count <= bundle.predicate_prop_children.length
+        && bundle.predicate_scalar_count <= bundle.predicate_scalars.length && (bundle.predicate_root_id as u64) < bundle.predicate_prop_count
+        && bundle.reach_telescope_count <= bundle.reach_telescope_kinds.length && bundle.reach_telescope_count <= bundle.reach_telescope_params.length
+        && bundle.reach_service_count <= bundle.reach_services.length && bundle.reach_parent_id_count <= bundle.reach_parent_ids.length && bundle.reach_service_row_len <= bundle.reach_service_row.length
+        && bundle.reach_callback_binding_count <= bundle.reach_callback_bindings.length && bundle.reach_dependency_count <= bundle.reach_dependencies.length;
+    transition bounds_ok {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let empty_u64: [u64; 0] = [];
+            let empty_maths: [|predicate_budget|::MathNode; 0] = [];
+            let empty_contents: [|predicate_budget|::ContentNode; 0] = [];
+            let empty_u32: [u32; 0] = [];
+            let empty_wide: [|bignum|::BigInt; 0] = [];
+            let empty_float_rows: [|predicate_ieee|::FloatMeaningRow; 0] = [];
+            let occurrences: [u64; 1] = [bundle.reach_called_mask | bundle.reach_forwarded_mask];
+            let cfg: |membership_and_content_verifier|::ClosedConformancesPredicatesReachScalarConfig = |membership_and_content_verifier|::ClosedConformancesPredicatesReachScalarConfig {
+                conformance_schema_kind: bundle.conformance_schema_kind,
+                conformance_lifetime_param_count: bundle.conformance_lifetime_param_count,
+                conformance_has_closure: false,
+                conformance_schema_id: bundle.conformance_schema_id,
+                conformance_expected_realization: bundle.conformance_expected_realization,
+                conformance_clause_purity: bundle.conformance_clause_purity,
+                conformance_selected_effects: bundle.conformance_selected_effects,
+                predicate_root_id: bundle.predicate_root_id,
+                reach_concrete_mask: bundle.reach_concrete_mask,
+                reach_published_ceiling_mask: bundle.reach_published_ceiling_mask
+            };
+            |membership_and_content_verifier|::verify_closed_conformances_predicates_and_reach(
+                @cfg,
+                @bundle.conformance_param_kinds[..bundle.conformance_param_kind_count],
+                @empty_u64[..],
+                @bundle.conformance_rows[..bundle.conformance_row_count],
+                @bundle.predicate_props[..bundle.predicate_prop_count],
+                @bundle.predicate_prop_children[..bundle.predicate_prop_child_count],
+                @bundle.predicate_scalars[..bundle.predicate_scalar_count],
+                @empty_maths[..],
+                @empty_contents[..],
+                @empty_u32[..],
+                @empty_wide[..],
+                @empty_float_rows[..],
+                @mutable scratch.predicate_work_stack[..],
+                @mutable scratch.predicate_val_stack[..],
+                @mutable scratch.predicate_float_scratch[..],
+                @bundle.reach_telescope_kinds[..bundle.reach_telescope_count],
+                @bundle.reach_telescope_params[..bundle.reach_telescope_count],
+                @bundle.reach_services[..bundle.reach_service_count],
+                @bundle.reach_parent_ids[..bundle.reach_parent_id_count],
+                @bundle.reach_service_row[..bundle.reach_service_row_len],
+                @bundle.reach_callback_bindings[..bundle.reach_callback_binding_count],
+                @bundle.reach_dependencies[..bundle.reach_dependency_count],
+                @occurrences[..]
+            )
+        }
+    }
+}
