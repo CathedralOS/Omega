@@ -362,66 +362,84 @@ machine write_methods(
     transition {
         index == methods.length -> offset,
         _ -> {
-            let row: Method = methods[index];
-            let start: u64 = row.first;
-            let count: u64 = row.count;
-            let requirement: @[u8] = view(text, row.requirement);
-            let split: |service|::OwnerNameSplit = |service|::split_nominated_entry_requirement(requirement);
+            let next: u64 = write_method(output, offset, root, table, text, parameters, parameter_ids, methods[index]);
+            transition next == 0 {
+                true -> 0,
+                false -> write_methods(output, next, root, table, text, parameters, parameter_ids, methods, index + 1)
+            }
+        }
+    }
+}
+
+// Only the output cursor crosses iterations. Finish borrowing this method's
+// requirement, parameter IDs and signature before advancing to the next row.
+machine write_method(
+    output: @mutable [u8],
+    offset: u64,
+    root: @|receiver|::Receiver,
+    table: @|ids|::ProviderIdentityTable,
+    text: @[u8],
+    parameters: @[|commitment|::TextSpan],
+    parameter_ids: @[u32],
+    row: Method
+) -> u64 {
+    let start: u64 = row.first;
+    let count: u64 = row.count;
+    let requirement: @[u8] = view(text, row.requirement);
+    let split: |service|::OwnerNameSplit = |service|::split_nominated_entry_requirement(requirement);
+    transition {
+        !split.ok || split.owner_end > requirement.length || split.name_start >= requirement.length -> 0,
+        !|canon|::bytes_equal(@requirement[..split.owner_end], identity(table, root.trait_name), 0) -> 0,
+        start > parameters.length || count > parameters.length - start || count > 4294967295 -> 0,
+        start > parameter_ids.length || count > parameter_ids.length - start -> 0,
+        _ -> {
+            let value: @[u8] = view(text, row.result);
+            let result: u32 = match value.length == 0 {
+                true -> 0,
+                false -> |ids|::provider_table_find(table, value).raw
+            };
+            let name: @[u8] = match value.length == 0 {
+                true -> "unit",
+                false -> value
+            };
+            mutable encoder: |digest|::DomainDigestEncoder;
+            let signature: |commitment|::DeclaredTypeSignatureResult = |commitment|::declared_type_signature(
+                @mutable encoder,
+                @parameters[start..start + count],
+                text,
+                name
+            );
+            let header: |method|::Header = |method|::Header {
+                completion: |method|::COMPLETION_NORMAL_RETURN,
+                has_owner_package: root.has_trait_package,
+                owner_package: root.trait_package,
+                requirement_identity: |ids|::provider_table_find(table, requirement).raw,
+                parameter_count: count as u32,
+                declared_type_signature: signature.digest
+            };
+            let head: |wire|::WireCursor = |method|::encode_header(
+                output,
+                offset,
+                @header,
+                @requirement[split.name_start..],
+                @requirement[..split.owner_end],
+                @parameter_ids[start..start + count]
+            );
             transition {
-                !split.ok || split.owner_end > requirement.length || split.name_start >= requirement.length -> 0,
-                !|canon|::bytes_equal(@requirement[..split.owner_end], identity(table, root.trait_name), 0) -> 0,
-                start > parameters.length || count > parameters.length - start || count > 4294967295 -> 0,
-                start > parameter_ids.length || count > parameter_ids.length - start -> 0,
+                !signature.ok || head.code != |wire|::OK -> 0,
                 _ -> {
-                    let value: @[u8] = view(text, row.result);
-                    let result: u32 = match value.length == 0 {
-                        true -> 0,
-                        false -> |ids|::provider_table_find(table, value).raw
-                    };
-                    let name: @[u8] = match value.length == 0 {
-                        true -> "unit",
-                        false -> value
-                    };
-                    mutable encoder: |digest|::DomainDigestEncoder;
-                    let signature: |commitment|::DeclaredTypeSignatureResult = |commitment|::declared_type_signature(
-                        @mutable encoder,
-                        @parameters[start..start + count],
-                        text,
-                        name
-                    );
-                    let header: |method|::Header = |method|::Header {
-                        completion: |method|::COMPLETION_NORMAL_RETURN,
-                        has_owner_package: root.has_trait_package,
-                        owner_package: root.trait_package,
-                        requirement_identity: |ids|::provider_table_find(table, requirement).raw,
-                        parameter_count: count as u32,
-                        declared_type_signature: signature.digest
-                    };
-                    let head: |wire|::WireCursor = |method|::encode_header(
+                    let next: |wire|::WireCursor = |body|::encode_closed_fields(
                         output,
-                        offset,
-                        @header,
-                        @requirement[split.name_start..],
-                        @requirement[..split.owner_end],
-                        @parameter_ids[start..start + count]
+                        head.offset,
+                        result,
+                        row.may_suspend,
+                        row.may_block,
+                        0,
+                        row.terminates_guarantee
                     );
-                    transition {
-                        !signature.ok || head.code != |wire|::OK -> 0,
-                        _ -> {
-                            let next: |wire|::WireCursor = |body|::encode_closed_fields(
-                                output,
-                                head.offset,
-                                result,
-                                row.may_suspend,
-                                row.may_block,
-                                0,
-                                row.terminates_guarantee
-                            );
-                            transition next.code == |wire|::OK {
-                                false -> 0,
-                                true -> write_methods(output, next.offset, root, table, text, parameters, parameter_ids, methods, index + 1)
-                            }
-                        }
+                    transition next.code == |wire|::OK {
+                        false -> 0,
+                        true -> next.offset
                     }
                 }
             }
