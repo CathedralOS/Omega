@@ -657,6 +657,59 @@ public machine test_counterexample_and_weighted_projection()
     assert_true(!|ce|::solve_bellman_ford(@self_loop[..], 1u64, 1u64, @mutable single_dist[..]));
 }
 
+public machine test_counterexample_rows_preserve_input_order()
+    satisfies OrderingTests::run
+    crashes? Trap {
+    let edges: [|ce|::DiffEdge; 4] = [
+        |ce|::DiffEdge { from: 2, to: 1, weight: 5 },
+        |ce|::DiffEdge { from: 1, to: 2, weight: 4 },
+        |ce|::DiffEdge { from: 2, to: 2, weight: 3 },
+        |ce|::DiffEdge { from: 1, to: 1, weight: 2 }
+    ];
+    let carriers: [u64; 4] = [
+        |po|::CARRIER_NONE,
+        |po|::CARRIER_U8,
+        |po|::CARRIER_U8,
+        |po|::CARRIER_U8
+    ];
+    mutable offsets: [u64; 5];
+    mutable indices: [u64; 4];
+    mutable path_lengths: [u64; 4];
+    mutable queued: [bool; 4];
+    mutable worklist: [u64; 4];
+    mutable distances: [i64; 4];
+    let solved: bool = |ep|::ordering_solve_spfa_csr(
+        @edges[..],
+        4,
+        4,
+        @mutable offsets[..],
+        @mutable indices[..],
+        @mutable path_lengths[..],
+        @mutable queued[..],
+        @mutable worklist[..],
+        @mutable distances[..]
+    );
+    assert_true(solved);
+    assert_true(offsets[0] == 0 && offsets[1] == 0 && offsets[2] == 2 && offsets[3] == 4 && offsets[4] == 4);
+    assert_true(indices[0] == 1 && indices[1] == 3 && indices[2] == 0 && indices[3] == 2);
+    let minimum: |po|::OptI64 = |ep|::ordering_lower_endpoint_spfa_csr(
+        @edges[..],
+        4,
+        @carriers[..],
+        4,
+        2,
+        @mutable offsets[..],
+        @mutable indices[..],
+        @mutable path_lengths[..],
+        @mutable queued[..],
+        @mutable worklist[..],
+        @mutable distances[..]
+    );
+    assert_true(minimum.present && minimum.value == 0);
+    assert_true(offsets[0] == 0 && offsets[1] == 0 && offsets[2] == 2 && offsets[3] == 4 && offsets[4] == 4);
+    assert_true(indices[0] == 0 && indices[1] == 3 && indices[2] == 1 && indices[3] == 2);
+}
+
 // 5. CSR SPFA shortest-path and reverse lower-endpoint solvers match Bellman-Ford on DAGs, chains, and cycles.
 public machine test_csr_spfa_and_reverse_lower_endpoint()
     satisfies OrderingTests::run
@@ -731,7 +784,6 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
     assert_true(e5.edge_count <= 16u64);
 
     mutable offsets: [u64; 5];
-    mutable cursor: [u64; 4];
     mutable edge_indices: [u64; 16];
     mutable path_lengths: [u64; 4];
     mutable in_queue: [bool; 4];
@@ -742,7 +794,7 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
         e5.edge_count,
         4u64,
         @mutable offsets[..],
-        @mutable cursor[..],
+
         @mutable edge_indices[..],
         @mutable path_lengths[..],
         @mutable in_queue[..],
@@ -769,7 +821,7 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
         4u64,
         3u64,
         @mutable offsets[..],
-        @mutable cursor[..],
+
         @mutable edge_indices[..],
         @mutable path_lengths[..],
         @mutable in_queue[..],
@@ -799,7 +851,7 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
         e_bad.edge_count,
         4u64,
         @mutable offsets[..],
-        @mutable cursor[..],
+
         @mutable edge_indices[..],
         @mutable path_lengths[..],
         @mutable in_queue[..],
@@ -813,7 +865,7 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
         4u64,
         3u64,
         @mutable offsets[..],
-        @mutable cursor[..],
+
         @mutable edge_indices[..],
         @mutable path_lengths[..],
         @mutable in_queue[..],
@@ -827,7 +879,6 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
     // Single-node graph (`node_count == 1`) with a negative self-loop on Zero must reject immediately.
     let self_loop: [|ce|::DiffEdge; 1] = [|ce|::DiffEdge { from: |po|::SUBJECT_ZERO, to: |po|::SUBJECT_ZERO, weight: -1i64 }];
     mutable single_offsets: [u64; 2];
-    mutable single_cursor: [u64; 1];
     mutable single_edges: [u64; 1];
     mutable single_lens: [u64; 1];
     mutable single_in_q: [bool; 1];
@@ -838,7 +889,7 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
         1u64,
         1u64,
         @mutable single_offsets[..],
-        @mutable single_cursor[..],
+
         @mutable single_edges[..],
         @mutable single_lens[..],
         @mutable single_in_q[..],

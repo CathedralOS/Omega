@@ -13,11 +13,13 @@
 // Weighted goals with one scaled summand (`rest + count * k <= limit`) delegate
 // fixing the scaled subject to `weighted.rs` before solving the residual graph.
 
+mod edge_rows;
 mod weighted;
 
 use super::super::super::Prover;
 use crate::known::ValueRows;
 use bignum::BigInt;
+use edge_rows::EdgeRows;
 use semantic_vocabulary::{
     IntegerCarrier, IntegerMathLiteral, IntegerMathTerm, IntegerType, IntegerValue, Proposition,
     ScalarTerm, ScalarType, ValueId,
@@ -464,20 +466,7 @@ impl Graph {
     /// Queue-based shortest paths (CSR SPFA) from a super-source at 0, shifted so `dist[0] == 0`.
     fn solve(&self) -> Option<Vec<BigInt>> {
         let count = self.subjects.len() + 1;
-        let mut out_offsets = vec![0usize; count + 1];
-        for edge in &self.edges {
-            out_offsets[edge.from + 1] += 1;
-        }
-        for node_index in 0..count {
-            out_offsets[node_index + 1] += out_offsets[node_index];
-        }
-        let mut out_cursor = out_offsets[..count].to_vec();
-        let mut out_edges = vec![0usize; self.edges.len()];
-        for (edge_index, edge) in self.edges.iter().enumerate() {
-            let slot = out_cursor[edge.from];
-            out_edges[slot] = edge_index;
-            out_cursor[edge.from] = slot + 1;
-        }
+        let outgoing = EdgeRows::by_source(count, &self.edges);
 
         let mut dist = vec![BigInt::zero(); count];
         let mut path_lengths = vec![0usize; count];
@@ -485,9 +474,7 @@ impl Graph {
         let mut worklist: std::collections::VecDeque<usize> = (0..count).collect();
         while let Some(from_node) = worklist.pop_front() {
             in_queue[from_node] = false;
-            let start = out_offsets[from_node];
-            let end = out_offsets[from_node + 1];
-            for &edge_index in &out_edges[start..end] {
+            for &edge_index in outgoing.row(from_node) {
                 let edge = &self.edges[edge_index];
                 let candidate = dist[from_node].add(&edge.weight);
                 if candidate < dist[edge.to] {

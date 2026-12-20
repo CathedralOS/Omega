@@ -2,6 +2,7 @@
 // out of a failed weighted order goal and pins `count` to its least feasible value
 // so the residual difference-constraint graph can solve for `rest`.
 
+use super::edge_rows::EdgeRows;
 use super::{
     AtomRelation, BigInt, CounterexampleSubject, Edge, Graph, IntegerMathTerm, IntegerType,
     OrderAtom, OrderTerm, Proposition, parse_math_term,
@@ -146,29 +147,14 @@ impl Graph {
         for (_, ty) in &self.subjects {
             lower.push(ty.minimum_big()?);
         }
-        let mut in_offsets = vec![0usize; count + 1];
-        for edge in &self.edges {
-            in_offsets[edge.to + 1] += 1;
-        }
-        for node_index in 0..count {
-            in_offsets[node_index + 1] += in_offsets[node_index];
-        }
-        let mut in_cursor = in_offsets[..count].to_vec();
-        let mut in_edges = vec![0usize; self.edges.len()];
-        for (edge_index, edge) in self.edges.iter().enumerate() {
-            let slot = in_cursor[edge.to];
-            in_edges[slot] = edge_index;
-            in_cursor[edge.to] = slot + 1;
-        }
+        let incoming = EdgeRows::by_target(count, &self.edges);
 
         let mut path_lengths = vec![0usize; count];
         let mut in_queue = vec![true; count];
         let mut worklist: std::collections::VecDeque<usize> = (0..count).collect();
         while let Some(to_node) = worklist.pop_front() {
             in_queue[to_node] = false;
-            let start = in_offsets[to_node];
-            let end = in_offsets[to_node + 1];
-            for &edge_index in &in_edges[start..end] {
+            for &edge_index in incoming.row(to_node) {
                 let edge = &self.edges[edge_index];
                 let candidate = lower[to_node].sub(&edge.weight);
                 if candidate > lower[edge.from] {
