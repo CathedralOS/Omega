@@ -62,12 +62,14 @@ public data GenericParameters [copy] {
     type_parameters: |spans|::PageHandleSpan;
 }
 
+// All declarations in a syntax page share these type parameter slots.
+public const TYPE_PARAMETER_CAPACITY: u64 = 320;
+
 public data GenericParameterPage {
     // The packed-integer contracts share 530 lifetime parameters.
     lifetimes: [|ids|::Identifier; 576];
     lifetime_count: u32;
-    // All generic declarations share this page, including operator overloads.
-    types: [TypeParameter; 320];
+    types: [TypeParameter; TYPE_PARAMETER_CAPACITY];
     type_count: u32;
 }
 

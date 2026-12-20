@@ -1,9 +1,10 @@
-// declarations/constructor_applications/inference.rs. Collect value
-// arguments from the selected fields before checking their destinations.
+// Collect value arguments from the selected fields of one record literal.
+// The external binding defaults mirror SideTableTyper::infer_locator_literal.
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {stage03_constructor_applications}/constructor_inference.omg as inference;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/expressions/values.omg as expressions;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use types/type_declarations.omg;
@@ -11,7 +12,8 @@ use types/type_declarations.omg;
 public data Arguments {
     owner: u32;
     parameters: |rel|::PageHandleSpan;
-    selected: [u32; |types|::MAX_TYPE_ARGS];
+    // bind indexes by declaration offset. Only finish appends to the shared pool.
+    selected: [u32; |declarations|::TYPE_PARAMETER_CAPACITY];
     inferred: bool;
 }
 
@@ -167,6 +169,10 @@ public machine finish(
     let locator: bool = selected.found && selected.vocab.tag == |vocabulary|::CV_EXTERNAL_BINDING && selected.vocab.sub != |vocabulary|::EXT_BIND_FUNCTION_FIELD;
     transition {
         id == 0 || id > resolved.symbol_kind.length || count == 0 || !|types|::is_ok(typed) -> receiver,
+        count > arguments.selected.length -> {
+            |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0);
+            |types|::TYPE_NONE
+        },
         !arguments.inferred && !locator -> receiver,
         _ -> {
             match locator && count == 3 {
@@ -194,7 +200,7 @@ public machine finish(
         terminates by remaining {
         transition {
             remaining == 0 -> true,
-            index >= values.length || index >= |types|::MAX_TYPE_ARGS -> false,
+            index >= values.length -> false,
             values[index] == 0 || !|types|::append_type_arg(pool, values[index]) -> false,
             _ -> append(pool, values, index + 1, remaining - 1)
         }
