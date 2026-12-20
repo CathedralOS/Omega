@@ -46,36 +46,13 @@ public machine test_package_and_rewrite_exit_policies()
     assert_true(|ccp|::inspection_artifact_error_exit(false, 2i32) == 1i32);
 }
 
-public machine test_rewrite_query_and_finding_rule()
+public machine test_usage_and_rewrite_exits()
     satisfies CliCommandPoliciesTests::run
     crashes? Trap {
-    let rules: [|ccp|::RewriteRuleKind; 2] = [
-        |ccp|::RewriteRuleKind::RedundantCallMarkers,
-        |ccp|::RewriteRuleKind::RedundantInvokes
-    ];
-    let query: |ccp|::RewriteQueryFlags = |ccp|::build_rewrite_query(@rules[..]);
-    assert_true(query.redundant_call_markers && !query.redundant_terminates && !query.redundant_effect_clauses && query.redundant_invokes);
-
-    match |ccp|::finding_rule_for_kind(|ccp|::RewriteFindingKind::MachineBlocksOptOut) {
-        |ccp|::RewriteRuleKind::RedundantEffectClauses -> {},
-        _ -> {
-            crash Trap;
-        }
-    }
-}
-
-public machine test_usage_exit_and_rewrite_empty_query_twins()
-    satisfies CliCommandPoliciesTests::run
-    crashes? Trap {
-    // Positive twins: usage error exit is 64; empty rewrite plan exits 0 even in check mode; artifact error exits 1.
     assert_true(|ccp|::USAGE_ERROR_EXIT == 64i32);
     assert_true(|ccp|::rewrite_outcome_exit(true, 0u64) == 0i32);
     assert_true(|ccp|::inspection_artifact_error_exit(false, 200i32) == 1i32);
 
-    // Negative twins: empty rewrite rule list produces all-false query flags; non-empty check-mode plan exits 1; diagnostics error preserves halt code.
-    let empty_rules: [|ccp|::RewriteRuleKind; 0] = [];
-    let empty_query: |ccp|::RewriteQueryFlags = |ccp|::build_rewrite_query(@empty_rules[..]);
-    assert_true(!empty_query.redundant_call_markers && !empty_query.redundant_terminates && !empty_query.redundant_effect_clauses && !empty_query.redundant_invokes);
     assert_true(|ccp|::rewrite_outcome_exit(true, 1u64) == 1i32);
     assert_true(|ccp|::inspection_artifact_error_exit(true, 2i32) == 2i32);
 }

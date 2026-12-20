@@ -58,42 +58,6 @@ data RewriteWorkspace {
     updated_bytes: [u8; 4194304];
 }
 
-machine append_rewrite_rule_if_set(
-    rule_mask: u8,
-    bit: u8,
-    rule_kind: |cmd_policies|::RewriteRuleKind,
-    selected_rules: @mutable [|cmd_policies|::RewriteRuleKind],
-    selected_count: u64
-) -> u64
-    requires selected_count <= selected_rules.length
-    ensures result <= selected_rules.length {
-    transition (rule_mask & bit) != 0u8 && selected_count < selected_rules.length {
-        true -> {
-            selected_rules[selected_count] = rule_kind;
-            selected_count + 1u64
-        },
-        false -> selected_count
-    }
-}
-
-machine rewrite_rule_mask_has_active_query(
-    rule_mask: u8
-) -> bool {
-    mutable selected_rules: [|cmd_policies|::RewriteRuleKind; 4];
-    let count_1: u64 = append_rewrite_rule_if_set(rule_mask, 1u8, |cmd_policies|::RewriteRuleKind::RedundantCallMarkers, @mutable selected_rules[..], 0u64);
-    let count_2: u64 = append_rewrite_rule_if_set(rule_mask, 2u8, |cmd_policies|::RewriteRuleKind::RedundantTerminates, @mutable selected_rules[..], count_1);
-    let count_3: u64 = append_rewrite_rule_if_set(rule_mask, 4u8, |cmd_policies|::RewriteRuleKind::RedundantEffectClauses, @mutable selected_rules[..], count_2);
-    let selected_count: u64 = append_rewrite_rule_if_set(
-        rule_mask,
-        8u8,
-        |cmd_policies|::RewriteRuleKind::RedundantInvokes,
-        @mutable selected_rules[..],
-        count_3
-    );
-    let query: |cmd_policies|::RewriteQueryFlags = |cmd_policies|::build_rewrite_query(@selected_rules[0u64..selected_count]);
-    query.redundant_call_markers || query.redundant_terminates || query.redundant_effect_clauses || query.redundant_invokes
-}
-
 machine resolve_rewrite_target(
     has_target: bool,
     target_arg_index: u64,
@@ -182,18 +146,6 @@ machine report_check_refusal(
     }
 }
 
-machine rule_description(
-    rule: u8
-) -> @[u8] {
-    match rule {
-        |rw_rules|::RULE_REDUNDANT_CALL_MARKERS -> "remove redundant suspends/blocks call-site acknowledgements",
-        |rw_rules|::RULE_REDUNDANT_TERMINATES -> "remove unnecessary terminates? clauses on private terminating machines",
-        |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES -> "remove unnecessary crashes?/blocks?/suspends? clauses on private machines",
-        |rw_rules|::RULE_REDUNDANT_INVOKES -> "remove unnecessary invokes clauses on private machines",
-        _ -> "apply rewrite"
-    }
-}
-
 machine print_planned_edits_loop(
     path: @[u8],
     edits: @[|rw_plan|::PlannedEditRow],
@@ -209,7 +161,6 @@ machine print_planned_edits_loop(
         false -> {
             let row: |rw_plan|::PlannedEditRow = edits[edit_index];
             mutable num_buf: [u8; 24];
-            mutable rule_buf: [u8; 32];
             |console|::Console::write(path);
             |console|::Console::write(":");
             let line_len: u64 = |src|::append_u64_decimal(@mutable num_buf[..], 0u64, row.line);
@@ -218,13 +169,14 @@ machine print_planned_edits_loop(
             let col_len: u64 = |src|::append_u64_decimal(@mutable num_buf[..], 0u64, row.column);
             |console|::Console::write(@num_buf[..col_len]);
             |console|::Console::write(": ");
-            let label: |rw_rules|::RuleWriteResult = |src|::write_rewrite_rule_label(row.rule, @mutable rule_buf[..], 0u64);
-            match label.ok && label.written_length <= rule_buf.length {
-                true -> |console|::Console::write(@rule_buf[..label.written_length]),
-                false -> |console|::Console::write("rewrite")
+            match |rw_rules|::rewrite_rule_is_valid(row.rule) {
+                true -> {
+                    |console|::Console::write(|rw_rules|::rewrite_rule_name(row.rule));
+                    |console|::Console::write(": ");
+                    |console|::Console::write_line(|rw_rules|::rewrite_rule_description(row.rule))
+                },
+                false -> |console|::Console::write_line("rewrite: apply rewrite")
             };
-            |console|::Console::write(": ");
-            |console|::Console::write_line(rule_description(row.rule));
             print_planned_edits_loop(path, edits, edit_index + 1u64, edit_count)
         }
     }
@@ -375,7 +327,7 @@ machine execute_rewrite_in_workspace(
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition !rewrite_rule_mask_has_active_query(request.rule_mask) {
+    transition !|rw_rules|::valid_rewrite_selection(request.rule_mask) {
         true -> {
             |err|::ErrorConsole::write_line("omega: source rewrite requires at least one registered rule");
             |cmd_policies|::REWRITE_FAILURE_EXIT

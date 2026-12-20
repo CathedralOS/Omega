@@ -1,4 +1,4 @@
-// Exit statuses, retry limits and source rewrite rules for CLI commands.
+// Exit statuses and retry limits for CLI commands.
 // Package review edits belong to the package manager transaction driver.
 
 public const ACCEPT_ALL_MAX_ROUNDS: u64 = 4u64;
@@ -9,29 +9,6 @@ public data PackageCommandStatusKind [copy] {
     case Published;
     case ReviewDiscarded;
     case ReviewRequired;
-}
-
-public data RewriteRuleKind [copy] {
-    case RedundantCallMarkers;
-    case RedundantTerminates;
-    case RedundantEffectClauses;
-    case RedundantInvokes;
-}
-
-public data RewriteQueryFlags [copy] {
-    redundant_call_markers: bool;
-    redundant_terminates: bool;
-    redundant_effect_clauses: bool;
-    redundant_invokes: bool;
-}
-
-public data RewriteFindingKind [copy] {
-    case CallMarker;
-    case MachineTerminatesOptOut;
-    case MachineSuspendsOptOut;
-    case MachineBlocksOptOut;
-    case MachineCrashesOptOut;
-    case MachineInvokesClause;
 }
 
 public machine package_command_exit_status(
@@ -104,52 +81,4 @@ public machine inspection_artifact_error_exit(
         true -> compiler_halt_code,
         false -> 1i32
     }
-}
-
-public machine finding_rule_for_kind(
-    kind: RewriteFindingKind
-) -> RewriteRuleKind {
-    match kind {
-        RewriteFindingKind::CallMarker -> RewriteRuleKind::RedundantCallMarkers,
-        RewriteFindingKind::MachineTerminatesOptOut -> RewriteRuleKind::RedundantTerminates,
-        RewriteFindingKind::MachineSuspendsOptOut -> RewriteRuleKind::RedundantEffectClauses,
-        RewriteFindingKind::MachineBlocksOptOut -> RewriteRuleKind::RedundantEffectClauses,
-        RewriteFindingKind::MachineCrashesOptOut -> RewriteRuleKind::RedundantEffectClauses,
-        RewriteFindingKind::MachineInvokesClause -> RewriteRuleKind::RedundantInvokes
-    }
-}
-
-machine build_rewrite_query_loop(
-    rules: @[RewriteRuleKind],
-    idx: u64,
-    rcm: bool,
-    rt: bool,
-    rec: bool,
-    ri: bool
-) -> RewriteQueryFlags
-    requires idx <= rules.length
-    terminates by rules.length - idx {
-    match idx < rules.length {
-        false -> RewriteQueryFlags {
-                redundant_call_markers: rcm,
-                redundant_terminates: rt,
-                redundant_effect_clauses: rec,
-                redundant_invokes: ri
-            },
-        true -> {
-            let rule: RewriteRuleKind = rules[idx];
-            match rule {
-                RewriteRuleKind::RedundantCallMarkers -> build_rewrite_query_loop(rules, idx + 1u64, true, rt, rec, ri),
-                RewriteRuleKind::RedundantTerminates -> build_rewrite_query_loop(rules, idx + 1u64, rcm, true, rec, ri),
-                RewriteRuleKind::RedundantEffectClauses -> build_rewrite_query_loop(rules, idx + 1u64, rcm, rt, true, ri),
-                RewriteRuleKind::RedundantInvokes -> build_rewrite_query_loop(rules, idx + 1u64, rcm, rt, rec, true)
-            }
-        }
-    }
-}
-
-public machine build_rewrite_query(
-    rules: @[RewriteRuleKind]
-) -> RewriteQueryFlags {
-    build_rewrite_query_loop(rules, 0u64, false, false, false, false)
 }

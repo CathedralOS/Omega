@@ -1,11 +1,8 @@
-/*
-Source/rewrite/rules.omg:
-1:1 Omega port of registered exact rewrite rules from
-`source-rust/subsystems/source/rewrite/rules.rs`.
-*/
-
-use {omega_source_text}/source_text.omg as st;
-use {wire}/codec_bytes.omg as cb;
+// Exact rule names, help text and selection bits for omega source rewrite.
+// The CLI selects bits. A planned edit stores one rule ID, where zero is
+// the call-marker rule. An empty selection has no bits set.
+use {omega_source_text}/source_text.omg;
+use {wire}/codec_bytes.omg as codec;
 
 public const RULE_REDUNDANT_CALL_MARKERS: u8 = 0u8;
 public const RULE_REDUNDANT_TERMINATES: u8 = 1u8;
@@ -15,37 +12,120 @@ public const RULE_UNKNOWN: u8 = 255u8;
 
 public const RULE_COUNT: u64 = 4u64;
 
-const NAME_REDUNDANT_CALL_MARKERS: [u8; 22] = "redundant-call-markers";
-const NAME_REDUNDANT_TERMINATES: [u8; 20] = "redundant-terminates";
-const NAME_REDUNDANT_EFFECT_CLAUSES: [u8; 24] = "redundant-effect-clauses";
-const NAME_REDUNDANT_INVOKES: [u8; 17] = "redundant-invokes";
+public const REWRITE_MASK_CALL_MARKERS: u8 = 1u8;
+public const REWRITE_MASK_TERMINATES: u8 = 2u8;
+public const REWRITE_MASK_EFFECT_CLAUSES: u8 = 4u8;
+public const REWRITE_MASK_INVOKES: u8 = 8u8;
 
-const DESC_REDUNDANT_CALL_MARKERS: [u8; 59] = "remove redundant suspends/blocks call-site acknowledgements";
-const DESC_REDUNDANT_TERMINATES: [u8; 70] = "remove unnecessary terminates? clauses on private terminating machines";
-const DESC_REDUNDANT_EFFECT_CLAUSES: [u8; 73] = "remove unnecessary crashes?/blocks?/suspends? clauses on private machines";
-const DESC_REDUNDANT_INVOKES: [u8; 54] = "remove unnecessary invokes clauses on private machines";
+public machine rewrite_rule_mask(
+    rule: u8
+) -> u8 {
+    match {
+        rule == RULE_REDUNDANT_CALL_MARKERS -> REWRITE_MASK_CALL_MARKERS,
+        rule == RULE_REDUNDANT_TERMINATES -> REWRITE_MASK_TERMINATES,
+        rule == RULE_REDUNDANT_EFFECT_CLAUSES -> REWRITE_MASK_EFFECT_CLAUSES,
+        rule == RULE_REDUNDANT_INVOKES -> REWRITE_MASK_INVOKES,
+        _ -> 0u8
+    }
+}
 
-const ROSTER_HEADER: [u8; 17] = "Registered rules:";
-const ROSTER_INDENT: [u8; 3] = "\n  ";
-const ROSTER_SEP: [u8; 3] = " - ";
+public machine valid_rewrite_selection(
+    selected: u8
+) -> bool {
+    let registered: u8 = REWRITE_MASK_CALL_MARKERS | REWRITE_MASK_TERMINATES | REWRITE_MASK_EFFECT_CLAUSES | REWRITE_MASK_INVOKES;
+    selected != 0u8 && (selected & registered) == selected
+}
+
+public machine rewrite_rule_is_valid(
+    rule: u8
+) -> bool
+    reaches none {
+    (rule as u64) < RULE_COUNT
+}
+
+public machine rewrite_rule_name(
+    rule: u8
+) -> @[u8]
+    reaches none {
+    match {
+        rule == RULE_REDUNDANT_CALL_MARKERS -> "redundant-call-markers",
+        rule == RULE_REDUNDANT_TERMINATES -> "redundant-terminates",
+        rule == RULE_REDUNDANT_EFFECT_CLAUSES -> "redundant-effect-clauses",
+        rule == RULE_REDUNDANT_INVOKES -> "redundant-invokes",
+        _ -> ""
+    }
+}
+
+public machine rewrite_rule_description(
+    rule: u8
+) -> @[u8]
+    reaches none {
+    match {
+        rule == RULE_REDUNDANT_CALL_MARKERS -> "remove redundant suspends/blocks call-site acknowledgements",
+        rule == RULE_REDUNDANT_TERMINATES -> "remove unnecessary terminates? clauses on private terminating machines",
+        rule == RULE_REDUNDANT_EFFECT_CLAUSES -> "remove unnecessary crashes?/blocks?/suspends? clauses on private machines",
+        rule == RULE_REDUNDANT_INVOKES -> "remove unnecessary invokes clauses on private machines",
+        _ -> ""
+    }
+}
+
+public machine rewrite_rule_from_name(
+    name: @[u8]
+) -> u8
+    reaches none {
+    lookup(name, 0u64)
+
+    machine lookup(
+        name: @[u8],
+        index: u64
+    ) -> u8
+        requires index <= RULE_COUNT
+        reaches none
+        terminates by RULE_COUNT - index {
+        transition index < RULE_COUNT {
+            false -> RULE_UNKNOWN,
+            true -> {
+                let rule: u8 = index as u8;
+                let registered: @[u8] = rewrite_rule_name(rule);
+                let exact: bool = |source_text|::source_bytes_eq(
+                    name,
+                    |source_text|::SourceByteRange { start: 0u64, end: name.length },
+                    registered,
+                    |source_text|::SourceByteRange { start: 0u64, end: registered.length }
+                );
+                match exact {
+                    true -> rule,
+                    false -> lookup(name, index + 1u64)
+                }
+            }
+        }
+    }
+}
 
 public data RuleWriteResult [copy] {
     ok: bool;
     written_length: u64;
 }
 
-machine copy_rule_bytes(
-    source: @[u8],
+// Stop at the first missing field or short write. Keep the offset of the
+// last complete part for callers that append to an existing message.
+machine append_part(
     output: @mutable [u8],
-    offset: u64
+    previous: RuleWriteResult,
+    part: @[u8]
 ) -> RuleWriteResult
-    requires offset <= output.length
+    requires previous.written_length <= output.length
     ensures result.written_length <= output.length
     reaches none {
-    let written: |cb|::WriteResult = |cb|::write_bytes(output, offset, source);
-    match written.ok && written.next_pos <= output.length {
-        true -> RuleWriteResult { ok: true, written_length: written.next_pos },
-        _ -> RuleWriteResult { ok: false, written_length: offset }
+    transition !previous.ok || part.length == 0u64 {
+        true -> RuleWriteResult { ok: false, written_length: previous.written_length },
+        false -> {
+            let written: |codec|::WriteResult = |codec|::write_bytes(output, previous.written_length, part);
+            match written.ok && written.next_pos <= output.length {
+                true -> RuleWriteResult { ok: true, written_length: written.next_pos },
+                false -> RuleWriteResult { ok: false, written_length: previous.written_length }
+            }
+        }
     }
 }
 
@@ -57,13 +137,7 @@ public machine write_rewrite_rule_name(
     requires offset <= output.length
     ensures result.written_length <= output.length
     reaches none {
-    match rule {
-        0u8 -> copy_rule_bytes(@NAME_REDUNDANT_CALL_MARKERS[..], output, offset),
-        1u8 -> copy_rule_bytes(@NAME_REDUNDANT_TERMINATES[..], output, offset),
-        2u8 -> copy_rule_bytes(@NAME_REDUNDANT_EFFECT_CLAUSES[..], output, offset),
-        3u8 -> copy_rule_bytes(@NAME_REDUNDANT_INVOKES[..], output, offset),
-        _ -> RuleWriteResult { ok: false, written_length: offset }
-    }
+    append_part(output, RuleWriteResult { ok: true, written_length: offset }, rewrite_rule_name(rule))
 }
 
 public machine write_rewrite_rule_description(
@@ -74,13 +148,7 @@ public machine write_rewrite_rule_description(
     requires offset <= output.length
     ensures result.written_length <= output.length
     reaches none {
-    match rule {
-        0u8 -> copy_rule_bytes(@DESC_REDUNDANT_CALL_MARKERS[..], output, offset),
-        1u8 -> copy_rule_bytes(@DESC_REDUNDANT_TERMINATES[..], output, offset),
-        2u8 -> copy_rule_bytes(@DESC_REDUNDANT_EFFECT_CLAUSES[..], output, offset),
-        3u8 -> copy_rule_bytes(@DESC_REDUNDANT_INVOKES[..], output, offset),
-        _ -> RuleWriteResult { ok: false, written_length: offset }
-    }
+    append_part(output, RuleWriteResult { ok: true, written_length: offset }, rewrite_rule_description(rule))
 }
 
 public machine write_rewrite_rule_roster_help(
@@ -88,87 +156,27 @@ public machine write_rewrite_rule_roster_help(
 ) -> RuleWriteResult
     ensures result.written_length <= output.length
     reaches none {
-    let header_res: RuleWriteResult = copy_rule_bytes(@ROSTER_HEADER[..], output, 0u64);
-    transition !header_res.ok {
-        true -> header_res,
-        _ -> append_rule(output, header_res.written_length, 0u8)
-    }
+    let header: RuleWriteResult = append_part(output, RuleWriteResult { ok: true, written_length: 0u64 }, "Registered rules:");
+    append_rule(output, header, 0u64)
 
     machine append_rule(
         output: @mutable [u8],
-        offset: u64,
-        rule_index: u8
+        previous: RuleWriteResult,
+        index: u64
     ) -> RuleWriteResult
-        requires offset <= output.length && rule_index <= 4u8
+        requires previous.written_length <= output.length && index <= RULE_COUNT
         ensures result.written_length <= output.length
         reaches none
-        terminates by 4u8 - rule_index {
-        transition rule_index < 4u8 {
+        terminates by RULE_COUNT - index {
+        transition previous.ok && index < RULE_COUNT {
+            false -> previous,
             true -> {
-                let indent_res: RuleWriteResult = copy_rule_bytes(@ROSTER_INDENT[..], output, offset);
-                transition !indent_res.ok {
-                    true -> indent_res,
-                    _ -> {
-                        let name_res: RuleWriteResult = write_rewrite_rule_name(rule_index, output, indent_res.written_length);
-                        transition !name_res.ok {
-                            true -> name_res,
-                            _ -> {
-                                let sep_res: RuleWriteResult = copy_rule_bytes(@ROSTER_SEP[..], output, name_res.written_length);
-                                transition !sep_res.ok {
-                                    true -> sep_res,
-                                    _ -> {
-                                        let desc_res: RuleWriteResult = write_rewrite_rule_description(rule_index, output, sep_res.written_length);
-                                        transition !desc_res.ok {
-                                            true -> desc_res,
-                                            _ -> append_rule(output, desc_res.written_length, rule_index + 1u8)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            _ -> RuleWriteResult { ok: true, written_length: offset }
-        }
-    }
-}
-
-machine rule_bytes_equal(
-    left: @[u8],
-    right: @[u8]
-) -> bool
-    reaches none {
-    |st|::source_bytes_eq(left, |st|::SourceByteRange { start: 0u64, end: left.length }, right, |st|::SourceByteRange { start: 0u64, end: right.length })
-}
-
-public machine rewrite_rule_is_valid(
-    rule: u8
-) -> bool
-    reaches none {
-    rule <= RULE_REDUNDANT_INVOKES
-}
-
-public machine rewrite_rule_from_name(
-    name: @[u8]
-) -> u8
-    reaches none {
-    transition rule_bytes_equal(name, @NAME_REDUNDANT_CALL_MARKERS[..]) {
-        true -> RULE_REDUNDANT_CALL_MARKERS,
-        _ -> {
-            transition rule_bytes_equal(name, @NAME_REDUNDANT_TERMINATES[..]) {
-                true -> RULE_REDUNDANT_TERMINATES,
-                _ -> {
-                    transition rule_bytes_equal(name, @NAME_REDUNDANT_EFFECT_CLAUSES[..]) {
-                        true -> RULE_REDUNDANT_EFFECT_CLAUSES,
-                        _ -> {
-                            transition rule_bytes_equal(name, @NAME_REDUNDANT_INVOKES[..]) {
-                                true -> RULE_REDUNDANT_INVOKES,
-                                _ -> RULE_UNKNOWN
-                            }
-                        }
-                    }
-                }
+                let rule: u8 = index as u8;
+                let indent: RuleWriteResult = append_part(output, previous, "\n  ");
+                let name: RuleWriteResult = append_part(output, indent, rewrite_rule_name(rule));
+                let separator: RuleWriteResult = append_part(output, name, " - ");
+                let description: RuleWriteResult = append_part(output, separator, rewrite_rule_description(rule));
+                append_rule(output, description, index + 1u64)
             }
         }
     }

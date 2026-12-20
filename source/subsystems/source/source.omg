@@ -50,10 +50,10 @@ public const REWRITE_EXEC_ERR_PLAN_FAILED: u8 = 3u8;
 public const REWRITE_EXEC_ERR_APPLY_FAILED: u8 = 4u8;
 public const REWRITE_EXEC_ERR_INVALID_TARGET_PATH: u8 = 5u8;
 
-public const REWRITE_MASK_CALL_MARKERS: u8 = 1u8;
-public const REWRITE_MASK_TERMINATES: u8 = 2u8;
-public const REWRITE_MASK_EFFECT_CLAUSES: u8 = 4u8;
-public const REWRITE_MASK_INVOKES: u8 = 8u8;
+public const REWRITE_MASK_CALL_MARKERS: u8 = |rewrite_rules|::REWRITE_MASK_CALL_MARKERS;
+public const REWRITE_MASK_TERMINATES: u8 = |rewrite_rules|::REWRITE_MASK_TERMINATES;
+public const REWRITE_MASK_EFFECT_CLAUSES: u8 = |rewrite_rules|::REWRITE_MASK_EFFECT_CLAUSES;
+public const REWRITE_MASK_INVOKES: u8 = |rewrite_rules|::REWRITE_MASK_INVOKES;
 
 public data SourceWorkspace {
     format_workspace: |source_format|::FormatWorkspace;

@@ -145,37 +145,42 @@ public machine test_rewrite_rule_name_lookup(
 )
     satisfies RewriteTests::run
     crashes? Trap {
-    let name_call: [u8; 22] = "redundant-call-markers";
-    let name_term: [u8; 20] = "redundant-terminates";
-    let name_eff: [u8; 24] = "redundant-effect-clauses";
-    let name_inv: [u8; 17] = "redundant-invokes";
-    let name_bad: [u8; 7] = "unknown";
-
-    require_true(|rules|::rewrite_rule_from_name(@name_call[..]) == |rules|::RULE_REDUNDANT_CALL_MARKERS);
-    require_true(|rules|::rewrite_rule_from_name(@name_term[..]) == |rules|::RULE_REDUNDANT_TERMINATES);
-    require_true(|rules|::rewrite_rule_from_name(@name_eff[..]) == |rules|::RULE_REDUNDANT_EFFECT_CLAUSES);
-    require_true(|rules|::rewrite_rule_from_name(@name_inv[..]) == |rules|::RULE_REDUNDANT_INVOKES);
-    require_true(|rules|::rewrite_rule_from_name(@name_bad[..]) == |rules|::RULE_UNKNOWN);
+    require_true(|rules|::rewrite_rule_from_name("redundant-call-markers") == |rules|::RULE_REDUNDANT_CALL_MARKERS);
+    require_true(|rules|::rewrite_rule_mask(|rules|::RULE_REDUNDANT_CALL_MARKERS) == |rules|::REWRITE_MASK_CALL_MARKERS);
+    require_true(|rules|::rewrite_rule_from_name("redundant-terminates") == |rules|::RULE_REDUNDANT_TERMINATES);
+    require_true(|rules|::rewrite_rule_mask(|rules|::RULE_REDUNDANT_TERMINATES) == |rules|::REWRITE_MASK_TERMINATES);
+    require_true(|rules|::rewrite_rule_from_name("redundant-effect-clauses") == |rules|::RULE_REDUNDANT_EFFECT_CLAUSES);
+    require_true(|rules|::rewrite_rule_mask(|rules|::RULE_REDUNDANT_EFFECT_CLAUSES) == |rules|::REWRITE_MASK_EFFECT_CLAUSES);
+    require_true(|rules|::rewrite_rule_from_name("redundant-invokes") == |rules|::RULE_REDUNDANT_INVOKES);
+    require_true(|rules|::rewrite_rule_mask(|rules|::RULE_REDUNDANT_INVOKES) == |rules|::REWRITE_MASK_INVOKES);
+    require_true(|rules|::rewrite_rule_from_name("unknown") == |rules|::RULE_UNKNOWN);
+    require_true(|rules|::rewrite_rule_from_name("all") == |rules|::RULE_UNKNOWN);
+    require_true(|rules|::rewrite_rule_from_name("") == |rules|::RULE_UNKNOWN);
+    require_true(|rules|::rewrite_rule_from_name("redundant-invokes ") == |rules|::RULE_UNKNOWN);
     require_true(|rules|::rewrite_rule_is_valid(|rules|::RULE_REDUNDANT_INVOKES));
     require_true(!|rules|::rewrite_rule_is_valid(|rules|::RULE_UNKNOWN));
+    require_true(|rules|::rewrite_rule_mask(|rules|::RULE_UNKNOWN) == 0u8);
+    require_true(!|rules|::valid_rewrite_selection(0u8));
+    require_true(|rules|::valid_rewrite_selection(9u8));
+    require_true(|rules|::valid_rewrite_selection(15u8));
+    require_true(!|rules|::valid_rewrite_selection(16u8));
+    require_true(!|rules|::valid_rewrite_selection(17u8));
     require_true(workspace.edits.edit_count == 0u64);
 
-    // Round-trip rule names and verify descriptions + roster help formatting.
-    let call_name_res: |rules|::RuleWriteResult = |rules|::write_rewrite_rule_name(|rules|::RULE_REDUNDANT_CALL_MARKERS, @mutable workspace.output[..], 0u64);
-    require_true(call_name_res.ok && call_name_res.written_length == 22u64);
-    require_true(|rules|::rewrite_rule_from_name(@workspace.output[0u64..22u64]) == |rules|::RULE_REDUNDANT_CALL_MARKERS);
+    let label: |rules|::RuleWriteResult = |rules|::write_rewrite_rule_name(|rules|::RULE_REDUNDANT_CALL_MARKERS, @mutable workspace.output[..], 0u64);
+    require_true(label.ok && label.written_length == 22u64);
+    require_true(|rules|::rewrite_rule_from_name(@workspace.output[..22u64]) == |rules|::RULE_REDUNDANT_CALL_MARKERS);
     require_true(!|rules|::write_rewrite_rule_name(|rules|::RULE_UNKNOWN, @mutable workspace.output[..], 0u64).ok);
 
-    let inv_desc_res: |rules|::RuleWriteResult = |rules|::write_rewrite_rule_description(|rules|::RULE_REDUNDANT_INVOKES, @mutable workspace.output[..], 0u64);
-    require_true(inv_desc_res.ok && inv_desc_res.written_length == 54u64);
+    let description: |rules|::RuleWriteResult = |rules|::write_rewrite_rule_description(|rules|::RULE_REDUNDANT_INVOKES, @mutable workspace.output[..], 0u64);
+    require_true(description.ok && description.written_length == 54u64);
     require_true(!|rules|::write_rewrite_rule_description(|rules|::RULE_UNKNOWN, @mutable workspace.output[..], 0u64).ok);
 
-    let roster_res: |rules|::RuleWriteResult = |rules|::write_rewrite_rule_roster_help(@mutable workspace.output[..]);
-    require_true(roster_res.ok && roster_res.written_length > 200u64);
-    let expected_prefix: [u8; 42] = "Registered rules:\n  redundant-call-markers";
-    require_true(slice_bytes_equal(@workspace.output[0u64..42u64], @expected_prefix[..]));
-
-    // Too-small buffer refuses roster formatting cleanly.
+    let roster: |rules|::RuleWriteResult = |rules|::write_rewrite_rule_roster_help(@mutable workspace.output[..380u64]);
+    require_true(roster.ok && roster.written_length == 380u64);
+    require_true(slice_bytes_equal(@workspace.output[..42u64], "Registered rules:\n  redundant-call-markers"));
+    let short: |rules|::RuleWriteResult = |rules|::write_rewrite_rule_roster_help(@mutable workspace.output[..379u64]);
+    require_true(!short.ok && short.written_length == 326u64);
     mutable tiny: [u8; 16];
     require_true(!|rules|::write_rewrite_rule_roster_help(@mutable tiny[..]).ok);
 }
