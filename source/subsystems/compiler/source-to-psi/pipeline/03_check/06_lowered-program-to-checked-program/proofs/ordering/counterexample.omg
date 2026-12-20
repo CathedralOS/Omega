@@ -698,7 +698,7 @@ machine count_diff_edge_degrees(
     edge_count: u64,
     edge_index: u64,
     node_count: u64,
-    by_from: bool,
+    by_source: bool,
     offsets: @mutable [u64]
 ) -> bool
     requires node_count <= 256u64
@@ -710,19 +710,18 @@ machine count_diff_edge_degrees(
         false -> true,
         true -> {
             let edge: DiffEdge = edges[edge_index];
-            let key_node: u64 = match by_from {
+            let key_node: u64 = match by_source {
                 true -> edge.from,
                 false -> edge.to
             };
             match edge.from < node_count && edge.to < node_count && key_node < node_count {
                 false -> false,
                 true -> {
-                    let count_slot: u64 = key_node + 1u64;
-                    match offsets[count_slot] < edge_count {
+                    match offsets[key_node] < edge_count {
                         false -> false,
                         true -> {
-                            offsets[count_slot] = offsets[count_slot] + 1u64;
-                            count_diff_edge_degrees(edges, edge_count, edge_index + 1u64, node_count, by_from, offsets)
+                            offsets[key_node] = offsets[key_node] + 1u64;
+                            count_diff_edge_degrees(edges, edge_count, edge_index + 1u64, node_count, by_source, offsets)
                         }
                     }
                 }
@@ -731,68 +730,72 @@ machine count_diff_edge_degrees(
     }
 }
 
-machine prefix_sum_offsets(
+// Accumulate degrees into row ends. The last offset always marks the
+// full edge span, including when the last nodes have no incident edges.
+machine accumulate_row_ends(
     offsets: @mutable [u64],
-    cursor: @mutable [u64],
-    node_index: u64,
+    node: u64,
     node_count: u64,
+    base: u64,
     edge_count: u64
 ) -> bool
     requires node_count <= 256u64
     requires node_count + 1u64 <= offsets.length
-    requires node_count <= cursor.length
-    requires node_index <= node_count
-    terminates by node_count - node_index {
-    match node_index < node_count {
-        false -> true,
-        true -> {
-            let base: u64 = offsets[node_index];
-            let deg: u64 = offsets[node_index + 1u64];
-            cursor[node_index] = base;
-            match base <= edge_count && deg <= edge_count - base {
+    requires node <= node_count
+    requires base <= edge_count
+    terminates by node_count - node {
+    transition {
+        node == node_count -> {
+            offsets[node] = base;
+            base == edge_count
+        },
+        _ -> {
+            let degree: u64 = offsets[node];
+            transition degree <= edge_count - base {
                 false -> false,
                 true -> {
-                    offsets[node_index + 1u64] = base + deg;
-                    prefix_sum_offsets(offsets, cursor, node_index + 1u64, node_count, edge_count)
+                    let end: u64 = base + degree;
+                    offsets[node] = end;
+                    accumulate_row_ends(offsets, node + 1, node_count, end, edge_count)
                 }
             }
         }
     }
 }
 
+// Visit edges backwards so each row retains input order. Each decrement
+// consumes one slot. At the end the same offsets are the row starts.
 machine scatter_diff_edges(
     edges: @[DiffEdge],
-    edge_count: u64,
-    edge_index: u64,
+    remaining: u64,
     node_count: u64,
-    by_from: bool,
-    cursor: @mutable [u64],
-    csr_edge_indices: @mutable [u64]
+    by_source: bool,
+    offsets: @mutable [u64],
+    indices: @mutable [u64]
 ) -> bool
-    requires node_count <= 256u64
-    requires node_count <= cursor.length
-    requires edge_count <= edges.length
-    requires edge_count <= csr_edge_indices.length
-    requires edge_index <= edge_count
-    terminates by edge_count - edge_index {
-    match edge_index < edge_count {
-        false -> true,
-        true -> {
-            let edge: DiffEdge = edges[edge_index];
-            let key_node: u64 = match by_from {
+    requires node_count <= offsets.length
+    requires remaining <= edges.length
+    terminates by remaining {
+    transition remaining == 0 {
+        true -> true,
+        false -> {
+            let index: u64 = remaining - 1;
+            let edge: DiffEdge = edges[index];
+            let node: u64 = match by_source {
                 true -> edge.from,
                 false -> edge.to
             };
-            match key_node < node_count {
-                false -> false,
-                true -> {
-                    let write_slot: u64 = cursor[key_node];
-                    match write_slot < edge_count {
-                        false -> false,
-                        true -> {
-                            csr_edge_indices[write_slot] = edge_index;
-                            cursor[key_node] = write_slot + 1u64;
-                            scatter_diff_edges(edges, edge_count, edge_index + 1u64, node_count, by_from, cursor, csr_edge_indices)
+            transition {
+                node >= node_count -> false,
+                _ -> {
+                    let end: u64 = offsets[node];
+                    transition {
+                        end == 0 || end > indices.length -> false,
+                        _ -> {
+                            let slot: u64 = end - 1;
+                            offsets[node] = slot;
+                            indices[slot] = index;
+                            scatter_diff_edges(edges, index, node_count, by_source, offsets, indices)
                         }
                     }
                 }
@@ -805,24 +808,19 @@ machine build_diff_edge_csr(
     edges: @[DiffEdge],
     edge_count: u64,
     node_count: u64,
-    by_from: bool,
+    by_source: bool,
     offsets: @mutable [u64],
-    cursor: @mutable [u64],
-    csr_edge_indices: @mutable [u64]
+    indices: @mutable [u64]
 ) -> bool
     requires node_count <= 256u64
     requires node_count + 1u64 <= offsets.length
-    requires node_count <= cursor.length
     requires edge_count <= edges.length
-    requires edge_count <= csr_edge_indices.length {
-    zero_u64_slice(offsets, 0u64, node_count + 1u64);
-    match count_diff_edge_degrees(edges, edge_count, 0u64, node_count, by_from, offsets) {
-        false -> false,
-        true ->
-            match prefix_sum_offsets(offsets, cursor, 0u64, node_count, edge_count) {
-                false -> false,
-                true -> scatter_diff_edges(edges, edge_count, 0u64, node_count, by_from, cursor, csr_edge_indices)
-            }
+    requires edge_count <= indices.length {
+    zero_u64_slice(offsets, 0, node_count);
+    transition {
+        !count_diff_edge_degrees(edges, edge_count, 0, node_count, by_source, offsets) -> false,
+        !accumulate_row_ends(offsets, 0, node_count, 0, edge_count) -> false,
+        _ -> scatter_diff_edges(edges, edge_count, node_count, by_source, offsets, indices)
     }
 }
 
@@ -1057,7 +1055,6 @@ public machine solve_spfa_csr(
     edge_count: u64,
     node_count: u64,
     out_offsets: @mutable [u64],
-    out_cursor: @mutable [u64],
     out_edge_indices: @mutable [u64],
     path_lengths: @mutable [u64],
     in_queue: @mutable [bool],
@@ -1069,12 +1066,11 @@ public machine solve_spfa_csr(
     requires edge_count <= edges.length
     requires edge_count <= out_edge_indices.length
     requires node_count + 1u64 <= out_offsets.length
-    requires node_count <= out_cursor.length
     requires node_count <= path_lengths.length
     requires node_count <= in_queue.length
     requires node_count <= worklist.length
     requires node_count <= dist.length {
-    match build_diff_edge_csr(edges, edge_count, node_count, true, out_offsets, out_cursor, out_edge_indices) {
+    match build_diff_edge_csr(edges, edge_count, node_count, true, out_offsets, out_edge_indices) {
         false -> false,
         true -> {
             zero_i64_slice(dist, 0u64, node_count);
@@ -1304,7 +1300,6 @@ public machine lower_endpoint_spfa_csr(
     node_count: u64,
     target_node: u64,
     in_offsets: @mutable [u64],
-    in_cursor: @mutable [u64],
     in_edge_indices: @mutable [u64],
     path_lengths: @mutable [u64],
     in_queue: @mutable [bool],
@@ -1317,7 +1312,6 @@ public machine lower_endpoint_spfa_csr(
     requires edge_count <= in_edge_indices.length
     requires node_count <= carriers.length
     requires node_count + 1u64 <= in_offsets.length
-    requires node_count <= in_cursor.length
     requires node_count <= path_lengths.length
     requires node_count <= in_queue.length
     requires node_count <= worklist.length
@@ -1328,7 +1322,7 @@ public machine lower_endpoint_spfa_csr(
             match init_lower_bounds(carriers, node_count, 0u64, lower) {
                 false -> |po|::OptI64 { present: false, value: 0i64 },
                 true ->
-                    match build_diff_edge_csr(edges, edge_count, node_count, false, in_offsets, in_cursor, in_edge_indices) {
+                    match build_diff_edge_csr(edges, edge_count, node_count, false, in_offsets, in_edge_indices) {
                         false -> |po|::OptI64 { present: false, value: 0i64 },
                         true -> {
                             seed_spfa_queue(0u64, node_count, path_lengths, in_queue, worklist);

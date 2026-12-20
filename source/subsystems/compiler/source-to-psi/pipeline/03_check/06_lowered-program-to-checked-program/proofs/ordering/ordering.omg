@@ -33,7 +33,6 @@ public machine ordering_solve_spfa_csr(
     edge_count: u64,
     node_count: u64,
     out_offsets: @mutable [u64],
-    out_cursor: @mutable [u64],
     out_edge_indices: @mutable [u64],
     path_lengths: @mutable [u64],
     in_queue: @mutable [bool],
@@ -45,12 +44,11 @@ public machine ordering_solve_spfa_csr(
     requires edge_count <= edges.length
     requires edge_count <= out_edge_indices.length
     requires node_count + 1u64 <= out_offsets.length
-    requires node_count <= out_cursor.length
     requires node_count <= path_lengths.length
     requires node_count <= in_queue.length
     requires node_count <= worklist.length
     requires node_count <= dist.length {
-    |ce|::solve_spfa_csr(edges, edge_count, node_count, out_offsets, out_cursor, out_edge_indices, path_lengths, in_queue, worklist, dist)
+    |ce|::solve_spfa_csr(edges, edge_count, node_count, out_offsets, out_edge_indices, path_lengths, in_queue, worklist, dist)
 }
 
 public machine ordering_lower_endpoint_spfa_csr(
@@ -60,7 +58,6 @@ public machine ordering_lower_endpoint_spfa_csr(
     node_count: u64,
     target_node: u64,
     in_offsets: @mutable [u64],
-    in_cursor: @mutable [u64],
     in_edge_indices: @mutable [u64],
     path_lengths: @mutable [u64],
     in_queue: @mutable [bool],
@@ -73,25 +70,11 @@ public machine ordering_lower_endpoint_spfa_csr(
     requires edge_count <= in_edge_indices.length
     requires node_count <= carriers.length
     requires node_count + 1u64 <= in_offsets.length
-    requires node_count <= in_cursor.length
     requires node_count <= path_lengths.length
     requires node_count <= in_queue.length
     requires node_count <= worklist.length
     requires node_count <= lower.length {
-    |ce|::lower_endpoint_spfa_csr(
-        edges,
-        edge_count,
-        carriers,
-        node_count,
-        target_node,
-        in_offsets,
-        in_cursor,
-        in_edge_indices,
-        path_lengths,
-        in_queue,
-        worklist,
-        lower
-    )
+    |ce|::lower_endpoint_spfa_csr(edges, edge_count, carriers, node_count, target_node, in_offsets, in_edge_indices, path_lengths, in_queue, worklist, lower)
 }
 
 public machine ordering_build_overflow_dir_edges_csr(
