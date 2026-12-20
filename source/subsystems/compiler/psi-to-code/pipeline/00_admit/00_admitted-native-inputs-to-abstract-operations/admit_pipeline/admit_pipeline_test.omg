@@ -498,6 +498,51 @@ public machine test_integer_policies_carry_the_machine_obligation(
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
 }
 
+public machine test_field_operations_publish_only_admitted_storage(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    crashes? Trap {
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    mutable field: |abstract_ir|::AdmittedOpInput = bufs.input_program.operations[1u64];
+    field.operation_kind = |abstract_ir|::ADMIT_OP_LOAD_FIELD;
+    field.overflow_policy = 0;
+    field.storage_required_access = |storage_lower|::ACCESS_SHARED_BORROW;
+    field.storage_actual_access = |storage_lower|::ACCESS_MUTABLE_BORROW;
+    field.storage_place_kind = |storage_lower|::PLACE_KIND_ENTRY_PARAMETER;
+    field.storage_has_unique_decl = true;
+    field.storage_byte_offset = 24u32;
+    field.storage_access_bytes = 8u8;
+    field.storage_direct_offset_required = true;
+    field.alias_check_active = true;
+    field.storage_path_len = 1u8;
+    field.storage_path_0 = 1u32;
+    field.alias_other_path_len = 2u8;
+    field.alias_other_path_0 = 2u32;
+    bufs.input_program.operations[1u64] = field;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
+    let load: |abstract_ir|::AbstractOperationEntry = bufs.abstract_program.operations[1u64];
+    require_ok(load.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && load.storage_window_root_kind == |storage_lower|::WINDOW_ROOT_PARAMETER
+        && load.storage_byte_offset == 24u32 && load.storage_access_bytes == 8u8 && load.storage_direct_offset_required);
+
+    field.operation_kind = |abstract_ir|::ADMIT_OP_STORE_FIELD;
+    field.storage_required_access = |storage_lower|::ACCESS_MUTABLE_BORROW;
+    bufs.input_program.operations[1u64] = field;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
+    let store: |abstract_ir|::AbstractOperationEntry = bufs.abstract_program.operations[1u64];
+    require_ok(store.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && store.storage_window_root_kind == |storage_lower|::WINDOW_ROOT_PARAMETER
+        && store.storage_byte_offset == 24u32 && store.storage_access_bytes == 8u8 && store.storage_direct_offset_required);
+
+    bufs.input_program.operations[1u64].alias_other_path_0 = 1u32;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_STORAGE_ALIAS);
+    bufs.input_program.operations[1u64] = field;
+    bufs.input_program.operations[1u64].conversion_source_type = |abstract_ir|::SCALAR_TYPE_U64;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    bufs.input_program.operations[1u64] = field;
+    bufs.input_program.operations[1u64].result_field_count = 1u64;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+}
+
 public machine test_refuses_storage_access_and_unsupported_op(
     bufs: @mutable AdmitTestBufs
 )
