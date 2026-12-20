@@ -890,6 +890,49 @@ fn emit_f32_chunks_128(
         .ok_or_else(invalid)?;
     let load32_gpr = builder.constraints.keys.load32.ok_or_else(invalid)?;
     let gpr_ty = gpr_u64_scalar_type();
+    // Loads address the projected pointer. Footprints address the original place.
+    let copy_half = |builder: &mut Builder<'_>,
+                     input_index: usize,
+                     source_offset: u32,
+                     destination_offset: u32|
+     -> Result<(), SelectedInstructionError> {
+        let (pointer, place, base_offset, _) = input_ptrs[input_index];
+        let read_offset = base_offset.checked_add(source_offset).ok_or_else(invalid)?;
+        let half = push_typed_scratch(builder, load128, 1, vec_ty)?;
+        memory(
+            builder,
+            row,
+            place,
+            read_offset,
+            16,
+            SelectedMemoryAccessRole::ReadPlace,
+        )?;
+        builder.emit(
+            SelectedInstructionKind::PackedLoad128 {
+                byte_offset: source_offset,
+            },
+            load128,
+            &[pointer, half],
+            provenance(row),
+        )?;
+        memory(
+            builder,
+            row,
+            result.place,
+            destination_offset,
+            16,
+            SelectedMemoryAccessRole::WritePlace,
+        )?;
+        builder.emit(
+            SelectedInstructionKind::PackedStore128 {
+                byte_offset: destination_offset,
+            },
+            store128,
+            &[destination, half],
+            provenance(row),
+        )?;
+        Ok(())
+    };
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
@@ -998,46 +1041,15 @@ fn emit_f32_chunks_128(
             builder.emit_store(0, 4, destination, total, provenance(row))?;
         }
         LegalizedScalarInstructionKind::PackedFloatUnary {
-            operation: op @ (Un::LowHalfF32x8 | Un::HighHalfF32x8),
+            operation: operation @ (Un::LowHalfF32x8 | Un::HighHalfF32x8),
             ..
         } => {
-            let (s_ptr, s_place, s_off, _) = input_ptrs[0];
-            let src_half = if matches!(op, Un::LowHalfF32x8) {
-                0u32
+            let source_offset = if matches!(operation, Un::LowHalfF32x8) {
+                0
             } else {
-                16u32
+                16
             };
-            let vs = push_typed_scratch(builder, load128, 1, vec_ty)?;
-            memory(
-                builder,
-                row,
-                s_place,
-                s_off + src_half,
-                16,
-                SelectedMemoryAccessRole::ReadPlace,
-            )?;
-            builder.emit(
-                SelectedInstructionKind::PackedLoad128 {
-                    byte_offset: src_half,
-                },
-                load128,
-                &[s_ptr, vs],
-                provenance(row),
-            )?;
-            memory(
-                builder,
-                row,
-                result.place,
-                0,
-                16,
-                SelectedMemoryAccessRole::WritePlace,
-            )?;
-            builder.emit(
-                SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
-                store128,
-                &[destination, vs],
-                provenance(row),
-            )?;
+            copy_half(builder, 0, source_offset, 0)?;
         }
         LegalizedScalarInstructionKind::PackedFloatUnary {
             operation:
@@ -1136,40 +1148,8 @@ fn emit_f32_chunks_128(
             operation: Bin::ConcatPairF32x4ToF32x8,
             ..
         } => {
-            for (slot_index, dst_half) in [0u32, 16u32].into_iter().enumerate() {
-                let (ptr, place, off, _) = input_ptrs[slot_index];
-                let vh = push_typed_scratch(builder, load128, 1, vec_ty)?;
-                memory(
-                    builder,
-                    row,
-                    place,
-                    off,
-                    16,
-                    SelectedMemoryAccessRole::ReadPlace,
-                )?;
-                builder.emit(
-                    SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
-                    load128,
-                    &[ptr, vh],
-                    provenance(row),
-                )?;
-                memory(
-                    builder,
-                    row,
-                    result.place,
-                    dst_half,
-                    16,
-                    SelectedMemoryAccessRole::WritePlace,
-                )?;
-                builder.emit(
-                    SelectedInstructionKind::PackedStore128 {
-                        byte_offset: dst_half,
-                    },
-                    store128,
-                    &[destination, vh],
-                    provenance(row),
-                )?;
-            }
+            copy_half(builder, 0, 0, 0)?;
+            copy_half(builder, 1, 0, 16)?;
         }
         LegalizedScalarInstructionKind::PackedFloatBinary { operation, .. } => {
             let (reg_kind, reg_key) = match operation {

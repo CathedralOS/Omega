@@ -452,7 +452,11 @@ machine mk_packed_keys(
         has_packed_cmplt_f32x4_reg: true,
         packed_cmplt_f32x4_reg: 37u32,
         has_packed_cmple_f32x4_reg: true,
-        packed_cmple_f32x4_reg: 38u32
+        packed_cmple_f32x4_reg: 38u32,
+        has_packed_extract_128_of_256_reg: has_256,
+        packed_extract_128_of_256_reg: 39u32,
+        has_packed_insert_high_128_of_256_reg: has_256,
+        packed_insert_high_128_of_256_reg: 40u32
     }
 }
 
@@ -515,6 +519,37 @@ machine mk_packed_input(
     }
 }
 
+// A binary row needs at most two loads, one operation and a store per half,
+// plus the frame address. Keep the emitted instructions and extents for assertions.
+data PackedSelection [copy] {
+    status: u8;
+    state: |pf8|::PackedEmitState;
+    instructions: [|fsl|::EmittedInst; 9];
+    footprints: [|fsl|::EmittedFootprint; 6];
+}
+
+machine select_float_row(
+    row: |pf8|::PackedF32x8RowSpec,
+    initial: |pf8|::PackedEmitState
+) -> PackedSelection {
+    mutable selected: PackedSelection;
+    selected.state = initial;
+    mutable registers: [|pf8|::PackedVreg; 8];
+    mutable slots: [|fsl|::EmittedLocalSlot; 1];
+    mutable pointers: [|fsl|::EmittedPointer; 1];
+    let status: u8 = |pf8|::emit_f32x8(
+        @mutable selected.state,
+        @mutable registers[..],
+        @mutable selected.instructions[..],
+        @mutable selected.footprints[..],
+        @mutable slots[..],
+        @mutable pointers[..],
+        row
+    );
+    selected.status = status;
+    selected
+}
+
 public machine test_wide_float_roles_and_extents_match_the_declared_vector()
     satisfies StructuralScalarsAndBitfieldsTests::run
     crashes? Trap {
@@ -562,39 +597,109 @@ public machine test_f32x8_comparisons_use_unsigned_masks_and_keep_the_predicate(
             input1: mk_packed_input(2, 11, 0, floats),
             ..
         };
-        mutable instructions: [|fsl|::EmittedInst; 9];
-        mutable wide: |pf8|::PackedEmitState = mk_packed_state(false, true);
-        assert_true(select_comparison(@mutable wide, @mutable instructions[..], row) == |pf8|::PF_OK);
-        assert_true(wide.inst_len == 5 && instructions[3].kind == |pf8|::PIK_PACKED_CMP_F32X8_REG);
-        assert_true(instructions[3].constraint_key == wide.keys.packed_add_f32x8_reg && instructions[3].imm_u8 == predicate);
+        let wide: PackedSelection = select_float_row(row, mk_packed_state(false, true));
+        assert_true(wide.status == |pf8|::PF_OK && wide.state.inst_len == 5 && wide.instructions[3].kind == |pf8|::PIK_PACKED_CMP_F32X8_REG);
+        assert_true(wide.instructions[3].constraint_key == wide.state.keys.packed_add_f32x8_reg && wide.instructions[3].imm_u8 == predicate);
 
-        mutable halves: |pf8|::PackedEmitState = mk_packed_state(false, false);
-        assert_true(select_comparison(@mutable halves, @mutable instructions[..], row) == |pf8|::PF_OK);
-        assert_true(halves.inst_len == 9 && instructions[3].kind == half_kind && instructions[7].kind == half_kind);
-        assert_true(instructions[3].constraint_key == half_key && instructions[7].constraint_key == half_key);
-        assert_true(instructions[4].imm_u32 == 0 && instructions[8].imm_u32 == 16);
+        let halves: PackedSelection = select_float_row(row, mk_packed_state(false, false));
+        assert_true(halves.status == |pf8|::PF_OK && halves.state.inst_len == 9);
+        assert_true(halves.instructions[3].kind == half_kind && halves.instructions[7].kind == half_kind);
+        assert_true(halves.instructions[3].constraint_key == half_key && halves.instructions[7].constraint_key == half_key);
+        assert_true(halves.instructions[4].imm_u32 == 0 && halves.instructions[8].imm_u32 == 16);
 
-        wide = mk_packed_state(false, true);
-        wide.keys.has_packed_add_f32x8_reg = false;
-        assert_true(select_comparison(@mutable wide, @mutable instructions[..], row) == |pf8|::PF_ERR_INVALID && wide.ptr_len == 0);
-        halves = mk_packed_state(false, false);
-        halves.keys.has_packed_cmpeq_f32x4_reg = false;
-        halves.keys.has_packed_cmplt_f32x4_reg = false;
-        halves.keys.has_packed_cmple_f32x4_reg = false;
-        assert_true(select_comparison(@mutable halves, @mutable instructions[..], row) == |pf8|::PF_ERR_INVALID && halves.ptr_len == 0);
+        mutable missing: |pf8|::PackedEmitState = mk_packed_state(false, true);
+        missing.keys.has_packed_add_f32x8_reg = false;
+        let rejected_wide: PackedSelection = select_float_row(row, missing);
+        assert_true(rejected_wide.status == |pf8|::PF_ERR_INVALID && rejected_wide.state.ptr_len == 0);
+        missing = mk_packed_state(false, false);
+        missing.keys.has_packed_cmpeq_f32x4_reg = false;
+        missing.keys.has_packed_cmplt_f32x4_reg = false;
+        missing.keys.has_packed_cmple_f32x4_reg = false;
+        let rejected_halves: PackedSelection = select_float_row(row, missing);
+        assert_true(rejected_halves.status == |pf8|::PF_ERR_INVALID && rejected_halves.state.ptr_len == 0);
     }
+}
 
-    machine select_comparison(
-        state: @mutable |pf8|::PackedEmitState,
-        instructions: @mutable [|fsl|::EmittedInst],
-        row: |pf8|::PackedF32x8RowSpec
-    ) -> u8 {
-        mutable registers: [|pf8|::PackedVreg; 8];
-        mutable footprints: [|fsl|::EmittedFootprint; 6];
-        mutable slots: [|fsl|::EmittedLocalSlot; 1];
-        mutable pointers: [|fsl|::EmittedPointer; 1];
-        |pf8|::emit_f32x8(state, @mutable registers[..], instructions, @mutable footprints[..], @mutable slots[..], @mutable pointers[..], row)
+public machine test_f32x8_half_selection_preserves_projection_offsets()
+    satisfies StructuralScalarsAndBitfieldsTests::run
+    crashes? Trap {
+    check_half(|pf8|::PF_UN_LOW_HALF_F32X8, |pf8|::PIK_EXTRACT_LOW_128_OF_256_REG, 0);
+    check_half(|pf8|::PF_UN_HIGH_HALF_F32X8, |pf8|::PIK_EXTRACT_HIGH_128_OF_256_REG, 16);
+
+    machine check_half(
+        operation: u8,
+        kind: u8,
+        offset: u32
+    )
+        requires offset <= 16u32
+        crashes? Trap {
+        mutable row: |pf8|::PackedF32x8RowSpec = |pf8|::PackedF32x8RowSpec {
+            operation: 72,
+            family: |pf8|::PF_FAMILY_UNARY,
+            op: operation,
+            result_place: 82,
+            result_shape_ok: true,
+            result_shape: mk_f32_shape(4),
+            input0: mk_packed_input(1, 10, 32, mk_f32_shape(8)),
+            ..
+        };
+        let wide: PackedSelection = select_float_row(row, mk_packed_state(false, true));
+        assert_true(wide.status == |pf8|::PF_OK && wide.state.inst_len == 5 && wide.state.ptr_len == 1);
+        assert_true(wide.instructions[0].kind == |pf8|::PIK_ADDRESS_OFFSET && wide.instructions[0].imm_u32 == 32);
+        assert_true(wide.instructions[2].kind == |pf8|::PIK_PACKED_LOAD_256 && wide.instructions[2].imm_u32 == 0);
+        assert_true(wide.instructions[3].kind == kind && wide.instructions[3].constraint_key == wide.state.keys.packed_extract_128_of_256_reg);
+        assert_true(wide.instructions[4].kind == |pf8|::PIK_PACKED_STORE_128);
+        assert_true(wide.footprints[0].byte_offset == 32 && wide.footprints[0].byte_count == 32 && wide.footprints[1].byte_count == 16);
+
+        let narrow: PackedSelection = select_float_row(row, mk_packed_state(false, false));
+        assert_true(narrow.status == |pf8|::PF_OK && narrow.state.inst_len == 4 && narrow.state.ptr_len == 1);
+        assert_true(narrow.instructions[2].kind == |pf8|::PIK_PACKED_LOAD_128 && narrow.instructions[2].imm_u32 == offset);
+        assert_true(narrow.instructions[2].op0 == narrow.instructions[0].op1);
+        assert_true(narrow.footprints[0].byte_offset == 32u32 + offset && narrow.footprints[0].byte_count == 16);
+        assert_true(narrow.footprints[1].byte_offset == 0 && narrow.footprints[1].byte_count == 16);
+
+        mutable missing: |pf8|::PackedEmitState = mk_packed_state(false, true);
+        missing.keys.has_packed_extract_128_of_256_reg = false;
+        let rejected: PackedSelection = select_float_row(row, missing);
+        assert_true(rejected.status == |pf8|::PF_ERR_INVALID && rejected.state.ptr_len == 0);
+        row.result_shape = mk_f32_shape(8);
+        assert_true(select_float_row(row, mk_packed_state(false, true)).status == |pf8|::PF_ERR_INVALID);
     }
+}
+
+public machine test_f32x8_concatenation_uses_two_four_lane_inputs()
+    satisfies StructuralScalarsAndBitfieldsTests::run
+    crashes? Trap {
+    mutable row: |pf8|::PackedF32x8RowSpec = |pf8|::PackedF32x8RowSpec {
+        operation: 73,
+        family: |pf8|::PF_FAMILY_BINARY,
+        op: |pf8|::PF_BIN_CONCAT_PAIR_F32X4_TO_F32X8,
+        result_place: 83,
+        result_shape_ok: true,
+        result_shape: mk_f32_shape(8),
+        input0: mk_packed_input(1, 10, 32, mk_f32_shape(4)),
+        input1: mk_packed_input(2, 11, 64, mk_f32_shape(4)),
+        ..
+    };
+    let wide: PackedSelection = select_float_row(row, mk_packed_state(false, true));
+    assert_true(wide.status == |pf8|::PF_OK && wide.state.inst_len == 7 && wide.state.ptr_len == 1);
+    assert_true(wide.instructions[3].kind == |pf8|::PIK_PACKED_LOAD_128 && wide.instructions[4].kind == |pf8|::PIK_PACKED_LOAD_128);
+    assert_true(wide.instructions[5].kind == |pf8|::PIK_INSERT_HIGH_128_OF_256_REG && wide.instructions[6].kind == |pf8|::PIK_PACKED_STORE_256);
+    assert_true(wide.instructions[5].op0 == wide.instructions[3].op1 && wide.instructions[5].op1 == wide.instructions[4].op1);
+    assert_true(wide.footprints[0].byte_offset == 32 && wide.footprints[0].byte_count == 16);
+    assert_true(wide.footprints[1].byte_offset == 64 && wide.footprints[1].byte_count == 16 && wide.footprints[2].byte_count == 32);
+
+    let narrow: PackedSelection = select_float_row(row, mk_packed_state(false, false));
+    assert_true(narrow.status == |pf8|::PF_OK && narrow.state.inst_len == 7 && narrow.state.ptr_len == 1);
+    assert_true(narrow.footprints[0].byte_offset == 32 && narrow.footprints[2].byte_offset == 64);
+    assert_true(narrow.footprints[1].byte_offset == 0 && narrow.footprints[3].byte_offset == 16);
+
+    mutable missing: |pf8|::PackedEmitState = mk_packed_state(false, true);
+    missing.keys.has_packed_insert_high_128_of_256_reg = false;
+    let rejected: PackedSelection = select_float_row(row, missing);
+    assert_true(rejected.status == |pf8|::PF_ERR_INVALID && rejected.state.ptr_len == 0);
+    row.input1.shape = mk_f32_shape(8);
+    assert_true(select_float_row(row, mk_packed_state(false, false)).status == |pf8|::PF_ERR_INVALID);
 }
 
 public machine test_packed_f32x8_avx512_and_avx2_lowering()
@@ -875,21 +980,12 @@ machine mk_int256_row_base(
     }
 }
 
-// A binary row needs at most two loads, one operation and a store per half,
-// plus the frame address. Keep the emitted instructions and extents for assertions.
-data BinarySelection [copy] {
-    status: u8;
-    state: |pf8|::PackedEmitState;
-    instructions: [|fsl|::EmittedInst; 9];
-    footprints: [|fsl|::EmittedFootprint; 6];
-}
-
 machine select_binary_row(
     operation: |pi256|::Int256BinOp,
     input_bytes: u32,
     use_256: bool,
     missing_key: u64
-) -> BinarySelection {
+) -> PackedSelection {
     mutable keys: [u32; |pi256|::SEM_KEY_COUNT];
     fill_sem_keys_loop(@mutable keys[..], 0u64);
     match !use_256 {
@@ -910,7 +1006,7 @@ machine select_binary_row(
     mutable pointers: [|fsl|::EmittedPointer; 1];
     mutable row: |pi256|::Int256RowSpec = mk_int256_row_base(101u64, |pi256|::Int256Family::IntBinary, 81u64, 32u32, input_bytes);
     row.bin_op = operation;
-    mutable selected: BinarySelection;
+    mutable selected: PackedSelection;
     selected.state = mk_packed_state(false, use_256);
     let status: u8 = |pi256|::emit_int256(
         @mutable selected.state,
@@ -943,7 +1039,7 @@ public machine test_int256_concatenation_reads_two_halves_in_order()
         operation: |pi256|::Int256BinOp
     )
         crashes? Trap {
-        let wide: BinarySelection = select_binary_row(operation, 16, true, |pi256|::SEM_PACKED_BLEND_HALVES_I256_REG);
+        let wide: PackedSelection = select_binary_row(operation, 16, true, |pi256|::SEM_PACKED_BLEND_HALVES_I256_REG);
         assert_true(wide.status == |pf8|::PF_OK && wide.state.inst_len == 5 && wide.state.fp_len == 3);
         assert_true(wide.instructions[1].kind == |pf8|::PIK_PACKED_LOAD_128 && wide.instructions[2].kind == |pf8|::PIK_PACKED_LOAD_128);
         assert_true(wide.instructions[3].kind == |pi256|::I256_IK_INSERT_HIGH_128_OF_256_REG && wide.instructions[4].kind == |pf8|::PIK_PACKED_STORE_256);
@@ -952,7 +1048,7 @@ public machine test_int256_concatenation_reads_two_halves_in_order()
         assert_true(wide.footprints[1].place == 2 && wide.footprints[1].byte_count == 16);
         assert_true(wide.footprints[2].byte_count == 32);
 
-        let halves: BinarySelection = select_binary_row(operation, 16, false, |pi256|::SEM_PACKED_INSERT_HIGH_128_OF_256_REG);
+        let halves: PackedSelection = select_binary_row(operation, 16, false, |pi256|::SEM_PACKED_INSERT_HIGH_128_OF_256_REG);
         assert_true(halves.status == |pf8|::PF_OK && halves.state.inst_len == 5 && halves.state.fp_len == 4);
         assert_true(halves.instructions[1].kind == |pf8|::PIK_PACKED_LOAD_128 && halves.instructions[3].kind == |pf8|::PIK_PACKED_LOAD_128);
         assert_true(halves.instructions[2].kind == |pf8|::PIK_PACKED_STORE_128 && halves.instructions[4].kind == |pf8|::PIK_PACKED_STORE_128);
@@ -977,7 +1073,7 @@ public machine test_int256_saturating_bytes_keep_their_operation_at_both_widths(
     )
         requires semantic < |pi256|::SEM_KEY_COUNT
         crashes? Trap {
-        let selected: BinarySelection = select_binary_row(operation, 32, use_256, |pi256|::SEM_KEY_COUNT);
+        let selected: PackedSelection = select_binary_row(operation, 32, use_256, |pi256|::SEM_KEY_COUNT);
         assert_true(selected.status == |pf8|::PF_OK && selected.state.ptr_len == 1);
         let expected_key: u32 = (semantic as u32) + 1u32;
         assert_true(selected.instructions[3].kind == kind && selected.instructions[3].constraint_key == expected_key);
