@@ -416,6 +416,14 @@ impl LinuxTrampolineChild {
             reap_pid(helper_pid);
             return Err(io::Error::from_raw_os_error(pid_or_errno));
         }
+        if pid_or_errno <= 0 {
+            drop(ctrl_parent);
+            reap_pid(helper_pid);
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Linux spawn trampoline reported invalid target process id",
+            ));
+        }
 
         if let Err(err) = ctrl_parent.set_nonblocking(true) {
             drop(ctrl_parent);
@@ -454,7 +462,13 @@ impl LinuxTrampolineChild {
     }
 
     pub(crate) fn kill_group(&self) -> io::Result<()> {
-        // SAFETY: `self.target_pid` is the target child's process-group leader PID.
+        if self.target_pid <= 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "process group id must be positive",
+            ));
+        }
+        // SAFETY: `self.target_pid` is a validated positive process-group leader PID.
         let res = unsafe { libc::killpg(self.target_pid, libc::SIGKILL) };
         if res == 0 {
             Ok(())

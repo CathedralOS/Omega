@@ -323,3 +323,30 @@ fn terminate_is_idempotent_and_observed_reap_drop_skips_rewait() {
     }
     assert!(unclosed.finish().is_err());
 }
+
+#[test]
+fn process_group_id_validation_rejects_zero_and_overflow_values() {
+    use super::validate_process_group_id;
+
+    assert_eq!(validate_process_group_id(1).unwrap(), 1);
+    assert_eq!(validate_process_group_id(42).unwrap(), 42);
+    assert_eq!(
+        validate_process_group_id(i32::MAX as u32).unwrap(),
+        i32::MAX
+    );
+
+    assert_eq!(
+        validate_process_group_id(0).unwrap_err().kind(),
+        std::io::ErrorKind::InvalidInput
+    );
+    assert_eq!(
+        validate_process_group_id((i32::MAX as u32) + 1)
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::InvalidInput
+    );
+    assert_eq!(
+        validate_process_group_id(u32::MAX).unwrap_err().kind(),
+        std::io::ErrorKind::InvalidInput
+    );
+}
