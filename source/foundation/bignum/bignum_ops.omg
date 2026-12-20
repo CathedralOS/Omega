@@ -58,7 +58,7 @@ public machine bi_shr_bits(
     value: |bn|::BigInt,
     bits: u64
 ) -> |bn|::BigInt {
-    transition value.overflow != 0 {
+    transition value.overflow != 0 || value.len > 16 {
         true -> |bn|::bi_overflow(),
         _ -> check_zero(value, bits)
     }
@@ -194,7 +194,7 @@ public machine bi_bitwise(
     right: |bn|::BigInt,
     operation: u8
 ) -> |bn|::BigInt {
-    transition left.overflow != 0 || right.overflow != 0 || operation > 2u8 {
+    transition left.overflow != 0 || right.overflow != 0 || left.len > 16 || right.len > 16 || operation > 2u8 {
         true -> |bn|::bi_overflow(),
         _ -> run_bitwise(left, right, operation)
     }
@@ -402,7 +402,7 @@ public machine bi_mul_add_u64(
     factor: u64,
     addend: u64
 ) -> |bn|::BigInt {
-    transition value.overflow != 0 {
+    transition value.overflow != 0 || value.len > 16 || value.neg != 0 {
         true -> |bn|::bi_overflow(),
         _ -> check_zero(value, factor, addend)
     }
@@ -505,7 +505,7 @@ public machine bi_div_rem_1e9(
     rem_out: @mutable u64
 ) -> |bn|::BigInt {
     transition {
-        dividend.overflow != 0 -> {
+        dividend.overflow != 0 || dividend.len > 16 || dividend.neg != 0 -> {
             $rem_out = 0u64;
             |bn|::bi_overflow()
         },
@@ -666,46 +666,52 @@ public machine bi_cmp_shifted_mag(
     right: |bn|::BigInt,
     right_shift_bits: u64
 ) -> u8 {
-    let left_len: u64 = match (left.len as u64) <= 16u64 {
-        true -> left.len as u64,
-        _ -> 16u64
-    };
-    let right_len: u64 = match (right.len as u64) <= 16u64 {
-        true -> right.len as u64,
-        _ -> 16u64
-    };
-    match right_len == 0u64 {
-        true ->
-            match left_len == 0u64 {
-                true -> |bn|::CMP_EQ,
-                _ -> |bn|::CMP_GT
-            },
-        _ ->
-            match left_len == 0u64 {
-                true -> |bn|::CMP_LT,
-                _ -> {
-                    let left_bits: u64 = mag_bit_len(left);
-                    let right_base_bits: u64 = mag_bit_len(right);
-                    match right_shift_bits > 18446744073709551615u64 - right_base_bits {
-                        true -> |bn|::CMP_LT,
-                        _ -> {
-                            let right_bits: u64 = right_base_bits + right_shift_bits;
-                            match left_bits < right_bits {
-                                true -> |bn|::CMP_LT,
-                                _ ->
-                                    match left_bits > right_bits {
-                                        true -> |bn|::CMP_GT,
-                                        _ -> {
-                                            let word_shift: u64 = right_shift_bits >> 6u64;
-                                            let bit_shift: u64 = right_shift_bits & 63u64;
-                                            cmp_down(left, right, right_len, word_shift, bit_shift, left_len)
+    transition left.overflow != 0 || right.overflow != 0 || left.len > 16 || right.len > 16 {
+        true -> |bn|::CMP_UNORDERED,
+        _ -> compare_valid(left, right, right_shift_bits)
+    }
+
+    machine compare_valid(
+        left: |bn|::BigInt,
+        right: |bn|::BigInt,
+        right_shift_bits: u64
+    ) -> u8
+        requires left.len <= 16 && right.len <= 16 {
+        let left_len: u64 = left.len as u64;
+        let right_len: u64 = right.len as u64;
+        match right_len == 0u64 {
+            true ->
+                match left_len == 0u64 {
+                    true -> |bn|::CMP_EQ,
+                    _ -> |bn|::CMP_GT
+                },
+            _ ->
+                match left_len == 0u64 {
+                    true -> |bn|::CMP_LT,
+                    _ -> {
+                        let left_bits: u64 = mag_bit_len(left);
+                        let right_base_bits: u64 = mag_bit_len(right);
+                        match right_shift_bits > 18446744073709551615u64 - right_base_bits {
+                            true -> |bn|::CMP_LT,
+                            _ -> {
+                                let right_bits: u64 = right_base_bits + right_shift_bits;
+                                match left_bits < right_bits {
+                                    true -> |bn|::CMP_LT,
+                                    _ ->
+                                        match left_bits > right_bits {
+                                            true -> |bn|::CMP_GT,
+                                            _ -> {
+                                                let word_shift: u64 = right_shift_bits >> 6u64;
+                                                let bit_shift: u64 = right_shift_bits & 63u64;
+                                                cmp_down(left, right, right_len, word_shift, bit_shift, left_len)
+                                            }
                                         }
-                                    }
+                                }
                             }
                         }
                     }
                 }
-            }
+        }
     }
 
     machine limb_or_zero(

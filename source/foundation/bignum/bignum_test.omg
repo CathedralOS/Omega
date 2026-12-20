@@ -804,3 +804,112 @@ public machine test_symmetric_squaring_and_padded_decimals(
         }
     }
 }
+
+public machine test_fail_closed_corrupt_limbs_rounding_modes_and_atomic_display(
+    bufs: @mutable BignumTestBufs
+)
+    satisfies BignumTests::run
+    crashes? Trap {
+    // 1. Corrupt inline BigInt (`overflow == 0`, `len == 17`) and overflowed BigInt fail closed everywhere.
+    mutable corrupt_17: |bn|::BigInt = |bn|::bi_from_u64(5u64);
+    corrupt_17.len = 17u16;
+    require_true(|bn|::bi_cmp_mag(corrupt_17, corrupt_17) == |bn|::CMP_UNORDERED);
+    require_true(|bn|::bi_cmp_mag(|bn|::bi_overflow(), |bn|::bi_zero()) == |bn|::CMP_UNORDERED);
+    require_true(|bn|::bi_cmp(corrupt_17, corrupt_17) == |bn|::CMP_UNORDERED);
+    require_true(!|bn|::bi_eq(corrupt_17, corrupt_17));
+    require_true(|bo|::bi_cmp_shifted_mag(|bn|::bi_overflow(), |bn|::bi_zero(), 0u64) == |bn|::CMP_UNORDERED);
+    require_true(|bo|::bi_cmp_shifted_mag(corrupt_17, |bn|::bi_one(), 0u64) == |bn|::CMP_UNORDERED);
+    require_true(|bn|::bi_add(corrupt_17, |bn|::bi_one()).overflow != 0u8);
+    require_true(|bn|::bi_mul(corrupt_17, |bn|::bi_from_u64(2u64)).overflow != 0u8);
+    require_true(|bn|::bi_negate(corrupt_17).overflow != 0u8);
+    require_true(|bn|::bi_abs(corrupt_17).overflow != 0u8);
+    require_true(|bn|::bi_shl_bits(corrupt_17, 1u64).overflow != 0u8);
+    require_true(|bn|::bi_shr_bits_mag(corrupt_17, 1u64).overflow != 0u8);
+    require_true(|bn|::bi_gcd(corrupt_17, |bn|::bi_from_u64(3u64)).overflow != 0u8);
+    require_true(|bo|::bi_shr_bits(corrupt_17, 1u64).overflow != 0u8);
+    require_true(|bo|::bi_bitwise(corrupt_17, |bn|::bi_one(), |bn|::BITWISE_AND).overflow != 0u8);
+    require_true(|bo|::bi_mul_add_u64(corrupt_17, 10u64, 1u64).overflow != 0u8);
+    require_true(|bo|::bi_mul_add_u64(|bn|::bi_from_i64(-3i64), 10u64, 1u64).overflow != 0u8);
+    mutable rem_bad: u64 = 99u64;
+    require_true(|bo|::bi_div_rem_1e9(corrupt_17, @mutable rem_bad).overflow != 0u8 && rem_bad == 0u64);
+    rem_bad = 99u64;
+    require_true(|bo|::bi_div_rem_1e9(|bn|::bi_from_i64(-7i64), @mutable rem_bad).overflow != 0u8 && rem_bad == 0u64);
+    mutable norm_copy: |bn|::BigInt = corrupt_17;
+    |bn|::bi_normalize(@mutable norm_copy);
+    require_true(norm_copy.overflow != 0u8);
+
+    // 2. Malformed BigRational (`valid == 1` with overflowed numerator or non-positive denominator).
+    let bad_rat_num: |bn|::BigRational = |bn|::BigRational {
+        num: |bn|::bi_overflow(),
+        den: |bn|::bi_one(),
+        neg_zero: 0u8,
+        valid: 1u8,
+        _pad: 0u16
+    };
+    let bad_rat_den: |bn|::BigRational = |bn|::BigRational {
+        num: |bn|::bi_from_i64(3i64),
+        den: |bn|::bi_from_i64(-2i64),
+        neg_zero: 0u8,
+        valid: 1u8,
+        _pad: 0u16
+    };
+    require_true(!|bn|::br_is_zero(bad_rat_num) && !|bn|::br_is_neg(bad_rat_num));
+    require_true(|bn|::br_cmp(bad_rat_num, |bn|::br_zero()) == |bn|::CMP_UNORDERED);
+    require_true(|bn|::br_add(bad_rat_num, |bn|::br_from_i64(1i64)).valid == 0u8);
+    require_true(|bn|::br_mul(bad_rat_num, |bn|::br_from_i64(2i64)).valid == 0u8);
+    require_true(|bn|::br_div(bad_rat_num, |bn|::br_from_i64(2i64)).valid == 0u8);
+    require_true(|fb|::f64_is_nan_bits(|bn|::br_to_f64_bits(bad_rat_num, |bn|::IEEE_RNE)));
+    require_true(|fb|::f64_is_nan_bits(|bn|::br_to_f64_bits(bad_rat_den, |bn|::IEEE_RNE)));
+
+    // 3. Invalid rounding modes (`>= 4`) and corrupt ExactFloat (`kind > 2` or invalid finite payload) fail closed.
+    let rat_one: |bn|::BigRational = |bn|::br_from_i64(1i64);
+    require_true(|fb|::f32_is_nan_bits(|bn|::br_to_f32_bits(rat_one, 4u8)));
+    require_true(|fb|::f64_is_nan_bits(|bn|::br_to_f64_bits(rat_one, 4u8)));
+    let pos_inf: |bn|::ExactFloat = |bn|::ef_inf(false);
+    let neg_inf: |bn|::ExactFloat = |bn|::ef_inf(true);
+    require_true(|fb|::f32_is_nan_bits(|bn|::ef_to_f32_bits(pos_inf, 4u8)));
+    require_true(|fb|::f64_is_nan_bits(|bn|::ef_to_f64_bits(pos_inf, 4u8)));
+    require_true(|bn|::ef_add(|bn|::ef_finite(rat_one), |bn|::ef_finite(|bn|::br_from_i64(-1i64)), 4u8).kind == |bn|::EF_NAN);
+
+    let bad_ef_finite: |bn|::ExactFloat = |bn|::ExactFloat {
+        val: |bn|::br_invalid(),
+        kind: |bn|::EF_FINITE,
+        neg: 0u8,
+        _pad: 0u16
+    };
+    let bad_ef_kind: |bn|::ExactFloat = |bn|::ExactFloat { val: rat_one, kind: 9u8, neg: 0u8, _pad: 0u16 };
+    require_true(|bn|::ef_negate(bad_ef_finite).kind == |bn|::EF_NAN);
+    require_true(|bn|::ef_negate(bad_ef_kind).kind == |bn|::EF_NAN);
+    require_true(|bn|::ef_add(pos_inf, bad_ef_finite, |bn|::IEEE_RNE).kind == |bn|::EF_NAN);
+    require_true(|bn|::ef_mul(pos_inf, bad_ef_finite).kind == |bn|::EF_NAN);
+    require_true(|bn|::ef_div(pos_inf, bad_ef_finite).kind == |bn|::EF_NAN);
+    require_true(|bn|::ef_div(bad_ef_finite, pos_inf).kind == |bn|::EF_NAN);
+    require_true(|bn|::ef_div(bad_ef_finite, |bn|::ef_finite(|bn|::br_zero())).kind == |bn|::EF_NAN);
+    require_true(|bn|::ef_cmp_value(neg_inf, bad_ef_finite) == |bn|::CMP_UNORDERED);
+    require_true(|bn|::ef_cmp_value(neg_inf, bad_ef_kind) == |bn|::CMP_UNORDERED);
+    require_true(|fb|::f64_is_nan_bits(|bn|::ef_to_f64_bits(bad_ef_kind, |bn|::IEEE_RNE)));
+
+    // 4. Atomic decimal and rational formatting: failing writes leave sentinel untouched and `out_len == write_pos`.
+    mutable sentinel: [u8; 24] = "ABCDEFGHIJKLMNOPQRSTUVWX";
+    let neg_single: |bn|::BigInt = |bn|::bi_from_i64(-12345i64);
+    let r_neg_fail: |bt|::BignumWriteResult = |bt|::bi_write_decimal(neg_single, @mutable sentinel[..5], 2u64);
+    require_true(!r_neg_fail.ok && r_neg_fail.out_len == 2u64 && bytes_equal(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
+
+    let wide_neg: |bn|::BigInt = |bt|::bi_from_decimal("-1000000000000000000000000000001");
+    let r_wide_fail: |bt|::BignumWriteResult = |bt|::bi_write_decimal(wide_neg, @mutable sentinel[..16], 2u64);
+    require_true(!r_wide_fail.ok && r_wide_fail.out_len == 2u64 && bytes_equal(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
+
+    let r_corrupt: |bt|::BignumWriteResult = |bt|::bi_write_decimal(corrupt_17, @mutable sentinel[..], 2u64);
+    require_true(!r_corrupt.ok && r_corrupt.out_len == 2u64 && bytes_equal(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
+
+    // br_write_display: room for "-12345/" (7 bytes) at offset 2, not full "-12345/67891" (12 bytes).
+    let frac: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(-12345i64), |bn|::bi_from_i64(67891i64));
+    let r_br_fail: |bt|::BignumWriteResult = |bt|::br_write_display(frac, @mutable sentinel[..12], 2u64);
+    require_true(!r_br_fail.ok && r_br_fail.out_len == 2u64 && bytes_equal(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
+    let r_br_bad: |bt|::BignumWriteResult = |bt|::br_write_display(bad_rat_den, @mutable sentinel[..], 2u64);
+    require_true(!r_br_bad.ok && r_br_bad.out_len == 2u64 && bytes_equal(@sentinel[..], 24u64, "ABCDEFGHIJKLMNOPQRSTUVWX"));
+
+    // Exact-fit positive writes succeed cleanly.
+    let r_br_exact: |bt|::BignumWriteResult = |bt|::br_write_display(frac, @mutable bufs.out[..12], 0u64);
+    require_true(r_br_exact.ok && r_br_exact.out_len == 12u64 && bytes_equal(@bufs.out[..], 12u64, "-12345/67891"));
+}

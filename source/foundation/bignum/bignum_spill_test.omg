@@ -739,4 +739,40 @@ public machine test_spilled_rational_fail_closed_and_extreme_rounding(
     let expected_rat: |bn|::BigRational = |bs|::br_spill_new(expected_num, |bn|::bi_from_u64(5u64), @mutable bufs.storage[..], @mutable pool);
     require_true(recovered_mul.valid != 0u8 && |bs|::br_spill_eq(recovered_mul, expected_rat, @mutable bufs.storage[..], @mutable pool));
     require_true(recovered_div.valid != 0u8 && |bs|::br_spill_eq(recovered_div, expected_rat, @mutable bufs.storage[..], @mutable pool));
+
+    // 6. Corrupt inline/spilled handles, negative mul_add_u64, malformed rationals, and invalid rounding modes fail closed.
+    mutable corrupt_inline: |bn|::BigInt = |bn|::bi_from_u64(7u64);
+    corrupt_inline.len = 17u16;
+    require_true(!|bs|::bi_is_inline(corrupt_inline) && !|bs|::bi_is_valid(corrupt_inline) && |bs|::bi_limb_count(corrupt_inline) == 0u64);
+    require_true(!|bs|::bi_is_valid(|bs|::bi_spill_negate(corrupt_inline)));
+    require_true(!|bs|::bi_is_valid(|bs|::bi_spill_abs(corrupt_inline)));
+
+    mutable corrupt_spilled: |bn|::BigInt = |bn|::bi_zero();
+    corrupt_spilled.overflow = |bn|::BI_STORAGE_SPILLED;
+    corrupt_spilled.limbs[1u64] = 8u64;
+    require_true(!|bs|::bi_is_spilled(corrupt_spilled) && !|bs|::bi_is_valid(corrupt_spilled) && |bs|::bi_limb_count(corrupt_spilled) == 0u64);
+
+    require_true(!|bs|::bi_is_valid(|bs|::bi_spill_mul_add_u64(|bn|::bi_from_i64(-5i64), 10u64, 1u64, @mutable bufs.storage[..], @mutable pool)));
+
+    let bad_spill_rat: |bn|::BigRational = |bn|::BigRational {
+        num: |bn|::bi_overflow(),
+        den: |bn|::bi_one(),
+        neg_zero: 0u8,
+        valid: 1u8,
+        _pad: 0u16
+    };
+    let neg_den_rat: |bn|::BigRational = |bn|::BigRational {
+        num: |bn|::bi_one(),
+        den: |bn|::bi_from_i64(-3i64),
+        neg_zero: 0u8,
+        valid: 1u8,
+        _pad: 0u16
+    };
+    require_true(!|bs|::br_spill_is_zero(bad_spill_rat));
+    require_true(|bs|::br_spill_cmp(bad_spill_rat, expected_rat, @mutable bufs.storage[..], @mutable pool) == |bn|::CMP_UNORDERED);
+    require_true(|bs|::br_spill_add(bad_spill_rat, expected_rat, @mutable bufs.storage[..], @mutable pool).valid == 0u8);
+    require_true(|bs|::br_spill_mul(bad_spill_rat, expected_rat, @mutable bufs.storage[..], @mutable pool).valid == 0u8);
+    require_true(|bs|::br_spill_div(bad_spill_rat, expected_rat, @mutable bufs.storage[..], @mutable pool).valid == 0u8);
+    require_true(|bs|::br_spill_to_f64_bits(expected_rat, 4u8, @mutable bufs.storage[..], @mutable pool) == 9221120237041090560u64);
+    require_true(|bs|::br_spill_to_f64_bits(neg_den_rat, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == 9221120237041090560u64);
 }

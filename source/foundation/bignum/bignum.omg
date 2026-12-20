@@ -439,22 +439,31 @@ public machine bi_to_i128_parts(
     }
 }
 
+machine bi_is_valid_inline(
+    value: BigInt
+) -> bool {
+    value.overflow == 0 && value.len <= 16
+}
+
 public machine bi_normalize(
     value: @mutable BigInt
 ) {
-    let start: u64 = value.len as u64;
-    let capped: u64 = match start <= 16 {
-        true -> start,
-        _ -> 16
-    };
-    let new_len: u64 = trim(value, capped);
-    value.len = new_len as u16;
-    match new_len == 0 {
+    transition value.overflow != 0 || value.len > 16 {
         true -> {
-            value.neg = 0;
+            $value = bi_overflow();
         },
-        _ -> {}
-    };
+        _ -> {
+            let start: u64 = value.len as u64;
+            let new_len: u64 = trim(value, start);
+            value.len = new_len as u16;
+            match new_len == 0 {
+                true -> {
+                    value.neg = 0;
+                },
+                _ -> {}
+            };
+        }
+    }
 
     machine trim(
         value: @mutable BigInt,
@@ -498,31 +507,41 @@ public machine bi_is_one(
 public machine bi_is_neg(
     value: BigInt
 ) -> bool {
-    value.overflow == 0 && value.len > 0 && value.neg != 0
+    value.overflow == 0 && value.len > 0 && value.len <= 16 && value.neg != 0
 }
 
 public machine bi_negate(
     value: BigInt
 ) -> BigInt {
-    mutable result_int: BigInt = value;
-    match result_int.len > 0 && result_int.overflow == 0 {
-        true -> {
-            result_int.neg = match result_int.neg != 0 {
-                true -> 0,
-                _ -> 1
+    transition !bi_is_valid_inline(value) {
+        true -> bi_overflow(),
+        _ -> {
+            mutable result_int: BigInt = value;
+            match result_int.len > 0 {
+                true -> {
+                    result_int.neg = match result_int.neg != 0 {
+                        true -> 0,
+                        _ -> 1
+                    };
+                },
+                _ -> {}
             };
-        },
-        _ -> {}
-    };
-    result_int
+            result_int
+        }
+    }
 }
 
 public machine bi_abs(
     value: BigInt
 ) -> BigInt {
-    mutable result_int: BigInt = value;
-    result_int.neg = 0;
-    result_int
+    transition !bi_is_valid_inline(value) {
+        true -> bi_overflow(),
+        _ -> {
+            mutable result_int: BigInt = value;
+            result_int.neg = 0;
+            result_int
+        }
+    }
 }
 
 public machine bi_bit_length(
@@ -637,11 +656,16 @@ public machine bi_cmp_mag(
     left: BigInt,
     right: BigInt
 ) -> u8 {
-    let left_len: u64 = left.len as u64;
-    let right_len: u64 = right.len as u64;
-    transition left_len < right_len {
-        true -> CMP_LT,
-        _ -> check_gt(left, right, left_len, right_len)
+    transition !bi_is_valid_inline(left) || !bi_is_valid_inline(right) {
+        true -> CMP_UNORDERED,
+        _ -> {
+            let left_len: u64 = left.len as u64;
+            let right_len: u64 = right.len as u64;
+            transition left_len < right_len {
+                true -> CMP_LT,
+                _ -> check_gt(left, right, left_len, right_len)
+            }
+        }
     }
 
     machine check_gt(
@@ -675,7 +699,7 @@ public machine bi_cmp_mag(
             _ -> {
                 transition limb_count <= 16 {
                     true -> compare_limbs_loop(left, right, limb_count),
-                    _ -> CMP_EQ
+                    _ -> CMP_UNORDERED
                 }
             }
         }
@@ -729,7 +753,7 @@ public machine bi_cmp(
     left: BigInt,
     right: BigInt
 ) -> u8 {
-    transition left.overflow != 0 || right.overflow != 0 {
+    transition !bi_is_valid_inline(left) || !bi_is_valid_inline(right) {
         true -> CMP_UNORDERED,
         _ -> cmp_signs(left, right)
     }
@@ -775,8 +799,9 @@ public machine bi_cmp(
     ) -> u8 {
         transition mag_order {
             0 -> CMP_GT,
+            1 -> CMP_EQ,
             2 -> CMP_LT,
-            _ -> CMP_EQ
+            _ -> CMP_UNORDERED
         }
     }
 }
@@ -841,7 +866,7 @@ machine bi_add_mag(
                 match max_limbs < 16 {
                     true -> set_top(@mutable result_int, max_limbs, carry),
                     _ -> {
-                        result_int.overflow = 1;
+                        result_int = bi_overflow();
                     }
                 };
             },
@@ -997,7 +1022,7 @@ public machine bi_add(
     left: BigInt,
     right: BigInt
 ) -> BigInt {
-    transition left.overflow != 0 || right.overflow != 0 {
+    transition !bi_is_valid_inline(left) || !bi_is_valid_inline(right) {
         true -> bi_overflow(),
         _ -> check_zero(left, right)
     }
@@ -1052,7 +1077,7 @@ public machine bi_add(
                 };
                 result_int
             },
-            _ -> {
+            0 -> {
                 mutable result_int: BigInt = bi_sub_mag(right, left);
                 match result_int.len > 0 {
                     true -> {
@@ -1061,7 +1086,8 @@ public machine bi_add(
                     _ -> {}
                 };
                 result_int
-            }
+            },
+            _ -> bi_overflow()
         }
     }
 }
@@ -1077,7 +1103,7 @@ public machine bi_mul(
     left: BigInt,
     right: BigInt
 ) -> BigInt {
-    transition left.overflow != 0 || right.overflow != 0 {
+    transition !bi_is_valid_inline(left) || !bi_is_valid_inline(right) {
         true -> bi_overflow(),
         _ -> check_zero(left, right)
     }
@@ -1524,7 +1550,7 @@ public machine bi_shl_bits(
     value: BigInt,
     bits: u64
 ) -> BigInt {
-    transition value.overflow != 0 {
+    transition !bi_is_valid_inline(value) {
         true -> bi_overflow(),
         _ -> check_zero(value, bits)
     }
@@ -1572,7 +1598,7 @@ public machine bi_shl_bits(
                         result_int.len = (top_index + 1) as u16;
                     },
                     _ -> {
-                        result_int.overflow = 1;
+                        result_int = bi_overflow();
                     }
                 };
             },
@@ -1663,7 +1689,7 @@ public machine bi_shr_bits_mag(
     value: BigInt,
     bits: u64
 ) -> BigInt {
-    transition value.overflow != 0 {
+    transition !bi_is_valid_inline(value) {
         true -> bi_overflow(),
         _ -> check_zero(value, bits)
     }
@@ -2538,11 +2564,9 @@ public machine bi_gcd(
     left: BigInt,
     right: BigInt
 ) -> BigInt {
-    let abs_left: BigInt = bi_abs(left);
-    let abs_right: BigInt = bi_abs(right);
-    transition left.overflow != 0 || right.overflow != 0 {
+    transition !bi_is_valid_inline(left) || !bi_is_valid_inline(right) {
         true -> bi_overflow(),
-        _ -> start_gcd(abs_left, abs_right)
+        _ -> start_gcd(bi_abs(left), bi_abs(right))
     }
 
     machine start_gcd(
@@ -2668,10 +2692,16 @@ public machine br_zero(
     br_signed_zero(false)
 }
 
+machine br_is_well_formed(
+    rational: BigRational
+) -> bool {
+    rational.valid != 0 && bi_is_valid_inline(rational.num) && bi_is_valid_inline(rational.den) && rational.den.len > 0 && rational.den.neg == 0
+}
+
 public machine br_from_bigint(
     integer: BigInt
 ) -> BigRational {
-    transition integer.overflow != 0 {
+    transition !bi_is_valid_inline(integer) {
         true -> br_invalid(),
         _ -> BigRational { num: integer, den: bi_one(), neg_zero: 0, valid: 1, _pad: 0 }
     }
@@ -2687,7 +2717,7 @@ public machine br_new(
     num: BigInt,
     den: BigInt
 ) -> BigRational {
-    transition num.overflow != 0 || den.overflow != 0 || den.len == 0 {
+    transition !bi_is_valid_inline(num) || !bi_is_valid_inline(den) || den.len == 0 {
         true -> br_invalid(),
         _ -> reduce(num, den)
     }
@@ -2775,19 +2805,19 @@ public machine br_new(
 public machine br_is_zero(
     rational: BigRational
 ) -> bool {
-    rational.valid != 0 && rational.num.len == 0
+    br_is_well_formed(rational) && rational.num.len == 0
 }
 
 public machine br_is_neg(
     rational: BigRational
 ) -> bool {
-    rational.valid != 0 && (bi_is_neg(rational.num) || (rational.num.len == 0 && rational.neg_zero != 0))
+    br_is_well_formed(rational) && (bi_is_neg(rational.num) || (rational.num.len == 0 && rational.neg_zero != 0))
 }
 
 public machine br_is_integer(
     rational: BigRational
 ) -> bool {
-    rational.valid != 0 && bi_is_one(rational.den)
+    br_is_well_formed(rational) && bi_is_one(rational.den)
 }
 
 public machine br_to_integer_exact(
@@ -2809,7 +2839,7 @@ public machine br_to_integer_exact(
 public machine br_truncate_to_integer(
     rational: BigRational
 ) -> BigInt {
-    transition rational.valid == 0 {
+    transition !br_is_well_formed(rational) {
         true -> bi_overflow(),
         _ -> {
             let division: BigDivRem = bi_div_rem(rational.num, rational.den);
@@ -2824,7 +2854,7 @@ public machine br_truncate_to_integer(
 public machine br_negate(
     rational: BigRational
 ) -> BigRational {
-    transition rational.valid == 0 {
+    transition !br_is_well_formed(rational) {
         true -> br_invalid(),
         _ -> {
             match rational.num.len == 0 {
@@ -2885,7 +2915,7 @@ public machine br_cmp(
     left: BigRational,
     right: BigRational
 ) -> u8 {
-    transition left.valid == 0 || right.valid == 0 {
+    transition !br_is_well_formed(left) || !br_is_well_formed(right) {
         true -> CMP_UNORDERED,
         _ ->
             match bi_eq(left.den, right.den) {
@@ -2955,7 +2985,7 @@ public machine br_add(
     left: BigRational,
     right: BigRational
 ) -> BigRational {
-    transition left.valid == 0 || right.valid == 0 {
+    transition !br_is_well_formed(left) || !br_is_well_formed(right) {
         true -> br_invalid(),
         _ ->
             match left.num.len == 0 {
@@ -3119,7 +3149,7 @@ public machine br_mul(
     left: BigRational,
     right: BigRational
 ) -> BigRational {
-    transition left.valid == 0 || right.valid == 0 {
+    transition !br_is_well_formed(left) || !br_is_well_formed(right) {
         true -> br_invalid(),
         _ -> {
             let neg_sign: bool = br_is_neg(left) != br_is_neg(right);
@@ -3186,7 +3216,7 @@ public machine br_div(
     left: BigRational,
     right: BigRational
 ) -> BigRational {
-    transition left.valid == 0 || right.valid == 0 || right.num.len == 0 {
+    transition !br_is_well_formed(left) || !br_is_well_formed(right) || right.num.len == 0 {
         true -> br_invalid(),
         _ -> {
             let neg_sign: bool = br_is_neg(left) != br_is_neg(right);
@@ -3397,7 +3427,7 @@ machine br_to_ieee_bits(
         true -> 1u64 << (sign_shift as u8),
         _ -> 0
     };
-    transition rational.valid == 0 {
+    transition !br_is_well_formed(rational) || rounding > IEEE_RTN {
         true -> ((((1u64 << (exp_bits as u8)) - 1) << (frac_bits as u8)) | (1u64 << ((frac_bits - 1) as u8))),
         _ -> check_zero(rational, exp_bits, frac_bits, rounding, is_negative, sign)
     }
@@ -3582,10 +3612,16 @@ public machine ef_inf(
     }
 }
 
+machine ef_is_invalid(
+    value: ExactFloat
+) -> bool {
+    value.kind >= EF_NAN || (value.kind == EF_FINITE && !br_is_well_formed(value.val))
+}
+
 public machine ef_finite(
     rational: BigRational
 ) -> ExactFloat {
-    transition rational.valid == 0 {
+    transition !br_is_well_formed(rational) {
         true -> ef_nan(),
         _ ->
             ExactFloat {
@@ -3727,10 +3763,13 @@ public machine ef_from_f64_bits(
 public machine ef_negate(
     value: ExactFloat
 ) -> ExactFloat {
-    transition value.kind {
-        2 -> ef_nan(),
-        1 -> ef_inf(value.neg == 0),
-        _ -> ef_finite(br_negate(value.val))
+    transition ef_is_invalid(value) {
+        true -> ef_nan(),
+        _ ->
+            match value.kind == EF_INF {
+                true -> ef_inf(value.neg == 0),
+                _ -> ef_finite(br_negate(value.val))
+            }
     }
 }
 
@@ -3739,7 +3778,7 @@ public machine ef_add(
     right: ExactFloat,
     rounding: u8
 ) -> ExactFloat {
-    transition left.kind == EF_NAN || right.kind == EF_NAN {
+    transition ef_is_invalid(left) || ef_is_invalid(right) || rounding > IEEE_RTN {
         true -> ef_nan(),
         _ -> check_inf(left, right, rounding)
     }
@@ -3807,7 +3846,7 @@ public machine ef_mul(
     left: ExactFloat,
     right: ExactFloat
 ) -> ExactFloat {
-    transition left.kind == EF_NAN || right.kind == EF_NAN {
+    transition ef_is_invalid(left) || ef_is_invalid(right) {
         true -> ef_nan(),
         _ -> check_inf(left, right)
     }
@@ -3816,7 +3855,7 @@ public machine ef_mul(
         left: ExactFloat,
         right: ExactFloat
     ) -> ExactFloat {
-        let result_neg: bool = left.neg != right.neg;
+        let result_neg: bool = ef_is_neg(left) != ef_is_neg(right);
         transition left.kind == EF_INF {
             true -> {
                 match right.kind == EF_FINITE && br_is_zero(right.val) {
@@ -3842,10 +3881,13 @@ public machine ef_mul(
 public machine ef_is_neg(
     value: ExactFloat
 ) -> bool {
-    match value.kind {
-        2u8 -> false,
-        1u8 -> value.neg != 0,
-        _ -> br_is_neg(value.val)
+    transition ef_is_invalid(value) {
+        true -> false,
+        _ ->
+            match value.kind == EF_INF {
+                true -> value.neg != 0,
+                _ -> br_is_neg(value.val)
+            }
     }
 }
 
@@ -3853,7 +3895,7 @@ public machine ef_div(
     left: ExactFloat,
     right: ExactFloat
 ) -> ExactFloat {
-    transition left.kind == EF_NAN || right.kind == EF_NAN {
+    transition ef_is_invalid(left) || ef_is_invalid(right) {
         true -> ef_nan(),
         _ -> check_inf(left, right)
     }
@@ -3903,7 +3945,7 @@ public machine ef_cmp_value(
     left: ExactFloat,
     right: ExactFloat
 ) -> u8 {
-    transition left.kind == EF_NAN || right.kind == EF_NAN {
+    transition ef_is_invalid(left) || ef_is_invalid(right) {
         true -> CMP_UNORDERED,
         _ -> check_inf(left, right)
     }
@@ -3954,16 +3996,17 @@ public machine ef_to_f32_bits(
     value: ExactFloat,
     rounding: u8
 ) -> u32 {
-    transition value.kind {
-        2 -> 2143289344u32, // 0x7FC0_0000 canonical qNaN
-        1 ->
-            (
-                match value.neg != 0 {
-                    true -> 4286578688u32,
-                    _ -> 2139095040u32
-                }
-            ),
-        _ -> br_to_f32_bits(value.val, rounding)
+    transition ef_is_invalid(value) || rounding > IEEE_RTN {
+        true -> 2143289344u32, // 0x7FC0_0000 canonical qNaN
+        _ ->
+            match value.kind == EF_INF {
+                true ->
+                    match value.neg != 0 {
+                        true -> 4286578688u32,
+                        _ -> 2139095040u32
+                    },
+                _ -> br_to_f32_bits(value.val, rounding)
+            }
     }
 }
 
@@ -3971,16 +4014,17 @@ public machine ef_to_f64_bits(
     value: ExactFloat,
     rounding: u8
 ) -> u64 {
-    transition value.kind {
-        2 -> 9221120237041090560u64, // 0x7FF8_0000_0000_0000 canonical qNaN
-        1 ->
-            (
-                match value.neg != 0 {
-                    true -> 18442240474082181120u64,
-                    _ -> 9218868437227405312u64
-                }
-            ),
-        _ -> br_to_f64_bits(value.val, rounding)
+    transition ef_is_invalid(value) || rounding > IEEE_RTN {
+        true -> 9221120237041090560u64, // 0x7FF8_0000_0000_0000 canonical qNaN
+        _ ->
+            match value.kind == EF_INF {
+                true ->
+                    match value.neg != 0 {
+                        true -> 18442240474082181120u64,
+                        _ -> 9218868437227405312u64
+                    },
+                _ -> br_to_f64_bits(value.val, rounding)
+            }
     }
 }
 
