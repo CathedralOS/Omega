@@ -23,17 +23,8 @@ machine consumer<'storage>(pair: PairRef<'storage>) -> u8
     2
 }
 
-machine run_pair<'storage>(first: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>, second: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>, first_stack: @'storage mutable [u8], second_stack: @'storage mutable [u8]) -> u8
-reaches |wait_wake|::WaitWake terminates? blocks? crashes? Abort crashes? Trap {
-    let first_input: PairRef<'storage> = PairRef { first: first, second: second };
-    let first_result: u8 = match |activation|::prepare::<PairRef<'storage>, u8, producer, |task|::ActivationStorage::Fixed>(move first_input, first_stack) {
-        |activation|::ActivationPreparation::Ready { owner } ->
-            match blocks? |activation|::step_fixed::<PairRef<'storage>, u8, producer>(move owner) {
-                |activation|::ActivationStep::Returned { value, retained } -> value,
-                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
-            },
-        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
-    };
+machine handoff<'storage>(first: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>)
+    reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort {
     mutable request_slot: |synchronization|::Slot<u64>;
     mutable reply_slot: |synchronization|::Slot<u64>;
     let request: |synchronization|::Completion<u64> = |synchronization|::oneshot::<u64>(@mutable request_slot);
@@ -46,6 +37,20 @@ reaches |wait_wake|::WaitWake terminates? blocks? crashes? Abort crashes? Trap {
         true -> {},
         false -> { crash Trap; }
     }
+}
+
+machine run_pair<'storage>(first: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>, second: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>, first_stack: @'storage mutable [u8], second_stack: @'storage mutable [u8]) -> u8
+reaches |wait_wake|::WaitWake terminates? blocks? crashes? Abort crashes? Trap {
+    let first_input: PairRef<'storage> = PairRef { first: first, second: second };
+    let first_result: u8 = match |activation|::prepare::<PairRef<'storage>, u8, producer, |task|::ActivationStorage::Fixed>(move first_input, first_stack) {
+        |activation|::ActivationPreparation::Ready { owner } ->
+            match blocks? |activation|::step_fixed::<PairRef<'storage>, u8, producer>(move owner) {
+                |activation|::ActivationStep::Returned { value, retained } -> value,
+                |activation|::ActivationStep::Parked { owner as parked } -> fail(),
+            },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail(),
+    };
+    blocks? handoff(first);
     let second_input: PairRef<'storage> = PairRef { first: first, second: second };
     let second_result: u8 = match |activation|::prepare::<PairRef<'storage>, u8, consumer, |task|::ActivationStorage::Fixed>(move second_input, second_stack) {
         |activation|::ActivationPreparation::Ready { owner } ->
