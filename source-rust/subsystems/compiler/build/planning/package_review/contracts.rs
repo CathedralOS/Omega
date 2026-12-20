@@ -2162,6 +2162,7 @@ impl<'a> Scope<'a> {
                     let builtin = match ident.as_str(ast) {
                         "old" => Some(symbols::BuiltinFunction::ContentOld),
                         "separate" => Some(symbols::BuiltinFunction::ContentSeparate),
+                        "remainder" => Some(symbols::BuiltinFunction::MeasureRemainder),
                         _ => None,
                     };
                     if let Some(builtin) = builtin {

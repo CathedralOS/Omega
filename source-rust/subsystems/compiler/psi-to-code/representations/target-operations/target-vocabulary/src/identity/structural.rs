@@ -242,7 +242,7 @@ pub fn encode_claim_projection(bytes: &mut Vec<u8>, projection: &ClaimContentPro
 pub fn encode_content_algebra(bytes: &mut Vec<u8>, algebra: &ContentAlgebra) {
     bytes.push(match algebra.kind {
         ContentAlgebraKind::IntervalSet => 1,
-        ContentAlgebraKind::CountedQuantity => 2,
+        ContentAlgebraKind::Quantity => 2,
     });
     encode_string(bytes, &algebra.parameter);
 }

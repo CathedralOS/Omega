@@ -538,7 +538,7 @@ public machine test_content_projection_postorder_round_trip_and_refusals()
     satisfies FinalCodecsTests::run
     crashes? Trap {
     mutable bufs: FinalCodecsTestBufs;
-    // Build CountedQuantity: Add(Successor(SubjectField(["len"])), Natural("4"))
+    // Build Quantity: Add(Successor(SubjectField(["len"])), Natural("4"))
     // Postorder rows:
     //   0: SubjectField(["len"])
     //   1: Successor(0)

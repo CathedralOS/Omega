@@ -516,7 +516,7 @@ machine build(builder: @mutable BuildPlan) {{
     const SOURCE: &str = r#"use {allocation}/owned.omg as owned;
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/memory/extent.omg as extent;
-use {omega}/language/core/memory/content.omg as content;
+use {omega}/language/core/memory/measure.omg as content;
 use {omega}/language/core/math/nat.omg as nat;
 use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/memory/layout.omg as layout;
@@ -625,8 +625,8 @@ TestVacant satisfies |extent|::VacantContentTransfer {
     machine transfer(storage: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
         ensures result in |extent|::Extent::Granted,
             |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
-                |extent|::Granted::content(old(@storage)),
-                |extent|::Granted::content(@result)
+                |extent|::Granted::measure(old(@storage)),
+                |extent|::Granted::measure(@result)
             )
     { storage as - |extent|::Extent::Granted }
 }

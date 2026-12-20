@@ -4635,21 +4635,21 @@ fn refined_trait_members_and_quotient_lift_resolve_and_type_and_refuse_unknown_m
 fn boundary_retained_custody_and_escaping_local_borrow_twins() {
     let prelude = "
         data ByteUnit {}
-        data CountedQuantity<U> { value: u64; }
-        trait Content<T, Q> {
+        data Quantity<U> { value: u64; }
+        trait Measure<T, Q> {
             machine project(value: @T) -> Q;
         }
         data Buffer { value: u64; }
         domain Buffer::Owned;
-        machine Owned::content(buffer: @Buffer) -> CountedQuantity<ByteUnit>
-        satisfies Content<Buffer, CountedQuantity<ByteUnit>>::project {
-            CountedQuantity { value: 1 }
+        machine Owned::measure(buffer: @Buffer) -> Quantity<ByteUnit>
+        satisfies Measure<Buffer, Quantity<ByteUnit>>::project {
+            Quantity { value: 1 }
         }
         data Pending<'source> { slot: u64; }
         domain Pending::Retained;
-        machine Retained::content<'source>(pending: @Pending<'source>) -> CountedQuantity<ByteUnit>
-        satisfies Content<Pending<'source>, CountedQuantity<ByteUnit>>::project {
-            CountedQuantity { value: 1 }
+        machine Retained::measure<'source>(pending: @Pending<'source>) -> Quantity<ByteUnit>
+        satisfies Measure<Pending<'source>, Quantity<ByteUnit>>::project {
+            Quantity { value: 1 }
         }
         data DebtWrapper<'source> {
             backing: Buffer in Buffer::Owned;

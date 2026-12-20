@@ -1,0 +1,41 @@
+use math/nat.omg;
+
+// Conserved resource measures for partitioning and recombining linear types.
+//
+// By default, linear domains transfer only as whole values. A domain supports
+// partitioning and recombination when its owner publishes a unique conformance
+// to `Measure<Owner, Algebra>::project` for one of the compiler-supported
+// cancellative separation algebras below (`IntervalSet<CoordinateSpace>` or
+// `Quantity<Unit>`). The projection exists only for proofs and adds no runtime
+// data to the underlying type.
+
+// Half-open `[start, end)` interval in a `CoordinateSpace`. The proof checker
+// lifts literals into finite interval sets for `separate`, `remainder`, and
+// conservation proofs; this type is proof-only and has no runtime layout.
+public data IntervalSet<CoordinateSpace> {
+    start: |nat|::Nat;
+    end: |nat|::Nat;
+}
+
+// Proof-natural fungible magnitude in one exact `Unit`.
+public data Quantity<Unit> {
+    magnitude: |nat|::Nat;
+}
+
+public trait Measure<Owner, Algebra> {
+    machine project(
+        subject: @Owner
+    ) -> Algebra;
+}
+
+// Conservation contracts use `Measure::project` with the compiler proof terms
+// `old(@place)` (entry revision, not a runtime copy), `separate(a, b, ...)`
+// (disjoint separation), and `remainder(whole, kept)` (unique difference under
+// cancellation). None can be overridden, stored, or executed.
+//
+// `embed(x)` injects any fixed-width integer or `address` into unbounded proof
+// `Int` with its full value range. Projections needing `Nat` convert explicitly
+// with `as Nat` using the derived nonnegativity fact. Inside measure
+// projections, `embed` is allowed only on `u8`, `u16`, `u32`, `u64`, and
+// `address` fields. Like `old`, `separate`, and `remainder`, `embed` is built
+// into the proof language and has no runtime code.

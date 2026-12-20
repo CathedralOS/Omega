@@ -1143,7 +1143,7 @@ fn retains_public_erased_content_projection_and_overloaded_domains() {
             ("build.omg", build),
             (
                 "main.omg",
-                r#"use {omega}/language/core/memory/content.omg;
+                r#"use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/math/nat.omg;
 use {omega}/language/core/collections/byte_observation.omg;
 
@@ -1151,9 +1151,9 @@ public data ByteUnit {}
 public data Region [copy] { length: u64; }
 public domain Region::Owned;
 
-public machine Owned::content(region: @Region) -> |content|::CountedQuantity<ByteUnit>
-satisfies |content|::Content<Region, |content|::CountedQuantity<ByteUnit>>::project {
-    |content|::CountedQuantity { magnitude: embed(region.length) as |nat|::Nat }
+public machine Owned::content(region: @Region) -> |measure|::Quantity<ByteUnit>
+satisfies |measure|::Measure<Region, |measure|::Quantity<ByteUnit>>::project {
+    |measure|::Quantity { magnitude: embed(region.length) as |nat|::Nat }
 }
 
 public domain [u8; 8]::Ascii requires |byte_observation|::ascii_only(@self[..]);

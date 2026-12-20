@@ -1,6 +1,6 @@
 // 1:1 port of entry_claims.rs and boundary_calls.rs from
 // structural/content_transformations/
-// AlgebraKind / ExprKind: 1 = CountedQuantity, 2 = IntervalSet
+// AlgebraKind / ExprKind: 1 = Quantity, 2 = IntervalSet
 public data OwnerProjectionSpec [copy] {
     owner_domain: u64;
     semantic_domain: u64;

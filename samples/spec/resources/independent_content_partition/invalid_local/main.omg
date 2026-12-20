@@ -1,7 +1,7 @@
 // Fact: Two independent routed interval claims on one owned region remain independently conserved by one checked split.
 // Expected exit: 0
 // Numeric custody model only; no physical backing or access is granted.
-use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/math/nat.omg;
 use {omega}/language/core/types/drop.omg;
@@ -33,8 +33,8 @@ TestRegionRoots satisfies RegionRoots {
 
 machine First::content(
     region: @Region
-) -> |content|::IntervalSet<|nat|::Nat> satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
-    |content|::IntervalSet {
+) -> |measure|::IntervalSet<|nat|::Nat> satisfies |measure|::Measure<Region, |measure|::IntervalSet<|nat|::Nat>>::project {
+    |measure|::IntervalSet {
         start: embed(region.base) as |nat|::Nat,
         end: (embed(region.base) + embed(region.length)) as |nat|::Nat
     }
@@ -42,8 +42,8 @@ machine First::content(
 
 machine Second::content(
     region: @Region
-) -> |content|::IntervalSet<|nat|::Nat> satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
-    |content|::IntervalSet {
+) -> |measure|::IntervalSet<|nat|::Nat> satisfies |measure|::Measure<Region, |measure|::IntervalSet<|nat|::Nat>>::project {
+    |measure|::IntervalSet {
         start: embed(region.base) as |nat|::Nat,
         end: (embed(region.base) + embed(region.length)) as |nat|::Nat
     }
@@ -71,7 +71,7 @@ machine partition(
     requested: u64
 ) -> Parts
     requires whole.base == 10 && whole.length == 48 && requested == 16
-    ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(First::content(old(@whole)), separate(First::content(@result.left), First::content(@result.right))) {
+    ensures |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(First::content(old(@whole)), separate(First::content(@result.left), First::content(@result.right))) {
     let { base, length } = whole;
     Parts {
         left: Region { base: base, length: requested } as + First + Second,

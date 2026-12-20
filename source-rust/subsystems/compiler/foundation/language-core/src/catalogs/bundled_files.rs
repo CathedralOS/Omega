@@ -27,7 +27,7 @@ macro_rules! bundled_library_files {
             CoreCacheMemory => "core/hardware/cache_memory.omg",
             CoreCodeLayout => "core/hardware/code_layout.omg",
             CoreCodeSegment => "core/hardware/code_segment.omg",
-            CoreContent => "core/memory/content.omg",
+            CoreMeasure => "core/memory/measure.omg",
             CoreDataSegment => "core/hardware/data_segment.omg",
             CoreEquality => "core/proof/equality.omg",
             CoreExtent => "core/memory/extent.omg",

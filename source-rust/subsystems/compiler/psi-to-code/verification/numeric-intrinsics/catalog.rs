@@ -279,7 +279,7 @@ const fn builtin_realization(
         | Function::QuotientDefine
         | Function::LevelMaximum
         | Function::LevelSuccessor
-        | Function::ContentResidual
+        | Function::MeasureRemainder
         | Function::AsmInterruptReturn
         | Function::AsmSystemReturn
         | Function::AsmFxSave64

@@ -1,6 +1,6 @@
 // Expected exit: 0. Address/count partition preserves exact disjoint interval content.
 // Numeric interval partition only: this local carrier grants no storage rights.
-use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/math/nat.omg;
 use {omega}/language/core/types/drop.omg;
@@ -38,8 +38,8 @@ TestRegionRoots satisfies RegionRoots {
 
 machine Owned::content(
     region: @Region
-) -> |content|::IntervalSet<|nat|::Nat> satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
-    |content|::IntervalSet {
+) -> |measure|::IntervalSet<|nat|::Nat> satisfies |measure|::Measure<Region, |measure|::IntervalSet<|nat|::Nat>>::project {
+    |measure|::IntervalSet {
         start: embed(region.base) as |nat|::Nat,
         end: (embed(region.base) + embed(region.length)) as |nat|::Nat
     }
@@ -56,7 +56,7 @@ machine split(
     ceiling: address
 ) -> Pieces
     requires length <= whole.length && embed(whole.base) + embed(whole.length) <= embed(ceiling)
-    ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(Owned::content(old(@whole)), separate(Owned::content(@result.right), Owned::content(@result.left))) {
+    ensures |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(Owned::content(old(@whole)), separate(Owned::content(@result.right), Owned::content(@result.left))) {
     let left: Region in Owned = Region { base: whole.base, length: length } as + Owned;
     let right: Region in Owned = Region { base: whole.base + length, length: whole.length - length } as + Owned;
     |drop|::drop(whole);

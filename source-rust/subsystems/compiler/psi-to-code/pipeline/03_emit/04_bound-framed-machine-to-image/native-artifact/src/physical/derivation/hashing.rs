@@ -678,7 +678,7 @@ pub(super) fn hash_claim_source(
                 );
                 digest.byte(match projection.algebra.kind {
                     semantic_vocabulary::ContentAlgebraKind::IntervalSet => 1,
-                    semantic_vocabulary::ContentAlgebraKind::CountedQuantity => 2,
+                    semantic_vocabulary::ContentAlgebraKind::Quantity => 2,
                 });
                 digest.bytes(projection.algebra.parameter.as_bytes());
             }

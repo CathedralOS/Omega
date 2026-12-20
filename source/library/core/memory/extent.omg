@@ -1,5 +1,5 @@
 use memory/access.omg;
-use memory/content.omg;
+use memory/measure.omg;
 use hardware/device.omg;
 use proof/foundation.omg as proof;
 use memory/layout.omg;
@@ -54,17 +54,17 @@ public boundary trait VacantContentTransfer {
         storage: Extent in Granted
     ) -> Extent
         reaches none
-        ensures result in Granted & Vacant, |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(Granted::content(old(@storage)), Granted::content(@result))
+        ensures result in Granted & Vacant, |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(Granted::measure(old(@storage)), Granted::measure(@result))
         crashes? Trap
         crashes? Abort;
 }
 
 // Projects a `Vacant` extent to its half-open address interval so splitting
 // and merging conserve vacancy independently of `Granted`.
-public machine Vacant::content(
+public machine Vacant::measure(
     extent: @Extent
-) -> |content|::IntervalSet<|nat|::Nat> satisfies |content|::Content<Extent, |content|::IntervalSet<|nat|::Nat>>::project {
-    |content|::IntervalSet {
+) -> |measure|::IntervalSet<|nat|::Nat> satisfies |measure|::Measure<Extent, |measure|::IntervalSet<|nat|::Nat>>::project {
+    |measure|::IntervalSet {
         start: embed(extent.base) as |nat|::Nat,
         end: (embed(extent.base) + embed(extent.length)) as |nat|::Nat
     }
@@ -87,7 +87,7 @@ public machine split_vacant_extent(
     requires requested <= whole.length
     ensures result.taken.base == whole.base, result.taken.length == requested, result.taken.length <= whole.length, result.rest.length == whole.length - requested, embed(result.taken.length) + embed(result.rest.length) == embed(whole.length), requested != 0
         || result.rest.base == whole.base, result.rest.length == 0
-        || embed(result.rest.base) == embed(whole.base) + embed(requested), |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(Granted::content(old(@whole)), separate(Granted::content(@result.taken), Granted::content(@result.rest))), |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(Vacant::content(old(@whole)), separate(Vacant::content(@result.taken), Vacant::content(@result.rest))) {
+        || embed(result.rest.base) == embed(whole.base) + embed(requested), |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(Granted::measure(old(@whole)), separate(Granted::measure(@result.taken), Granted::measure(@result.rest))), |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(Vacant::measure(old(@whole)), separate(Vacant::measure(@result.taken), Vacant::measure(@result.rest))) {
     let { base, length } = whole;
     // A full cut at the address-space limit needs a representable empty tail.
     match requested == 0 {
@@ -125,7 +125,7 @@ public machine merge_vacant_extents(
         || embed(right.base) == embed(left.base) + embed(left.length)
     ensures embed(result.length) == embed(left.length) + embed(right.length), left.length == 0
         || result.base == left.base, left.length != 0
-        || result.base == right.base, |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(separate(Granted::content(old(@left)), Granted::content(old(@right))), Granted::content(@result)), |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(separate(Vacant::content(old(@left)), Vacant::content(old(@right))), Vacant::content(@result)) {
+        || result.base == right.base, |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(separate(Granted::measure(old(@left)), Granted::measure(old(@right))), Granted::measure(@result)), |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(separate(Vacant::measure(old(@left)), Vacant::measure(old(@right))), Vacant::measure(@result)) {
     let { base as left_base, length as left_length } = left;
     let { base as right_base, length as right_length } = right;
     let base: address = match left_length == 0 {
@@ -143,7 +143,7 @@ public boundary trait ResidentContentTransfer<P, T> {
         storage: Extent in Granted
     ) -> Extent
         reaches none
-        ensures result in Granted & Resident<P, T>, |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(Granted::content(old(@storage)), Granted::content(@result))
+        ensures result in Granted & Resident<P, T>, |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(Granted::measure(old(@storage)), Granted::measure(@result))
         crashes? Trap
         crashes? Abort;
 }
@@ -195,10 +195,10 @@ public ProgramStorageEntryNativeProvider satisfies ProgramStorageEntry {
 // `Nat`. Both `base` and `length` are embedded into unbounded `Int` before
 // converting to `Nat` so an endpoint equal to `address::Bound` stays exact
 // without runtime address overflow.
-public machine Granted::content(
+public machine Granted::measure(
     extent: @Extent
-) -> |content|::IntervalSet<|nat|::Nat> satisfies |content|::Content<Extent, |content|::IntervalSet<|nat|::Nat>>::project {
-    |content|::IntervalSet {
+) -> |measure|::IntervalSet<|nat|::Nat> satisfies |measure|::Measure<Extent, |measure|::IntervalSet<|nat|::Nat>>::project {
+    |measure|::IntervalSet {
         start: embed(extent.base) as |nat|::Nat,
         end: (embed(extent.base) + embed(extent.length)) as |nat|::Nat
     }

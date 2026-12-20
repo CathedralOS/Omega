@@ -1,7 +1,7 @@
 // Expected exit: 0
 // A brief exclusive borrow returns detached owned content and restores its source.
 // Numeric custody only; this does not supply physical backing.
-use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/types/drop.omg;
 use {omega}/language/core/memory/layout.omg;
@@ -31,8 +31,8 @@ TestRegionRoots satisfies RegionRoots {
 
 machine Owned::content(
     region: @Region
-) -> |content|::CountedQuantity<ByteUnit> satisfies |content|::Content<Region, |content|::CountedQuantity<ByteUnit>>::project {
-    |content|::CountedQuantity { magnitude: embed(region.length) as Nat }
+) -> |measure|::Quantity<ByteUnit> satisfies |measure|::Measure<Region, |measure|::Quantity<ByteUnit>>::project {
+    |measure|::Quantity { magnitude: embed(region.length) as Nat }
 }
 
 machine issue(
@@ -62,7 +62,7 @@ machine partition(
     requested: u64
 ) -> Parts
     requires requested <= whole.length
-    ensures result.taken.length == requested, result.rest.length == whole.length - requested, |proof|::Identity::<|content|::CountedQuantity<ByteUnit>>(Owned::content(old(@whole)), separate(Owned::content(@result.taken), Owned::content(@result.rest))) {
+    ensures result.taken.length == requested, result.rest.length == whole.length - requested, |proof|::Identity::<|measure|::Quantity<ByteUnit>>(Owned::content(old(@whole)), separate(Owned::content(@result.taken), Owned::content(@result.rest))) {
     let { length } = whole;
     Parts {
         taken: Region { length: requested } as + Owned,

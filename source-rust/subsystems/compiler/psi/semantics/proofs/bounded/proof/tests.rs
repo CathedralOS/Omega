@@ -1296,7 +1296,7 @@ fn canonical_content_equalities_compose_through_either_orientation() {
         },
     };
     let algebra = ContentAlgebra {
-        kind: ContentAlgebraKind::CountedQuantity,
+        kind: ContentAlgebraKind::Quantity,
         parameter: "Byte".to_owned(),
     };
     let a = term("a");

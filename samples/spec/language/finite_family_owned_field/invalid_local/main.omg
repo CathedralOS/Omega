@@ -1,6 +1,6 @@
 // A finite-family call reads the original nested scalar beneath its owned input's content claim.
 // Expected exit: 0
-use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/types/drop.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
@@ -37,8 +37,8 @@ TestTokenRoots satisfies TokenRoots {
 
 machine Owned::content(
     token: @Token
-) -> |content|::CountedQuantity<Units> satisfies |content|::Content<Token, |content|::CountedQuantity<Units>>::project {
-    |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
+) -> |measure|::Quantity<Units> satisfies |measure|::Measure<Token, |measure|::Quantity<Units>>::project {
+    |measure|::Quantity { magnitude: Nat::Succ { prev: Nat::Zero } }
 }
 
 data Packet {

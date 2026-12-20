@@ -1,6 +1,6 @@
 // Fact: Completion consumes Pending and returns the original nested array Buffer with its declared ResidentValue and MarkerValue predicates restored, permitting exact subtraction; C writes the middle cell to 73 while marker 91, neighbors 305419896 and 1515863100, and the earlier copy 37 stay unchanged.
 // Expected exit: 0. Completion updates the nested cell; marker and copied scalar retain their original values.
-use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/types/drop.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
@@ -25,8 +25,8 @@ public domain Buffer::Owned;
 
 machine Owned::content(
     buffer: @Buffer
-) -> |content|::CountedQuantity<ByteUnit> satisfies |content|::Content<Buffer, |content|::CountedQuantity<ByteUnit>>::project {
-    |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
+) -> |measure|::Quantity<ByteUnit> satisfies |measure|::Measure<Buffer, |measure|::Quantity<ByteUnit>>::project {
+    |measure|::Quantity { magnitude: Nat::Succ { prev: Nat::Zero } }
 }
 
 public data Pending<'source> [linear] {
@@ -36,8 +36,8 @@ public domain Pending::Retained access |layout|::IssuedBy<|reflect|::callable(Wr
 
 machine Retained::content<'source>(
     pending: @Pending<'source>
-) -> |content|::CountedQuantity<ByteUnit> satisfies |content|::Content<Pending<'source>, |content|::CountedQuantity<ByteUnit>>::project {
-    |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
+) -> |measure|::Quantity<ByteUnit> satisfies |measure|::Measure<Pending<'source>, |measure|::Quantity<ByteUnit>>::project {
+    |measure|::Quantity { magnitude: Nat::Succ { prev: Nat::Zero } }
 }
 
 public data Capacity [linear] {

@@ -66,7 +66,7 @@ impl<'input> SideTableTyper<'input> {
                 .iter()
                 .any(|clause| {
                     let trait_name = clause.trait_name.as_str(self.ast);
-                    (trait_name == "Content" || trait_name.ends_with("::Content"))
+                    (trait_name == "Measure" || trait_name.ends_with("::Measure"))
                         && clause
                             .requirement
                             .as_ref()

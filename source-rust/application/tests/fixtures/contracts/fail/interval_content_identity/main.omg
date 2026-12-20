@@ -1,11 +1,11 @@
 use {omega}/language/core/proof/foundation.omg as proof;
-use {omega}/language/core/memory/content.omg as algebra;
+use {omega}/language/core/memory/measure.omg as algebra;
 use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/math/nat.omg as nat;
 
 machine shrink(storage: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
 ensures |proof|::Identity::<|algebra|::IntervalSet<|nat|::Nat>>(
-    |extent|::Granted::content(old(@storage)), |extent|::Granted::content(@result))
+    |extent|::Granted::measure(old(@storage)), |extent|::Granted::measure(@result))
 {
     let { base, length } = storage;
     |extent|::Extent { base: base, length: 0u64 }

@@ -3,7 +3,7 @@
 
 use super::program;
 
-const PRELUDE: &str = r#"use {omega}/language/core/memory/content.omg;
+const PRELUDE: &str = r#"use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/memory/layout.omg as layout;
 use {omega}/language/core/types/reflect.omg as reflect;
 data ByteUnit {}
@@ -12,9 +12,9 @@ domain Buffer::Owned access |layout|::IssuedBy<|reflect|::callable(Roots::grant)
 boundary trait Roots {
     machine grant(root: Buffer) -> Buffer reaches none ensures result in Buffer::Owned;
 }
-machine Owned::content(buffer: @Buffer) -> |content|::CountedQuantity<ByteUnit>
-satisfies |content|::Content<Buffer, |content|::CountedQuantity<ByteUnit>>::project {
-    |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
+machine Owned::content(buffer: @Buffer) -> |measure|::Quantity<ByteUnit>
+satisfies |measure|::Measure<Buffer, |measure|::Quantity<ByteUnit>>::project {
+    |measure|::Quantity { magnitude: Nat::Succ { prev: Nat::Zero } }
 }
 data Pending<'source> { slot: u64; }
 data Wrapper<'source> { backing: Buffer in Buffer::Owned; }

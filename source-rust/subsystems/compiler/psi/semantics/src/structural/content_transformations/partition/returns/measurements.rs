@@ -9,14 +9,14 @@ use terminal_psi::TerminalModule;
 
 pub(super) enum Measurements {
     Intervals(Vec<Interval>), // Half-open `[start, end)` coordinate pairs for `IntervalSet` algebras.
-    Quantities(Vec<Term>), // Nonnegative scalar magnitudes summed for `CountedQuantity` algebras.
+    Quantities(Vec<Term>),    // Nonnegative scalar magnitudes summed for `Quantity` algebras.
 }
 
 impl Measurements {
     pub(super) fn new(kind: ContentAlgebraKind) -> Self {
         match kind {
             ContentAlgebraKind::IntervalSet => Self::Intervals(Vec::new()),
-            ContentAlgebraKind::CountedQuantity => Self::Quantities(Vec::new()),
+            ContentAlgebraKind::Quantity => Self::Quantities(Vec::new()),
         }
     }
 
@@ -44,7 +44,7 @@ impl Measurements {
                     ));
                 }
             }
-            (Self::Quantities(values), ContentProjectionExpression::CountedQuantity(magnitude)) => {
+            (Self::Quantities(values), ContentProjectionExpression::Quantity(magnitude)) => {
                 values.push(flow.coordinate(module, types, record, magnitude, 0)?)
             }
             _ => return Err("partition changes content algebra across the return"),

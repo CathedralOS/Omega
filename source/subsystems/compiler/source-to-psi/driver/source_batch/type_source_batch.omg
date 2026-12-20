@@ -1342,7 +1342,7 @@ machine type_imports(
                                                 typed.projection.content = |rside|::find_child_by_name_and_kind(
                                                     resolved,
                                                     module,
-                                                    |rside|::lookup_name_id(@resolved.names, "Content"),
+                                                    |rside|::lookup_name_id(@resolved.names, "Measure"),
                                                     |rside|::KIND_TRAIT
                                                 );
                                                 typed.projection.interval = |rside|::find_child_by_name_and_kind(

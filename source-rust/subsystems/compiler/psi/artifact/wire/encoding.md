@@ -1039,7 +1039,7 @@ The conservation algebra and content-place grammar used by proposition 9.
 
 | Field form | Encoding |
 | --- | --- |
-| content algebra | `u8` kind (1 IntervalSet, 2 CountedQuantity) + parameter string |
+| content algebra | `u8` kind (1 IntervalSet, 2 Quantity) + parameter string |
 | content structural place | `u8` version (1 entry, 2 current) + root place id + counted segments; each `u8`: 1 + field-name string, 2 + `u64` fixed index, 3 + case-name string |
 | content transformation claim projection | claim id + projection domain id + `u64` projection report fingerprint + content structural place |
 | content transformation derivation | content conservation (algebra + left term + right term) + counted lineage-root claim ids + counted lineage steps + counted input claim projections + counted output claim projections |
@@ -2585,7 +2585,7 @@ BlockParameter places are machine-local and reject at content positions:
 | Tag | Content algebra | Fields after the tag |
 | --- | --- | --- |
 | 1 | IntervalSet | parameter string |
-| 2 | CountedQuantity | parameter string |
+| 2 | Quantity | parameter string |
 
 <!-- content-term-tags -->
 | Tag | Content term | Fields after the tag |
@@ -2889,7 +2889,7 @@ path segments.
 | tag | Content projection expression |
 | --- | --- |
 | 1 | IntervalSet | counted (start capacity scalar + end capacity scalar) bounds |
-| 2 | CountedQuantity | capacity scalar |
+| 2 | Quantity | capacity scalar |
 
 A capacity scalar inside a domain declaration is a [term table](#term-tables)
 of rows, each a `u8` tag followed by its fields; `capacity scalar` below is an

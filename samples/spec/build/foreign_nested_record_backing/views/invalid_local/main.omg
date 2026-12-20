@@ -1,6 +1,6 @@
 // Fact: A mutable foreign registration retains the original fixed-array view in Buffer until Pending completes; completion restores the original Cell::Issued memberships and ResidentValue for observed_gap, writes 73, and preserves both neighbors, marker 91 and the earlier copy 37.
 // Reject: reading through the array view while its retained exclusive loan is live.
-use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/types/drop.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
@@ -38,8 +38,8 @@ public domain Buffer::Owned;
 
 machine Owned::content<'cells>(
     buffer: @Buffer<'cells>
-) -> |content|::CountedQuantity<ByteUnit> satisfies |content|::Content<Buffer<'cells>, |content|::CountedQuantity<ByteUnit>>::project {
-    |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
+) -> |measure|::Quantity<ByteUnit> satisfies |measure|::Measure<Buffer<'cells>, |measure|::Quantity<ByteUnit>>::project {
+    |measure|::Quantity { magnitude: Nat::Succ { prev: Nat::Zero } }
 }
 
 public data Pending<'source> [linear] {
@@ -49,8 +49,8 @@ public domain Pending::Retained access |layout|::IssuedBy<|reflect|::callable(Wr
 
 machine Retained::content<'source>(
     pending: @Pending<'source>
-) -> |content|::CountedQuantity<ByteUnit> satisfies |content|::Content<Pending<'source>, |content|::CountedQuantity<ByteUnit>>::project {
-    |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
+) -> |measure|::Quantity<ByteUnit> satisfies |measure|::Measure<Pending<'source>, |measure|::Quantity<ByteUnit>>::project {
+    |measure|::Quantity { magnitude: Nat::Succ { prev: Nat::Zero } }
 }
 
 public data Capacity [linear] {

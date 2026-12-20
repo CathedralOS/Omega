@@ -1,12 +1,12 @@
-use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/memory/measure.omg;
 use {owner}/main.omg as owner;
 use {omega}/language/core/math/nat.omg;
 
 // Importing a qualification does not authorize publishing its projection.
-machine Owned::content(region: @|owner|::Region) -> |content|::CountedQuantity<|owner|::ByteUnit>
-satisfies |content|::Content<|owner|::Region, |content|::CountedQuantity<|owner|::ByteUnit>>::project
+machine Owned::content(region: @|owner|::Region) -> |measure|::Quantity<|owner|::ByteUnit>
+satisfies |measure|::Measure<|owner|::Region, |measure|::Quantity<|owner|::ByteUnit>>::project
 {
-    |content|::CountedQuantity { magnitude: |nat|::Nat::Zero }
+    |measure|::Quantity { magnitude: |nat|::Nat::Zero }
 }
 
 machine main() {}

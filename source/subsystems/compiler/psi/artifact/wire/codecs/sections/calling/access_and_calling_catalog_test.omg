@@ -1069,7 +1069,7 @@ machine check_boundary_machines(
     require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 0u8));
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
     require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], |tags|::ACCESS_SHARED_BORROW));
-    // program_local_root_introductions: 1 RootIntroduction with CountedQuantity("1")
+    // program_local_root_introductions: 1 RootIntroduction with Quantity("1")
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32));

@@ -31,7 +31,7 @@ pub struct ContentAlgebra {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum ContentAlgebraKind {
     IntervalSet,
-    CountedQuantity,
+    Quantity,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
@@ -54,7 +54,7 @@ pub enum ContentProjectionScalar {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum ContentProjectionExpression {
     IntervalSet(Vec<(ContentProjectionScalar, ContentProjectionScalar)>),
-    CountedQuantity(ContentProjectionScalar),
+    Quantity(ContentProjectionScalar),
 }
 
 // :BoundedScalarWalk
@@ -594,7 +594,7 @@ impl ContentProjectionExpression {
                     end.hash_report(&mut hash);
                 }
             }
-            Self::CountedQuantity(magnitude) => {
+            Self::Quantity(magnitude) => {
                 hash.byte(2);
                 magnitude.hash_report(&mut hash);
             }
@@ -844,13 +844,13 @@ impl ContentConservation {
     }
 }
 
-// @Volatile: algebra kind tags (IntervalSet = 3, CountedQuantity = 2) and term
+// @Volatile: algebra kind tags (IntervalSet = 3, Quantity = 2) and term
 // tags in `hash_fingerprint_term` are pinned by published domain reports and
 // `tests.rs`.
 fn hash_fingerprint_algebra(algebra: &ContentAlgebra, hash: &mut wire::fnv1a::Fnv1a) {
     hash.byte(match algebra.kind {
         ContentAlgebraKind::IntervalSet => 3,
-        ContentAlgebraKind::CountedQuantity => 2,
+        ContentAlgebraKind::Quantity => 2,
     });
     hash.string_framed(&algebra.parameter);
 }

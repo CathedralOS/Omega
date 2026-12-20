@@ -439,7 +439,7 @@ machine write_full_machine_contract(
     check_write(|wire|::write_u32(writer, buffer, 1u32)); // 1 ClaimProjection
     check_write(|wire|::write_id(writer, buffer, 301u64)); // domain
     check_write(|wire|::write_u64(writer, buffer, 12345u64)); // fingerprint
-    check_write(|wire|::write_u8(writer, buffer, 2u8)); // ContentAlgebraKind::CountedQuantity
+    check_write(|wire|::write_u8(writer, buffer, 2u8)); // ContentAlgebraKind::Quantity
     check_write(|wire|::write_string(writer, buffer, "u64"));
 
     // 26. crash_routes: [Trap([Truth])]

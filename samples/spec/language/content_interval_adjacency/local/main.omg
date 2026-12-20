@@ -1,7 +1,7 @@
 // Adjacent intervals preserve separated content when forwarded.
 // Expected exit: 0
 // Numeric claim accounting only; this program grants no physical backing.
-use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/math/nat.omg;
 use {omega}/language/core/types/drop.omg;
@@ -39,8 +39,8 @@ TestRegionRoots satisfies RegionRoots {
 
 machine Held::content(
     region: @Region
-) -> |content|::IntervalSet<|nat|::Nat> satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
-    |content|::IntervalSet {
+) -> |measure|::IntervalSet<|nat|::Nat> satisfies |measure|::Measure<Region, |measure|::IntervalSet<|nat|::Nat>>::project {
+    |measure|::IntervalSet {
         start: embed(region.base) as |nat|::Nat,
         end: (embed(region.base) + embed(region.length)) as |nat|::Nat
     }
@@ -56,7 +56,7 @@ machine forward(
     right: Region in Held
 ) -> Pair
     requires embed(left.base) + embed(left.length) == embed(right.base)
-    ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(separate(Held::content(old(@left)), Held::content(old(@right))), separate(Held::content(@result.left), Held::content(@result.right))) {
+    ensures |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(separate(Held::content(old(@left)), Held::content(old(@right))), separate(Held::content(@result.left), Held::content(@result.right))) {
     let pair: Pair = Pair { left: left, right: right };
     pair
 }

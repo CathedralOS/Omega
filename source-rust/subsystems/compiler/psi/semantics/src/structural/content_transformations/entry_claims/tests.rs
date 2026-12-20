@@ -42,11 +42,11 @@ fn carrier(
 
 fn owner(raw: u64, carrier: StructuralTypeId) -> StructuralDomainDeclaration {
     let algebra = ContentAlgebra {
-        kind: ContentAlgebraKind::CountedQuantity,
+        kind: ContentAlgebraKind::Quantity,
         parameter: "Bytes".into(),
     };
     let expression =
-        ContentProjectionExpression::CountedQuantity(ContentProjectionScalar::Natural("1".into()));
+        ContentProjectionExpression::Quantity(ContentProjectionScalar::Natural("1".into()));
     StructuralDomainDeclaration {
         required_memberships: None,
         complete_predicate_theory: false,

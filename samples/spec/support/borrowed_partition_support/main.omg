@@ -1,6 +1,6 @@
 // Shared numeric-custody model for the transport witnesses. This package
 // supplies no physical backing, placement permission or allocator reset.
-use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/math/nat.omg;
 use {omega}/language/core/types/drop.omg;
@@ -32,8 +32,8 @@ public TestRegionRoots satisfies RegionRoots {
 
 public machine Owned::content(
     region: @Region
-) -> |content|::CountedQuantity<ByteUnit> satisfies |content|::Content<Region, |content|::CountedQuantity<ByteUnit>>::project {
-    |content|::CountedQuantity { magnitude: embed(region.length) as |nat|::Nat }
+) -> |measure|::Quantity<ByteUnit> satisfies |measure|::Measure<Region, |measure|::Quantity<ByteUnit>>::project {
+    |measure|::Quantity { magnitude: embed(region.length) as |nat|::Nat }
 }
 
 public machine issue(
@@ -63,7 +63,7 @@ public machine partition(
     requested: u64
 ) -> Parts
     requires requested <= whole.length
-    ensures result.taken.length == requested, result.rest.length == whole.length - requested, |proof|::Identity::<|content|::CountedQuantity<ByteUnit>>(Owned::content(old(@whole)), separate(Owned::content(@result.taken), Owned::content(@result.rest))) {
+    ensures result.taken.length == requested, result.rest.length == whole.length - requested, |proof|::Identity::<|measure|::Quantity<ByteUnit>>(Owned::content(old(@whole)), separate(Owned::content(@result.taken), Owned::content(@result.rest))) {
     let { length } = whole;
     Parts {
         taken: Region { length: requested } as + Owned,

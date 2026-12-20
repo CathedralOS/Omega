@@ -1361,7 +1361,7 @@ machine write_content_projection_expression(
                     };
                 },
                 |domains|::CONTENT_EXPRESSION_COUNTED_QUANTITY -> {
-                    write_slice(cursor, out, "CountedQuantity(");
+                    write_slice(cursor, out, "Quantity(");
                     write_capacity_scalar_expr(cursor, out, reader, bytes);
                     write_byte(cursor, out, 41u8);
                 },
@@ -1496,7 +1496,7 @@ machine write_domain_content_projection(
                             write_slice(cursor, out, " }, algebra: ContentAlgebra { kind: ");
                             match alg_kind.value == |domains|::CONTENT_ALGEBRA_INTERVAL_SET {
                                 true -> write_slice(cursor, out, "IntervalSet"),
-                                false -> write_slice(cursor, out, "CountedQuantity")
+                                false -> write_slice(cursor, out, "Quantity")
                             };
                             write_slice(cursor, out, ", parameter: ");
                             write_rust_debug_span(cursor, out, row_bytes, param.start, param.len);

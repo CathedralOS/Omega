@@ -380,7 +380,7 @@ machine build_rich_structural_machine(
     require_ok(|wire|::write_len(@mutable writer, buffer, 1u64));
     require_ok(|wire|::write_id(@mutable writer, buffer, 70u64));
     require_ok(|wire|::write_u64(@mutable writer, buffer, 999u64));
-    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8)); // CountedQuantity
+    require_ok(|wire|::write_u8(@mutable writer, buffer, 2u8)); // Quantity
     require_ok(|wire|::write_string(@mutable writer, buffer, "u64"));
 
     // Field 10: content_partition_compositions (0 entries)

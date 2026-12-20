@@ -526,7 +526,7 @@ impl Denotation {
         param: TermHandle,
         level: Level,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let slot = usize::from(matches!(kind, ContentAlgebraKind::CountedQuantity));
+        let slot = usize::from(matches!(kind, ContentAlgebraKind::Quantity));
         let decl = match self.tables.content_families[slot] {
             Some(d) => d,
             None => {
