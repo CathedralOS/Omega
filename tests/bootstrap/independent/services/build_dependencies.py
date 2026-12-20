@@ -97,6 +97,8 @@ def deployments():
     toolchain = [PACKAGES[0], ('left', 2), *PACKAGES[2:]]
     both = bundled + bundled.replace(b'left', b'right').replace(b'specification', b'second')
     installed = [PACKAGES[0], ('left', 2), ('right', 3), PACKAGES[3]]
+    # The relative spelling exceeds the old 4096-byte construction buffer.
+    deep = 'segment/' * 512 + 'left'
     # Codes are the constructor guest's outcome. Successful tapes must run
     # through the Alpha model and the Linux seed in process_domain.py.
     for name, data, status in [
@@ -124,6 +126,8 @@ def deployments():
                                     roots=b'pkg/app\0pkg\0pkg/app/child\0pkg/core\0'), 42),
         ('nested-siblings', case(registration('first', '../../apps/left') + registration('second', '../../right'),
                                  roots=b'pkg/app/sub\0pkg/apps/left\0pkg/right\0pkg/core\0'), 42),
+        ('long-relative-path', case(registration('first', '../' + deep) + right,
+                                    roots=ROOTS.replace(b'pkg/left', b'pkg/' + deep.encode())), 42),
         ('partial-component', case(registration('first', 's/left') + right,
                                    roots=ROOTS.replace(b'pkg/left', b'pkg/apps/left')), None),
         ('path-extra-slash', case(registration('first', '../left/') + right), None),

@@ -57,8 +57,6 @@ data Main {
     package_roots: [OmegaRelativeSpan; 2048];
     root_heads: [i32; 2048];
     root_links: [i32; 2048];
-    relative_path: [u8; 4096];
-    relative_length: i32;
     // Process choices accumulate across independently evaluated package Builds.
     deployment_exit_targets: i32;
     deployment_console_targets: i32;
@@ -814,8 +812,8 @@ machine Main::collect_stage_inputs(@mutable self, source: @[u8], roots: @[u8], o
         }
     }
     machine candidate(index: i32, edge: i32, found: i32, row: OmegaSourceDependency) {
-        transition (row.requester == owner) && (self.relative_location(roots, self.package_roots[owner], self.package_roots[row.target]) == 1) &&
-            (self.source_matches_supplier(source, row.target, self.compiler.build.registrations[index]) == 1) {
+        transition (row.requester == owner) && (self.compiler.matches_build_source(source, roots,
+            self.deployment_supplier(roots, owner, row.target), self.compiler.build.registrations[index]) == 1) {
             true -> match(index, edge, found, row.target)
             _ -> edges(index, edge + 1, found)
         }
@@ -864,13 +862,9 @@ machine Main::check_stage_files(@mutable self, source: @[u8], row: ConstructionB
     machine resolved(index: i32, unit: i32) { transition unit >= 0 { true -> imports(index + 1) _ -> 0 } }
 }
 
-machine Main::source_matches_supplier(@mutable self, source: @[u8], supplier: i32, selection: GroundSource) -> i32 {
-    transition selection {
-        GroundSource::Path{location} -> self.compiler.span_equals(source, location.start, location.end,
-            self.relative_path.as_slice[0..self.relative_length])
-        GroundSource::Bundled{name} -> (self.bundled[supplier] == 1) &&
-            (self.compiler.parser.sources.equal_name(source, name, self.compiler.parser.sources.packages[supplier].name) == 1)
-    }
+machine Main::deployment_supplier(@mutable self, roots: @[u8], owner: i32, supplier: i32) -> GroundSupplier {
+    return self.compiler.locate_build_supplier(roots, self.package_roots[owner], self.package_roots[supplier],
+        supplier, self.bundled[supplier]);
 }
 
 // Activate one package Build, match every outgoing dependency edge against its
@@ -889,25 +883,7 @@ machine Main::activate_package(@mutable self, source: @[u8], roots: @[u8], packa
         }
     }
     machine locate(edge: i32, supplier: i32) {
-        transition self.relative_location(roots, self.package_roots[package], self.package_roots[supplier]) {
-            1 -> find(edge, supplier, 0)
-            _ -> 0
-        }
-    }
-    machine find(edge: i32, supplier: i32, index: i32) {
-        transition index < self.compiler.build.registration_count {
-            true -> matched(edge, supplier, index, self.source_matches_supplier(source, supplier, self.compiler.build.registrations[index]))
-            _ -> 0
-        }
-    }
-    machine matched(edge: i32, supplier: i32, index: i32, result: i32) {
-        transition result {
-            1 -> replay(edge, index)
-            _ -> find(edge, supplier, index + 1)
-        }
-    }
-    machine replay(edge: i32, registration: i32) {
-        transition self.compiler.replay_build_edge(edge, registration) {
+        transition self.compiler.replay_build_edge(source, roots, edge, self.deployment_supplier(roots, package, supplier)) {
             1 -> match_edges(self.compiler.parser.sources.next_dependency[edge])
             _ -> 0
         }
@@ -1215,60 +1191,4 @@ machine Main::read_package_roots(@mutable self, roots: @[u8]) -> i32 {
         self.package_roots[index].start = start; self.package_roots[index].end = end;
         transition true { true -> root(index + 1, end + 1) }
     }
-}
-
-machine Main::root_component_end(@mutable self, roots: @[u8], start: i32, end: i32) -> i32 {
-    transition true { true -> next(start) }
-    machine next(cursor: i32) {
-        transition (cursor < end) && (roots[cursor] != '/') {
-            true -> next(cursor + 1)
-            _ -> cursor
-        }
-    }
-}
-
-// The canonical relative locator traverses the remaining requester components
-// with ".." and then copies the supplier suffix. The spelling must agree with
-// the authored path. Other valid path normalizations remain outside this subset.
-machine Main::relative_location(@mutable self, roots: @[u8], from: OmegaRelativeSpan, to: OmegaRelativeSpan) -> i32 {
-    self.relative_length = 0;
-    transition true { true -> common(from.start, to.start) }
-    machine common(a: i32, b: i32) {
-        transition (a < from.end) && (b < to.end) {
-            true -> compare(a, b, self.root_component_end(roots, a, from.end), self.root_component_end(roots, b, to.end))
-            _ -> ascend(a, b)
-        }
-    }
-    machine compare(a: i32, b: i32, ae: i32, be: i32) {
-        transition self.compiler.span_equals(roots, a, ae, roots[b..be]) {
-            1 -> common(ae + 1, be + 1)
-            _ -> ascend(a, b)
-        }
-    }
-    machine ascend(a: i32, b: i32) {
-        transition a < from.end { true -> parent(a, b) _ -> suffix(b) }
-    }
-    machine parent(a: i32, b: i32) {
-        transition self.location_component("..") { 1 -> ascend(self.root_component_end(roots, a, from.end) + 1, b) _ -> 0 }
-    }
-    machine suffix(b: i32) {
-        transition b < to.end { true -> self.location_component(roots[b..to.end]) _ -> self.relative_length > 0 }
-    }
-}
-
-machine Main::location_component(@mutable self, bytes: @[u8]) -> i32 {
-    let count: i32 = self.relative_length;
-    transition (bytes.len > 0) && (bytes.len <= 4096 - count) { true -> separator(count) _ -> 0 }
-    machine separator(count: i32) {
-        transition count > 0 { true -> slash(count) _ -> copy(0, 0) }
-    }
-    machine slash(count: i32) {
-        transition bytes.len < 4096 - count { true -> append_slash(count) _ -> 0 }
-    }
-    machine append_slash(count: i32) { self.relative_path[count] = '/'; transition true { true -> copy(count + 1, 0) } }
-    machine copy(start: i32, cursor: i32) {
-        transition cursor < bytes.len { true -> append(start, cursor) _ -> done(start + cursor) }
-    }
-    machine append(start: i32, cursor: i32) { self.relative_path[start + cursor] = bytes[cursor]; transition true { true -> copy(start, cursor + 1) } }
-    machine done(end: i32) { self.relative_length = end; return 1; }
 }
