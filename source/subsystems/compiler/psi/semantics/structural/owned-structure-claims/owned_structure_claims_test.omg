@@ -36,179 +36,122 @@ public machine test_intrinsic_claim_and_zero_init_sum()
     assert_true(!|cri|::intrinsic_claim_required(1u64, 0u64, false));
     assert_true(!|cri|::intrinsic_claim_required(2u64, 8u64, false));
 
-    // Graph: 0 = linear leaf, 1 = plain empty, 2 = Sum(first=1 empty, second=0 linear)
-    let e: |cri|::TypeNode = |cri|::empty_node();
-    let linear_leaf: |cri|::TypeNode = |cri|::TypeNode {
-        owns_linear_claim: true,
-        unknown_owned: false,
-        is_sum: false,
-        c0: 8u64,
-        c1: 8u64
-    };
-    let sum_inactive_first: |cri|::TypeNode = |cri|::TypeNode {
-        owns_linear_claim: false,
-        unknown_owned: false,
-        is_sum: true,
-        c0: 1u64,
-        c1: 0u64
-    };
-    let g_inactive: [|cri|::TypeNode; 8] = [linear_leaf, e, sum_inactive_first, e, e, e, e, e];
-    let r_inact: |cri|::RosterOutcome = |cri|::type_contains_claim(g_inactive, 3u64, 2u64);
-    assert_true(r_inact.ok && r_inact.has_claim);
-    // Zero-init activates only first variant (empty) => does NOT establish linear claim
-    assert_true(!|cri|::zero_establishes_linear(g_inactive, 3u64, 2u64));
+    // Both alternatives contribute to the roster. Only the first is active at zero.
+    let nodes: [|cri|::TypeNodeSpan; 3] = [
+        linear_leaf(),
+        branch(0u64, 0u64, 0u64),
+        branch(0u64, 2u64, 1u64)
+    ];
+    let inactive: [u64; 2] = [1u64, 0u64];
+    let active: [u64; 2] = [0u64, 1u64];
+    mutable path: [|cri|::ClaimFrame; 3];
+    mutable worklist: [u64; 3];
+    mutable seen: [u8; 3];
+    let roster: |cri|::RosterOutcome = |cri|::type_contains_claim_csr(@nodes[..], @inactive[..], 2u64, @mutable path[..], @mutable seen[..]);
+    assert_true(roster.ok && roster.has_claim);
+    assert_true(!|cri|::zero_establishes_linear_csr(@nodes[..], @inactive[..], 2u64, @mutable worklist[..], @mutable seen[..]));
+    assert_true(|cri|::zero_establishes_linear_csr(@nodes[..], @active[..], 2u64, @mutable worklist[..], @mutable seen[..]));
+}
 
-    // Putting linear_leaf as first variant makes zero-init establish linear claim
-    let sum_active_first: |cri|::TypeNode = |cri|::TypeNode {
+machine branch(
+    start: u64,
+    count: u64,
+    active: u64
+) -> |cri|::TypeNodeSpan {
+    |cri|::TypeNodeSpan {
         owns_linear_claim: false,
         unknown_owned: false,
-        is_sum: true,
-        c0: 0u64,
-        c1: 1u64
-    };
-    let g_active: [|cri|::TypeNode; 8] = [linear_leaf, e, sum_active_first, e, e, e, e, e];
-    assert_true(|cri|::zero_establishes_linear(g_active, 3u64, 2u64));
+        child_start: start,
+        child_len: count,
+        zero_child_len: active
+    }
+}
+
+machine linear_leaf(
+) -> |cri|::TypeNodeSpan {
+    mutable leaf: |cri|::TypeNodeSpan = branch(0u64, 0u64, 0u64);
+    leaf.owns_linear_claim = true;
+    leaf
 }
 
 public machine test_zero_claim_repeated_children()
     satisfies PsiSemanticsOwnedStructureClaimsTests::run
     crashes? Trap {
-    // Every record has two fields of the same type. Only the final slot
-    // differs between the linear and claim-free graphs.
-    let chain: [|cri|::TypeNode; 8] = [
-        pair(1u64),
-        pair(2u64),
-        pair(3u64),
-        pair(4u64),
-        pair(5u64),
-        pair(6u64),
-        pair(7u64),
-        |cri|::TypeNode {
-            owns_linear_claim: false,
-            unknown_owned: true,
-            is_sum: false,
-            c0: 8u64,
-            c1: 8u64
-        }
+    // Repeating each child must consume only one worklist slot per node.
+    mutable nodes: [|cri|::TypeNodeSpan; 4] = [
+        branch(0u64, 3u64, 3u64),
+        branch(3u64, 3u64, 3u64),
+        branch(6u64, 3u64, 3u64),
+        branch(0u64, 0u64, 0u64)
     ];
-    assert_true(|cri|::zero_establishes_linear(chain, 8u64, 0u64));
-    let empty: [|cri|::TypeNode; 8] = [
-        chain[0],
-        chain[1],
-        chain[2],
-        chain[3],
-        chain[4],
-        chain[5],
-        chain[6],
-        |cri|::empty_node()
-    ];
-    assert_true(!|cri|::zero_establishes_linear(empty, 8u64, 0u64));
-
-    machine pair(
-        child: u64
-    ) -> |cri|::TypeNode {
-        |cri|::TypeNode {
-            owns_linear_claim: false,
-            unknown_owned: false,
-            is_sum: false,
-            c0: child,
-            c1: child
-        }
-    }
+    let children: [u64; 9] = [1u64, 1u64, 1u64, 2u64, 2u64, 2u64, 3u64, 3u64, 3u64];
+    mutable worklist: [u64; 4];
+    mutable seen: [u8; 4];
+    assert_true(!|cri|::zero_establishes_linear_csr(@nodes[..], @children[..], 0u64, @mutable worklist[..], @mutable seen[..]));
+    nodes[3u64].unknown_owned = true;
+    assert_true(|cri|::zero_establishes_linear_csr(@nodes[..], @children[..], 0u64, @mutable worklist[..], @mutable seen[..]));
 }
 
 public machine test_shared_empty_siblings()
     satisfies PsiSemanticsOwnedStructureClaimsTests::run
     crashes? Trap {
-    // Each level shares the same empty first child. Pending sibling and
-    // exit markers used to fill the stack before reaching slot 7.
-    let nodes: [|cri|::TypeNode; 8] = [
-        |cri|::empty_node(),
-        branch(2u64),
-        branch(3u64),
-        branch(4u64),
-        branch(5u64),
-        branch(6u64),
-        branch(7u64),
-        |cri|::TypeNode {
-            owns_linear_claim: true,
-            unknown_owned: false,
-            is_sum: false,
-            c0: 8u64,
-            c1: 8u64
-        }
+    // Every branch shares the same empty first child.
+    mutable nodes: [|cri|::TypeNodeSpan; 8] = [
+        branch(0u64, 0u64, 0u64),
+        branch(0u64, 2u64, 2u64),
+        branch(2u64, 2u64, 2u64),
+        branch(4u64, 2u64, 2u64),
+        branch(6u64, 2u64, 2u64),
+        branch(8u64, 2u64, 2u64),
+        branch(10u64, 2u64, 2u64),
+        linear_leaf()
     ];
-    let outcome: |cri|::RosterOutcome = |cri|::type_contains_claim(nodes, 8u64, 1u64);
+    let children: [u64; 12] = [
+        0u64,
+        2u64,
+        0u64,
+        3u64,
+        0u64,
+        4u64,
+        0u64,
+        5u64,
+        0u64,
+        6u64,
+        0u64,
+        7u64
+    ];
+    mutable path: [|cri|::ClaimFrame; 8];
+    mutable seen: [u8; 8];
+    mutable worklist: [u64; 8];
+    let outcome: |cri|::RosterOutcome = |cri|::type_contains_claim_csr(@nodes[..], @children[..], 1u64, @mutable path[..], @mutable seen[..]);
     assert_true(outcome.ok && outcome.has_claim);
-    assert_true(|cri|::zero_establishes_linear(nodes, 8u64, 1u64));
+    assert_true(|cri|::zero_establishes_linear_csr(@nodes[..], @children[..], 1u64, @mutable worklist[..], @mutable seen[..]));
 
-    // The first child now holds a claim. The other branch must still be
-    // checked all the way to the back edge in the final row.
-    let cycle: [|cri|::TypeNode; 8] = [
-        nodes[7],
-        nodes[1],
-        nodes[2],
-        nodes[3],
-        nodes[4],
-        nodes[5],
-        nodes[6],
-        nodes[1]
-    ];
-    let invalid: |cri|::RosterOutcome = |cri|::type_contains_claim(cycle, 8u64, 1u64);
+    // A claim in the first child must not hide the back edge in the final row.
+    nodes[0u64] = linear_leaf();
+    nodes[7u64] = branch(0u64, 2u64, 2u64);
+    let invalid: |cri|::RosterOutcome = |cri|::type_contains_claim_csr(@nodes[..], @children[..], 1u64, @mutable path[..], @mutable seen[..]);
     assert_true(!invalid.ok);
-
-    machine branch(
-        next: u64
-    ) -> |cri|::TypeNode {
-        |cri|::TypeNode {
-            owns_linear_claim: false,
-            unknown_owned: false,
-            is_sum: false,
-            c0: 0u64,
-            c1: next
-        }
-    }
 }
 
 public machine test_claim_roster_cycle_detection()
     satisfies PsiSemanticsOwnedStructureClaimsTests::run
     crashes? Trap {
-    let e: |cri|::TypeNode = |cri|::empty_node();
-    // 0 -> 1 -> 0 cycle with no owns_linear_claim is refused
-    let n0: |cri|::TypeNode = |cri|::TypeNode {
-        owns_linear_claim: false,
-        unknown_owned: false,
-        is_sum: false,
-        c0: 1u64,
-        c1: 8u64
-    };
-    let n1: |cri|::TypeNode = |cri|::TypeNode {
-        owns_linear_claim: false,
-        unknown_owned: false,
-        is_sum: false,
-        c0: 0u64,
-        c1: 8u64
-    };
-    let cyclic: [|cri|::TypeNode; 8] = [n0, n1, e, e, e, e, e, e];
-    let out_cyc: |cri|::RosterOutcome = |cri|::type_contains_claim(cyclic, 2u64, 0u64);
-    assert_true(!out_cyc.ok);
-
-    // Plain acyclic graph with no linear leaves succeeds with has_claim = false
-    let acyc0: |cri|::TypeNode = |cri|::TypeNode {
-        owns_linear_claim: false,
-        unknown_owned: false,
-        is_sum: false,
-        c0: 1u64,
-        c1: 8u64
-    };
-    let acyclic: [|cri|::TypeNode; 8] = [acyc0, e, e, e, e, e, e, e];
-    let out_acyc: |cri|::RosterOutcome = |cri|::type_contains_claim(acyclic, 2u64, 0u64);
-    assert_true(out_acyc.ok && !out_acyc.has_claim);
+    mutable nodes: [|cri|::TypeNodeSpan; 2] = [branch(0u64, 1u64, 1u64), branch(1u64, 1u64, 1u64)];
+    let children: [u64; 2] = [1u64, 0u64];
+    mutable path: [|cri|::ClaimFrame; 2];
+    mutable seen: [u8; 2];
+    let cyclic: |cri|::RosterOutcome = |cri|::type_contains_claim_csr(@nodes[..], @children[..], 0u64, @mutable path[..], @mutable seen[..]);
+    assert_true(!cyclic.ok);
+    nodes[1u64] = branch(1u64, 0u64, 0u64);
+    let acyclic: |cri|::RosterOutcome = |cri|::type_contains_claim_csr(@nodes[..], @children[..], 0u64, @mutable path[..], @mutable seen[..]);
+    assert_true(acyclic.ok && !acyclic.has_claim);
 }
 
 public machine test_claim_path_overlap_and_return_catalog()
     satisfies PsiSemanticsOwnedStructureClaimsTests::run
     crashes? Trap {
+    mutable seen: [u8; 3];
     let p_root: |ctc|::ClaimPath4 = |ctc|::path_1(1u64, false);
     let p_child: |ctc|::ClaimPath4 = |ctc|::path_2(1u64, 2u64, false);
     let p_sib: |ctc|::ClaimPath4 = |ctc|::path_1(2u64, false);
@@ -228,26 +171,27 @@ public machine test_claim_path_overlap_and_return_catalog()
         |ctc|::ReturnBinding { claim_id: 1u64, path_id: 10u64 },
         |ctc|::ReturnBinding { claim_id: 4u64, path_id: 30u64 }
     ];
-    assert_true(|ctc|::return_matches_catalog(@catalogue[..], @complete[..]));
+    assert_true(|ctc|::return_matches_catalog_slice(@catalogue[..], @complete[..], @mutable seen[..]));
 
     // Invalid: missing unconditional path 30 (only covers 10 and optional 20)
     let missing_required: [|ctc|::ReturnBinding; 2] = [
         |ctc|::ReturnBinding { claim_id: 1u64, path_id: 10u64 },
         |ctc|::ReturnBinding { claim_id: 2u64, path_id: 20u64 }
     ];
-    assert_true(!|ctc|::return_matches_catalog(@catalogue[..], @missing_required[..]));
+    assert_true(!|ctc|::return_matches_catalog_slice(@catalogue[..], @missing_required[..], @mutable seen[..]));
 
     // Invalid: non-increasing claim IDs
     let repeated_claim: [|ctc|::ReturnBinding; 2] = [
         |ctc|::ReturnBinding { claim_id: 5u64, path_id: 10u64 },
         |ctc|::ReturnBinding { claim_id: 5u64, path_id: 30u64 }
     ];
-    assert_true(!|ctc|::return_matches_catalog(@catalogue[..], @repeated_claim[..]));
+    assert_true(!|ctc|::return_matches_catalog_slice(@catalogue[..], @repeated_claim[..], @mutable seen[..]));
 }
 
 public machine test_ordered_and_reordered_return_claims()
     satisfies PsiSemanticsOwnedStructureClaimsTests::run
     crashes? Trap {
+    mutable seen: [u8; 3];
     let required: |ctc|::CatalogEntry = |ctc|::CatalogEntry { path_id: 2u64, unconditional: true };
     let optional: |ctc|::CatalogEntry = |ctc|::CatalogEntry { path_id: 9u64, unconditional: false };
     let first: |ctc|::ReturnBinding = |ctc|::ReturnBinding { claim_id: 1u64, path_id: 2u64 };
@@ -258,24 +202,25 @@ public machine test_ordered_and_reordered_return_claims()
     catalogue[1u64] = optional;
     bindings[0u64] = first;
     bindings[1u64] = second;
-    assert_true(|ctc|::return_matches_catalog(@catalogue[..0u64], @bindings[..0u64]));
-    assert_true(|ctc|::return_matches_catalog(@catalogue[..2u64], @bindings[..2u64]));
+    assert_true(|ctc|::return_matches_catalog_slice(@catalogue[..0u64], @bindings[..0u64], @mutable seen[..]));
+    assert_true(|ctc|::return_matches_catalog_slice(@catalogue[..2u64], @bindings[..2u64], @mutable seen[..]));
     bindings[1u64] = |ctc|::ReturnBinding { claim_id: 1u64, path_id: 9u64 };
-    assert_true(!|ctc|::return_matches_catalog(@catalogue[..2u64], @bindings[..2u64]));
+    assert_true(!|ctc|::return_matches_catalog_slice(@catalogue[..2u64], @bindings[..2u64], @mutable seen[..]));
     bindings[1u64] = |ctc|::ReturnBinding { claim_id: 3u64, path_id: 2u64 };
-    assert_true(!|ctc|::return_matches_catalog(@catalogue[..2u64], @bindings[..2u64]));
+    assert_true(!|ctc|::return_matches_catalog_slice(@catalogue[..2u64], @bindings[..2u64], @mutable seen[..]));
     bindings[1u64] = second;
     catalogue[0u64] = optional;
     catalogue[1u64] = required;
-    assert_true(|ctc|::return_matches_catalog(@catalogue[..2u64], @bindings[..2u64]));
-    assert_true(|ctc|::return_matches_catalog(@catalogue[..2u64], @bindings[..1u64]));
+    assert_true(|ctc|::return_matches_catalog_slice(@catalogue[..2u64], @bindings[..2u64], @mutable seen[..]));
+    assert_true(|ctc|::return_matches_catalog_slice(@catalogue[..2u64], @bindings[..1u64], @mutable seen[..]));
     catalogue[2u64] = optional;
-    assert_true(!|ctc|::return_matches_catalog(@catalogue[..3u64], @bindings[..1u64]));
+    assert_true(!|ctc|::return_matches_catalog_slice(@catalogue[..3u64], @bindings[..1u64], @mutable seen[..]));
 }
 
 public machine test_return_views_cover_the_high_bit()
     satisfies PsiSemanticsOwnedStructureClaimsTests::run
     crashes? Trap {
+    mutable seen: [u8; 65];
     mutable catalogue: [|ctc|::CatalogEntry; 65];
     fill(@mutable catalogue[..], 0u64);
     catalogue[0u64].unconditional = true;
@@ -283,10 +228,10 @@ public machine test_return_views_cover_the_high_bit()
     mutable bindings: [|ctc|::ReturnBinding; 2];
     bindings[0u64] = |ctc|::ReturnBinding { claim_id: 2u64, path_id: 1u64 };
     bindings[1u64] = |ctc|::ReturnBinding { claim_id: 5u64, path_id: 64u64 };
-    assert_true(|ctc|::return_matches_catalog(@catalogue[1u64..], @bindings[1u64..]));
-    assert_true(!|ctc|::return_matches_catalog(@catalogue[1u64..], @bindings[..1u64]));
+    assert_true(|ctc|::return_matches_catalog_slice(@catalogue[1u64..], @bindings[1u64..], @mutable seen[..]));
+    assert_true(!|ctc|::return_matches_catalog_slice(@catalogue[1u64..], @bindings[..1u64], @mutable seen[..]));
     bindings[0u64].path_id = 64u64;
-    assert_true(!|ctc|::return_matches_catalog(@catalogue[1u64..], @bindings[..]));
+    assert_true(!|ctc|::return_matches_catalog_slice(@catalogue[1u64..], @bindings[..], @mutable seen[..]));
 
     machine fill(
         entries: @mutable [|ctc|::CatalogEntry],
@@ -392,7 +337,6 @@ machine init_csr_chain_80(
                     nodes[0u64] = |cri|::TypeNodeSpan {
                         owns_linear_claim: false,
                         unknown_owned: false,
-                        is_sum: false,
                         child_start: 0u64,
                         child_len: 3u64,
                         zero_child_len: 3u64
@@ -404,7 +348,6 @@ machine init_csr_chain_80(
                             nodes[79u64] = |cri|::TypeNodeSpan {
                                 owns_linear_claim: true,
                                 unknown_owned: false,
-                                is_sum: false,
                                 child_start: 0u64,
                                 child_len: 0u64,
                                 zero_child_len: 0u64
@@ -416,7 +359,6 @@ machine init_csr_chain_80(
                             nodes[idx] = |cri|::TypeNodeSpan {
                                 owns_linear_claim: false,
                                 unknown_owned: false,
-                                is_sum: false,
                                 child_start: idx + 2u64,
                                 child_len: 1u64,
                                 zero_child_len: 1u64
@@ -455,7 +397,6 @@ public machine test_csr_claim_roster_and_zero_init_unbounded()
     // Sum node at slot 78 whose active zero-init branch has zero_child_len = 0,
     // while full child_len = 1 reaches linear leaf 79:
     // type_contains_claim is true, zero_establishes_linear is false!
-    nodes[78u64].is_sum = true;
     nodes[78u64].zero_child_len = 0u64;
     let sum_res: |cri|::RosterOutcome = |entry|::owned_structure_claims_type_contains_claim_csr(
         @nodes[..],
@@ -482,7 +423,6 @@ public machine test_csr_claim_roster_and_zero_init_unbounded()
     nodes[79u64] = |cri|::TypeNodeSpan {
         owns_linear_claim: false,
         unknown_owned: false,
-        is_sum: false,
         child_start: 81u64,
         child_len: 1u64,
         zero_child_len: 1u64

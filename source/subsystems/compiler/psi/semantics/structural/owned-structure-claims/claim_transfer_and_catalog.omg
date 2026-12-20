@@ -235,13 +235,3 @@ public machine return_matches_catalog_slice(
         }
     }
 }
-
-// Legacy compatibility wrapper for catalogues of at most 64 entries.
-public machine return_matches_catalog(
-    catalogue: @[CatalogEntry],
-    bindings: @[ReturnBinding]
-) -> bool
-    requires catalogue.length <= 64u64 {
-    mutable seen: [u8; 64];
-    return_matches_catalog_slice(catalogue, bindings, @mutable seen[..])
-}
