@@ -118,7 +118,7 @@ impl<'store> Entry<'store> {
         Some(handoff)
     }
 
-    pub(super) fn save(&self, handoff: &PackageBuildHandoff) {
+    pub(super) fn save(&self, handoff: &PackageBuildHandoff, writes: &super::HandoffWrites) {
         if !self.backend.is_writable() {
             return;
         }
@@ -131,8 +131,14 @@ impl<'store> Entry<'store> {
         // The digest is outside the payload's byte budget. Prefix it only
         // after encoding so record offsets and bounds stay payload-relative.
         bytes.splice(..0, digest);
-        self.backend
-            .write_entry(LANE, &format_hex_digest(&self.key), &bytes);
+        let key = format_hex_digest(&self.key);
+        if let Some(writes) = writes.upgrade() {
+            // The scratch buffer can still have room for the whole catalogue
+            // key. Retain only the encoded handoff until the batch is written.
+            writes.submit(key, bytes.clone());
+        } else {
+            self.backend.write_entry(LANE, &key, &bytes);
+        }
         recycle(bytes);
     }
 }

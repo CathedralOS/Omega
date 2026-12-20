@@ -52,6 +52,8 @@ use source_compiler::representations::source_inputs::SourceMap;
 use std::{path::Path, sync::Arc};
 use target::TargetProfile;
 
+type HandoffWrites = std::sync::Weak<package_compilation::source_assembly::HandoffWrites>;
+
 impl crate::SettledDependency {
     /// Write the Build choices that determine the dependency handoff. File
     /// numbers belong to this compilation's catalogue. Keep the actual author
@@ -132,6 +134,7 @@ pub struct PreparedPlanningStage {
 
 #[derive(Clone)]
 pub(crate) struct PlanningSource {
+    handoff_writes: HandoffWrites,
     pub(crate) file_imports: source_compiler::FileImportAdvisories,
     pub(crate) declaration_usage: source_compiler::DeclarationUsageAdvisories,
     query_authors: Option<Arc<SourceMap>>, // SourceMap from the Build's accepted Invocation publication; anchors query/selection spans.
@@ -148,6 +151,7 @@ pub type RuntimePolicyDecision =
 
 /// The opened Product and the exact Build and package graph that admitted it.
 pub struct PlannedProduct {
+    handoff_writes: HandoffWrites,
     query_authors: Option<Arc<SourceMap>>,
     file_imports: source_compiler::FileImportAdvisories,
     declaration_usage: source_compiler::DeclarationUsageAdvisories,
@@ -371,7 +375,7 @@ impl PlannedProduct {
             )
             .map_err(refusal)?;
         if let Some(entry) = cache {
-            entry.save(&handoff);
+            entry.save(&handoff, &self.handoff_writes);
         }
         Ok(handoff)
     }
@@ -458,6 +462,7 @@ pub fn prepare(
 }
 
 pub struct AssembledPlanningStage {
+    handoff_writes: HandoffWrites,
     root: std::path::PathBuf,
     preparations: super::super::BuildPreparations,
     execution: BuildExecutionInputs,
@@ -604,6 +609,7 @@ pub fn assemble_in_project(
         );
     }
     Ok(AssembledPlanningStage {
+        handoff_writes: Arc::downgrade(&project_core.handoff_writes),
         root: request.root.to_path_buf(),
         preparations,
         execution,
@@ -623,6 +629,7 @@ pub fn finish_assembled_in_project(
     stage: AssembledPlanningStage,
 ) -> Result<PreparedPlanningStage, CompileFailure> {
     let AssembledPlanningStage {
+        handoff_writes,
         root,
         mut preparations,
         execution,
@@ -717,6 +724,7 @@ pub fn finish_assembled_in_project(
         preparations,
         evaluation,
         source: PlanningSource {
+            handoff_writes,
             file_imports,
             declaration_usage,
             supplied_libraries,
@@ -976,6 +984,7 @@ impl PlanningSource {
             .1;
         self.file_imports.observe_product(&source.parsed);
         Ok(PlannedProduct {
+            handoff_writes: self.handoff_writes,
             query_authors: self.query_authors,
             file_imports: self.file_imports,
             declaration_usage: self.declaration_usage,

@@ -28,6 +28,7 @@ mod scoped_sources;
 mod tests;
 mod toolchain;
 
+pub use crate::core_artifact_store::HandoffWrites;
 pub use crate::source::entry::{CapturedBuildEntry, list_build_profiles};
 pub use build_entry::BuildSourceSelection;
 pub use checkpoint::ProductEntrySources;
@@ -49,6 +50,9 @@ use toolchain::{append_build_prelude, seed_core_vocabulary, sources_mention_floa
 /// captured library here. A package supplied by the caller can never seed it.
 #[derive(Default)]
 pub struct ProjectCore {
+    /// Only the project walk holds a strong reference. Products may outlive
+    /// the walk, so they submit through a weak handle.
+    pub handoff_writes: Arc<HandoffWrites>,
     capture: Option<crate::CapturedLocalSource>, // Lazily captured bundled core tree, shared across one project walk.
     pub(crate) snapshot_identity: CoreSnapshotIdentity, // Memoized content digest of `capture`.
     pub(crate) build_library_capture: SharedInstalledCapture, // Memoized capture of the installed Build library.
