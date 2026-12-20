@@ -24,22 +24,22 @@ use {omega}/language/core/hardware/assembly.omg;
 public boundary trait Device {
     machine write(value: u64) reaches none blocks?;
 }
-public machine work(mask: |interrupt|::InterruptMaskGuard in |interrupt|::InterruptMaskGuard::Active)
+public machine work() -> |interrupt|::InterruptMaskGuard in |interrupt|::InterruptMaskGuard::Active
     reaches |assembly|::InterruptControl + Device blocks? crashes? Trap crashes? Abort {
-    |interrupt|::InterruptMaskRestore::restore(move mask);
     blocks? Device::write(7u64);
+    let mask: |interrupt|::InterruptMaskGuard in |interrupt|::InterruptMaskGuard::Active = |interrupt|::InterruptMaskControl::save_and_mask();
+    move mask
 }
 machine main() {}
 "#;
 
 #[test]
-fn blocking_io_requires_restoring_the_mask_first() {
+fn blocking_io_must_precede_masking_interrupts() {
     inspect(MASK, None);
-    let restore = "|interrupt|::InterruptMaskRestore::restore(move mask);";
-    let masked = MASK.replace(restore, "").replace(
-        "blocks? Device::write(7u64);",
-        &format!("blocks? Device::write(7u64);\n    {restore}"),
-    );
+    let write = "blocks? Device::write(7u64);";
+    let masked = MASK
+        .replace(write, "")
+        .replace("move mask", &format!("{write}\n    move mask"));
     inspect(&masked, Some("blocking or suspension is forbidden"));
 }
 
@@ -226,7 +226,11 @@ fn foreign_write_can_borrow_a_scalar_but_not_a_live_guard() {
     });
     Build::bind("#,
     );
-    let scalar = SOURCE
+    let (before, nested) = SOURCE.split_once("    let inner:").unwrap();
+    let (_, after) = nested
+        .split_once("|synchronization|::release::<u64>(move inner);")
+        .unwrap();
+    let scalar = format!("{before}    let word: u32 = 32u32;\n    let written: i64 = blocks? Host::write(1i32, @word, 0u64);{after}")
         .replace(
             "machine exercise",
             r#"public boundary trait Host {
@@ -239,12 +243,6 @@ machine exercise"#,
             "reaches |wait_wake|::WaitWake",
             "reaches |wait_wake|::WaitWake + Host",
             2,
-        )
-        .replace(
-            "    let inner:",
-            r#"    let word: u32 = 32u32;
-    let written: i64 = blocks? Host::write(1i32, @word, 0u64);
-    let inner:"#,
         );
     let escape = scalar.replace("machine write(", "machine write<'storage>(")
         .replace("value: @u32", "value: @|synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64>")
