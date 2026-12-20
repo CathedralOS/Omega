@@ -296,6 +296,7 @@ pub fn execute_installed_streaming(
 
 pub(crate) enum ObservationMode {
     Capture,
+    Outputs,
     Stream,
     Branches,
 }
@@ -452,6 +453,9 @@ fn execute_installed_with_analysis_mode<'program>(
         )
         .map_err(TerminalRuntimeError::Artifact)?;
     drop(arrival);
+    if matches!(mode, ObservationMode::Stream | ObservationMode::Outputs) {
+        instance.stop_recording_effects();
+    }
     let host = HostContext::new(
         request.standard_input,
         request.clock,

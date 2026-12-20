@@ -247,7 +247,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             external_bindings: crate::SortedIdMap::new(),
             process_domain: None,
             established_erased_fields: inputs.established_erased_fields.to_vec(),
-            effects: Vec::new(),
+            effects: Default::default(),
             call_observations: None,
             float_evaluation: Default::default(),
             issued_layout_target: None,
@@ -438,7 +438,7 @@ impl<'artifact> TerminalExecution<'artifact> {
     }
 
     pub fn effects(&self) -> &[TerminalEffect] {
-        &self.effects
+        self.effects.recorded()
     }
 
     pub(crate) fn is_finished(&self) -> bool {

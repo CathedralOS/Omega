@@ -465,7 +465,7 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
         let effects = owner
             .execution
             .as_mut()
-            .map_or_else(Vec::new, |execution| std::mem::take(&mut execution.effects));
+            .map_or_else(Vec::new, |execution| execution.effects.take());
         self.bindings = std::mem::take(&mut owner.bindings);
         self.components = std::mem::take(&mut owner.components);
         effects

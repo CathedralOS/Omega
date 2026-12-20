@@ -7,6 +7,7 @@ use terminal_runtime::{
 
 pub(super) enum Output {
     Stream,
+    CaptureStreams,
     Capture,
     Profile,
 }
@@ -71,6 +72,9 @@ pub(super) fn execute(
     match output {
         Output::Stream => {
             terminal_runtime::retained_image::execute_streaming(request, program.image)
+        }
+        Output::CaptureStreams => {
+            terminal_runtime::retained_image::execute_outputs(request, program.image)
         }
         Output::Capture => terminal_runtime::retained_image::execute(request, program.image),
         Output::Profile => {

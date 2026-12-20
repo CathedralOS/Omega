@@ -300,17 +300,28 @@ pub fn execute_profiled(
     request: TerminalRuntimeRequest<'_>,
     image: Option<&RetainedNativeArtifact>,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    execute_observed(request, image, crate::execution::ObservationMode::Branches)
+}
+
+/// Capture program outputs without retaining the per-call effect history.
+pub fn execute_outputs(
+    request: TerminalRuntimeRequest<'_>,
+    image: Option<&RetainedNativeArtifact>,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    execute_observed(request, image, crate::execution::ObservationMode::Outputs)
+}
+
+fn execute_observed(
+    request: TerminalRuntimeRequest<'_>,
+    image: Option<&RetainedNativeArtifact>,
+    mode: crate::execution::ObservationMode,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
     let host = HostedTerminalProgram::prepare(request)?;
     let layouts = image
         .map(|image| inspect(image, host.request()))
         .transpose()?;
     let installation = host.admit_runtime_supplies(layouts.as_ref())?;
-    crate::execution::execute_installed_mode(
-        host,
-        installation,
-        std::num::NonZeroU64::MAX,
-        crate::execution::ObservationMode::Branches,
-    )
+    crate::execution::execute_installed_mode(host, installation, std::num::NonZeroU64::MAX, mode)
 }
 
 pub fn execute_streaming(

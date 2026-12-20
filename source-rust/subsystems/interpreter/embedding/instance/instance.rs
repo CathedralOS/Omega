@@ -835,6 +835,14 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
             .count()
     }
 
+    /// Stop collecting subsequent effect history on this instance. Already
+    /// recorded events remain visible. Handler dispatch is unaffected.
+    pub fn stop_recording_effects(&mut self) {
+        if let Some(execution) = &mut self.execution {
+            execution.effects.stop();
+        }
+    }
+
     pub fn effects(&self) -> &[TerminalEffect] {
         self.execution
             .as_ref()
