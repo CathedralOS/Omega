@@ -57,16 +57,16 @@ machine translate_program(
                 0,
                 false
             );
-            mutable calls: [|call_arguments|::Caller; |canonical_publish|::CANONICAL_MAX_MACHINES];
+            workspace.callers = zero_value::<[|call_arguments|::Caller; |canonical_publish|::CANONICAL_MAX_MACHINES]>();
             let status: u8 = match selected && !|callbacks|::collect(typed, program, @mutable workspace.callbacks, 0) {
                 true -> |publisher|::CANONICAL_PUB_INVALID_OPERAND,
-                false -> translate_machines(resolved, typed, verdict, program, custody, numbering, 0, count, @mutable calls[..], workspace)
+                false -> translate_machines(resolved, typed, verdict, program, custody, numbering, 0, count, workspace)
             };
             let bcount: u64 = workspace.input.boundary_machine_count;
             transition {
                 status != |publisher|::CANONICAL_PUB_OK -> status,
                 bcount > workspace.boundaries.applications.length -> |publisher|::CANONICAL_PUB_CAPACITY,
-                !|call_arguments|::bind_requirements_with_boundaries(program, typed, numbering, @workspace.boundaries.applications[..bcount], @mutable workspace.input, @calls[..count]) ->
+                !|call_arguments|::bind_requirements_with_boundaries(program, typed, numbering, @workspace.boundaries.applications[..bcount], @mutable workspace.input, @workspace.callers[..count]) ->
                     |publisher|::CANONICAL_PUB_INVALID_OPERAND,
                 _ -> |publisher|::CANONICAL_PUB_OK
             }
@@ -114,7 +114,6 @@ machine translate_machines(
     numbering: |machine_order|::Numbering,
     ordinal: u64,
     limit: u64,
-    calls: @mutable [|call_arguments|::Caller],
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
 ) -> u8
     requires ordinal <= limit && limit <= |lowered_ir|::MAX_LOWERED_MACHINES && limit <= |canonical_publish|::CANONICAL_MAX_MACHINES
@@ -124,7 +123,7 @@ machine translate_machines(
     transition {
         ordinal >= limit -> |publisher|::CANONICAL_PUB_OK,
         machine_slot >= |lowered_ir|::MAX_LOWERED_MACHINES -> |publisher|::CANONICAL_PUB_CAPACITY,
-        machine_slot >= limit || ordinal >= calls.length || destination >= workspace.input.machines.length || destination != numbering.base +| ordinal ->
+        machine_slot >= limit || ordinal >= workspace.callers.length || destination >= workspace.input.machines.length || destination != numbering.base +| ordinal ->
             |publisher|::CANONICAL_PUB_CAPACITY,
         numbering.base != 0 && (program.reach.counts[machine_slot] != 0 || program.entries.counts[machine_slot] != 0) ->
             |publisher|::CANONICAL_PUB_CUSTODY_REFUSED,
@@ -362,7 +361,7 @@ machine translate_machines(
                                                                 contract_ensure_count: emitted_contract.ensure_count,
                                                                 ..
                                                             };
-                                                            calls[ordinal] = |call_arguments|::Caller {
+                                                            workspace.callers[ordinal] = |call_arguments|::Caller {
                                                                 first: initial_state.first_op,
                                                                 end: workspace.input.op_count,
                                                                 next_obligation: final_state.next_obligation_id
@@ -377,7 +376,6 @@ machine translate_machines(
                                                                 numbering,
                                                                 ordinal + 1u64,
                                                                 limit,
-                                                                calls,
                                                                 workspace
                                                             )
                                                         }

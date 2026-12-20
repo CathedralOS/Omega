@@ -105,7 +105,15 @@ machine write_machine_signature(
                 _ -> w67
             };
             let w9: |codec_bytes|::WriteResult = match w8.ok {
-                true -> write_sig_result(input, @mutable scratch.semantic_bytes[..], w8.next_pos, spec),
+                true -> {
+                    match spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL {
+                        true -> {
+                            scratch.ref_origin_cache = zero_value::<[|canon|::ReferenceOriginList; |canon|::CANONICAL_MAX_MACHINES]>();
+                        },
+                        false -> {}
+                    };
+                    write_sig_result(input, @mutable scratch.semantic_bytes[..], w8.next_pos, spec, @mutable scratch.ref_origin_cache)
+                },
                 _ -> w8
             };
             match w9.ok {
@@ -454,7 +462,8 @@ machine write_reference_source(
     input: @|canon|::CanonicalPublishInput,
     out: @mutable [u8],
     offset: u64,
-    spec: |canon|::PublishedMachineSpec
+    spec: |canon|::PublishedMachineSpec,
+    cache: @mutable [|canon|::ReferenceOriginList; |canon|::CANONICAL_MAX_MACHINES]
 ) -> |codec_bytes|::WriteResult {
     let slot: u64 = match input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
         true -> |machine_graph|::find_structural_type_slot_top(input, spec.result_structural_type, 0),
@@ -467,7 +476,6 @@ machine write_reference_source(
         spec.structural_param_count == 0 || spec.block_ext_count == 0 -> invalid,
         _ -> {
             let ty: |canon|::PublishedStructuralTypeSpec = input.structural_types[slot];
-            mutable cache: [|canon|::ReferenceOriginList; |canon|::CANONICAL_MAX_MACHINES];
             let valid: bool = collect_reference_origins(
                 input,
                 ty,
@@ -505,7 +513,8 @@ machine write_sig_result(
     input: @|canon|::CanonicalPublishInput,
     out: @mutable [u8],
     offset: u64,
-    spec: |canon|::PublishedMachineSpec
+    spec: |canon|::PublishedMachineSpec,
+    cache: @mutable [|canon|::ReferenceOriginList; |canon|::CANONICAL_MAX_MACHINES]
 ) -> |codec_bytes|::WriteResult {
     transition {
         spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL -> {
@@ -523,7 +532,7 @@ machine write_sig_result(
                 _ -> w2
             };
             match w3.ok {
-                true -> write_reference_source(input, out, w3.next_pos, spec),
+                true -> write_reference_source(input, out, w3.next_pos, spec, cache),
                 _ -> w3
             }
         },
