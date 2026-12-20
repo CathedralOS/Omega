@@ -2,7 +2,7 @@
 
 [Portable product](product.md) | [Byte views](byte_views.md)
 
-Unsupported routes reject at their owning consumer. Boundary [content conservation](../resources/content_custody.md#call-conservation) and [installed component publication](../build/component_publication.md) have separate contracts; selecting a provider satisfies neither by itself.
+Unsupported routes reject at their owning consumer. Boundary [content conservation](../resources/measure.md#call-conservation) and [installed component publication](../build/component_publication.md) have separate contracts; selecting a provider satisfies neither by itself.
 
 ## Call and requirement identity
 

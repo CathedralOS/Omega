@@ -94,7 +94,7 @@ Those two cases are the entire sum. Function-table bindings use the separate
 slot, or encoded field name. No `PointerFieldBinding` locator is added: turning
 an embedded foreign data-pointer field into a checked `@Value` view uses
 [freestanding table views](foreign_storage.md#freestanding-table-views)
-(`Extent in Granted` plus `|access|::view_extent`) instead of a new binding
+(`Backed` plus `|access|::view_backing`) instead of a new binding
 kind.
 
 | DllImport case | Coordinates |
@@ -188,12 +188,12 @@ An admitted physical entry, handoff, or foreign export contract may establish
 provenance for a borrowed table: the caller supplies a live table with the
 agreed layout and guarantees that the chosen field implements the named boundary
 requirement under its calling plan and contract. Likewise, a checked table
-view produced by `|access|::view_extent` over an `Extent in Granted` whose
+view produced by `|access|::view_backing` over a `Backed` region whose
 issuing route is itself an admitted external, entry, or firmware table supplier
 establishes provenance for `FunctionFieldBinding` under
 [freestanding table views](foreign_storage.md#freestanding-table-views). Omega
 may rely on that guarantee across the borrow's lifetime—including through
-helpers that forward it—while an independent table or unrelated extent with
+helpers that forward it—while an independent table or unrelated backing with
 matching type, layout, or address bits needs its own justification. Every call
 still requires its declared reach and resource authority. Table validity and
 operation authority are separate: calls missing table provenance or field
@@ -203,7 +203,7 @@ program-built tables remain valid whenever ordinary contracts prove the
 required facts.
 
 A table borrow plus raw address or count integers never proves allocation
-ownership or release rights. Use [allocation](../resources/allocation.md) and
+ownership or release rights. Use [core memory](../resources/memory.md) and
 [foreign-storage custody](foreign_storage.md) to bind each allocation to its
 allocator, exact range, and release rights. A foreign release call must require
 release authority, no conflicting live loans or undisposed contents, and an

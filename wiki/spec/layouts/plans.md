@@ -307,8 +307,9 @@ For example, row stride 2 and column stride 4 (in element slots) both map
 (2, 0) and (0, 1) to slot 4. Reading both succeeds, while simultaneous
 exclusive borrows of those two elements reject. This rule holds for any checked
 mapping without a compiler-recognized stride formula or custom indexing
-operator. [Typed runs](../resources/typed_runs.md) repeat an established cell
-footprint for a runtime count without needing a runtime-sized inline array
+operator. [Core memory](../resources/memory.md#placement-views-and-bulk-transitions)
+and [indexed custody](../resources/indexed_custody.md) repeat an established
+cell footprint for a runtime count without needing a runtime-sized inline array
 type, using the same native stride as a native array of the cell type.
 
 ## Validation and identity

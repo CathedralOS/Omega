@@ -731,7 +731,7 @@ An exact endpoint of 2^64 fits the contract even though it cannot be stored
 in either parameter. For nonzero literal lengths the checker compares
 the base with 2^64 minus the length. It can also forward the same ordered
 pair of parameters, including through immutable copies. This proves the
-[geometry](../../../wiki/spec/resources/extents.md#qualified-geometry)
+[geometry](../../../wiki/spec/resources/memory.md#backing-geometry-and-authority)
 alone. It cannot grant memory, admit a provider or establish a domain.
 [Extent checks](../../../tests/fixtures/bootstrap/compiler_cases/address_extents/cases.tsv)
 

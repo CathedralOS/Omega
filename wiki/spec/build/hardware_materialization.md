@@ -1,7 +1,7 @@
 # Symbolic hardware materialization
 
 Runtime-known addresses are plain data requiring separate
-[range authority](../resources/extents.md). Toolchain-known code identities
+[backing authority](../resources/memory.md). Toolchain-known code identities
 never become source-visible numeric addresses. A closed symbolic vocabulary
 separates sealed data symbols from entry-stub identities, and normalized layouts
 place those sources—including split fragments—without user address arithmetic.

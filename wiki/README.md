@@ -126,15 +126,14 @@ public spellings.
 - Resources: [logical work](spec/resources/logical_work.md) and
   [storage](spec/resources/storage.md),
   [external-entry stacks](spec/resources/entry_stacks.md),
-  [content custody](spec/resources/content_custody.md),
-  [dense owned runs](spec/resources/typed_runs.md),
+  [conserved measures](spec/resources/measure.md),
+  [indexed erased linear custody](spec/resources/indexed_custody.md),
   [authority and qualification](spec/resources/authority.md),
-  [extents and mappings](spec/resources/extents.md),
+  [core memory and mappings](spec/resources/memory.md),
   [access policies](spec/resources/access.md),
   [device custody and ordering](spec/resources/device_access.md),
   [resources across suspension](spec/resources/suspension.md),
   [runtime-sized activation storage](spec/resources/activation_storage.md),
-  [allocation strategies](spec/resources/allocation.md),
   [bounded byte input](spec/resources/bounded_input.md), and
   [bounded growth](spec/resources/bounded_growth.md).
 - Build: [command-line tools](spec/build/command_line.md),
@@ -181,7 +180,8 @@ public spellings.
   [workflow guide](language_guide/packages.md).
 
 [Collection design](development/collections.md) covers operation costs, service
-reach and reproducible iteration for library authors.
+reach, reproducible iteration, library allocation strategies, dense collections,
+and phased workspaces for library authors.
 
 Bootstrap contracts live beside the chain; start at
 [edge contracts](../bootstrap/CONTRACT.md) and

@@ -467,13 +467,15 @@ construction completes, aggregate cleanup instead uses recursive reverse
 declaration order. Canonical field identity and physical layout never reorder
 evaluation or partial-construction cleanup.
 
-[Runtime-count owned runs](../resources/typed_runs.md) track established
-elements and obligations through an erased ordered-cell custody summary. An
-explicit consuming traversal discharges cells one at a time while preserving
-the remaining run, with no runtime ownership bitmap. Mutable element borrows
-use standard restoration windows: removing a cell either compacts the dense
-occupied range or replaces the element before closing the loan, while permanent
-holes require an explicit optional element type.
+[Indexed erased linear custody](../resources/indexed_custody.md) (`Each`) tracks
+runtime-count obligations—including established elements in
+[core memory](../resources/memory.md#placement-views-and-bulk-transitions)—through
+an erased ordered custody summary. An explicit consuming traversal discharges
+obligations one at a time while preserving the remaining `Each`, with no runtime
+ownership bitmap. Mutable element borrows use standard restoration windows:
+removing a cell either compacts the dense occupied range or replaces the element
+before closing the loan, while permanent holes require an explicit optional
+element type.
 
 Fixed array literals establish elements in ascending index order and clean the
 statically known live residual set in descending order, recursively, skipping
@@ -488,8 +490,8 @@ transfers.
 ## Content and ownership
 
 Whole-claim conservation requires neither dependent types nor divisibility.
-Only an exact qualification's owner-unique `Content<Owner, Atom>` projection adds
-[content conservation](../resources/content_custody.md). Its n-ary theorem
+Only an exact qualification's owner-unique `Measure<Owner, Algebra>` projection adds
+[measure conservation](../resources/measure.md). Its n-ary theorem
 supplements whole-claim accounting; per-child containment or matching scalar
 totals cannot rule out overlapping children. Retired content leaves checked
 custody without necessarily implying destruction or reclamation.

@@ -70,8 +70,8 @@ fields inside `EfiSystemTable` grant no dereference or call authority; turning
 an embedded pointer (such as `SystemTable.boot_services`, `console_out`, or
 `runtime_services`) into a checked borrow follows
 [freestanding table views](foreign_storage.md#freestanding-table-views)—an
-admitted, domain-gated `Extent in Granted` projected through
-`|access|::view_extent` without `PointerFieldBinding`, target builtins, or
+admitted, domain-gated `Backed` region projected through
+`|access|::view_backing` without `PointerFieldBinding`, target builtins, or
 `Unsafe` in `system`—where the admitted contract, not a null check alone,
 establishes pointee validity and lifetime.
 
@@ -79,7 +79,7 @@ For `uefi_x86_64::ProgramEntry`, the physical shell invokes the source-authored
 target bootstrap adapter. That adapter validates arrival, installs
 lifecycle-scoped providers, gathers root geometry and correspondence evidence,
 and crosses the semantic installation edge (`UefiApplicationEntry::enter` for a
-returning application with two `Extent in Granted` roots and a live console
+returning application with two `Backed` roots and a live console
 output borrow, or `ProgramStorageEntry::enter` for a two-root continuation). The
 continuation receives only the schema's visible arguments—no implicit receiver,
 context object, hidden firmware parameters, or system-table projection.
@@ -126,11 +126,11 @@ continuation and returns moved bootstrap inputs; normal Unit return consumes
 aborts never manufacture a return status.
 
 Initial storage is a separately owned reserved region proved disjoint from the
-image root or an admitted allocation. Image sections are subextents, not fresh
+image root or an admitted allocation. Image sections are subregions, not fresh
 roots. Active stack, application state, and retained bootstrap state cannot hide
-inside a forwarded whole extent. A shared parent allocation must partition
-cleanly, leaving one contiguous disjoint residual when source receives one
-`Extent`.
+inside a forwarded whole region. A shared parent allocation must partition
+cleanly, leaving one contiguous disjoint remainder when source receives one
+`Backed` region.
 
 ## Stack contract
 
@@ -162,13 +162,17 @@ bound to `uefi_x86_64::PhysicalEntry` follows three linear session phases (UEFI
 | Stale-key retry | `EfiBootSession in ExitRetry` | Entered when `ExitBootServices` fails (for example, stale map key). Because firmware may already have partially shut down other services, only UEFI Memory Allocation Services (`GetMemoryMap`, `AllocatePages`, `FreePages`, `AllocatePool`, `FreePool`) and retry `ExitBootServices` are legal—never arbitrary Boot Services or `return_to_firmware`. Exhausting retries or hitting an unrecoverable error halts, resets, or aborts (under `terminates?`). |
 | Post-exit | `BootServicesExited in Exited` | Boot Services are permanently consumed; neither Boot Services calls nor `return_to_firmware` compile. The loader establishes its storage grants and enters its kernel directly with typed arguments. |
 
-The target owns the returning application's semantic entry contract:
+The target owns the returning application's semantic entry contract, where
+`InstalledImageRegion` carries occupied, non-vacant `Region<ActiveVirtual,
+ReadOnly, UnknownFill, base, length> in Backed` image backing and
+`InitialVacantRegion` carries `Region<ActiveVirtual, ReadWrite, UnknownFill,
+base, length> in Backed & Vacant`:
 
 ```omega
 public boundary trait UefiApplicationEntry {
     machine enter(
-        image: Extent in Granted,
-        initial_storage: Extent in Granted,
+        image: InstalledImageRegion,
+        initial_storage: InitialVacantRegion,
         console_output: @EfiTextOutputProtocol
     ) reaches |process|::StandardOutput
       crashes Trap crashes Abort;
@@ -208,11 +212,11 @@ For an OS handoff, a source-authored loader runs the bounded linear
 
 No destructor hides this fallible protocol. Boot-scoped providers end, while
 allocated storage keeps its occurrence lineage as custody moves to the program.
-Post-exit physical RAM `Extent in Granted` claims follow one checked chain—
-`GetMemoryMap` → `EfiMemoryMapSnapshot` → `ExitBootServices` →
-`BootServicesExited` → post-exit RAM `Extent in Granted`—requiring both
-`BootServicesExited` and the matching finalized snapshot rather than bare
-`(base, length)` integers or an uncoupled `MapKey`. Reserved, runtime, ACPI,
+Post-exit physical RAM `Backed` claims ([core memory](../resources/memory.md))
+follow one checked chain—`GetMemoryMap` → `EfiMemoryMapSnapshot` →
+`ExitBootServices` → `BootServicesExited` → post-exit physical RAM
+`Backed`—requiring both `BootServicesExited` and the matching finalized
+snapshot rather than bare `(base, length)` integers or an uncoupled `MapKey`. Reserved, runtime, ACPI,
 device, active bootstrap, and excluded ranges are never implicitly claimable.
 
 Unlike `EfiBootServicesTable` (which resides in `EfiBootServicesData` and is

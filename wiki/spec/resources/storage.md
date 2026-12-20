@@ -129,7 +129,7 @@ Ordinary calls pass an existing root; calling the requirement again never
 resets the account. No extra provision declaration or data annotation grants
 capacity.
 
-[Content custody](content_custody.md#installed-introduction-schemas) defines
+[Content custody](measure.md#installed-introduction-schemas) defines
 reconstructed introduction schemas, finite installed occurrence sets, and
 cross-era aggregate accounting. A shared assembly cap is one parent root split
 among children. Machine-lifetime caps persist across epochs and cannot be
@@ -141,9 +141,10 @@ A counted byte quantity tracks normalized requested size, alignment padding,
 and allocator metadata against a proof-level natural residual in the `Bytes`
 unit. Residual extents supply placement; counts do not. In bump allocation,
 releasing a live extent restores no capacity until reset recomposes the
-original backing. [Allocation strategies](allocation.md) own that package
-contract, and [bounded growth](bounded_growth.md) states when fixed storage
-avoids allocation entirely.
+original backing. [Core memory](memory.md) and library
+[allocation strategies](../../development/collections.md#allocation-strategies-and-dense-collections)
+own that contract, and [bounded growth](bounded_growth.md) states when fixed
+storage avoids allocation entirely.
 
 Free-byte counts never prove a fragmented heap holds a contiguous placement.
 Allocation stays fallible unless an exact free-extent or reservation theorem

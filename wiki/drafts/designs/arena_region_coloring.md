@@ -1,6 +1,6 @@
 # Compiler-Verified Arena-Region Coloring for Phased Workspaces
 
-**Status:** Settled — Layer 2 compiler `workspace` syntax/coloring rejected; library-only approach ratified in [allocation.md](../../spec/resources/allocation.md#phased-workspaces-and-backing-reuse)  
+**Status:** Settled — Layer 2 compiler `workspace` syntax/coloring rejected; library-only approach ratified in [collections.md](../../development/collections.md#phased-workspaces-and-backing-reuse)  
 **Customer:** Zero-allocation, zero-page-fault streaming pipelines (`omega-prism` video/image codecs, ML inference graphs, compiler/IR phase arenas).
 
 ## 1. Problem
@@ -16,7 +16,7 @@ Inside a single frame or pass, intermediate buffers have **overlapping but non-L
 
 Today, an Omega author has three unsatisfactory options:
 
-1. **Monotonic bump allocation** ([allocation.md](../../spec/resources/allocation.md#monotonic-allocation-and-return)): Simple and checked, but releasing a retired region never rewinds the cursor while `planes` is still live. Peak workspace size is the **sum** of all regions instead of the **maximum live cut**.
+1. **Monotonic bump allocation** ([collections.md](../../development/collections.md#monotonic-allocation-and-return)): Simple and checked, but releasing a retired region never rewinds the cursor while `planes` is still live. Peak workspace size is the **sum** of all regions instead of the **maximum live cut**.
 2. **Activation storage** ([activation_storage.md](../../spec/resources/activation_storage.md)): Requires a static compile-time byte bound on the stack and enforces strict LIFO release order. Runtime-dimensioned workspaces (e.g., 5–40 MiB sized from frame `width * height`) cannot live on the stack and do not release in LIFO order.
 3. **Manual `[u8]` offset aliasing:** Works today with zero runtime overhead, and delivered large measured memory reductions in `omega-prism`:
    - **AV1 1080p 8-bit still/frame workspace:** `35.4 MB → 5.16 MB` (`6.86×` reduction; 720p decode also sped up to `1.12×` faster than `libdav1d` NEON assembly because the 2-SB-row CDEF ping-pong ring stayed L2-resident with `0` page faults).
@@ -78,20 +78,20 @@ Given a machine whose states claim and retire these linear region tokens:
    - Every `claim` lowers to a zero-cost pointer/offset projection (`base + offset_i`), checked once against the workspace's entry precondition `backing.length >= workspace_bytes(...)`.
    - Zero per-access bounds checks or runtime allocator metadata inside inner loops.
    - Because `retire` consumes the linear token (and requires all loans derived from it to have ended), **use-after-retire and aliasing corruption are statically impossible**.
-   - At machine exit, all regions are retired and the caller regains full custody of the backing `Extent` under [extent conservation](../../spec/resources/extents.md#conservation-and-loans).
+   - At machine exit, all regions are retired and the caller regains full custody of the backing `Extent` under [backing conservation](../../spec/resources/memory.md#conservation-and-loans).
 
 ## 4. Interaction with Existing Spec Contracts
 
 | Spec Contract | Relationship |
 | --- | --- |
-| [Allocation strategies](../../spec/resources/allocation.md) | Preserved: general-purpose allocators (bump, slab, pool, heap) remain ordinary library packages. Workspace coloring only applies to closed, statically-analyzed phased workspaces backed by caller-supplied storage. |
+| [Allocation strategies](../../development/collections.md#allocation-strategies-and-dense-collections) | Preserved: general-purpose allocators (bump, slab, pool, heap) remain ordinary library packages. Workspace coloring only applies to closed, statically-analyzed phased workspaces backed by caller-supplied storage. |
 | [Provisioned storage](../../spec/resources/storage.md) | Extends the existing `max`-over-disjoint-lifetimes / `+`-over-simultaneous-live algebra from activation stacks to caller-supplied runtime-dimensioned backing. |
 | [Runtime-sized activation storage](../../spec/resources/activation_storage.md) | Orthogonal: activation storage lives on the execution stack with a static WCSU bound and strict LIFO release. Phased workspaces live in caller-provided extents with runtime-dimensioned bounds and general DAG lifetimes. |
-| [Extent authority & conservation](../../spec/resources/extents.md) | Preserved: no new ambient authority is created. The caller still provides the backing `Extent` or slice; coloring is a checked zero-copy decomposition and recomposition of that existing authority. |
+| [Core memory authority & conservation](../../spec/resources/memory.md) | Preserved: no new ambient authority is created. The caller still provides the backing `Extent` or slice; coloring is a checked zero-copy decomposition and recomposition of that existing authority. |
 
 ## 5. Settled Ruling
 
-Owner ruling (2026-12-11, recorded in [allocation.md](../../spec/resources/allocation.md#phased-workspaces-and-backing-reuse)):
+Owner ruling (2026-12-11, recorded in [collections.md](../../development/collections.md#phased-workspaces-and-backing-reuse)):
 
 1. **Keep phased workspaces strictly in libraries (Layer 1):** Do not add `workspace`/`region` keywords or a compiler region-coloring pass. Ordinary checked sub-slicing/views over a caller-supplied `@mutable [u8]` or linear `Extent`, a checked library `PhaseArena` with shared `max_cut` sizing helpers, and exact separated `Extent` split/merge for non-LIFO slot handoffs already satisfy the customer with zero compiler complexity.
 2. **Layer 2 retained as historical reference only:** Reopen only if a concrete customer later demonstrates an irreducible gap that ordinary checked slicing, `PhaseArena`, and linear `Extent` split/merge cannot express.

@@ -1,6 +1,6 @@
 # Access policies, views, and resident custody
 
-[Content custody](content_custody.md) defines claim-local roles.
+[Conserved measures](measure.md) define claim-local roles.
 [Boundary realization](../terminal-psi/boundary_calls.md) defines demanded
 applications and selected provider evidence.
 
@@ -167,12 +167,12 @@ Backing authority comes from two sources:
 
 - Ordinary RAM views keep the lender's existing loan and compatible Stable
   supply. They need no provider admission and cannot strengthen that loan.
-- Boundary-backed views rely on exact admitted provider evidence: `Granted`
-  from issuance, `ResourceProfile` from supply, and (for device views) schema
-  correspondence with datasheet/platform provenance. Build accepts boundary
-  requirements and selects providers, and package acceptance records those
-  trust decisions. A boundary may supply an already-established view or
-  qualified backing to establish one.
+- Boundary-backed views rely on exact admitted provider evidence: `Backed`
+  from acquisition or installed entry, `ResourceProfile` from supply, and (for
+  device views) schema correspondence with datasheet/platform provenance. Build
+  accepts boundary requirements and selects providers, and package acceptance
+  records those trust decisions. A boundary may supply an already-established
+  view or qualified backing to establish one.
 
 Neither route waives content validity, resident custody, lifetime, or
 operation-specific obligations. Checking verifies policy evaluation and the
@@ -259,19 +259,20 @@ Compatibility alone does not prove the schema matches the physical device.
 
 ## Establishment and retirement
 
-An access-qualified value or view interprets one exact qualified owned extent
+An access-qualified value or view interprets one exact qualified owned backing
 or ordinary borrow without adding authority. There is no source `ExtentLoan` or
-accepted-admission object. Weakening a borrow to unqualified `@Extent` drops
-`Granted` and cannot establish an access view. Ordinary owned RAM stays
-ordinary `Value` and lvalue borrows, while access views preserve the selected field
-policy and exact source authority.
+accepted-admission object. Weakening a borrow to an unqualified address/length
+record drops `Backed` and cannot establish an access view. Ordinary owned RAM
+stays ordinary `Value` and lvalue borrows, while access views preserve the
+selected field policy and exact source authority.
 
 Ordinary shared, mutable, and write-only loans may establish a domain-qualified
 view with no stronger authority than their source. Resident backing keeps its
-exact `Extent in Granted & Resident<Placement, Value>` custody. These routes keep separate
-source polarity, establishment evidence, and custody contracts; none of them
-acts as a permission-granting cast. Across
-`Extent::Resident<Placement, Value>`, `Run<Placement, Value>`, and their custody and evidence families,
+exact `Backed & Resident<Placement, Value>` (or ordinary-RAM
+`Resident<AddressSpace, Access, Value, addr>`)
+custody. These routes keep separate source polarity, establishment evidence,
+and custody contracts; none of them acts as a permission-granting cast. Across
+explicit-policy `Resident<Placement, Value>` and its custody and evidence families,
 `Placement` is the canonical domain-qualified type: for
 `domain Word::Placed access WordAccess;`, use `Word in Word::Placed`. A
 transparent alias like `data WordPlacement = Word in Word::Placed;` names the
@@ -303,7 +304,7 @@ cohort ends.
 | Validate | Inspect Stable content using one structurally checked static validator. |
 
 Each family has separate borrowed and owned operations: rejection ends the
-borrowed loan or returns the owned extent unchanged. Provider-specific open or
+borrowed loan or returns the owned backing unchanged. Provider-specific open or
 adopt establishes its external qualification first, then uses the matching
 view. Omega has no generic adopt, cast-authorization registry, or
 initialization expanded into device programming. Validation establishes
@@ -318,31 +319,38 @@ callback—and records its identity and derivation in occurrence provenance.
 Dynamic validation rejection preserves the validator's declared error sum as
 typed data, never an opaque number, string, or generic `InvalidContent` code.
 
-`Extent::Resident<Placement, Value>` owns one complete live `Value` over the exact placement
+`Resident` owns one complete live `Value` over the exact placement
 range—including padding, transfer footprint, and every non-runtime Type field.
-Its invariant type indices provide semantic identity, while addresses,
-revisions, mappings, and claim occurrences are dynamic evidence. It cannot be
-weakened away and is mutually exclusive with `Vacant`. Ordinary extent split
-and merge reject resident content: object extraction uses access-view
-partial-move state rather than an inferred multi-object algebra. `Vacant` means
-no established live value occupies that range; it says nothing about zeroing,
-readability, allocation strategy, or capacity, and cannot be inferred from the
-absence of an active view.
+For explicit non-default or device access policies it carries `Placement`
+(`Resident<Placement, Value>`); for ordinary addressable RAM, native placement
+is implicit (`Resident<AddressSpace, Access, Value, addr>`) while preserving exact
+address space, access rights, layout, and access obligations. Its invariant
+type indices provide semantic identity, while addresses, revisions, mappings,
+and claim occurrences are dynamic evidence. Residency cannot be weakened away
+and is mutually exclusive with `Vacant`. Ordinary backing split and merge
+reject resident content: object extraction uses access-view partial-move state
+rather than an inferred multi-object algebra. `Vacant` means no established
+live value occupies that range; it says nothing about zeroing (`ZeroFilled` is
+a separate type index), readability, allocation strategy, or capacity, and
+cannot be inferred from the absence of an active view.
 
-[Dense owned runs](typed_runs.md) provide the runtime-count counterpart:
-`Run<Placement, Value>` under `Live<Placement, Value>` owns ordered established cells with their
-custody, and sealed core split/merge primitives transfer that custody while
-ordinary extent splitting stays restricted to admitted content. Singleton
-conversion must preserve resident field-view, footprint, and non-runtime
-custody rules before the two can share an implementation.
+[Indexed erased linear custody](indexed_custody.md) (`Each<Domain, Obligation>`)
+provides the runtime-count and sparse-domain counterpart: composing
+`Each<occupied, Resident<AddressSpace, Access, Value, base + index * stride(Value)>>`
+with [core memory transitions](memory.md#placement-views-and-bulk-transitions)
+realizes dense or sparse runtime-sized residency in ordinary library code
+without compiler-hardcoded container layouts, while ordinary backing splitting
+stays restricted to vacant content. Unit conversion (`Each::from_one` /
+`Each::into_one`) must preserve resident field-view, footprint, `AddressSpace`,
+`Access`, and non-runtime custody rules.
 
 Protected qualifications must declare their authorized routes under
 [ordinary domain rules](../language/domains.md#declaration-and-membership).
-`Extent` being linear confers no implicit route restriction, and neither the
-names `Vacant` and `Resident` nor `Granted`'s routes protect an empty domain:
-a bare `domain Extent::Vacant;` would be freely introducible and would not
-enforce custody. Core declarations and checked operations encode that contract
-directly rather than using a carrier-wide exception.
+A carrier being linear confers no implicit route restriction, and neither the
+names `Vacant`, `Resident`, nor `Backed`'s establishment rules
+protect an empty domain: a bare `domain Vacant;` would be freely introducible
+and would not enforce custody. Core declarations and checked operations encode
+that contract directly rather than using a carrier-wide exception.
 
 All `Resident` instantiations share one route set: initialization derives it
 from `Vacant` plus an owned `Value`, and `ResidentContentTransfer<Placement, Value>` introduces
@@ -363,7 +371,8 @@ call-site-generated conformance is allowed.
 
 `AccessOutcome<View, Returned, Reason>` reports dynamic establishment outcomes.
 Borrowed rejection returns custody and ends the loan; owned rejection returns
-`AccessReturn<Extent in Granted, Custody>`. Every moved Type input must end up
+the moved backing carrier and non-runtime `Custody` unchanged. Every moved Type
+input must end up
 embedded in the view, returned, or consumed by a named authorized operation,
 and every borrow must be kept or released. Checked `ensures` facts establish no
 custody disposition, and missing outputs never prove consumption. Statically
@@ -372,8 +381,8 @@ installation time instead.
 
 Borrowed initialization builds and destroys the resident inside the exclusive
 borrow, returning the lender from `Vacant` back to `Vacant`. Owned retirement
-returns either `Granted & Vacant` after destruction or move-out, or the
-original `Granted & Resident<Placement, Value>` claim intact. Borrowed resident retirement
+returns either `Backed & Vacant` after destruction or move-out, or the
+original `Backed & Resident<Placement, Value>` claim intact. Borrowed resident retirement
 ends only that loan, and provider-owned content returns to its provider.
 Partially moved views must refill holes or dispose of every remaining field
 before retirement. In-place migration takes the full old value, reaches

@@ -125,7 +125,7 @@ Update this map and the owning task or design doc whenever either repo shifts
 the boundary; do not turn this file into a milestone changelog.
 
 Current specs live in [Terminal Psi](../../spec/terminal-psi/product.md),
-[content custody](../../spec/resources/content_custody.md),
+[content custody](../../spec/resources/measure.md),
 [placed access](../../spec/resources/access.md), and
 [component publication](../../spec/build/component_publication.md); this map
 does not replace them.

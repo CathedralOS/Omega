@@ -33,4 +33,4 @@ Division and remainder require a nonzero divisor under every policy, and exact s
 
 Direct Trapping arithmetic neither forms predicate terms nor creates a proof-side crash effect. Explicit `embed` yields a mathematical integer with the source's carrier and range, while same-carrier `as` selects Exact arithmetic and keeps its proof obligations. Executable Trapping operations carry their primitive denotation and path-conditioned crash site, checked against the published same-cause ceiling.
 
-This predicate vocabulary carries no ownership or content-transfer effect; see [content custody](../resources/content_custody.md).
+This predicate vocabulary carries no ownership or content-transfer effect; see [content custody](../resources/measure.md).

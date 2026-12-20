@@ -283,10 +283,12 @@ Runtime-capacity owners need explicit backing or allocation plus initialization,
 size-arithmetic, lifetime, and failure contracts; fixed runtime capacity
 implies neither growth nor automatic reallocation.
 
-[Typed runs](../resources/typed_runs.md) own a runtime count of initialized
-elements over supplied backing without creating a runtime-sized inline
-`[Element; COUNT]`. Their custody and cell transformations supply the initialized-prefix
-contract a library vector needs; a bare count or byte slice does not.
+[Indexed erased linear custody](../resources/indexed_custody.md) (`Each`) over
+[core memory residency](../resources/memory.md#placement-views-and-bulk-transitions)
+owns a runtime count of initialized elements over supplied backing without
+creating a runtime-sized inline `[Element; COUNT]`. Their custody and cell
+transformations supply the initialized-prefix contract a library vector needs;
+a bare count or byte slice does not.
 
 A range like `0..=65536` or a full `u32` carrier never instructs the compiler
 to reserve its maximum on the stack. Fixed placement must fit the proved stack

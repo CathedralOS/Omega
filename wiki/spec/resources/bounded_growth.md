@@ -4,8 +4,8 @@ A fixed-capacity value is valid only when every construction and write changing
 its length proves the resulting live length fits capacity. Missing evidence
 cannot be replaced with a guessed bound, silent truncation, or a private
 default size. The author must strengthen the input or loop invariant, choose a
-larger proved bound, or use explicit [allocation](allocation.md) with its own
-authority, reach, resource, and failure contract.
+larger proved bound, or use explicit [core memory](memory.md) backing and
+library allocation with its own authority, reach, resource, and failure contract.
 
 [Bounded input](bounded_input.md) need not prove an entire external stream or
 line fits. It writes within a supplied range and reports a full outcome when
