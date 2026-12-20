@@ -4575,9 +4575,9 @@ machine resolve_statement_call(
     }
 }
 
-// Keep a named integer width tied to its value binder. Only a closed
+// Keep a named carrier width tied to its value binder. Only a closed
 // literal selects a concrete carrier. Positivity remains a proof obligation.
-machine resolve_integer_width(
+machine resolve_named_width(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     symbol: u32,
@@ -4595,8 +4595,9 @@ machine resolve_integer_width(
             let family: u32 = resolved.symbol_name[(symbol - 1) as u64];
             let argument: |rel|::PageHandle = tables.type_references.arguments[first - 1];
             let index: u64 = argument.arena_index as u64;
+            let boolean: bool = |rside|::name_equals(@resolved.names, family, "bool");
             transition {
-                !|rside|::name_equals(@resolved.names, family, "u") && !|rside|::name_equals(@resolved.names, family, "i") -> false,
+                !boolean && !|rside|::name_equals(@resolved.names, family, "u") && !|rside|::name_equals(@resolved.names, family, "i") -> false,
                 argument.generation != arguments.start.generation || index == 0 || index > tables.type_references.count || index > tables.type_references.nodes.length || index > MAX_TYPE_SYMS ->
                     false,
                 _ ->
@@ -4604,12 +4605,22 @@ machine resolve_integer_width(
                         |types|::TypeReferenceNode::Named { name } -> {
                             let key: u32 = |declarations|::simple_static_name(source, tables, name, resolved);
                             let binder: u32 = lookup_lexical(resolved, scope, key, NS_VALUE);
-                            transition binder > 0 && (binder as u64) <= MAX_SYMBOLS && resolved.value_parameter[(binder - 1) as u64] {
-                                true -> {
-                                    resolved.type_syms[index - 1] = binder;
-                                    true
-                                },
-                                false -> false
+                            let id: u64 = binder as u64;
+                            transition {
+                                id == 0 || id > MAX_SYMBOLS || !resolved.value_parameter[id - 1] -> false,
+                                _ -> {
+                                    let owner: u64 = resolved.symbol_parent[id - 1] as u64;
+                                    let machine_owner: bool = owner > 0 && owner <= MAX_SYMBOLS && resolved.symbol_kind[owner - 1] == |rside|::KIND_MACHINE;
+                                    // An open Boolean width currently needs a machine contract.
+                                    transition boolean && !machine_owner {
+                                        true -> false,
+                                        false -> {
+                                            resolved.type_syms[index - 1] = binder;
+                                            resolved.width_parameter[id - 1] = true;
+                                            true
+                                        }
+                                    }
+                                }
                             }
                         },
                         _ -> false
@@ -4827,7 +4838,7 @@ machine drain_worklist(
                                             && atomic_name != 0 && resolved.symbol_name[(symbol - 1) as u64] == atomic_name && arguments.count == 1
                                             && lifetime_arguments.count == 0;
                                         match {
-                                            lifetime_arguments.count == 0 && resolve_integer_width(source, tables, symbol, arguments, scope_symbol, resolved) -> {
+                                            lifetime_arguments.count == 0 && resolve_named_width(source, tables, symbol, arguments, scope_symbol, resolved) -> {
                                                 resolved.type_syms[slot] = symbol;
                                             },
                                             symbol > 0 && (symbol as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(symbol - 1) as u64] == |rside|::KIND_BUILTIN_TYPE && !is_builtin_atomic ->

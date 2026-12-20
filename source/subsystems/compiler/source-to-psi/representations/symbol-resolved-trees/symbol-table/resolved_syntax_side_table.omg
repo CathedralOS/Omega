@@ -364,6 +364,8 @@ public data ResolvedSyntaxSideTable {
     generic_binders: [GenericBinders; MAX_SYMBOLS];
     // Per binder symbol, independent of the caller's syntax page.
     value_parameter: [bool; MAX_SYMBOLS];
+    // A use in a width application needs proof from the declaring machine.
+    width_parameter: [bool; MAX_SYMBOLS];
     type_field: [bool; MAX_SYMBOLS];
     erased_field: [bool; MAX_SYMBOLS];
     implementation_heads: [ImplementationHead; MAX_SYMBOLS];
@@ -1814,6 +1816,7 @@ public machine insert_symbol_raw(
             resolved.has_applied_boundary_parent[slot] = false;
             resolved.generic_binders[slot] = GenericBinders { .. };
             resolved.value_parameter[slot] = false;
+            resolved.width_parameter[slot] = false;
             resolved.type_field[slot] = false;
             resolved.erased_field[slot] = false;
             resolved.implementation_heads[slot] = ImplementationHead { .. };

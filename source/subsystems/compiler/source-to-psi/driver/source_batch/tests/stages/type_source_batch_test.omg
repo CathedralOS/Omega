@@ -953,6 +953,8 @@ public machine test_boolean_width_requires_the_exact_positive_binder()
     check(|envelope|::parse_resolve_and_type_text(example, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
     let missing: @[u8] = "machine flag<const N: u64>() -> bool<N> { true }";
     check(|envelope|::parse_resolve_and_type_text(missing, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let local: @[u8] = "machine flag<const N: u64>() { let value: bool<N> = true; }";
+    check(|envelope|::parse_resolve_and_type_text(local, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     let unrelated: @[u8] = "machine flag<const N: u64, const M: u64>() -> bool<N> requires M > 0 { true }";
     check(|envelope|::parse_resolve_and_type_text(unrelated, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     let runtime: @[u8] = "machine flag(n: u64) -> bool<n> { true }";

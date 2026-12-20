@@ -122,6 +122,14 @@ machine checked_carrier_type(
     id
 }
 
+public machine fixed_boolean_type(
+    width: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let id: u32 = |tside|::intern_boolean(@mutable typed.pool, width);
+    checked_carrier_type(id, typed)
+}
+
 // Stage 02 resolves literal applications to their decimal builtin name.
 // Match the "bool" prefix before parsing the same positive width as an integer.
 machine decimal_carrier_type(
@@ -133,8 +141,7 @@ machine decimal_carrier_type(
             let width: u64 = |carrier|::positive_decimal_width(@spelling[4..]);
             transition width > 0 {
                 true -> {
-                    let id: u32 = |tside|::intern_boolean(@mutable typed.pool, width);
-                    checked_carrier_type(id, typed)
+                    fixed_boolean_type(width, typed)
                 },
                 false -> |tside|::TYPE_NONE
             }
@@ -692,6 +699,18 @@ machine open_const_application(
             finish_instance(family, start, 1, typed)
         }
     }
+}
+
+public machine boolean_family(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    let index: u64 = symbol as u64;
+    index > 0 && index <= resolved.symbol_name.length && lookup_symbol_kind(resolved, symbol) == |rside|::KIND_BUILTIN_TYPE && |rside|::name_equals(
+        @resolved.names,
+        resolved.symbol_name[index - 1],
+        "bool"
+    )
 }
 
 public machine integer_family(
@@ -1295,7 +1314,7 @@ public machine lower_type_or_application(
                                                             arguments.count as u64
                                                         );
                                                         match {
-                                                            integer_family(resolved, base_sym) != 255 ->
+                                                            integer_family(resolved, base_sym) != 255 || boolean_family(resolved, base_sym) ->
                                                                 open_const_application(tables, resolved, base_sym, arguments, typed),
                                                             base_kind == |rside|::KIND_BUILTIN_TYPE -> {
                                                                 let builtin_ty: u32 = get_sym_type(typed, base_sym);
