@@ -1,3 +1,5 @@
+use console/terminal.omg;
+use console/platforms/windows/terminal.omg as tty;
 use {omega}/language/core/process/external_binding.omg as native;
 use console/console.omg;
 use console/platforms/windows/console_host.omg as windows_console_host;
@@ -9,6 +11,87 @@ use console/platforms/windows/x86_64/console.omg as windows_x86_64_console_impl;
 machine configure(
     builder: @mutable BuildPlan
 ) {
+    Build::select_provider::<|terminal|::TerminalInfo, |tty|::ConsoleTerminal>(builder, windows_x86_64);
+    Build::select_provider::<|terminal|::NativeMode, |tty|::ConsoleMode>(builder, windows_x86_64);
+    Build::bind_native::<|tty|::Io::standard_handle>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetStdHandle" }
+        }
+    );
+    Build::bind_native::<|tty|::Io::input_mode>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetConsoleMode" }
+        }
+    );
+    Build::bind_native::<|tty|::Io::output_mode>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetConsoleMode" }
+        }
+    );
+    Build::bind_native::<|tty|::Io::screen_info>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "GetConsoleScreenBufferInfo"
+            }
+        }
+    );
+    Build::bind_native::<|tty|::Io::set_input>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "SetConsoleMode" }
+        }
+    );
+    Build::select_provider::<|terminal|::TerminalInfo, |tty|::ConsoleTerminal>(builder, windows_arm64);
+    Build::select_provider::<|terminal|::NativeMode, |tty|::ConsoleMode>(builder, windows_arm64);
+    Build::bind_native::<|tty|::Io::standard_handle>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetStdHandle" }
+        }
+    );
+    Build::bind_native::<|tty|::Io::input_mode>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetConsoleMode" }
+        }
+    );
+    Build::bind_native::<|tty|::Io::output_mode>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetConsoleMode" }
+        }
+    );
+    Build::bind_native::<|tty|::Io::screen_info>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "kernel32.dll",
+                export: "GetConsoleScreenBufferInfo"
+            }
+        }
+    );
+    Build::bind_native::<|tty|::Io::set_input>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "SetConsoleMode" }
+        }
+    );
+
     Build::bind_native::<|windows_x86_64_console_impl|::WindowsConsoleIo::write>(
         builder,
         windows_x86_64,

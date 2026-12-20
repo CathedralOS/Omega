@@ -1,3 +1,5 @@
+use console/terminal.omg;
+use console/platforms/linux/terminal.omg as tty;
 use {omega}/language/core/process/external_binding.omg as native;
 use console/console.omg;
 use console/stderr.omg;
@@ -5,6 +7,19 @@ use console/stderr.omg;
 machine configure(
     builder: @mutable BuildPlan
 ) {
+    Build::select_provider::<|terminal|::TerminalInfo, |tty|::X86ConsoleTerminal>(builder, linux_x86_64);
+    Build::select_provider::<|terminal|::NativeMode, |tty|::X86ConsoleMode>(builder, linux_x86_64);
+    Build::bind_native::<|tty|::X86Io::input_mode>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 16 });
+    Build::bind_native::<|tty|::X86Io::output_mode>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 16 });
+    Build::bind_native::<|tty|::X86Io::dimensions>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 16 });
+    Build::bind_native::<|tty|::X86Io::set_input>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 16 });
+    Build::select_provider::<|terminal|::TerminalInfo, |tty|::Arm64ConsoleTerminal>(builder, linux_arm64);
+    Build::select_provider::<|terminal|::NativeMode, |tty|::Arm64ConsoleMode>(builder, linux_arm64);
+    Build::bind_native::<|tty|::Arm64Io::input_mode>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 29 });
+    Build::bind_native::<|tty|::Arm64Io::output_mode>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 29 });
+    Build::bind_native::<|tty|::Arm64Io::dimensions>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 29 });
+    Build::bind_native::<|tty|::Arm64Io::set_input>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 29 });
+
     Build::select_provider::<|console|::Console, |console|::LinuxX86Console>(builder, linux_x86_64);
     Build::bind_native::<|console|::LinuxX86ConsoleIo::read>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 0 });
     Build::bind_native::<|console|::LinuxX86ConsoleIo::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });

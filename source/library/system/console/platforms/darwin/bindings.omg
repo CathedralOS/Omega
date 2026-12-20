@@ -1,3 +1,5 @@
+use console/terminal.omg;
+use console/platforms/darwin/terminal.omg as tty;
 use {omega}/language/core/process/external_binding.omg as native;
 use console/console.omg;
 use console/stderr.omg;
@@ -5,6 +7,111 @@ use console/stderr.omg;
 machine configure(
     builder: @mutable BuildPlan
 ) {
+    Build::select_provider::<|terminal|::TerminalInfo, |tty|::ConsoleTerminal>(builder, macos_x86_64);
+    Build::select_provider::<|terminal|::NativeMode, |tty|::ConsoleMode>(builder, macos_x86_64);
+    Build::bind_native::<|tty|::Io::input_mode>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_tcgetattr"
+            }
+        }
+    );
+    Build::bind_native::<|tty|::Io::output_mode>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_tcgetattr"
+            }
+        }
+    );
+    Build::bind_native::<|tty|::Io::dimensions>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___ioctl"
+            }
+        }
+    );
+    Build::bind_native::<|tty|::Io::set_input>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_tcsetattr"
+            }
+        }
+    );
+    Build::bind_native::<|tty|::Io::raw>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_cfmakeraw"
+            }
+        }
+    );
+    Build::select_provider::<|terminal|::TerminalInfo, |tty|::ConsoleTerminal>(builder, macos_arm64);
+    Build::select_provider::<|terminal|::NativeMode, |tty|::ConsoleMode>(builder, macos_arm64);
+    Build::bind_native::<|tty|::Io::input_mode>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_tcgetattr"
+            }
+        }
+    );
+    Build::bind_native::<|tty|::Io::output_mode>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_tcgetattr"
+            }
+        }
+    );
+    Build::bind_native::<|tty|::Io::dimensions>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "___ioctl"
+            }
+        }
+    );
+    Build::bind_native::<|tty|::Io::set_input>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_tcsetattr"
+            }
+        }
+    );
+    Build::bind_native::<|tty|::Io::raw>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_cfmakeraw"
+            }
+        }
+    );
+
     Build::select_provider::<|console|::Console, |console|::DarwinArm64Console>(builder, macos_arm64);
     Build::bind_native::<|console|::DarwinArm64ConsoleIo::read>(
         builder,

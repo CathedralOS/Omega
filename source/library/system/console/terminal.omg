@@ -1,0 +1,109 @@
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+// Changing terminal modes affects other users of the same terminal. Byte
+// stream access alone does not authorize it.
+public boundary trait TerminalControl {}
+
+public data Size [copy] {
+    columns: u32;
+    rows: u32;
+}
+
+// Holds native termios or console mode bytes, including Darwin's alignment.
+data State [copy] {
+    input: u32;
+    output: u32;
+    control: u32;
+    local: u32;
+    discipline: u8;
+    characters: [u8; 19];
+    tail: [u64; 12];
+}
+
+data Snapshot {
+    mode: State;
+}
+
+domain Snapshot::Saved access ModeAccess;
+
+ModeAccess satisfies |layout|::AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(enter_raw)] });
+        |access|::allow_writers(@mutable plan, schema, []);
+        plan
+    }
+}
+
+public data Restore [linear] {
+    original: Snapshot in Snapshot::Saved;
+}
+
+public data ModeResult {
+    case Failed;
+    case Active(token: Restore);
+}
+
+public boundary trait TerminalInfo {
+    machine input_is_terminal(
+    ) -> bool
+        reaches |process|::StandardInput;
+
+    machine output_is_terminal(
+    ) -> bool
+        reaches |process|::StandardOutput;
+
+    machine output_size(
+    ) -> Size
+        reaches |process|::StandardOutput;
+}
+
+boundary trait NativeMode {
+    machine capture(
+        state: @mutable State
+    ) -> bool
+        reaches TerminalControl + |process|::StandardInput;
+
+    machine make_raw(
+        state: @mutable State
+    )
+        reaches none;
+
+    machine apply(
+        state: @State
+    ) -> bool
+        reaches TerminalControl + |process|::StandardInput;
+}
+
+public machine enter_raw(
+) -> ModeResult
+    reaches TerminalControl + |process|::StandardInput {
+    mutable original: State;
+    transition NativeMode::capture(@mutable original) {
+        true -> {
+            mutable changed: State = original;
+            NativeMode::make_raw(@mutable changed);
+            match NativeMode::apply(@changed) {
+                true -> ModeResult::Active {
+                        token: Restore { original: Snapshot { mode: original } as + Snapshot::Saved }
+                    },
+                false -> ModeResult::Failed
+            }
+        },
+        false -> ModeResult::Failed
+    }
+}
+
+public machine restore(
+    token: Restore
+) -> bool
+    reaches TerminalControl + |process|::StandardInput {
+    let applied: bool = NativeMode::apply(@token.original.mode);
+    let { original } = token;
+    applied
+}
