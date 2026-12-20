@@ -1,0 +1,277 @@
+// Adapt one decoded machine to the same control graph query as Rust source
+// analysis. Each cycle occupies one span in block identifier order. The
+// corresponding wire slots let both analysis rules read the original blocks.
+use {control_graph}/control_graph.omg as graph;
+use {control_graph}/cyclic_components.omg as components;
+
+public const MAX_BLOCKS: u64 = 1024;
+public const MAX_EDGES: u64 = 4096;
+
+public data Workspace {
+    ranges: [|graph|::MachineBlockIndexRange; 1];
+    index: [|graph|::MachineBlockIndexEntry; MAX_BLOCKS];
+    marks: [u8; MAX_BLOCKS];
+    leaders: [u64; MAX_BLOCKS];
+    cursors: [u64; MAX_BLOCKS];
+    incoming: [u64; MAX_EDGES];
+}
+
+public data Regions {
+    offsets: [u64; MAX_BLOCKS + 1];
+    members: [u64; MAX_BLOCKS];
+    slots: [u64; MAX_BLOCKS];
+}
+
+public data Outcome [copy] {
+    case Ready(count: u64);
+    case InvalidGraph;
+    case Unreachable;
+    case Capacity;
+}
+
+// The input targets are consumed in place. On success, regions.offsets[0..count+1]
+// delimits the active members and slots. No partial result is valid on refusal.
+public machine classify(
+    blocks: @[u64],
+    offsets: @[u64],
+    targets: @mutable [u64],
+    entry: u64,
+    workspace: @mutable Workspace,
+    regions: @mutable Regions
+) -> Outcome {
+    let count: u64 = blocks.length;
+    transition {
+        count > MAX_BLOCKS || targets.length > MAX_EDGES -> Outcome::Capacity,
+        entry >= count || offsets.length != count + 1 -> Outcome::InvalidGraph,
+        _ -> {
+            let registered: |graph|::BlockIndexRegisterOutcome = |graph|::block_index_pool_register(
+                @mutable workspace.ranges[..],
+                @mutable workspace.index[..],
+                0,
+                0,
+                blocks,
+                count
+            );
+            transition {
+                !registered.ok || registered.next_pool_len != count -> Outcome::Capacity,
+                !unique_blocks(@workspace.index[..count], 0) || !resolve_targets(workspace, count, targets, 0) -> Outcome::InvalidGraph,
+                _ -> {
+                    // The queue, postorder and transpose offsets are dead once the
+                    // graph has labels. Reuse their buffers for the packed result.
+                    let result: |components|::CycleOutcome = |components|::control_cycle_members(
+                        offsets,
+                        targets,
+                        entry,
+                        @mutable workspace.marks[..],
+                        @mutable regions.members[..],
+                        @mutable workspace.cursors[..],
+                        @mutable regions.slots[..],
+                        @mutable regions.offsets[..],
+                        @mutable workspace.incoming[..],
+                        @mutable workspace.leaders[..]
+                    );
+                    transition result {
+                        |components|::CycleOutcome::InvalidGraph -> Outcome::InvalidGraph,
+                        |components|::CycleOutcome::Unreachable -> Outcome::Unreachable,
+                        |components|::CycleOutcome::InsufficientSpace -> Outcome::Capacity,
+                        |components|::CycleOutcome::Classified { count as cycles } -> pack_regions(workspace, regions, count, cycles)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine unique_blocks(
+    index: @[|graph|::MachineBlockIndexEntry],
+    slot: u64
+) -> bool
+    requires slot <= index.length
+    terminates by index.length - slot {
+    transition {
+        slot == index.length -> true,
+        index[slot].block_id == 0 || (slot > 0 && index[slot - 1].block_id == index[slot].block_id) -> false,
+        _ -> unique_blocks(index, slot + 1)
+    }
+}
+
+// An absent ID maps to the end of the active block slice.
+public machine block_slot(
+    workspace: @Workspace,
+    count: u64,
+    id: u64
+) -> u64
+    requires count <= MAX_BLOCKS {
+    let found: |graph|::BlockIndexLookupOutcome = |graph|::block_index_pool_lookup(@workspace.ranges[..], @workspace.index[..], count, 0, id);
+    transition found.found {
+        true -> found.block_slot as u64,
+        false -> count
+    }
+}
+
+machine resolve_targets(
+    workspace: @Workspace,
+    count: u64,
+    targets: @mutable [u64],
+    edge: u64
+) -> bool
+    requires count <= MAX_BLOCKS && edge <= targets.length
+    terminates by targets.length - edge {
+    transition edge == targets.length {
+        true -> true,
+        false -> {
+            let slot: u64 = block_slot(workspace, count, targets[edge]);
+            transition slot < count {
+                false -> false,
+                true -> {
+                    targets[edge] = slot;
+                    resolve_targets(workspace, count, targets, edge + 1)
+                }
+            }
+        }
+    }
+}
+
+// The first block encountered for each leader in ID order gives the region
+// its place in the report. The graph no longer needs its transpose buffers.
+machine pack_regions(
+    workspace: @mutable Workspace,
+    regions: @mutable Regions,
+    block_count: u64,
+    cycles: u64
+) -> Outcome
+    requires block_count <= MAX_BLOCKS {
+    regions.offsets[0] = 0;
+    transition {
+        cycles == 0 -> Outcome::Ready { count: 0 },
+        cycles > block_count -> Outcome::InvalidGraph,
+        _ -> {
+            clear_groups(@mutable workspace.cursors[..block_count], 0);
+            let groups: u64 = count_members(workspace, regions, block_count, cycles, 0, 0);
+            transition groups == cycles {
+                false -> Outcome::InvalidGraph,
+                true -> {
+                    prefix_offsets(regions, @mutable workspace.incoming[..], 0, cycles);
+                    transition scatter_members(workspace, regions, block_count, 0) {
+                        true -> Outcome::Ready { count: cycles },
+                        false -> Outcome::InvalidGraph
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_groups(
+    groups: @mutable [u64],
+    slot: u64
+)
+    requires slot <= groups.length
+    terminates by groups.length - slot {
+    transition slot == groups.length {
+        true -> {},
+        false -> {
+            groups[slot] = 0;
+            clear_groups(groups, slot + 1)
+        }
+    }
+}
+
+// Each leader slot maps to a one-based group. Zero means unseen.
+machine count_members(
+    workspace: @mutable Workspace,
+    regions: @mutable Regions,
+    count: u64,
+    cycles: u64,
+    position: u64,
+    groups: u64
+) -> u64
+    requires position <= count && count <= MAX_BLOCKS && groups <= cycles && cycles <= count
+    terminates by count - position {
+    transition position == count {
+        true -> groups,
+        false -> {
+            let slot: u64 = workspace.index[position].block_slot as u64;
+            transition {
+                slot >= count -> 0,
+                workspace.leaders[slot] == |components|::ACYCLIC -> count_members(workspace, regions, count, cycles, position + 1, groups),
+                workspace.leaders[slot] >= count -> 0,
+                _ -> {
+                    let leader: u64 = workspace.leaders[slot];
+                    let group: u64 = workspace.cursors[leader];
+                    transition {
+                        group == 0 && groups == cycles -> 0,
+                        group == 0 -> {
+                            workspace.cursors[leader] = groups + 1;
+                            regions.offsets[groups + 1] = 1;
+                            count_members(workspace, regions, count, cycles, position + 1, groups + 1)
+                        },
+                        group > groups -> 0,
+                        _ -> {
+                            regions.offsets[group] = regions.offsets[group] +| 1;
+                            count_members(workspace, regions, count, cycles, position + 1, groups)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prefix_offsets(
+    regions: @mutable Regions,
+    write_positions: @mutable [u64],
+    group: u64,
+    count: u64
+)
+    requires group <= count && count <= MAX_BLOCKS && count <= write_positions.length
+    terminates by count - group {
+    transition group == count {
+        true -> {},
+        false -> {
+            write_positions[group] = regions.offsets[group];
+            regions.offsets[group + 1] = regions.offsets[group + 1] +| regions.offsets[group];
+            prefix_offsets(regions, write_positions, group + 1, count)
+        }
+    }
+}
+
+machine scatter_members(
+    workspace: @mutable Workspace,
+    regions: @mutable Regions,
+    count: u64,
+    position: u64
+) -> bool
+    requires position <= count && count <= MAX_BLOCKS
+    terminates by count - position {
+    transition position == count {
+        true -> true,
+        false -> {
+            let block: |graph|::MachineBlockIndexEntry = workspace.index[position];
+            let slot: u64 = block.block_slot as u64;
+            transition {
+                slot >= count -> false,
+                workspace.leaders[slot] == |components|::ACYCLIC -> scatter_members(workspace, regions, count, position + 1),
+                workspace.leaders[slot] >= count -> false,
+                _ -> {
+                    let group: u64 = workspace.cursors[workspace.leaders[slot]];
+                    transition group > 0 && group <= count {
+                        false -> false,
+                        true -> {
+                            let output: u64 = workspace.incoming[group - 1];
+                            transition output < count && output < regions.offsets[group] {
+                                false -> false,
+                                true -> {
+                                    regions.members[output] = block.block_id;
+                                    regions.slots[output] = slot;
+                                    workspace.incoming[group - 1] = output + 1;
+                                    scatter_members(workspace, regions, count, position + 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
