@@ -888,7 +888,7 @@ public machine scalar_value_fits_storage(
                                                                 false ->
                                                                     match stored_scalar_tag == SCALAR_TAG_I64 {
                                                                         true -> is_signed,
-                                                                        false -> true
+                                                                        false -> false
                                                                     }
                                                             }
                                                     }
@@ -1713,7 +1713,8 @@ machine build_finished_node(
     requires node_count <= nodes.length {
     match decl.shape_kind == AGGREGATE_SHAPE_PRIMITIVE_SCALAR {
         true ->
-            match decl.has_scalar_restriction && (decl.restriction_scalar_type_tag != decl.scalar_type_tag || decl.restriction_kind > SCALAR_RESTRICTION_EXACT_SIGNED) {
+            match decl.scalar_type_tag < SCALAR_TAG_BOOL || decl.scalar_type_tag > SCALAR_TAG_I64 || (decl.has_scalar_restriction && (decl.restriction_scalar_type_tag != decl.scalar_type_tag
+                    || decl.restriction_kind > SCALAR_RESTRICTION_EXACT_SIGNED)) {
                 true -> invalid_plan_node_result(),
                 false ->
                     AggregatePlanNodeResult {
@@ -1959,7 +1960,8 @@ public machine build_aggregate_plan_with_scratch(
         false ->
             match root_decl.shape_kind == AGGREGATE_SHAPE_PRIMITIVE_SCALAR {
                 true ->
-                    match root_decl.has_scalar_restriction && (root_decl.restriction_scalar_type_tag != root_decl.scalar_type_tag || root_decl.restriction_kind > SCALAR_RESTRICTION_EXACT_SIGNED) {
+                    match root_decl.scalar_type_tag < SCALAR_TAG_BOOL || root_decl.scalar_type_tag > SCALAR_TAG_I64 || (root_decl.has_scalar_restriction
+                            && (root_decl.restriction_scalar_type_tag != root_decl.scalar_type_tag || root_decl.restriction_kind > SCALAR_RESTRICTION_EXACT_SIGNED)) {
                         true -> invalid_aggregate_plan_result(),
                         false -> {
                             out_nodes[0u64] = AggregatePlanNode {
@@ -2704,7 +2706,8 @@ machine check_expected_leaves_loop(
                 supplied.is_signed,
                 supplied.unsigned_value,
                 supplied.signed_value
-            ) && scalar_value_fits_storage(expected.stored_scalar_type_tag, supplied.is_signed, supplied.unsigned_value, supplied.signed_value);
+            ) && scalar_value_fits_storage(expected.logical_scalar_type_tag, supplied.is_signed, supplied.unsigned_value, supplied.signed_value)
+                && scalar_value_fits_storage(expected.stored_scalar_type_tag, supplied.is_signed, supplied.unsigned_value, supplied.signed_value);
             match scalar_ok {
                 false -> false,
                 true ->
@@ -2819,7 +2822,8 @@ machine check_case_fields_loop(
                         supplied.is_signed,
                         supplied.unsigned_value,
                         supplied.signed_value
-                    ) && scalar_value_fits_storage(stored_tag, supplied.is_signed, supplied.unsigned_value, supplied.signed_value);
+                    ) && scalar_value_fits_storage(field.scalar_type_tag, supplied.is_signed, supplied.unsigned_value, supplied.signed_value)
+                        && scalar_value_fits_storage(stored_tag, supplied.is_signed, supplied.unsigned_value, supplied.signed_value);
                     match scalar_ok {
                         false -> false,
                         true -> check_case_fields_loop(fields, field_start, supplied_fields, supplied_segments, count, index + 1u64, require_stored_match)
