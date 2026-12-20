@@ -5375,11 +5375,15 @@ public machine test_param_binding_domain_seeding()
         ..
     };
     prog_dom.machine_count = 1u32;
-    prog_dom.domain_bounds[0] = |lpir|::DomainBounds {
-        carrier: |tside|::TYPE_U32,
-        interval: |lpir|::EntryRange::Bounded { minimum: 1i128, maximum: 4294967295i128 },
-        complete: true
-    };
+    |lpir|::set_domain_bounds(
+        @mutable prog_dom,
+        1,
+        |lpir|::DomainBounds {
+            carrier: |tside|::TYPE_U32,
+            interval: |lpir|::EntryRange::Bounded { minimum: 1i128, maximum: 4294967295i128 },
+            complete: true
+        }
+    );
     typed.binding_domains[4] = 1u32;
     |checker|::check_lowered_program(@prog_dom, @typed, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
@@ -5473,11 +5477,15 @@ public machine test_layout_queries_atomic_indirect_call_and_authored_assembly_fa
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
     // A forced high bit falsifies the resident bound. Clearing bits preserves it.
-    program.domain_bounds[0] = |lpir|::DomainBounds {
-        carrier: |tside|::TYPE_U64,
-        complete: true,
-        interval: |lpir|::EntryRange::Bounded { minimum: 0, maximum: 100 }
-    };
+    |lpir|::set_domain_bounds(
+        @mutable program,
+        1,
+        |lpir|::DomainBounds {
+            carrier: |tside|::TYPE_U64,
+            complete: true,
+            interval: |lpir|::EntryRange::Bounded { minimum: 0, maximum: 100 }
+        }
+    );
     program.atomic_domains[2] = 1;
     program.insts[1].imm_u64 = 128;
     program.insts[2].type_id = |tside|::TYPE_U64;
@@ -7593,11 +7601,7 @@ public machine test_ensures_comparison_transitivity_and_domain_element_bounds_tw
     // 2. Fixed-array domain element bound (`ZeroTail: self[3] == 0`) establishment + use twins.
     |lpir|::init_lowered_program(@mutable program);
     let dom_sym: u32 = 5u32;
-    program.domain_bounds[4] = |lpir|::DomainBounds {
-        carrier: arr_u16_4,
-        complete: true,
-        interval: |lpir|::EntryRange::Unrestricted
-    };
+    |lpir|::set_domain_bounds(@mutable program, 5, |lpir|::DomainBounds { carrier: arr_u16_4, complete: true, interval: |lpir|::EntryRange::Unrestricted });
     _ = |lpir|::append_domain_element_bound(
         @mutable program,
         |lpir|::DomainElementBound {

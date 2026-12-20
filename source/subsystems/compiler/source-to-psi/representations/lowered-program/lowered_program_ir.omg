@@ -577,6 +577,17 @@ public data DomainBounds [copy] {
     interval: EntryRange;
 }
 
+// Resolution admits at most MAX_DOMAINS declarations. Symbol IDs also cover
+// locals and parameters, so keep only a one-based row ID per symbol.
+public const MAX_DOMAIN_BOUNDS: u64 = 4096;
+
+public data DomainBoundsTable {
+    by_symbol: [u16; MAX_RECORD_SYMBOLS];
+    owners: [u32; MAX_DOMAIN_BOUNDS];
+    rows: [DomainBounds; MAX_DOMAIN_BOUNDS];
+    count: u64;
+}
+
 // Element-level bounds on fixed-array domains (`domain [u16; 4]::ZeroTail requires self[3] == 0`).
 public const MAX_DOMAIN_ELEMENT_BOUNDS: u64 = 2048u64;
 public data DomainElementBound [copy] {
@@ -648,7 +659,7 @@ public data CallableBound [copy] {
 public data LoweredProgram {
     initialized: bool;
     callable_bounds: [CallableBound; MAX_RECORD_SYMBOLS];
-    domain_bounds: [DomainBounds; MAX_RECORD_SYMBOLS];
+    domain_bounds: DomainBoundsTable;
     service_closures: [ServiceClosure; MAX_SERVICE_REACH];
     service_closure_count: u64;
     // Nonempty fixed ceilings are keyed by the resolved requirement,
@@ -836,6 +847,58 @@ public machine record_refusal(
             };
         },
         false -> {}
+    }
+}
+
+// Resetting count invalidates the active prefix. Once a row is reused, its
+// new owner prevents an old symbol from reading the new domain's facts.
+machine domain_row(
+    table: @DomainBoundsTable,
+    symbol: u64
+) -> u64 {
+    transition symbol > 0 && symbol <= table.by_symbol.length {
+        false -> 0,
+        true -> {
+            let row: u64 = table.by_symbol[symbol - 1] as u64;
+            transition row > 0 && row <= table.count && row <= table.owners.length && (table.owners[row - 1] as u64) == symbol {
+                true -> row,
+                false -> 0
+            }
+        }
+    }
+}
+
+public machine domain_bounds(
+    program: @LoweredProgram,
+    symbol: u64
+) -> DomainBounds {
+    let row: u64 = domain_row(@program.domain_bounds, symbol);
+    transition row > 0 && row <= program.domain_bounds.rows.length {
+        true -> program.domain_bounds.rows[row - 1],
+        false -> DomainBounds { .. }
+    }
+}
+
+public machine set_domain_bounds(
+    program: @mutable LoweredProgram,
+    symbol: u32,
+    bounds: DomainBounds
+) {
+    let key: u64 = symbol as u64;
+    let row: u64 = domain_row(@program.domain_bounds, key);
+    let next: u64 = program.domain_bounds.count;
+    transition {
+        key == 0 || key > program.domain_bounds.by_symbol.length -> record_refusal(program, LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
+        row > 0 && row <= program.domain_bounds.rows.length -> {
+            program.domain_bounds.rows[row - 1] = bounds;
+        },
+        next >= program.domain_bounds.rows.length -> record_refusal(program, LOWER_REFUSAL_CAPACITY, 0, 0, symbol),
+        _ -> {
+            program.domain_bounds.by_symbol[key - 1] = (next + 1) as u16;
+            program.domain_bounds.owners[next] = symbol;
+            program.domain_bounds.rows[next] = bounds;
+            program.domain_bounds.count = next + 1;
+        }
     }
 }
 
@@ -1183,6 +1246,7 @@ public machine init_lowered_program(
 ) {
     let was_initialized: bool = program.initialized;
     program.initialized = true;
+    program.domain_bounds.count = 0;
     program.record_candidate_count = 0;
     program.requirement_count = 0;
     program.service_closure_count = 0;
@@ -1258,7 +1322,6 @@ public machine init_lowered_program(
             program.result_embeddings = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
             program.callable_bounds = zero_value::<[CallableBound; MAX_RECORD_SYMBOLS]>();
             program.guarantees = zero_value::<[ScalarGuarantee; MAX_LOWERED_MACHINES]>();
-            program.domain_bounds = zero_value::<[DomainBounds; MAX_RECORD_SYMBOLS]>();
             program.result_ranges = zero_value::<[EntryRange; MAX_LOWERED_MACHINES]>();
             program.result_upper_param = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
             program.deref_ensures = zero_value::<[DerefPostcondition; MAX_LOWERED_MACHINES]>();

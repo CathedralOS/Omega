@@ -5629,9 +5629,9 @@ machine lower_instance(
                             true -> typed.binding_domains[binding],
                             false -> domain_symbol_from_type_ref(source, tables, resolved, reference)
                         };
-                        match dom_sym > 0u32 && (dom_sym as u64) <= program.domain_bounds.length && local_id > 0u32 && (local_id as u64) <= program.locals.length {
+                        match dom_sym > 0u32 && local_id > 0u32 && (local_id as u64) <= program.locals.length {
                             true -> {
-                                let dbounds: |lpir|::DomainBounds = program.domain_bounds[(dom_sym - 1u32) as u64];
+                                let dbounds: |lpir|::DomainBounds = |lpir|::domain_bounds(program, dom_sym as u64);
                                 let restore: bool = |tside|::type_kind(@typed.pool, param_ty) == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(
                                     @typed.pool,
                                     param_ty

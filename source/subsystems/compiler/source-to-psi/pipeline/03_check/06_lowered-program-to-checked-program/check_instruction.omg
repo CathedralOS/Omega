@@ -55,9 +55,9 @@ machine atomic_update_preserves_domain(
     transition {
         slot >= program.atomic_domains.length -> false,
         domain == 0 || inst.arg_a == |lpir|::ATOMIC_OP_LOAD -> true,
-        domain > program.domain_bounds.length || index >= program.args.length || index >= (program.arg_count as u64) -> false,
+        domain > |lpir|::MAX_RECORD_SYMBOLS || index >= program.args.length || index >= (program.arg_count as u64) -> false,
         _ -> {
-            let bounds: |lpir|::DomainBounds = program.domain_bounds[domain - 1];
+            let bounds: |lpir|::DomainBounds = |lpir|::domain_bounds(program, domain);
             let operand: u32 = program.args[index];
             let id: u64 = operand as u64;
             let width: u32 = |scalar_facts|::int_type_bit_width(typed, bounds.carrier);

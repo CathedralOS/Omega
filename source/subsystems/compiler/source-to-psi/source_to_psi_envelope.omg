@@ -1416,14 +1416,9 @@ machine supported_domain(
         // Record predicates are retained as field paths owned by the domain.
         // Require complete lowering, including every conjunct, before admission.
         |tside|::type_kind(@workspace.typed.pool, carrier) == |tside|::TY_KIND_DATA -> {
-            let id: u64 = symbol as u64;
-            declaration.generics.type_parameters.count == 0 && declaration.requires_facts.count > 0 && id > 0 && id <= workspace.lowered.domain_bounds.length
-                && workspace.lowered.domain_bounds[id - 1].complete && workspace.lowered.domain_bounds[id - 1].carrier == carrier && has_field_bounds(
-                @workspace.lowered,
-                symbol,
-                0,
-                1
-            )
+            let bounds: |lpir|::DomainBounds = |lpir|::domain_bounds(@workspace.lowered, symbol as u64);
+            declaration.generics.type_parameters.count == 0 && declaration.requires_facts.count > 0 && bounds.complete && bounds.carrier == carrier
+                && has_field_bounds(@workspace.lowered, symbol, 0, 1)
         },
         carrier != |tside|::TYPE_BOOL && !unsigned_scalar(carrier) -> false,
         !scalar_index_parameters(workspace, declaration.generics.type_parameters.start.arena_index, declaration.generics.type_parameters.count) -> false,

@@ -2085,6 +2085,43 @@ public machine test_numeric_policy_propagation_and_removal_cast()
     }
 }
 
+public machine test_domain_bounds_follow_symbol_ownership()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap {
+    require_ok(|lpir|::MAX_DOMAIN_BOUNDS >= |rside|::MAX_DOMAINS);
+    require_ok(|lpir|::MAX_RECORD_SYMBOLS >= |rside|::MAX_SYMBOLS);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let last: u32 = |rside|::MAX_SYMBOLS as u32;
+    let initial: |lpir|::DomainBounds = |lpir|::DomainBounds { carrier: |tside|::TYPE_U64, complete: true, .. };
+    |lpir|::set_domain_bounds(@mutable program, last, initial);
+    let absent: |lpir|::DomainBounds = |lpir|::domain_bounds(@program, 1);
+    require_ok(!absent.complete && absent.carrier == 0);
+    let replacement: |lpir|::DomainBounds = |lpir|::DomainBounds {
+        carrier: |tside|::TYPE_U64,
+        complete: true,
+        interval: |lpir|::EntryRange::Bounded { minimum: 4, maximum: 18446744073709551615i128 }
+    };
+    |lpir|::set_domain_bounds(@mutable program, last, replacement);
+    let changed: |lpir|::DomainBounds = |lpir|::domain_bounds(@program, last as u64);
+    require_ok(program.domain_bounds.count == 1 && changed.complete);
+    match changed.interval {
+        |lpir|::EntryRange::Bounded { minimum, maximum } -> require_ok(minimum == 4 && maximum == 18446744073709551615i128),
+        _ -> require_ok(false)
+    };
+
+    |lpir|::init_lowered_program(@mutable program);
+    |lpir|::set_domain_bounds(@mutable program, 1, initial);
+    let stale: |lpir|::DomainBounds = |lpir|::domain_bounds(@program, last as u64);
+    require_ok(!stale.complete && stale.carrier == 0 && program.domain_bounds.count == 1);
+    |lpir|::set_domain_bounds(@mutable program, last, replacement);
+    let first: |lpir|::DomainBounds = |lpir|::domain_bounds(@program, 1);
+    require_ok(first.complete && first.interval in |lpir|::EntryRange::Unrestricted);
+    require_ok(program.domain_bounds.count == 2 && |lpir|::is_ok(@program));
+    |lpir|::set_domain_bounds(@mutable program, 0, initial);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE && program.domain_bounds.count == 2);
+}
+
 public machine test_boolean_and_domain_membership_parameter_bounds()
     satisfies LowerSyntaxTests::run
     crashes? Trap {
@@ -2183,18 +2220,26 @@ public machine test_boolean_and_domain_membership_parameter_bounds()
         ..
     };
     program.machine_count = 1u32;
-    require_ok(small_sym > 0u32 && (small_sym as u64) <= program.domain_bounds.length);
-    require_ok(partial_sym > 0u32 && (partial_sym as u64) <= program.domain_bounds.length);
-    program.domain_bounds[(small_sym - 1u32) as u64] = |lpir|::DomainBounds {
-        carrier: |tside|::TYPE_U16,
-        complete: true,
-        interval: |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 10i128 }
-    };
-    program.domain_bounds[(partial_sym - 1u32) as u64] = |lpir|::DomainBounds {
-        carrier: |tside|::TYPE_U16,
-        complete: false,
-        interval: |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 10i128 }
-    };
+    require_ok(small_sym > 0u32 && (small_sym as u64) <= |lpir|::MAX_RECORD_SYMBOLS);
+    require_ok(partial_sym > 0u32 && (partial_sym as u64) <= |lpir|::MAX_RECORD_SYMBOLS);
+    |lpir|::set_domain_bounds(
+        @mutable program,
+        small_sym,
+        |lpir|::DomainBounds {
+            carrier: |tside|::TYPE_U16,
+            complete: true,
+            interval: |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 10i128 }
+        }
+    );
+    |lpir|::set_domain_bounds(
+        @mutable program,
+        partial_sym,
+        |lpir|::DomainBounds {
+            carrier: |tside|::TYPE_U16,
+            complete: false,
+            interval: |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 10i128 }
+        }
+    );
 
     |pbounds|::lower(
         @tables,
@@ -5532,12 +5577,8 @@ public machine test_ensures_param_comparison_and_domain_element_bounds_twins()
     require_ok(program.ensures_comparisons[0].left == pa && program.ensures_comparisons[0].right == pc && program.ensures_comparisons[0].relation in |lpir|::ParameterRelation::Less);
 
     // 2. Fixed-array domain element bound `domain [u16; 4]::ZeroTail requires self[3] == 0` lowers cleanly.
-    require_ok(dom_sym > 0u32 && (dom_sym as u64) <= program.domain_bounds.length);
-    program.domain_bounds[(dom_sym - 1u32) as u64] = |lpir|::DomainBounds {
-        carrier: arr_ty,
-        complete: true,
-        interval: |lpir|::EntryRange::Unrestricted
-    };
+    require_ok(dom_sym > 0u32 && (dom_sym as u64) <= |lpir|::MAX_RECORD_SYMBOLS);
+    |lpir|::set_domain_bounds(@mutable program, dom_sym, |lpir|::DomainBounds { carrier: arr_ty, complete: true, interval: |lpir|::EntryRange::Unrestricted });
     |pbounds|::lower(
         @tables,
         @resolved,
@@ -5548,7 +5589,7 @@ public machine test_ensures_param_comparison_and_domain_element_bounds_twins()
         |pbounds|::Target::Domain { symbol: dom_sym, subject: self_sym },
         @mutable program
     );
-    require_ok(program.domain_bounds[(dom_sym - 1u32) as u64].complete && program.domain_element_bound_count == 1u64);
+    require_ok(|lpir|::domain_bounds(@program, dom_sym as u64).complete && program.domain_element_bound_count == 1u64);
     require_ok(program.domain_element_bounds[0].domain_symbol == dom_sym && program.domain_element_bounds[0].element_index == 3u64 && program.domain_element_bounds[0].endpoint == 0i128);
 
     // Negative twin: out-of-range array index `self[4] == 0` stays incomplete (fail-closed).
@@ -5563,7 +5604,7 @@ public machine test_ensures_param_comparison_and_domain_element_bounds_twins()
         |pbounds|::Target::Domain { symbol: dom_sym, subject: self_sym },
         @mutable program
     );
-    require_ok(!program.domain_bounds[(dom_sym - 1u32) as u64].complete);
+    require_ok(!|lpir|::domain_bounds(@program, dom_sym as u64).complete);
 
     // 3. Domain predicate call `domain bool::Held requires premise(self);` positive & negative twins.
     tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(8) };
@@ -5573,12 +5614,16 @@ public machine test_ensures_param_comparison_and_domain_element_bounds_twins()
     let pred_decl: |machines|::Machine = |machines|::Machine { parameters: make_span(0, 1), statements: make_span(0, 1), .. };
     |pbounds|::record_predicate_summary(@tables, @resolved, @typed, @prepared, pred_decl, pred_sym, @mutable program);
     require_ok(program.predicate_summary_count == 1u64 && program.predicate_summaries[0].kind == |lpir|::PRED_KIND_BOOL_PARAM);
-    require_ok(held_sym > 0u32 && (held_sym as u64) <= program.domain_bounds.length);
-    program.domain_bounds[(held_sym - 1u32) as u64] = |lpir|::DomainBounds {
-        carrier: |tside|::TYPE_BOOL,
-        complete: true,
-        interval: |lpir|::EntryRange::Unrestricted
-    };
+    require_ok(held_sym > 0u32 && (held_sym as u64) <= |lpir|::MAX_RECORD_SYMBOLS);
+    |lpir|::set_domain_bounds(
+        @mutable program,
+        held_sym,
+        |lpir|::DomainBounds {
+            carrier: |tside|::TYPE_BOOL,
+            complete: true,
+            interval: |lpir|::EntryRange::Unrestricted
+        }
+    );
     |pbounds|::lower(
         @tables,
         @resolved,
@@ -5589,8 +5634,8 @@ public machine test_ensures_param_comparison_and_domain_element_bounds_twins()
         |pbounds|::Target::Domain { symbol: held_sym, subject: held_self },
         @mutable program
     );
-    require_ok(program.domain_bounds[(held_sym - 1u32) as u64].complete);
-    let held_is_true: bool = match program.domain_bounds[(held_sym - 1u32) as u64].interval {
+    require_ok(|lpir|::domain_bounds(@program, held_sym as u64).complete);
+    let held_is_true: bool = match |lpir|::domain_bounds(@program, held_sym as u64).interval {
         |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 1i128 && maximum == 1i128,
         _ -> false
     };
@@ -5601,11 +5646,15 @@ public machine test_ensures_param_comparison_and_domain_element_bounds_twins()
     tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(9) };
     |pbounds|::record_predicate_summary(@tables, @resolved, @typed, @prepared, pred_decl, pred_sym, @mutable program);
     require_ok(program.predicate_summary_count == 1u64 && program.predicate_summaries[0].kind == |lpir|::PRED_KIND_ALWAYS_FALSE);
-    program.domain_bounds[(held_sym - 1u32) as u64] = |lpir|::DomainBounds {
-        carrier: |tside|::TYPE_BOOL,
-        complete: true,
-        interval: |lpir|::EntryRange::Unrestricted
-    };
+    |lpir|::set_domain_bounds(
+        @mutable program,
+        held_sym,
+        |lpir|::DomainBounds {
+            carrier: |tside|::TYPE_BOOL,
+            complete: true,
+            interval: |lpir|::EntryRange::Unrestricted
+        }
+    );
     |pbounds|::lower(
         @tables,
         @resolved,
@@ -5616,7 +5665,7 @@ public machine test_ensures_param_comparison_and_domain_element_bounds_twins()
         |pbounds|::Target::Domain { symbol: held_sym, subject: held_self },
         @mutable program
     );
-    require_ok(!program.domain_bounds[(held_sym - 1u32) as u64].complete);
+    require_ok(!|lpir|::domain_bounds(@program, held_sym as u64).complete);
 }
 
 public trait GenericAssignTypeTests {

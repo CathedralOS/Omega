@@ -206,8 +206,8 @@ machine apply_domain_element_bounds(
                 true -> {
                     let elem_idx: u64 = min_val as u64;
                     let dom_sym: u32 = domain_of_array_val(program, typed, block_idx, inst_id, arr_val, 8u64);
-                    let dom_slot: u64 = (dom_sym as u64) -| 1u64;
-                    transition dom_sym > 0u32 && dom_slot < program.domain_bounds.length && program.domain_bounds[dom_slot].complete {
+                    let bounds: |lpir|::DomainBounds = |lpir|::domain_bounds(program, dom_sym as u64);
+                    transition bounds.complete {
                         false -> seed,
                         true -> refine(program, dom_sym, elem_idx, 0u64, limit, seed)
                     }

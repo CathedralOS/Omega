@@ -227,7 +227,7 @@ machine emit(
                     },
                 (Pass::Records, |parser|::Root::Domain { declaration }) -> {
                     let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DOMAIN);
-                    match symbol > 0 && (symbol as u64) <= program.domain_bounds.length && (symbol as u64) <= typed.domain_predicates.length && (symbol as u64) <= typed.sym_types.length {
+                    match symbol > 0 && (symbol as u64) <= typed.domain_predicates.length && (symbol as u64) <= typed.sym_types.length {
                         true -> {
                             let slot: u64 = (symbol - 1) as u64;
                             let carrier: u32 = typed.sym_types[slot];
@@ -237,21 +237,19 @@ machine emit(
                                 true -> |parameter_bounds|::inherited_bounds(resolved, program, symbol, carrier),
                                 false -> |lpir|::DomainBounds { .. }
                             };
-                            match inherited.complete {
-                                true -> {
-                                    program.domain_bounds[slot] = inherited;
-                                },
-                                false -> {}
-                            };
-                            match (carrier_kind == |tside|::TY_KIND_INT || carrier_kind == |tside|::TY_KIND_BOOL || carrier_kind == |tside|::TY_KIND_ARRAY
-                                    || carrier_kind == |tside|::TY_KIND_DATA || carrier_kind == |tside|::TY_KIND_GENERIC_INSTANCE) && predicate.indices.count == 0
-                                    && declaration.requires_facts.count > 0 && predicate.subject != 0 {
-                                true -> {
-                                    program.domain_bounds[slot] = |lpir|::DomainBounds {
-                                        carrier: carrier,
-                                        complete: true,
-                                        interval: inherited.interval
-                                    };
+                            let supported_carrier: bool = carrier_kind == |tside|::TY_KIND_INT || carrier_kind == |tside|::TY_KIND_BOOL || carrier_kind == |tside|::TY_KIND_ARRAY
+                                || carrier_kind == |tside|::TY_KIND_DATA || carrier_kind == |tside|::TY_KIND_GENERIC_INSTANCE;
+                            match {
+                                supported_carrier && predicate.indices.count == 0 && declaration.requires_facts.count > 0 && predicate.subject != 0 -> {
+                                    |lpir|::set_domain_bounds(
+                                        program,
+                                        symbol,
+                                        |lpir|::DomainBounds {
+                                            carrier: carrier,
+                                            complete: true,
+                                            interval: inherited.interval
+                                        }
+                                    );
                                     |parameter_bounds|::lower_with_source(
                                         source,
                                         @roots.tables,
@@ -264,7 +262,8 @@ machine emit(
                                         program
                                     );
                                 },
-                                false -> {}
+                                inherited.complete -> |lpir|::set_domain_bounds(program, symbol, inherited),
+                                _ -> {}
                             };
                         },
                         false -> {}
