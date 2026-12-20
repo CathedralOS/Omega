@@ -147,6 +147,29 @@ impl BodyLowerer<'_, '_> {
         Ok(Some(crate::body::BorrowWindow::Fixed { start, end }))
     }
 
+    // A byte determines truth, but does not establish a domain on the
+    // borrowed Boolean. The domain can be checked on the observed value.
+    pub(super) fn check_recast_domain(&self, view: &Expression) -> Checked<()> {
+        let shape = |record| self.context.records.get(record).map(|row| &row.shape);
+        if let ExpressionKind::Borrow { place, .. } = &view.kind
+            && let Some(ValueType::Record(reference, ..)) = view.result
+            && let Some(StorageShape::Reference { referent, .. }) = shape(reference)
+            && let Some(StorageShape::PrimitiveScalar { scalar_type, .. }) = shape(*referent)
+            && let Some(stored) = place.result.and_then(ValueType::scalar)
+            && matches!(
+                terminal_semantics::ScalarRepresentationViewPair::classify(stored, *scalar_type),
+                Some(terminal_semantics::ScalarRepresentationViewPair::ByteBoolean { .. })
+            )
+        {
+            return Err(crate::reject(
+                self.machine_id,
+                view.source,
+                "a byte view cannot establish a Boolean domain; check the domain on the value read through the view",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn recast_reference(
         &mut self,
         handle: ExpressionHandle,

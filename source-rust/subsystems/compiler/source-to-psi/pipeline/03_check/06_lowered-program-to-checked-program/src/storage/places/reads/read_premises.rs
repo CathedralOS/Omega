@@ -1809,12 +1809,12 @@ impl<'a> Storage<'a> {
             return Ok(None);
         }
         let observed = ScalarTerm::value(result_id, result_type);
-        let (bool_term, int_term) = match pair {
+        let (bool_term, int_term, reads_byte) = match pair {
             terminal_semantics::ScalarRepresentationViewPair::ByteBoolean { .. } => {
-                (observed, held)
+                (observed, held, true)
             }
             terminal_semantics::ScalarRepresentationViewPair::BooleanByte { .. } => {
-                (held, observed)
+                (held, observed, false)
             }
             terminal_semantics::ScalarRepresentationViewPair::FloatBits { .. }
             | terminal_semantics::ScalarRepresentationViewPair::BitsFloat { .. } => {
@@ -1823,8 +1823,6 @@ impl<'a> Storage<'a> {
         };
         let zero = semantic_vocabulary::IntegerValue::for_sign(integer.sign(), 0)
             .map_err(|_| self.foreign(concerns, "boolean byte view has no zero carrier"))?;
-        let one = semantic_vocabulary::IntegerValue::for_sign(integer.sign(), 1)
-            .map_err(|_| self.foreign(concerns, "boolean byte view has no unit carrier"))?;
         let is_zero = Proposition::Equal(
             int_term.clone(),
             ScalarTerm::Integer {
@@ -1832,18 +1830,29 @@ impl<'a> Storage<'a> {
                 value: zero,
             },
         );
-        let is_one = Proposition::Equal(
-            int_term,
-            ScalarTerm::Integer {
-                scalar_type: integer,
-                value: one,
-            },
-        );
+        // Observing a byte tests all its bits. Only the opposite direction
+        // encodes a logical Boolean as exactly 0 or 1.
+        let true_bits = if reads_byte {
+            Proposition::Implication {
+                premise: Box::new(is_zero.clone()),
+                conclusion: Box::new(Proposition::Falsehood),
+            }
+        } else {
+            let one = semantic_vocabulary::IntegerValue::for_sign(integer.sign(), 1)
+                .map_err(|_| self.foreign(concerns, "boolean byte view has no unit carrier"))?;
+            Proposition::Equal(
+                int_term,
+                ScalarTerm::Integer {
+                    scalar_type: integer,
+                    value: one,
+                },
+            )
+        };
         let is_false = Proposition::Equal(bool_term.clone(), ScalarTerm::Boolean(false));
         let is_true = Proposition::Equal(bool_term, ScalarTerm::Boolean(true));
         Ok(Some(Proposition::Conjunction(vec![
             Proposition::Implication {
-                premise: Box::new(is_one.clone()),
+                premise: Box::new(true_bits.clone()),
                 conclusion: Box::new(is_true.clone()),
             },
             Proposition::Implication {
@@ -1852,7 +1861,7 @@ impl<'a> Storage<'a> {
             },
             Proposition::Implication {
                 premise: Box::new(is_true),
-                conclusion: Box::new(is_one),
+                conclusion: Box::new(true_bits),
             },
             Proposition::Implication {
                 premise: Box::new(is_false),
@@ -1915,9 +1924,9 @@ impl<'a> Storage<'a> {
         Ok(Some(Proposition::Equal(bits, presented)))
     }
 
-    /// Each proof-gated shared or mutable `@bool` view over an 8-bit integer
-    /// storage leaf requires proof that the stored byte is `0` or `1` at the
-    /// view's formation.
+    /// An unrestricted shared Boolean view can observe any byte. Mutable
+    /// loans still need the canonical range because a call can leave its
+    /// backing unchanged and the handback rules assume a canonical byte.
     pub(crate) fn proof_gated_boolean_view_goals(
         &self,
         references: &mut DescriptorAnalysis<'a>,
@@ -1951,6 +1960,15 @@ impl<'a> Storage<'a> {
                     continue;
                 };
                 let concerns = Construct::Operation(operation.id);
+                if matches!(
+                    self.declaration(result.structural_type, concerns)?.shape,
+                    StructuralTypeShape::Reference {
+                        access: StructuralAccess::SharedBorrow,
+                        ..
+                    }
+                ) {
+                    continue;
+                }
                 let created_at = match before.checked_sub(1) {
                     Some(previous) => ProgramPoint::AfterOperation(block.operations[previous].id),
                     None => ProgramPoint::BlockEntry(block.id),

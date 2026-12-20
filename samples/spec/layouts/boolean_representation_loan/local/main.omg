@@ -1,9 +1,12 @@
 // Expected exit: 0
+domain bool::TrueOnly requires self == true;
+
 machine main()
     crashes? Trap {
     let byte: u8 = 2u8;
     let flag: @bool = @byte as @bool;
-    transition $flag {
+    let seen: bool in TrueOnly = $flag as + TrueOnly;
+    transition (seen as - TrueOnly) && byte == 2u8 {
         true -> done(),
         false -> bad()
     }

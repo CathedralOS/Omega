@@ -1752,7 +1752,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             }
             ExpressionNode::Cast(cast) => {
-                self.lower_cast_expression(handle, cast, result_type, expected, source)
+                let restricted_view = cast.form.is_recast()
+                    && (!cast.semantic_domain.is_empty()
+                        || self
+                            .context
+                            .type_reference_has_constrained_descendant(destination));
+                let value =
+                    self.lower_cast_expression(handle, cast, result_type, expected, source)?;
+                if restricted_view {
+                    self.check_recast_domain(&value)?;
+                }
+                Ok(value)
             }
             ExpressionNode::Call(call) => self.lower_call_expression(
                 handle,
