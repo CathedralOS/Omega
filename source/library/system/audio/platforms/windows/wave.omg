@@ -1,0 +1,132 @@
+use audio/audio.omg as sound;
+
+public boundary trait Event {
+    machine create(
+        attributes: u64,
+        manual: i32,
+        initial: i32,
+        name: u64
+    ) -> u64
+        reaches none;
+
+    machine reset(
+        handle: u64
+    ) -> i32
+        reaches none;
+
+    machine wait(
+        handle: u64,
+        timeout: u32
+    ) -> u32
+        blocks?
+        reaches none;
+
+    machine close(
+        handle: u64
+    ) -> i32
+        reaches none;
+}
+
+public boundary trait WaveOutput {
+    machine open(
+        result_handle: @mutable u64,
+        device: u32,
+        format: @[u32; 5],
+        event: u64,
+        instance: u64,
+        flags: u32
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+
+    machine prepare(
+        handle: u64,
+        header: @mutable [u64; 6],
+        size: u32
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+
+    machine submit(
+        handle: u64,
+        header: @mutable [u64; 6],
+        size: u32
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+
+    machine unprepare(
+        handle: u64,
+        header: @mutable [u64; 6],
+        size: u32
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+
+    machine reset(
+        handle: u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+
+    machine close(
+        handle: u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioOutput;
+}
+
+public boundary trait WaveInput {
+    machine open(
+        result_handle: @mutable u64,
+        device: u32,
+        format: @[u32; 5],
+        event: u64,
+        instance: u64,
+        flags: u32
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioInput;
+
+    machine prepare(
+        handle: u64,
+        header: @mutable [u64; 6],
+        size: u32
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioInput;
+
+    machine submit(
+        handle: u64,
+        header: @mutable [u64; 6],
+        size: u32
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioInput;
+
+    machine unprepare(
+        handle: u64,
+        header: @mutable [u64; 6],
+        size: u32
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioInput;
+
+    machine reset(
+        handle: u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioInput;
+
+    machine start(
+        handle: u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioInput;
+
+    machine close(
+        handle: u64
+    ) -> i32
+        blocks?
+        reaches |sound|::AudioInput;
+}

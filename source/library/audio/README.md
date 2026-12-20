@@ -18,14 +18,16 @@ input or playback failure. No mixer, event loop or background worker is
 installed. Use the [sine sample](../../../samples/programs/audio/sine_tone)
 for a complete build and caller.
 
-[The validator](../system/audio/audio.omg) checks a 44-byte header, a single
+[The validator](audio.omg) checks a 44-byte header, a single
 16-byte PCM format chunk, and one nonempty, even-sized data chunk containing
 whole frames. Samples may be unsigned 8-bit or signed little-endian 16-bit,
 mono or stereo. The WAV player doesn't support additional chunks or compression.
 
-Windows uses synchronous PlaySoundW. On macOS call on the main thread;
-NSSound uses a copy of the image. Linux uses the default ALSA PCM through
-`libasound.so.2`. The ALSA provider handles partial writes before draining.
+The player validates the entire image before opening a device. It submits
+the payload in its original format through the same output providers as PCM
+streams, retries short transfers and drains before closing. It does not need
+a second whole-file buffer. Linux uses the default ALSA PCM through
+`libasound.so.2`.
 
 ## PCM streams
 

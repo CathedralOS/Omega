@@ -51,11 +51,12 @@ public data OutputResult {
 
 // Private synchronous ABI: the transfer borrows the caller slice until the
 // native call returns. Providers must not retain the address or access more
-// than frames * channels samples. Frame size is fixed at successful open.
+// than frames * frame_bytes bytes on output or frames * channels samples on input. Frame size is fixed at successful open.
 boundary trait NativeOutput {
     machine open(
         device: Device,
-        format: Format
+        format: Format,
+        unsigned8: bool
     ) -> Opened
         blocks?
         reaches |sound|::AudioOutput;
@@ -63,7 +64,7 @@ boundary trait NativeOutput {
     machine write(
         handle: u64,
         completion: u64,
-        channels_count: u32,
+        frame_bytes: u32,
         pointer: u64,
         frames: u64
     ) -> i64
@@ -93,7 +94,7 @@ public machine open_output(
 ) -> OutputResult
     blocks?
     reaches |sound|::AudioOutput {
-    transition blocks? NativeOutput::open(device, format) {
+    transition blocks? NativeOutput::open(device, format, false) {
         Opened::Ok { handle, completion } ->
             OutputResult::Ok {
                 stream: Output {
@@ -117,11 +118,11 @@ public machine write(
     let channels: u64 = stream.state.channels as u64;
     transition {
         source.length == 0 -> 0,
-        channels > 0 && source.length > 0 && source.length % channels == 0 ->
+        channels > 0 && stream.state.channels <= 2 && source.length > 0 && source.length % channels == 0 ->
             blocks? NativeOutput::write(
                 stream.state.handle,
                 stream.state.completion,
-                stream.state.channels,
+                stream.state.channels * 2,
                 address_of(@source[0]) as u64,
                 source.length / channels
             ),
