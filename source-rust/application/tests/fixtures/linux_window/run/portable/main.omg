@@ -1,3 +1,4 @@
+use {window}/input.omg;
 use {window}/window.omg as api;
 use {omega}/language/core/authority/filesystem_authority.omg as fs;
 use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
@@ -11,6 +12,7 @@ public machine main()
     reaches |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
     crashes? Trap
     terminates? {
+    check_keyboard();
     mutable window: |api|::Window;
     transition |api|::WindowHost::open(@mutable window, 128, 96) {
         true -> {
@@ -32,6 +34,20 @@ public machine main()
         },
         false -> {
             |process|::ProcessExit::exit_process(77);
+        }
+    }
+}
+
+machine check_keyboard()
+    crashes? Trap {
+    mutable state: |input|::State;
+    let head: u32 = |input|::utf16(@mutable state, 0xD83D);
+    let face: u32 = |input|::utf16(@mutable state, 0xDE00);
+    let orphan: u32 = |input|::utf16(@mutable state, 0xDE00);
+    transition head == 0 && face == 0x1F600 && orphan == 0 && |input|::pc_position(30) == |input|::apple_position(0) && |input|::logical(65, 4) == 97 {
+        true -> {},
+        false -> {
+            crash Trap;
         }
     }
 }

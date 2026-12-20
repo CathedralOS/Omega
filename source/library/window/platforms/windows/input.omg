@@ -1,0 +1,147 @@
+use window.omg as api;
+use input.omg;
+use {system}/input/platforms/windows/input.omg as native;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+use {omega}/language/core/float/float_operations.omg as floats;
+
+machine modifiers(
+) -> u32 {
+    mutable flags: u32 = 0;
+    flags = flags | match |native|::UserInput::key_state(16) < 0 {
+        true -> 1,
+        false -> 0
+    };
+    flags = flags | match |native|::UserInput::key_state(17) < 0 {
+        true -> 2,
+        false -> 0
+    };
+    flags = flags | match |native|::UserInput::key_state(18) < 0 {
+        true -> 4,
+        false -> 0
+    };
+    flags | match |native|::UserInput::key_state(91) < 0 || |native|::UserInput::key_state(92) < 0 {
+        true -> 8,
+        false -> 0
+    }
+}
+
+machine position(
+    scan: u32
+) -> u32 {
+    transition {
+        scan < 128 -> |input|::pc_position(scan),
+        scan == 284 -> 88,
+        scan == 285 -> 228,
+        scan == 309 -> 84,
+        scan == 311 -> 70,
+        scan == 312 -> 230,
+        scan == 327 -> 74,
+        scan == 328 -> 82,
+        scan == 329 -> 75,
+        scan == 331 -> 80,
+        scan == 333 -> 79,
+        scan == 335 -> 77,
+        scan == 336 -> 81,
+        scan == 337 -> 78,
+        scan == 338 -> 73,
+        scan == 339 -> 76,
+        scan == 347 -> 227,
+        scan == 348 -> 231,
+        scan == 349 -> 101,
+        _ -> 0
+    }
+}
+
+machine signed_word(
+    bits: u32
+) -> f64 {
+    |floats|::F64::from_i32(|numeric|::narrow_u32_to_i16_wrapping(bits) as i32)
+}
+
+public machine decode(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event,
+    kind: u64,
+    word: u64,
+    parameter: u64
+) -> bool {
+    let key: u32 = |numeric|::narrow_u64_to_u32_wrapping(word);
+    let packed: u32 = |numeric|::narrow_u64_to_u32_wrapping(parameter);
+    transition {
+        kind == 256 || kind == 257 || kind == 260 || kind == 261 -> {
+            let scan: u32 = (packed >> 16) & 511;
+            let usage: u32 = position(scan);
+            event.kind = |input|::KEY;
+            event.input.physical = usage;
+            event.input.logical = |input|::logical(|native|::UserInput::translate_key(key, 2) & 65535, usage);
+            event.input.native_code = scan;
+            event.input.modifiers = modifiers();
+            event.input.pressed = kind == 256 || kind == 260;
+            event.input.repeated = event.input.pressed && (packed & 0x40000000) != 0;
+            true
+        },
+        kind == 258 || kind == 262 -> {
+            let scalar: u32 = |input|::utf16(@mutable window.input, key);
+            transition scalar != 0 {
+                true -> {
+                    event.input.scalar = scalar;
+                    event.kind = |input|::TEXT;
+                    true
+                },
+                false -> false
+            }
+        },
+        kind == 522 || kind == 526 -> {
+            let delta: f64 = signed_word(key >> 16) / 120.0;
+            event.kind = |input|::SCROLL;
+            event.input.modifiers = modifiers();
+            event.input.unit = |input|::STEPS;
+            event.input.horizontal = match kind == 526 {
+                true -> delta,
+                false -> 0.0
+            };
+            event.input.vertical = match kind == 522 {
+                true -> delta,
+                false -> 0.0
+            };
+            true
+        },
+        kind >= 512 && kind <= 521 || kind >= 523 && kind <= 525 -> {
+            event.input.horizontal = signed_word(packed);
+            event.input.vertical = signed_word(packed >> 16);
+            event.input.modifiers = modifiers();
+            transition kind == 512 {
+                true -> {
+                    event.kind = |input|::MOTION;
+                    true
+                },
+                false -> {
+                    event.kind = |input|::BUTTON;
+                    event.input.pressed = kind != 514 && kind != 517 && kind != 520 && kind != 524;
+                    transition {
+                        kind <= 515 -> {
+                            event.input.button = |input|::LEFT;
+                            true
+                        },
+                        kind <= 518 -> {
+                            event.input.button = |input|::RIGHT;
+                            true
+                        },
+                        kind <= 521 -> {
+                            event.input.button = |input|::MIDDLE;
+                            true
+                        },
+                        _ -> {
+                            event.input.button = match (key >> 16) == 1 {
+                                true -> 4,
+                                false -> 5
+                            };
+                            true
+                        }
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}

@@ -1,0 +1,147 @@
+use window.omg as api;
+use input.omg;
+use {system}/input/platforms/darwin/input.omg as native;
+use {system}/window/platforms/darwin/gui.omg as cocoa;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+use {omega}/language/core/float/float_operations.omg as floats;
+
+machine value(
+    receiver: u64,
+    selector: u64
+) -> u64 {
+    |cocoa|::ObjectiveC::send(receiver, selector)
+}
+
+machine flags(
+    mask: u64
+) -> u32 {
+    |numeric|::narrow_u64_to_u32_wrapping(((mask >> 17) & 15))
+}
+
+// Drain characters before the next peek rotates the autorelease pool.
+public machine next_scalar(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event
+) -> bool {
+    transition window.text_index < window.text_length {
+        false -> false,
+        true -> {
+            let code: u64 = |cocoa|::ObjectiveC::send_scalar(window.text_string, window.selectors.character, window.text_index);
+            window.text_index = window.text_index + 1;
+            let scalar: u32 = |input|::utf16(@mutable window.input, |numeric|::narrow_u64_to_u32_wrapping(code) & 65535);
+            transition scalar != 0 && (scalar < 0xF700 || scalar > 0xF8FF) {
+                true -> {
+                    event.input.scalar = scalar;
+                    event.kind = |input|::TEXT;
+                    true
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine unmodified(
+    string: u64,
+    selectors: @|native|::Selectors
+) -> u32 {
+    transition value(string, selectors.length) == 1 {
+        true -> {
+            let unit: u32 = |numeric|::narrow_u64_to_u32_wrapping(|cocoa|::ObjectiveC::send_scalar(string, selectors.character, 0)) & 65535;
+            transition unit >= 0xF700 && unit <= 0xF8FF {
+                true -> 0,
+                false -> unit
+            }
+        },
+        false -> 0
+    }
+}
+
+machine key_event(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event,
+    kind: u64,
+    record: u64
+) -> bool {
+    let code: u32 = |numeric|::narrow_u64_to_u32_wrapping(value(record, window.selectors.key)) & 65535;
+    let usage: u32 = |input|::apple_position(code);
+    event.kind = |input|::KEY;
+    event.input.native_code = code;
+    event.input.physical = usage;
+    transition kind == 12 {
+        true -> {
+            let mask: u32 = match code {
+                56 -> 1,
+                60 -> 1,
+                59 -> 2,
+                62 -> 2,
+                58 -> 4,
+                61 -> 4,
+                55 -> 8,
+                54 -> 8,
+                _ -> 0
+            };
+            event.input.logical = |input|::logical(0, usage);
+            event.input.pressed = (event.input.modifiers & mask) != 0;
+            event.input.repeated = false;
+            true
+        },
+        false -> {
+            let symbol: u32 = unmodified(value(record, window.selectors.unmodified), @window.selectors);
+            event.input.logical = |input|::logical(symbol, usage);
+            event.input.pressed = kind == 10;
+            event.input.repeated = kind == 10 && (value(record, window.selectors.repeat_key) & 255) != 0;
+            transition kind == 10 && (event.input.modifiers & |input|::SUPER) == 0 {
+                true -> {
+                    window.text_string = value(record, window.selectors.text);
+                    window.text_length = value(window.text_string, window.selectors.length);
+                    window.text_index = 0;
+                    true
+                },
+                false -> true
+            }
+        }
+    }
+}
+
+public machine decode(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event
+) -> bool {
+    let record: u64 = window.mac.evt;
+    let kind: u64 = value(record, window.selectors.kind);
+    event.input.modifiers = flags(value(record, window.selectors.flags));
+    transition {
+        value(record, window.selectors.owner) != window.handle -> false,
+        kind == 10 || kind == 11 || kind == 12 -> key_event(window, event, kind, record),
+        kind == 22 -> {
+            event.kind = |input|::SCROLL;
+            event.input.horizontal = 0.0 - |native|::AppKitInput::delta(record, window.selectors.delta_x);
+            event.input.vertical = |native|::AppKitInput::delta(record, window.selectors.delta_y);
+            event.input.unit = match (value(record, window.selectors.precise) & 255) != 0 {
+                true -> 2,
+                false -> 1
+            };
+            true
+        },
+        kind >= 1 && kind <= 7 || kind >= 25 && kind <= 27 -> {
+            let point: |native|::Point = |native|::AppKitInput::point(record, window.selectors.position);
+            event.input.horizontal = point.horizontal;
+            event.input.vertical = |floats|::F64::from_u32(window.height) - point.vertical;
+            transition kind == 5 || kind == 6 || kind == 7 || kind == 27 {
+                true -> {
+                    event.kind = |input|::MOTION;
+                    true
+                },
+                false -> {
+                    let button: u64 = value(record, window.selectors.button);
+                    event.kind = |input|::BUTTON;
+                    event.input.button = (|numeric|::narrow_u64_to_u32_wrapping(button) & 65535) + 1;
+                    event.input.pressed = kind == 1 || kind == 3 || kind == 25;
+                    true
+                }
+            }
+        },
+        _ -> false
+    }
+}

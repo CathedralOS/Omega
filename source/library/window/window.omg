@@ -1,3 +1,4 @@
+use {system}/input/platforms/darwin/input.omg as mac_input;
 use input.omg;
 use {system}/window/platforms/darwin/gui.omg as cocoa;
 use platforms/linux/imports.omg;
@@ -16,9 +17,22 @@ public data Window {
     backend: u32;
     handle: u64;
     display: u64;
+    keyboard: |imports|::KeyboardCache;
+    keymap_fd: i32;
+    seat: u32;
+    pointer_id: u32;
+    keyboard_id: u32;
+    pointer_inside: bool;
+    key_state: u64;
+    plain_state: u64;
+    keyboard_library: u64;
     cache: |imports|::Cache;
     library: u64;
     graphics: u64;
+    selectors: |mac_input|::Selectors;
+    text_string: u64;
+    text_index: u64;
+    text_length: u64;
     mac: |cocoa|::Window;
     protocols: u64;
     delete_window: u64;
@@ -76,11 +90,11 @@ public boundary trait WindowHost {
 // A key may produce text. Deliver the text on the next poll, before reading
 // another native event. Text is never reconstructed from physical key codes.
 public machine pending_text(
-    window: @mutable Window,
+    state: @mutable |input|::State,
     event: @mutable Event
 ) -> bool {
-    let scalar: u32 = window.input.pending;
-    window.input.pending = 0;
+    let scalar: u32 = state.pending;
+    state.pending = 0;
     event.kind = 0;
     transition |input|::printable(scalar) {
         true -> {
@@ -93,13 +107,13 @@ public machine pending_text(
 }
 
 public machine focus(
-    window: @mutable Window,
+    state: @mutable |input|::State,
     event: @mutable Event,
     focused: bool
 ) -> bool {
-    window.input.focused = focused;
-    window.input.high_surrogate = 0;
-    window.input.modifiers = 0;
+    state.focused = focused;
+    state.high_surrogate = 0;
+    state.modifiers = 0;
     event.input.focused = focused;
     event.kind = |input|::FOCUS;
     true

@@ -1,0 +1,100 @@
+use {window}/platforms/linux/wayland/input.omg as seat;
+use {window}/input.omg;
+use {window}/window.omg as api;
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+use {omega}/language/core/authority/process_authority.omg as streams;
+use {omega}/language/core/process/process_exit.omg as process;
+use {omega}/language/core/authority/time_authority.omg as time;
+use {omega}/language/core/memory/unsafe.omg as trust;
+
+boundary trait Pause {
+    machine sleep_test(
+        micros: u32
+    ) -> i32
+        reaches |time|::ExecutionDelay
+        blocks?;
+}
+
+public machine main()
+    reaches |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
+    crashes? Trap
+    blocks?
+    terminates? {
+    mutable window: |api|::Window;
+    transition |api|::WindowHost::open(@mutable window, 128, 96) {
+        true -> {
+            mutable pixels: [u32; 12288];
+            pixels[0] = 0x118844;
+            let first: bool = |api|::WindowHost::present(@mutable window, @pixels[..]);
+            let second: bool = |api|::WindowHost::present(@mutable window, @pixels[..]);
+            let busy: bool = |api|::WindowHost::present(@mutable window, @pixels[..]);
+            let ready: bool = blocks? receive_layout(@mutable window, 100);
+            let correct: bool = ready && input_test(@mutable window) && first && second && (window.backend != 1 || !busy);
+            |api|::WindowHost::close(@mutable window);
+            transition correct && window.backend == 0 {
+                true -> {},
+                false -> {
+                    crash Trap;
+                }
+            }
+        },
+        false -> {
+            |process|::ProcessExit::exit_process(77);
+        }
+    }
+}
+
+// Exercise protocol decoding with the keymap supplied by the compositor.
+machine input_test(
+    window: @mutable |api|::Window
+) -> bool
+    terminates? {
+    mutable words: [u32; 1024];
+    mutable event: |api|::Event;
+    words[1] = 0x140001;
+    words[3] = 7;
+    |seat|::keyboard_event(window, @mutable event, @words);
+    let focused: bool = event.kind == |input|::FOCUS && event.input.focused;
+    words[1] = 0x180003;
+    words[4] = 30;
+    words[5] = 1;
+    |seat|::keyboard_event(window, @mutable event, @words);
+    let key: bool = event.kind == |input|::KEY && event.input.physical == 4 && event.input.pressed;
+    let text: bool = |api|::WindowHost::poll(window, @mutable event) && event.kind == |input|::TEXT && event.input.scalar != 0;
+    words[1] = 0x180000;
+    words[4] = 3200;
+    words[5] = 4352;
+    |seat|::pointer(window, @mutable event, @words);
+    let motion: bool = event.kind == |input|::MOTION && event.input.horizontal == 12.5 && event.input.vertical == 17.0;
+    words[1] = 0x180003;
+    words[4] = 272;
+    words[5] = 1;
+    |seat|::pointer(window, @mutable event, @words);
+    let click: bool = event.kind == |input|::BUTTON && event.input.pressed && event.input.button == 1;
+    words[1] = 0x140004;
+    words[3] = 0;
+    words[4] = 0xFFFFFF00;
+    |seat|::pointer(window, @mutable event, @words);
+    focused && key && text && motion && click && event.kind == |input|::SCROLL && event.input.vertical == 1.0
+}
+
+machine receive_layout(
+    window: @mutable |api|::Window,
+    remaining: u32
+) -> bool
+    blocks?
+    terminates? {
+    mutable event: |api|::Event;
+    _ = |api|::WindowHost::poll(window, @mutable event);
+    transition {
+        event.kind == |api|::DISCONNECTED -> false,
+        window.key_state != 0 -> true,
+        remaining == 0 -> false,
+        _ -> {
+            _ = blocks? Pause::sleep_test(20000);
+            blocks? receive_layout(window, remaining - 1)
+        }
+    }
+}

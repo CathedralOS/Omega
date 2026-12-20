@@ -169,7 +169,7 @@ machine macos_objc_class(
     }
 }
 
-machine macos_objc_selector(
+public machine macos_objc_selector(
     name: @[u8]
 ) -> u64
     reaches none {

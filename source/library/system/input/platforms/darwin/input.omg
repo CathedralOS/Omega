@@ -1,0 +1,67 @@
+use window/platforms/darwin/gui.omg as cocoa;
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+use {omega}/language/core/memory/unsafe.omg as trust;
+use {omega}/language/core/memory/c_layout.omg as c;
+
+public data Coordinates {
+    horizontal: f64;
+    vertical: f64;
+}
+public data Point = |c|::CLayout<Coordinates>;
+
+// NSEvent methods returning CGFloat or NSPoint require floating-point
+// return registers, not the integer objc_msgSend call shape.
+public boundary trait AppKitInput {
+    machine point(
+        receiver: u64,
+        selector: u64
+    ) -> Point
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine delta(
+        receiver: u64,
+        selector: u64
+    ) -> f64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+}
+
+public data Selectors {
+    kind: u64;
+    key: u64;
+    flags: u64;
+    text: u64;
+    unmodified: u64;
+    repeat_key: u64;
+    position: u64;
+    button: u64;
+    delta_x: u64;
+    delta_y: u64;
+    precise: u64;
+    owner: u64;
+    character: u64;
+    length: u64;
+    accept_motion: u64;
+}
+
+// Resolve selectors once per window. No string lookup in the event pump.
+public machine configure(
+    selectors: @mutable Selectors,
+    window: u64
+) {
+    selectors.kind = |cocoa|::macos_objc_selector("type");
+    selectors.key = |cocoa|::macos_objc_selector("keyCode");
+    selectors.flags = |cocoa|::macos_objc_selector("modifierFlags");
+    selectors.text = |cocoa|::macos_objc_selector("characters");
+    selectors.unmodified = |cocoa|::macos_objc_selector("charactersIgnoringModifiers");
+    selectors.repeat_key = |cocoa|::macos_objc_selector("isARepeat");
+    selectors.position = |cocoa|::macos_objc_selector("locationInWindow");
+    selectors.button = |cocoa|::macos_objc_selector("buttonNumber");
+    selectors.delta_x = |cocoa|::macos_objc_selector("scrollingDeltaX");
+    selectors.delta_y = |cocoa|::macos_objc_selector("scrollingDeltaY");
+    selectors.precise = |cocoa|::macos_objc_selector("hasPreciseScrollingDeltas");
+    selectors.owner = |cocoa|::macos_objc_selector("window");
+    selectors.character = |cocoa|::macos_objc_selector("characterAtIndex:");
+    selectors.length = |cocoa|::macos_objc_selector("length");
+    selectors.accept_motion = |cocoa|::macos_objc_selector("setAcceptsMouseMovedEvents:");
+    _ = |cocoa|::ObjectiveC::send_scalar(window, selectors.accept_motion, 1);
+}

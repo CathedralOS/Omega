@@ -13,7 +13,7 @@ Use the platform directory directly when you need a native API.
 | Scheduling | [Threads](thread/thread.omg), [workers](worker_pool/worker_pool.omg), [strips](strip_pool/strip_pool.omg) | [Wait and wake](wait_wake/platforms), [CPU topology](cpu_topology/platforms) |
 | Windows and events | [Portable window package](../window/README.md) | [Win32](window/platforms/windows/gui.omg), [AppKit](window/platforms/darwin/gui.omg) |
 
-The portable [window package](../window/README.md) owns desktop protocols. This package exposes native OS services.
+Native input calls live under [input/platforms](input/platforms). The portable [window package](../window/README.md) owns desktop protocols. This package exposes native OS services.
 
 Linux reports process command labels from procfs. macOS reports process names from libSystem, with U+FFFD when a name is unavailable. Both replace invalid UTF-8 labels with U+FFFD. These labels are not paths. Enumeration grants no access to a process and does not query desktop windows.
 

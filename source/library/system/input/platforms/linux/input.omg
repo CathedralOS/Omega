@@ -1,0 +1,52 @@
+use {omega}/language/core/memory/unsafe.omg as trust;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem;
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+
+// LP64 msghdr and SCM_RIGHTS. Keep ancillary storage aligned to size_t.
+public data Vector {
+    base: address;
+    length: u64;
+}
+public data Control {
+    length: u64;
+    level: i32;
+    kind: i32;
+    descriptor: i32;
+    padding: i32;
+}
+public data Message {
+    name: u64;
+    name_size: u64;
+    vectors: address;
+    count: u64;
+    control: address;
+    size: u64;
+    flags: u64;
+}
+
+public boundary trait InputTransport {
+    machine receive(
+        descriptor: i32,
+        header: @mutable Message,
+        flags: i32
+    ) -> i64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine allocate(
+        length: u64
+    ) -> u64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine release(
+        pointer: u64
+    )
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine read_at(
+        descriptor: i32,
+        bytes: u64,
+        length: u64,
+        offset: i64
+    ) -> i64
+        reaches |trust|::ForeignCodeExecution + |presentation|::WindowEventObservation + |filesystem|::FilesystemContentRead;
+}

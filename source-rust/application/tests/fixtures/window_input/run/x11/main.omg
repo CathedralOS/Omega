@@ -1,0 +1,108 @@
+use {window}/window.omg as api;
+use {omega}/language/core/authority/filesystem_authority.omg as fs;
+use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+use {omega}/language/core/authority/process_authority.omg as streams;
+use {omega}/language/core/process/process_exit.omg as process;
+use {omega}/language/core/authority/time_authority.omg as time;
+use {omega}/language/core/memory/unsafe.omg as trust;
+
+use {window}/input.omg;
+use {window}/platforms/linux/x11.omg;
+boundary trait Test {
+    machine send(
+        display: u64,
+        window: u64,
+        propagate: i32,
+        mask: u64,
+        event: @|x11|::Event
+    ) -> i32
+        reaches |presentation|::WindowEventDispatch;
+
+    machine sync(
+        display: u64,
+        discard: i32
+    ) -> i32
+        reaches |presentation|::WindowEventDispatch;
+}
+
+machine send_test(
+    window: @|api|::Window
+) {
+    emit(window, 9, 0);
+    emit(window, 2, 38);
+    emit(window, 3, 38);
+    emit(window, 6, 0);
+    emit(window, 4, 1);
+    emit(window, 5, 1);
+    emit(window, 4, 4);
+    _ = Test::sync(window.display, 0);
+}
+
+machine emit(
+    window: @|api|::Window,
+    kind: u64,
+    code: u32
+) {
+    mutable packet: |x11|::Event;
+    packet.words[0] = kind;
+    packet.words[3] = window.display;
+    packet.words[4] = window.handle;
+    packet.words[8] = 0x000000110000000C;
+    packet.words[10] = (code as u64) << 32;
+    packet.words[11] = 1;
+    _ = Test::send(window.display, window.handle, 0, 0, @packet);
+}
+
+public machine main()
+    reaches |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
+    crashes? Trap
+    terminates? {
+    mutable window: |api|::Window;
+    transition |api|::WindowHost::open(@mutable window, 128, 96) {
+        true -> {
+            send_test(@window);
+            let correct: bool = drain(@mutable window, 0, 256);
+            |api|::WindowHost::close(@mutable window);
+            transition correct && window.backend == 0 {
+                true -> {},
+                false -> {
+                    crash Trap;
+                }
+            }
+        },
+        false -> {
+            |process|::ProcessExit::exit_process(77);
+        }
+    }
+}
+
+machine drain(
+    window: @mutable |api|::Window,
+    found: u32,
+    remaining: u32
+) -> bool
+    terminates? {
+    mutable event: |api|::Event;
+    _ = |api|::WindowHost::poll(window, @mutable event);
+    let seen: u32 = found | checked(@event);
+    transition {
+        seen == 63 -> true,
+        remaining > 0 -> drain(window, seen, remaining - 1),
+        _ -> false
+    }
+}
+
+machine checked(
+    event: @|api|::Event
+) -> u32 {
+    transition {
+        event.kind == |input|::FOCUS && event.input.focused -> 32,
+        event.kind == |input|::KEY && event.input.physical == 4 && event.input.pressed -> 1,
+        event.kind == |input|::TEXT && event.input.scalar != 0 -> 2,
+        event.kind == |input|::MOTION && event.input.horizontal == 12.0 && event.input.vertical == 17.0 -> 4,
+        event.kind == |input|::BUTTON && event.input.button == 1 && event.input.pressed -> 8,
+        event.kind == |input|::SCROLL && event.input.vertical == 1.0 -> 16,
+        _ -> 0
+    }
+}

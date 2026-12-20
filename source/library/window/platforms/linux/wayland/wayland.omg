@@ -1,3 +1,7 @@
+use platforms/linux/input.omg as linux_input;
+use platforms/linux/wayland/input.omg as seat;
+use platforms/linux/wayland/keyboard.omg;
+use {system}/input/platforms/linux/input.omg as transport;
 use window.omg as api;
 use {system}/arguments/arguments.omg;
 use {omega}/language/core/authority/presentation_authority.omg as presentation;
@@ -11,27 +15,6 @@ data PollEntry {
     events: i16;
     ready: i16;
 }
-data Vector {
-    base: address;
-    length: u64;
-}
-data Control {
-    length: u64;
-    level: i32;
-    kind: i32;
-    descriptor: i32;
-    padding: u32;
-}
-data Message {
-    name: u64;
-    name_size: u64;
-    vectors: address;
-    count: u64;
-    control: address;
-    size: u64;
-    flags: u64;
-}
-
 boundary trait Transport {
     machine socket(
         family: i32,
@@ -86,7 +69,7 @@ boundary trait Transport {
 
     machine sendmsg(
         descriptor: i32,
-        header: @Message,
+        header: @|transport|::Message,
         flags: i32
     ) -> i64
         reaches |presentation|::SurfacePresentation;
@@ -211,10 +194,11 @@ machine relative(
 // Peek before consuming a frame. A fragmented socket read must not lose
 // the next header, and polling must not block for the rest of a message.
 machine receive(
-    descriptor: i32,
+    window: @mutable |api|::Window,
     words: @mutable [u32; 1024],
     wait: bool
 ) -> i32 {
+    let descriptor: i32 = window.descriptor;
     mutable entry: PollEntry = PollEntry { descriptor: descriptor, events: 1, ready: 0 };
     let timeout: i32 = match wait {
         true -> 3000,
@@ -235,8 +219,16 @@ machine receive(
                 header > 0 && header < 8 && !wait -> 0,
                 header != 8 || length < 8 || length > 4096 || (length & 3) != 0 -> -1,
                 !wait && Transport::recv(descriptor, words, length, 66) < (length as i64) -> 0,
-                Transport::recv(descriptor, words, length, match wait { true -> 256, false -> 64 }) == (length as i64) -> 1,
-                _ -> -1
+                _ ->
+                    consume(
+                        window,
+                        words,
+                        length,
+                        match wait {
+                            true -> 0x40000100,
+                            false -> 0x40000040
+                        }
+                    )
             }
         }
     }
@@ -265,7 +257,7 @@ machine globals(
 ) -> bool
     terminates? {
     mutable words: [u32; 1024];
-    let status: i32 = receive(window.descriptor, @mutable words, true);
+    let status: i32 = receive(window, @mutable words, true);
     transition {
         status != 1 || remaining == 0 || words[0] == 1 -> false,
         words[0] == 3 -> window.compositor != 0 && window.shell != 0 && window.shared_memory != 0,
@@ -284,6 +276,10 @@ machine record_global(
     words: @[u32; 1024]
 ) {
     transition {
+        // wl_seat (one seat for this connection)
+        words[1] == 0x1C0000 && words[3] == 8 && words[4] == 0x735F6C77 && words[5] == 0x746165 && words[6] > 0 && window.seat == 0 -> {
+            window.seat = words[2];
+        },
         // wl_compositor
         words[1] == 2359296 && words[3] == 14 && words[4] == 0x635F6C77 && words[5] == 0x6F706D6F && words[6] == 0x6F746973 && (words[7] & 65535) == 0x72 && words[8] > 0 -> {
             window.compositor = words[2];
@@ -348,6 +344,23 @@ machine configure(
     Transport::send(window.descriptor, @packet, 156, 16384) == 156
 }
 
+// Allocate seat 13 after the pool and buffers 10..12, never leaving an ID gap.
+// WSL and other compositors may advertise wl_seat only after the first frame.
+machine bind_seat(
+    window: @|api|::Window
+) -> bool {
+    mutable packet: [u32; 64];
+    packet[0] = 2;
+    packet[1] = 0x200000;
+    packet[2] = window.seat;
+    packet[3] = 8;
+    packet[4] = 0x735F6C77;
+    packet[5] = 0x746165;
+    packet[6] = 1;
+    packet[7] = 13;
+    Transport::send(window.descriptor, @packet, 32, 16384) == 32
+}
+
 machine reply(
     descriptor: i32,
     object: u32,
@@ -369,7 +382,7 @@ machine pump(
 ) -> bool
     terminates? {
     mutable words: [u32; 1024];
-    let status: i32 = receive(window.descriptor, @mutable words, wait);
+    let status: i32 = receive(window, @mutable words, wait);
     transition {
         status == 0 -> false,
         status < 0 || words[0] == 1 && (words[1] & 65535) == 0 -> {
@@ -393,6 +406,27 @@ machine handle(
     words: @[u32; 1024]
 ) {
     transition {
+        words[0] == 2 && window.seat == 0 && (words[1] & 65535) == 0 -> {
+            record_global(window, words);
+            transition window.pool >= 0 && window.seat != 0 && !bind_seat(window) {
+                true -> {
+                    event.kind = |api|::DISCONNECTED;
+                },
+                false -> {}
+            }
+        },
+        words[0] == 13 && words[1] == 0xC0000 -> {
+            capabilities(window, event, words[2]);
+        },
+        window.pointer_id != 0 && words[0] == window.pointer_id -> {
+            |seat|::pointer(window, event, words);
+        },
+        window.keyboard_id != 0 && words[0] == window.keyboard_id && words[1] == 0x100000 -> {
+            keymap(window, words[2], words[3]);
+        },
+        window.keyboard_id != 0 && words[0] == window.keyboard_id -> {
+            |seat|::keyboard_event(window, event, words);
+        },
         words[0] == 5 && words[1] == 0xC0000 -> {
             transition !reply(window.descriptor, 5, 3, words[2]) {
                 true -> {
@@ -447,15 +481,15 @@ machine share(
     packet[1] = 0x100000;
     packet[2] = 10;
     packet[3] = size;
-    let vector: Vector = Vector { base: address_of(@packet), length: 16 };
-    let control: Control = Control {
+    let vector: |transport|::Vector = |transport|::Vector { base: address_of(@packet), length: 16 };
+    let control: |transport|::Control = |transport|::Control {
         length: 20,
         level: 1,
         kind: 1,
         descriptor: window.pool,
         padding: 0
     };
-    let header: Message = Message {
+    let header: |transport|::Message = |transport|::Message {
         name: 0,
         name_size: 0,
         vectors: address_of(@vector),
@@ -555,7 +589,7 @@ public machine poll_event(
 ) -> bool
     terminates? {
     event.kind = 0;
-    window.backend == 1 && pump(window, event, false, 64)
+    window.backend == 1 && (|api|::pending_text(@mutable window.input, event) || pump(window, event, false, 64))
 }
 
 public machine wayland_close(
@@ -563,6 +597,9 @@ public machine wayland_close(
 ) {
     transition window.backend == 1 {
         true -> {
+            |keyboard|::reset(window);
+            |linux_input|::finish(window);
+            close_keymap(window);
             _ = Transport::close(window.descriptor);
             window.backend = 0;
             transition window.pool >= 0 {
@@ -588,6 +625,12 @@ public machine wayland_open(
             let descriptor: i32 = Transport::socket(1, 524289, 0);
             transition descriptor >= 0 {
                 true -> {
+                    window.keymap_fd = -1;
+                    window.seat = 0;
+                    window.pointer_inside = false;
+                    window.pointer_id = 0;
+                    window.keyboard_id = 0;
+                    |linux_input|::begin(window);
                     window.backend = 1;
                     window.descriptor = descriptor;
                     window.pool = -1;
@@ -608,7 +651,7 @@ public machine wayland_open(
                             @mutable event,
                             true,
                             128
-                        ) && window.configured && allocate(window) {
+                        ) && window.configured && allocate(window) && (window.seat == 0 || bind_seat(window)) {
                         true -> true,
                         false -> {
                             wayland_close(window);
@@ -620,5 +663,114 @@ public machine wayland_open(
             }
         },
         false -> false
+    }
+}
+
+// SCM_RIGHTS can precede the associated keymap event. Only wl_keyboard
+// carries descriptors on this connection. Retain one until it is consumed.
+machine consume(
+    window: @mutable |api|::Window,
+    words: @mutable [u32; 1024],
+    length: u64,
+    flags: i32
+) -> i32
+    requires length <= 4096 {
+    let vector: |transport|::Vector = |transport|::Vector { base: address_of(@mutable words[0]), length: length };
+    mutable control: |transport|::Control;
+    mutable header: |transport|::Message = |transport|::Message {
+        name: 0,
+        name_size: 0,
+        vectors: address_of(@vector),
+        count: 1,
+        control: address_of(@mutable control),
+        size: 24,
+        flags: 0
+    };
+    let received: i64 = |transport|::InputTransport::receive(window.descriptor, @mutable header, flags);
+    transition {
+        header.size >= 20 && control.level == 1 && control.kind == 1 -> {
+            transition {
+                control.length >= 24 -> {
+                    _ = Transport::close(control.descriptor);
+                    _ = Transport::close(control.padding);
+                    -1
+                },
+                window.keymap_fd >= 0 || (header.flags & 8) != 0 || received != (length as i64) -> {
+                    _ = Transport::close(control.descriptor);
+                    -1
+                },
+                _ -> {
+                    window.keymap_fd = control.descriptor;
+                    1
+                }
+            }
+        },
+        (header.flags & 8) != 0 || received != (length as i64) -> -1,
+        _ -> 1
+    }
+}
+
+machine close_keymap(
+    window: @mutable |api|::Window
+) {
+    transition window.keymap_fd >= 0 {
+        true -> {
+            _ = Transport::close(window.keymap_fd);
+            window.keymap_fd = -1;
+        },
+        false -> {}
+    }
+}
+
+machine keymap(
+    window: @mutable |api|::Window,
+    format: u32,
+    size: u32
+) {
+    let descriptor: i32 = window.keymap_fd;
+    transition format == 1 && descriptor >= 0 {
+        true -> {
+            |keyboard|::install(window, descriptor, size);
+            close_keymap(window);
+        },
+        false -> {
+            |keyboard|::reset(window);
+            close_keymap(window);
+        }
+    }
+}
+
+machine capabilities(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event,
+    available: u32
+) {
+    // If the seat is keyboard-only the keyboard must get the next ID.
+    let pointer: bool = window.pointer_id == 0 && (available & 1) != 0;
+    let keys: bool = window.keyboard_id == 0 && (available & 2) != 0;
+    window.pointer_id = match pointer {
+        true ->
+            match window.keyboard_id == 0 {
+                true -> 14,
+                false -> 15
+            },
+        false -> window.pointer_id
+    };
+    window.keyboard_id = match keys {
+        true ->
+            match window.pointer_id == 0 {
+                true -> 14,
+                false -> 15
+            },
+        false -> window.keyboard_id
+    };
+    transition {
+        pointer && !reply(window.descriptor, 13, 0, window.pointer_id) -> {
+            event.kind = |api|::DISCONNECTED;
+        },
+        keys && !reply(window.descriptor, 13, 1, window.keyboard_id) -> {
+            event.kind = |api|::DISCONNECTED;
+        },
+        _ -> {}
     }
 }

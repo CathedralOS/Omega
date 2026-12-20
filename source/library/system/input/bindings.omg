@@ -1,0 +1,187 @@
+use input/platforms/linux/input.omg as linux_input;
+use {omega}/language/core/process/external_binding.omg as native;
+use input/platforms/windows/input.omg as win;
+use input/platforms/darwin/input.omg as mac;
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    Build::bind_native::<|win|::UserInput::focused_window>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetFocus" }
+        }
+    );
+    Build::bind_native::<|win|::UserInput::key_state>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetKeyState" }
+        }
+    );
+    Build::bind_native::<|win|::UserInput::translate_key>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "MapVirtualKeyW" }
+        }
+    );
+    Build::bind_native::<|win|::UserInput::peek_message>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "PeekMessageW" }
+        }
+    );
+    Build::bind_native::<|win|::UserInput::dispatch_message>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "DispatchMessageW" }
+        }
+    );
+    Build::bind_native::<|mac|::AppKitInput::point>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::AppKitInput::delta>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|win|::UserInput::focused_window>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetFocus" }
+        }
+    );
+    Build::bind_native::<|win|::UserInput::key_state>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetKeyState" }
+        }
+    );
+    Build::bind_native::<|win|::UserInput::translate_key>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "MapVirtualKeyW" }
+        }
+    );
+    Build::bind_native::<|win|::UserInput::peek_message>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "PeekMessageW" }
+        }
+    );
+    Build::bind_native::<|win|::UserInput::dispatch_message>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "DispatchMessageW" }
+        }
+    );
+    Build::bind_native::<|mac|::AppKitInput::point>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|mac|::AppKitInput::delta>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libobjc.A.dylib",
+                symbol: "_objc_msgSend"
+            }
+        }
+    );
+    Build::bind_native::<|linux_input|::InputTransport::receive>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "recvmsg",
+                version: "GLIBC_2.2.5"
+            }
+        }
+    );
+    Build::bind_native::<|linux_input|::InputTransport::allocate>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "malloc",
+                version: "GLIBC_2.2.5"
+            }
+        }
+    );
+    Build::bind_native::<|linux_input|::InputTransport::release>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "free", version: "GLIBC_2.2.5" }
+        }
+    );
+    Build::bind_native::<|linux_input|::InputTransport::read_at>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "pread", version: "GLIBC_2.2.5" }
+        }
+    );
+    Build::bind_native::<|linux_input|::InputTransport::receive>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "recvmsg",
+                version: "GLIBC_2.17"
+            }
+        }
+    );
+    Build::bind_native::<|linux_input|::InputTransport::allocate>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "malloc", version: "GLIBC_2.17" }
+        }
+    );
+    Build::bind_native::<|linux_input|::InputTransport::release>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "free", version: "GLIBC_2.17" }
+        }
+    );
+    Build::bind_native::<|linux_input|::InputTransport::read_at>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "pread", version: "GLIBC_2.17" }
+        }
+    );
+}

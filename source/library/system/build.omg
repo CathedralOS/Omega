@@ -1,3 +1,4 @@
+use input/bindings.omg as user_input;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/unsafe.omg;
 use {omega}/language/core/process/process_exit.omg as process;
@@ -117,6 +118,7 @@ machine build<'selection>(
     |windows_cpu_topology|::configure(builder);
     |windows_filesystem|::configure(builder);
     |windows_gui|::configure(builder);
+    |user_input|::configure(builder);
     |windows_network|::configure(builder);
     |windows_process_exit|::configure(builder);
     |windows_threads|::configure(builder);

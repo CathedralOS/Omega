@@ -1,3 +1,4 @@
+use platforms/linux/input.omg as events;
 use window.omg as api;
 use platforms/linux/wayland/wayland.omg;
 use platforms/linux/imports.omg;
@@ -115,11 +116,12 @@ machine setup(
                     symbols
                 ) != 0 {
                 true -> {
-                    _ = |imports|::Calls::select_input(display, window.handle, 163840, symbols);
+                    _ = |imports|::Calls::select_input(display, window.handle, 2261071, symbols);
                     _ = |imports|::Calls::map_window(display, window.handle, symbols);
                     _ = |imports|::Calls::flush(display, symbols);
                     window.width = width;
                     window.height = height;
+                    |events|::begin(window);
                     window.backend = 2;
                     true
                 },
@@ -179,6 +181,7 @@ machine x_close(
             _ = |imports|::Calls::close_display(window.display, @symbols);
             window.cache = |imports|::Cache::Empty;
             |imports|::unload(window.library);
+            |events|::finish(window);
             window.backend = 0;
         },
         _ -> {}
@@ -189,7 +192,16 @@ machine x_poll(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event
 ) -> bool {
-    event.kind = 0;
+    transition |api|::pending_text(@mutable window.input, event) {
+        true -> true,
+        false -> native_poll(window, event)
+    }
+}
+
+machine native_poll(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event
+) -> bool {
     transition window.cache {
         |imports|::Cache::Ready { symbols } -> {
             transition |imports|::Calls::pending(window.display, @symbols) > 0 {
@@ -227,7 +239,7 @@ machine x_poll(
                             event.kind = |api|::DISCONNECTED;
                             true
                         },
-                        _ -> false
+                        _ -> |events|::decode(@mutable window.input, @window.keyboard, window.display, event, @native, @symbols)
                     }
                 }
             }

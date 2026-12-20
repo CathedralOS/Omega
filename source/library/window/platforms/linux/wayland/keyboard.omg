@@ -1,0 +1,143 @@
+use window.omg as api;
+use input.omg;
+use {system}/input/platforms/linux/input.omg as native;
+use platforms/linux/input.omg as linux_input;
+use platforms/linux/imports.omg;
+
+// One mapping and two states: the active modifiers produce text, the
+// layout group without modifiers identifies the logical key for shortcuts.
+public machine reset(
+    window: @mutable |api|::Window
+) {
+    transition window.keyboard {
+        |imports|::KeyboardCache::Ready { symbols } -> {
+            drop_state(window.key_state, @symbols);
+            drop_state(window.plain_state, @symbols);
+            window.key_state = 0;
+            window.plain_state = 0;
+        },
+        _ -> {}
+    }
+}
+
+machine drop_state(
+    state: u64,
+    symbols: @|imports|::KeyboardSymbols
+) {
+    transition state != 0 {
+        true -> {
+            |imports|::Calls::drop_state(state, symbols);
+        },
+        false -> {}
+    }
+}
+
+machine make_map(
+    descriptor: i32,
+    size: u64,
+    context: u64,
+    symbols: @|imports|::KeyboardSymbols
+) -> u64 {
+    transition size >= 2 && size <= 16777216 {
+        false -> 0,
+        true -> {
+            let bytes: u64 = |native|::InputTransport::allocate(size);
+            transition bytes == 0 {
+                true -> 0,
+                false -> {
+                    // Do not map a peer-controlled file into the process.
+                    let got: i64 = |native|::InputTransport::read_at(descriptor, bytes, size, 0);
+                    let map: u64 = match got == (size as i64) {
+                        true -> |imports|::Calls::new_map(context, bytes, size - 1, 1, 0, symbols),
+                        false -> 0
+                    };
+                    |native|::InputTransport::release(bytes);
+                    map
+                }
+            }
+        }
+    }
+}
+
+public machine install(
+    window: @mutable |api|::Window,
+    descriptor: i32,
+    size: u32
+) {
+    reset(window);
+    transition window.keyboard {
+        |imports|::KeyboardCache::Ready { symbols } -> {
+            let context: u64 = |imports|::Calls::new_context(0, @symbols);
+            transition context != 0 {
+                false -> {},
+                true -> {
+                    let map: u64 = make_map(descriptor, size as u64, context, @symbols);
+                    |imports|::Calls::drop_context(context, @symbols);
+                    transition map != 0 {
+                        false -> {},
+                        true -> {
+                            window.key_state = |imports|::Calls::new_state(map, @symbols);
+                            window.plain_state = |imports|::Calls::new_state(map, @symbols);
+                            |imports|::Calls::drop_map(map, @symbols);
+                        }
+                    }
+                }
+            }
+        },
+        _ -> {}
+    }
+}
+
+public machine update(
+    window: @mutable |api|::Window,
+    words: @[u32; 1024]
+) {
+    window.input.modifiers = |linux_input|::modifiers(words[3] | words[4] | words[5]);
+    transition window.keyboard {
+        |imports|::KeyboardCache::Ready { symbols } -> {
+            transition window.key_state != 0 && window.plain_state != 0 {
+                true -> {
+                    _ = |imports|::Calls::update_mask(window.key_state, words[3], words[4], words[5], 0, 0, words[6], @symbols);
+                    _ = |imports|::Calls::update_mask(window.plain_state, 0, 0, 0, 0, 0, words[6], @symbols);
+                },
+                false -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+public machine key(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event,
+    code: u32,
+    pressed: bool
+) {
+    let usage: u32 = |input|::pc_position(code);
+    event.kind = |input|::KEY;
+    event.input.physical = usage;
+    event.input.native_code = code;
+    event.input.logical = |input|::logical(0, usage);
+    event.input.pressed = pressed;
+    event.input.repeated = false;
+    transition window.keyboard {
+        |imports|::KeyboardCache::Ready { symbols } -> {
+            transition window.key_state != 0 && window.plain_state != 0 && code < 0xFFFF {
+                true -> {
+                    // wl_keyboard uses evdev codes, XKB reserves 0 through 7.
+                    let keycode: u32 = code + 8;
+                    let plain: u32 = |imports|::Calls::character(window.plain_state, keycode, @symbols);
+                    event.input.logical = |input|::logical(plain, usage);
+                    transition pressed {
+                        true -> {
+                            window.input.pending = |imports|::Calls::character(window.key_state, keycode, @symbols);
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        _ -> {}
+    }
+}
