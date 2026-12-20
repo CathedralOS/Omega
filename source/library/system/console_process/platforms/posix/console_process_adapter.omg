@@ -445,7 +445,13 @@ public ConsolePipeProbePosixProvider satisfies |cp|::PipeProbe {
                     },
                     false -> {}
                 };
-                _ = blocks? |raw_cp|::PosixPipeProbe::wait_activity(@mutable descriptors, timeout_ms);
+                // A child that already closed every pipe can only be
+                // observed via try_wait. Keep that fallback short.
+                let interval: u32 = match descriptors[0].descriptor < 0 && descriptors[1].descriptor < 0 && descriptors[2].descriptor < 0 && timeout_ms > 2 {
+                    true -> 2,
+                    false -> timeout_ms
+                };
+                _ = blocks? |raw_cp|::PosixPipeProbe::wait_activity(@mutable descriptors, interval);
             },
             false -> {}
         };
