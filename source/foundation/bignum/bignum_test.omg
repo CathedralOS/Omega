@@ -772,6 +772,20 @@ public machine test_symmetric_squaring_and_padded_decimals(
     padded_rat[69u64] = 53u8; // '5'
     let rat: |bn|::BigRational = |bt|::br_from_decimal(@padded_rat[..]);
     require_true(rat.valid != 0 && |bn|::bi_eq(rat.num, |bn|::bi_from_i64(-1)) && |bn|::bi_eq(rat.den, |bn|::bi_from_u64(200u64)));
+
+    // 3. Inline IEEE f32 extreme overflow / underflow short-circuits across rounding modes.
+    let huge_f32: |bn|::BigRational = |bn|::br_new(|bn|::bi_shl_bits(one, 500u64), one);
+    let neg_huge_f32: |bn|::BigRational = |bn|::br_negate(huge_f32);
+    let tiny_f32: |bn|::BigRational = |bn|::br_new(one, |bn|::bi_shl_bits(one, 500u64));
+    let neg_tiny_f32: |bn|::BigRational = |bn|::br_negate(tiny_f32);
+    require_true(|bn|::br_to_f32_bits(huge_f32, |bn|::IEEE_RNE) == 0x7f800000u32);
+    require_true(|bn|::br_to_f32_bits(huge_f32, |bn|::IEEE_RTZ) == 0x7f7fffffu32);
+    require_true(|bn|::br_to_f32_bits(neg_huge_f32, |bn|::IEEE_RTP) == 0xff7fffffu32);
+    require_true(|bn|::br_to_f32_bits(neg_huge_f32, |bn|::IEEE_RTN) == 0xff800000u32);
+    require_true(|bn|::br_to_f32_bits(tiny_f32, |bn|::IEEE_RNE) == 0x00000000u32);
+    require_true(|bn|::br_to_f32_bits(tiny_f32, |bn|::IEEE_RTP) == 0x00000001u32);
+    require_true(|bn|::br_to_f32_bits(neg_tiny_f32, |bn|::IEEE_RNE) == 0x80000000u32);
+    require_true(|bn|::br_to_f32_bits(neg_tiny_f32, |bn|::IEEE_RTN) == 0x80000001u32);
     bufs.out[0u64] = 0u8;
 
     machine fill_zeros(
