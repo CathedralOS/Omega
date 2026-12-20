@@ -1394,10 +1394,11 @@ public machine test_declared_scalar_zero_is_a_local_store()
     check_zero("u64", |tside|::TYPE_U64, |lpir|::OP_CONST_UINT, true);
     check_zero("i8", |tside|::TYPE_I8, |lpir|::OP_CONST_INT, false);
     check_zero("bool", |tside|::TYPE_BOOL, |lpir|::OP_CONST_BOOL, false);
+    check_zero("bool8", |tside|::TYPE_NONE, |lpir|::OP_CONST_BOOL, true);
 
     machine check_zero(
         spelling: @[u8],
-        carrier: u32,
+        builtin_type: u32,
         constant: u8,
         writable: bool
     )
@@ -1414,6 +1415,11 @@ public machine test_declared_scalar_zero_is_a_local_store()
         resolved.local_syms[0] = local;
         mutable typed: |tside|::TypedSyntaxSideTable;
         |tside|::init_typed_side_table(@mutable typed);
+        let carrier: u32 = match builtin_type == |tside|::TYPE_NONE {
+            true -> |tside|::intern_boolean(@mutable typed.pool, 8),
+            false -> builtin_type
+        };
+        require_ok(carrier != |tside|::TYPE_NONE);
         let signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, |tside|::TYPE_UNIT);
         set_sym_type(@mutable typed, symbol, signature);
         set_sym_type(@mutable typed, local, carrier);
@@ -3450,10 +3456,51 @@ public machine test_const_generic_param_value_lowering_twins()
             require_ok(|lowerer|::is_ok(@program) && program.machine_count == 1 && program.inst_count == 1);
             require_ok(program.machines[0].return_type == byte);
             require_ok(program.insts[0].op == |lpir|::OP_CONST_BOOL && program.insts[0].type_id == byte && program.insts[0].imm_u64 == 1);
-            tables.expressions.nodes[0] = original;
-            resolved.expr_syms[0] = cap_param_sym;
+
+            // The operands need only truth. The two outgoing values and the
+            // join must all carry the specialized result width.
+            tables.expressions.nodes[0] = binary(|exprs|::BinaryOperator::And, 1, 2);
+            tables.expressions.nodes[1] = |exprs|::ExpressionNode::Boolean { value: true };
+            tables.expressions.nodes[2] = |exprs|::ExpressionNode::Boolean { value: false };
+            tables.expressions.count = 3;
+            typed.expr_types[1] = |tside|::TYPE_BOOL;
+            typed.expr_types[2] = |tside|::TYPE_BOOL;
+            |lowerer|::init_lowered_program(@mutable program);
+            |lowerer|::lower_machine("capacity Capacity", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, cap_fn_sym, @mutable program);
+            require_ok(|lowerer|::is_ok(@program) && program.inst_count == 5);
+            require_ok(program.insts[2].op == |lpir|::OP_CONST_BOOL && program.insts[2].type_id == byte && program.insts[2].imm_u64 == 1);
+            require_ok(program.insts[3].op == |lpir|::OP_CONST_BOOL && program.insts[3].type_id == byte && program.insts[3].imm_u64 == 0);
+            require_ok(program.insts[4].op == |lpir|::OP_BLOCK_PARAM && program.insts[4].type_id == byte);
+
+            // Integer results require an explicit value cast. Its single
+            // Boolean operand still uses the specialized width.
             typed.expr_types[0] = |tside|::TYPE_U64;
             set_sym_type(@mutable typed, cap_fn_sym, fn_ty);
+            tables.expressions.nodes[0] = binary(|exprs|::BinaryOperator::Or, 1, 2);
+            |lowerer|::init_lowered_program(@mutable program);
+            |lowerer|::lower_machine("capacity Capacity", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, cap_fn_sym, @mutable program);
+            require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+            tables.expressions.nodes[0] = |exprs|::ExpressionNode::Cast {
+                expression: |exprs|::TableCastExpression {
+                    value: make_handle(1),
+                    form: |semantics|::CastForm { tag: |semantics|::CAST_FORM_VALUE, .. },
+                    ..
+                }
+            };
+            tables.expressions.count = 2;
+            typed.expr_types[1] = application;
+            |lowerer|::init_lowered_program(@mutable program);
+            |lowerer|::lower_machine("capacity Capacity", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, cap_fn_sym, @mutable program);
+            require_ok(|lowerer|::is_ok(@program) && program.inst_count == 4);
+            require_ok(program.insts[0].op == |lpir|::OP_CONST_BOOL && program.insts[0].type_id == byte);
+            require_ok(program.insts[1].op == |lpir|::OP_CONST_UINT && program.insts[1].imm_u64 == 1);
+            require_ok(program.insts[2].op == |lpir|::OP_CONST_UINT && program.insts[2].imm_u64 == 0);
+            require_ok(program.insts[3].op == |lpir|::OP_BLOCK_PARAM && program.insts[3].type_id == |tside|::TYPE_U64);
+            tables.expressions.count = 1;
+            typed.expr_types[1] = |tside|::TYPE_NONE;
+            typed.expr_types[2] = |tside|::TYPE_NONE;
+            tables.expressions.nodes[0] = original;
+            resolved.expr_syms[0] = cap_param_sym;
 
             // The type checker interns inferred integer arguments. Preserve
             // both halves of the value, including when the low word is zero.
