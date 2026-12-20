@@ -154,16 +154,21 @@ impl NativeScopeSource {
         })
     }
 
-    /// A shared test program synchronizes every retained exit before running
-    /// any test. Use the same provider-backed sites for both demand and
-    /// execution scope, without making their dormant callers entry points.
-    pub fn cohort_exit_boundaries(
+    /// Synchronization checks every exit, including those in dormant bodies.
+    /// Request their providers without making the callers execution roots.
+    pub fn provider_exit_boundaries(
         module: &terminal_psi::TerminalModule,
-        cohort_extra_roots: &[MachineId],
     ) -> Vec<BoundaryMachineId> {
         let candidates = &module.interfaces.provider_candidates;
         let mut exits = Vec::new();
-        if cohort_extra_roots.is_empty() || candidates.is_empty() {
+        if candidates.is_empty()
+            || !module.interfaces.boundary_machines.iter().any(|row| {
+                matches!(
+                    row.completion,
+                    terminal_psi::BoundaryCompletion::External(_)
+                )
+            })
+        {
             return exits;
         }
         for machine in &module.machines {
@@ -178,6 +183,8 @@ impl NativeScopeSource {
                 }
             }
         }
+        exits.sort_unstable();
+        exits.dedup();
         exits
     }
 
@@ -319,14 +326,32 @@ impl<'a> NativeScopeBinding<'a> {
         }
     }
 
-    pub fn cohort_exit_boundaries(&self) -> Vec<BoundaryMachineId> {
-        if self.parent.is_some() {
+    pub fn selected_exit_boundaries(&self) -> Vec<BoundaryMachineId> {
+        if self.parent.is_some() || !matches!(self.source.root, NativeRoot::Program(_)) {
             return Vec::new();
         }
-        NativeScopeSource::cohort_exit_boundaries(
-            self.artifact.module(),
-            &self.source.cohort_extra_roots,
-        )
+        let module = self.artifact.module();
+        if !self.source.cohort_extra_roots.is_empty() {
+            return NativeScopeSource::provider_exit_boundaries(module);
+        }
+        // An ordinary native build requests only reachable providers. Keep
+        // additional exit sites only when demand selected their adapter.
+        let adapters = self.local_adapters();
+        if adapters.is_empty() {
+            return Vec::new();
+        }
+        let mut exits = NativeScopeSource::provider_exit_boundaries(module);
+        exits.retain(|&boundary| {
+            module
+                .boundary_machine(boundary)
+                .and_then(|row| module.identities.text(row.identity))
+                .is_some_and(|requirement| {
+                    adapters
+                        .iter()
+                        .any(|row| row.requirement_identity == requirement)
+                })
+        });
+        exits
     }
 
     pub fn entry_call(&self) -> Option<&crate::SelectedProgramEntryCall> {

@@ -50,7 +50,7 @@ pub fn derive_native_scope(
         artifact: binding.artifact(),
         entry: binding.entry(),
         extra_roots: binding.extra_roots(),
-        cohort_exits: &binding.cohort_exit_boundaries(),
+        cohort_exits: &binding.selected_exit_boundaries(),
         entry_call: binding
             .entry_call()
             .map(|call| (call.boundary(), call.entry())),
