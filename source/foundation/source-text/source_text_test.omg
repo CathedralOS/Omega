@@ -2,6 +2,7 @@
 // Covers every doctest and unit test from `source-rust/foundation/source-text/src/lib.rs`
 // plus UTF-8 mid-character offsets, out-of-bounds offsets, and buffer boundary controls.
 
+use float_literal.omg as flt;
 use source_text.omg as st;
 
 public data SourceTextTestBufs {
@@ -445,5 +446,45 @@ public machine test_line_cursor_matches_source_position_across_utf8_and_rewinds(
         100u8 // "end"
     ];
     verify_cursor_matches_every_offset(@mixed_utf8[..]);
+    bufs.out[0u64] = 0u8;
+}
+
+public machine test_float_literal_extreme_exponents_preserve_sign(
+    bufs: @mutable SourceTextTestBufs
+)
+    satisfies SourceTextTests::run
+    crashes? Trap {
+    // Regression: 6-digit negative exponents (100001..=999999) previously exceeded
+    // `apply_exp`'s 100000 clamp threshold and flipped to +100000 (+Infinity).
+    let neg_100001: |flt|::ParsedFloat = |flt|::parse_float_span("1.0e-100001", 0, 11, true);
+    let neg_500000: |flt|::ParsedFloat = |flt|::parse_float_span("1.0e-500000", 0, 11, true);
+    let neg_999999: |flt|::ParsedFloat = |flt|::parse_float_span("1.0e-999999", 0, 11, true);
+    let neg_huge: |flt|::ParsedFloat = |flt|::parse_float_span("1.0e-10000000", 0, 13, true);
+    let neg_f32: |flt|::ParsedFloat = |flt|::parse_float_span("1.0e-100001f32", 0, 14, true);
+    let neg_f64: |flt|::ParsedFloat = |flt|::parse_float_span("1.0e-999999f64", 0, 14, false);
+    require_true(neg_100001.ok && neg_100001.is_f64 == 1 && neg_100001.bits == 0u64);
+    require_true(neg_500000.ok && neg_500000.is_f64 == 1 && neg_500000.bits == 0u64);
+    require_true(neg_999999.ok && neg_999999.is_f64 == 1 && neg_999999.bits == 0u64);
+    require_true(neg_huge.ok && neg_huge.is_f64 == 1 && neg_huge.bits == 0u64);
+    require_true(neg_f32.ok && neg_f32.is_f64 == 0 && neg_f32.bits == 0u64);
+    require_true(neg_f64.ok && neg_f64.is_f64 == 1 && neg_f64.bits == 0u64);
+
+    // Positive extreme exponents overflow cleanly to +Infinity.
+    let pos_100001: |flt|::ParsedFloat = |flt|::parse_float_span("1.0e+100001", 0, 11, true);
+    let pos_999999: |flt|::ParsedFloat = |flt|::parse_float_span("1.0e999999", 0, 10, true);
+    let pos_f32: |flt|::ParsedFloat = |flt|::parse_float_span("1.0e+100001f32", 0, 14, true);
+    let zero_pos: |flt|::ParsedFloat = |flt|::parse_float_span("0.0e+999999", 0, 11, true);
+    require_true(pos_100001.ok && pos_100001.is_f64 == 1 && pos_100001.bits == 9218868437227405312u64);
+    require_true(pos_999999.ok && pos_999999.is_f64 == 1 && pos_999999.bits == 9218868437227405312u64);
+    require_true(pos_f32.ok && pos_f32.is_f64 == 0 && pos_f32.bits == 2139095040u64);
+    require_true(zero_pos.ok && zero_pos.bits == 0u64);
+
+    // Subnormal boundaries and invalid exponent rejection controls.
+    let min_sub_f64: |flt|::ParsedFloat = |flt|::parse_float_span("5e-324", 0, 6, true);
+    let min_sub_f32: |flt|::ParsedFloat = |flt|::parse_float_span("1.4e-45f32", 0, 10, true);
+    let bad_exp: |flt|::ParsedFloat = |flt|::parse_float_span("1.0e-", 0, 5, true);
+    require_true(min_sub_f64.ok && min_sub_f64.bits == 1u64);
+    require_true(min_sub_f32.ok && min_sub_f32.is_f64 == 0 && min_sub_f32.bits == 1u64);
+    require_true(!bad_exp.ok);
     bufs.out[0u64] = 0u8;
 }

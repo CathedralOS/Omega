@@ -26,7 +26,7 @@ public machine parse_float_suffix_kind(
     start: u64,
     len: u64
 ) -> u8 {
-    transition len == 3 && start < 1000000000 && start + 3 <= source.length {
+    transition len == 3 && source.length >= 3 && start <= source.length - 3 {
         true -> match_three_byte_suffix(source, start),
         _ -> FLT_SUF_NONE
     }
@@ -35,7 +35,7 @@ public machine parse_float_suffix_kind(
         source: @[u8],
         start: u64
     ) -> u8
-        requires start < 1000000000, start + 3 <= source.length {
+        requires source.length >= 3, start <= source.length - 3 {
         let first_byte: u8 = source[start];
         let second_byte: u8 = source[start + 1];
         let third_byte: u8 = source[start + 2];
@@ -227,7 +227,7 @@ public machine parse_float_span(
                         let digit: i64 = (byte - 48) as i64;
                         let next_exp_value: i64 = match exp_value >= 0 && exp_value < 100000 {
                             true -> exp_value * 10 + digit,
-                            _ -> 100000
+                            _ -> 1000000
                         };
                         scan_exp(source, byte_index + 1, end, significand, exp10, trunc_nz, exp_negative, next_exp_value, true, want_f64)
                     },
@@ -268,13 +268,13 @@ public machine parse_float_span(
         suffix_kind: u8,
         want_f64: bool
     ) -> ParsedFloat {
-        let delta: i64 = match exp_negative && exp_value >= 0 && exp_value <= 100000 {
-            true -> (0 - exp_value),
-            _ ->
-                match exp_value >= 0 && exp_value <= 100000 {
-                    true -> exp_value,
-                    _ -> 100000
-                }
+        let clamped_exp: i64 = match exp_value >= 0 && exp_value <= 1000000 {
+            true -> exp_value,
+            _ -> 1000000
+        };
+        let delta: i64 = match exp_negative {
+            true -> (0 - clamped_exp),
+            _ -> clamped_exp
         };
         let total: i64 = match exp10 >= -1000000 && exp10 <= 1000000 {
             true -> (exp10 + delta),
