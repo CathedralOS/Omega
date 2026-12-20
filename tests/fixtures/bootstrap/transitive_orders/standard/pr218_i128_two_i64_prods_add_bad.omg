@@ -1,0 +1,6 @@
+machine bad_two_prods(a: i64, b: i64, c: i64, d: i64) -> i128 {
+    ((a as i128) * (b as i128)) + ((c as i128) * (d as i128))
+}
+public machine main() -> u8 {
+    42u8
+}

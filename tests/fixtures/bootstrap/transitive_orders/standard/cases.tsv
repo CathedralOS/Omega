@@ -1744,3 +1744,11 @@ pr217_widened_index_read_wrong_slice_bad	refuse	2	0	type_refs[arg_pool[pos + 1u6
 pr217_widened_index_read_weak_le_bad	refuse	2	0	type_refs[arg_pool[pos + 1u64] as u64]
 pr217_widened_index_read_mut_slice_bad	refuse	2	0	type_refs[arg_pool[pos + 1u64] as u64]
 pr217_widened_index_read_wrong_match_arm_bad	refuse	2	0	type_refs[arg_pool[pos + 1u64] as u64]
+pr218_i128_i64_mul_add_ok	exit	42
+pr218_field_var_sum_local_struct_fields_ok	exit	42
+pr218_i128_two_i64_prods_add_bad	refuse	2	0	+ ((c as i128)
+pr218_i128_prod_plus_i128_bad	refuse	2	0	+ ((lit as i128)
+pr218_i128_prod_plus_sum_i64_bad	refuse	2	0	+ ((lit as i128)
+pr218_field_var_sum_local_struct_missing_diff_bad	refuse	2	0	use_slice(cat, op.input_start, op.input_len)
+pr218_field_var_sum_local_struct_wrong_field_bad	refuse	2	0	use_slice(cat, op.input_start, op.other_len)
+pr218_field_var_sum_local_struct_wrong_limit_bad	refuse	2	0	use_slice(cat, op.input_start, op.input_len)
