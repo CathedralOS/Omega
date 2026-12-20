@@ -2,7 +2,7 @@
 
 The source checker, interpreter and native compiler must agree on the meaning of a [Psi program](../psi.rs). The [shared judgments](src/lib.rs) read its operations, types and declarations to answer questions about calls, references, completion and storage.
 
-[Descriptor inventories](src/descriptors/dataflow/dataflow.rs) use one walk for indexed and slice inputs. Each case payload keeps its case and field in the slot path. [Spin analysis](src/storage/synchronization/spin/spin.rs) propagates arguments along the successor edges supplied by Psi.
+[Descriptor inventories](src/descriptors/dataflow/dataflow.rs) use one walk for indexed and slice inputs. Each case payload keeps its case and field in the slot path.
 
 - The [predicate evaluator](closed-predicates/closed_predicates.rs) evaluates a closed predicate on concrete operands. Its numeric rules come from the [language's numeric laws](../../foundation/numerics/README.md).
 - [Content conservation](src/structural/content_transformations/content_transformations.rs) matches a provider's declared content equation, proves each machine's own equation on its normal returns, and checks the inputs and results recorded at boundary calls.
@@ -14,7 +14,7 @@ The source checker, interpreter and native compiler must agree on the meaning of
 - [Declared result lifetimes](src/references/declared_results/definition.rs) match each reference written in a boundary signature to the storage that holds it. A reference stored in the elements of an array or slice is one occurrence for the whole element family, whatever the element count.
 - [Boundary result completion](src/references/boundary_results.rs) validates the published lifetime frontier. An exact mutable input can carry the entire lifetime obligation of a matching root result when it is the sole anchor. A host must still establish the result's backing at completion.
 - [Storage bounds](storage-bounds/) compose activation requirements. [Default integer layouts](default-integer-layouts/default_integer_layouts.rs) give standalone integers and record fields their conventional storage geometry.
-- [Synchronization](src/storage/synchronization/synchronization.rs) derives atomic retry conditions from machine bodies and checks calls on private storage using the selected entry’s scalar requirements.
+- [Synchronization](src/storage/synchronization/synchronization.rs) combines [linear token snapshots](src/storage/synchronization/linear/linear.rs) from the selected entry, component providers and interrupt handlers. The [Token-Wait DAG](src/storage/synchronization/sync_model/token_wait_dag.rs) checks live tokens and rejects cyclic waits.
 - [Work accounting](work/) assigns costs to executed operations and taken edges.
 - [Module analyses](src/supply/module_analyses/module_analyses.rs) are the one per-module entry point. `ModuleAnalyses::new` builds a module's machine lookup, type index and descriptor rows once, so later closures over the same module reuse them. A closure that reaches a dynamic call still gets rows adapted against that closure alone. The bundle also keeps the borrowed-storage callee summaries, call fences and type permissions that every affine walk from `ModuleAnalyses::affine` and every `reference_ends::candidates_in` shares, so a caller holds no separate summary table. `MachineAffine::new` walks one machine alone. The remaining free `terminal_*graph*` functions build a bundle for one closure; they stay only while the wire, interpreter and native callers still use them.
 
