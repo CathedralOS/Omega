@@ -69,6 +69,34 @@ fn native_library_rejects_relative_paths_and_finds_known_exports() {
 }
 
 #[test]
+#[cfg(any(target_os = "macos", windows))]
+fn desktop_queries_keep_clipboard_permission_separate() {
+    let build = include_str!("../../fixtures/window_desktop/run/native/build.omg");
+    let main = include_str!("../../fixtures/window_desktop/run/native/main.omg");
+    let directory = program::project::stage("desktop", &[("build.omg", build), ("main.omg", main)]);
+    let result = program::project::build_and_run(directory.path(), &["build.omg"]);
+    assert!(result.status.success(), "{result:?}");
+
+    let restricted = build
+        .replace("BoundaryServiceReference; 4", "BoundaryServiceReference; 3")
+        .replace("Build::service::<|desktop|::ClipboardRead>(builder),", "");
+    let denied = program::project::stage(
+        "desktop-denied",
+        &[("build.omg", &restricted), ("main.omg", main)],
+    );
+    let output = omega_cmd(denied.path())
+        .args(["build", "build.omg"])
+        .output()
+        .unwrap();
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success()
+            && diagnostic.contains("exceeds its reach ceiling with service `ClipboardRead`"),
+        "{output:?}"
+    );
+}
+
+#[test]
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn directory_change_wakes_after_idle_probe_and_stays_signalled() {
     let build = include_str!("../../fixtures/filesystem/run/directory_changes/build.omg");

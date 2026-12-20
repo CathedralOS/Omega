@@ -6,7 +6,7 @@ Use the platform directory directly when you need a native API.
 
 | Service | Public interface | Native implementation |
 | --- | --- | --- |
-| Files and directories | [Filesystem](filesystem/filesystem.omg), [paths](filesystem/filesystem_host.omg) [file mappings](filesystem/mapping.omg) and [directory changes](filesystem/watch.omg) | [POSIX adapter](filesystem/platforms/posix/filesystem_adapter.omg), [Windows operations](filesystem/platforms/windows/raw/README.md) |
+| Files and directories | [Filesystem](filesystem/filesystem.omg), [paths](filesystem/filesystem_host.omg), [file mappings](filesystem/mapping.omg) and [directory changes](filesystem/watch.omg) | [POSIX adapter](filesystem/platforms/posix/filesystem_adapter.omg), [Windows operations](filesystem/platforms/windows/raw/README.md) |
 | Random bytes | [Random](random/random.omg) | [Linux](random/platforms/linux/random.omg), [macOS](random/platforms/darwin/random.omg), [Windows](random/platforms/windows/random.omg) |
 | Network | [Streams and datagrams](network/network.omg), [socket readiness](network/readiness.omg) | [Linux bindings](network/platforms/linux/bindings.omg), [Winsock bindings](network/platforms/windows/bindings.omg) |
 | Child processes | [Spawn, pipes and wait](console_process/console_process.omg) | [POSIX](console_process/platforms/posix/console_process_adapter.omg), [Windows](console_process/platforms/windows/console_process_native.omg) |
@@ -38,6 +38,20 @@ Build bindings. Shared Unix code lives under `platforms/posix/`. Follow the
 imports for CPU-specific files, such as the [Linux x86-64 entry](entry/platforms/linux/x86_64/entry.omg).
 
 [Source libraries](../README.md)
+
+### Primary display and clipboard
+
+On Windows and macOS, [Desktop](window/desktop.omg) reports the native
+primary display dimensions (not window bounds) under `WindowManagement`.
+Windows follows the process's DPI context. Zero means unavailable.
+
+`ClipboardRead` and `ClipboardWrite` are separate permissions. Read into a
+nonempty caller buffer; the result is the UTF-8 byte count without a terminator
+or a negative value on failure. Write nonempty, NUL-free UTF-8. Supply the
+owning HWND on Windows (zero is rejected); macOS ignores this parameter and
+uses the first general pasteboard item's UTF-8 plain text flavor. Call on
+the UI thread. A failed publication after clearing can leave the clipboard
+empty. Linux clipboard and display protocols are window-system concerns.
 
 ### Loading a native library
 
