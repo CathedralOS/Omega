@@ -136,8 +136,14 @@ impl<'input> SideTableTyper<'input> {
         fallback_span: SourceSpan,
         depth: u8,
     ) -> bool {
-        if depth > 12 || !expected_ref.is_valid() || !actual_ref.is_valid() {
-            return true;
+        if depth > 12 {
+            return false;
+        }
+        match (expected_ref.is_valid(), actual_ref.is_valid()) {
+            (false, false) => return true,
+            (false, true) => return !self.type_ref_has_domain_constraint(actual_ref, depth + 1),
+            (true, false) => return !self.type_ref_has_domain_constraint(expected_ref, depth + 1),
+            (true, true) => {}
         }
         match (
             self.ast.type_references.type_reference(expected_ref),
@@ -186,9 +192,13 @@ impl<'input> SideTableTyper<'input> {
                             substitute_type(&mut self.typed.type_pool, ty, trait_bindings)
                         });
                         let act_ty = self.lower_type_reference(aa, fallback_span);
-                        if let (Some(e), Some(a)) = (exp_ty, act_ty)
-                            && !self.types_compatible_for_conformance(e, a, 0)
-                        {
+                        let Some(e) = exp_ty else {
+                            return false;
+                        };
+                        let Some(a) = act_ty else {
+                            return false;
+                        };
+                        if !self.types_compatible_for_conformance(e, a, 0) {
                             return false;
                         }
                     }
@@ -224,7 +234,7 @@ impl<'input> SideTableTyper<'input> {
                     .type_reference_handles(*act_args)
                     .to_vec();
                 if exp_vec.len() != act_vec.len() {
-                    return true;
+                    return false;
                 }
                 exp_vec.into_iter().zip(act_vec).all(|(e, a)| {
                     self.type_ref_domains_compatible(e, a, trait_bindings, fallback_span, depth + 1)
@@ -268,7 +278,90 @@ impl<'input> SideTableTyper<'input> {
                 fallback_span,
                 depth + 1,
             ),
-            _ => true,
+            (
+                TypeReferenceNode::Named(_)
+                | TypeReferenceNode::Unit
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_),
+                TypeReferenceNode::Named(_)
+                | TypeReferenceNode::Unit
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_),
+            ) => true,
+            (
+                TypeReferenceNode::Named(_)
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_),
+                _,
+            ) => !self.type_ref_has_domain_constraint(actual_ref, depth + 1),
+            (
+                _,
+                TypeReferenceNode::Named(_)
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_),
+            ) => !self.type_ref_has_domain_constraint(expected_ref, depth + 1),
+            (TypeReferenceNode::Callable { .. }, TypeReferenceNode::Callable { .. }) => {
+                !self.type_ref_has_domain_constraint(expected_ref, depth + 1)
+                    && !self.type_ref_has_domain_constraint(actual_ref, depth + 1)
+            }
+            (
+                TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Generic { .. }
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::Unit
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::ConstExpression(_),
+                _,
+            ) => false,
+        }
+    }
+
+    fn type_ref_has_domain_constraint(&self, type_ref: TypeReferenceHandle, depth: u8) -> bool {
+        if depth > 12 || !type_ref.is_valid() {
+            return true;
+        }
+        match self.ast.type_references.type_reference(type_ref) {
+            TypeReferenceNode::Constrained { .. } => true,
+            TypeReferenceNode::Reference { referee, .. } => {
+                self.type_ref_has_domain_constraint(*referee, depth + 1)
+            }
+            TypeReferenceNode::Slice { element_type }
+            | TypeReferenceNode::FixedArray { element_type, .. } => {
+                self.type_ref_has_domain_constraint(*element_type, depth + 1)
+            }
+            TypeReferenceNode::Generic { arguments, .. } => self
+                .ast
+                .type_references
+                .type_reference_handles(*arguments)
+                .iter()
+                .any(|&arg| self.type_ref_has_domain_constraint(arg, depth + 1)),
+            TypeReferenceNode::Callable { signature } => {
+                let sig = self.ast.items.state_signature(*signature);
+                let param_has_constraint = self
+                    .ast
+                    .items
+                    .state_parameters(sig.parameters)
+                    .iter()
+                    .any(|&param| {
+                        let parameter = self.ast.items.state_parameter(param);
+                        self.type_ref_has_domain_constraint(parameter.type_reference, depth + 1)
+                    });
+                param_has_constraint
+                    || (sig.return_type.is_valid()
+                        && self.type_ref_has_domain_constraint(sig.return_type, depth + 1))
+            }
+            TypeReferenceNode::Named(_)
+            | TypeReferenceNode::Unit
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_) => false,
         }
     }
 

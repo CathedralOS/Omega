@@ -467,18 +467,25 @@ pub fn reference_source_projection_accessible<'types>(
                             _ => None,
                         })
                     });
-                if let Some(
-                    ByteSequenceCarrier::BorrowedView {
-                        access: Some(access),
+                match carrier {
+                    Some(
+                        ByteSequenceCarrier::BorrowedView {
+                            access: Some(access),
+                        }
+                        | ByteSequenceCarrier::BoundedView {
+                            access: Some(access),
+                            ..
+                        },
+                    ) if !requested.admits_referent(access) => return false,
+                    Some(
+                        ByteSequenceCarrier::BorrowedView { access: None }
+                        | ByteSequenceCarrier::BoundedView { access: None, .. },
+                    ) if position != region_start
+                        && requested != StructuralAccess::SharedBorrow =>
+                    {
+                        return false;
                     }
-                    | ByteSequenceCarrier::BoundedView {
-                        access: Some(access),
-                        ..
-                    },
-                ) = carrier
-                    && !requested.admits_referent(access)
-                {
-                    return false;
+                    _ => {}
                 }
             }
             _ => {}

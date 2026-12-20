@@ -69,7 +69,8 @@ fn store_width(kind: Kind) -> Result<u8, Error> {
         Kind::Load8 { .. } => Ok(1),
         Kind::Load16 { .. } => Ok(2),
         Kind::Load32 { .. } => Ok(4),
-        _ => Ok(8),
+        Kind::Load64 { .. } | Kind::AddressOffset { .. } => Ok(8),
+        _ => Err(Error::AlternativeMismatch),
     }
 }
 
