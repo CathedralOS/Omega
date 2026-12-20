@@ -608,3 +608,29 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
         }
     }
 }
+
+public machine test_direct_call_does_not_hide_later_effects(
+    workspace: @mutable TestWorkspace
+)
+    satisfies AnalysisTests::run
+    crashes? Trap {
+    prepare_call(workspace);
+    workspace.program.inst_count = 2;
+    workspace.program.blocks[0].inst_count = 2;
+    workspace.program.insts[1].op = |lowered|::OP_ADD;
+    workspace.program.insts[1].imm_u64 = 3;
+    require_one_crash_clause(workspace, "machine helper() crashes? Trap { }");
+    workspace.program.insts[1].op = |lowered|::OP_INDIRECT_CALL;
+    require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
+}
+
+public machine test_marker_scan_continues_after_unmarked_calls(
+    workspace: @mutable TestWorkspace
+)
+    satisfies AnalysisTests::run
+    crashes? Trap {
+    prepare_helper(workspace);
+    let program_text: @[u8] = "machine helper() { }\nmachine caller() blocks? { helper(); blocks? helper(); }";
+    let outcome: |analysis|::Outcome = plan_marker(workspace, program_text, |source|::REWRITE_MASK_CALL_MARKERS, 1);
+    require_replacement(workspace, outcome, 1, "machine helper() { }\nmachine caller() blocks? { helper(); helper(); }");
+}

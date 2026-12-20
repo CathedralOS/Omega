@@ -49,7 +49,7 @@ machine scan(
             let next: u64 = match roots.tables.expressions.nodes[offset] {
                 |values|::ExpressionNode::Call { value } -> {
                     let decision: |analysis|::CallMarkerStripDecision = select_markers(roots, resolved, table, nodes, resolved.expr_syms[offset], value);
-                    transition decision.emit {
+                    match decision.emit {
                         false -> count,
                         true -> {
                             let target: |spans|::SyntaxSpan = value.target.source_span.span;
