@@ -78,6 +78,9 @@ public machine test_vocabulary_and_round_trip(
     require_true(!|osel|::psi_opt_is_valid_tag(0u8));
     require_true(!|osel|::psi_opt_is_valid_tag(10u8));
 
+    require_true(|osel|::psi_opt_bit(|osel|::PSI_OPT_SCCP) != 0u16);
+    require_true(|osel|::psi_opt_bit(255u8) == 0u16);
+
     // Empty selection round-trip and canonical identity.
     let empty: |osel|::PsiOptimizationSelections = |osel|::psi_opt_sel_empty();
     require_true(|osel|::psi_opt_sel_is_empty(empty));

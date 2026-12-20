@@ -325,6 +325,10 @@ public machine test_write_frame_path_prefix_minimization_and_compose_target(
 )
     satisfies EffectContractsTests::run
     crashes? Trap {
+    let root_path: |wf|::WritePath = |wf|::empty_path(1);
+    require_true(|wf|::path_covers(root_path, root_path));
+    require_true(!|wf|::path_covers(root_path, |wf|::empty_path(2)));
+
     // Input paths: (0, [1, 2]), (1, [3]), (0, [1]), (0, [2]), (0, [1, 2])
     // Expected normalized: (0, [1]), (0, [2]), (1, [3]) — (0, [1, 2]) absorbed by (0, [1])!
     bufs.paths[0u64] = mk_path2(0u32, 1u32, 2u32);

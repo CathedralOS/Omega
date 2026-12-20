@@ -1,0 +1,64 @@
+use runtime_semantics.omg as runtime;
+
+public trait RuntimeSemanticsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool
+)
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_source_borrow_limits_reborrow()
+    satisfies RuntimeSemanticsTests::run
+    crashes? Trap {
+    let shared: u8 = |runtime|::ACCESS_SHARED_BORROW;
+    let exclusive: u8 = |runtime|::ACCESS_MUTABLE_BORROW;
+    check(|runtime|::borrow_admitted(shared, shared));
+    check(|runtime|::borrow_admitted(shared, exclusive));
+    check(|runtime|::borrow_admitted(exclusive, exclusive));
+    check(!|runtime|::borrow_admitted(exclusive, shared));
+    check(!|runtime|::borrow_admitted(|runtime|::ACCESS_OWNED, exclusive));
+    check(!|runtime|::borrow_admitted(shared, 255));
+}
+
+public machine test_byte_access_respects_window_and_width()
+    satisfies RuntimeSemanticsTests::run
+    crashes? Trap {
+    let limit: u64 = 18446744073709551615u64;
+    check(|runtime|::subslice_in_bounds(8, 8, 8));
+    check(!|runtime|::subslice_in_bounds(7, 6, 8));
+    check(!|runtime|::subslice_in_bounds(7, 9, 8));
+    check(|runtime|::byte_access_in_bounds(1, 7, 8));
+    check(!|runtime|::byte_access_in_bounds(1, 8, 8));
+    check(|runtime|::byte_access_in_bounds(4, 4, 8));
+    check(!|runtime|::byte_access_in_bounds(2, 4, 8));
+    check(|runtime|::byte_access_in_bounds(8, limit - 8, limit));
+    check(!|runtime|::byte_access_in_bounds(8, limit - 7, limit));
+    check(|runtime|::byte_carrier_fits_at(4, 4, 8));
+    check(!|runtime|::byte_carrier_fits_at(4, limit, limit));
+}
+
+public machine test_storage_width_and_write_width()
+    satisfies RuntimeSemanticsTests::run
+    crashes? Trap {
+    check(|runtime|::leaf_scalar_byte_width(|runtime|::LEAF_BOOL, 1) == 1);
+    check(|runtime|::leaf_scalar_byte_width(|runtime|::LEAF_BOUNDED_INT, 16) == 2);
+    check(|runtime|::leaf_scalar_byte_width(|runtime|::LEAF_INT, 13) == 0);
+    check(|runtime|::leaf_scalar_byte_width(|runtime|::LEAF_OTHER, 64) == 0);
+    check(|runtime|::byte_write_width(true, false, 8) == 1);
+    check(|runtime|::byte_write_width(true, false, 32) == 4);
+    check(|runtime|::byte_write_width(true, false, 64) == 8);
+    check(|runtime|::byte_write_width(false, false, 32) == 0);
+    check(|runtime|::byte_write_width(true, true, 32) == 0);
+    check(|runtime|::byte_write_width(true, false, 16) == 0);
+    check(|runtime|::byte_write_width(true, false, 65544) == 0);
+}
