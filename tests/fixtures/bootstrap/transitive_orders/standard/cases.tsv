@@ -1984,3 +1984,6 @@ signed128-over	refuse	2	0	endpoint(18446744073709551616i128)
 signed128-sibling	refuse	2	0	endpoint(range.minimum)
 signed128-negate-min	refuse	2	0	- value) as u64
 signed128-too-wide	refuse	2	0	(0i128 - value) as u64
+pr319_widened_sum_and_slice_lit_set_ok	exit	42
+pr319_widened_sum_too_high_bad	refuse	2	0	+ p.right,
+pr319_slice_lit_set_wrong_len_bad	refuse	2	0	need_page(@buf[..]) == 6u64

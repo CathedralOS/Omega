@@ -1912,6 +1912,13 @@ machine OmegaScalarCompiler::prove_call_bounds(
         transition bound.field >= 0 {
             true -> proved_order(index, self.prove_record_arg_literal_set(source, state_index, before,
                 argument, bound.offset, bound.field, lit_first, lit_count, guard, truth))
+            _ -> literal_set_scalar_or_slice(index, bound, argument, lit_first, lit_count)
+        }
+    }
+    machine literal_set_scalar_or_slice(index: i32, bound: OmegaEntryBound, argument: i32, lit_first: i32, lit_count: i32) {
+        transition bound.offset == 8 {
+            true -> proved_order(index, self.prove_slice_literal_set(source, state_index, before,
+                argument, lit_first, lit_count, guard, truth))
             _ -> proved_order(index, self.prove_literal_set(source, state_index, before,
                 argument, lit_first, lit_count, guard, truth))
         }
@@ -4587,6 +4594,12 @@ machine OmegaScalarCompiler::decode_literal_disjunction(
     }
     machine try_cond() {
         transition self.decode_conditional_order(source, state_index, row, site) {
+            1 -> 1
+            _ -> try_slice_lit()
+        }
+    }
+    machine try_slice_lit() {
+        transition self.decode_slice_literal_disjunction(source, state_index, row) {
             1 -> 1
             _ -> fail()
         }
@@ -11509,8 +11522,48 @@ machine OmegaScalarCompiler::expr_is_slice_minus(@mutable self, esrc: i32, slice
         }
     }
     machine check_sub(brow: OmegaBinaryExpressionSyntax) {
-        return (self.slice_length_operand(brow.left, slice_slot) == 1) &&
-            (self.same_scalar_expr(brow.right, sub_expr) == 1);
+        transition (self.slice_length_operand(brow.left, slice_slot) == 1) &&
+            (self.same_scalar_expr(brow.right, sub_expr) == 1) {
+            true -> 1
+            _ -> check_nested_sub(brow)
+        }
+    }
+    // Match `((slice.length - x) - k)` against `x + k` when both subtractions
+    // and the addition are already verified exact over natural numbers.
+    machine check_nested_sub(brow: OmegaBinaryExpressionSyntax) {
+        let inner: i32 = self.immutable_value_source(brow.left);
+        let ssrc: i32 = self.immutable_value_source(sub_expr);
+        let k_right: i32 = self.interval_literal(brow.right);
+        transition (k_right >= 0) && (inner >= 0) && (ssrc >= 0) {
+            true -> check_nested_inner(inner, ssrc, k_right)
+            _ -> 0
+        }
+    }
+    machine check_nested_inner(inner: i32, ssrc: i32, k_right: i32) {
+        transition self.value_kinds[inner] {
+            OmegaCheckedValueKind::ExactSubtraction -> check_nested_add(
+                self.parser.binary_expressions[self.value_payloads[inner]], ssrc, k_right)
+            _ -> 0
+        }
+    }
+    machine check_nested_add(irow: OmegaBinaryExpressionSyntax, ssrc: i32, k_right: i32) {
+        transition self.value_kinds[ssrc] {
+            OmegaCheckedValueKind::ExactAddition -> check_nested_match(irow,
+                self.parser.binary_expressions[self.value_payloads[ssrc]], k_right)
+            _ -> 0
+        }
+    }
+    machine check_nested_match(irow: OmegaBinaryExpressionSyntax, arow: OmegaBinaryExpressionSyntax, k_right: i32) {
+        transition self.slice_length_operand(irow.left, slice_slot) == 1 {
+            true -> check_nested_pair(irow.right, arow, k_right)
+            _ -> 0
+        }
+    }
+    machine check_nested_pair(x_sub: i32, arow: OmegaBinaryExpressionSyntax, k_right: i32) {
+        transition (self.same_scalar_expr(x_sub, arow.left) == 1) && (self.interval_literal(arow.right) == k_right) {
+            true -> 1
+            _ -> (self.same_scalar_expr(x_sub, arow.right) == 1) && (self.interval_literal(arow.left) == k_right)
+        }
     }
 }
 
@@ -11549,6 +11602,7 @@ machine OmegaScalarCompiler::guard_proves_le_slice_minus(
             OmegaBinaryOperatorKind::Less -> match_le(brow.left, brow.right)
             OmegaBinaryOperatorKind::GreaterEqual -> match_le(brow.right, brow.left)
             OmegaBinaryOperatorKind::Greater -> match_le(brow.right, brow.left)
+            OmegaBinaryOperatorKind::Equal -> match_eq(brow.left, brow.right)
             _ -> 0
         }
     }
@@ -11562,6 +11616,14 @@ machine OmegaScalarCompiler::guard_proves_le_slice_minus(
             OmegaBinaryOperatorKind::Less -> match_le(brow.right, brow.left)
             OmegaBinaryOperatorKind::LessEqual -> match_le(brow.right, brow.left)
             _ -> 0
+        }
+    }
+    machine match_eq(a: i32, b: i32) {
+        transition ((self.same_scalar_expr(a, val_expr) == 1) ||
+                (self.exact_add_contains_expr(a, val_expr, 4) == 1)) &&
+            (self.expr_is_slice_minus(self.immutable_value_source(b), slice_slot, sub_expr) == 1) {
+            true -> 1
+            _ -> match_le(b, a)
         }
     }
     machine match_le(lo: i32, hi: i32) {
@@ -14707,5 +14769,213 @@ machine OmegaScalarCompiler::guard_proves_add_le_slice_minus(
     machine match_add_pair(row: OmegaBinaryExpressionSyntax) {
         return ((self.same_scalar_expr(row.left, x_expr) == 1) && (self.same_scalar_expr(row.right, y_expr) == 1)) ||
             ((self.same_scalar_expr(row.left, y_expr) == 1) && (self.same_scalar_expr(row.right, x_expr) == 1));
+    }
+}
+
+// Decode `slice.length == C1 || slice.length == C2 || ...` on an entry slice
+// parameter into an exact LiteralSet entry bound at offset 8.
+machine OmegaScalarCompiler::decode_slice_literal_disjunction(
+    @mutable self, source: @[u8], state_index: i32, row: OmegaBinaryExpressionSyntax
+) -> i32 {
+    let start: i32 = self.entry_literal_total;
+    transition self.bound_total < 16384 {
+        true -> first_leaf(start, row.left)
+        _ -> 0
+    }
+    machine first_leaf(start: i32, expr: i32) {
+        transition expr >= 0 {
+            true -> first_kind(start, self.parser.expressions[expr])
+            _ -> rollback(start)
+        }
+    }
+    machine first_kind(start: i32, node: OmegaExpressionSyntax) {
+        transition node.kind {
+            OmegaExpressionKind::Binary -> first_op(start, self.parser.binary_expressions[node.payload0])
+            _ -> rollback(start)
+        }
+    }
+    machine first_op(start: i32, b: OmegaBinaryExpressionSyntax) {
+        transition b.operator {
+            OmegaBinaryOperatorKind::Or -> first_leaf(start, b.left)
+            OmegaBinaryOperatorKind::Equal -> probe_side(start, b.left, b.right, 1)
+            _ -> rollback(start)
+        }
+    }
+    machine probe_side(start: i32, slice_expr: i32, lit_expr: i32, retry: i32) {
+        let slot: i32 = self.slice_length_cell(source, state_index, 0, slice_expr);
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (slot >= first) && (slot - first < self.state_parameter_count(state_index)) {
+            true -> collect_both(start, slot)
+            _ -> probe_retry(start, slice_expr, lit_expr, retry)
+        }
+    }
+    machine probe_retry(start: i32, slice_expr: i32, lit_expr: i32, retry: i32) {
+        transition retry {
+            1 -> probe_side(start, lit_expr, slice_expr, 0)
+            _ -> rollback(start)
+        }
+    }
+    machine collect_both(start: i32, slot: i32) {
+        transition (self.collect_slice_literal_disjunction(source, state_index, row.left, slot, 32) == 1) &&
+            (self.collect_slice_literal_disjunction(source, state_index, row.right, slot, 32) == 1) &&
+            (self.entry_literal_total - start >= 2) {
+            true -> hull(start, slot, start + 1, self.entry_literal_values[start], self.entry_literal_values[start])
+            _ -> rollback(start)
+        }
+    }
+    machine hull(start: i32, slot: i32, cursor: i32, minimum: i32, maximum: i32) {
+        transition cursor < self.entry_literal_total {
+            true -> hull_step(start, slot, cursor, minimum, maximum, self.entry_literal_values[cursor])
+            _ -> retain(start, slot, minimum, maximum, self.entry_literal_total - start)
+        }
+    }
+    machine hull_step(start: i32, slot: i32, cursor: i32, minimum: i32, maximum: i32, value: i32) {
+        transition value < minimum {
+            true -> hull(start, slot, cursor + 1, value, maximum)
+            _ -> hull_max(start, slot, cursor, minimum, maximum, value)
+        }
+    }
+    machine hull_max(start: i32, slot: i32, cursor: i32, minimum: i32, maximum: i32, value: i32) {
+        transition value > maximum {
+            true -> hull(start, slot, cursor + 1, minimum, value)
+            _ -> hull(start, slot, cursor + 1, minimum, maximum)
+        }
+    }
+    machine retain(start: i32, slot: i32, minimum: i32, maximum: i32, count: i32) {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::LiteralSet(start, count);
+        self.entry_bounds[self.bound_total].root = slot;
+        self.entry_bounds[self.bound_total].offset = 8;
+        self.entry_bounds[self.bound_total].field = -1;
+        self.entry_bounds[self.bound_total].minimum = minimum;
+        self.entry_bounds[self.bound_total].maximum = maximum;
+        self.bound_total = self.bound_total + 1;
+        return 1;
+    }
+    machine rollback(start: i32) {
+        self.entry_literal_total = start;
+        return 0;
+    }
+}
+
+machine OmegaScalarCompiler::collect_slice_literal_disjunction(
+    @mutable self, source: @[u8], state_index: i32, expr: i32, expected_slot: i32, depth: i32
+) -> i32 {
+    transition (expr >= 0) && (depth > 0) {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.parser.expressions[expr].kind {
+            OmegaExpressionKind::Binary -> op(self.parser.binary_expressions[self.parser.expressions[expr].payload0])
+            _ -> 0
+        }
+    }
+    machine op(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Or -> (self.collect_slice_literal_disjunction(source, state_index, row.left, expected_slot, depth - 1) == 1) &&
+                (self.collect_slice_literal_disjunction(source, state_index, row.right, expected_slot, depth - 1) == 1)
+            OmegaBinaryOperatorKind::Equal -> leaf_side(row.left, row.right, 1)
+            _ -> 0
+        }
+    }
+    machine leaf_side(slice_expr: i32, lit_expr: i32, retry: i32) {
+        transition (self.slice_length_cell(source, state_index, 0, slice_expr) == expected_slot) &&
+            (self.entry_literal_total < 4096) {
+            true -> lit_kind(lit_expr)
+            _ -> leaf_retry(slice_expr, lit_expr, retry)
+        }
+    }
+    machine leaf_retry(slice_expr: i32, lit_expr: i32, retry: i32) {
+        transition retry {
+            1 -> leaf_side(lit_expr, slice_expr, 0)
+            _ -> 0
+        }
+    }
+    machine lit_kind(lit: i32) {
+        transition self.parser.expressions[lit].kind {
+            OmegaExpressionKind::Integer -> scan_lit(lit)
+            _ -> 0
+        }
+    }
+    machine scan_lit(lit: i32) {
+        self.scan_integer(source, self.parser.expressions[lit], 64);
+        transition (self.literal_status == 1) && (self.literal_value >= 0) && (self.literal_high == 0) {
+            true -> push_lit(self.literal_value)
+            _ -> 0
+        }
+    }
+    machine push_lit(value: i32) {
+        self.entry_literal_values[self.entry_literal_total] = value;
+        self.entry_literal_total = self.entry_literal_total + 1;
+        return 1;
+    }
+}
+
+machine OmegaScalarCompiler::prove_slice_literal_set(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    argument: i32, dst_first: i32, dst_count: i32, guard: i32, truth: i32
+) -> i32 {
+    let known: i32 = self.checked_known_slice_length(argument);
+    transition known >= 0 {
+        true -> check_known(known, 0)
+        _ -> check_slot(self.slice_descriptor_slot(argument))
+    }
+    machine check_known(k: i32, idx: i32) {
+        transition idx < dst_count {
+            true -> check_known_item(k, idx, self.entry_literal_values[dst_first + idx])
+            _ -> check_slot(self.slice_descriptor_slot(argument))
+        }
+    }
+    machine check_known_item(k: i32, idx: i32, v: i32) {
+        transition k == v {
+            true -> 1
+            _ -> check_known(k, idx + 1)
+        }
+    }
+    machine check_slot(slot: i32) {
+        transition (slot >= 0) && (self.immutable_slice_length_cell(state_index, slot, 8, -1) == 1) {
+            true -> check_slot_member(slot, 0)
+            _ -> 0
+        }
+    }
+    machine check_slot_member(slot: i32, idx: i32) {
+        transition idx < dst_count {
+            true -> test_slot_member(slot, idx, self.entry_literal_values[dst_first + idx])
+            _ -> check_slot_guard(slot)
+        }
+    }
+    machine test_slot_member(slot: i32, idx: i32, val: i32) {
+        transition self.prove_place_bound(source, state_index, before, slot, 8, -1, 64, val, val, guard, truth) {
+            1 -> 1
+            _ -> check_slot_member(slot, idx + 1)
+        }
+    }
+    machine check_slot_guard(slot: i32) {
+        transition (self.guard_implies(OmegaGuardGoal::LiteralSet(slot, 8, dst_first, dst_count), guard, truth) == 1) ||
+            (self.statement_arm_goal(state_index, before, slot, 8, -1, 64,
+                OmegaGuardGoal::LiteralSet(slot, 8, dst_first, dst_count)) == 1) {
+            true -> 1
+            _ -> check_slot_entry(slot, self.bound_first[state_index])
+        }
+    }
+    machine check_slot_entry(slot: i32, bidx: i32) {
+        transition bidx < self.bound_first[state_index] + self.bound_count[state_index] {
+            true -> check_slot_entry_row(slot, bidx, self.entry_bounds[bidx])
+            _ -> 0
+        }
+    }
+    machine check_slot_entry_row(slot: i32, bidx: i32, b: OmegaEntryBound) {
+        transition b.kind {
+            OmegaEntryBoundKind::LiteralSet{src_first, src_count} ->
+                check_slot_subset(slot, bidx, b, src_first, src_count)
+            _ -> check_slot_entry(slot, bidx + 1)
+        }
+    }
+    machine check_slot_subset(slot: i32, bidx: i32, b: OmegaEntryBound, src_first: i32, src_count: i32) {
+        transition (b.root == slot) && (b.offset == 8) && (b.field < 0) &&
+            (self.literal_set_subset(src_first, src_count, dst_first, dst_count) == 1) {
+            true -> 1
+            _ -> check_slot_entry(slot, bidx + 1)
+        }
     }
 }

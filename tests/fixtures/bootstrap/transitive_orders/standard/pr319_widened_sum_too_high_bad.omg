@@ -1,0 +1,18 @@
+data Pair [copy] {
+    left: u16;
+    right: u16;
+}
+
+machine sum_u16_bad(p: Pair) -> u16 {
+    match (p.left as u64) + (p.right as u64) <= 65536u64 {
+        true -> p.left + p.right,
+        _ -> 65535u16
+    }
+}
+
+public machine main() -> u8 {
+    match sum_u16_bad(Pair { left: 40000u16, right: 25536u16 }) == 0u16 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
