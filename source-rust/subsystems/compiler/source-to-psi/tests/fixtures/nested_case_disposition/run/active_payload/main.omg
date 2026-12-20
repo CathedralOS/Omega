@@ -1,0 +1,46 @@
+data Ticket [linear] {
+    number: u64;
+}
+
+data Outcome {
+    case Issued(ticket: Ticket);
+    case Missing;
+}
+
+data Envelope {
+    outcome: Outcome;
+    priority: u64;
+}
+
+machine consume(
+    ticket: Ticket
+) -> u64 {
+    let Ticket { number } = move ticket;
+    number
+}
+
+machine finish(
+    envelope: Envelope
+) -> u64 {
+    transition envelope.outcome {
+        Outcome::Issued { ticket } -> consume(move ticket),
+        Outcome::Missing -> 0
+    }
+}
+
+machine main()
+    crashes? Trap {
+    let empty: Envelope = Envelope { outcome: Outcome::Missing, priority: 1 };
+    let full: Envelope = Envelope {
+        outcome: Outcome::Issued { ticket: Ticket { number: 29 } },
+        priority: 2
+    };
+    let missing: u64 = finish(move empty);
+    let issued: u64 = finish(move full);
+    transition missing == 0 && issued == 29 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}

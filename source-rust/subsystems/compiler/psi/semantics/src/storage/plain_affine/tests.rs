@@ -4032,6 +4032,36 @@ fn affine_type_parameter_allows_template_discard_while_linear_type_parameter_ref
     ));
 }
 
+fn prepared_dispositions(types: &[StructuralTypeDeclaration]) -> Vec<Option<bool>> {
+    let mut rows = vec![None; types.len()];
+    prepare_disposition(
+        types,
+        None,
+        id(1),
+        &mut rows,
+        &mut vec![permissions::DispositionState::default(); types.len()],
+    )
+    .unwrap();
+    rows
+}
+
+#[test]
+fn trivial_fields_cannot_authorize_discard_of_an_intact_transfer_only_record() {
+    let mut types = reconvergence_types();
+    types[0].no_code_affine_cleanup = false;
+    types[0].descriptor_cleanup = false;
+    let type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let mut analysis = owned_analysis(&type_index);
+    analysis.dispositions = prepared_dispositions(&types);
+    assert!(matches!(
+        analysis.dispose(id(1), &Region::new(true), 4),
+        Err(Error::Violation {
+            detail: "normal edge cannot implicitly dispose storage without an authorized disposition",
+            ..
+        })
+    ));
+}
+
 #[test]
 fn affine_type_parameter_component_allows_residual_discard_while_linear_component_refuses() {
     let mut types = reconvergence_types();
@@ -4044,16 +4074,7 @@ fn affine_type_parameter_component_allows_residual_discard_while_linear_componen
 
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut analysis = owned_analysis(&analysis_type_index);
-    analysis.dispositions = vec![Some(
-        prepare_disposition(
-            &types,
-            None,
-            id(1),
-            &mut vec![None; types.len()],
-            &mut vec![permissions::DispositionState::default(); types.len()],
-        )
-        .unwrap(),
-    )];
+    analysis.dispositions = prepared_dispositions(&types);
     assert_eq!(
         analysis.dispose(id(1), &Region::new(true), 4).unwrap(),
         vec![
@@ -4078,16 +4099,7 @@ fn affine_type_parameter_component_allows_residual_discard_while_linear_componen
     types[1].multiplicity = terminal_psi::StructuralMultiplicity::Linear;
     let linear_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut linear = owned_analysis(&linear_type_index);
-    linear.dispositions = vec![Some(
-        prepare_disposition(
-            &types,
-            None,
-            id(1),
-            &mut vec![None; types.len()],
-            &mut vec![permissions::DispositionState::default(); types.len()],
-        )
-        .unwrap(),
-    )];
+    linear.dispositions = prepared_dispositions(&types);
     assert!(matches!(
         linear.dispose(id(1), &Region::new(true), 4),
         Err(Error::Unconsumed { .. })

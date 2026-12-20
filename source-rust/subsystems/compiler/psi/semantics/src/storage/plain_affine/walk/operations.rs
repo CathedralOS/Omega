@@ -1075,14 +1075,6 @@ impl<'a> Analysis<'a> {
         if !region.contains_partition(&[]) && self.can_dispose(structural_type)? {
             return Ok(false);
         }
-        if region.whole
-            && !region.contains_partition(&[])
-            && matches!(declaration.shape, StructuralTypeShape::Record { .. })
-        {
-            // An intact record still needs its declared disposal or an
-            // explicit decomposition. Its field geometry grants neither.
-            return Ok(true);
-        }
         if region.mode != Mode::Components
             && (declaration.owns_linear_claim
                 || declaration.multiplicity == terminal_psi::StructuralMultiplicity::Linear
@@ -1093,6 +1085,13 @@ impl<'a> Analysis<'a> {
         let Some(components) = self.components(place, structural_type, path)? else {
             return Ok(true);
         };
+        // An intact record without a general disposition needs evidence
+        // that a field which normally blocks cleanup can end on this path.
+        // Merely having trivial fields cannot authorize a transfer-only record.
+        let intact_record = region.whole
+            && !region.contains_partition(&[])
+            && matches!(declaration.shape, StructuralTypeShape::Record { .. });
+        let mut resolved_field = false;
         for (case, field) in components.fields() {
             if field.relevance.is_erased() {
                 return Err(Error::unsupported(
@@ -1108,17 +1107,24 @@ impl<'a> Analysis<'a> {
                     path.push(StructuralPathSegment::Case(case));
                 }
                 path.push(StructuralPathSegment::Field(field.identity));
-                let needed = self.components_need_disposition(place, child, &child_region, path)?;
+                let needed = self.components_need_disposition(place, child, &child_region, path);
                 path.pop();
                 if case.is_some() {
                     path.pop();
                 }
-                if needed {
-                    return Ok(true);
+                match needed {
+                    Ok(true) => return Ok(true),
+                    Ok(false) => {
+                        resolved_field |= intact_record && !self.can_dispose(child)?;
+                    }
+                    // An unknown tag leaves the record owed. A later dispatch
+                    // may establish the case before the owner leaves scope.
+                    Err(Error::MissingActiveCase { .. }) if intact_record => return Ok(true),
+                    Err(error) => return Err(error),
                 }
             }
         }
-        Ok(false)
+        Ok(intact_record && !resolved_field)
     }
 
     /// Case membership selects the live components; it supplies neither a
