@@ -1,11 +1,24 @@
-use psi_semantics_proofs.omg as pf;
-use psi_semantics_proofs_entrypoints.omg as pf_ep;
-use {psi_proof_admission}/admission/admission_and_classicality.omg as pa_ac;
-use claims_and_membership_entrypoints.omg as claims_mem;
 use {closed_conformances}/closed_conformances.omg as closed_conf;
 use {closed_reach}/closed_reach.omg;
-use {inhabitation}/inhabitation.omg;
+use {complete_claims}/complete_claims.omg;
+use {fixed_index_symmetry}/fixed_index_symmetry.omg as fixed_sym;
 use {theorem_data_subjects}/theorem_data_subjects.omg as thm_subjects;
+use {theorems}/theorems.omg;
+use {membership_analysis}/membership_analysis.omg as mem_analysis;
+use {membership_contracts}/membership_contracts.omg as mem_contracts;
+use {membership_inputs}/membership_inputs.omg as mem_inputs;
+use {membership_promises}/membership_promises.omg as mem_promises;
+use {membership_state}/membership_state.omg as mem_state;
+use {membership_validation}/membership_validation.omg as mem_validation;
+use {proof_admission_affine_and_quotient_bounds}/bitwise_prefix_image.omg as prefix;
+use {psi_bounded_elaboration_driver}/elaboration_driver.omg as elab;
+use {psi_bounded_integer_cast_chains}/integer_cast_chains.omg as casts;
+use {proof_admission_shift_and_forbidden_root}/forbidden_root.omg as affine;
+use {psi_mathematical_bitwise_and_binary_bridge}/binary_bridge_and_div_sqrt.omg as binary;
+use {psi_proof_admission}/admission/admission_and_classicality.omg as rules;
+use {psi_proof_admission}/kernel/equality_and_order_rules.omg as order;
+use {proof_admission_bounded_denotation_core}/denotation/bounds_and_multiple_remainder.omg as bounds;
+use {psi_proof_admission}/floating_point/float_meaning_and_denotation.omg as floats;
 
 public trait PsiSemanticsProofsTests {
     machine run()
@@ -24,147 +37,268 @@ machine require_ok(
     }
 }
 
-public machine test_psi_semantics_proofs_envelope()
+public machine test_bounded_proof_rules()
     satisfies PsiSemanticsProofsTests::run
     crashes? Trap {
-    let ok_res: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::validate_psi_semantics_proofs_envelope(0x3f800000u32);
-    require_ok(ok_res.status == |pf|::PROOFS_OK);
-    require_ok(ok_res.finite_nonzero);
-    require_ok(ok_res.checked_subpackages == 59u64);
-    require_ok(|pf|::psi_semantics_proofs_ready());
-
-    // Negative twin: zero f32 bits must be refused by is_finite_nonzero_f32.
-    let bad_res: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::validate_psi_semantics_proofs_envelope(0u32);
-    require_ok(bad_res.status == |pf|::PROOFS_ERR_FLOAT);
-    require_ok(!bad_res.finite_nonzero);
-    require_ok(bad_res.checked_subpackages == 0u64);
+    require_ok(|rules|::accepted_rule_foundation(|rules|::RULE_ASSUMPTION) == |rules|::FOUNDATION_CONSTRUCTIVE);
+    require_ok(|floats|::is_finite_nonzero_f32(0x3f800000u32));
+    require_ok(!|floats|::is_finite_nonzero_f32(0u32));
+    require_ok(!|floats|::is_finite_nonzero_f32(0x80000000u32));
+    let tags: |elab|::DisjunctionTagPlan = |elab|::plan_disjunction_intro_tags(3u32, 1u32);
+    require_ok(tags.valid && tags.leading_ones == 1u32);
+    require_ok(!|elab|::plan_disjunction_intro_tags(1u32, 1u32).valid);
+    mutable relation: |order|::BinaryRelation = |order|::BinaryRelation {
+        kind: |order|::PROP_EQUAL,
+        carrier_id: 1u32,
+        is_integer_carrier: true,
+        is_address_carrier: false,
+        left: 4u32,
+        right: 4u32
+    };
+    require_ok(|order|::check_reflexive_equality(relation) == |order|::RULE_CHECK_OK);
+    relation.right = 5u32;
+    require_ok(|order|::check_reflexive_equality(relation) != |order|::RULE_CHECK_OK);
 }
 
-public machine test_psi_semantics_proofs_phase1_twin()
+public machine test_arithmetic_and_cast_limits()
     satisfies PsiSemanticsProofsTests::run
     crashes? Trap {
-    mutable bad1: |pf|::PsiSemanticsProofsClosureSpec = |pf|::default_psi_semantics_proofs_closure_spec(0x3f800000u32);
-    bad1.phase1_upper_bound = 1u64;
-    let res1: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::admit_psi_semantics_proofs_closure(bad1);
-    require_ok(res1.status == |pf|::PROOFS_ERR_PHASE1 && res1.finite_nonzero && res1.checked_subpackages == 1u64);
+    let image: |prefix|::BitwisePrefixImage = |prefix|::bitwise_prefix_image(2u64, 7u64, 3u64, true);
+    require_ok(image.valid && image.lower <= image.upper);
+    require_ok(!|prefix|::bitwise_prefix_image(2u64, 1u64, 3u64, true).valid);
+    mutable cast: |casts|::CastCarrier = |casts|::CastCarrier {
+        kind: |casts|::CARRIER_FIXED,
+        is_signed: false,
+        bits: 32u32,
+        param_id: 0u32
+    };
+    require_ok(|casts|::is_fixed_native(cast));
+    cast.bits = 0u32;
+    require_ok(!|casts|::is_fixed_native(cast));
+    let solution: |affine|::RootSolveResult = |affine|::solve_affine_root(2i64, 2i64, 10i64);
+    require_ok(solution.ok && solution.has_root && solution.root == 4i64);
+    require_ok(!|affine|::solve_affine_root(0i64, 2i64, 10i64).ok);
+    let square: |binary|::BinIsqrtRemResult = |binary|::eval_pos_isqrt_rem(9u64);
+    require_ok(square.ok && square.root == 3u64 && square.remainder == 0u64);
+    require_ok(!|binary|::eval_pos_isqrt_rem(0u64).ok);
+    require_ok(|bounds|::quot_const_bound_route(7i64, true, 3i64).ok);
+    require_ok(!|bounds|::quot_const_bound_route(7i64, true, 0i64).ok);
 }
 
-public machine test_psi_semantics_proofs_phase2_twin()
+public machine test_closed_claims_and_theorems()
     satisfies PsiSemanticsProofsTests::run
     crashes? Trap {
-    mutable bad2: |pf|::PsiSemanticsProofsClosureSpec = |pf|::default_psi_semantics_proofs_closure_spec(0x3f800000u32);
-    bad2.phase2_disjunction_arity = 1u32;
-    let res2: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::admit_psi_semantics_proofs_closure(bad2);
-    require_ok(res2.status == |pf|::PROOFS_ERR_PHASE2 && res2.finite_nonzero && res2.checked_subpackages == 11u64);
-}
+    require_ok(|closed_conf|::binder_category_matches(|closed_conf|::ARG_CONST, |closed_conf|::ARG_FINITE_CONST));
+    require_ok(!|closed_conf|::binder_category_matches(|closed_conf|::ARG_TYPE, |closed_conf|::ARG_MACHINE));
 
-public machine test_psi_semantics_proofs_phase3_twin()
-    satisfies PsiSemanticsProofsTests::run
-    crashes? Trap {
-    mutable bad3: |pf|::PsiSemanticsProofsClosureSpec = |pf|::default_psi_semantics_proofs_closure_spec(0x3f800000u32);
-    bad3.phase3_cast_bits = 0u32;
-    let res3: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::admit_psi_semantics_proofs_closure(bad3);
-    require_ok(res3.status == |pf|::PROOFS_ERR_PHASE3 && res3.finite_nonzero && res3.checked_subpackages == 20u64);
-}
+    require_ok(closed_reach_telescope_status(true) == |closed_reach|::CR_OK);
+    require_ok(closed_reach_telescope_status(false) == |closed_reach|::CR_TELESCOPE_MISMATCH);
 
-public machine test_psi_semantics_proofs_phase4_twin()
-    satisfies PsiSemanticsProofsTests::run
-    crashes? Trap {
-    mutable bad4: |pf|::PsiSemanticsProofsClosureSpec = |pf|::default_psi_semantics_proofs_closure_spec(0x3f800000u32);
-    bad4.phase4_affine_coeff = 0i64;
-    let res4: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::admit_psi_semantics_proofs_closure(bad4);
-    require_ok(res4.status == |pf|::PROOFS_ERR_PHASE4 && res4.finite_nonzero && res4.checked_subpackages == 30u64);
-}
+    require_ok(!complete_claims_has_duplicate_ids(1u64, 2u64));
+    require_ok(complete_claims_has_duplicate_ids(2u64, 2u64));
 
-public machine test_psi_semantics_proofs_phase5_twin()
-    satisfies PsiSemanticsProofsTests::run
-    crashes? Trap {
-    mutable bad5: |pf|::PsiSemanticsProofsClosureSpec = |pf|::default_psi_semantics_proofs_closure_spec(0x3f800000u32);
-    bad5.phase5_isqrt_radicand = 0u64;
-    let res5: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::admit_psi_semantics_proofs_closure(bad5);
-    require_ok(res5.status == |pf|::PROOFS_ERR_PHASE5 && res5.finite_nonzero && res5.checked_subpackages == 38u64);
-}
+    require_ok(|fixed_sym|::popcount_u64(45u64) == 4u32);
+    require_ok(|fixed_sym|::popcount_u64(0u64) == 0u32);
 
-public machine test_wired_claims_and_membership_subpackages()
-    satisfies PsiSemanticsProofsTests::run
-    crashes? Trap {
-    // 1. claims/closed-conformances
-    require_ok(|claims_mem|::closed_conformance_binder_matches(|closed_conf|::ARG_CONST, |closed_conf|::ARG_FINITE_CONST));
-    require_ok(!|claims_mem|::closed_conformance_binder_matches(|closed_conf|::ARG_TYPE, |closed_conf|::ARG_MACHINE));
-
-    // 2. claims/closed-reach
-    require_ok(|claims_mem|::closed_reach_telescope_status(true) == |closed_reach|::CR_OK);
-    require_ok(|claims_mem|::closed_reach_telescope_status(false) == |closed_reach|::CR_TELESCOPE_MISMATCH);
-
-    // 3. claims/complete-claims
-    require_ok(!|claims_mem|::complete_claims_has_duplicate_ids(1u64, 2u64));
-    require_ok(|claims_mem|::complete_claims_has_duplicate_ids(2u64, 2u64));
-
-    // 4. claims/fixed-index-symmetry
-    require_ok(|claims_mem|::fixed_index_symmetry_popcount(45u64) == 4u32);
-    require_ok(|claims_mem|::fixed_index_symmetry_popcount(0u64) == 0u32);
-
-    // 5. claims/inhabitation
-    require_ok(|claims_mem|::inhabitation_lookup_type_index(3u64) == 1u64);
-    require_ok(|claims_mem|::inhabitation_lookup_type_index(2u64) == |inhabitation|::MAX_TYPES);
-
-    // 6. claims/theorem-data-subjects
-    let flat_mixed: |thm_subjects|::FlattenedHeader = |claims_mem|::theorem_data_subjects_flatten(true);
+    let flat_mixed: |thm_subjects|::FlattenedHeader = theorem_data_subjects_flatten(true);
     require_ok(flat_mixed.scalar_param_count == 1u64 && flat_mixed.sum_subject_count == 1u64);
-    let flat_scalars: |thm_subjects|::FlattenedHeader = |claims_mem|::theorem_data_subjects_flatten(false);
+    let flat_scalars: |thm_subjects|::FlattenedHeader = theorem_data_subjects_flatten(false);
     require_ok(flat_scalars.scalar_param_count == 2u64 && flat_scalars.sum_subject_count == 0u64);
 
-    // 7. claims/theorems
-    require_ok(|claims_mem|::theorem_machine_is_noop(0u64));
-    require_ok(!|claims_mem|::theorem_machine_is_noop(1u64));
-
-    // 8. membership_facts/analysis
-    require_ok(|claims_mem|::membership_analysis_join_count(2u64) == 1u64);
-    require_ok(|claims_mem|::membership_analysis_join_count(3u64) == 0u64);
-
-    // 9. membership_facts/contracts
-    require_ok(|claims_mem|::membership_contracts_matches_result(4u64, 4u64));
-    require_ok(!|claims_mem|::membership_contracts_matches_result(4u64, 5u64));
-
-    // 10. membership_facts/inputs
-    require_ok(|claims_mem|::membership_inputs_binds_scalar(10u64) == 99u64);
-    require_ok(|claims_mem|::membership_inputs_binds_scalar(77u64) == 0u64);
-
-    // 11. membership_facts/promises
-    require_ok(|claims_mem|::membership_promises_domain_is_pure(false));
-    require_ok(!|claims_mem|::membership_promises_domain_is_pure(true));
-
-    // 12. membership_facts/state
-    require_ok(|claims_mem|::membership_state_path_contains(1u32, 1u32));
-    require_ok(!|claims_mem|::membership_state_path_contains(1u32, 2u32));
-
-    // 13. membership_facts/validation
-    require_ok(|claims_mem|::membership_validation_roster_is_canonical(1u64, 2u64));
-    require_ok(!|claims_mem|::membership_validation_roster_is_canonical(2u64, 2u64));
+    require_ok(theorem_machine_is_noop(0u64));
+    require_ok(!theorem_machine_is_noop(1u64));
 }
 
-public machine test_wired_bounded_proof_admission_entrypoints()
+public machine test_membership_routes_and_paths()
     satisfies PsiSemanticsProofsTests::run
     crashes? Trap {
-    require_ok(|pf|::verify_bounded_proof_admission_facade(|pa_ac|::RULE_ASSUMPTION, 0x3f800000u32, 7u64, 4u32, 4u32));
-    // Negative twins: non-reflexive equality or zero float fails closed.
-    require_ok(!|pf|::verify_bounded_proof_admission_facade(|pa_ac|::RULE_ASSUMPTION, 0x3f800000u32, 7u64, 4u32, 5u32));
-    require_ok(!|pf|::verify_bounded_proof_admission_facade(|pa_ac|::RULE_ASSUMPTION, 0u32, 7u64, 4u32, 4u32));
+    require_ok(membership_analysis_join_count(2u64) == 1u64);
+    require_ok(membership_analysis_join_count(3u64) == 0u64);
+
+    require_ok(membership_contracts_matches_result(4u64, 4u64));
+    require_ok(!membership_contracts_matches_result(4u64, 5u64));
+
+    require_ok(membership_inputs_binds_scalar(10u64) == 99u64);
+    require_ok(membership_inputs_binds_scalar(77u64) == 0u64);
+
+    require_ok(membership_promises_domain_is_pure(false));
+    require_ok(!membership_promises_domain_is_pure(true));
+
+    let segments: [|mem_state|::PathSeg; 2] = [
+        |mem_state|::PathSeg { kind: |mem_state|::SEG_FIELD, id: 1u32 },
+        |mem_state|::PathSeg { kind: |mem_state|::SEG_FIELD, id: 2u32 }
+    ];
+    let parent: |mem_state|::LocSpan = |mem_state|::LocSpan { root: 1u32, start: 0u64, len: 1u64 };
+    mutable child: |mem_state|::LocSpan = |mem_state|::LocSpan { root: 1u32, start: 0u64, len: 2u64 };
+    require_ok(|mem_state|::loc_span_contains(@segments[..], parent, child));
+    child.root = 2u32;
+    require_ok(!|mem_state|::loc_span_contains(@segments[..], parent, child));
+
+    require_ok(membership_validation_roster_is_canonical(1u64, 2u64));
+    require_ok(!membership_validation_roster_is_canonical(2u64, 2u64));
 }
 
-public machine test_wired_all_proofs_submodules()
-    satisfies PsiSemanticsProofsTests::run
-    crashes? Trap {
-    require_ok(|pf|::verify_all_proofs_submodules_wired(3i64, 0x3f800000u32));
-    // Negative twins: divisor=0 fails quot_const_bound_route; -0.0 fails non-negative finite check.
-    require_ok(!|pf|::verify_all_proofs_submodules_wired(0i64, 0x3f800000u32));
-    require_ok(!|pf|::verify_all_proofs_submodules_wired(3i64, 0x80000000u32));
+machine closed_reach_telescope_status(
+    match_length: bool
+) -> u8 {
+    let kinds: [u8; 2] = [|closed_reach|::PARAM_TYPE, |closed_reach|::PARAM_CONST];
+    let params_ok: [|closed_reach|::TelescopeParam; 2] = [
+        |closed_reach|::TelescopeParam { kind: |closed_reach|::PARAM_TYPE, const_is_canonical: true },
+        |closed_reach|::TelescopeParam { kind: |closed_reach|::PARAM_CONST, const_is_canonical: true }
+    ];
+    let params_short: [|closed_reach|::TelescopeParam; 1] = [|closed_reach|::TelescopeParam { kind: |closed_reach|::PARAM_TYPE, const_is_canonical: true }];
+    match match_length {
+        true -> |closed_reach|::validate_telescope(@kinds[..], @params_ok[..]),
+        false -> |closed_reach|::validate_telescope(@kinds[..], @params_short[..])
+    }
 }
 
-public machine test_psi_semantics_proofs_entrypoints_wiring()
-    satisfies PsiSemanticsProofsTests::run
-    crashes? Trap {
-    require_ok(|pf_ep|::psi_proofs_ready());
-    let bad_res: |pf|::PsiSemanticsProofsEnvelopeResult = |pf_ep|::psi_proofs_validate_envelope(0u32);
-    require_ok(bad_res.status == |pf|::PROOFS_ERR_FLOAT && !bad_res.finite_nonzero);
+machine complete_claims_has_duplicate_ids(
+    first_type_id: u64,
+    second_type_id: u64
+) -> bool {
+    let decls: [|complete_claims|::ClaimTypeDecl; 2] = [
+        |complete_claims|::ClaimTypeDecl {
+            type_id: first_type_id,
+            owns_linear_claim: false,
+            unknown_owned_claims: false,
+            shape: |complete_claims|::SHAPE_SCALAR,
+            child_start: 0u64,
+            child_count: 0u64,
+            has_closed_array_len: false,
+            array_len: 0u64
+        },
+        |complete_claims|::ClaimTypeDecl {
+            type_id: second_type_id,
+            owns_linear_claim: false,
+            unknown_owned_claims: false,
+            shape: |complete_claims|::SHAPE_SCALAR,
+            child_start: 0u64,
+            child_count: 0u64,
+            has_closed_array_len: false,
+            array_len: 0u64
+        }
+    ];
+    |complete_claims|::has_duplicate_decl_ids(@decls[..])
+}
+
+machine theorem_data_subjects_flatten(
+    include_sum: bool
+) -> |thm_subjects|::FlattenedHeader {
+    let sources: [|thm_subjects|::SourceSubjectSpec; 2] = [
+        |thm_subjects|::SourceSubjectSpec {
+            kind: |thm_subjects|::SUBJ_SCALAR,
+            id_or_place: 10u64,
+            scalar_type: 1u32,
+            leaf_start: 0u64,
+            leaf_len: 0u64,
+            structural_type: 0u32
+        },
+        |thm_subjects|::SourceSubjectSpec {
+            kind: match include_sum {
+                true -> |thm_subjects|::SUBJ_SUM,
+                false -> |thm_subjects|::SUBJ_SCALAR
+            },
+            id_or_place: 20u64,
+            scalar_type: 1u32,
+            leaf_start: 0u64,
+            leaf_len: 0u64,
+            structural_type: 2u32
+        }
+    ];
+    mutable scalar_bases: [u64; 2];
+    mutable sum_ids: [u64; 2];
+    |thm_subjects|::flatten_source_subjects(@sources[..], @mutable scalar_bases[..], @mutable sum_ids[..])
+}
+
+machine theorem_machine_is_noop(
+    op_len: u64
+) -> bool {
+    let blocks: [|theorems|::BlockSpec; 1] = [|theorems|::BlockSpec { id: 1u64, op_start: 0u64, op_len: op_len, term_kind: |theorems|::TERM_RETURN_UNIT, jump_edge: 0u64, jump_target: 0u64, jump_args_empty: true, cleanup_invokes_owned: false, cleanup_empty: true, extra_target_present: false, extra_target_edge: 0u64, extra_target_block: 0u64 }];
+    |theorems|::machine_does_no_work(@blocks[..], 1u64)
+}
+
+machine membership_analysis_join_count(
+    second_target: u64
+) -> u64 {
+    let targets: [u64; 2] = [2u64, second_target];
+    mutable is_join: [bool; 4];
+    |mem_analysis|::identify_join_blocks(0u64, @targets[..], @mutable is_join[..])
+}
+
+machine membership_contracts_matches_result(
+    formal_id: u64,
+    row_root_id: u64
+) -> bool {
+    |mem_contracts|::is_result_subject(
+        |mem_contracts|::SubjectBinding {
+            kind: |mem_contracts|::BIND_SCALAR,
+            formal_id: formal_id,
+            carrier_id: 1u64,
+            actual_id: 5u64
+        },
+        |mem_contracts|::ContractRow {
+            kind: |mem_contracts|::ROW_SCALAR_VALUE,
+            root_id: row_root_id,
+            version: |mem_contracts|::VER_CURRENT,
+            subject_carrier_id: 1u64,
+            domain_id: 3u64
+        }
+    )
+}
+
+machine membership_inputs_binds_scalar(
+    query_formal_id: u64
+) -> u64 {
+    let formal_values: [u64; 1] = [10u64];
+    let formal_places: [u64; 0] = [];
+    let actual_values: [u64; 1] = [99u64];
+    let actual_places: [u64; 0] = [];
+    let row: |mem_inputs|::MembershipRow = |mem_inputs|::MembershipRow {
+        formal_id: query_formal_id,
+        domain_id: 1u64,
+        is_scalar_value: true,
+        domain_kind: |mem_inputs|::DOM_SCALAR,
+        has_case_projection: false
+    };
+    let res: |mem_inputs|::FormalBindingResult = |mem_inputs|::bind_formal_input(
+        @formal_values[..],
+        @formal_places[..],
+        row,
+        true,
+        @actual_values[..],
+        @actual_places[..]
+    );
+    match res.ok {
+        true -> res.actual_id,
+        false -> 0u64
+    }
+}
+
+machine membership_promises_domain_is_pure(
+    has_establishment_routes: bool
+) -> bool {
+    let domains: [|mem_promises|::DomainDecl; 1] = [|mem_promises|::DomainDecl { kind: |mem_promises|::DOM_SCALAR, id: 7u64, has_establishment_routes: has_establishment_routes, has_required_memberships: false, complete_predicate_theory: true, predicate_is_truth: false, has_byte_predicate: false, has_content_projection: false, content_projection_id: 0u64, exact_issuer_machine_id: 0u64, authorizes_boundary_id: 0u64 }];
+    |mem_promises|::is_pure_predicate(@domains[..], |mem_promises|::DOM_SCALAR, 7u64)
+}
+
+machine membership_validation_roster_is_canonical(
+    first_subject_id: u64,
+    second_subject_id: u64
+) -> bool {
+    let rows: [|mem_validation|::RosterRow; 2] = [
+        |mem_validation|::RosterRow {
+            subject_kind: 0u8,
+            subject_id: first_subject_id,
+            domain_kind: 0u8,
+            domain_id: 1u64
+        },
+        |mem_validation|::RosterRow {
+            subject_kind: 0u8,
+            subject_id: second_subject_id,
+            domain_kind: 0u8,
+            domain_id: 1u64
+        }
+    ];
+    |mem_validation|::validate_roster_canonical(@rows[..])
 }
