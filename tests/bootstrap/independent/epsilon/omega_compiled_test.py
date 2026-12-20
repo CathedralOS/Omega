@@ -80,6 +80,8 @@ def installed_controls(closure, evaluator):
             b'use process_exit/process_exit.omg as native;'
             b'machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:"system"};'
             b'Build::select_provider::<|arguments|::CommandLine,|arguments|::EmptyCommandLine>(builder,alpha_bootstrap);'
+            b'Build::select_provider::<|arguments|::ProcessEnvironmentReader,'
+            b'|arguments|::UnsupportedProcessEnvironment>(builder,alpha_bootstrap);'
             b'Build::select_provider::<|clock|::Clock,|clock|::First>(builder,alpha_bootstrap);'
             b'Build::select_provider::<|slot|::ProcessExit,|native|::NativeProcessExit>(builder,alpha_bootstrap);}')
         driver, image = deploy(entry, root)
