@@ -1,0 +1,56 @@
+public boundary trait Compare {
+    machine call(
+        left: u64,
+        right: u64
+    ) -> i32
+        reaches none;
+}
+public boundary trait Numbers {
+    machine magnitude(
+        value: i32
+    ) -> i32
+        reaches none;
+}
+// bsearch calls this comparator for the only element. No ordinary call
+// from the entry point reaches the native abs binding.
+public Handler satisfies Compare {
+    machine call(
+        left: u64,
+        right: u64
+    ) -> i32
+        reaches none {
+        match Numbers::magnitude(-7) == 7 {
+            true -> 0,
+            false -> 1
+        }
+    }
+}
+public boundary trait Search {
+    machine find<const Selected: Compare::call>(
+        key: @u32,
+        base: @u32,
+        count: u64,
+        width: u64,
+        native callback comparator from Selected
+    ) -> u64
+        reaches none;
+}
+
+public machine main()
+    reaches none
+    crashes? Trap {
+    let key: u32 = 42;
+    let found: u64 = Search::find::<Handler::call>(@key, @key, 1, 4);
+    transition found != 0 {
+        true -> done(),
+        false -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes? Trap {
+        crash Trap;
+    }
+}

@@ -5,7 +5,7 @@ Both interpreter runs and native compilations can start from the same published 
 | Input | Check |
 | --- | --- |
 | Target and layouts | [Bind the target](target-layouts/target_layouts.rs) and check its chosen layouts against the program. |
-| Providers | [Check provider selections](providers/providers.rs) against one callable catalog and its required bindings. |
+| Providers | [Check provider selections](providers/providers.rs) against one callable catalog and its required bindings, including calls made only by reachable native callbacks. |
 | Borrowed entry memory | [Check entry memory](entry-memory/entry_memory.rs) against the selected row and its accepted target layout. |
 | Scalar applications | [Check scalar observations](scalar-applications/scalar_applications.rs), prerequisites, and entry or ABI scope against the same provider and layout selections. |
 

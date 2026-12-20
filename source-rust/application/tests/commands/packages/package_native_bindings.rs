@@ -6,6 +6,50 @@ use platform_custody::temporary_directory::TemporaryDirectory;
 use std::{fs, process::Command};
 
 #[test]
+fn native_callback_keeps_its_own_boundary_dependencies() {
+    let repository = support::repository_root();
+    let fixture =
+        repository.join("source-rust/application/tests/fixtures/native_callback/run/only_provider");
+    let scratch = TemporaryDirectory::create("callback-only-provider", false).unwrap();
+    let output = scratch.path().join("out");
+    for file in ["build.omg", "main.omg"] {
+        fs::copy(fixture.join(file), scratch.path().join(file)).unwrap();
+    }
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_omega"))
+            .current_dir(scratch.path())
+            .env("OMEGA_LIBRARY_ROOT", repository.join("source/library"))
+            .args(["build", "--build-dir"])
+            .arg(&output)
+            .arg("build.omg")
+            .output()
+            .unwrap()
+    };
+    let built = build();
+    assert!(built.status.success(), "{built:?}");
+    let run = Command::new(output.join(format!("omega-program{}", std::env::consts::EXE_SUFFIX)))
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+
+    // Reaching the callback creates demand, not permission to call an unbound symbol.
+    let plan = scratch.path().join("build.omg");
+    let missing: String = fs::read_to_string(&plan)
+        .unwrap()
+        .split_inclusive(");")
+        .filter(|statement| !statement.contains("Numbers::magnitude"))
+        .collect();
+    fs::write(plan, missing).unwrap();
+    let rejected = build();
+    assert!(!rejected.status.success(), "{rejected:?}");
+    let reason = String::from_utf8_lossy(&rejected.stderr);
+    assert!(
+        reason.contains("has no provider") && reason.contains("Numbers::magnitude"),
+        "{reason}"
+    );
+}
+
+#[test]
 fn updating_a_consumer_keeps_each_native_binding_in_its_supplying_package() {
     check_lock("reader", Some(r#"bytes "getppid""#));
 }

@@ -96,6 +96,43 @@ pub fn boundary_call_reach(
     boundary_call_reach_in(module, &values, entry)
 }
 
+// A foreign registrar enters a callback without passing its own actuals.
+// Bind each admitted entry to its exact call site, not to every use of the
+// boundary declaration. Several callback slots can share one registrar.
+fn callback_roots(module: &TerminalModule) -> Result<CallableInvocationRoots, String> {
+    let mut callbacks: Vec<_> = module
+        .interfaces
+        .callback_applications
+        .iter()
+        .filter(|callback| callback.entry_admitted && callback.boundary.is_some())
+        .collect();
+    callbacks.sort_unstable_by_key(|callback| (callback.registrar_machine, callback.registrar));
+    let mut roots = CallableInvocationRoots::new();
+    for group in callbacks.chunk_by(|left, right| {
+        (left.registrar_machine, left.registrar) == (right.registrar_machine, right.registrar)
+    }) {
+        let mut entries = Vec::with_capacity(group.len());
+        for callback in group {
+            let mut bodies = module
+                .machines
+                .iter()
+                .filter(|machine| machine.declaration.as_ref() == Some(&callback.body));
+            let (Some(body), None) = (bodies.next(), bodies.next()) else {
+                return Err("admitted callback has no unique entry machine".into());
+            };
+            entries.push(body.id);
+        }
+        entries.sort_unstable();
+        entries.dedup();
+        roots.push(CallableInvocationRoot {
+            caller: group[0].registrar_machine,
+            operation: group[0].registrar,
+            entries,
+        });
+    }
+    Ok(roots)
+}
+
 /// `boundary_call_reach` over a program the caller already built and bound.
 /// Callers that ask about many entries under one binding set build the
 /// program once instead of once per entry.
@@ -106,10 +143,12 @@ pub fn boundary_call_reach_in<'p>(
 ) -> Result<ReachedBoundaryCalls, String> {
     let values = values.into();
     let mut roots = vec![entry];
+    let callbacks = callback_roots(module)?;
     // A step enters its worker with the arguments retained by preparation.
     // Keep these roots separate from ordinary calls with immediate actuals.
     let reached = loop {
-        let reached = reachable_callable_invocations(values, roots.iter().copied())?;
+        let reached =
+            reachable_callable_invocations_with_roots(values, roots.iter().copied(), &callbacks)?;
         let previous = roots.len();
         for row in &reached.invocations {
             let Some(id) = row.invocation.boundary else {
