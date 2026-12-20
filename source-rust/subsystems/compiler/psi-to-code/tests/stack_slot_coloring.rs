@@ -162,18 +162,53 @@ fn arm64_colors_disjoint_arrays_and_preserves_simultaneous_borrows() {
 }
 
 /// Sum immediate `sub $imm, %rsp` stack reservations per function from host
-/// x86-64 disassembly (`otool -tV` on macOS, `objdump -d` on Linux).
+/// x86-64 disassembly (`otool -tV` on macOS, `objdump -D` on Linux).
 fn x86_64_function_stack_reservations(image_path: &Path) -> Vec<(String, u64)> {
     let output = if cfg!(target_os = "macos") {
         checked(Command::new("otool").arg("-tV").arg(image_path))
     } else {
-        checked(Command::new("objdump").arg("-d").arg(image_path))
+        checked(
+            Command::new("objdump")
+                .args([
+                    "-D",
+                    "-b",
+                    "binary",
+                    "-m",
+                    "i386:x86-64",
+                    "--no-show-raw-insn",
+                ])
+                .arg(image_path),
+        )
     };
     let text = String::from_utf8(output.stdout).expect("utf-8 disassembly");
+    // Linux images can omit the section and symbol tables. This fixture uses
+    // direct calls, whose relative destinations remain valid as file offsets.
+    let mut entries = Vec::new();
+    if cfg!(target_os = "linux") {
+        for line in text.lines() {
+            if let Some((_, instruction)) = line.split_once(':')
+                && let Some(target) = instruction.trim().strip_prefix("call ")
+                && let Some(offset) = target.trim().strip_prefix("0x")
+            {
+                entries.push(u64::from_str_radix(offset, 16).expect("direct call target"));
+            }
+        }
+        entries.sort_unstable();
+        entries.dedup();
+        assert!(!entries.is_empty(), "missing direct call destinations");
+    }
     let mut frames: Vec<(String, u64)> = Vec::new();
     for line in text.lines() {
         let trimmed = line.trim();
-        if trimmed.ends_with(':')
+        if cfg!(target_os = "linux")
+            && let Some((offset, _)) = trimmed.split_once(':')
+            && let Ok(address) = u64::from_str_radix(offset, 16)
+            && entries.binary_search(&address).is_ok()
+        {
+            frames.push((format!("0x{address:x}"), 0));
+        }
+        if cfg!(target_os = "macos")
+            && trimmed.ends_with(':')
             && !trimmed.starts_with('/')
             && !trimmed.starts_with('(')
             && !trimmed.contains("file format")
