@@ -1,3 +1,4 @@
+use {system}/window/platforms/windows/gui_host.omg as win32;
 use {system}/input/platforms/darwin/input.omg as mac_input;
 use input.omg;
 use {system}/window/platforms/darwin/gui.omg as cocoa;
@@ -43,6 +44,9 @@ public data Window {
     shared_memory: u32;
     configured: bool;
     busy: [bool; 2];
+    // Only inspect the native message when this poll dispatched one.
+    win32_dispatched: bool;
+    win32_message: |win32|::WindowsMessage;
     // Win32 client size last reported to the caller. The surface stays fixed.
     client_width: u32;
     client_height: u32;

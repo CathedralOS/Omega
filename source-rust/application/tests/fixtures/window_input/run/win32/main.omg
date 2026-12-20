@@ -1,3 +1,4 @@
+use {window}/platforms/windows/windows.omg;
 use {window}/window.omg as api;
 use {omega}/language/core/authority/filesystem_authority.omg as fs;
 use {omega}/language/core/authority/native_execution_authority.omg as native_exec;
@@ -54,7 +55,7 @@ public machine main()
             send_test(@window);
             let correct: bool = drain(@mutable window, 0, 256) && resize(@mutable window);
             |api|::WindowHost::close(@mutable window);
-            transition correct && window.backend == 0 {
+            transition correct && window.backend == 0 && window.handle == 0 && custom_client(@mutable window) {
                 true -> {},
                 false -> {
                     crash Trap;
@@ -133,5 +134,64 @@ machine resized(
         change && (seen || event.width as i64 != width as i64 || event.height as i64 != height as i64) -> false,
         remaining == 0 -> change || seen,
         _ -> resized(window, width, height, change || seen, remaining - 1)
+    }
+}
+
+// Reopen the same storage with a hidden STATIC client. A WM_APP message
+// has no portable event. The next poll must still deliver the double click.
+machine custom_client(
+    window: @mutable |api|::Window
+) -> bool
+    terminates? {
+    let class_name: [u8; 7] = "STATIC\0";
+    let title: [u8; 7] = "Hidden\0";
+    transition |windows|::open_client(window, @class_name[..], @title[..], 0x00CF0100, 40, 40, 384, 256) {
+        false -> false,
+        true -> {
+            let handle: u64 = window.handle;
+            let received: bool = Test::post(handle, 0x8000, 123, 0) != 0 && Test::post(handle, 0x0203, 1, 0x00020001) != 0 && messages(window, false, 64);
+            mutable event: |api|::Event;
+            let disconnected: bool = Test::post(handle, 0x0010, 0, 0) != 0 && wait_for_close(window, 64) && |api|::WindowHost::poll(window, @mutable event)
+                && event.kind == |api|::DISCONNECTED && !window.win32_dispatched;
+            |api|::WindowHost::close(window);
+            received && disconnected && window.backend == 0 && window.handle == 0 && !window.win32_dispatched
+        }
+    }
+}
+
+machine messages(
+    window: @mutable |api|::Window,
+    seen: bool,
+    remaining: u32
+) -> bool
+    terminates? {
+    mutable event: |api|::Event;
+    let delivered: bool = |api|::WindowHost::poll(window, @mutable event);
+    let client: bool = window.win32_dispatched && |gui|::windows_message_window(@window.win32_message) == window.handle;
+    transition {
+        remaining == 0 -> false,
+        client && |gui|::windows_message_kind(@window.win32_message) == 0x8000 -> {
+            transition !delivered && event.kind == 0 && |gui|::windows_message_word_parameter(@window.win32_message) == 123 {
+                true -> messages(window, true, remaining - 1),
+                false -> false
+            }
+        },
+        client && |gui|::windows_message_kind(@window.win32_message) == 0x0203 ->
+            seen && delivered && event.kind == |input|::BUTTON && event.input.button == |input|::LEFT && event.input.pressed,
+        _ -> messages(window, seen, remaining - 1)
+    }
+}
+
+machine wait_for_close(
+    window: @mutable |api|::Window,
+    remaining: u32
+) -> bool
+    terminates? {
+    mutable event: |api|::Event;
+    transition {
+        remaining == 0 -> false,
+        |api|::WindowHost::poll(window, @mutable event) && event.kind == |api|::DISCONNECTED ->
+            window.win32_dispatched && |gui|::windows_message_kind(@window.win32_message) == 0x0010,
+        _ -> wait_for_close(window, remaining - 1)
     }
 }
