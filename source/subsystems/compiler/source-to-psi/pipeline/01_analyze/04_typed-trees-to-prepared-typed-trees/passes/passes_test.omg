@@ -8,21 +8,10 @@ use domains/domain_applications.omg as dom;
 use domains/domains_and_math_defs.omg as dmd;
 use domains/integer_families.omg as ifam;
 use domains/quotients_and_propositions.omg as qp;
-use passes.omg as entrypoints;
 use rewrites/active_cases.omg as ac;
 use rewrites/headers_sites_and_reflected_fields.omg as hsrf;
 use rewrites/installed_interrupts.omg as irq;
 use rewrites/reflected_fields_rewrite.omg as rfr;
-use {stage04_applied_conformances}/applied_conformances.omg;
-use {stage04_applied_implementation_args}/applied_implementation_args.omg as applied_impl_args;
-use {stage04_call_sites}/call_sites.omg;
-use {stage04_requirement_applications}/requirement_applications.omg as req_apps;
-use {stage04_const_value_substitution}/const_value_substitution.omg as const_subst;
-use {stage04_defaults_interrupts_and_math}/interrupts_and_math_definitions.omg as irq_math;
-use {stage04_finite_families_core}/finite_families.omg;
-use {stage04_quotients_and_integer_families}/quotients_and_integer_families.omg as quot_int;
-use {stage04_reflection_targets}/reflection_targets.omg as refl_targets;
-use {stage04_specialization_index}/specialization_index.omg as spec_index;
 
 public trait Stage04PreparationPassesTests {
     machine run()
@@ -2516,102 +2505,7 @@ public machine test_domain_apply_empty_facts_and_cleanup_arg_gating()
     require_true(full.needs_cleanup_arg_substitution && full.needs_cleanup_lifetime_copy);
 }
 
-public machine test_wired_stage04_passes_subpackages()
-    satisfies Stage04PreparationPassesTests::run
-    crashes? Trap {
-    // 1. applications/applied_conformances
-    require_true(|entrypoints|::applied_conformance_is_eligible(0u64, 2u64, 2u64, 0u64));
-    require_true(!|entrypoints|::applied_conformance_is_eligible(1u64, 2u64, 2u64, 0u64));
-
-    // 2. applications/applied_implementation_args
-    require_true(|entrypoints|::applied_implementation_argument_is_target(
-        |applied_impl_args|::PARAMETER_KIND_IMPLEMENTATION,
-        false,
-        |applied_impl_args|::TYPE_REF_GENERIC,
-        0u64,
-        true,
-        true
-    ));
-    require_true(!|entrypoints|::applied_implementation_argument_is_target(
-        |applied_impl_args|::PARAMETER_KIND_CONST,
-        false,
-        |applied_impl_args|::TYPE_REF_GENERIC,
-        0u64,
-        true,
-        true
-    ));
-
-    // 3. applications/call_sites
-    require_true(|entrypoints|::call_site_selects_elsewhere(|call_sites|::SITE_KIND_EXPRESSION, 5u64, true, 9u64));
-    require_true(!|entrypoints|::call_site_selects_elsewhere(|call_sites|::SITE_KIND_MACHINE_VALUE, 5u64, true, 9u64));
-
-    // 4. applications/callable_binder
-    require_true(|entrypoints|::callable_binder_verdict_is_ok(true, 2u64, 2u64, false));
-    require_true(!|entrypoints|::callable_binder_verdict_is_ok(true, 2u64, 3u64, false));
-
-    // 5. applications/domain_applications
-    require_true(|entrypoints|::domain_schema_needs_preparation(1u64, true, true, true));
-    require_true(!|entrypoints|::domain_schema_needs_preparation(1u64, true, false, true));
-
-    // 6. applications/provider_methods
-    let hash_a: u64 = |entrypoints|::provider_prepared_pair_hash(11u32, 1u32, 22u32, 1u32);
-    let hash_b: u64 = |entrypoints|::provider_prepared_pair_hash(11u32, 1u32, 22u32, 1u32);
-    let hash_c: u64 = |entrypoints|::provider_prepared_pair_hash(11u32, 1u32, 23u32, 1u32);
-    require_true(hash_a == hash_b && hash_a != hash_c);
-
-    // 7. applications/requirement_applications
-    let kinds: [u8; 2] = [
-        |req_apps|::PARAMETER_KIND_TYPE,
-        |req_apps|::PARAMETER_KIND_VALUE
-    ];
-    require_true(|entrypoints|::requirement_callable_binding_status(@kinds[..], 2u64) == |req_apps|::BIND_CALLABLE_OK);
-    require_true(|entrypoints|::requirement_callable_binding_status(@kinds[..], 1u64) == |req_apps|::BIND_CALLABLE_ARITY_MISMATCH);
-
-    // 8. applications/specialization_applications
-    let sorted_params: [u32; 3] = [4u32, 9u32, 15u32];
-    require_true(|entrypoints|::declaration_copy_symbol_is_bound(@sorted_params[..], 9u32));
-    require_true(!|entrypoints|::declaration_copy_symbol_is_bound(@sorted_params[..], 10u32));
-
-    // 9. applications/type_expression_sites
-    require_true(|entrypoints|::type_expression_collects_generic_call_count(true) == 1u64);
-    require_true(|entrypoints|::type_expression_collects_generic_call_count(false) == 0u64);
-
-    // 10. specialization/const_value_substitution
-    let eval_ok: |const_subst|::ConstIntEvalOutcome = |entrypoints|::evaluate_exact_const_add_u64(12u64, 30u64, 100u64);
-    require_true(eval_ok.status == |const_subst|::EVAL_VALUE && eval_ok.value == 42u64);
-    let eval_overflow: |const_subst|::ConstIntEvalOutcome = |entrypoints|::evaluate_exact_const_add_u64(90u64, 20u64, 100u64);
-    require_true(eval_overflow.status == |const_subst|::EVAL_REJECTED_RANGE);
-
-    // 11. specialization/defaults_interrupts_and_math
-    require_true(|entrypoints|::interrupt_registrar_preflight_status(true, true, true, true, 0u32) == |irq_math|::REGISTRAR_PREFLIGHT_OK_NO_TRAIT_ARGS);
-    require_true(|entrypoints|::interrupt_registrar_preflight_status(true, false, true, true, 0u32) == |irq_math|::REGISTRAR_PREFLIGHT_ERR_INSTALLER);
-
-    // 12. specialization/finite-families
-    require_true(|entrypoints|::finite_family_callable_contract_index(|finite_families|::TY_NODE_CALLABLE, 7u32, 1u32) == 7u32);
-    require_true(|entrypoints|::finite_family_callable_contract_index(|finite_families|::TY_NODE_OTHER, 7u32, 1u32) == 0u32);
-
-    // 13. specialization/mathematical_definitions
-    require_true(|entrypoints|::mathematical_definition_keys_equal(5u64, 2u64, 5u64, 2u64));
-    require_true(!|entrypoints|::mathematical_definition_keys_equal(5u64, 2u64, 5u64, 3u64));
-
-    // 14. specialization/quotients_and_integer_families
-    require_true(|entrypoints|::integer_family_site_matches(|quot_int|::TYPE_REF_GENERIC, 1u64, 0u64, |quot_int|::INTEGER_SIGN_UNSIGNED));
-    require_true(!|entrypoints|::integer_family_site_matches(|quot_int|::TYPE_REF_GENERIC, 2u64, 0u64, |quot_int|::INTEGER_SIGN_UNSIGNED));
-
-    // 15. specialization/reflection_targets
-    require_true(|entrypoints|::reflection_target_lookup_operation(10u32, 1u32) == |refl_targets|::OPERATION_INSPECT_RECORD_FIELDS);
-    require_true(|entrypoints|::reflection_target_lookup_operation(15u32, 1u32) == |refl_targets|::OPERATION_NONE);
-
-    // 16. specialization/specialization_index
-    require_true(|entrypoints|::specialization_index_records_flag(2u32, 4u32, 4u32, |spec_index|::FLAG_CLOSED_REQUIREMENT));
-    require_true(!|entrypoints|::specialization_index_records_flag(2u32, 4u32, 5u32, |spec_index|::FLAG_CLOSED_REQUIREMENT));
-
-    // 17. specialization/template_copy_validation
-    require_true(|entrypoints|::template_copy_ranking_custody_valid(true, true, 2u64, 2u64));
-    require_true(!|entrypoints|::template_copy_ranking_custody_valid(true, false, 2u64, 2u64));
-}
-
-public machine test_wired_stage04_sibling_pass_modules()
+public machine test_preparation_pass_decisions()
     satisfies Stage04PreparationPassesTests::run
     crashes? Trap {
     // 1. active_cases: valid 7-slot CaseInfo schema resolves; short roster fails closed.
@@ -2624,9 +2518,9 @@ public machine test_wired_stage04_sibling_pass_modules()
         |ac|::CaseInfoFieldSlot { key_id: 5u8, field_symbol: 15u32 },
         |ac|::CaseInfoFieldSlot { key_id: 6u8, field_symbol: 16u32 }
     ];
-    let schema_ok: |ac|::CaseInfoSchemaResult = |entrypoints|::pass_resolve_case_info_schema(@case_fields[..]);
+    let schema_ok: |ac|::CaseInfoSchemaResult = |ac|::resolve_case_info_schema(@case_fields[..]);
     require_true(schema_ok.valid && schema_ok.slot_0 == 10u32 && schema_ok.slot_6 == 16u32);
-    require_true(!|entrypoints|::pass_resolve_case_info_schema(@case_fields[0u64..3u64]).valid);
+    require_true(!|ac|::resolve_case_info_schema(@case_fields[0u64..3u64]).valid);
 
     // 2. conformances_and_binders: matching binder accepts; mismatched runtime arity rejects.
     let binder: |cb|::CallbackBinderSpec = |cb|::CallbackBinderSpec {
@@ -2657,8 +2551,8 @@ public machine test_wired_stage04_sibling_pass_modules()
     };
     mutable cb_bad: |cb|::CallbackMachineSpec = cb_ok;
     cb_bad.runtime_param_count = 3u32;
-    require_true(|entrypoints|::pass_check_callback_binder(binder, cb_ok) == |cb|::BINDER_OK);
-    require_true(|entrypoints|::pass_check_callback_binder(binder, cb_bad) == |cb|::BINDER_REJECT_RUNTIME_ARITY);
+    require_true(|cb|::check_callback_binder(binder, cb_ok) == |cb|::BINDER_OK);
+    require_true(|cb|::check_callback_binder(binder, cb_bad) == |cb|::BINDER_REJECT_RUNTIME_ARITY);
 
     // 3. conformance_specialization: matching arity closes; mismatched arity skips.
     let conf_ok: |cspec|::ConformanceAppPreflight = |cspec|::ConformanceAppPreflight {
@@ -2671,37 +2565,37 @@ public machine test_wired_stage04_sibling_pass_modules()
     };
     mutable conf_bad: |cspec|::ConformanceAppPreflight = conf_ok;
     conf_bad.app_arg_count = 1u32;
-    require_true(|entrypoints|::pass_preflight_conformance_application(conf_ok) == |cspec|::CONF_PREFLIGHT_CLOSE);
-    require_true(|entrypoints|::pass_preflight_conformance_application(conf_bad) == |cspec|::CONF_PREFLIGHT_SKIP_ARITY);
+    require_true(|cspec|::preflight_conformance_application(conf_ok) == |cspec|::CONF_PREFLIGHT_CLOSE);
+    require_true(|cspec|::preflight_conformance_application(conf_bad) == |cspec|::CONF_PREFLIGHT_SKIP_ARITY);
 
     // 4. default_arguments: sorted symbol lookup finds present member and rejects absent one.
     let syms: [u32; 3] = [3u32, 8u32, 21u32];
-    require_true(|entrypoints|::pass_contains_sorted_sym(@syms[..], 8u32));
-    require_true(!|entrypoints|::pass_contains_sorted_sym(@syms[..], 9u32));
+    require_true(|darg|::contains_sorted_sym(@syms[..], 8u32));
+    require_true(!|darg|::contains_sorted_sym(@syms[..], 9u32));
 
     // 5. domain_applications: empty decl and work-plan gating match expected fast/full paths.
-    let empty_decl: |dom|::DomainDecl = |entrypoints|::pass_domain_decl_empty();
-    require_true(empty_decl.symbol == 0u32 && !|entrypoints|::pass_domain_needs_self_schema(empty_decl, 0u64, true));
-    let work_own: |dom|::DomainApplyWorkPlan = |entrypoints|::pass_classify_domain_apply_work(true, true, 2u32, true, 1u32, 1u32);
+    let empty_decl: |dom|::DomainDecl = |dom|::domain_decl_empty();
+    require_true(empty_decl.symbol == 0u32 && !|dom|::domain_needs_self_schema(empty_decl, 0u64, true));
+    let work_own: |dom|::DomainApplyWorkPlan = |dom|::classify_domain_apply_work(true, true, 2u32, true, 1u32, 1u32);
     require_true(!work_own.needs_subject_generation && !work_own.needs_facts_substitution);
-    let work_sub: |dom|::DomainApplyWorkPlan = |entrypoints|::pass_classify_domain_apply_work(false, true, 2u32, true, 1u32, 1u32);
+    let work_sub: |dom|::DomainApplyWorkPlan = |dom|::classify_domain_apply_work(false, true, 2u32, true, 1u32, 1u32);
     require_true(work_sub.needs_subject_generation && work_sub.needs_facts_substitution);
 
     // 6. domains_and_math_defs: identity binding takes fast path; non-direct telescope fails closed.
     let params: [u32; 1] = [12u32];
     let args: [|dmd|::DomainArgBinding; 1] = [|dmd|::DomainArgBinding { is_named_type: true, named_symbol: 12u32 }];
-    require_true(|entrypoints|::pass_classify_domain_application_apply(true, @params[..], @args[..]) == |dmd|::DOM_APPLY_IDENTITY_FAST_PATH);
-    require_true(|entrypoints|::pass_classify_domain_application_apply(false, @params[..], @args[..]) == |dmd|::DOM_APPLY_ERR_NOT_DIRECT_TELESCOPE);
+    require_true(|dmd|::classify_domain_application_apply(true, @params[..], @args[..]) == |dmd|::DOM_APPLY_IDENTITY_FAST_PATH);
+    require_true(|dmd|::classify_domain_application_apply(false, @params[..], @args[..]) == |dmd|::DOM_APPLY_ERR_NOT_DIRECT_TELESCOPE);
 
     // 7. headers_sites_and_reflected_fields: finite-family callable bit matches only active contract bit.
     let type_refs: [|ifam|::TypeRefNode; 1] = [|ifam|::TypeRefNode { tag: |ifam|::TY_CALLABLE, symbol: 5u32, arg_start: 0u32, arg_len: 0u32, lifetime_len: 0u32, width_value: 0u64, scalar_kind: 0u8, inner_ref: 0u32 }];
     let contract_words: [u64; 1] = [1u64 << 5u64];
     let empty_words: [u64; 1] = [0u64];
-    require_true(|entrypoints|::pass_is_finite_family_machine_value(@type_refs[..], @contract_words[..], 0u32));
-    require_true(!|entrypoints|::pass_is_finite_family_machine_value(@type_refs[..], @empty_words[..], 0u32));
+    require_true(|hsrf|::is_finite_family_machine_value(@type_refs[..], @contract_words[..], 0u32));
+    require_true(!|hsrf|::is_finite_family_machine_value(@type_refs[..], @empty_words[..], 0u32));
 
     // 8. installed_interrupts: closed target selected; changed prepared target fails closed.
-    let irq_ok: |irq|::TargetSelectionResult = |entrypoints|::pass_select_prepared_target(|irq|::TargetSelectionInput {
+    let irq_ok: |irq|::TargetSelectionResult = |irq|::select_prepared_target(|irq|::TargetSelectionInput {
         has_prepared: false,
         prev_target: 0u32,
         target_sym: 4u32,
@@ -2713,7 +2607,7 @@ public machine test_wired_stage04_sibling_pass_modules()
         caller_is_open: false
     });
     require_true(irq_ok.status == |irq|::IRQ_STATUS_OK && irq_ok.selected_target == 44u32);
-    let irq_changed: |irq|::TargetSelectionResult = |entrypoints|::pass_select_prepared_target(|irq|::TargetSelectionInput {
+    let irq_changed: |irq|::TargetSelectionResult = |irq|::select_prepared_target(|irq|::TargetSelectionInput {
         has_prepared: true,
         prev_target: 43u32,
         target_sym: 4u32,
@@ -2727,16 +2621,16 @@ public machine test_wired_stage04_sibling_pass_modules()
     require_true(irq_changed.status == |irq|::IRQ_ERR_CHANGED_TARGET);
 
     // 9. integer_families: check standard and width-indexed carriers.
-    require_true(|entrypoints|::pass_closed_integer_family_scalar(|ifam|::INT_FAMILY_SIGNED, 64u64) == |ifam|::SCALAR_I64);
-    require_true(|entrypoints|::pass_closed_integer_family_scalar(|ifam|::INT_FAMILY_SIGNED, 24u64) == |ifam|::SCALAR_SIGNED_WIDTH);
-    require_true(|entrypoints|::pass_closed_integer_family_scalar(|ifam|::INT_FAMILY_UNSIGNED, 18446744073709551615u64) == |ifam|::SCALAR_UNSIGNED_WIDTH);
-    require_true(|entrypoints|::pass_closed_integer_family_scalar(255u8, 1u64) == |ifam|::SCALAR_NONE);
+    require_true(|ifam|::closed_integer_family_scalar(|ifam|::INT_FAMILY_SIGNED, 64u64) == |ifam|::SCALAR_I64);
+    require_true(|ifam|::closed_integer_family_scalar(|ifam|::INT_FAMILY_SIGNED, 24u64) == |ifam|::SCALAR_SIGNED_WIDTH);
+    require_true(|ifam|::closed_integer_family_scalar(|ifam|::INT_FAMILY_UNSIGNED, 18446744073709551615u64) == |ifam|::SCALAR_UNSIGNED_WIDTH);
+    require_true(|ifam|::closed_integer_family_scalar(255u8, 1u64) == |ifam|::SCALAR_NONE);
 
     // 10. quotients_and_propositions: zero-arg returns template_sym directly; unknown template with args fails closed.
     let no_templates: [|qp|::GenericTemplate; 0] = [];
     let one_arg: [u32; 1] = [0u32];
     mutable spec_table: [|qp|::GeneratedSpecEntry; 2] = [|qp|::generated_spec_empty(), |qp|::generated_spec_empty()];
-    let spec_zero: |qp|::SelectSpecResult = |entrypoints|::pass_select_specialization_instance(
+    let spec_zero: |qp|::SelectSpecResult = |qp|::select_specialization_instance(
         @no_templates[..],
         @type_refs[..],
         @one_arg[..],
@@ -2749,7 +2643,7 @@ public machine test_wired_stage04_sibling_pass_modules()
         100u32
     );
     require_true(spec_zero.status == |qp|::SPEC_OK && spec_zero.instance == 7u32);
-    let spec_unknown: |qp|::SelectSpecResult = |entrypoints|::pass_select_specialization_instance(
+    let spec_unknown: |qp|::SelectSpecResult = |qp|::select_specialization_instance(
         @no_templates[..],
         @type_refs[..],
         @one_arg[..],
@@ -2764,9 +2658,9 @@ public machine test_wired_stage04_sibling_pass_modules()
     require_true(spec_unknown.status == |qp|::SPEC_ERR_UNKNOWN_TEMPLATE);
 
     // 11. reflected_fields_rewrite: valid inspect emission plans statements; wrong static arity fails closed.
-    let rfr_ok: |rfr|::RecordClosePlan = |entrypoints|::pass_plan_record_close_emission(|rfr|::RECORD_OP_INSPECT, 2u64, 1u64, false, true, 3u64);
+    let rfr_ok: |rfr|::RecordClosePlan = |rfr|::plan_record_close_emission(|rfr|::RECORD_OP_INSPECT, 2u64, 1u64, false, true, 3u64);
     require_true(rfr_ok.err_kind == |rfr|::CLOSE_ERR_NONE && rfr_ok.total_statement_count == 7u64);
-    let rfr_bad: |rfr|::RecordClosePlan = |entrypoints|::pass_plan_record_close_emission(|rfr|::RECORD_OP_INSPECT, 1u64, 1u64, false, true, 3u64);
+    let rfr_bad: |rfr|::RecordClosePlan = |rfr|::plan_record_close_emission(|rfr|::RECORD_OP_INSPECT, 1u64, 1u64, false, true, 3u64);
     require_true(rfr_bad.err_kind == |rfr|::CLOSE_ERR_WRONG_STATIC_ARITY);
 }
 
@@ -2906,7 +2800,7 @@ public machine test_unbounded_late_static_selections_and_domain_self_schema_word
     mutable work_stack: [u32; 8];
     mutable out_pairs: [|irq|::LateSelectionPair; 301];
 
-    let ok_res: |irq|::LateSelectionCollectResult = |entrypoints|::pass_collect_late_static_selections_with_scratch(
+    let ok_res: |irq|::LateSelectionCollectResult = |irq|::collect_late_static_selections_with_scratch(
         @nodes[..],
         @arg_children[..],
         true,
@@ -2925,7 +2819,7 @@ public machine test_unbounded_late_static_selections_and_domain_self_schema_word
 
     // Negative twin A: undersized visited scratch (< nodes.length) fails closed with IRQ_ERR_CAPACITY.
     mutable small_visited: [bool; 64];
-    let bad_vis: |irq|::LateSelectionCollectResult = |entrypoints|::pass_collect_late_static_selections_with_scratch(
+    let bad_vis: |irq|::LateSelectionCollectResult = |irq|::collect_late_static_selections_with_scratch(
         @nodes[..],
         @arg_children[..],
         false,
@@ -2941,7 +2835,7 @@ public machine test_unbounded_late_static_selections_and_domain_self_schema_word
 
     // Negative twin B: undersized work_stack (< 2) fails closed with IRQ_ERR_CAPACITY.
     mutable tiny_stack: [u32; 1];
-    let bad_stack: |irq|::LateSelectionCollectResult = |entrypoints|::pass_collect_late_static_selections_with_scratch(
+    let bad_stack: |irq|::LateSelectionCollectResult = |irq|::collect_late_static_selections_with_scratch(
         @nodes[..],
         @arg_children[..],
         false,
@@ -2966,10 +2860,10 @@ public machine test_unbounded_late_static_selections_and_domain_self_schema_word
     let words_hit: [u64; 4] = [0u64, 0u64, 0u64, 1u64 << 3u64];
     let words_miss: [u64; 4] = [0u64, 0u64, 0u64, 1u64 << 4u64];
     let words_short: [u64; 2] = [0u64, 0u64];
-    require_true(|entrypoints|::pass_domain_needs_self_schema_words(high_decl, @words_hit[..], true));
-    require_true(!|entrypoints|::pass_domain_needs_self_schema_words(high_decl, @words_miss[..], true));
-    require_true(!|entrypoints|::pass_domain_needs_self_schema_words(high_decl, @words_short[..], true));
-    require_true(|entrypoints|::pass_domain_needs_self_schema_words(high_decl, @words_short[..], false));
+    require_true(|dom|::domain_needs_self_schema_words(high_decl, @words_hit[..], true));
+    require_true(!|dom|::domain_needs_self_schema_words(high_decl, @words_miss[..], true));
+    require_true(!|dom|::domain_needs_self_schema_words(high_decl, @words_short[..], true));
+    require_true(|dom|::domain_needs_self_schema_words(high_decl, @words_short[..], false));
 }
 
 machine init_domain_params_and_args_4200(
@@ -3112,47 +3006,44 @@ public machine test_stage04_passes_above_4096_and_checked_owned_members()
     mutable params: [u32; 4200];
     mutable args: [|dmd|::DomainArgBinding; 4200];
     init_domain_params_and_args_4200(@mutable params[..], @mutable args[..], 0u64);
-    require_true(|entrypoints|::pass_classify_domain_application_apply(true, @params[..], @args[..]) == |dmd|::DOM_APPLY_IDENTITY_FAST_PATH);
+    require_true(|dmd|::classify_domain_application_apply(true, @params[..], @args[..]) == |dmd|::DOM_APPLY_IDENTITY_FAST_PATH);
     args[4199u64].named_symbol = 99999u32;
-    require_true(|entrypoints|::pass_classify_domain_application_apply(true, @params[..], @args[..]) == |dmd|::DOM_APPLY_SUBSTITUTE);
+    require_true(|dmd|::classify_domain_application_apply(true, @params[..], @args[..]) == |dmd|::DOM_APPLY_SUBSTITUTE);
 
     mutable binders: [|dmd|::MathBinderArgSpec; 4200];
     init_math_binders_4200(@mutable binders[..], 0u64);
-    require_true(|entrypoints|::pass_validate_math_binder_arguments(4200u64, @binders[..]) == |dmd|::MATH_BIND_OK);
+    require_true(|dmd|::validate_math_binder_arguments(4200u64, @binders[..]) == |dmd|::MATH_BIND_OK);
     binders[4199u64].meets_bounds = false;
-    require_true(|entrypoints|::pass_validate_math_binder_arguments(4200u64, @binders[..]) == |dmd|::MATH_BIND_ERR_BOUNDS_FAILED);
+    require_true(|dmd|::validate_math_binder_arguments(4200u64, @binders[..]) == |dmd|::MATH_BIND_ERR_BOUNDS_FAILED);
 
     mutable cache: [|dmd|::GeneratedMathDefEntry; 4200];
     init_math_cache_4200(@mutable cache[..], 0u64);
-    require_true(|entrypoints|::pass_defer_generated_math_formula(@mutable cache[..], 4200u64, 9199u32, 777u32));
-    let hit1: |dmd|::GeneratedMathDefLookup = |entrypoints|::pass_lookup_generated_math_def(@mutable cache[..], 4200u64, 10u32, 4200u32, 0u32, 1u8);
+    require_true(|dmd|::defer_generated_math_formula(@mutable cache[..], 4200u64, 9199u32, 777u32));
+    let hit1: |dmd|::GeneratedMathDefLookup = |dmd|::lookup_generated_math_def(@mutable cache[..], 4200u64, 10u32, 4200u32, 0u32, 1u8);
     require_true(hit1.found && hit1.instance_symbol == 9199u32 && hit1.took_formula && hit1.formula_expr == 777u32);
-    let hit2: |dmd|::GeneratedMathDefLookup = |entrypoints|::pass_lookup_generated_math_def(@mutable cache[..], 4200u64, 10u32, 4200u32, 0u32, 1u8);
+    let hit2: |dmd|::GeneratedMathDefLookup = |dmd|::lookup_generated_math_def(@mutable cache[..], 4200u64, 10u32, 4200u32, 0u32, 1u8);
     require_true(hit2.found && !hit2.took_formula && hit2.formula_expr == 0u32);
 
     // 2. `conformance_specialization` beyond old 4,096 cap + fail-closed `collect_missing_owned_members_checked`.
     mutable conf_rows: [|cspec|::ConformanceRowSpec; 4200];
     init_conformance_rows_4200(@mutable conf_rows[..], 0u64);
     mutable missing8: [u32; 8];
-    let ok_coll: |cspec|::CollectOwnedMembersResult = |entrypoints|::pass_collect_missing_owned_members_checked(@conf_rows[..], @mutable missing8[..]);
+    let ok_coll: |cspec|::CollectOwnedMembersResult = |cspec|::collect_missing_owned_members_checked(@conf_rows[..], @mutable missing8[..]);
     require_true(ok_coll.ok && ok_coll.count == 8u64 && missing8[0u64] == 100u32 && missing8[7u64] == 107u32);
-    require_true(|entrypoints|::pass_collect_missing_owned_members(@conf_rows[..], @mutable missing8[..]) == 8u64);
+    require_true(|cspec|::collect_missing_owned_members(@conf_rows[..], @mutable missing8[..]) == 8u64);
     // Negative twin: 7-slot output fails closed instead of silently dropping the 8th distinct member.
-    let short_coll: |cspec|::CollectOwnedMembersResult = |entrypoints|::pass_collect_missing_owned_members_checked(
-        @conf_rows[..],
-        @mutable missing8[0u64..7u64]
-    );
+    let short_coll: |cspec|::CollectOwnedMembersResult = |cspec|::collect_missing_owned_members_checked(@conf_rows[..], @mutable missing8[0u64..7u64]);
     require_true(!short_coll.ok && short_coll.count == 7u64);
 
     mutable groups: [|cspec|::CaptureGroupEntry; 4200];
     init_capture_groups_4200(@mutable groups[..], 0u64);
-    let grp_ok: |cspec|::CaptureGroupLookup = |entrypoints|::pass_find_unique_capture_group(@groups[..], 50u32, 5199u64, 7u32);
+    let grp_ok: |cspec|::CaptureGroupLookup = |cspec|::find_unique_capture_group(@groups[..], 50u32, 5199u64, 7u32);
     require_true(grp_ok.status == |cspec|::CAPTURE_GROUP_UNIQUE && grp_ok.group_handle == 4200u32);
     // Negative twin: duplicate entry at index 0 triggers CAPTURE_GROUP_AMBIGUOUS.
     groups[0u64].identity_hash = 5199u64;
-    require_true(|entrypoints|::pass_find_unique_capture_group(@groups[..], 50u32, 5199u64, 7u32).status == |cspec|::CAPTURE_GROUP_AMBIGUOUS);
+    require_true(|cspec|::find_unique_capture_group(@groups[..], 50u32, 5199u64, 7u32).status == |cspec|::CAPTURE_GROUP_AMBIGUOUS);
 
-    let route_res: u8 = |entrypoints|::pass_route_named_conformance_call(|cspec|::NamedConformanceCallFacts {
+    let route_res: u8 = |cspec|::route_named_conformance_call(|cspec|::NamedConformanceCallFacts {
         receiver_may_be_conformance: true,
         holder_in_generic_conformance: false,
         has_source_member: true,
@@ -3171,23 +3062,18 @@ public machine test_stage04_passes_above_4096_and_checked_owned_members()
     mutable vocab: [|rfr|::MachineVocabEntry; 4200];
     init_splice_inputs_4200(@mutable orig_stmts[..], @mutable rep_stmts[..], @mutable vocab[..], 0u64);
 
-    let fq_ok: |rfr|::FieldQueryLookup = |entrypoints|::pass_find_unique_field_query(@vocab[..], 77u32);
+    let fq_ok: |rfr|::FieldQueryLookup = |rfr|::find_unique_field_query(@vocab[..], 77u32);
     require_true(fq_ok.status == |rfr|::FIELD_QUERY_OK && fq_ok.machine_symbol == 24199u32 && fq_ok.entry_symbol == 34199u32);
     vocab[0u64].source_file_id = 77u32;
     vocab[0u64].is_reflect_field_vocab = true;
-    require_true(|entrypoints|::pass_find_unique_field_query(@vocab[..], 77u32).status == |rfr|::FIELD_QUERY_AMBIGUOUS);
+    require_true(|rfr|::find_unique_field_query(@vocab[..], 77u32).status == |rfr|::FIELD_QUERY_AMBIGUOUS);
 
     mutable spliced_out: [|rfr|::SplicedStmtEntry; 8399];
-    let sp_ok: |rfr|::SplicePlanResult = |entrypoints|::pass_plan_statement_replacement(@orig_stmts[..], 2100u32, @rep_stmts[..], @mutable spliced_out[..]);
+    let sp_ok: |rfr|::SplicePlanResult = |rfr|::plan_statement_replacement(@orig_stmts[..], 2100u32, @rep_stmts[..], @mutable spliced_out[..]);
     // 4,199 untouched original stmts (all relocate) + 4,200 replacement stmts (2,100 relocate) = 8,399 total, 6,299 relocated.
     require_true(sp_ok.ok && sp_ok.total_count == 8399u64 && sp_ok.relocated_capture_count == 6299u64);
     // Negative twin: undersized output buffer fails closed with ok=false.
-    let sp_short: |rfr|::SplicePlanResult = |entrypoints|::pass_plan_statement_replacement(
-        @orig_stmts[..],
-        2100u32,
-        @rep_stmts[..],
-        @mutable spliced_out[0u64..4200u64]
-    );
+    let sp_short: |rfr|::SplicePlanResult = |rfr|::plan_statement_replacement(@orig_stmts[..], 2100u32, @rep_stmts[..], @mutable spliced_out[0u64..4200u64]);
     require_true(!sp_short.ok);
 }
 
@@ -3220,10 +3106,10 @@ machine init_sum_variants_4200(
     }
 }
 
-public machine test_active_cases_and_applied_conformances_above_4096()
+public machine test_active_cases_above_4096()
     satisfies Stage04PreparationPassesTests::run
     crashes? Trap {
-    // 1. `plan_active_cases_dispatch` beyond old 4,096 variants cap (4,200 variants, 2,100 live fields, 1 refused case).
+    // `plan_active_cases_dispatch` beyond old 4,096 variants cap (4,200 variants, 2,100 live fields, 1 refused case).
     let case_info_fields: [|ac|::CaseInfoFieldSlot; 7] = [
         |ac|::CaseInfoFieldSlot { key_id: 0u8, field_symbol: 10u32 },
         |ac|::CaseInfoFieldSlot { key_id: 1u8, field_symbol: 11u32 },
@@ -3239,7 +3125,7 @@ public machine test_active_cases_and_applied_conformances_above_4096()
     mutable cases_out: [|ac|::ActiveCasePlan; 4200];
     mutable live_out: [u32; 2100];
 
-    let ok_plan: |ac|::ActiveCasesPlanResult = |entrypoints|::pass_plan_active_cases_dispatch(
+    let ok_plan: |ac|::ActiveCasesPlanResult = |ac|::plan_active_cases_dispatch(
         true,
         4u64,
         3u64,
@@ -3258,7 +3144,7 @@ public machine test_active_cases_and_applied_conformances_above_4096()
     require_true(cases_out[0u64].live_field_len == 1u32 && cases_out[1u64].live_field_len == 0u32 && cases_out[4199u64].refusal_kind == |ac|::CASE_REFUSAL_UNSERVED_STATIC_APP);
 
     // Negative twin: undersized live_fields_out buffer fails closed with AC_ERR_CAPACITY.
-    let short_plan: |ac|::ActiveCasesPlanResult = |entrypoints|::pass_plan_active_cases_dispatch(
+    let short_plan: |ac|::ActiveCasesPlanResult = |ac|::plan_active_cases_dispatch(
         true,
         4u64,
         3u64,
@@ -3273,9 +3159,56 @@ public machine test_active_cases_and_applied_conformances_above_4096()
         @mutable live_out[0u64..1000u64]
     );
     require_true(short_plan.err_kind == |ac|::AC_ERR_CAPACITY);
+}
 
-    // 2. Verify `pass_count_applied_impl_target_candidates` facade wiring.
-    let empty_hdrs: [|applied_conformances|::AppliedImplHeaderSpec; 0] = [];
-    let hdr_sum: |applied_conformances|::AppliedImplScanSummary = |entrypoints|::pass_count_applied_impl_target_candidates(@empty_hdrs[..]);
-    require_true(hdr_sum.skipped_empty_spans == 0u64 && hdr_sum.selected_targets == 0u64);
+public machine test_preparation_inputs_and_refusals()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap {
+    // Integer family settlement positive and negative twins.
+    require_true(|ifam|::closed_integer_family_scalar(|ifam|::INT_FAMILY_UNSIGNED, 32u64) == |ifam|::SCALAR_U32);
+    require_true(|ifam|::closed_integer_family_scalar(|ifam|::INT_FAMILY_UNSIGNED, 48u64) == |ifam|::SCALAR_UNSIGNED_WIDTH);
+    require_true(|ifam|::closed_integer_family_scalar(|ifam|::INT_FAMILY_UNSIGNED, 0u64) == |ifam|::SCALAR_NONE);
+
+    // Domain apply work gating positive and negative twins.
+    let fast: |dom|::DomainApplyWorkPlan = |dom|::classify_domain_apply_work(true, true, 1u32, true, 1u32, 0u32);
+    let full: |dom|::DomainApplyWorkPlan = |dom|::classify_domain_apply_work(false, true, 1u32, true, 1u32, 0u32);
+    require_true(!fast.needs_subject_generation && full.needs_subject_generation && full.needs_facts_substitution);
+
+    // Conformance preflight positive and negative twins.
+    let conf_ok: |cspec|::ConformanceAppPreflight = |cspec|::ConformanceAppPreflight {
+        is_conformance: true,
+        conformance_type_param_count: 1u32,
+        conformance_has_lifetimes: false,
+        app_has_lifetimes: false,
+        app_has_member: false,
+        app_arg_count: 1u32
+    };
+    mutable conf_bad: |cspec|::ConformanceAppPreflight = conf_ok;
+    conf_bad.app_has_lifetimes = true;
+    require_true(|cspec|::preflight_conformance_application(conf_ok) == |cspec|::CONF_PREFLIGHT_CLOSE);
+    require_true(|cspec|::preflight_conformance_application(conf_bad) == |cspec|::CONF_PREFLIGHT_SKIP_LIFETIMES_OR_EMPTY);
+
+    // Installed interrupt target selection positive and negative twins.
+    let irq_ok: |irq|::TargetSelectionResult = |irq|::select_prepared_target(|irq|::TargetSelectionInput {
+        has_prepared: false,
+        prev_target: 0u32,
+        target_sym: 3u32,
+        header_has_binders: false,
+        keeps_declared_signatures: true,
+        method_arg_count: 0u64,
+        has_closed: false,
+        closed_target: 0u32,
+        caller_is_open: false
+    });
+    require_true(irq_ok.status == |irq|::IRQ_STATUS_OK && irq_ok.selected_target == 3u32);
+
+    // Active cases schema resolution negative twin (short roster fails closed).
+    let short_fields: [|ac|::CaseInfoFieldSlot; 1] = [|ac|::CaseInfoFieldSlot { key_id: 0u8, field_symbol: 1u32 }];
+    require_true(!|ac|::resolve_case_info_schema(@short_fields[..]).valid);
+
+    // Reflected fields record-close planning positive and negative twins.
+    let rfr_ok: |rfr|::RecordClosePlan = |rfr|::plan_record_close_emission(|rfr|::RECORD_OP_INSPECT, 2u64, 1u64, false, true, 2u64);
+    require_true(rfr_ok.err_kind == |rfr|::CLOSE_ERR_NONE && rfr_ok.total_statement_count == 5u64);
+    let rfr_bad: |rfr|::RecordClosePlan = |rfr|::plan_record_close_emission(|rfr|::RECORD_OP_INSPECT, 2u64, 1u64, true, true, 2u64);
+    require_true(rfr_bad.err_kind == |rfr|::CLOSE_ERR_CALLBACK_HAS_ARGS);
 }

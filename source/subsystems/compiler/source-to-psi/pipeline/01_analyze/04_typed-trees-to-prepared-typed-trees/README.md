@@ -2,8 +2,10 @@
 
 [prepare_syntax.omg](prepare_syntax.omg) prepares constants, calls and
 specializations in the [prepared side table](../../../representations/prepared-source/prepared_syntax_side_table.omg).
-[typed_trees_to_prepared_typed_trees.omg](typed_trees_to_prepared_typed_trees.omg)
-exposes the individual preparation passes.
+The [source batch driver](../../../driver/source_batch/prepare_source_batch.omg)
+prepares declarations before bodies. The [passes](passes/) directory groups
+the individual operations by application, specialization, conformance, domain
+and rewrite. Each test imports the pass it exercises.
 
 ## Layout queries
 
