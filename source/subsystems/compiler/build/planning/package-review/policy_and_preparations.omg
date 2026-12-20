@@ -1021,3 +1021,83 @@ public machine resolve_owner_const_argument_for_inherited_requirement(
             }
     }
 }
+
+// --- #24581 Generic type parameters in review static type arguments ---
+
+public const STATIC_TYPE_ARG_UNRESOLVED: u8 = 0u8;
+public const STATIC_TYPE_ARG_PRIMITIVE: u8 = 1u8;
+public const STATIC_TYPE_ARG_NAMED_TYPE_PARAM: u8 = 2u8;
+
+// Mirrors `#24581` `contracts.rs::render_contract_static_type`:
+// resolves a bare unapplied single-segment static type argument to its
+// primitive identity or, when inside a callable scope, to a matching
+// `TypeParameterKind::Type` binder's canonical `TypeForm::Named` identity.
+public machine classify_review_static_type_arg(
+    has_application: bool,
+    path_length: u64,
+    is_primitive_operand: bool,
+    in_callable_scope: bool,
+    matches_type_parameter_binder: bool
+) -> u8
+    reaches none {
+    match has_application || path_length != 1u64 {
+        true -> STATIC_TYPE_ARG_UNRESOLVED,
+        false ->
+            match is_primitive_operand {
+                true -> STATIC_TYPE_ARG_PRIMITIVE,
+                false ->
+                    match in_callable_scope && matches_type_parameter_binder {
+                        true -> STATIC_TYPE_ARG_NAMED_TYPE_PARAM,
+                        false -> STATIC_TYPE_ARG_UNRESOLVED
+                    }
+            }
+    }
+}
+
+// --- #24591 Zero-writable-borrow private helper write-frame check ---
+
+public const STRUCTURAL_ACCESS_OWNED: u8 = 0u8;
+public const STRUCTURAL_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const STRUCTURAL_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const STRUCTURAL_ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+machine any_writable_borrow_parameter(
+    parameter_accesses: @[u8],
+    index: u64
+) -> bool
+    reaches none
+    requires index <= parameter_accesses.length
+    terminates by parameter_accesses.length - index {
+    match index == parameter_accesses.length {
+        true -> false,
+        false -> {
+            let access: u8 = parameter_accesses[index];
+            match access {
+                2u8 -> true,
+                3u8 -> true,
+                0u8 -> any_writable_borrow_parameter(parameter_accesses, index + 1u64),
+                1u8 -> any_writable_borrow_parameter(parameter_accesses, index + 1u64),
+                _ -> true
+            }
+        }
+    }
+}
+
+// Mirrors `#24591` `policy.rs::check_internal_helper`:
+// when a private indexed helper is a calling policy or has zero `MutableBorrow`
+// / `WriteOnlyBorrow` parameters (failing closed on unknown access tags), a
+// missing `portable_write_frame` does not count as non-empty writes. Helpers
+// with writable borrow parameters remain strictly fail-closed when missing.
+public machine helper_writes_nonempty(
+    is_calling_policy: bool,
+    parameter_accesses: @[u8],
+    has_write_frame: bool,
+    write_frame_count: u64
+) -> bool
+    reaches none {
+    let has_writable_borrow: bool = any_writable_borrow_parameter(parameter_accesses, 0u64);
+    match is_calling_policy || !has_writable_borrow {
+        true -> has_write_frame && write_frame_count > 0u64,
+        false -> !has_write_frame || write_frame_count > 0u64
+    }
+}

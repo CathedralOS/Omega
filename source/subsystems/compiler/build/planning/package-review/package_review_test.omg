@@ -4441,3 +4441,40 @@ public machine test_external_provider_target_filter_and_owner_const_substitution
     require_true(|pp|::resolve_owner_const_argument_for_inherited_requirement(1u64, 2u64, 1u64, true) == |pp|::OWNER_CONST_UNAVAILABLE);
     require_true(|pp|::resolve_owner_const_argument_for_inherited_requirement(0u64, 2u64, 2u64, false) == |pp|::OWNER_CONST_UNAVAILABLE);
 }
+
+public machine test_review_static_type_params_and_write_free_helpers(
+    _bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap {
+    // Mirrors `#24581` `contracts.rs::render_contract_static_type`.
+    require_true(|pp|::classify_review_static_type_arg(false, 1u64, true, false, false) == |pp|::STATIC_TYPE_ARG_PRIMITIVE);
+    require_true(|pp|::classify_review_static_type_arg(false, 1u64, false, true, true) == |pp|::STATIC_TYPE_ARG_NAMED_TYPE_PARAM);
+    require_true(|pp|::classify_review_static_type_arg(false, 1u64, false, false, true) == |pp|::STATIC_TYPE_ARG_UNRESOLVED);
+    require_true(|pp|::classify_review_static_type_arg(false, 2u64, false, true, true) == |pp|::STATIC_TYPE_ARG_UNRESOLVED);
+    require_true(|pp|::classify_review_static_type_arg(true, 1u64, false, true, true) == |pp|::STATIC_TYPE_ARG_UNRESOLVED);
+
+    // Mirrors `#24591` `policy.rs::check_internal_helper`.
+    let read_only_params: [u8; 2] = [
+        |pp|::STRUCTURAL_ACCESS_OWNED,
+        |pp|::STRUCTURAL_ACCESS_SHARED_BORROW
+    ];
+    let mutable_params: [u8; 2] = [
+        |pp|::STRUCTURAL_ACCESS_OWNED,
+        |pp|::STRUCTURAL_ACCESS_MUTABLE_BORROW
+    ];
+    let write_only_params: [u8; 1] = [|pp|::STRUCTURAL_ACCESS_WRITE_ONLY_BORROW];
+    let unknown_params: [u8; 1] = [99u8];
+
+    // Zero writable borrows with absent write frame -> write-free (false).
+    require_true(!|pp|::helper_writes_nonempty(false, @read_only_params[..], false, 0u64));
+    require_true(|pp|::helper_writes_nonempty(false, @read_only_params[..], true, 1u64));
+    // Writable borrows with absent write frame -> fail closed (true).
+    require_true(|pp|::helper_writes_nonempty(false, @mutable_params[..], false, 0u64));
+    require_true(|pp|::helper_writes_nonempty(false, @write_only_params[..], false, 0u64));
+    require_true(!|pp|::helper_writes_nonempty(false, @mutable_params[..], true, 0u64));
+    // Calling policy ignores missing write frame even with writable borrows.
+    require_true(!|pp|::helper_writes_nonempty(true, @mutable_params[..], false, 0u64));
+    // Unknown access tag fails closed (treated as writable -> missing frame is non-empty).
+    require_true(|pp|::helper_writes_nonempty(false, @unknown_params[..], false, 0u64));
+}
