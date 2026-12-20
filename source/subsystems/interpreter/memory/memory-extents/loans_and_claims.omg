@@ -502,36 +502,61 @@ public machine ledger_merge_claims(
                                         id_b: 0u64
                                     },
                                 false -> {
-                                    let lb: u64 = lower.bound;
-                                    let ub: u64 = upper.bound;
-                                    let lc: u64 = lower.committed;
-                                    let uc: u64 = upper.committed;
-                                    transition (next_id >= |ext|::U64_MAX_VALUE || lb > |ext|::U64_MAX_VALUE - ub || lc > |ext|::U64_MAX_VALUE - uc) {
-                                        true -> ClaimLedgerOpResult {
-                                                status: LC_ERR_CAPACITY,
+                                    transition (lower.alignment != upper.alignment || !is_power_of_two_u64(lower.alignment)) {
+                                        true ->
+                                            ClaimLedgerOpResult {
+                                                status: LC_ERR_INVALID_ALIGN,
                                                 new_len: live_len,
                                                 next_id: next_id,
                                                 id_a: 0u64,
                                                 id_b: 0u64
                                             },
                                         false -> {
-                                            let merged_id: u64 = next_id + 1u64;
-                                            live[l_idx] = ActivationClaim {
-                                                id: merged_id,
-                                                site_id: lower.site_id,
-                                                branch_id: lower.branch_id,
-                                                bound: lb + ub,
-                                                alignment: lower.alignment,
-                                                committed: lc + uc,
-                                                lineage_root: lower.lineage_root,
-                                                lineage_path: |ext|::split_path_pop(lower.lineage_path)
-                                            };
-                                            ClaimLedgerOpResult {
-                                                status: LC_OK,
-                                                new_len: l_idx + 1u64,
-                                                next_id: merged_id,
-                                                id_a: merged_id,
-                                                id_b: 0u64
+                                            let lb: u64 = lower.bound;
+                                            let ub: u64 = upper.bound;
+                                            let lc: u64 = lower.committed;
+                                            let uc: u64 = upper.committed;
+                                            transition (lc > lb || uc > ub) {
+                                                true ->
+                                                    ClaimLedgerOpResult {
+                                                        status: LC_ERR_COMMITTED_EXCEEDS_BOUND,
+                                                        new_len: live_len,
+                                                        next_id: next_id,
+                                                        id_a: 0u64,
+                                                        id_b: 0u64
+                                                    },
+                                                false -> {
+                                                    transition (next_id >= |ext|::U64_MAX_VALUE || lb > |ext|::U64_MAX_VALUE - ub || lc > |ext|::U64_MAX_VALUE - uc) {
+                                                        true ->
+                                                            ClaimLedgerOpResult {
+                                                                status: LC_ERR_CAPACITY,
+                                                                new_len: live_len,
+                                                                next_id: next_id,
+                                                                id_a: 0u64,
+                                                                id_b: 0u64
+                                                            },
+                                                        false -> {
+                                                            let merged_id: u64 = next_id + 1u64;
+                                                            live[l_idx] = ActivationClaim {
+                                                                id: merged_id,
+                                                                site_id: lower.site_id,
+                                                                branch_id: lower.branch_id,
+                                                                bound: lb + ub,
+                                                                alignment: lower.alignment,
+                                                                committed: lc + uc,
+                                                                lineage_root: lower.lineage_root,
+                                                                lineage_path: |ext|::split_path_pop(lower.lineage_path)
+                                                            };
+                                                            ClaimLedgerOpResult {
+                                                                status: LC_OK,
+                                                                new_len: l_idx + 1u64,
+                                                                next_id: merged_id,
+                                                                id_a: merged_id,
+                                                                id_b: 0u64
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -556,7 +581,7 @@ public machine validate_begin_external_loan(
     transition (loan.address_space != grant.address_space || loan.provenance != grant.provenance || !|ext|::rights_contains(
             loan.rights_mask,
             grant.required_rights
-        )) {
+        ) || !|ext|::validate_range(loan.base, loan.length)) {
         true -> LC_ERR_MISMATCH,
         false -> {
             let pol_ok: bool = (grant.direction == DIR_DEVICE_READS && loan.polarity == |ext|::POLARITY_SHARED) || (grant.direction == DIR_DEVICE_WRITES
@@ -600,9 +625,10 @@ public machine validate_complete_external_loan(
     transition (!pol_ok) {
         true -> LC_ERR_POLARITY,
         false -> {
-            let snap_ok: bool = receipt.loan_id == loan_id && receipt.borrower == grant.borrower && receipt.direction == grant.direction && receipt.reach_receipt == reach_receipt_id
-                && receipt.address_space == loan.address_space && receipt.provenance == loan.provenance && receipt.era == loan.era && receipt.lineage_root == loan.lineage_root
-                && receipt.rights_mask == loan.rights_mask && receipt.base == loan.base && receipt.length == loan.length;
+            let snap_ok: bool = |ext|::validate_range(loan.base, loan.length) && receipt.loan_id == loan_id && receipt.borrower == grant.borrower
+                && receipt.direction == grant.direction && receipt.reach_receipt == reach_receipt_id && receipt.address_space == loan.address_space
+                && receipt.provenance == loan.provenance && receipt.era == loan.era && receipt.lineage_root == loan.lineage_root && receipt.rights_mask == loan.rights_mask
+                && receipt.base == loan.base && receipt.length == loan.length;
             transition (!snap_ok) {
                 true -> LC_ERR_MISMATCH,
                 false -> {

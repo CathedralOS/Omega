@@ -116,7 +116,12 @@ public machine admit_resource_profile(
     let range_st: u8 = validate_grant_range(grant.base, grant.length);
     transition (range_st != SA_OK) {
         true -> range_st,
-        false -> admit_regions_loop(grant.length, grant.permitted_reach, regions, region_count, 0u64)
+        false -> {
+            transition (region_count > regions.length) {
+                true -> SA_ERR_REGION_OUT_OF_BOUNDS,
+                false -> admit_regions_loop(grant.length, grant.permitted_reach, regions, region_count, 0u64)
+            }
+        }
     }
 }
 
@@ -168,21 +173,22 @@ public machine restrict_to_loan(
                                                         length: 0u64
                                                     },
                                                 false -> {
-                                                    transition (loan.base < authority.base) {
+                                                    transition (authority.base > U64_MAX_VALUE - authority.length || loan.base > U64_MAX_VALUE - loan.length) {
                                                         true -> RestrictResult {
-                                                                status: SA_ERR_LOAN_BEFORE_PROFILE,
+                                                                status: SA_ERR_RANGE_OVERFLOW,
                                                                 relative_offset: 0u64,
                                                                 length: 0u64
                                                             },
                                                         false -> {
-                                                            let offset: u64 = loan.base - authority.base;
-                                                            transition (offset > U64_MAX_VALUE - loan.length) {
-                                                                true -> RestrictResult {
-                                                                        status: SA_ERR_RANGE_OVERFLOW,
+                                                            transition (loan.base < authority.base) {
+                                                                true ->
+                                                                    RestrictResult {
+                                                                        status: SA_ERR_LOAN_BEFORE_PROFILE,
                                                                         relative_offset: 0u64,
                                                                         length: 0u64
                                                                     },
                                                                 false -> {
+                                                                    let offset: u64 = loan.base - authority.base;
                                                                     let end: u64 = offset + loan.length;
                                                                     transition (end > authority.length) {
                                                                         true ->

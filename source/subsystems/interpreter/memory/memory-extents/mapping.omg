@@ -103,7 +103,7 @@ public machine begin_mapping(
     identity: u64,
     grant: MappingGrant
 ) -> MapStartResult {
-    transition (source_mode > SOURCE_BORROWED_EXCLUSIVE || source_mode != grant.source_mode) {
+    transition (source_mode > SOURCE_BORROWED_EXCLUSIVE || source_mode != grant.source_mode || destination.sharing > |ext|::SHARING_PEER_SHARED) {
         true -> MapStartResult {
                 status: MAP_ERR_SOURCE_MODE,
                 state: empty_mapping_state(grant)
@@ -265,13 +265,18 @@ public machine mapped_loan_mut(
     transition (!state.activated) {
         true -> MAP_ERR_NOT_ESTABLISHED,
         false -> {
-            transition (state.source_mode == SOURCE_BORROWED_SHARED) {
-                true -> MAP_ERR_SHARED_MUTABLE,
+            transition (state.source_mode > SOURCE_BORROWED_EXCLUSIVE) {
+                true -> MAP_ERR_SOURCE_MODE,
                 false -> {
-                    let res: |ext|::LoanResult = |ext|::extent_loan(state.mapped, offset, length, |ext|::POLARITY_EXCLUSIVE);
-                    transition (res.status == |ext|::EXT_OK) {
-                        true -> MAP_OK,
-                        false -> MAP_ERR_LENGTH
+                    transition (state.source_mode == SOURCE_BORROWED_SHARED) {
+                        true -> MAP_ERR_SHARED_MUTABLE,
+                        false -> {
+                            let res: |ext|::LoanResult = |ext|::extent_loan(state.mapped, offset, length, |ext|::POLARITY_EXCLUSIVE);
+                            transition (res.status == |ext|::EXT_OK) {
+                                true -> MAP_OK,
+                                false -> MAP_ERR_LENGTH
+                            }
+                        }
                     }
                 }
             }
@@ -288,13 +293,18 @@ public machine mapped_stable_loan(
     transition (!state.activated) {
         true -> MAP_ERR_NOT_ESTABLISHED,
         false -> {
-            transition (state.source_mode == SOURCE_BORROWED_SHARED && !state.peer_write_revoked) {
-                true -> MAP_ERR_STABLE_UNREVOKED,
+            transition (state.source_mode > SOURCE_BORROWED_EXCLUSIVE) {
+                true -> MAP_ERR_SOURCE_MODE,
                 false -> {
-                    let res: |ext|::LoanResult = |ext|::extent_loan(state.mapped, offset, length, |ext|::POLARITY_SHARED);
-                    transition (res.status == |ext|::EXT_OK) {
-                        true -> MAP_OK,
-                        false -> MAP_ERR_LENGTH
+                    transition (state.source_mode == SOURCE_BORROWED_SHARED && !state.peer_write_revoked) {
+                        true -> MAP_ERR_STABLE_UNREVOKED,
+                        false -> {
+                            let res: |ext|::LoanResult = |ext|::extent_loan(state.mapped, offset, length, |ext|::POLARITY_SHARED);
+                            transition (res.status == |ext|::EXT_OK) {
+                                true -> MAP_OK,
+                                false -> MAP_ERR_LENGTH
+                            }
+                        }
                     }
                 }
             }
