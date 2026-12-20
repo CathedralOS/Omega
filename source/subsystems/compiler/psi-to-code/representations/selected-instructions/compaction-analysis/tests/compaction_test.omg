@@ -3,8 +3,33 @@
 use analysis/compaction.omg as comp;
 
 public data CompactionTestBufs {
-    func: |comp|::SelectedFunction;
-    scratch: |comp|::CompactionScratch;
+    entry_block: u32;
+    block_count: u64;
+    blocks: [|comp|::SelectedBlock; 2];
+    inst_count: u64;
+    insts: [|comp|::SelectedInst; 3];
+    operand_count: u64;
+    operand_vregs: [u32; 2];
+    succ_count: u64;
+    succs: [|comp|::SuccBinding; 1];
+    slot_count: u64;
+    slots: [|comp|::LocalSlot; 3];
+    vreg_count: u64;
+    vregs: [|comp|::VirtualRegister; 6];
+    call_inst_count: u64;
+    call_insts: [u32; 1];
+    mem_access_count: u64;
+    mem_access_insts: [u32; 1];
+    mem_access_has_slot: [bool; 1];
+    mem_access_slots: [u32; 1];
+    settlement_count: u64;
+    settlement_blocks: [u32; 1];
+    live_blocks: [u64; 16];
+    live_vregs: [u64; 16];
+    live_slots: [u64; 16];
+    extra_vregs: [u32; 6];
+    map_a: [u32; 512];
+    map_b: [u32; 512];
 }
 
 public trait CompactionTests {
@@ -40,6 +65,132 @@ machine require_true(
     }
 }
 
+machine prune_fixture(
+    bufs: @mutable CompactionTestBufs
+) -> bool
+    crashes? Trap {
+    match bufs.block_count <= 2u64 && bufs.inst_count <= 3u64 && bufs.operand_count <= 2u64 && bufs.succ_count <= 1u64 && bufs.slot_count <= 3u64
+            && bufs.vreg_count <= 6u64 && bufs.mem_access_count <= 1u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let prune_result: |comp|::PruneMetadataResult = |comp|::prune_dead_metadata_into(
+                @bufs.blocks[..],
+                bufs.block_count,
+                @bufs.insts[..],
+                bufs.inst_count,
+                @mutable bufs.operand_vregs[..],
+                bufs.operand_count,
+                @mutable bufs.succs[..],
+                bufs.succ_count,
+                @mutable bufs.slots[..],
+                bufs.slot_count,
+                @mutable bufs.vregs[..],
+                bufs.vreg_count,
+                @bufs.mem_access_has_slot[..],
+                @bufs.mem_access_slots[..],
+                bufs.mem_access_count,
+                @mutable bufs.live_blocks[..],
+                @mutable bufs.live_vregs[..],
+                @mutable bufs.live_slots[..],
+                @mutable bufs.extra_vregs[..],
+                @mutable bufs.map_a[..]
+            );
+            bufs.slot_count = prune_result.slot_count;
+            bufs.vreg_count = prune_result.vreg_count;
+            prune_result.ok
+        }
+    }
+}
+
+machine renumber_fixture(
+    bufs: @mutable CompactionTestBufs
+) -> bool
+    crashes? Trap {
+    match bufs.block_count <= 2u64 && bufs.inst_count <= 3u64 && bufs.succ_count <= 1u64 && bufs.vreg_count <= 6u64 && bufs.call_inst_count <= 1u64
+            && bufs.mem_access_count <= 1u64 && bufs.settlement_count <= 1u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let renumber_result: |comp|::RenumberFunctionResult = |comp|::renumber_function_into(
+                bufs.entry_block,
+                @mutable bufs.blocks[..],
+                bufs.block_count,
+                @mutable bufs.insts[..],
+                bufs.inst_count,
+                @mutable bufs.succs[..],
+                bufs.succ_count,
+                @mutable bufs.vregs[..],
+                bufs.vreg_count,
+                @mutable bufs.call_insts[..],
+                bufs.call_inst_count,
+                @mutable bufs.mem_access_insts[..],
+                bufs.mem_access_count,
+                @mutable bufs.settlement_blocks[..],
+                bufs.settlement_count,
+                @mutable bufs.map_a[..],
+                @mutable bufs.map_b[..]
+            );
+            match renumber_result.ok {
+                true -> {
+                    bufs.entry_block = renumber_result.entry_block;
+                },
+                false -> {}
+            };
+            renumber_result.ok
+        }
+    }
+}
+
+machine prune_flags_fixture(
+    bufs: @mutable CompactionTestBufs,
+    register_flags: @mutable [bool],
+    flags_len: u64,
+    flags_scratch: @mutable [bool]
+) -> |comp|::PruneMetadataWithFlagsResult
+    requires flags_len <= register_flags.length
+    crashes? Trap {
+    match bufs.block_count <= 2u64 && bufs.inst_count <= 3u64 && bufs.operand_count <= 2u64 && bufs.succ_count <= 1u64 && bufs.slot_count <= 3u64
+            && bufs.vreg_count <= 6u64 && bufs.mem_access_count <= 1u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let prune_result: |comp|::PruneMetadataWithFlagsResult = |comp|::prune_dead_metadata_with_register_flags_into(
+                @bufs.blocks[..],
+                bufs.block_count,
+                @bufs.insts[..],
+                bufs.inst_count,
+                @mutable bufs.operand_vregs[..],
+                bufs.operand_count,
+                @mutable bufs.succs[..],
+                bufs.succ_count,
+                @mutable bufs.slots[..],
+                bufs.slot_count,
+                @mutable bufs.vregs[..],
+                bufs.vreg_count,
+                @bufs.mem_access_has_slot[..],
+                @bufs.mem_access_slots[..],
+                bufs.mem_access_count,
+                @mutable bufs.live_blocks[..],
+                @mutable bufs.live_vregs[..],
+                @mutable bufs.live_slots[..],
+                @mutable bufs.extra_vregs[..],
+                @mutable bufs.map_a[..],
+                @mutable bufs.map_b[..],
+                register_flags,
+                flags_len,
+                flags_scratch
+            );
+            bufs.slot_count = prune_result.slot_count;
+            bufs.vreg_count = prune_result.vreg_count;
+            prune_result
+        }
+    }
+}
+
 public machine test_prune_dead_metadata_and_renumber_function(
     bufs: @mutable CompactionTestBufs
 )
@@ -47,9 +198,9 @@ public machine test_prune_dead_metadata_and_renumber_function(
     crashes? Trap {
     // Build a sparse function with dead slots, dead vregs, a live SpillAddress target,
     // and non-dense block/instruction IDs.
-    bufs.func.entry_block = 7u32;
-    bufs.func.block_count = 2u64;
-    bufs.func.blocks[0u64] = |comp|::SelectedBlock {
+    bufs.entry_block = 7u32;
+    bufs.block_count = 2u64;
+    bufs.blocks[0u64] = |comp|::SelectedBlock {
         id: 7u32,
         inst_start: 0u32,
         inst_len: 1u32,
@@ -57,7 +208,7 @@ public machine test_prune_dead_metadata_and_renumber_function(
         succ_start: 0u32,
         succ_len: 1u32
     };
-    bufs.func.blocks[1u64] = |comp|::SelectedBlock {
+    bufs.blocks[1u64] = |comp|::SelectedBlock {
         id: 12u32,
         inst_start: 2u32,
         inst_len: 0u32,
@@ -67,22 +218,22 @@ public machine test_prune_dead_metadata_and_renumber_function(
     };
 
     // Instructions with sparse IDs 10, 20, 30.
-    bufs.func.inst_count = 3u64;
-    bufs.func.insts[0u64] = |comp|::SelectedInst {
+    bufs.inst_count = 3u64;
+    bufs.insts[0u64] = |comp|::SelectedInst {
         id: 10u32,
         op_start: 0u32,
         op_len: 1u32,
         has_local_slot: true,
         local_slot: 5u32
     };
-    bufs.func.insts[1u64] = |comp|::SelectedInst {
+    bufs.insts[1u64] = |comp|::SelectedInst {
         id: 20u32,
         op_start: 1u32,
         op_len: 1u32,
         has_local_slot: false,
         local_slot: 0u32
     };
-    bufs.func.insts[2u64] = |comp|::SelectedInst {
+    bufs.insts[2u64] = |comp|::SelectedInst {
         id: 30u32,
         op_start: 2u32,
         op_len: 0u32,
@@ -90,12 +241,12 @@ public machine test_prune_dead_metadata_and_renumber_function(
         local_slot: 0u32
     };
 
-    bufs.func.operand_count = 2u64;
-    bufs.func.operand_vregs[0u64] = 4u32;
-    bufs.func.operand_vregs[1u64] = 8u32;
+    bufs.operand_count = 2u64;
+    bufs.operand_vregs[0u64] = 4u32;
+    bufs.operand_vregs[1u64] = 8u32;
 
-    bufs.func.succ_count = 1u64;
-    bufs.func.succs[0u64] = |comp|::SuccBinding {
+    bufs.succ_count = 1u64;
+    bufs.succs[0u64] = |comp|::SuccBinding {
         target_block: 12u32,
         has_arg_param: true,
         arg_vreg: 8u32,
@@ -109,10 +260,10 @@ public machine test_prune_dead_metadata_and_renumber_function(
     };
 
     // Slots: 1 (fixed, kept), 3 (prunable, dead -> dropped), 5 (prunable, live -> kept).
-    bufs.func.slot_count = 3u64;
-    bufs.func.slots[0u64] = |comp|::LocalSlot { id: 1u32, kind: |comp|::SLOT_FIXED };
-    bufs.func.slots[1u64] = |comp|::LocalSlot { id: 3u32, kind: |comp|::SLOT_PRUNABLE };
-    bufs.func.slots[2u64] = |comp|::LocalSlot { id: 5u32, kind: |comp|::SLOT_PRUNABLE };
+    bufs.slot_count = 3u64;
+    bufs.slots[0u64] = |comp|::LocalSlot { id: 1u32, kind: |comp|::SLOT_FIXED };
+    bufs.slots[1u64] = |comp|::LocalSlot { id: 3u32, kind: |comp|::SLOT_PRUNABLE };
+    bufs.slots[2u64] = |comp|::LocalSlot { id: 5u32, kind: |comp|::SLOT_PRUNABLE };
 
     // Vregs:
     // - id 2: BlockParameter of block 12 (always kept -> new 0)
@@ -120,130 +271,130 @@ public machine test_prune_dead_metadata_and_renumber_function(
     // - id 6: ActivationOwner (kept only because SpillAddress 4 references it -> new 2)
     // - id 7: dead InstructionResult on deleted inst 99 -> dropped
     // - id 8: live InstructionResult on inst 20 -> new 3
-    bufs.func.vreg_count = 5u64;
-    bufs.func.vregs[0u64] = |comp|::VirtualRegister {
+    bufs.vreg_count = 5u64;
+    bufs.vregs[0u64] = |comp|::VirtualRegister {
         id: 2u32,
         origin_kind: |comp|::ORIGIN_BLOCK_PARAMETER,
         origin_inst_or_block: 12u32,
         spill_target_vreg: 0u32
     };
-    bufs.func.vregs[1u64] = |comp|::VirtualRegister {
+    bufs.vregs[1u64] = |comp|::VirtualRegister {
         id: 4u32,
         origin_kind: |comp|::ORIGIN_SPILL_ADDRESS,
         origin_inst_or_block: 10u32,
         spill_target_vreg: 6u32
     };
-    bufs.func.vregs[2u64] = |comp|::VirtualRegister {
+    bufs.vregs[2u64] = |comp|::VirtualRegister {
         id: 6u32,
         origin_kind: |comp|::ORIGIN_ACTIVATION_OWNER,
         origin_inst_or_block: 0u32,
         spill_target_vreg: 0u32
     };
-    bufs.func.vregs[3u64] = |comp|::VirtualRegister {
+    bufs.vregs[3u64] = |comp|::VirtualRegister {
         id: 7u32,
         origin_kind: |comp|::ORIGIN_INST_SCOPED,
         origin_inst_or_block: 99u32,
         spill_target_vreg: 0u32
     };
-    bufs.func.vregs[4u64] = |comp|::VirtualRegister {
+    bufs.vregs[4u64] = |comp|::VirtualRegister {
         id: 8u32,
         origin_kind: |comp|::ORIGIN_INST_SCOPED,
         origin_inst_or_block: 20u32,
         spill_target_vreg: 0u32
     };
 
-    bufs.func.call_inst_count = 1u64;
-    bufs.func.call_insts[0u64] = 20u32;
-    bufs.func.mem_access_count = 1u64;
-    bufs.func.mem_access_insts[0u64] = 10u32;
-    bufs.func.mem_access_has_slot[0u64] = false;
-    bufs.func.mem_access_slots[0u64] = 0u32;
-    bufs.func.settlement_count = 1u64;
-    bufs.func.settlement_blocks[0u64] = 12u32;
+    bufs.call_inst_count = 1u64;
+    bufs.call_insts[0u64] = 20u32;
+    bufs.mem_access_count = 1u64;
+    bufs.mem_access_insts[0u64] = 10u32;
+    bufs.mem_access_has_slot[0u64] = false;
+    bufs.mem_access_slots[0u64] = 0u32;
+    bufs.settlement_count = 1u64;
+    bufs.settlement_blocks[0u64] = 12u32;
 
-    require_true(|comp|::prune_dead_metadata(@mutable bufs.func, @mutable bufs.scratch));
-    require_true(bufs.func.slot_count == 2u64 && bufs.func.slots[0u64].id == 1u32 && bufs.func.slots[1u64].id == 5u32);
-    require_true(bufs.func.vreg_count == 4u64);
-    require_true(bufs.func.vregs[0u64].id == 0u32 && bufs.func.vregs[1u64].id == 1u32 && bufs.func.vregs[2u64].id == 2u32 && bufs.func.vregs[3u64].id == 3u32);
+    require_true(prune_fixture(bufs));
+    require_true(bufs.slot_count == 2u64 && bufs.slots[0u64].id == 1u32 && bufs.slots[1u64].id == 5u32);
+    require_true(bufs.vreg_count == 4u64);
+    require_true(bufs.vregs[0u64].id == 0u32 && bufs.vregs[1u64].id == 1u32 && bufs.vregs[2u64].id == 2u32 && bufs.vregs[3u64].id == 3u32);
     // SpillAddress target remapped from 6 -> 2; operands remapped 4->1, 8->3; succ arg/param 8->3, 2->0.
-    require_true(bufs.func.vregs[1u64].spill_target_vreg == 2u32);
-    require_true(bufs.func.operand_vregs[0u64] == 1u32 && bufs.func.operand_vregs[1u64] == 3u32);
-    require_true(bufs.func.succs[0u64].arg_vreg == 3u32 && bufs.func.succs[0u64].param_vreg == 0u32);
+    require_true(bufs.vregs[1u64].spill_target_vreg == 2u32);
+    require_true(bufs.operand_vregs[0u64] == 1u32 && bufs.operand_vregs[1u64] == 3u32);
+    require_true(bufs.succs[0u64].arg_vreg == 3u32 && bufs.succs[0u64].param_vreg == 0u32);
 
     // Calling prune_dead_metadata a second time hits the `all_dense` fast path with identical state.
-    require_true(|comp|::prune_dead_metadata(@mutable bufs.func, @mutable bufs.scratch));
-    require_true(bufs.func.vreg_count == 4u64 && bufs.func.vregs[1u64].spill_target_vreg == 2u32);
+    require_true(prune_fixture(bufs));
+    require_true(bufs.vreg_count == 4u64 && bufs.vregs[1u64].spill_target_vreg == 2u32);
 
     // Renumber blocks (7->0, 12->1) and instructions (10->0, 20->1, 30->2).
-    require_true(|comp|::renumber_function(@mutable bufs.func, @mutable bufs.scratch));
-    require_true(bufs.func.entry_block == 0u32);
-    require_true(bufs.func.blocks[0u64].id == 0u32 && bufs.func.blocks[1u64].id == 1u32);
-    require_true(bufs.func.insts[0u64].id == 0u32 && bufs.func.insts[1u64].id == 1u32 && bufs.func.insts[2u64].id == 2u32);
-    require_true(bufs.func.succs[0u64].target_block == 1u32);
-    require_true(bufs.func.vregs[0u64].origin_inst_or_block == 1u32);
-    require_true(bufs.func.vregs[1u64].origin_inst_or_block == 0u32);
-    require_true(bufs.func.vregs[3u64].origin_inst_or_block == 1u32);
-    require_true(bufs.func.call_insts[0u64] == 1u32);
-    require_true(bufs.func.mem_access_insts[0u64] == 0u32);
-    require_true(bufs.func.settlement_blocks[0u64] == 1u32);
+    require_true(renumber_fixture(bufs));
+    require_true(bufs.entry_block == 0u32);
+    require_true(bufs.blocks[0u64].id == 0u32 && bufs.blocks[1u64].id == 1u32);
+    require_true(bufs.insts[0u64].id == 0u32 && bufs.insts[1u64].id == 1u32 && bufs.insts[2u64].id == 2u32);
+    require_true(bufs.succs[0u64].target_block == 1u32);
+    require_true(bufs.vregs[0u64].origin_inst_or_block == 1u32);
+    require_true(bufs.vregs[1u64].origin_inst_or_block == 0u32);
+    require_true(bufs.vregs[3u64].origin_inst_or_block == 1u32);
+    require_true(bufs.call_insts[0u64] == 1u32);
+    require_true(bufs.mem_access_insts[0u64] == 0u32);
+    require_true(bufs.settlement_blocks[0u64] == 1u32);
 
     // Calling renumber_function a second time hits the dense fast path without altering ids.
-    require_true(|comp|::renumber_function(@mutable bufs.func, @mutable bufs.scratch));
-    require_true(bufs.func.entry_block == 0u32 && bufs.func.blocks[0u64].id == 0u32 && bufs.func.blocks[1u64].id == 1u32);
-    require_true(bufs.func.insts[0u64].id == 0u32 && bufs.func.insts[1u64].id == 1u32 && bufs.func.insts[2u64].id == 2u32);
-    require_true(bufs.func.call_insts[0u64] == 1u32 && bufs.func.settlement_blocks[0u64] == 1u32);
+    require_true(renumber_fixture(bufs));
+    require_true(bufs.entry_block == 0u32 && bufs.blocks[0u64].id == 0u32 && bufs.blocks[1u64].id == 1u32);
+    require_true(bufs.insts[0u64].id == 0u32 && bufs.insts[1u64].id == 1u32 && bufs.insts[2u64].id == 2u32);
+    require_true(bufs.call_insts[0u64] == 1u32 && bufs.settlement_blocks[0u64] == 1u32);
 
-    // Negative twin 1: OOB vreg ID (>= COMP_MAX_IDS) in prune_dead_metadata fails closed without mutation.
-    bufs.func.vregs[0u64].id = 600u32;
-    require_true(!|comp|::prune_dead_metadata(@mutable bufs.func, @mutable bufs.scratch));
-    require_true(bufs.func.vregs[0u64].id == 600u32 && bufs.func.vreg_count == 4u64);
-    bufs.func.vregs[0u64].id = 0u32;
+    // Negative twin 1: OOB vreg ID outside the fixture map in prune_dead_metadata fails closed without mutation.
+    bufs.vregs[0u64].id = 600u32;
+    require_true(!prune_fixture(bufs));
+    require_true(bufs.vregs[0u64].id == 600u32 && bufs.vreg_count == 4u64);
+    bufs.vregs[0u64].id = 0u32;
 
     // Negative twin 2: unknown vreg origin_kind fails closed in both prune_dead_metadata and renumber_function.
-    bufs.func.vregs[0u64].origin_kind = 99u8;
-    require_true(!|comp|::prune_dead_metadata(@mutable bufs.func, @mutable bufs.scratch));
-    require_true(!|comp|::renumber_function(@mutable bufs.func, @mutable bufs.scratch));
-    bufs.func.vregs[0u64].origin_kind = |comp|::ORIGIN_BLOCK_PARAMETER;
+    bufs.vregs[0u64].origin_kind = 99u8;
+    require_true(!prune_fixture(bufs));
+    require_true(!renumber_fixture(bufs));
+    bufs.vregs[0u64].origin_kind = |comp|::ORIGIN_BLOCK_PARAMETER;
 
-    // Negative twin 3: OOB block ID (>= COMP_MAX_IDS) in renumber_function fails closed without partial mutation.
-    bufs.func.blocks[1u64].id = 700u32;
-    bufs.func.entry_block = 0u32;
-    require_true(!|comp|::renumber_function(@mutable bufs.func, @mutable bufs.scratch));
-    require_true(bufs.func.blocks[1u64].id == 700u32 && bufs.func.entry_block == 0u32);
-    bufs.func.blocks[1u64].id = 1u32;
+    // Negative twin 3: OOB block ID outside the fixture map in renumber_function fails closed without partial mutation.
+    bufs.blocks[1u64].id = 700u32;
+    bufs.entry_block = 0u32;
+    require_true(!renumber_fixture(bufs));
+    require_true(bufs.blocks[1u64].id == 700u32 && bufs.entry_block == 0u32);
+    bufs.blocks[1u64].id = 1u32;
 
     // Negative twin 4: unmapped successor target_block fails closed without corrupting entry_block or block IDs.
-    bufs.func.blocks[0u64].id = 7u32;
-    bufs.func.entry_block = 7u32;
-    bufs.func.succs[0u64].target_block = 99u32;
-    require_true(!|comp|::renumber_function(@mutable bufs.func, @mutable bufs.scratch));
-    require_true(bufs.func.blocks[0u64].id == 7u32 && bufs.func.entry_block == 7u32 && bufs.func.succs[0u64].target_block == 99u32);
-    bufs.func.blocks[0u64].id = 0u32;
-    bufs.func.entry_block = 0u32;
-    bufs.func.succs[0u64].target_block = 1u32;
+    bufs.blocks[0u64].id = 7u32;
+    bufs.entry_block = 7u32;
+    bufs.succs[0u64].target_block = 99u32;
+    require_true(!renumber_fixture(bufs));
+    require_true(bufs.blocks[0u64].id == 7u32 && bufs.entry_block == 7u32 && bufs.succs[0u64].target_block == 99u32);
+    bufs.blocks[0u64].id = 0u32;
+    bufs.entry_block = 0u32;
+    bufs.succs[0u64].target_block = 1u32;
 
     // Negative twin 5: OOB block terminator index fails closed in both passes.
-    bufs.func.blocks[1u64].term_inst_idx = 10u32;
-    require_true(!|comp|::prune_dead_metadata(@mutable bufs.func, @mutable bufs.scratch));
-    require_true(!|comp|::renumber_function(@mutable bufs.func, @mutable bufs.scratch));
-    bufs.func.blocks[1u64].term_inst_idx = 2u32;
+    bufs.blocks[1u64].term_inst_idx = 10u32;
+    require_true(!prune_fixture(bufs));
+    require_true(!renumber_fixture(bufs));
+    bufs.blocks[1u64].term_inst_idx = 2u32;
 
     // Negative twin 6: dead SpillAddress vreg on a live instruction must not retain its unused target vreg.
-    bufs.func.vregs[4u64] = |comp|::VirtualRegister {
+    bufs.vregs[4u64] = |comp|::VirtualRegister {
         id: 20u32,
         origin_kind: |comp|::ORIGIN_SPILL_ADDRESS,
         origin_inst_or_block: 0u32,
         spill_target_vreg: 21u32
     };
-    bufs.func.vregs[5u64] = |comp|::VirtualRegister {
+    bufs.vregs[5u64] = |comp|::VirtualRegister {
         id: 21u32,
         origin_kind: |comp|::ORIGIN_ACTIVATION_OWNER,
         origin_inst_or_block: 0u32,
         spill_target_vreg: 0u32
     };
-    bufs.func.vreg_count = 6u64;
-    require_true(|comp|::prune_dead_metadata(@mutable bufs.func, @mutable bufs.scratch));
-    require_true(bufs.func.vreg_count == 4u64);
+    bufs.vreg_count = 6u64;
+    require_true(prune_fixture(bufs));
+    require_true(bufs.vreg_count == 4u64);
 }
 
 public machine test_dangling_origin_block_param_origin_index_rebind_and_flags(
@@ -257,9 +408,9 @@ public machine test_dangling_origin_block_param_origin_index_rebind_and_flags(
     // - vreg 2: unreferenced BLOCK_PARAMETER on live block 0 (MUST survive -> new id 1)
     // - vreg 3: live SPILL_ADDRESS anchored to inst 10 pointing at vreg 4 (survives -> new id 2)
     // - vreg 4: INST_SCOPED anchored to inst 10 pulled in by vreg 3 (survives -> new id 3)
-    bufs.func.entry_block = 0u32;
-    bufs.func.block_count = 1u64;
-    bufs.func.blocks[0u64] = |comp|::SelectedBlock {
+    bufs.entry_block = 0u32;
+    bufs.block_count = 1u64;
+    bufs.blocks[0u64] = |comp|::SelectedBlock {
         id: 0u32,
         inst_start: 0u32,
         inst_len: 1u32,
@@ -267,56 +418,56 @@ public machine test_dangling_origin_block_param_origin_index_rebind_and_flags(
         succ_start: 0u32,
         succ_len: 0u32
     };
-    bufs.func.inst_count = 2u64;
-    bufs.func.insts[0u64] = |comp|::SelectedInst {
+    bufs.inst_count = 2u64;
+    bufs.insts[0u64] = |comp|::SelectedInst {
         id: 10u32,
         op_start: 0u32,
         op_len: 2u32,
         has_local_slot: false,
         local_slot: 0u32
     };
-    bufs.func.insts[1u64] = |comp|::SelectedInst {
+    bufs.insts[1u64] = |comp|::SelectedInst {
         id: 20u32,
         op_start: 2u32,
         op_len: 0u32,
         has_local_slot: false,
         local_slot: 0u32
     };
-    bufs.func.operand_count = 2u64;
-    bufs.func.operand_vregs[0u64] = 0u32;
-    bufs.func.operand_vregs[1u64] = 3u32;
-    bufs.func.succ_count = 0u64;
-    bufs.func.slot_count = 0u64;
-    bufs.func.call_inst_count = 0u64;
-    bufs.func.mem_access_count = 0u64;
-    bufs.func.settlement_count = 0u64;
+    bufs.operand_count = 2u64;
+    bufs.operand_vregs[0u64] = 0u32;
+    bufs.operand_vregs[1u64] = 3u32;
+    bufs.succ_count = 0u64;
+    bufs.slot_count = 0u64;
+    bufs.call_inst_count = 0u64;
+    bufs.mem_access_count = 0u64;
+    bufs.settlement_count = 0u64;
 
-    bufs.func.vreg_count = 5u64;
-    bufs.func.vregs[0u64] = |comp|::VirtualRegister {
+    bufs.vreg_count = 5u64;
+    bufs.vregs[0u64] = |comp|::VirtualRegister {
         id: 0u32,
         origin_kind: |comp|::ORIGIN_INST_SCOPED,
         origin_inst_or_block: 99u32,
         spill_target_vreg: 0u32
     };
-    bufs.func.vregs[1u64] = |comp|::VirtualRegister {
+    bufs.vregs[1u64] = |comp|::VirtualRegister {
         id: 1u32,
         origin_kind: |comp|::ORIGIN_BLOCK_PARAMETER,
         origin_inst_or_block: 7u32,
         spill_target_vreg: 0u32
     };
-    bufs.func.vregs[2u64] = |comp|::VirtualRegister {
+    bufs.vregs[2u64] = |comp|::VirtualRegister {
         id: 2u32,
         origin_kind: |comp|::ORIGIN_BLOCK_PARAMETER,
         origin_inst_or_block: 0u32,
         spill_target_vreg: 0u32
     };
-    bufs.func.vregs[3u64] = |comp|::VirtualRegister {
+    bufs.vregs[3u64] = |comp|::VirtualRegister {
         id: 3u32,
         origin_kind: |comp|::ORIGIN_SPILL_ADDRESS,
         origin_inst_or_block: 10u32,
         spill_target_vreg: 4u32
     };
-    bufs.func.vregs[4u64] = |comp|::VirtualRegister {
+    bufs.vregs[4u64] = |comp|::VirtualRegister {
         id: 4u32,
         origin_kind: |comp|::ORIGIN_INST_SCOPED,
         origin_inst_or_block: 10u32,
@@ -325,7 +476,21 @@ public machine test_dangling_origin_block_param_origin_index_rebind_and_flags(
 
     // 1. OriginInstructionIndex before pruning: vreg 0 -> inst 99, vreg 3 & pulled-in vreg 4 -> inst 10.
     mutable pairs: [|comp|::OriginInstructionPair; 8];
-    let idx_res: |comp|::OriginIndexResult = |comp|::build_origin_instruction_index(@bufs.func, @mutable bufs.scratch, @mutable pairs[..]);
+    let idx_res: |comp|::OriginIndexResult = |comp|::build_origin_instruction_index_from(
+        @bufs.blocks[..],
+        1u64,
+        @bufs.insts[..],
+        2u64,
+        @bufs.operand_vregs[..],
+        2u64,
+        @bufs.succs[..],
+        0u64,
+        @bufs.vregs[..],
+        5u64,
+        @mutable bufs.live_vregs[..],
+        @mutable bufs.extra_vregs[..],
+        @mutable pairs[..]
+    );
     require_true(idx_res.ok && idx_res.len == 3u64);
     // Pairs sorted ascending by (instruction, register): (10, 3), (10, 4), (99, 0).
     require_true(pairs[0u64].instruction == 10u32 && pairs[0u64].register == 3u32);
@@ -341,26 +506,20 @@ public machine test_dangling_origin_block_param_origin_index_rebind_and_flags(
     // Drops vreg 1 (dead block 7 param), keeps live dangling vreg 0 and live vregs 2, 3, 4.
     mutable flags: [bool; 8] = [true, false, true, false, true, false, false, false];
     mutable flags_scratch: [bool; 8];
-    let pf: |comp|::PruneFlagsResult = |comp|::prune_dead_metadata_with_register_flags(
-        @mutable bufs.func,
-        @mutable bufs.scratch,
-        @mutable flags[..],
-        5u64,
-        @mutable flags_scratch[..]
-    );
-    require_true(pf.ok && pf.new_flags_len == 4u64 && bufs.func.vreg_count == 4u64);
-    require_true(bufs.func.vregs[0u64].origin_inst_or_block == 99u32);
-    require_true(bufs.func.vregs[1u64].origin_kind == |comp|::ORIGIN_BLOCK_PARAMETER && bufs.func.vregs[1u64].origin_inst_or_block == 0u32);
-    require_true(bufs.func.vregs[2u64].spill_target_vreg == 3u32);
+    let pf: |comp|::PruneMetadataWithFlagsResult = prune_flags_fixture(bufs, @mutable flags[..], 5u64, @mutable flags_scratch[..]);
+    require_true(pf.ok && pf.new_flags_len == 4u64 && bufs.vreg_count == 4u64);
+    require_true(bufs.vregs[0u64].origin_inst_or_block == 99u32);
+    require_true(bufs.vregs[1u64].origin_kind == |comp|::ORIGIN_BLOCK_PARAMETER && bufs.vregs[1u64].origin_inst_or_block == 0u32);
+    require_true(bufs.vregs[2u64].spill_target_vreg == 3u32);
     require_true(flags[0u64] && flags[1u64] && !flags[2u64] && flags[3u64]);
 
     // 3. Rebind dangling origin 99 -> 10 via <=8 linear path, then renumber_function succeeds!
     let small_remaps: [|comp|::InstructionRemap; 1] = [|comp|::InstructionRemap { removed: 99u32, kept: 10u32 }];
     mutable remap_scratch: [|comp|::InstructionRemap; 12];
-    require_true(|comp|::rebind_origin_instructions(@mutable bufs.func.vregs[..], 4u64, @small_remaps[..], @mutable remap_scratch[..]));
-    require_true(bufs.func.vregs[0u64].origin_inst_or_block == 10u32);
-    require_true(|comp|::renumber_function(@mutable bufs.func, @mutable bufs.scratch));
-    require_true(bufs.func.vregs[0u64].origin_inst_or_block == 0u32);
+    require_true(|comp|::rebind_origin_instructions(@mutable bufs.vregs[..], 4u64, @small_remaps[..], @mutable remap_scratch[..]));
+    require_true(bufs.vregs[0u64].origin_inst_or_block == 10u32);
+    require_true(renumber_fixture(bufs));
+    require_true(bufs.vregs[0u64].origin_inst_or_block == 0u32);
 
     // 4. Test >8 pre-sorted (zero-scratch binary search) and >8 unsorted (heapsort + binary search) rebinds!
     mutable big_vregs: [|comp|::VirtualRegister; 12];
@@ -377,22 +536,16 @@ public machine test_dangling_origin_block_param_origin_index_rebind_and_flags(
     require_true(big_vregs[0u64].origin_inst_or_block == 900u32 && big_vregs[11u64].origin_inst_or_block == 911u32);
 
     // 5. Test out-of-order register ids exercising the scratch fallback in prune_dead_metadata_with_register_flags.
-    bufs.func.vregs[0u64].id = 3u32;
-    bufs.func.vregs[3u64].id = 0u32;
-    bufs.func.operand_vregs[0u64] = 3u32;
-    bufs.func.operand_vregs[1u64] = 2u32;
-    bufs.func.vregs[2u64].spill_target_vreg = 0u32;
+    bufs.vregs[0u64].id = 3u32;
+    bufs.vregs[3u64].id = 0u32;
+    bufs.operand_vregs[0u64] = 3u32;
+    bufs.operand_vregs[1u64] = 2u32;
+    bufs.vregs[2u64].spill_target_vreg = 0u32;
     flags[0u64] = false;
     flags[1u64] = false;
     flags[2u64] = true;
     flags[3u64] = true;
-    let pf2: |comp|::PruneFlagsResult = |comp|::prune_dead_metadata_with_register_flags(
-        @mutable bufs.func,
-        @mutable bufs.scratch,
-        @mutable flags[..],
-        4u64,
-        @mutable flags_scratch[..]
-    );
+    let pf2: |comp|::PruneMetadataWithFlagsResult = prune_flags_fixture(bufs, @mutable flags[..], 4u64, @mutable flags_scratch[..]);
     require_true(pf2.ok && pf2.new_flags_len == 4u64);
     require_true(flags[0u64] && !flags[1u64] && flags[2u64] && !flags[3u64]);
 
@@ -428,7 +581,6 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
 )
     satisfies CompactionTests::run
     crashes? Trap {
-    bufs.scratch.extra_vreg_count = 0u64;
     // Exceed every legacy compaction cap simultaneously:
     // - 40 blocks (> COMP_MAX_BLOCKS = 32) with sparse IDs 1030..1069 (> COMP_MAX_IDSET_BITS = 1024)
     // - 160 insts (> COMP_MAX_INSTS = 128) with sparse IDs 800..959 (> COMP_MAX_IDS = 512)
@@ -1024,5 +1176,5 @@ public machine test_prune_no_prunable_slots_fast_path_and_fail_closed(
         @mutable vreg_renum[..]
     );
     require_true(!res_oob_prunable.ok);
-    bufs.func.block_count = 0u64;
+    bufs.block_count = 0u64;
 }

@@ -1,17 +1,6 @@
 // Dead metadata pruning and dense block/instruction/vreg renumbering for selected functions.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/src/analysis/compaction.rs` 1:1.
 
-public const COMP_MAX_WORDS: u64 = 16u64;
-public const COMP_MAX_IDSET_BITS: u64 = 1024u64;
-public const COMP_MAX_IDS: u64 = 512u64;
-public const COMP_MAX_BLOCKS: u64 = 32u64;
-public const COMP_MAX_INSTS: u64 = 128u64;
-public const COMP_MAX_OPERANDS: u64 = 256u64;
-public const COMP_MAX_SUCCS: u64 = 64u64;
-public const COMP_MAX_VREGS: u64 = 128u64;
-public const COMP_MAX_SLOTS: u64 = 64u64;
-public const COMP_MAX_REFS: u64 = 64u64;
-
 public const RENUMBER_ABSENT: u32 = 4294967295u32;
 
 public const SLOT_FIXED: u8 = 0u8;
@@ -22,15 +11,6 @@ public const ORIGIN_ENTRY_OR_PARAM: u8 = 1u8;
 public const ORIGIN_INST_SCOPED: u8 = 2u8;
 public const ORIGIN_SPILL_ADDRESS: u8 = 3u8;
 public const ORIGIN_BLOCK_PARAMETER: u8 = 4u8;
-
-public data DenseIdSet {
-    words: [u64; 16];
-}
-
-public data DenseRenumbering {
-    len: u64;
-    table: [u32; 512];
-}
 
 public data LocalSlot [copy] {
     id: u32;
@@ -74,40 +54,6 @@ public data SelectedBlock [copy] {
     succ_len: u32;
 }
 
-public data SelectedFunction {
-    entry_block: u32;
-    block_count: u64;
-    blocks: [SelectedBlock; 32];
-    inst_count: u64;
-    insts: [SelectedInst; 128];
-    operand_count: u64;
-    operand_vregs: [u32; 256];
-    succ_count: u64;
-    succs: [SuccBinding; 64];
-    slot_count: u64;
-    slots: [LocalSlot; 64];
-    vreg_count: u64;
-    vregs: [VirtualRegister; 128];
-    call_inst_count: u64;
-    call_insts: [u32; 64];
-    mem_access_count: u64;
-    mem_access_insts: [u32; 64];
-    mem_access_has_slot: [bool; 64];
-    mem_access_slots: [u32; 64];
-    settlement_count: u64;
-    settlement_blocks: [u32; 64];
-}
-
-public data CompactionScratch {
-    live_blocks: DenseIdSet;
-    live_vregs: DenseIdSet;
-    live_slots: DenseIdSet;
-    extra_vreg_count: u64;
-    extra_vregs: [u32; 128];
-    renumber_a: DenseRenumbering;
-    renumber_b: DenseRenumbering;
-}
-
 public data OriginInstructionPair [copy] {
     instruction: u32;
     register: u32;
@@ -121,11 +67,6 @@ public data OriginIndexResult [copy] {
 public data InstructionRemap [copy] {
     removed: u32;
     kept: u32;
-}
-
-public data PruneFlagsResult [copy] {
-    ok: bool;
-    new_flags_len: u64;
 }
 
 public data PruneMetadataResult [copy] {
@@ -174,7 +115,7 @@ machine valid_origin_kind(
 }
 
 // =========================================================================
-// Unbounded caller-slice DenseIdSet and DenseRenumbering primitives
+// Dense ID sets and renumbering tables
 // =========================================================================
 
 public machine idset_clear_slice(
@@ -225,26 +166,6 @@ public machine idset_contains_slice(
         true -> (words[word_index] & (1u64 <<% bit_offset)) != 0u64,
         _ -> false
     }
-}
-
-public machine idset_clear(
-    id_set: @mutable DenseIdSet
-) {
-    idset_clear_slice(@mutable id_set.words[..]);
-}
-
-public machine idset_insert(
-    id_set: @mutable DenseIdSet,
-    raw_id: u32
-) -> bool {
-    idset_insert_slice(@mutable id_set.words[..], raw_id)
-}
-
-public machine idset_contains(
-    id_set: @DenseIdSet,
-    raw_id: u32
-) -> bool {
-    idset_contains_slice(@id_set.words[..], raw_id)
 }
 
 public machine renumber_clear_slice(
@@ -302,36 +223,6 @@ public machine renumber_get_slice(
     match old_index < entry_count {
         true -> table[old_index],
         _ -> RENUMBER_ABSENT
-    }
-}
-
-public machine renumber_clear(
-    renumbering: @mutable DenseRenumbering,
-    entry_count: u64
-)
-    requires entry_count <= COMP_MAX_IDS {
-    renumbering.len = entry_count;
-    renumber_clear_slice(@mutable renumbering.table[..], entry_count);
-}
-
-public machine renumber_assign(
-    renumbering: @mutable DenseRenumbering,
-    old_id: u32,
-    new_id: u32
-) -> bool {
-    match renumbering.len <= COMP_MAX_IDS {
-        true -> renumber_assign_slice(@mutable renumbering.table[..], renumbering.len, old_id, new_id),
-        _ -> renumber_assign_slice(@mutable renumbering.table[..], COMP_MAX_IDS, old_id, new_id)
-    }
-}
-
-public machine renumber_get(
-    renumbering: @DenseRenumbering,
-    old_id: u32
-) -> u32 {
-    match renumbering.len <= COMP_MAX_IDS {
-        true -> renumber_get_slice(@renumbering.table[..], renumbering.len, old_id),
-        _ -> renumber_get_slice(@renumbering.table[..], COMP_MAX_IDS, old_id)
     }
 }
 
@@ -1113,62 +1004,6 @@ public machine prune_dead_metadata_into(
     }
 }
 
-public machine prune_dead_metadata(
-    function: @mutable SelectedFunction,
-    scratch: @mutable CompactionScratch
-) -> bool {
-    let block_count: u64 = function.block_count;
-    let inst_count: u64 = function.inst_count;
-    let operand_count: u64 = function.operand_count;
-    let succ_count: u64 = function.succ_count;
-    let mem_access_count: u64 = function.mem_access_count;
-    let slot_count: u64 = function.slot_count;
-    let vreg_count: u64 = function.vreg_count;
-
-    match block_count <= COMP_MAX_BLOCKS && inst_count <= COMP_MAX_INSTS && operand_count <= COMP_MAX_OPERANDS && succ_count <= COMP_MAX_SUCCS
-            && mem_access_count <= COMP_MAX_REFS && slot_count <= COMP_MAX_SLOTS && vreg_count <= COMP_MAX_VREGS {
-        true -> {
-            scratch.extra_vreg_count = 0u64;
-            scratch.renumber_a.len = COMP_MAX_IDS;
-            let prune_result: PruneMetadataResult = prune_dead_metadata_into(
-                @function.blocks[..],
-                block_count,
-                @function.insts[..],
-                inst_count,
-                @mutable function.operand_vregs[..],
-                operand_count,
-                @mutable function.succs[..],
-                succ_count,
-                @mutable function.slots[..],
-                slot_count,
-                @mutable function.vregs[..],
-                vreg_count,
-                @function.mem_access_has_slot[..],
-                @function.mem_access_slots[..],
-                mem_access_count,
-                @mutable scratch.live_blocks.words[..],
-                @mutable scratch.live_vregs.words[..],
-                @mutable scratch.live_slots.words[..],
-                @mutable scratch.extra_vregs[..],
-                @mutable scratch.renumber_a.table[..]
-            );
-            match prune_result.ok {
-                true -> {
-                    function.slot_count = prune_result.slot_count;
-                    function.vreg_count = prune_result.vreg_count;
-                    true
-                },
-                _ -> false
-            }
-        },
-        _ -> false
-    }
-}
-
-// =========================================================================
-// Unbounded caller-slice renumber_function_into
-// =========================================================================
-
 public machine renumber_function_into(
     entry_block: u32,
     blocks: @mutable [SelectedBlock],
@@ -1639,58 +1474,6 @@ public machine renumber_function_into(
     }
 }
 
-public machine renumber_function(
-    function: @mutable SelectedFunction,
-    scratch: @mutable CompactionScratch
-) -> bool {
-    let block_count: u64 = function.block_count;
-    let inst_count: u64 = function.inst_count;
-    let succ_count: u64 = function.succ_count;
-    let vreg_count: u64 = function.vreg_count;
-    let call_inst_count: u64 = function.call_inst_count;
-    let mem_access_count: u64 = function.mem_access_count;
-    let settlement_count: u64 = function.settlement_count;
-    match block_count <= COMP_MAX_BLOCKS && inst_count <= COMP_MAX_INSTS && succ_count <= COMP_MAX_SUCCS && vreg_count <= COMP_MAX_VREGS && call_inst_count <= COMP_MAX_REFS
-            && mem_access_count <= COMP_MAX_REFS && settlement_count <= COMP_MAX_REFS {
-        true -> {
-            scratch.renumber_a.len = COMP_MAX_IDS;
-            scratch.renumber_b.len = COMP_MAX_IDS;
-            let renumber_result: RenumberFunctionResult = renumber_function_into(
-                function.entry_block,
-                @mutable function.blocks[..],
-                block_count,
-                @mutable function.insts[..],
-                inst_count,
-                @mutable function.succs[..],
-                succ_count,
-                @mutable function.vregs[..],
-                vreg_count,
-                @mutable function.call_insts[..],
-                call_inst_count,
-                @mutable function.mem_access_insts[..],
-                mem_access_count,
-                @mutable function.settlement_blocks[..],
-                settlement_count,
-                @mutable scratch.renumber_a.table[..],
-                @mutable scratch.renumber_b.table[..]
-            );
-            match renumber_result.ok {
-                true -> {
-                    function.entry_block = renumber_result.entry_block;
-                    true
-                },
-                _ -> false
-            }
-        },
-        _ -> false
-    }
-}
-
-// =========================================================================
-// OriginInstructionIndex + rebind_origin_instructions + register-flag prune
-// (1:1 port of `compaction.rs`)
-// =========================================================================
-
 machine origin_pair_lt(
     left_pair: OriginInstructionPair,
     right_pair: OriginInstructionPair
@@ -2082,42 +1865,6 @@ public machine build_origin_instruction_index_from(
 // Mirrors `OriginInstructionIndex::from_function`: collects sorted
 // `(origin_instruction, virtual_register)` pairs for every referenced vreg
 // (plus 1-hop `SpillAddress` targets).
-public machine build_origin_instruction_index(
-    function: @SelectedFunction,
-    scratch: @mutable CompactionScratch,
-    out_pairs: @mutable [OriginInstructionPair]
-) -> OriginIndexResult
-    ensures result.len <= out_pairs.length {
-    let block_count: u64 = function.block_count;
-    let inst_count: u64 = function.inst_count;
-    let operand_count: u64 = function.operand_count;
-    let succ_count: u64 = function.succ_count;
-    let vreg_count: u64 = function.vreg_count;
-
-    match block_count <= COMP_MAX_BLOCKS && inst_count <= COMP_MAX_INSTS && operand_count <= COMP_MAX_OPERANDS && succ_count <= COMP_MAX_SUCCS
-            && vreg_count <= COMP_MAX_VREGS {
-        true -> {
-            scratch.extra_vreg_count = 0u64;
-            build_origin_instruction_index_from(
-                @function.blocks[..],
-                block_count,
-                @function.insts[..],
-                inst_count,
-                @function.operand_vregs[..],
-                operand_count,
-                @function.succs[..],
-                succ_count,
-                @function.vregs[..],
-                vreg_count,
-                @mutable scratch.live_vregs.words[..],
-                @mutable scratch.extra_vregs[..],
-                out_pairs
-            )
-        },
-        _ -> OriginIndexResult { ok: false, len: 0u64 }
-    }
-}
-
 machine origin_partition_point(
     pairs: @[OriginInstructionPair],
     low_index: u64,
@@ -2741,62 +2488,3 @@ public machine prune_dead_metadata_with_register_flags_into(
 // Mirrors `prune_dead_metadata_with_register_flags`: prunes and renumbers `function`,
 // then compacts `register_flags` in lockstep (in-place when surviving old ids
 // are monotone `old_id >= new_idx`, else via `flags_scratch`).
-public machine prune_dead_metadata_with_register_flags(
-    function: @mutable SelectedFunction,
-    scratch: @mutable CompactionScratch,
-    register_flags: @mutable [bool],
-    flags_len: u64,
-    flags_scratch: @mutable [bool]
-) -> PruneFlagsResult
-    requires flags_len <= register_flags.length
-    ensures result.new_flags_len <= register_flags.length {
-    let block_count: u64 = function.block_count;
-    let inst_count: u64 = function.inst_count;
-    let operand_count: u64 = function.operand_count;
-    let succ_count: u64 = function.succ_count;
-    let mem_access_count: u64 = function.mem_access_count;
-    let slot_count: u64 = function.slot_count;
-    let original_vreg_count: u64 = function.vreg_count;
-
-    match block_count <= COMP_MAX_BLOCKS && inst_count <= COMP_MAX_INSTS && operand_count <= COMP_MAX_OPERANDS && succ_count <= COMP_MAX_SUCCS
-            && mem_access_count <= COMP_MAX_REFS && slot_count <= COMP_MAX_SLOTS && original_vreg_count <= COMP_MAX_VREGS && original_vreg_count <= COMP_MAX_IDS {
-        true -> {
-            scratch.extra_vreg_count = 0u64;
-            scratch.renumber_a.len = COMP_MAX_IDS;
-            scratch.renumber_b.len = original_vreg_count;
-            let prune_result: PruneMetadataWithFlagsResult = prune_dead_metadata_with_register_flags_into(
-                @function.blocks[..],
-                block_count,
-                @function.insts[..],
-                inst_count,
-                @mutable function.operand_vregs[..],
-                operand_count,
-                @mutable function.succs[..],
-                succ_count,
-                @mutable function.slots[..],
-                slot_count,
-                @mutable function.vregs[..],
-                original_vreg_count,
-                @function.mem_access_has_slot[..],
-                @function.mem_access_slots[..],
-                mem_access_count,
-                @mutable scratch.live_blocks.words[..],
-                @mutable scratch.live_vregs.words[..],
-                @mutable scratch.live_slots.words[..],
-                @mutable scratch.extra_vregs[..],
-                @mutable scratch.renumber_a.table[..],
-                @mutable scratch.renumber_b.table[..],
-                register_flags,
-                flags_len,
-                flags_scratch
-            );
-            function.slot_count = prune_result.slot_count;
-            function.vreg_count = prune_result.vreg_count;
-            PruneFlagsResult {
-                ok: prune_result.ok,
-                new_flags_len: prune_result.new_flags_len
-            }
-        },
-        _ -> PruneFlagsResult { ok: false, new_flags_len: 0u64 }
-    }
-}

@@ -1,27 +1,10 @@
 // Unit & parity tests for `plans.omg`.
 
 use analysis/plans.omg as pl;
-public data PlansTestBufs {
-    constraints: |pl|::SelectedSelectionConstraints;
-    plan_a: |pl|::LivenessPlanSummary;
-    plan_b: |pl|::LivenessPlanSummary;
-    lr_a: |pl|::VirtualLiveRangeSummary;
-    lr_b: |pl|::VirtualLiveRangeSummary;
-}
 
 public trait PlansTests {
-    machine run(
-        bufs: @mutable PlansTestBufs
-    )
+    machine run()
         crashes? Trap;
-}
-
-public data PlansTestFn = machine(bufs: @mutable PlansTestBufs) crashes? Trap;
-
-public machine with_plans_bufs<const Test: PlansTestFn>()
-    crashes? Trap {
-    mutable bufs: PlansTestBufs;
-    Test(@mutable bufs);
 }
 
 machine require_true(
@@ -42,15 +25,14 @@ machine require_true(
     }
 }
 
-public machine test_constraints_liveness_plan_sharing_and_live_range_overlap(
-    bufs: @mutable PlansTestBufs
-)
+public machine test_constraints_liveness_and_live_range_overlap()
     satisfies PlansTests::run
     crashes? Trap {
-    // Fixed input constraints.
-    |pl|::constraints_init(@mutable bufs.constraints);
-    require_true(|pl|::constraints_push_fixed_input(
-        @mutable bufs.constraints,
+    mutable inputs: [|pl|::SelectedFixedInputConstraint; 1];
+    mutable constraints: |pl|::FixedInputCursor = |pl|::fixed_input_cursor_init();
+    require_true(|pl|::constraints_push_fixed_input_into(
+        @mutable inputs[..],
+        @mutable constraints,
         |pl|::SelectedFixedInputConstraint {
             machine_id: 1u64,
             source_value: 10u64,
@@ -59,61 +41,73 @@ public machine test_constraints_liveness_plan_sharing_and_live_range_overlap(
             fixed_view: 7u32
         }
     ));
-    require_true(bufs.constraints.fixed_input_len == 1u64);
-    require_true(bufs.constraints.fixed_inputs[0u64].fixed_view == 7u32);
+    require_true(constraints.fixed_input_len == 1u64);
+    require_true(inputs[0u64].fixed_view == 7u32);
 
-    // LivenessPlanSummary sharing & equality across shared and detached function rows.
-    |pl|::liveness_plan_init(@mutable bufs.plan_a, 100u64, 1u64, 2u64, 0u8);
-    mutable fn0: |pl|::FunctionLivenessSummary;
-    fn0.storage_id = 11u64;
-    fn0.machine_id = 1u64;
-    fn0.entry_def_count = 2u64;
-    fn0.block_len = 1u64;
-    fn0.blocks[0u64] = |pl|::BlockLivenessSummary {
+    mutable funcs: [|pl|::FlatFunctionLiveness; 1];
+    mutable blocks: [|pl|::BlockLivenessSummary; 1];
+    mutable header: |pl|::FlatLivenessPlanHeader = |pl|::flat_liveness_plan_header_init(100u64, 1u64, 2u64, 0u8);
+    blocks[0u64] = |pl|::BlockLivenessSummary {
         block_id: 0u32,
         source_block: 1u64,
         instruction_count: 5u64,
         virtual_live_in_count: 1u64,
         virtual_live_out_count: 1u64
     };
-    require_true(|pl|::liveness_plan_push_function(@mutable bufs.plan_a, fn0));
-    require_true(|pl|::liveness_plan_total_blocks(@bufs.plan_a) == 1u64);
+    let row: |pl|::FlatFunctionLiveness = |pl|::FlatFunctionLiveness {
+        machine_id: 1u64,
+        entry_def_count: 2u64,
+        block_start: 0u64,
+        block_len: 1u64
+    };
+    require_true(|pl|::liveness_plan_push_function_into(@mutable funcs[..], @mutable header, row));
+    require_true(!|pl|::liveness_plan_push_function_into(@mutable funcs[..], @mutable header, row));
+    require_true(|pl|::liveness_plan_total_blocks_from(@funcs[..], header.func_len) == 1u64);
+    mutable other: [|pl|::BlockLivenessSummary; 1];
+    other[0u64] = blocks[0u64];
+    require_true(|pl|::liveness_plan_eq_from(header, @funcs[..], @blocks[..], header, @funcs[..], @other[..]));
+    other[0u64].instruction_count = 6u64;
+    require_true(!|pl|::liveness_plan_eq_from(header, @funcs[..], @blocks[..], header, @funcs[..], @other[..]));
 
-    bufs.plan_b = bufs.plan_a;
-    require_true(|pl|::liveness_plan_eq(@bufs.plan_a, @bufs.plan_b));
-
-    // Detached equal-content function compares equal; mutating instruction count breaks equality.
-    bufs.plan_b.functions[0u64].storage_id = 22u64;
-    require_true(|pl|::liveness_plan_eq(@bufs.plan_a, @bufs.plan_b));
-    bufs.plan_b.functions[0u64].blocks[0u64].instruction_count = 6u64;
-    require_true(!|pl|::liveness_plan_eq(@bufs.plan_a, @bufs.plan_b));
-
-    // VirtualLiveRange half-open fragment overlap checks.
-    |pl|::live_range_init(@mutable bufs.lr_a, 0u32, 0u32);
-    |pl|::live_range_init(@mutable bufs.lr_b, 1u32, 0u32);
-    require_true(|pl|::live_range_push_fragment(@mutable bufs.lr_a, |pl|::LiveRangeFragment { block_id: 0u32, start_point: 2u32, end_point: 6u32 }));
-    require_true(|pl|::live_range_push_fragment(@mutable bufs.lr_b, |pl|::LiveRangeFragment { block_id: 0u32, start_point: 6u32, end_point: 10u32 }));
+    mutable left: [|pl|::LiveRangeFragment; 1];
+    mutable right: [|pl|::LiveRangeFragment; 2];
+    mutable a: |pl|::LiveRangeCursor = |pl|::live_range_cursor_init(0u32, 0u32);
+    mutable b: |pl|::LiveRangeCursor = |pl|::live_range_cursor_init(1u32, 0u32);
+    require_true(|pl|::live_range_push_fragment_into(
+        @mutable left[..],
+        @mutable a,
+        |pl|::LiveRangeFragment { block_id: 0u32, start_point: 2u32, end_point: 6u32 }
+    ));
+    require_true(|pl|::live_range_push_fragment_into(
+        @mutable right[..],
+        @mutable b,
+        |pl|::LiveRangeFragment { block_id: 0u32, start_point: 6u32, end_point: 10u32 }
+    ));
     // Touching half-open [2, 6) and [6, 10) do NOT overlap.
-    require_true(!|pl|::live_ranges_overlap(@bufs.lr_a, @bufs.lr_b));
+    require_true(!|pl|::live_ranges_overlap_from(@left[..], a.fragment_len, @right[..], b.fragment_len));
     // Reversed fragment [9, 5) is rejected.
-    require_true(!|pl|::live_range_push_fragment(@mutable bufs.lr_b, |pl|::LiveRangeFragment { block_id: 0u32, start_point: 9u32, end_point: 5u32 }));
+    require_true(!|pl|::live_range_push_fragment_into(
+        @mutable right[..],
+        @mutable b,
+        |pl|::LiveRangeFragment { block_id: 0u32, start_point: 9u32, end_point: 5u32 }
+    ));
     // Empty fragment [4, 4) inside [2, 6) must NOT report overlap.
     require_true(!|pl|::fragments_overlap(
         |pl|::LiveRangeFragment { block_id: 0u32, start_point: 4u32, end_point: 4u32 },
         |pl|::LiveRangeFragment { block_id: 0u32, start_point: 2u32, end_point: 6u32 }
     ));
     // Adding overlapping [5, 7) on same block produces overlap.
-    require_true(|pl|::live_range_push_fragment(@mutable bufs.lr_b, |pl|::LiveRangeFragment { block_id: 0u32, start_point: 5u32, end_point: 7u32 }));
-    require_true(|pl|::live_ranges_overlap(@bufs.lr_a, @bufs.lr_b));
+    require_true(|pl|::live_range_push_fragment_into(
+        @mutable right[..],
+        @mutable b,
+        |pl|::LiveRangeFragment { block_id: 0u32, start_point: 5u32, end_point: 7u32 }
+    ));
+    require_true(|pl|::live_ranges_overlap_from(@left[..], a.fragment_len, @right[..], b.fragment_len));
 
     // Corrupted out-of-range lengths must fail closed.
-    bufs.plan_b = bufs.plan_a;
-    bufs.plan_a.func_len = 99u64;
-    bufs.plan_b.func_len = 99u64;
-    require_true(!|pl|::liveness_plan_eq(@bufs.plan_a, @bufs.plan_b));
-    bufs.lr_a.fragment_len = 99u64;
-    bufs.lr_b.fragment_len = 0u64;
-    require_true(|pl|::live_ranges_overlap(@bufs.lr_a, @bufs.lr_b));
+    header.func_len = 99u64;
+    require_true(!|pl|::liveness_plan_eq_from(header, @funcs[..], @blocks[..], header, @funcs[..], @blocks[..]));
+    require_true(|pl|::live_ranges_overlap_from(@left[..], 99u64, @right[..], 0u64));
 }
 
 machine fill_unbounded_fixed_inputs(
@@ -182,7 +176,6 @@ machine fill_unbounded_liveness_plan(
                         funcs,
                         header,
                         |pl|::FlatFunctionLiveness {
-                            storage_id: 0u64,
                             machine_id: idx + 1u64,
                             entry_def_count: 3u64,
                             block_start: b0,
@@ -225,9 +218,7 @@ machine fill_disjoint_fragments(
     }
 }
 
-public machine test_unbounded_plans_slices_past_16(
-    bufs: @mutable PlansTestBufs
-)
+public machine test_unbounded_plans_slices_past_16()
     satisfies PlansTests::run
     crashes? Trap {
     // 1. 32 fixed inputs (> legacy PLAN_MAX_FIXED_INPUTS=16) + capacity-full refusal.
@@ -270,5 +261,4 @@ public machine test_unbounded_plans_slices_past_16(
     require_true(!|pl|::live_ranges_overlap_from(@frags_a[..], lr_a_cur.fragment_len, @frags_b[..], lr_b_cur.fragment_len));
     frags_b[31u64].start_point = 311u32;
     require_true(|pl|::live_ranges_overlap_from(@frags_a[..], lr_a_cur.fragment_len, @frags_b[..], lr_b_cur.fragment_len));
-    |pl|::constraints_init(@mutable bufs.constraints);
 }

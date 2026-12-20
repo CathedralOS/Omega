@@ -1,3 +1,4 @@
+use {selected_instruction_compaction}/analysis/compaction.omg as comp;
 use compaction_and_catalog.omg as cc;
 use selected_instruction_program.omg as sip;
 use shifted_alu.omg as shifted;
@@ -288,8 +289,12 @@ public machine test_wired_selected_instructions_subpackages(
     satisfies SelectedInstructionsTests::run
     crashes? Trap {
     // 1. analysis (`selected_instruction_compaction`)
-    require_ok(|se|::si_dense_idset_roundtrip(7u32, 7u32));
-    require_ok(!|se|::si_dense_idset_roundtrip(7u32, 8u32));
+    mutable words: [u64; 1];
+    |comp|::idset_clear_slice(@mutable words[..]);
+    require_ok(|comp|::idset_insert_slice(@mutable words[..], 7u32));
+    require_ok(|comp|::idset_contains_slice(@words[..], 7u32));
+    require_ok(!|comp|::idset_contains_slice(@words[..], 8u32));
+    require_ok(!|comp|::idset_insert_slice(@mutable words[..], 64u32));
 
     // 2. effects (`selected_instruction_effects`)
     let eff_ok: |se|::EffectEncodeSummary = |se|::si_encode_stack_effect_summary(1u8, 2u16, 16u16);

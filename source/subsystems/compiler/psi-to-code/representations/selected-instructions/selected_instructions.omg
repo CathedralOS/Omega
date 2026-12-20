@@ -26,16 +26,6 @@ public data EffectEncodeSummary [copy] {
     len: u64;
 }
 
-public machine si_dense_idset_roundtrip(
-    insert_id: u32,
-    query_id: u32
-) -> bool {
-    mutable set: |si_comp|::DenseIdSet;
-    |si_comp|::idset_clear(@mutable set);
-    let inserted: bool = |si_comp|::idset_insert(@mutable set, insert_id);
-    inserted && |si_comp|::idset_contains(@set, query_id)
-}
-
 public machine si_encode_stack_effect_summary(
     tag: u8,
     stack_pointer: u16,
