@@ -807,7 +807,9 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
 ) -> i32 {
     transition goal {
         OmegaGuardGoal::Interval{root, offset, minimum, maximum} ->
-            self.guard_bound_pair(root, offset, minimum, maximum, subject, other, strict, scope, scope_truth, depth, use_active, stable_only)
+            (self.guard_bound_pair(root, offset, minimum, maximum, subject, other, strict, scope, scope_truth, depth, use_active, stable_only) == 1) ||
+            ((minimum == 0) && (maximum >= 0) &&
+                (self.guard_remaining_capacity(root, offset, maximum, 0, subject, other, strict) == 1))
         OmegaGuardGoal::IndexedCeiling{expression, maximum} ->
             ((self.same_index_read(self.unwrap_unsigned_widening(expression), self.unwrap_unsigned_widening(subject)) == 1) ||
              (self.same_unsigned_value(expression, subject) == 1)) &&
@@ -821,6 +823,7 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
              (self.same_unsigned_value(expression, other) == 1)) &&
                 (self.literal_above_floor(subject, minimum, strict) == 1)
         OmegaGuardGoal::WordCeiling{root, offset, low, high} ->
+            (self.guard_remaining_capacity(root, offset, low, high, subject, other, strict) == 1) ||
             ((self.guard_place(subject, root, offset) == 1) ||
              (self.guard_unsigned_sum_has_place(subject, root, offset) == 1)) &&
                 ((self.literal_below_ceiling(other, low, high, strict) == 1) ||
@@ -2144,6 +2147,45 @@ machine OmegaScalarCompiler::guard_diff_floor(
             ((self.stable_predicate(state, row.left) == 1) && (self.stable_predicate(state, row.right) == 1))) &&
             (self.same_unsigned_value(row.left, minuend) == 1) &&
             (self.same_unsigned_value(row.right, subtrahend) == 1);
+    }
+}
+
+// For checked unsigned subtraction, need <= capacity - offset implies
+// offset <= capacity - need. A strict comparison consumes one more unit.
+// Only use direct place reads and small nonnegative constants so the
+// subtraction below is exact in the checker's signed carrier.
+machine OmegaScalarCompiler::guard_remaining_capacity(
+    @mutable self, root: i32, offset: i32, maximum: i32, high: i32,
+    subject: i32, other: i32, strict: i32
+) -> i32 {
+    transition omega_unsigned_width(self.cell_types[98304 + other]) > 0 {
+        true -> difference()
+        _ -> 0
+    }
+    machine difference() {
+        transition self.value_kinds[other] {
+            OmegaCheckedValueKind::ExactSubtraction -> check(self.parser.binary_expressions[self.value_payloads[other]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> check(self.parser.binary_expressions[self.parser.expressions[other].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check(self.parser.binary_expressions[self.parser.expressions[other].payload0])
+            _ -> 0
+        }
+    }
+    machine check(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> place(row)
+            _ -> 0
+        }
+    }
+    machine place(row: OmegaBinaryExpressionSyntax) {
+        transition self.value_kinds[row.right] {
+            OmegaCheckedValueKind::Place ->
+                ceiling(row.right, self.interval_literal(row.left), self.interval_literal(subject))
+            _ -> 0
+        }
+    }
+    machine ceiling(read: i32, capacity: i32, need: i32) {
+        return (self.guard_place(read, root, offset) == 1) && (need >= 0) && (capacity >= need) && (capacity - need >= strict) &&
+            (omega_word_at_most(capacity - need - strict, 0, maximum, high) == 1);
     }
 }
 

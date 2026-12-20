@@ -3,3 +3,5 @@ strict	exit	42
 short	refuse	2	0	read(@block
 subrange	refuse	2	0	read(@block
 unrelated	refuse	2	0	read(@block
+reassigned	refuse	2	0	read(@block
+reversed	exit	42
