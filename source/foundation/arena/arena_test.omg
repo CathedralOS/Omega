@@ -2235,3 +2235,103 @@ public machine test_paged_frontier_and_slot_arena_invariants(
         @mutable v_free_big[..]
     ));
 }
+
+public machine test_arena_table_range_and_page_hardening(
+    bufs: @mutable ArenaTestBufs
+)
+    satisfies ArenaTests::run
+    crashes? Trap {
+    // 1. `text_index_insert` rejects any word whose low 32 bits (slot + 1) are zero, even with nonzero tag.
+    mutable words: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let bad_zero_slot_word: u64 = (0x1234_5678u64 << 32u64);
+    require_true(!|itxt|::text_index_insert(@mutable words[..], bad_zero_slot_word));
+    let good_word: u64 = |itxt|::index_word(0x1234_5678u32, 0u64);
+    require_true(|itxt|::text_index_insert(@mutable words[..], good_word));
+    require_true(|itxt|::text_index_probe(@words[..], 0x1234_5678u32, 0u64).found);
+
+    // 2. `RootRowsRange` rejects ranges overflowing u64::MAX so `rows_iter_nth` never wraps `rest.start_slot` to 0.
+    let overflow_range: |rt|::RootRowsRange = |rt|::RootRowsRange { start_slot: 0xFFFF_FFFF_FFFF_FFFEu64, len: 3u64 };
+    require_true(!|rt|::rows_iter_nth(overflow_range, 1u64).some);
+    require_true(!|rt|::rows_iter_nth_back(overflow_range, 0u64).some);
+    require_true(|rt|::rows_slice(overflow_range, 0u64, 3u64).len == 0u64);
+    // Exact boundary ending at u64::MAX succeeds without wrap.
+    let exact_max_range: |rt|::RootRowsRange = |rt|::RootRowsRange { start_slot: 0xFFFF_FFFF_FFFF_FFFEu64, len: 2u64 };
+    let max_step: |rt|::IterStepResult = |rt|::rows_iter_nth(exact_max_range, 0u64);
+    require_true(max_step.some && max_step.slot == 0xFFFF_FFFF_FFFF_FFFEu64 && max_step.rest.start_slot == 0xFFFF_FFFF_FFFF_FFFFu64 && max_step.rest.len == 1u64);
+    let max_last: |rt|::IterStepResult = |rt|::rows_iter_nth(max_step.rest, 0u64);
+    require_true(max_last.some && max_last.slot == 0xFFFF_FFFF_FFFF_FFFFu64 && max_last.rest.len == 0u64);
+    let max_back: |rt|::IterStepResult = |rt|::rows_iter_nth_back(exact_max_range, 0u64);
+    require_true(max_back.some && max_back.slot == 0xFFFF_FFFF_FFFF_FFFFu64 && max_back.rest.len == 1u64);
+    let max_sub: |rt|::RootRowsRange = |rt|::rows_slice(exact_max_range, 0u64, 2u64);
+    require_true(max_sub.start_slot == 0xFFFF_FFFF_FFFF_FFFEu64 && max_sub.len == 2u64);
+
+    // 3. `lookup_handle_page` rejects zero-generation handles and `validate_retained_pages` rejects invalid page generations.
+    mutable ret_pages: [|ret|::RetainedPageMeta; 2];
+    mutable page_by_slot: [u32; 8];
+    mutable ret_page_count: u64 = 0u64;
+    mutable append_start: u64 = 0u64;
+    require_true(|ret|::finish_append_page_meta(
+        @mutable ret_pages[..],
+        @mutable ret_page_count,
+        @mutable page_by_slot[..],
+        @mutable append_start,
+        2u64,
+        2u64,
+        1u32,
+        2u32,
+        11u64
+    ) == |ret|::RET_OK);
+    let zero_gen_handle: |h|::Handle = |h|::handle_from_parts(1u32, 0u32);
+    require_true(!|ret|::lookup_handle_page(@ret_pages[..], ret_page_count, @page_by_slot[..], append_start, zero_gen_handle).found);
+
+    ret_pages[0u64].fresh_generation = 0u32;
+    require_true(|ret|::validate_retained_pages(@ret_pages[..], ret_page_count, append_start, 0u64, 0u64).status == |ret|::RET_ERR_INVALID_PAGE);
+    ret_pages[0u64].fresh_generation = 3u32;
+    ret_pages[0u64].max_generation = 2u32;
+    require_true(|ret|::validate_retained_pages(@ret_pages[..], ret_page_count, append_start, 0u64, 0u64).status == |ret|::RET_ERR_INVALID_PAGE);
+    ret_pages[0u64].max_generation = 3u32;
+    require_true(|ret|::validate_retained_pages(@ret_pages[..], ret_page_count, append_start, 0u64, 0u64).status == |ret|::RET_OK);
+
+    // 4. `roster_nth_back` returns `found: false` on retired or generation-mismatched handles.
+    let rows_recs: [|rrows|::RowEntry; 2] = [
+        |rrows|::RowEntry {
+            handle: |h|::handle_from_parts(1u32, 2u32),
+            value: 100u64,
+            cell_identity: 1u64,
+            live: true
+        },
+        |rrows|::RowEntry {
+            handle: |h|::handle_from_parts(2u32, 1u32),
+            value: 200u64,
+            cell_identity: 2u64,
+            live: false
+        }
+    ];
+    let rows_order: [|h|::Handle; 2] = [
+        |h|::handle_from_parts(1u32, 1u32),
+        |h|::handle_from_parts(2u32, 1u32)
+    ];
+    require_true(!|rrows|::roster_nth_back(@rows_recs[..], @rows_order[..], 2u64, 0u64).found);
+    require_true(!|rrows|::roster_nth_back(@rows_recs[..], @rows_order[..], 2u64, 1u64).found);
+
+    // 5. `insert_page_sorted` and `validate_decoded_pages` reject `live_count > storage_len`.
+    mutable pg_pages: [|pg|::PageEntry; 4];
+    mutable pg_count: u64 = 0u64;
+    mutable pg_positions: [u32; 16];
+    mutable pg_pos_len: u64 = 0u64;
+    mutable pg_base: u32 = 0u32;
+    require_true(!|pg|::insert_page_sorted(
+        @mutable pg_pages[..],
+        @mutable pg_count,
+        @mutable pg_positions[..],
+        @mutable pg_pos_len,
+        @mutable pg_base,
+        1u32,
+        |pg|::PageEntry { generation: 2u32, live_count: 5u64, storage_len: 3u64 }
+    ));
+    require_true(pg_count == 0u64);
+    pg_pages[0u64] = |pg|::PageEntry { generation: 2u32, live_count: 5u64, storage_len: 3u64 };
+    require_true(!|pg|::validate_decoded_pages(1u32, 2u32, 1u64, @pg_pages[..], 1u64, 6u64));
+    pg_pages[0u64].storage_len = 5u64;
+    require_true(|pg|::validate_decoded_pages(1u32, 2u32, 1u64, @pg_pages[..], 1u64, 6u64));
+}
