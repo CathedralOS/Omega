@@ -43266,6 +43266,358 @@ public machine main() -> u8 { 42u8 }
     )
 
 
+def mut_local_slice_shifted_sub_guard_sum_upper_and_dual_weighted_rank_pr194_cases():
+    pos_mut_local_slice = rb"""
+machine bump(p: @mutable u64) {
+    $p = $p +% 1u64;
+}
+
+machine peek_and_bump(stack: @mutable [u64], top_in: u64) -> u64
+    requires top_in <= stack.length
+{
+    match top_in > 0u64 {
+        true -> {
+            mutable top: u64 = top_in - 1u64;
+            let vid: u64 = stack[top];
+            bump(@mutable top);
+            vid +% top
+        },
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    mutable stk: [u64; 4] = [10u64, 20u64, 39u64, 99u64];
+    let r: u64 = peek_and_bump(@mutable stk[..], 3u64);
+    transition r == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_mut_local_assigned = rb"""
+machine bad_assigned(stack: @mutable [u64], top_in: u64) -> u64
+    requires top_in <= stack.length
+{
+    match top_in > 0u64 {
+        true -> {
+            mutable top: u64 = top_in - 1u64;
+            top = top +% 1u64;
+            stack[top]
+        },
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    mutable stk: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    (bad_assigned(@mutable stk[..], 4u64) & 255u64) as u8
+}
+"""
+    neg_mut_local_mutcall = rb"""
+machine bump(p: @mutable u64) {
+    $p = $p +% 1u64;
+}
+
+machine bad_mutcall(stack: @mutable [u64], top_in: u64) -> u64
+    requires top_in <= stack.length
+{
+    match top_in > 0u64 {
+        true -> {
+            mutable top: u64 = top_in - 1u64;
+            bump(@mutable top);
+            stack[top]
+        },
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    mutable stk: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    (bad_mutcall(@mutable stk[..], 4u64) & 255u64) as u8
+}
+"""
+    pos_shifted_sub_guard = rb"""
+data Page [copy] {
+    len: u64;
+}
+
+machine needs_lt_16(cur: u64) -> u64
+    requires cur < 16u64
+{
+    cur + 10u64
+}
+
+machine needs_ge_4(cur: u64) -> u64
+    requires cur >= 4u64
+{
+    cur - 4u64
+}
+
+machine dispatch(page: Page) -> u64
+    requires page.len <= 16u64
+{
+    match page.len == 0u64 {
+        true -> 0u64,
+        false -> {
+            let last_idx: u64 = page.len - 1u64;
+            match last_idx <= 1u64 {
+                true -> needs_lt_16(page.len),
+                false -> match last_idx >= 3u64 {
+                    true -> needs_ge_4(page.len),
+                    false -> 1u64
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let a: u64 = dispatch(Page { len: 2u64 });
+    let b: u64 = dispatch(Page { len: 10u64 });
+    transition a == 12u64 && b == 6u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_shifted_sub_off_by_one = rb"""
+data Page [copy] {
+    len: u64;
+}
+
+machine needs_lt_16(cur: u64) -> u64
+    requires cur < 16u64
+{
+    cur
+}
+
+machine bad_guard(page: Page) -> u64
+    requires page.len <= 16u64
+{
+    match page.len == 0u64 {
+        true -> 0u64,
+        false -> {
+            let last_idx: u64 = page.len - 1u64;
+            match last_idx <= 15u64 {
+                true -> needs_lt_16(page.len),
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    (bad_guard(Page { len: 16u64 }) & 255u64) as u8
+}
+"""
+    neg_shifted_sub_mutated = rb"""
+data Page [copy] {
+    len: u64;
+}
+
+machine needs_lt_16(cur: u64) -> u64
+    requires cur < 16u64
+{
+    cur
+}
+
+machine bad_mutated(page: @mutable Page) -> u64
+    requires page.len <= 16u64
+{
+    match page.len == 0u64 {
+        true -> 0u64,
+        false -> {
+            let last_idx: u64 = page.len - 1u64;
+            page.len = 20u64;
+            match last_idx <= 1u64 {
+                true -> needs_lt_16(page.len),
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable p: Page = Page { len: 2u64 };
+    (bad_mutated(@mutable p) & 255u64) as u8
+}
+"""
+    pos_sum_upper = rb"""
+machine merge_count(
+    oi: u64,
+    old_count: u64,
+    ni: u64,
+    new_count: u64,
+    comps: u64
+) -> u64
+    requires old_count <= 1000000000u64 && new_count <= 1000000000u64
+    requires oi <= old_count && ni <= new_count
+    requires comps <= oi + ni
+    terminates by old_count - oi + new_count - ni
+{
+    transition oi < old_count && ni < new_count {
+        true -> {
+            transition oi < ni {
+                true -> merge_count(oi + 1u64, old_count, ni, new_count, comps + 1u64),
+                false -> {
+                    transition oi > ni {
+                        true -> merge_count(oi, old_count, ni + 1u64, new_count, comps + 1u64),
+                        false -> merge_count(oi + 1u64, old_count, ni + 1u64, new_count, comps + 1u64)
+                    }
+                }
+            }
+        },
+        false -> comps
+    }
+}
+
+public machine main() -> u8 {
+    let r: u64 = merge_count(0u64, 42u64, 0u64, 42u64, 0u64);
+    transition r == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_sum_upper_overstep = rb"""
+machine bad_merge(
+    oi: u64,
+    old_count: u64,
+    ni: u64,
+    new_count: u64,
+    comps: u64
+) -> u64
+    requires old_count <= 1000000000u64 && new_count <= 1000000000u64
+    requires oi <= old_count && ni <= new_count
+    requires comps <= oi + ni
+    terminates by old_count - oi + new_count - ni
+{
+    transition oi < old_count && ni < new_count {
+        true -> bad_merge(oi + 1u64, old_count, ni, new_count, comps + 2u64),
+        false -> comps
+    }
+}
+
+public machine main() -> u8 {
+    (bad_merge(0u64, 5u64, 0u64, 5u64, 0u64) & 255u64) as u8
+}
+"""
+    neg_sum_upper_init = rb"""
+machine need_sum_upper(oi: u64, ni: u64, comps: u64) -> u64
+    requires comps <= oi + ni
+{
+    comps
+}
+
+public machine main() -> u8 {
+    (need_sum_upper(0u64, 0u64, 1u64) & 255u64) as u8
+}
+"""
+    pos_dual_weighted_rank = rb"""
+machine enter_loop(rem: u32, pend: u32, acc: u32) -> u32
+    requires (pend as u64) <= 16384u64 && (rem as u64) <= 16384u64
+    terminates by 32770u64 * (rem as u64) + 2u64 * (pend as u64) + 1u64
+{
+    transition rem > 0u32 && pend < 4u32 {
+        true -> enter_loop(rem - 1u32, pend + 1u32, acc +% 10u32),
+        false -> unwind_loop(rem, pend, acc)
+    }
+}
+
+machine unwind_loop(rem: u32, pend: u32, acc: u32) -> u32
+    requires (pend as u64) <= 16384u64 && (rem as u64) <= 16384u64
+    terminates by 32770u64 * (rem as u64) + 2u64 * (pend as u64)
+{
+    transition pend == 0u32 {
+        true -> acc,
+        false -> {
+            transition rem > 0u32 && pend == 4u32 {
+                true -> enter_loop(rem - 1u32, pend, acc +% 1u32),
+                false -> unwind_loop(rem, pend - 1u32, acc)
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let r: u32 = enter_loop(6u32, 0u32, 0u32);
+    transition r == 42u32 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_dual_weighted_offset_eq = rb"""
+machine bad_enter(rem: u32, pend: u32, acc: u32) -> u32
+    requires (pend as u64) <= 16384u64 && (rem as u64) <= 16384u64
+    terminates by 32770u64 * (rem as u64) + 2u64 * (pend as u64) + 3u64
+{
+    bad_unwind(rem, pend, acc)
+}
+
+machine bad_unwind(rem: u32, pend: u32, acc: u32) -> u32
+    requires (pend as u64) <= 16384u64 && (rem as u64) <= 16384u64
+    terminates by 32770u64 * (rem as u64) + 2u64 * (pend as u64)
+{
+    transition pend == 0u32 {
+        true -> acc,
+        false -> bad_enter(rem, pend - 1u32, acc)
+    }
+}
+
+public machine main() -> u8 {
+    (bad_enter(1u32, 1u32, 0u32) & 255u32) as u8
+}
+"""
+    neg_dual_weighted_b_jump = rb"""
+machine bad_jump(rem: u32, pend: u32) -> u32
+    requires (pend as u64) <= 100u64 && (rem as u64) <= 100u64
+    terminates by 6u64 * (rem as u64) + 2u64 * (pend as u64)
+{
+    transition rem > 0u32 && pend <= 97u32 {
+        true -> bad_jump(rem - 1u32, pend + 3u32),
+        false -> pend
+    }
+}
+
+public machine main() -> u8 {
+    (bad_jump(2u32, 0u32) & 255u32) as u8
+}
+"""
+
+    p1 = encode([("app", 0)], [], [(0, pos_mut_local_slice)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_shifted_sub_guard)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_sum_upper)], 0, b"main", paths=["main.omg"])[0]
+    p4 = encode([("app", 0)], [], [(0, pos_dual_weighted_rank)], 0, b"main", paths=["main.omg"])[0]
+
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_mut_local_assigned)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_mut_local_mutcall)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_shifted_sub_off_by_one)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_shifted_sub_mutated)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_sum_upper_overstep)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_sum_upper_init)], 0, b"main", paths=["main.omg"])
+    n7, _, _, n7r = encode([("app", 0)], [], [(0, neg_dual_weighted_offset_eq)], 0, b"main", paths=["main.omg"])
+    n8, _, _, n8r = encode([("app", 0)], [], [(0, neg_dual_weighted_b_jump)], 0, b"main", paths=["main.omg"])
+
+    return (
+        [
+            ("mutable-local-slice-index-snapshot-pr194", p1, 42),
+            ("shifted-sub-guard-ceiling-and-floor-pr194", p2, 42),
+            ("sum-upper-entry-contract-and-word-ceiling-pr194", p3, 42),
+            ("dual-weighted-linear-mutual-rank-pr194", p4, 42),
+        ],
+        [
+            ("mutable-local-slice-assigned-before-index-refused-pr194", n1, (2, n1r[0][1] + neg_mut_local_assigned.index(b"stack[top]"))),
+            ("mutable-local-slice-mutcall-before-index-refused-pr194", n2, (2, n2r[0][1] + neg_mut_local_mutcall.index(b"stack[top]"))),
+            ("shifted-sub-guard-off-by-one-refused-pr194", n3, (2, n3r[0][1] + neg_shifted_sub_off_by_one.index(b"needs_lt_16(page.len)"))),
+            ("shifted-sub-guard-mutated-field-refused-pr194", n4, (2, n4r[0][1] + neg_shifted_sub_mutated.index(b"needs_lt_16(page.len)"))),
+            ("sum-upper-overstep-call-refused-pr194", n5, (2, n5r[0][1] + neg_sum_upper_overstep.index(b"bad_merge(oi + 1u64"))),
+            ("sum-upper-nonzero-init-refused-pr194", n6, (2, n6r[0][1] + neg_sum_upper_init.index(b"need_sum_upper(0u64, 0u64, 1u64)"))),
+            ("dual-weighted-rank-offset-step-too-large-refused-pr194", n7, (2, n7r[0][1] + neg_dual_weighted_offset_eq.index(b"bad_enter(rem, pend - 1u32, acc)"))),
+            ("dual-weighted-rank-b-jump-overflow-refused-pr194", n8, (2, n8r[0][1] + neg_dual_weighted_b_jump.index(b"bad_jump(rem - 1u32, pend + 3u32)"))),
+        ],
+    )
 
 
 def fixed_array_len_transition_guard_match_move_and_signed_field_pr190_cases():
@@ -44863,6 +45215,9 @@ if __name__ == "__main__":
     b3_pr193_pos, b3_pr193_neg = pattern_payload_signed_mod_cancel_tail_two_hop_nested_sub_pr193_cases()
     programs.extend(b3_pr193_pos)
     refusals.extend(b3_pr193_neg)
+    ml_pr194_pos, ml_pr194_neg = mut_local_slice_shifted_sub_guard_sum_upper_and_dual_weighted_rank_pr194_cases()
+    programs.extend(ml_pr194_pos)
+    refusals.extend(ml_pr194_neg)
     run_cases(__doc__, programs, refusals)
 
 

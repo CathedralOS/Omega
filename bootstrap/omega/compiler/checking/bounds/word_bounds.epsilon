@@ -675,11 +675,36 @@ machine OmegaScalarCompiler::prove_word_place(
         transition row.kind {
             OmegaEntryBoundKind::UnsignedCeiling -> check(index, row)
             OmegaEntryBoundKind::SumCeiling -> check_sum(index, row)
+            OmegaEntryBoundKind::SumUpper{strict} -> check_sum_upper(index, row, strict)
             OmegaEntryBoundKind::InclusiveOrder -> check_order(index, row, 0)
             OmegaEntryBoundKind::StrictOrder -> check_order(index, row, 1)
             OmegaEntryBoundKind::ConditionalOrder{flag_slot, flag_want, bound_strict} ->
                 check_cond_order(index, row, flag_slot, flag_want, bound_strict)
             OmegaEntryBoundKind::EqualOrder -> check_eq(index, row)
+            _ -> next(index + 1)
+        }
+    }
+    machine check_sum_upper(index: i32, row: OmegaEntryBound, strict: i32) {
+        transition (row.root == root) && (offset == 0) && (field < 0) &&
+            (row.right >= 0) && (row.minimum >= 0) {
+            true -> check_sum_upper_cap(index, strict,
+                omega_u64_add_upper(
+                    self.entry_word_upper(state_index, row.right, 0, -1),
+                    self.entry_word_upper(state_index, row.minimum, 0, -1)))
+            _ -> next(index + 1)
+        }
+    }
+    machine check_sum_upper_cap(index: i32, strict: i32, total: OmegaWordUpper) {
+        transition total {
+            OmegaWordUpper::AtMost{low, high} -> check_sum_upper_fit(index, strict, low, high)
+            _ -> next(index + 1)
+        }
+    }
+    machine check_sum_upper_fit(index: i32, strict: i32, low: i32, high: i32) {
+        transition ((strict == 0) && (omega_word_at_most(low, high, maximum, cap_high) == 1)) ||
+            ((strict == 1) && ((low != 0) || (high != 0)) &&
+             (omega_word_at_most(omega_previous_limb(low), omega_previous_high(low, high), maximum, cap_high) == 1)) {
+            true -> 1
             _ -> next(index + 1)
         }
     }

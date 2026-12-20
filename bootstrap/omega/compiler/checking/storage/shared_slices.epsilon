@@ -5266,7 +5266,10 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         }
     }
     machine local_snapshot_decl(lslot: i32, lrow: OmegaLocalDataStatementSyntax) {
-        transition (lrow.is_mutable == 0) && (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) {
+        transition ((lrow.is_mutable == 0) ||
+            ((self.local_befores[lslot] < before) &&
+             (self.preserve_entry_place(state_index, before, 65536 + lslot, 0) == 1))) &&
+            (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) {
             true -> local_snapshot_run(lslot, lrow.initial_value)
             _ -> slice_eq_res_check()
         }

@@ -1645,6 +1645,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
                 conditional_slice_extent(index, bound, argument, flag_slot, flag_want, term, relation, width)
             OmegaEntryBoundKind::PlaceBool{want} -> proved_order(index,
                 self.prove_place_bool_entry(source, state_index, before, bound, argument, want, guard, truth))
+            OmegaEntryBoundKind::SumUpper{strict} -> sum_upper(index, bound, argument, strict)
         }
     }
     machine literal_set_call(index: i32, bound: OmegaEntryBound, argument: i32, lit_first: i32, lit_count: i32) {
@@ -2269,6 +2270,26 @@ machine OmegaScalarCompiler::prove_call_bounds(
         transition (stable_only == 0) || ((self.stable_bound_argument(state_index, b) == 1) &&
             (self.stable_bound_argument(state_index, limit) == 1)) {
             true -> proved_order(index, self.prove_call_variable_sum(source, state_index, before, a, b, limit, relation, guard, truth))
+            _ -> unsupported()
+        }
+    }
+    machine sum_upper(index: i32, bound: OmegaEntryBound, argument: i32, strict: i32) {
+        let first: i32 = self.state_first_parameter(target);
+        let a_off: i32 = bound.right - first;
+        let b_off: i32 = bound.minimum - first;
+        transition (a_off >= 0) && (a_off < count) && (b_off >= 0) && (b_off < count) {
+            true -> sum_upper_terms(index, strict, argument,
+                self.parser.call_arguments[first_argument + a_off],
+                self.parser.call_arguments[first_argument + b_off])
+            _ -> unsupported()
+        }
+    }
+    machine sum_upper_terms(index: i32, strict: i32, x_arg: i32, a_arg: i32, b_arg: i32) {
+        transition (stable_only == 0) ||
+            ((self.stable_bound_argument(state_index, a_arg) == 1) &&
+             (self.stable_bound_argument(state_index, b_arg) == 1)) {
+            true -> proved_order(index, self.prove_call_sum_upper(source, state_index, before,
+                x_arg, a_arg, b_arg, strict, guard, truth))
             _ -> unsupported()
         }
     }
@@ -9534,3 +9555,187 @@ machine OmegaScalarCompiler::same_path_place(@mutable self, a: i32, b: i32) -> i
             (self.index_plans[a].schema == 0) && (self.index_plans[b].schema == 0);
     }
 }
+
+// Decompose a checked unsigned expression into `param + delta` (with `|delta| <= 1048576`)
+// for a parameter slot in `state_index`. Returns the parameter slot (`>= 0`) and stores
+// `delta` in `self.literal_value`, or returns `-1` when not in that form.
+machine OmegaScalarCompiler::extract_shifted_param_slot(
+    @mutable self, state_index: i32, expr: i32
+) -> i32 {
+    let first: i32 = self.state_first_parameter(state_index);
+    let end_slot: i32 = first + self.state_parameter_count(state_index);
+    let src: i32 = self.immutable_value_source(expr);
+    transition src >= 0 {
+        true -> kind(src, first, end_slot)
+        _ -> -1
+    }
+    machine kind(e: i32, first_p: i32, end_p: i32) {
+        transition self.value_kinds[e] {
+            OmegaCheckedValueKind::Place -> place_slot(e, first_p, end_p, 0)
+            OmegaCheckedValueKind::ExactAddition -> add_row(self.parser.binary_expressions[self.value_payloads[e]], first_p, end_p)
+            OmegaCheckedValueKind::ExactSubtraction -> sub_row(self.parser.binary_expressions[self.value_payloads[e]], first_p, end_p)
+            OmegaCheckedValueKind::ExactWordArithmetic -> word_row(self.parser.binary_expressions[self.parser.expressions[e].payload0], first_p, end_p)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> word_row(self.parser.binary_expressions[self.parser.expressions[e].payload0], first_p, end_p)
+            _ -> -1
+        }
+    }
+    machine word_row(brow: OmegaBinaryExpressionSyntax, first_p: i32, end_p: i32) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::Add -> add_row(brow, first_p, end_p)
+            OmegaBinaryOperatorKind::Subtract -> sub_row(brow, first_p, end_p)
+            _ -> -1
+        }
+    }
+    machine add_row(brow: OmegaBinaryExpressionSyntax, first_p: i32, end_p: i32) {
+        let kr: i32 = self.interval_literal(brow.right);
+        transition (kr >= 0) && (kr <= 1048576) {
+            true -> try_left(brow, self.immutable_value_source(brow.left), first_p, end_p, kr)
+            _ -> add_swap(brow, first_p, end_p)
+        }
+    }
+    machine try_left(brow: OmegaBinaryExpressionSyntax, lp: i32, first_p: i32, end_p: i32, kr: i32) {
+        transition lp >= 0 {
+            true -> try_left_kind(brow, lp, first_p, end_p, kr)
+            _ -> add_swap(brow, first_p, end_p)
+        }
+    }
+    machine try_left_kind(brow: OmegaBinaryExpressionSyntax, lp: i32, first_p: i32, end_p: i32, kr: i32) {
+        transition self.value_kinds[lp] {
+            OmegaCheckedValueKind::Place -> try_left_place(brow, lp, first_p, end_p, kr)
+            _ -> add_swap(brow, first_p, end_p)
+        }
+    }
+    machine try_left_place(brow: OmegaBinaryExpressionSyntax, lp: i32, first_p: i32, end_p: i32, kr: i32) {
+        transition (self.place_fields[lp] < 0) && (self.place_offsets[lp] == 0) && (self.place_indirect[lp] == 0) &&
+            (self.place_roots[lp] >= first_p) && (self.place_roots[lp] < end_p) {
+            true -> finish(self.place_roots[lp], kr)
+            _ -> add_swap(brow, first_p, end_p)
+        }
+    }
+    machine add_swap(brow: OmegaBinaryExpressionSyntax, first_p: i32, end_p: i32) {
+        let kl: i32 = self.interval_literal(brow.left);
+        transition (kl >= 0) && (kl <= 1048576) {
+            true -> place_slot(self.immutable_value_source(brow.right), first_p, end_p, kl)
+            _ -> -1
+        }
+    }
+    machine sub_row(brow: OmegaBinaryExpressionSyntax, first_p: i32, end_p: i32) {
+        let kr: i32 = self.interval_literal(brow.right);
+        transition (kr >= 0) && (kr <= 1048576) {
+            true -> place_slot(self.immutable_value_source(brow.left), first_p, end_p, 0 - kr)
+            _ -> -1
+        }
+    }
+    machine place_slot(p: i32, first_p: i32, end_p: i32, delta: i32) {
+        transition p >= 0 {
+            true -> place_slot_kind(p, first_p, end_p, delta)
+            _ -> -1
+        }
+    }
+    machine place_slot_kind(p: i32, first_p: i32, end_p: i32, delta: i32) {
+        transition self.value_kinds[p] {
+            OmegaCheckedValueKind::Place -> place_slot_bounds(p, first_p, end_p, delta)
+            _ -> -1
+        }
+    }
+    machine place_slot_bounds(p: i32, first_p: i32, end_p: i32, delta: i32) {
+        transition (self.place_fields[p] < 0) && (self.place_offsets[p] == 0) && (self.place_indirect[p] == 0) &&
+            (self.place_roots[p] >= first_p) && (self.place_roots[p] < end_p) {
+            true -> finish(self.place_roots[p], delta)
+            _ -> -1
+        }
+    }
+    machine finish(slot: i32, delta: i32) {
+        self.literal_value = delta;
+        return slot;
+    }
+}
+
+// Prove `x_arg <= a_arg + b_arg` (`strict == 0`) or `x_arg < a_arg + b_arg` (`strict == 1`)
+// for unsigned integer call arguments.
+machine OmegaScalarCompiler::prove_call_sum_upper(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    x_arg: i32, a_arg: i32, b_arg: i32, req_strict: i32, guard: i32, truth: i32
+) -> i32 {
+    transition self.prove_bound(source, state_index, before, x_arg, 0, 0, guard, truth) {
+        1 -> zero_lhs()
+        _ -> single_side()
+    }
+    machine zero_lhs() {
+        transition (req_strict == 0) ||
+            (self.prove_bound(source, state_index, before, a_arg, 1, -1, guard, truth) == 1) ||
+            (self.prove_bound(source, state_index, before, b_arg, 1, -1, guard, truth) == 1) {
+            true -> 1
+            _ -> single_side()
+        }
+    }
+    machine single_side() {
+        transition (self.prove_call_scalar_order(source, state_index, before, x_arg, a_arg, guard, truth, req_strict, 4) == 1) ||
+            (self.prove_call_scalar_order(source, state_index, before, x_arg, b_arg, guard, truth, req_strict, 4) == 1) {
+            true -> 1
+            _ -> entry_shifted()
+        }
+    }
+    machine entry_shifted() {
+        let bx: i32 = self.extract_shifted_param_slot(state_index, x_arg);
+        let dx: i32 = self.literal_value;
+        let ba: i32 = self.extract_shifted_param_slot(state_index, a_arg);
+        let da: i32 = self.literal_value;
+        let bb: i32 = self.extract_shifted_param_slot(state_index, b_arg);
+        let db: i32 = self.literal_value;
+        transition (bx >= 0) && (ba >= 0) && (bb >= 0) &&
+            (self.preserve_entry_place(state_index, before, bx, 0) == 1) &&
+            (self.preserve_entry_place(state_index, before, ba, 0) == 1) &&
+            (self.preserve_entry_place(state_index, before, bb, 0) == 1) {
+            true -> scan_entry(0, bx, dx, ba, da, bb, db)
+            _ -> split_add()
+        }
+    }
+    machine scan_entry(idx: i32, bx: i32, dx: i32, ba: i32, da: i32, bb: i32, db: i32) {
+        transition idx < self.bound_count[state_index] {
+            true -> check_row(idx, self.entry_bounds[self.bound_first[state_index] + idx], bx, dx, ba, da, bb, db)
+            _ -> split_add()
+        }
+    }
+    machine check_row(idx: i32, row: OmegaEntryBound, bx: i32, dx: i32, ba: i32, da: i32, bb: i32, db: i32) {
+        transition row.kind {
+            OmegaEntryBoundKind::SumUpper{strict} -> match_row(idx, row, strict, bx, dx, ba, da, bb, db)
+            _ -> scan_entry(idx + 1, bx, dx, ba, da, bb, db)
+        }
+    }
+    machine match_row(idx: i32, row: OmegaEntryBound, e_strict: i32, bx: i32, dx: i32, ba: i32, da: i32, bb: i32, db: i32) {
+        transition (row.root == bx) &&
+            (((row.right == ba) && (row.minimum == bb)) ||
+             ((row.right == bb) && (row.minimum == ba))) &&
+            (dx + req_strict <= da + db + e_strict) {
+            true -> 1
+            _ -> scan_entry(idx + 1, bx, dx, ba, da, bb, db)
+        }
+    }
+    machine split_add() {
+        let xsrc: i32 = self.immutable_value_source(x_arg);
+        transition self.value_kinds[xsrc] {
+            OmegaCheckedValueKind::ExactAddition -> split_pair(self.parser.binary_expressions[self.value_payloads[xsrc]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> split_word(self.parser.binary_expressions[self.parser.expressions[xsrc].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> split_word(self.parser.binary_expressions[self.parser.expressions[xsrc].payload0])
+            _ -> 0
+        }
+    }
+    machine split_word(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::Add -> split_pair(brow)
+            _ -> 0
+        }
+    }
+    machine split_pair(brow: OmegaBinaryExpressionSyntax) {
+        return ((self.prove_call_scalar_order(source, state_index, before, brow.left, a_arg, guard, truth, req_strict, 4) == 1) &&
+                (self.prove_call_scalar_order(source, state_index, before, brow.right, b_arg, guard, truth, 0, 4) == 1)) ||
+            ((self.prove_call_scalar_order(source, state_index, before, brow.left, a_arg, guard, truth, 0, 4) == 1) &&
+                (self.prove_call_scalar_order(source, state_index, before, brow.right, b_arg, guard, truth, req_strict, 4) == 1)) ||
+            ((self.prove_call_scalar_order(source, state_index, before, brow.left, b_arg, guard, truth, req_strict, 4) == 1) &&
+                (self.prove_call_scalar_order(source, state_index, before, brow.right, a_arg, guard, truth, 0, 4) == 1)) ||
+            ((self.prove_call_scalar_order(source, state_index, before, brow.left, b_arg, guard, truth, 0, 4) == 1) &&
+                (self.prove_call_scalar_order(source, state_index, before, brow.right, a_arg, guard, truth, req_strict, 4) == 1));
+    }
+}
+
