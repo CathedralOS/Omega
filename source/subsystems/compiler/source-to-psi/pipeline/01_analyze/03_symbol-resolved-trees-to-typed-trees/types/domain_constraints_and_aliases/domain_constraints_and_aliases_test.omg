@@ -499,3 +499,34 @@ public machine test_wired_all_domain_constraints_and_aliases_entrypoints()
     let no_entries: [|dcq|::ConstraintEntry; 0] = [];
     require_true(!|entry|::domain_constraints_span_has_domain_constraint(@no_entries[..]));
 }
+
+// #24117 & #24158: Integer carrier-family eligibility, fixed-width query carrier
+// qualification checks, and contract domain-carrier diagnostic prefix twins.
+public machine test_integer_carrier_families_and_fixed_width_queries()
+    satisfies DomainConstraintsAndAliasesTests::run
+    crashes? Trap {
+    // Fixed-width and unbounded integer carriers match their families.
+    require_true(|cq|::classify_integer_carrier_family_eligibility(|cq|::INT_FAMILY_ANY_INTEGER, |cq|::CARRIER_KIND_FIXED_UNSIGNED, 19u64, false, false, false) == |cq|::CARRIER_ELIG_OK);
+    require_true(|cq|::classify_integer_carrier_family_eligibility(|cq|::INT_FAMILY_SIGNED, |cq|::CARRIER_KIND_FIXED_SIGNED, 257u64, false, false, false) == |cq|::CARRIER_ELIG_OK);
+    require_true(|cq|::classify_integer_carrier_family_eligibility(|cq|::INT_FAMILY_UNSIGNED, |cq|::CARRIER_KIND_UNBOUNDED_UNSIGNED, 0u64, false, false, false) == |cq|::CARRIER_ELIG_OK);
+    require_true(|cq|::classify_integer_carrier_family_eligibility(|cq|::INT_FAMILY_ANY_INTEGER, |cq|::CARRIER_KIND_TYPE_PARAM, 0u64, false, true, false) == |cq|::CARRIER_ELIG_OK);
+
+    // Negative twins: zero width, signed-on-unsigned, non-integer, unestablished open T.
+    require_true(|cq|::classify_integer_carrier_family_eligibility(|cq|::INT_FAMILY_UNSIGNED, |cq|::CARRIER_KIND_FIXED_UNSIGNED, 0u64, false, false, false) == |cq|::CARRIER_ELIG_INVALID_WIDTH);
+    require_true(|cq|::classify_integer_carrier_family_eligibility(|cq|::INT_FAMILY_UNSIGNED, |cq|::CARRIER_KIND_FIXED_SIGNED, 32u64, false, false, false) == |cq|::CARRIER_ELIG_WRONG_FAMILY);
+    require_true(|cq|::classify_integer_carrier_family_eligibility(|cq|::INT_FAMILY_ANY_INTEGER, |cq|::CARRIER_KIND_OTHER, 64u64, false, false, false) == |cq|::CARRIER_ELIG_WRONG_FAMILY);
+    require_true(|cq|::classify_integer_carrier_family_eligibility(|cq|::INT_FAMILY_SIGNED, |cq|::CARRIER_KIND_TYPE_PARAM, 0u64, true, false, false) == |cq|::CARRIER_ELIG_UNESTABLISHED_PARAM);
+
+    // #24117 fixed-width query carrier checks (`!carrier.qualified`).
+    require_true(|cq|::validate_fixed_width_query_carrier(true, 19u64, false, false, false));
+    require_true(!|cq|::validate_fixed_width_query_carrier(true, 0u64, false, false, false));
+    require_true(!|cq|::validate_fixed_width_query_carrier(true, 19u64, true, false, false));
+    require_true(!|cq|::validate_fixed_width_query_carrier(true, 19u64, false, true, false));
+    require_true(!|cq|::validate_fixed_width_query_carrier(true, 19u64, false, false, true));
+    require_true(!|cq|::validate_fixed_width_query_carrier(false, 19u64, false, false, false));
+
+    // #24158 contract-clause carrier mismatch prefix check.
+    require_true(|cq|::should_prefix_domain_carrier_contract_mismatch(true, true));
+    require_true(!|cq|::should_prefix_domain_carrier_contract_mismatch(false, true));
+    require_true(!|cq|::should_prefix_domain_carrier_contract_mismatch(true, false));
+}
