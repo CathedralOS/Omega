@@ -1,0 +1,386 @@
+// Each query owns one carrier and a fresh graph. A path from right to left
+// with weight cap witnesses left - right <= cap. Root -1 denotes zero.
+data OmegaDifferenceEdge {
+    start: i32;
+    end: i32;
+    weight: i32;
+}
+
+data OmegaDifferenceSearch {
+    carrier: i32;
+    roots: [i32; 128];
+    distance: [i32; 128];
+    nodes: i32;
+    edges: [OmegaDifferenceEdge; 512];
+    count: i32;
+    positive: i32;
+    negative: i32;
+    cap: i32;
+}
+
+// Keep every finite distance and weight inside this symmetric interval.
+// Two such operands always add or subtract exactly in the Epsilon i32.
+machine omega_difference_fits(value: i32) -> i32 {
+    return (value >= -1073741823) && (value <= 1073741823);
+}
+
+machine OmegaScalarCompiler::difference_node(@mutable self, root: i32) -> i32 {
+    transition true { true -> scan(0) }
+    machine scan(index: i32) {
+        transition index < self.difference.nodes {
+            true -> existing(index)
+            _ -> reserve(index)
+        }
+    }
+    machine existing(index: i32) {
+        transition self.difference.roots[index] == root {
+            true -> index
+            _ -> scan(index + 1)
+        }
+    }
+    machine reserve(index: i32) {
+        transition index < 128 { true -> insert(index) _ -> -1 }
+    }
+    machine insert(index: i32) {
+        self.difference.roots[index] = root;
+        self.difference.distance[index] = 2147483647;
+        self.difference.nodes = index + 1;
+        return index;
+    }
+}
+
+machine OmegaScalarCompiler::difference_edge(@mutable self, left: i32, right: i32, cap: i32) -> i32 {
+    transition omega_difference_fits(cap) {
+        1 -> endpoints(self.difference_node(left), self.difference_node(right), self.difference.count)
+        _ -> 0
+    }
+    machine endpoints(end: i32, start: i32, index: i32) {
+        transition (start >= 0) && (end >= 0) && (index < 512) {
+            true -> record(end, start, index)
+            _ -> 0
+        }
+    }
+    machine record(end: i32, start: i32, index: i32) {
+        self.difference.edges[index].start = start;
+        self.difference.edges[index].end = end;
+        self.difference.edges[index].weight = cap;
+        self.difference.count = index + 1;
+        return 1;
+    }
+}
+
+// Accumulate coefficients on the left, constants on the right. Only
+// checked exact operations can be reassociated. Reject a second variable
+// of either polarity, projections, conversions and mutable snapshots.
+machine OmegaScalarCompiler::difference_term(
+    @mutable self, state: i32, expression: i32, positive: i32, depth: i32
+) -> i32 {
+    transition (depth > 0) && (self.cell_types[98304 + expression] == self.difference.carrier) {
+        true -> checked()
+        _ -> 0
+    }
+    machine checked() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Place -> place(self.place_roots[expression])
+            OmegaCheckedValueKind::Literal -> nonnegative(self.value_payloads[expression])
+            OmegaCheckedValueKind::NegativeI32Literal -> literal(self.signed_i32_literal_value(expression))
+            OmegaCheckedValueKind::ExactAddition -> arithmetic()
+            OmegaCheckedValueKind::ExactSubtraction -> arithmetic()
+            OmegaCheckedValueKind::ExactWordArithmetic -> arithmetic()
+            OmegaCheckedValueKind::WidthBoundArithmetic -> arithmetic()
+            OmegaCheckedValueKind::ExactSignedArithmetic -> arithmetic()
+            _ -> 0
+        }
+    }
+    machine place(root: i32) {
+        transition (self.place_fields[expression] < 0) && (self.place_offsets[expression] == 0) &&
+            (self.place_indirect[expression] == 0) &&
+            (self.immutable_integer_cell(state, root, self.difference.carrier) == 1) {
+            true -> variable(root)
+            _ -> 0
+        }
+    }
+    machine variable(root: i32) {
+        transition positive {
+            1 -> upper(root)
+            _ -> lower(root)
+        }
+    }
+    machine upper(root: i32) {
+        let free: i32 = self.difference.positive == -1;
+        self.difference.positive = root;
+        return free;
+    }
+    machine lower(root: i32) {
+        let free: i32 = self.difference.negative == -1;
+        self.difference.negative = root;
+        return free;
+    }
+    machine nonnegative(value: i32) {
+        transition value >= 0 { true -> literal(value) _ -> 0 }
+    }
+    machine literal(value: i32) {
+        transition omega_difference_fits(value) {
+            1 -> adjust(value)
+            _ -> 0
+        }
+    }
+    machine adjust(value: i32) {
+        transition positive {
+            1 -> save(self.difference.cap - value)
+            _ -> save(self.difference.cap + value)
+        }
+    }
+    machine save(value: i32) {
+        self.difference.cap = value;
+        return omega_difference_fits(value);
+    }
+    machine arithmetic() {
+        transition self.parser.expressions[expression].kind {
+            OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
+            _ -> 0
+        }
+    }
+    machine binary(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> operands(row, positive)
+            OmegaBinaryOperatorKind::Subtract -> operands(row, 1 - positive)
+            _ -> 0
+        }
+    }
+    machine operands(row: OmegaBinaryExpressionSyntax, polarity: i32) {
+        transition self.difference_term(state, row.left, positive, depth - 1) {
+            1 -> self.difference_term(state, row.right, polarity, depth - 1)
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::normalize_difference(
+    @mutable self, state: i32, left: i32, right: i32, cap: i32
+) -> i32 {
+    self.difference.positive = -1;
+    self.difference.negative = -1;
+    self.difference.cap = cap;
+    transition (omega_difference_fits(cap) == 1) &&
+        ((left < 0) || (self.difference_term(state, left, 1, 16) == 1)) {
+        true -> (right < 0) || (self.difference_term(state, right, 0, 16) == 1)
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::difference_comparison(
+    @mutable self, state: i32, left: i32, right: i32, strict: i32, truth: i32
+) -> i32 {
+    transition truth {
+        1 -> compare(left, right, 0 - strict)
+        0 -> compare(right, left, strict - 1)
+        _ -> 0
+    }
+    machine compare(lower: i32, upper: i32, cap: i32) {
+        transition self.normalize_difference(state, lower, upper, cap) {
+            1 -> self.difference_edge(self.difference.positive, self.difference.negative, self.difference.cap)
+            _ -> 1
+        }
+    }
+}
+
+// Only split outcomes that establish both children. An unrelated predicate
+// contributes no edges. Failure to allocate a supported edge aborts the query.
+machine OmegaScalarCompiler::difference_guard(
+    @mutable self, state: i32, expression: i32, truth: i32, depth: i32
+) -> i32 {
+    transition (expression >= 0) && (depth > 0) {
+        true -> checked()
+        _ -> 1
+    }
+    machine checked() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::LogicalNot -> self.difference_guard(state, self.value_payloads[expression], 1 - truth, depth - 1)
+            OmegaCheckedValueKind::SignedComparison -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
+            OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
+            _ -> skip()
+        }
+    }
+    machine skip() { return 1; }
+    machine binary(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> split(row, 1)
+            OmegaBinaryOperatorKind::Or -> split(row, 0)
+            OmegaBinaryOperatorKind::Less -> self.difference_comparison(state, row.left, row.right, 1, truth)
+            OmegaBinaryOperatorKind::LessEqual -> self.difference_comparison(state, row.left, row.right, 0, truth)
+            OmegaBinaryOperatorKind::Greater -> self.difference_comparison(state, row.right, row.left, 1, truth)
+            OmegaBinaryOperatorKind::GreaterEqual -> self.difference_comparison(state, row.right, row.left, 0, truth)
+            OmegaBinaryOperatorKind::Equal -> equal(row, 1)
+            OmegaBinaryOperatorKind::NotEqual -> equal(row, 0)
+            _ -> skip()
+        }
+    }
+    machine split(row: OmegaBinaryExpressionSyntax, want: i32) {
+        return (truth != want) ||
+            ((self.difference_guard(state, row.left, truth, depth - 1) == 1) &&
+             (self.difference_guard(state, row.right, truth, depth - 1) == 1));
+    }
+    machine equal(row: OmegaBinaryExpressionSyntax, want: i32) {
+        return (truth != want) ||
+            ((self.difference_comparison(state, row.left, row.right, 0, 1) == 1) &&
+             (self.difference_comparison(state, row.right, row.left, 0, 1) == 1));
+    }
+}
+
+machine OmegaScalarCompiler::difference_entry(@mutable self, state: i32, row: OmegaEntryBound) -> i32 {
+    transition (row.field < 0) && (row.offset == 0) &&
+        (self.immutable_integer_cell(state, row.root, self.difference.carrier) == 1) {
+        true -> bound()
+        _ -> 1
+    }
+    machine bound() {
+        transition row.kind {
+            OmegaEntryBoundKind::StrictOrder -> pair(-1, 0)
+            OmegaEntryBoundKind::InclusiveOrder -> pair(0, 0)
+            OmegaEntryBoundKind::EqualOrder -> pair(0, 1)
+            OmegaEntryBoundKind::OffsetOrder{shift} -> pair(shift, 0)
+            OmegaEntryBoundKind::Interval -> interval(row.minimum >= 0, row.maximum >= 0)
+            OmegaEntryBoundKind::SignedRange{has_min, has_max} -> interval(has_min, has_max)
+            OmegaEntryBoundKind::UnsignedCeiling -> interval(0, (row.ceiling_high == 0) && (row.maximum >= 0))
+            _ -> skip()
+        }
+    }
+    machine skip() { return 1; }
+    machine interval(has_min: i32, has_max: i32) {
+        return ((has_min == 0) || (omega_difference_fits(row.minimum) == 0) ||
+                (self.difference_edge(-1, row.root, 0 - row.minimum) == 1)) &&
+            ((has_max == 0) || (omega_difference_fits(row.maximum) == 0) ||
+                (self.difference_edge(row.root, -1, row.maximum) == 1));
+    }
+    machine pair(weight: i32, equal: i32) {
+        transition (row.right_field < 0) && (row.right_offset == 0) &&
+            (self.immutable_integer_cell(state, row.right, self.difference.carrier) == 1) {
+            true -> (self.difference_edge(row.root, row.right, weight) == 1) &&
+                ((equal == 0) || (self.difference_edge(row.right, row.root, 0) == 1))
+            _ -> 1
+        }
+    }
+}
+
+// Bellman-Ford from the queried right endpoint. Require convergence before
+// accepting any path, even if a reachable negative cycle lowers the target.
+machine OmegaScalarCompiler::difference_path(@mutable self, start: i32, end: i32, cap: i32) -> i32 {
+    transition (start >= 0) && (end >= 0) { true -> begin() _ -> 0 }
+    machine begin() {
+        self.difference.distance[start] = 0;
+        transition true { true -> scan(0, 0, 0) }
+    }
+    machine scan(pass: i32, index: i32, changed: i32) {
+        transition index < self.difference.count {
+            true -> edge(pass, index, changed, self.difference.edges[index])
+            _ -> finish(pass, changed)
+        }
+    }
+    machine edge(pass: i32, index: i32, changed: i32, row: OmegaDifferenceEdge) {
+        transition self.difference.distance[row.start] == 2147483647 {
+            true -> scan(pass, index + 1, changed)
+            _ -> relax(pass, index, changed, row.end, self.difference.distance[row.start] + row.weight)
+        }
+    }
+    machine relax(pass: i32, index: i32, changed: i32, node: i32, value: i32) {
+        transition value < self.difference.distance[node] {
+            true -> check(pass, index, node, value)
+            _ -> scan(pass, index + 1, changed)
+        }
+    }
+    machine check(pass: i32, index: i32, node: i32, value: i32) {
+        transition omega_difference_fits(value) {
+            1 -> update(pass, index, node, value)
+            _ -> 0
+        }
+    }
+    machine update(pass: i32, index: i32, node: i32, value: i32) {
+        self.difference.distance[node] = value;
+        transition true { true -> scan(pass, index + 1, 1) }
+    }
+    machine finish(pass: i32, changed: i32) {
+        transition changed == 0 {
+            true -> self.difference.distance[end] <= cap
+            _ -> repeat(pass + 1)
+        }
+    }
+    machine repeat(pass: i32) {
+        transition pass < self.difference.nodes { true -> scan(pass, 0, 0) _ -> 0 }
+    }
+}
+
+// State parameters include loop-carried values. Their entry requirements
+// must be re-established at every incoming call, including back edges.
+// Read the operand stack only for its owning guard, as in guard_implies.
+machine OmegaScalarCompiler::prove_difference(
+    @mutable self, state: i32, left: i32, right: i32, cap: i32, guard: i32, truth: i32
+) -> i32 {
+    transition left >= 0 {
+        true -> carrier(self.cell_types[98304 + left])
+        _ -> carrier(self.cell_types[98304 + right])
+    }
+    machine carrier(kind: i32) {
+        self.difference.carrier = kind;
+        self.difference.nodes = 0;
+        self.difference.count = 0;
+        transition ((omega_unsigned_width(kind) > 0) || (omega_signed_width(kind) > 0)) &&
+            (self.normalize_difference(state, left, right, cap) == 1) {
+            true -> goal(self.difference.positive, self.difference.negative, self.difference.cap)
+            _ -> 0
+        }
+    }
+    machine goal(upper: i32, lower: i32, limit: i32) {
+        transition (self.collect_differences(state, guard, truth) == 1) {
+            true -> self.difference_path(self.difference_node(lower), self.difference_node(upper), limit)
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::collect_differences(@mutable self, state: i32, guard: i32, truth: i32) -> i32 {
+    transition self.difference_guard(state, guard, truth, 32) {
+        1 -> scope()
+        _ -> 0
+    }
+    machine scope() {
+        transition (guard >= 0) && (guard == self.value_guard.condition) && (truth == self.value_guard.truth) {
+            true -> active(self.first_operand_fact)
+            _ -> entry(0)
+        }
+    }
+    machine active(index: i32) {
+        transition index < self.operand_fact_count {
+            true -> fact(index, self.operand_facts[index])
+            _ -> entry(0)
+        }
+    }
+    machine fact(index: i32, row: OmegaBranchFact) {
+        transition self.difference_guard(state, row.condition, row.truth, 32) {
+            1 -> active(index + 1)
+            _ -> 0
+        }
+    }
+    machine entry(index: i32) {
+        transition index < self.bound_count[state] {
+            true -> requirement(index)
+            _ -> 1
+        }
+    }
+    machine requirement(index: i32) {
+        transition self.difference_entry(state, self.entry_bounds[self.bound_first[state] + index]) {
+            1 -> entry(index + 1)
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::difference_range(
+    @mutable self, state: i32, expression: i32, has_min: i32, minimum: i32,
+    has_max: i32, maximum: i32, guard: i32, truth: i32
+) -> i32 {
+    return ((has_min == 1) || (has_max == 1)) &&
+        ((has_min == 0) || ((omega_difference_fits(minimum) == 1) &&
+            (self.prove_difference(state, -1, expression, 0 - minimum, guard, truth) == 1))) &&
+        ((has_max == 0) || (self.prove_difference(state, expression, -1, maximum, guard, truth) == 1));
+}

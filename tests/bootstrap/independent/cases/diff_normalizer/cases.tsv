@@ -2,3 +2,8 @@ weighted	exit	42
 off-by-one	refuse	2
 overflow	refuse	2
 sign-mismatch	refuse	2
+difference	exit	42
+difference-short	refuse	2
+signed	exit	42
+signed-short	refuse	2
+disjunction	refuse	2

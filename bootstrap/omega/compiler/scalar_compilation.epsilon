@@ -333,6 +333,7 @@ data OmegaScalarCompiler {
     entry_literal_values: [i32; 4096];
     entry_literal_total: i32;
     order_search: OmegaEntryOrderSearch;
+    difference: OmegaDifferenceSearch;
     value_states: [i32; 65536];
     value_befores: [i32; 65536];
     local_befores: [i32; 16384];

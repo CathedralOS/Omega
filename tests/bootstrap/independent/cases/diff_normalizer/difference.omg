@@ -1,0 +1,9 @@
+machine accept(distance: u32) -> u8 requires distance <= 5 { 42 }
+machine chain(high: u32, middle: u32, low: u32) -> u8
+requires high >= low, middle <= 100, low <= 100 {
+    match high <= middle + 3 && middle <= low + 2 {
+        true -> accept(high - low),
+        _ -> 7
+    }
+}
+machine main() -> u8 { chain(15, 12, 10) }

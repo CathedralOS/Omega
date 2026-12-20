@@ -7,7 +7,7 @@
 | Question | Start here |
 | --- | --- |
 | Which calls and effects are permitted? | [Calls](calls/ordinary_calls.epsilon) and [effects](calls/call_effects.epsilon) |
-| What must hold on entry or return? | [Entry requirements](contracts/entry_bounds.epsilon) and [result contracts](contracts/result_contracts.epsilon) |
+| What must hold on entry or return? | [Entry requirements](contracts/entry_bounds.epsilon), [scalar difference constraints](contracts/diff_normalizer.epsilon) and [result contracts](contracts/result_contracts.epsilon) |
 | Which values does this branch allow? | [Branch facts](bounds/branch_facts.epsilon) and [guards](bounds/guard_comparisons.epsilon) |
 | Can this integer operation be represented? | [Arithmetic](arithmetic/exact_arithmetic.epsilon) and [policies](arithmetic/policy_operators.epsilon) |
 | Which cases and fields does a pattern bind? | [Case matches](patterns/case_matches.epsilon) and [record patterns](patterns/record_patterns.epsilon) |
