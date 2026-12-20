@@ -148,8 +148,17 @@ machine OmegaScalarCompiler::scan_unit_demands(@mutable self, source: @[u8], uni
         self.construction.validated_import_ends[unit] = search_end;
         transition true { true -> imports(search_end) }
     }
-    // Resolve each import again against this activation's scope and queue.
+    // The Build itself introduces its direct Product files. Their imports
+    // still resolve in validate_imports. Only a declaration lookup grows
+    // this Build's queue further, including for package-local imports.
+    // Ordinary Product validation follows all resolved imports.
     machine imports(search_end: i32) {
+        transition (self.build.checking_scope == 0) || (unit == self.build.stage_unit) {
+            true -> discover(search_end)
+            _ -> 1
+        }
+    }
+    machine discover(search_end: i32) {
         self.scan_unit_imports(source, unit, limit, self.parser.sources.units[unit].start,
             search_end, self.parser.sources.units[unit].end);
         return 1;
@@ -203,22 +212,7 @@ machine OmegaScalarCompiler::scan_unit_imports(@mutable self, source: @[u8], uni
         }
     }
     machine resolved() {
-        transition true { true -> target(self.imported_file(source, self.parser.uses[0], unit)) }
-    }
-    // A Build names its direct Product files. Preserve local import
-    // closure, but a Product file's import from a different package
-    // requires a declaration lookup before it enters this Build's parse.
-    // Product validation continues to follow every resolved import.
-    machine target(file: i32) {
-        transition (file >= 0) && ((self.build.checking_scope == 0) ||
-            (unit == self.build.stage_unit) ||
-            (self.parser.sources.units[file].package == self.parser.sources.units[unit].package)) {
-            true -> include(file)
-            _ -> advance(0)
-        }
-    }
-    machine include(file: i32) {
-        self.enqueue_demanded_unit(file, limit);
+        self.enqueue_demanded_unit(self.imported_file(source, self.parser.uses[0], unit), limit);
         transition true { true -> advance(0) }
     }
     machine punctuation(depth: i32) {
