@@ -1,0 +1,52 @@
+const MAX_U64: u64 = 18446744073709551615u64;
+const MAX_ABS: i64 = 1073741824i64;
+
+machine aligned_delta(flag: bool, a: i64, b: i64) -> i64
+    requires a >= -MAX_ABS && a <= MAX_ABS && b >= -MAX_ABS && b <= MAX_ABS
+    ensures result >= -MAX_ABS - 16i64 && result <= MAX_ABS + 16i64 {
+    match flag {
+        true -> a + 16i64,
+        false -> b
+    }
+}
+
+machine sum_deltas(mask: u64, base: i64, a: i64, b: i64) -> i64
+    requires base >= -MAX_ABS && base <= MAX_ABS
+        && a >= -MAX_ABS && a <= MAX_ABS
+        && b >= -MAX_ABS && b <= MAX_ABS {
+    let d0: i64 = match (mask & 1u64) != 0u64 {
+        true -> aligned_delta(true, a, b) - aligned_delta(false, a, b),
+        false -> 0i64
+    };
+    let d1: i64 = match (mask & 2u64) != 0u64 {
+        true -> aligned_delta(true, b, a) - aligned_delta(false, b, a),
+        false -> 0i64
+    };
+    let d2: i64 = match (mask & 4u64) != 0u64 {
+        true -> aligned_delta(true, a, b) - aligned_delta(false, a, b),
+        false -> 0i64
+    };
+    base + d0 + d1 + d2
+}
+
+machine need_sum_fits(value: u64, align: u64) -> u64
+    requires align > 0u64 && value <= MAX_U64 - align {
+    value + align
+}
+
+machine pack_sum(text_offset: u64, pool_len: u64, lit_align: u64) -> u64
+    requires text_offset <= 0xffffffffu64
+        && pool_len <= 0xffffffffu64
+        && lit_align > 0u64
+        && lit_align <= 16u64 {
+    need_sum_fits(text_offset + pool_len, lit_align)
+}
+
+public machine main() -> u8 {
+    let s: i64 = sum_deltas(3u64, 10i64, 20i64, 20i64);
+    let p: u64 = pack_sum(100u64, 20u64, 16u64);
+    transition (s == 42i64) && (p == 136u64) {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
