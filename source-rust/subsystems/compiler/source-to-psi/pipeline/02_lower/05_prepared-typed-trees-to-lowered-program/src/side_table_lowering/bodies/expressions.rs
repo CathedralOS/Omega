@@ -830,8 +830,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     });
                 }
                 // 4. Machine value reference (`f` passed/stored as a callable value).
-                let result_type = result_type.or(expected
-                    .filter(|ty| matches!(ty, ValueType::Scalar(ScalarType::Callable(_), _))));
+                let result_type = expected
+                    .filter(|ty| matches!(ty, ValueType::Scalar(ScalarType::Callable(_), _)))
+                    .or(result_type);
                 if let Some(ValueType::Scalar(ScalarType::Callable(contract_id), _)) = result_type {
                     let target_machine = self
                         .active_spec

@@ -41,7 +41,7 @@ pub(super) fn inherit_satisfies_trait_contracts(
         let Item::Trait(definition) = context.syntax.items.item(owner) else {
             return Err(invalid());
         };
-        let mut matches = context
+        let candidates: Vec<syntax_trees::item::StateSignatureHandle> = context
             .syntax
             .items
             .state_signatures(definition.machines)
@@ -55,8 +55,73 @@ pub(super) fn inherit_satisfies_trait_contracts(
                     .name
                     .as_str(context.syntax)
                     == requirement
-            });
-        let (Some(sig_handle), None) = (matches.next(), matches.next()) else {
+            })
+            .collect();
+        let sig_handle = if candidates.len() == 1 {
+            candidates[0]
+        } else if candidates.len() > 1 {
+            let machine_tp_len = machine_decl.type_parameters.len();
+            let entry_params: Vec<syntax_trees::item::StateParameterHandle> = context
+                .syntax
+                .items
+                .state_handles(machine_decl.states)
+                .first()
+                .map(|&entry_state| {
+                    context
+                        .syntax
+                        .items
+                        .state_parameters(context.syntax.items.state(entry_state).parameters)
+                        .to_vec()
+                })
+                .unwrap_or_default();
+            let filtered: Vec<syntax_trees::item::StateSignatureHandle> = candidates
+                .into_iter()
+                .filter(|&sig_handle| {
+                    let sig_def = context.syntax.items.state_signature(sig_handle);
+                    if sig_def.type_parameters.len() != machine_tp_len {
+                        return false;
+                    }
+                    let sig_params = context.syntax.items.state_parameters(sig_def.parameters);
+                    if sig_params.len() != entry_params.len() {
+                        return false;
+                    }
+                    sig_params.iter().zip(entry_params.iter()).all(|(&sp, &mp)| {
+                        let s_ref = context.syntax.items.state_parameter(sp).type_reference;
+                        let m_ref = context.syntax.items.state_parameter(mp).type_reference;
+                        match (
+                            context.type_reference_type(s_ref),
+                            context.type_reference_type(m_ref),
+                        ) {
+                            (Some(st), Some(mt)) => {
+                                if st == mt {
+                                    return true;
+                                }
+                                match (
+                                    context.typed.type_pool.row(st),
+                                    context.typed.type_pool.row(mt),
+                                ) {
+                                    (Some(sr), Some(mr))
+                                        if sr.kind == typed_trees::side_table::TypeKind::GenericParam
+                                            && mr.kind
+                                                == typed_trees::side_table::TypeKind::GenericParam =>
+                                    {
+                                        sr.data_second == mr.data_second
+                                    }
+                                    _ => false,
+                                }
+                            }
+                            (None, None) => true,
+                            (Some(_), None) | (None, Some(_)) => false,
+                        }
+                    })
+                })
+                .collect();
+            if filtered.len() == 1 {
+                filtered[0]
+            } else {
+                return Err(invalid());
+            }
+        } else {
             return Err(invalid());
         };
         let state_sig = context.syntax.items.state_signature(sig_handle);

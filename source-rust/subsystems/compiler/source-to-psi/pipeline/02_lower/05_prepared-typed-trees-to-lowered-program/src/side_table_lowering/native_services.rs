@@ -182,6 +182,32 @@ pub struct DeclaredBoundaryMethod {
 }
 
 impl DeclaredBoundaryMethod {
+    pub(crate) fn requirement_identity_for_signature(
+        syntax: &SyntaxTrees,
+        definition: &syntax_trees::item::TraitDefinition,
+        signature: syntax_trees::item::StateSignatureHandle,
+        parameter_types: &[String],
+    ) -> String {
+        let owner_name = definition.name.as_str(syntax);
+        let method_name = syntax.items.state_signature(signature).name.as_str(syntax);
+        let overload_count = syntax
+            .items
+            .state_signatures(definition.machines)
+            .iter()
+            .filter(|&&other| {
+                syntax.items.state_signature(other).name.as_str(syntax) == method_name
+            })
+            .count();
+        if overload_count > 1 {
+            format!(
+                "{owner_name}::{method_name}({})",
+                parameter_types.join(", ")
+            )
+        } else {
+            format!("{owner_name}::{method_name}")
+        }
+    }
+
     pub fn for_trait(
         syntax: &SyntaxTrees,
         owner: SymbolId,
@@ -211,11 +237,17 @@ impl DeclaredBoundaryMethod {
                     .is_valid()
                     .then(|| declared_type(syntax, declaration.return_type))
                     .transpose()?;
+                let requirement_name = Self::requirement_identity_for_signature(
+                    syntax,
+                    definition,
+                    signature,
+                    &parameter_types,
+                );
                 Ok(Self {
                     requirement,
                     method_name: method_name.to_owned(),
                     requirement_owner: owner_name.to_owned(),
-                    requirement_name: format!("{owner_name}::{method_name}"),
+                    requirement_name,
                     parameter_types,
                     result_type,
                 })

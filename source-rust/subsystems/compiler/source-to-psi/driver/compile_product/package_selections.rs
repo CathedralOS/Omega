@@ -2188,6 +2188,341 @@ impl crate::InterpretedProviderSelections {
     }
 }
 
+pub(crate) fn validate_native_access_provider_arguments(
+    syntax: &SyntaxTrees,
+    dense: &DenseSyntaxIndex,
+    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    files: &SourceMap,
+    conformance: &syntax_trees::item::ConformanceItem,
+    provider_graph: Option<&ProductStaticOperandGraph>,
+) -> Result<(), Diagnostic> {
+    use arena::Handle;
+    use symbol_resolved_trees::declaration_selection::product_operands::{
+        ProductOperandConstraint, ProductOperandType, ProductStaticOperand,
+    };
+    use syntax_trees::types::TypeReferenceNode;
+
+    let Some(alias) = conformance.alias.as_ref() else {
+        return Ok(());
+    };
+    if alias.as_str(syntax) != "NativeAccess" {
+        return Ok(());
+    }
+    if !files
+        .get(conformance.trait_name.source_span().source_id)
+        .is_some_and(|file| file.origin == source_files::SourceOrigin::Toolchain)
+    {
+        return Ok(());
+    }
+    let Some(graph) = provider_graph else {
+        return Ok(());
+    };
+    let Some(root_op) = graph.operands.try_get(graph.root) else {
+        return Ok(());
+    };
+    let Some(app) = graph.applications.try_get(root_op.application) else {
+        return Ok(());
+    };
+    let Some(arg_handles) = graph.static_arguments.span(app.arguments) else {
+        return Ok(());
+    };
+    if arg_handles.len() != 4 {
+        return Ok(());
+    }
+
+    let find_item_by_span = |decl_span: SourceSpan| -> Option<(
+        syntax_trees::item::ItemHandle,
+        symbol_resolved_trees::side_table::SymbolId,
+    )> {
+        syntax.root_item_handles().iter().find_map(|&handle| {
+            let span = match syntax.root_item(handle) {
+                Item::Data(data) => data.name.source_span(),
+                Item::TypeAlias(alias) => alias.name.source_span(),
+                Item::Domain(domain) => domain.name.source_span(),
+                Item::Trait(tr) => tr.name.source_span(),
+                Item::Conformance(conf) => conf
+                    .alias
+                    .as_ref()
+                    .map_or_else(|| conf.trait_name.source_span(), |a| a.source_span()),
+                _ => return None,
+            };
+            if span == decl_span {
+                Some((handle, resolved.item_symbol(dense, handle)?))
+            } else {
+                None
+            }
+        })
+    };
+
+    let find_item_by_symbol =
+        |symbol: symbol_resolved_trees::side_table::SymbolId| -> Option<syntax_trees::item::ItemHandle> {
+            syntax
+                .root_item_handles()
+                .iter()
+                .copied()
+                .find(|&handle| resolved.item_symbol(dense, handle) == Some(symbol))
+        };
+
+    let unwrap_alias_type_ref =
+        |mut handle: syntax_trees::types::TypeReferenceHandle| -> syntax_trees::types::TypeReferenceHandle {
+            for _ in 0..16 {
+                if !handle.is_valid() {
+                    break;
+                }
+                if let TypeReferenceNode::Named(_) = syntax.type_references.type_reference(handle)
+                    && let Some(sym) = resolved.type_symbol(dense, handle)
+                    && let Some(item) = find_item_by_symbol(sym)
+                    && let Item::TypeAlias(alias_def) = syntax.root_item(item)
+                    && alias_def.type_parameters.is_empty()
+                {
+                    let next = if alias_def.expansion.is_valid() {
+                        alias_def.expansion
+                    } else {
+                        alias_def.authored_expansion
+                    };
+                    if next.is_valid() {
+                        handle = next;
+                        continue;
+                    }
+                }
+                break;
+            }
+            handle
+        };
+
+    let unwrap_operand_to_alias_ref =
+        |type_handle: Handle<ProductOperandType>| -> Option<syntax_trees::types::TypeReferenceHandle> {
+            let op_ty = graph.types.try_get(type_handle)?;
+            if let ProductOperandType::Named(name_handle) = op_ty
+                && let Some(entry) = graph.names.try_get(*name_handle)
+                && let Some(decl_span) = entry.declaration
+                && let Some((item_handle, _)) = find_item_by_span(decl_span)
+                && let Item::TypeAlias(alias_def) = syntax.root_item(item_handle)
+                && alias_def.type_parameters.is_empty()
+            {
+                let exp = if alias_def.expansion.is_valid() {
+                    alias_def.expansion
+                } else {
+                    alias_def.authored_expansion
+                };
+                if exp.is_valid() {
+                    return Some(unwrap_alias_type_ref(exp));
+                }
+            }
+            None
+        };
+
+    let resolve_operand_symbol =
+        |type_handle: Handle<ProductOperandType>| -> Option<symbol_resolved_trees::side_table::SymbolId> {
+            if let Some(expanded) = unwrap_operand_to_alias_ref(type_handle) {
+                return resolved.type_symbol(dense, expanded);
+            }
+            let op_ty = graph.types.try_get(type_handle)?;
+            match op_ty {
+                ProductOperandType::Named(name_handle)
+                | ProductOperandType::Generic {
+                    name: name_handle, ..
+                } => {
+                    let decl_span = graph.names.try_get(*name_handle)?.declaration?;
+                    Some(find_item_by_span(decl_span)?.1)
+                }
+                _ => None,
+            }
+        };
+
+    let authored_operand_text = |arg_handle: Handle<ProductStaticOperand>| -> String {
+        let Some(op) = graph.operands.try_get(arg_handle) else {
+            return "<unknown>".to_owned();
+        };
+        if let Some(ProductOperandType::Named(name_handle)) =
+            graph.types.try_get(op.structural_type)
+            && let Some(entry) = graph.names.try_get(*name_handle)
+        {
+            return entry.text.clone();
+        }
+        if let Some(entries) = graph.names.span(op.path)
+            && !entries.is_empty()
+        {
+            return entries
+                .iter()
+                .map(|entry| entry.text.as_str())
+                .collect::<Vec<_>>()
+                .join("::");
+        }
+        "<unknown>".to_owned()
+    };
+
+    let p_op = graph.operands.try_get(arg_handles[0]);
+    let t_op = graph.operands.try_get(arg_handles[1]);
+    let s_op = graph.operands.try_get(arg_handles[2]);
+    let (Some(p_op), Some(t_op), Some(s_op)) = (p_op, t_op, s_op) else {
+        return Ok(());
+    };
+    let t_authored = authored_operand_text(arg_handles[1]);
+    let s_authored = authored_operand_text(arg_handles[2]);
+    let t_symbol = resolve_operand_symbol(t_op.structural_type);
+
+    // 1. Validate S: must be LayoutStorage<T, L> or CLayout<T>, storing the same semantic type T.
+    let storage_stored: Option<(Option<symbol_resolved_trees::side_table::SymbolId>, String)> =
+        if let Some(expanded) = unwrap_operand_to_alias_ref(s_op.structural_type) {
+            match syntax.type_references.type_reference(expanded) {
+                TypeReferenceNode::Generic {
+                    base_name: name,
+                    arguments,
+                    ..
+                } if matches!(
+                    name.as_str(syntax)
+                        .rsplit("::")
+                        .next()
+                        .unwrap_or(name.as_str(syntax)),
+                    "LayoutStorage" | "CLayout"
+                ) =>
+                {
+                    let args = syntax.type_references.type_reference_handles(*arguments);
+                    let first = args.first().copied().map(unwrap_alias_type_ref);
+                    first.map(|arg_ref| {
+                        let sym = resolved.type_symbol(dense, arg_ref);
+                        let label = match syntax.type_references.type_reference(arg_ref) {
+                            TypeReferenceNode::Named(ident)
+                            | TypeReferenceNode::Generic {
+                                base_name: ident, ..
+                            } => ident.as_str(syntax).to_owned(),
+                            _ => "<unknown>".to_owned(),
+                        };
+                        (sym, label)
+                    })
+                }
+                _ => None,
+            }
+        } else if let Some(ProductOperandType::Generic {
+            name, arguments, ..
+        }) = graph.types.try_get(s_op.structural_type)
+            && let Some(entry) = graph.names.try_get(*name)
+            && matches!(
+                entry
+                    .text
+                    .rsplit("::")
+                    .next()
+                    .unwrap_or(entry.text.as_str()),
+                "LayoutStorage" | "CLayout"
+            )
+            && let Some(arg_list) = graph.type_arguments.span(*arguments)
+            && let Some(&first_arg) = arg_list.first()
+        {
+            let sym = resolve_operand_symbol(first_arg);
+            let label = match graph.types.try_get(first_arg) {
+                Some(ProductOperandType::Named(nh))
+                | Some(ProductOperandType::Generic { name: nh, .. }) => graph
+                    .names
+                    .try_get(*nh)
+                    .map(|e| {
+                        e.text
+                            .rsplit("::")
+                            .next()
+                            .unwrap_or(e.text.as_str())
+                            .to_owned()
+                    })
+                    .unwrap_or_else(|| "<unknown>".to_owned()),
+                _ => "<unknown>".to_owned(),
+            };
+            Some((sym, label))
+        } else {
+            None
+        };
+
+    let Some((stored_sym, stored_label)) = storage_stored else {
+        return Err(Diagnostic::error(format!(
+            "`{s_authored}` is an ordinary value type; `NativeAccess` requires `LayoutStorage<T, L>`"
+        ))
+        .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid));
+    };
+    if let (Some(stored_sym), Some(expected_sym)) = (stored_sym, t_symbol)
+        && stored_sym != expected_sym
+    {
+        return Err(Diagnostic::error(format!(
+            "storage represents `{stored_label}`, but the operation requires `{t_authored}`"
+        ))
+        .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid));
+    }
+
+    // 2. Validate P: must be a domain-qualified type `T in D` where D carries an `access` policy,
+    //    and whose carrier base matches T.
+    let (p_has_access_policy, p_base_symbol) =
+        if let Some(expanded) = unwrap_operand_to_alias_ref(p_op.structural_type) {
+            if let TypeReferenceNode::Constrained {
+                base_type: base,
+                constraints,
+            } = syntax.type_references.type_reference(expanded)
+            {
+                let base_ref = unwrap_alias_type_ref(*base);
+                let base_sym = resolved.type_symbol(dense, base_ref);
+                let constraint_count = syntax.type_references.constraints(*constraints).len();
+                let has_policy = (0..constraint_count).any(|idx| {
+                    resolved
+                        .constraint_domain(dense, expanded, idx)
+                        .or_else(|| {
+                            (constraint_count == 1)
+                                .then(|| resolved.type_symbol(dense, expanded))
+                                .flatten()
+                        })
+                        .and_then(find_item_by_symbol)
+                        .is_some_and(|item| {
+                            matches!(
+                                syntax.root_item(item),
+                                Item::Domain(dom) if dom.access_policy.is_some()
+                            )
+                        })
+                });
+                (has_policy, base_sym)
+            } else {
+                (false, None)
+            }
+        } else if let Some(ProductOperandType::Constrained { base, constraints }) =
+            graph.types.try_get(p_op.structural_type)
+        {
+            let base_sym = resolve_operand_symbol(*base);
+            let has_policy = graph.constraints.span(*constraints).is_some_and(|entries| {
+                entries.iter().any(|constraint| {
+                    let name_handle = match constraint {
+                        ProductOperandConstraint::Named(nh)
+                        | ProductOperandConstraint::Domain { name: nh, .. } => Some(*nh),
+                        ProductOperandConstraint::Arithmetic(_)
+                        | ProductOperandConstraint::Invalid => None,
+                    };
+                    name_handle
+                        .and_then(|nh| graph.names.try_get(nh))
+                        .and_then(|e| e.declaration)
+                        .and_then(find_item_by_span)
+                        .is_some_and(|(item, _)| {
+                            matches!(
+                                syntax.root_item(item),
+                                Item::Domain(dom) if dom.access_policy.is_some()
+                            )
+                        })
+                })
+            });
+            (has_policy, base_sym)
+        } else {
+            (false, None)
+        };
+
+    if !p_has_access_policy {
+        return Err(Diagnostic::error(
+            "resident placement index P must carry an evaluated observation-backed access policy",
+        )
+        .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid));
+    }
+    if let (Some(base_sym), Some(expected_sym)) = (p_base_symbol, t_symbol)
+        && base_sym != expected_sym
+    {
+        return Err(Diagnostic::error(
+            "resident placement index P must qualify the semantic type T",
+        )
+        .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

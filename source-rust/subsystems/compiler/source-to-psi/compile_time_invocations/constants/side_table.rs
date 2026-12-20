@@ -38,6 +38,19 @@ pub fn evaluate_constants_from_side_tables(
         let Item::Const(constant) = context.syntax.items.item(item_handle) else {
             continue;
         };
+        if let Some(const_type_sym) = context
+            .resolved
+            .type_symbol(context.dense_index, constant.declaration.type_reference)
+            && context.syntax.root_item_handles().iter().any(|&h| {
+                context.resolved.item_symbol(context.dense_index, h) == Some(const_type_sym)
+                    && matches!(
+                        context.syntax.root_item(h),
+                        Item::Trait(trait_def) if trait_def.is_boundary
+                    )
+            })
+        {
+            continue;
+        }
         let Some(symbol) = context
             .resolved
             .item_symbol(context.dense_index, item_handle)
@@ -819,6 +832,20 @@ pub fn prepare_constants_from_side_tables_with_providers(
                 let Item::Const(constant) = syntax.items.item(item_handle) else {
                     continue;
                 };
+                // Boundary-trait provider constants evaluate to callable operation records
+                // during provider selection rather than scalar/data `PreparedConstValue`s.
+                if let Some(const_type_sym) =
+                    resolved.type_symbol(dense_index, constant.declaration.type_reference)
+                    && syntax.root_item_handles().iter().any(|&h| {
+                        resolved.item_symbol(dense_index, h) == Some(const_type_sym)
+                            && matches!(
+                                syntax.root_item(h),
+                                Item::Trait(trait_def) if trait_def.is_boundary
+                            )
+                    })
+                {
+                    continue;
+                }
                 let entry_specialization = prepared.initializer_callees(symbol_id).next();
                 let provider_plan = collect_constant_provider_plan(
                     name,
@@ -1400,6 +1427,7 @@ fn collect_constant_provider_plan(
             trait_is_toolchain: false,
             exported: false,
             methods,
+            member_overrides: Vec::new(),
         });
 
         for member in syntax.items.conformance_members(conformance.members) {

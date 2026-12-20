@@ -268,8 +268,49 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
         }
         file.logical_filename().ok()
     });
+    let overloaded_identity = context.syntax.root_item_handles().iter().find_map(|&item| {
+        let Item::Trait(trait_def) = context.syntax.items.item(item) else {
+            return None;
+        };
+        if !context
+            .syntax
+            .items
+            .state_signatures(trait_def.machines)
+            .contains(&sig_handle)
+        {
+            return None;
+        }
+        let overload_count = context
+            .syntax
+            .items
+            .state_signatures(trait_def.machines)
+            .iter()
+            .filter(|&&other| {
+                context
+                    .syntax
+                    .items
+                    .state_signature(other)
+                    .name
+                    .as_str(context.syntax)
+                    == method_name
+            })
+            .count();
+        if overload_count <= 1 {
+            return None;
+        }
+        let owner_sym = context.resolved.item_symbol(context.dense_index, item)?;
+        let methods =
+            super::super::DeclaredBoundaryMethod::for_trait(context.syntax, owner_sym, trait_def)
+                .ok()?;
+        methods
+            .into_iter()
+            .find(|m| m.requirement.signature == sig_handle)
+            .map(|m| m.requirement_name)
+    });
     let base_qualified = if companion == Some(BuildCompanionFile::BuildFilesystem) {
         format!("build::{trait_name}::{method_name}")
+    } else if let Some(disambiguated) = overloaded_identity {
+        disambiguated
     } else {
         format!("{trait_name}::{method_name}")
     };
@@ -771,18 +812,18 @@ pub(super) fn register_specialized_generic_boundary_methods(
             continue;
         };
         let Some(member) = context
-            .resolved
-            .expression_symbol(context.dense_index, call_handle)
+            .typed
+            .call_target_for_expression(call_slot)
+            .and_then(SymbolId::new)
+            .or_else(|| {
+                context
+                    .resolved
+                    .expression_symbol(context.dense_index, call_handle)
+            })
             .or_else(|| {
                 context
                     .resolved
                     .expression_symbol(context.dense_index, call.callee)
-            })
-            .or_else(|| {
-                context
-                    .typed
-                    .call_target_for_expression(call_slot)
-                    .and_then(SymbolId::new)
             })
         else {
             continue;

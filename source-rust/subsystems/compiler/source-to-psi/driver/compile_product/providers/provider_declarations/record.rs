@@ -270,11 +270,7 @@ pub(super) fn validate_provider_for_slot_from_side_tables(
                         .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid),
                 )
             } else {
-                Err(Diagnostic::error(format!(
-                    "provider `{}` requires compile-time record evaluation before selection",
-                    provider.path
-                ))
-                .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid))
+                Ok(handle)
             }
         }
         _ => Err(Diagnostic::error(format!(

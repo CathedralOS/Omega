@@ -77,8 +77,24 @@ pub(super) fn plan_machine_states(
                 &mut signature.crashes,
                 crate::SourceOrigin::of(machine_decl.name.source_span()),
             )?;
-            if let Some(requirement) = context.boundary_requirement(conformance_item, &machine_name)
-            {
+            let member_requirement = match source {
+                MachineSource::ConformanceMember { member_index, .. } => context
+                    .resolved
+                    .item_symbol(context.dense_index, conformance_item)
+                    .and_then(|conf_sym| {
+                        context.boundary_requirement_for_member(
+                            conformance_item,
+                            conf_sym.raw(),
+                            member_index,
+                            &machine_name,
+                        )
+                    })
+                    .or_else(|| context.boundary_requirement(conformance_item, &machine_name)),
+                MachineSource::Item(_) | MachineSource::TraitDefault { .. } => {
+                    context.boundary_requirement(conformance_item, &machine_name)
+                }
+            };
+            if let Some(requirement) = member_requirement {
                 let state_sig = context.syntax.items.state_signature(requirement.signature);
                 let reaches_span = state_sig.service_reaches;
                 if !reaches_span.is_empty() {

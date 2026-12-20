@@ -110,13 +110,33 @@ pub(super) fn collect_reachable_machine_sources(
             }
         }
     }
-    // Seed any explicitly requested extra root symbols (e.g. target entry calling policies).
+    // Seed any explicitly requested extra root symbols (e.g. target entry calling policies
+    // or constant initializers referencing callable machines).
     for &extra_symbol in extra_root_symbols {
-        if let Some(extra_source) = context.machine_source_for_symbol(extra_symbol)
-            && !reachable.contains(&extra_source)
+        if let Some(extra_source) = context.machine_source_for_symbol(extra_symbol) {
+            if !reachable.contains(&extra_source) {
+                reachable.push(extra_source);
+                worklist.push(extra_source);
+            }
+        } else if let Some(item) = context.item_for_symbol(extra_symbol)
+            && let Item::Const(constant) = context.syntax.items.item(item)
         {
-            reachable.push(extra_source);
-            worklist.push(extra_source);
+            let mut const_refs = Vec::new();
+            collect_machine_refs_in_expr(context, constant.value(), &mut const_refs);
+            let mut cursor = 0;
+            while let Some(&sym) = const_refs.get(cursor) {
+                cursor += 1;
+                if let Some(target) = context.machine_source_for_symbol(sym) {
+                    if !reachable.contains(&target) {
+                        reachable.push(target);
+                        worklist.push(target);
+                    }
+                } else if let Some(next_item) = context.item_for_symbol(sym)
+                    && let Item::Const(next_const) = context.syntax.items.item(next_item)
+                {
+                    collect_machine_refs_in_expr(context, next_const.value(), &mut const_refs);
+                }
+            }
         }
     }
     for spec in calling_policy_specs {
@@ -161,10 +181,31 @@ pub(super) fn collect_reachable_machine_sources(
             if candidate.conformance() != Some(item) {
                 continue;
             }
-            let requirement = context.machine_decl(candidate).and_then(|machine| {
-                context.boundary_requirement(item, machine.name.as_str(context.syntax))
-            });
+            let requirement = context
+                .machine_decl(candidate)
+                .and_then(|machine| match candidate {
+                    MachineSource::ConformanceMember { member_index, .. } => context
+                        .boundary_requirement_for_member(
+                            item,
+                            conformance_symbol,
+                            member_index,
+                            machine.name.as_str(context.syntax),
+                        ),
+                    MachineSource::Item(_) | MachineSource::TraitDefault { .. } => {
+                        context.boundary_requirement(item, machine.name.as_str(context.syntax))
+                    }
+                });
             register(explicit, candidate, requirement);
+        }
+    }
+    for sel in context.prepared_provider_selections {
+        if !sel.selected {
+            continue;
+        }
+        for &(_, target_sym) in &sel.member_overrides {
+            if let Some(candidate) = context.machine_source_for_symbol(target_sym) {
+                register(true, candidate, None);
+            }
         }
     }
     // Seed monomorphic operator machines (`machine == ...`) and data cleanup machines
