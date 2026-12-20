@@ -12,14 +12,17 @@
 (def epsilon_evaluator_signed_i32 ((value Int)) Int
   (if (lt 2147483647 value) (- value 4294967296) value))
 
-; Both inputs are unsigned words. Only positions with a bit on both
-; sides contribute, so the shorter operand bounds the scan.
+; Both inputs are unsigned. Consume two bits at a time and add only
+; the weights present on both sides. The last place is at most 2^30,
+; so advancing it to 2^32 fits Delta Int even for two full words.
 (def epsilon_evaluator_intersection ((left Int) (right Int)
   (place Int) (result Int)) Int
   (if (eq left 0) result
     (if (eq right 0) result
-      (epsilon_evaluator_intersection (/ left 2) (/ right 2) (* place 2)
-        (+ result (* place (* (% left 2) (% right 2))))))))
+      (let low Int (if (% left 2) (if (% right 2) (+ result place) result) result)
+        (epsilon_evaluator_intersection (/ left 4) (/ right 4) (* place 4)
+          (if (lt (% left 4) 2) low
+            (if (lt (% right 4) 2) low (+ low (+ place place)))))))))
 
 ; On nonnegative words the sum counts every shared bit twice.
 (def epsilon_evaluator_bitwise ((left Int) (right Int) (kind Int)) Int

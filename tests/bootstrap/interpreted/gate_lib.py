@@ -85,8 +85,8 @@ def require_rung_identities(directory, adapter):
     Return the checked D and Epsilon bytes so callers frame exactly that
     validated evaluator subject; callers keep their per-entry checks."""
     epsilon = (directory / "epsilon_compiler.delta").read_bytes()
-    require_identity("Epsilon", epsilon, 648065,
-                     "e264686391338b8208e8225161b9442f1c7acd2f4f1d97c44aabc4d340f62869")
+    require_identity("Epsilon", epsilon, 648271,
+                     "3078377d8392306e3fe9a07a21676ef8fd42cfedb61bf4f6d63eddfd127ced0d")
     require_identity("execution adapter", adapter, 2150,
                      "ab79416b4278d3b132a4fd432485f1b90e868c0549af96e604e2e8da570d1baa")
     compiler = (directory / "omega_compiler.epsilon").read_bytes()
@@ -97,5 +97,5 @@ def require_rung_identities(directory, adapter):
 def require_receipt_identity(receipt):
     # ConstructionBytesV1 embeds its 128 MiB input guard in the generated
     # Gamma program. Rebuild this pin when the profile support changes.
-    require_identity("Epsilon execution receipt", receipt, 736391,
-                     "b16ce945b5c8771805b72348521528d9cd445e40b9ebcf9727b08e7bef2c7223")
+    require_identity("Epsilon execution receipt", receipt, 736606,
+                     "e47faf15b45571afb0dc5fd9cd408a882270ffb406eb9d6218a08132db694304")
