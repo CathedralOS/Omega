@@ -23,6 +23,7 @@ use read_file.omg as pages;
 use {backend_target}/target_profile.omg as targets;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
+use {cli_inspection}/inspection.omg;
 use {cli_inspection}/metrics/measurements.omg as measure;
 use {cli_inspection}/summary.omg as inspection_summary;
 use {cli_options}/compile.omg;
@@ -667,46 +668,48 @@ machine fail_analysis(
     }
 }
 
-machine analyze_checked_workspace(
-    use_bound: bool,
+// Only a completed publication supplies the selection and identity for a
+// report. A refusal leaves no fingerprint for either side of a comparison.
+data AnalysisPublication [copy] {
+    case Refused;
+    case Ready(selected_id: u32, fingerprint: [u8; 32]);
+}
+
+machine publish_for_analysis(
+    checked: @|frontend|::Stage06Workspace,
     target: u8,
     request: |args|::ComplexityRequest,
-    effective_limit: u64,
-    write_baseline: bool,
-    ws: @mutable ComplexityWorkspace
-) -> SingleAnalysisOutcome
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact_bytes: @mutable [u8]
+) -> AnalysisPublication
     reaches |process|::ProcessArguments + |process|::StandardError {
-    let checked_ref: @|frontend|::Stage06Workspace = match use_bound {
-        true -> @ws.bound.checked,
-        false -> @ws.frontend_workspace
-    };
-    mutable machine_name_buf: [u8; 4096];
+    mutable machine_name_bytes: [u8; 4096];
     mutable selected_id: u32 = 0u32;
     mutable selected_symbol: u32 = 0u32;
     mutable selection_failed: bool = false;
 
     match request.has_machine {
         true -> {
-            match |argv|::ProcessArgumentReader::read_argument(request.machine_arg_index, @mutable machine_name_buf[..]) {
+            match |argv|::ProcessArgumentReader::read_argument(request.machine_arg_index, @mutable machine_name_bytes[..]) {
                 |argv|::ArgumentRead::Ok { length } -> {
-                    match length <= machine_name_buf.length {
+                    match length <= machine_name_bytes.length {
                         false -> {
                             |diagnostics|::report_error("--machine argument exceeds buffer", request.verbose);
                             selection_failed = true;
                         },
                         true -> {
-                            let req_name: @[u8] = @machine_name_buf[..length];
-                            match |selection|::named(@checked_ref.resolved, @checked_ref.lowered, req_name) {
+                            let requested_name: @[u8] = @machine_name_bytes[..length];
+                            match |selection|::named(@checked.resolved, @checked.lowered, requested_name) {
                                 |selection|::Selection::Found { machine_id, symbol } -> {
                                     selected_id = machine_id;
                                     selected_symbol = symbol;
                                 },
                                 |selection|::Selection::Ambiguous -> {
-                                    |diagnostics|::report_machine_selection(req_name, "the source name is ambiguous", request.verbose);
+                                    |diagnostics|::report_machine_selection(requested_name, "the source name is ambiguous", request.verbose);
                                     selection_failed = true;
                                 },
                                 |selection|::Selection::NotFound -> {
-                                    |diagnostics|::report_machine_selection(req_name, "no declaration has that source name", request.verbose);
+                                    |diagnostics|::report_machine_selection(requested_name, "no declaration has that source name", request.verbose);
                                     selection_failed = true;
                                 }
                             };
@@ -720,7 +723,7 @@ machine analyze_checked_workspace(
             };
         },
         false -> {
-            match |selection|::first_product_machine(@checked_ref.resolved, @checked_ref.lowered) {
+            match |selection|::first_product_machine(@checked.resolved, @checked.lowered) {
                 |selection|::Selection::Found { machine_id, symbol } -> {
                     selected_id = machine_id;
                     selected_symbol = symbol;
@@ -731,7 +734,7 @@ machine analyze_checked_workspace(
     };
 
     transition selection_failed {
-        true -> fail_analysis(),
+        true -> AnalysisPublication::Refused,
         false -> {
             mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
             custody.requested_target_id = target as u32;
@@ -739,30 +742,60 @@ machine analyze_checked_workspace(
             let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = match request.has_machine && selected_id != 0u32 {
                 true ->
                     |stage07_canonical|::publish_checked_callable(
-                        @checked_ref.resolved,
-                        @checked_ref.typed,
-                        @checked_ref.lowered,
-                        @checked_ref.verdict,
+                        @checked.resolved,
+                        @checked.typed,
+                        @checked.lowered,
+                        @checked.verdict,
                         @custody,
                         |stage07_canonical|::CallablePurpose::Inspection,
                         selected_id,
                         selected_symbol,
-                        @mutable ws.publication_workspace.publication,
-                        @mutable ws.artifact_bytes[..]
+                        @mutable publication.publication,
+                        artifact_bytes
                     ),
                 false ->
                     |stage07_canonical|::publish_canonical_psiart_with_custody(
-                        @checked_ref.resolved,
-                        @checked_ref.typed,
-                        @checked_ref.lowered,
-                        @checked_ref.verdict,
+                        @checked.resolved,
+                        @checked.typed,
+                        @checked.lowered,
+                        @checked.verdict,
                         @custody,
-                        @mutable ws.publication_workspace.publication,
-                        @mutable ws.artifact_bytes[..]
+                        @mutable publication.publication,
+                        artifact_bytes
                     )
             };
-            let fingerprint: [u8; 32] = published.fingerprint;
+            transition |inspection|::published_length(published.result.ok, published.result.written, artifact_bytes.length) {
+                0u64 -> {
+                    let reason: @[u8] = match request.has_machine {
+                        true -> "could not publish inspected machine to checked Psi",
+                        false -> "could not publish source program to checked Psi"
+                    };
+                    |diagnostics|::report_error(reason, request.verbose);
+                    AnalysisPublication::Refused
+                },
+                _ -> AnalysisPublication::Ready { selected_id: selected_id, fingerprint: published.fingerprint }
+            }
+        }
+    }
+}
 
+machine analyze_checked_workspace(
+    use_bound: bool,
+    target: u8,
+    request: |args|::ComplexityRequest,
+    effective_limit: u64,
+    write_baseline: bool,
+    ws: @mutable ComplexityWorkspace
+) -> SingleAnalysisOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError {
+    let checked_ref: @|frontend|::Stage06Workspace = match use_bound {
+        true -> @ws.bound.checked,
+        false -> @ws.frontend_workspace
+    };
+    let publication: AnalysisPublication = publish_for_analysis(checked_ref, target, request, @mutable ws.publication_workspace, @mutable ws.artifact_bytes[..]);
+    transition publication {
+        AnalysisPublication::Refused -> fail_analysis(),
+        AnalysisPublication::Ready { selected_id, fingerprint } -> {
             let machine_total: u64 = checked_ref.lowered.machine_count as u64;
             let bounded_machines: u64 = match machine_total <= checked_ref.lowered.machines.length {
                 true -> machine_total,

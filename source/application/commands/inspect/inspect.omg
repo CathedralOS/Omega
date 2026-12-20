@@ -26,6 +26,7 @@ use project_build/staged_entry.omg as staged;
 use {backend_target}/target_profile.omg as targets;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
+use {cli_inspection}/inspection.omg;
 use {cli_inspection}/metrics/metrics.omg as report_metrics;
 use {cli_inspection}/diagnostics/diagnostics.omg as diag_policy;
 use {cli_options}/compile.omg;
@@ -878,13 +879,13 @@ machine publish_and_inspect_checked(
                 @mutable publication.publication,
                 artifact_bytes
             );
-            transition published.result.ok && published.result.written > 0u64 && published.result.written <= artifact_bytes.length {
+            let written: u64 = |inspection|::published_length(published.result.ok, published.result.written, artifact_bytes.length);
+            transition written > 0u64 {
                 false -> {
                     |diagnostics|::report_error("could not publish inspected machine to checked Psi", request.verbose);
                     false
                 },
                 true -> {
-                    let written: u64 = published.result.written;
                     let artifact: @[u8] = @artifact_bytes[..written];
                     let output_ok: bool = match request.has_output {
                         false -> true,

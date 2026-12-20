@@ -2,6 +2,7 @@
 //
 // Source inspection:
 //   - `machine_selection.omg` resolves a product machine for both CLI commands.
+//   - `published_length` admits the artifact before any report reads it.
 //
 // Shared formatting:
 //   - `summary.omg` : terminal summary layout and formatting helpers
@@ -15,6 +16,20 @@ use diagnostics/diagnostics.omg;
 use metrics/measurements.omg;
 use metrics/metrics.omg;
 use summary.omg;
+
+// A refused publication can leave a partial write or bytes from an earlier
+// comparison in the buffer. Zero means no artifact is available to inspect.
+public machine published_length(
+    accepted: bool,
+    written: u64,
+    capacity: u64
+) -> u64
+    ensures result <= capacity {
+    match accepted && written <= capacity {
+        true -> written,
+        false -> 0u64
+    }
+}
 
 public machine write_cause_of(
     message: @[u8],

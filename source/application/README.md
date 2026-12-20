@@ -35,6 +35,12 @@ It takes the resolved symbols, lowered program and requested path. A match
 identifies one declaration and its first executable specialization. Two
 different declarations with that path are ambiguous.
 
+For source inputs, `psi inspect`, `source analyze` and `source complexity`
+check the [published length](inspection/inspection.omg) before using a Psi
+artifact. In [complexity](commands/complexity/complexity.omg),
+`publish_for_analysis` returns the selected machine and fingerprint only
+on success. Both sides must succeed before the command prints a comparison.
+
 The [Rust application](../../source-rust/application/README.md) follows the
 same division of work. Shared token rules, validation and compile options
 have [one test plan](arguments/options/build.omg). Exit policy belongs to

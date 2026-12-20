@@ -26,6 +26,7 @@ use {checked_program}/checked_program_verdict.omg as verdict;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
 use {cli_options}/compile.omg;
 use {cli_options}/subcommands.omg as tokens;
+use {cli_inspection}/inspection.omg;
 use {cli_inspection}/metrics/metrics.omg as report_metrics;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
@@ -6442,23 +6443,23 @@ machine publish_and_analyze_checked(
         @mutable publication.publication,
         @mutable analysis.artifact_bytes[..]
     );
-    transition published.result.ok && published.result.written > 0u64 && published.result.written <= analysis.artifact_bytes.length {
+    let artifact_length: u64 = |inspection|::published_length(published.result.ok, published.result.written, analysis.artifact_bytes.length);
+    transition artifact_length > 0u64 {
         false -> {
             |diagnostics|::report_error("could not publish source program to checked Psi", req.verbose);
             1i32
         },
         true -> {
-            let art_len: u64 = published.result.written;
             let limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
-            let insp: |mi|::ModuleInspection = |mi|::read(
-                @analysis.artifact_bytes[0u64..art_len],
+            let inspection_result: |mi|::ModuleInspection = |mi|::read(
+                @analysis.artifact_bytes[..artifact_length],
                 limits,
                 @mutable analysis.scratch.identities[..],
                 @mutable analysis.scratch.render_buf[..],
                 @mutable analysis.scratch.metadata,
                 @mutable analysis.scratch.tables
             );
-            match insp {
+            match inspection_result {
                 |mi|::ModuleInspection::Module { summary } ->
                     blocks? run_analysis_on_module(
                         req,
@@ -6468,7 +6469,7 @@ machine publish_and_analyze_checked(
                         true,
                         source_lines,
                         summary,
-                        @analysis.artifact_bytes[0u64..art_len],
+                        @analysis.artifact_bytes[..artifact_length],
                         @mutable analysis.scratch
                     ),
                 other -> {

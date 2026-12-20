@@ -24,6 +24,11 @@ For `psi inspect` and `source complexity`, [inspect_source](src/inspection/inspe
 opens the product and passes the requested machine to the compiler. The
 [hosted selector](../../source/application/inspection/machine_selection.omg)
 uses the resolved symbols and lowered program for the same two commands.
+Only a successful inspection supplies an artifact to
+[complexity](src/commands/inspect/inspect.rs). In comparison mode the
+command inspects the baseline first and prints nothing to stdout if either
+inspection fails. The [hosted command](../../source/application/commands/complexity/complexity.omg)
+uses `publish_for_analysis` for the same decision.
 
 For source inputs, the CLI asks the package manager to prepare the project and resolve the dependencies its Build requests. Project planning opens the Product and hands its compiler request to the source pipeline. The saved-Psi reader decodes and authorizes an existing artifact for the native or interpreter entry. [Project preparation](../subsystems/package-manager/project/project.rs) · [Build planning](../subsystems/compiler/build/project_build.rs) · [Saved Psi](src/saved_program/saved_program.rs)
 
