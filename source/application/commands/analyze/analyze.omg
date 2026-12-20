@@ -5793,9 +5793,9 @@ machine run_analysis_on_module(
                 sparse: req.sparse,
                 allocations: req.allocations,
                 min_padding: req.min_padding,
-                min_padding_percent: req.min_padding_percent as u32,
+                min_padding_percent: req.min_padding_percent,
                 min_element_size: req.min_element_size,
-                max_access_percent: req.max_access_percent as u32,
+                max_access_percent: req.max_access_percent,
                 min_allocation: req.min_allocation
             };
             // Check hosted native target requirement when padding or sparse enabled

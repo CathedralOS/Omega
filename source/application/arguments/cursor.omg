@@ -4,6 +4,7 @@ use {omega}/language/core/authority/process_authority.omg as process;
 use {cli_options}/validation.omg as policies;
 use {cli_options}/subcommands.omg as tokens;
 
+use {omega_source}/source.omg as src;
 use arguments/invocation.omg as request;
 use arguments/build_inputs.omg as capture;
 use {cli_options}/build_section.omg as section;
@@ -33,6 +34,57 @@ public machine next_value(
             }
         },
         _ -> |argv|::ArgumentRead::Error
+    }
+}
+
+public data ValueKind [copy] {
+    case Path;
+    case Text;
+    case Number;
+}
+
+public data OptionValue [copy] {
+    case Ready(value: u64);
+    case Refused(issue: |request|::OptionIssue);
+    case InvalidNumber;
+    case ReadError;
+}
+
+// Keep paths and text in argv. Only numbers need to outlive the read as parsed values.
+// Reject a repeated flag before consuming its value, even at the end of argv.
+public machine option_value(
+    args: @mutable Arguments,
+    scratch: @mutable [u8],
+    kind: ValueKind,
+    present: bool
+) -> OptionValue
+    reaches |process|::ProcessArguments {
+    transition present {
+        true -> OptionValue::Refused { issue: |request|::OptionIssue::DuplicateFlag },
+        false -> {
+            let index: u64 = args.index;
+            transition next_value(args, scratch) {
+                |argv|::ArgumentRead::End -> OptionValue::Refused { issue: |request|::OptionIssue::MissingValue },
+                |argv|::ArgumentRead::Ok { length } -> {
+                    transition {
+                        length > scratch.length -> OptionValue::ReadError,
+                        !|policies|::take_value_admissible(@scratch[..length]) -> OptionValue::Refused { issue: |request|::OptionIssue::InvalidValue },
+                        kind in ValueKind::Path -> OptionValue::Ready { value: index },
+                        |src|::validate_source_encoding(@scratch[..length]) in |src|::SourceEncoding::Invalid ->
+                            OptionValue::Refused { issue: |request|::OptionIssue::InvalidEncoding },
+                        kind in ValueKind::Text -> OptionValue::Ready { value: index },
+                        _ -> {
+                            let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@scratch[..length]);
+                            transition parsed.found {
+                                false -> OptionValue::InvalidNumber,
+                                true -> OptionValue::Ready { value: parsed.value }
+                            }
+                        }
+                    }
+                },
+                _ -> OptionValue::ReadError
+            }
+        }
     }
 }
 

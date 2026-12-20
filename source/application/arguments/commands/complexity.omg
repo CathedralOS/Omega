@@ -4,15 +4,7 @@ use arguments/cursor.omg;
 use arguments/invocation.omg as request;
 use {system}/arguments/arguments.omg as argv;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {cli_options}/validation.omg as policies;
 use {cli_options}/subcommands.omg as tokens;
-use {omega_source}/source.omg as src;
-
-data ValueKind [copy] {
-    case Path;
-    case Text;
-    case Number;
-}
 
 data Step [copy] {
     case Next;
@@ -25,44 +17,22 @@ data Step [copy] {
 machine take_value(
     args: @mutable |cursor|::Arguments,
     scratch: @mutable [u8],
-    kind: ValueKind,
+    kind: |cursor|::ValueKind,
     present: @mutable bool,
     slot: @mutable u64
 ) -> Step
     reaches |process|::ProcessArguments {
-    transition $present {
-        true -> Step::Refused { reason: |request|::ComplexityUsageReason::DuplicateFlag },
-        false -> {
-            let index: u64 = args.index;
-            transition |cursor|::next_value(args, scratch) {
-                |argv|::ArgumentRead::End -> Step::Refused { reason: |request|::ComplexityUsageReason::MissingValue },
-                |argv|::ArgumentRead::Ok { length } -> {
-                    transition {
-                        length > scratch.length -> Step::ReadError,
-                        !|policies|::take_value_admissible(@scratch[..length]) -> Step::Refused { reason: |request|::ComplexityUsageReason::InvalidValue },
-                        !(kind in ValueKind::Path) && |src|::validate_source_encoding(@scratch[..length]) in |src|::SourceEncoding::Invalid ->
-                            Step::Refused { reason: |request|::ComplexityUsageReason::InvalidEncoding },
-                        kind in ValueKind::Number -> {
-                            let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@scratch[..length]);
-                            transition parsed.found {
-                                false -> Step::Refused { reason: |request|::ComplexityUsageReason::InvalidNumber },
-                                true -> {
-                                    $slot = parsed.value;
-                                    $present = true;
-                                    Step::Next
-                                }
-                            }
-                        },
-                        _ -> {
-                            $slot = index;
-                            $present = true;
-                            Step::Next
-                        }
-                    }
-                },
-                _ -> Step::ReadError
-            }
-        }
+    transition |cursor|::option_value(args, scratch, kind, $present) {
+        |cursor|::OptionValue::Ready { value } -> {
+            $slot = value;
+            $present = true;
+            Step::Next
+        },
+        |cursor|::OptionValue::Refused { issue } -> Step::Refused {
+                reason: |request|::ComplexityUsageReason::Option { issue: issue }
+            },
+        |cursor|::OptionValue::InvalidNumber -> Step::Refused { reason: |request|::ComplexityUsageReason::InvalidNumber },
+        |cursor|::OptionValue::ReadError -> Step::ReadError
     }
 }
 
@@ -77,21 +47,25 @@ machine take_argument(
     transition {
         |tokens|::bytes_equal(token, "--help") -> Step::Help,
         |tokens|::bytes_equal(token, "--measurements") ->
-            take_value(args, scratch, ValueKind::Path, @mutable result.has_measurements, @mutable result.measurements_arg_index),
+            take_value(args, scratch, |cursor|::ValueKind::Path, @mutable result.has_measurements, @mutable result.measurements_arg_index),
         |tokens|::bytes_equal(token, "--baseline-binary") ->
-            take_value(args, scratch, ValueKind::Path, @mutable result.has_baseline_binary, @mutable result.baseline_binary_arg_index),
+            take_value(args, scratch, |cursor|::ValueKind::Path, @mutable result.has_baseline_binary, @mutable result.baseline_binary_arg_index),
         |tokens|::bytes_equal(token, "--candidate-binary") ->
-            take_value(args, scratch, ValueKind::Path, @mutable result.has_candidate_binary, @mutable result.candidate_binary_arg_index),
-        |tokens|::bytes_equal(token, "--compare") -> take_value(args, scratch, ValueKind::Path, @mutable result.has_compare, @mutable result.compare_arg_index),
-        |tokens|::bytes_equal(token, "--machine") -> take_value(args, scratch, ValueKind::Text, @mutable result.has_machine, @mutable result.machine_arg_index),
-        |tokens|::bytes_equal(token, "--helper") -> take_value(args, scratch, ValueKind::Text, @mutable result.has_helper, @mutable result.helper_arg_index),
-        |tokens|::bytes_equal(token, "--target") -> take_value(args, scratch, ValueKind::Text, @mutable result.has_target, @mutable result.target_arg_index),
-        |tokens|::bytes_equal(token, "--budget") -> take_value(args, scratch, ValueKind::Number, @mutable result.has_budget, @mutable result.budget),
+            take_value(args, scratch, |cursor|::ValueKind::Path, @mutable result.has_candidate_binary, @mutable result.candidate_binary_arg_index),
+        |tokens|::bytes_equal(token, "--compare") ->
+            take_value(args, scratch, |cursor|::ValueKind::Path, @mutable result.has_compare, @mutable result.compare_arg_index),
+        |tokens|::bytes_equal(token, "--machine") ->
+            take_value(args, scratch, |cursor|::ValueKind::Text, @mutable result.has_machine, @mutable result.machine_arg_index),
+        |tokens|::bytes_equal(token, "--helper") ->
+            take_value(args, scratch, |cursor|::ValueKind::Text, @mutable result.has_helper, @mutable result.helper_arg_index),
+        |tokens|::bytes_equal(token, "--target") ->
+            take_value(args, scratch, |cursor|::ValueKind::Text, @mutable result.has_target, @mutable result.target_arg_index),
+        |tokens|::bytes_equal(token, "--budget") -> take_value(args, scratch, |cursor|::ValueKind::Number, @mutable result.has_budget, @mutable result.budget),
         |tokens|::bytes_equal(token, "--analysis-limit") ->
-            take_value(args, scratch, ValueKind::Number, @mutable result.has_analysis_limit, @mutable result.analysis_limit),
+            take_value(args, scratch, |cursor|::ValueKind::Number, @mutable result.has_analysis_limit, @mutable result.analysis_limit),
         token.length > 0 && token[0] == 45 -> Step::UnknownOption,
         result.root_arg_index != 0 -> Step::Refused {
-                reason: |request|::ComplexityUsageReason::UnexpectedPositional
+                reason: |request|::ComplexityUsageReason::Option { issue: |request|::OptionIssue::UnexpectedPositional }
             },
         _ -> {
             // next_argument may have consumed global flags before this token.

@@ -1,441 +1,252 @@
+// Build the command request in place. Only --all and explicit threshold presence
+// are needed during parsing alone. Argument index zero belongs to the executable.
 use arguments/cursor.omg;
 use arguments/invocation.omg as request;
 use {system}/arguments/arguments.omg as argv;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {cli_options}/validation.omg as policies;
 use {cli_options}/subcommands.omg as tokens;
 
-data AnalyzeParseState {
-    seen_flags: u32;
-    has_root: bool;
-    root_arg_index: u64;
-    has_artifact: bool;
-    artifact_arg_index: u64;
-    has_max_bytes: bool;
-    max_bytes: u64;
-    has_wire: bool;
-    wire_arg_index: u64;
-    has_target: bool;
-    target_arg_index: u64;
-    timings: bool;
-    all: bool;
-    padding: bool;
-    sparse: bool;
-    allocations: bool;
-    min_padding: u32;
-    min_padding_percent: u8;
-    min_element_size: u32;
-    max_access_percent: u8;
-    min_allocation: u64;
-    has_view: bool;
-    view_kind: u8;
-    finding_number: u64;
+data Step [copy] {
+    case Next;
+    case Refused(reason: |request|::AnalyzeUsageReason);
+    case ReadError;
+    case Help;
+    case UnknownOption;
 }
 
-machine analyze_flag_bit(
-    token: @[u8]
-) -> u32 {
-    transition {
-        |tokens|::bytes_equal(token, "--artifact") -> 1u32,
-        |tokens|::bytes_equal(token, "--max-psi-input-bytes") -> 2u32,
-        |tokens|::bytes_equal(token, "--wire") -> 4u32,
-        |tokens|::bytes_equal(token, "--timings") -> 8u32,
-        |tokens|::bytes_equal(token, "--target") -> 16u32,
-        |tokens|::bytes_equal(token, "--all") -> 32u32,
-        |tokens|::bytes_equal(token, "--padding") -> 64u32,
-        |tokens|::bytes_equal(token, "--sparse-access") -> 128u32,
-        |tokens|::bytes_equal(token, "--allocations") -> 256u32,
-        |tokens|::bytes_equal(token, "--min-padding") -> 512u32,
-        |tokens|::bytes_equal(token, "--min-padding-percent") -> 1024u32,
-        |tokens|::bytes_equal(token, "--min-element-size") -> 2048u32,
-        |tokens|::bytes_equal(token, "--max-access-percent") -> 4096u32,
-        |tokens|::bytes_equal(token, "--min-allocation") -> 8192u32,
-        |tokens|::bytes_equal(token, "--summary") -> 16384u32,
-        |tokens|::bytes_equal(token, "--details") -> 32768u32,
-        |tokens|::bytes_equal(token, "--finding") -> 65536u32,
-        _ -> 0u32
+data AnalyzeParseState {
+    result: |request|::AnalyzeRequest;
+    all: bool;
+    has_min_padding: bool;
+    has_min_padding_percent: bool;
+    has_min_element_size: bool;
+    has_max_access_percent: bool;
+    has_min_allocation: bool;
+}
+
+machine option_error(
+    issue: |request|::OptionIssue
+) -> Step {
+    Step::Refused {
+        reason: |request|::AnalyzeUsageReason::Option { issue: issue }
     }
 }
 
-machine finalize_analyze(
-    state: @AnalyzeParseState,
+machine set_flag(
+    flag: @mutable bool
+) -> Step {
+    transition $flag {
+        true -> option_error(|request|::OptionIssue::DuplicateFlag),
+        false -> {
+            $flag = true;
+            Step::Next
+        }
+    }
+}
+
+machine take_index(
+    args: @mutable |cursor|::Arguments,
+    scratch: @mutable [u8],
+    kind: |cursor|::ValueKind,
+    slot: @mutable u64
+) -> Step
+    reaches |process|::ProcessArguments {
+    transition |cursor|::option_value(args, scratch, kind, $slot != 0) {
+        |cursor|::OptionValue::Ready { value } -> {
+            $slot = value;
+            Step::Next
+        },
+        |cursor|::OptionValue::Refused { issue } -> option_error(issue),
+        _ -> Step::ReadError
+    }
+}
+
+machine take_number(
+    args: @mutable |cursor|::Arguments,
+    scratch: @mutable [u8],
+    present: @mutable bool,
+    slot: @mutable u64,
+    invalid: |request|::AnalyzeUsageReason
+) -> Step
+    reaches |process|::ProcessArguments {
+    transition |cursor|::option_value(args, scratch, |cursor|::ValueKind::Number, $present) {
+        |cursor|::OptionValue::Ready { value } -> {
+            $slot = value;
+            $present = true;
+            Step::Next
+        },
+        |cursor|::OptionValue::Refused { issue } -> option_error(issue),
+        |cursor|::OptionValue::InvalidNumber -> Step::Refused { reason: invalid },
+        |cursor|::OptionValue::ReadError -> Step::ReadError
+    }
+}
+
+machine take_threshold(
+    args: @mutable |cursor|::Arguments,
+    scratch: @mutable [u8],
+    present: @mutable bool,
+    slot: @mutable u32
+) -> Step
+    reaches |process|::ProcessArguments {
+    mutable value: u64;
+    transition take_number(args, scratch, present, @mutable value, |request|::AnalyzeUsageReason::InvalidNumber) {
+        Step::Next -> {
+            transition value <= 4294967295u64 {
+                false -> Step::Refused { reason: |request|::AnalyzeUsageReason::InvalidNumber },
+                true -> {
+                    $slot = value as u32;
+                    Step::Next
+                }
+            }
+        },
+        failure -> failure
+    }
+}
+
+machine take_finding(
+    args: @mutable |cursor|::Arguments,
+    scratch: @mutable [u8],
+    slot: @mutable u64
+) -> Step
+    reaches |process|::ProcessArguments {
+    transition |cursor|::option_value(args, scratch, |cursor|::ValueKind::Number, false) {
+        |cursor|::OptionValue::Ready { value } -> {
+            transition value == 0 {
+                true -> Step::Refused { reason: |request|::AnalyzeUsageReason::FindingStartsAtOne },
+                false -> {
+                    $slot = value;
+                    Step::Next
+                }
+            }
+        },
+        |cursor|::OptionValue::Refused { issue } -> option_error(issue),
+        |cursor|::OptionValue::InvalidNumber -> Step::Refused { reason: |request|::AnalyzeUsageReason::InvalidNumber },
+        |cursor|::OptionValue::ReadError -> Step::ReadError
+    }
+}
+
+machine take_view(
+    args: @mutable |cursor|::Arguments,
+    scratch: @mutable [u8],
+    result: @mutable |request|::AnalyzeRequest,
+    view: u8
+) -> Step
+    reaches |process|::ProcessArguments {
+    transition {
+        result.view_kind == view -> option_error(|request|::OptionIssue::DuplicateFlag),
+        result.view_kind != |request|::ANALYZE_VIEW_BRIEF -> Step::Refused { reason: |request|::AnalyzeUsageReason::DuplicateView },
+        _ -> {
+            result.view_kind = view;
+            transition view == |request|::ANALYZE_VIEW_FINDING {
+                false -> Step::Next,
+                true -> take_finding(args, scratch, @mutable result.finding_number)
+            }
+        }
+    }
+}
+
+machine take_argument(
+    args: @mutable |cursor|::Arguments,
+    token: @[u8],
+    scratch: @mutable [u8],
+    state: @mutable AnalyzeParseState
+) -> Step
+    requires args.index > 0
+    reaches |process|::ProcessArguments {
+    transition {
+        |tokens|::bytes_equal(token, "--help") -> Step::Help,
+        |tokens|::bytes_equal(token, "--artifact") -> take_index(args, scratch, |cursor|::ValueKind::Path, @mutable state.result.artifact_arg_index),
+        |tokens|::bytes_equal(token, "--wire") -> take_index(args, scratch, |cursor|::ValueKind::Path, @mutable state.result.wire_arg_index),
+        |tokens|::bytes_equal(token, "--target") -> take_index(args, scratch, |cursor|::ValueKind::Text, @mutable state.result.target_arg_index),
+        |tokens|::bytes_equal(token, "--max-psi-input-bytes") ->
+            take_number(args, scratch, @mutable state.result.has_max_bytes, @mutable state.result.max_bytes, |request|::AnalyzeUsageReason::InvalidMaxBytes),
+        |tokens|::bytes_equal(token, "--timings") -> set_flag(@mutable state.result.timings),
+        |tokens|::bytes_equal(token, "--all") -> set_flag(@mutable state.all),
+        |tokens|::bytes_equal(token, "--padding") -> set_flag(@mutable state.result.padding),
+        |tokens|::bytes_equal(token, "--sparse-access") -> set_flag(@mutable state.result.sparse),
+        |tokens|::bytes_equal(token, "--allocations") -> set_flag(@mutable state.result.allocations),
+        |tokens|::bytes_equal(token, "--min-padding") -> take_threshold(args, scratch, @mutable state.has_min_padding, @mutable state.result.min_padding),
+        |tokens|::bytes_equal(token, "--min-padding-percent") ->
+            take_threshold(args, scratch, @mutable state.has_min_padding_percent, @mutable state.result.min_padding_percent),
+        |tokens|::bytes_equal(token, "--min-element-size") ->
+            take_threshold(args, scratch, @mutable state.has_min_element_size, @mutable state.result.min_element_size),
+        |tokens|::bytes_equal(token, "--max-access-percent") ->
+            take_threshold(args, scratch, @mutable state.has_max_access_percent, @mutable state.result.max_access_percent),
+        |tokens|::bytes_equal(token, "--min-allocation") ->
+            take_number(args, scratch, @mutable state.has_min_allocation, @mutable state.result.min_allocation, |request|::AnalyzeUsageReason::InvalidNumber),
+        |tokens|::bytes_equal(token, "--summary") -> take_view(args, scratch, @mutable state.result, |request|::ANALYZE_VIEW_SUMMARY),
+        |tokens|::bytes_equal(token, "--details") -> take_view(args, scratch, @mutable state.result, |request|::ANALYZE_VIEW_DETAILS),
+        |tokens|::bytes_equal(token, "--finding") -> take_view(args, scratch, @mutable state.result, |request|::ANALYZE_VIEW_FINDING),
+        token.length > 0 && token[0] == 45 -> Step::UnknownOption,
+        state.result.root_arg_index != 0 -> option_error(|request|::OptionIssue::UnexpectedPositional),
+        _ -> {
+            state.result.root_arg_index = args.index - 1;
+            Step::Next
+        }
+    }
+}
+
+machine finish(
+    result: @mutable |request|::AnalyzeRequest,
+    all: bool,
     verbose: bool
 ) -> |request|::Invocation {
-    let any_rule: bool = state.padding || state.sparse || state.allocations;
-    let use_padding: bool = match any_rule {
-        true -> state.padding,
-        false -> true
-    };
-    let use_sparse: bool = match any_rule {
-        true -> state.sparse,
-        false -> true
-    };
-    let use_allocations: bool = match any_rule {
-        true -> state.allocations,
-        false -> true
+    let individual: bool = result.padding || result.sparse || result.allocations;
+    result.verbose = verbose;
+    result.has_wire = result.wire_arg_index != 0;
+    result.has_target = result.target_arg_index != 0;
+    match !individual {
+        true -> {
+            result.padding = true;
+            result.sparse = true;
+            result.allocations = true;
+        },
+        false -> {}
     };
     transition {
-        any_rule && state.all -> |request|::Invocation::AnalyzeUsage {
-                reason: |request|::AnalyzeUsageReason::AllWithIndividualRules
+        all && individual -> |request|::Invocation::AnalyzeUsage {
+                reason: |request|::AnalyzeUsageReason::AllWithIndividualRules,
+                length: 0
             },
-        state.min_padding_percent > 100u8 || state.max_access_percent > 100u8 ->
-            |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::PercentageOutOfRange },
-        state.has_root && !state.has_artifact && state.has_max_bytes ->
+        result.min_padding_percent > 100u32 || result.max_access_percent > 100u32 ->
             |request|::Invocation::AnalyzeUsage {
-                reason: |request|::AnalyzeUsageReason::MaxBytesRequiresArtifact
+                reason: |request|::AnalyzeUsageReason::PercentageOutOfRange,
+                length: 0
             },
-        state.has_root && !state.has_artifact ->
-            |request|::Invocation::AnalyzeSource {
-                request: |request|::AnalyzeRequest {
-                    artifact_arg_index: 0u64,
-                    root_arg_index: state.root_arg_index,
-                    verbose: verbose,
-                    has_max_bytes: false,
-                    max_bytes: 0u64,
-                    has_wire: state.has_wire,
-                    wire_arg_index: state.wire_arg_index,
-                    has_target: state.has_target,
-                    target_arg_index: state.target_arg_index,
-                    timings: state.timings,
-                    padding: use_padding,
-                    sparse: use_sparse,
-                    allocations: use_allocations,
-                    min_padding: state.min_padding,
-                    min_padding_percent: state.min_padding_percent,
-                    min_element_size: state.min_element_size,
-                    max_access_percent: state.max_access_percent,
-                    min_allocation: state.min_allocation,
-                    view_kind: match state.has_view {
-                        true -> state.view_kind,
-                        false -> |request|::ANALYZE_VIEW_BRIEF
-                    },
-                    finding_number: state.finding_number
-                }
+        (result.root_arg_index == 0) == (result.artifact_arg_index == 0) ->
+            |request|::Invocation::AnalyzeUsage {
+                reason: |request|::AnalyzeUsageReason::NeedSingleInput,
+                length: 0
             },
-        !state.has_root && state.has_artifact ->
-            |request|::Invocation::AnalyzeArtifact {
-                request: |request|::AnalyzeRequest {
-                    artifact_arg_index: state.artifact_arg_index,
-                    root_arg_index: 0u64,
-                    verbose: verbose,
-                    has_max_bytes: state.has_max_bytes,
-                    max_bytes: state.max_bytes,
-                    has_wire: state.has_wire,
-                    wire_arg_index: state.wire_arg_index,
-                    has_target: state.has_target,
-                    target_arg_index: state.target_arg_index,
-                    timings: state.timings,
-                    padding: use_padding,
-                    sparse: use_sparse,
-                    allocations: use_allocations,
-                    min_padding: state.min_padding,
-                    min_padding_percent: state.min_padding_percent,
-                    min_element_size: state.min_element_size,
-                    max_access_percent: state.max_access_percent,
-                    min_allocation: state.min_allocation,
-                    view_kind: match state.has_view {
-                        true -> state.view_kind,
-                        false -> |request|::ANALYZE_VIEW_BRIEF
-                    },
-                    finding_number: state.finding_number
-                }
+        result.artifact_arg_index != 0 -> |request|::Invocation::AnalyzeArtifact { request: $result },
+        result.has_max_bytes -> |request|::Invocation::AnalyzeUsage {
+                reason: |request|::AnalyzeUsageReason::MaxBytesRequiresArtifact,
+                length: 0
             },
-        _ -> |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::NeedSingleInput }
+        _ -> |request|::Invocation::AnalyzeSource { request: $result }
     }
 }
 
-machine parse_analyze_loop(
+machine parse_arguments(
     args: @mutable |cursor|::Arguments,
     output: @mutable [u8],
+    scratch: @mutable [u8],
     state: @mutable AnalyzeParseState
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
     terminates? {
-    let next: |argv|::ArgumentRead = |cursor|::next_argument(args, output, false);
-    transition next {
-        |argv|::ArgumentRead::End -> finalize_analyze(state, args.verbose),
+    transition |cursor|::next_argument(args, output, false) {
+        |argv|::ArgumentRead::End -> finish(@mutable state.result, state.all, args.verbose),
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= output.length {
+            transition length <= output.length && args.index > 0 {
                 false -> |request|::Invocation::ReadError,
                 true -> {
-                    let token: @[u8] = @output[0..length];
-                    transition {
-                        |tokens|::bytes_equal(token, "--help") -> |request|::Invocation::AnalyzeHelp,
-                        _ -> {
-                            let bit: u32 = analyze_flag_bit(token);
-                            transition bit != 0u32 && (state.seen_flags & bit) != 0u32 {
-                                true -> |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::DuplicateFlag },
-                                false -> {
-                                    state.seen_flags = state.seen_flags | bit;
-                                    transition {
-                                        bit == 1u32 -> {
-                                            let val_index: u64 = args.index;
-                                            match |cursor|::next_value(args, output) {
-                                                |argv|::ArgumentRead::Ok { length as _ } -> {
-                                                    state.has_artifact = true;
-                                                    state.artifact_arg_index = val_index;
-                                                    parse_analyze_loop(args, output, state)
-                                                },
-                                                |argv|::ArgumentRead::End ->
-                                                    |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::MissingValue },
-                                                _ -> |request|::Invocation::ReadError
-                                            }
-                                        },
-                                        bit == 2u32 -> {
-                                            match |cursor|::next_value(args, output) {
-                                                |argv|::ArgumentRead::Ok { length as vlen } -> {
-                                                    transition vlen <= output.length {
-                                                        false -> |request|::Invocation::ReadError,
-                                                        true -> {
-                                                            let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@output[0..vlen]);
-                                                            match parsed.found {
-                                                                false ->
-                                                                    |request|::Invocation::AnalyzeUsage {
-                                                                        reason: |request|::AnalyzeUsageReason::InvalidMaxBytes
-                                                                    },
-                                                                true -> {
-                                                                    state.has_max_bytes = true;
-                                                                    state.max_bytes = parsed.value;
-                                                                    parse_analyze_loop(args, output, state)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                |argv|::ArgumentRead::End ->
-                                                    |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::MissingValue },
-                                                _ -> |request|::Invocation::ReadError
-                                            }
-                                        },
-                                        bit == 4u32 -> {
-                                            let val_index: u64 = args.index;
-                                            match |cursor|::next_value(args, output) {
-                                                |argv|::ArgumentRead::Ok { length as _ } -> {
-                                                    state.has_wire = true;
-                                                    state.wire_arg_index = val_index;
-                                                    parse_analyze_loop(args, output, state)
-                                                },
-                                                |argv|::ArgumentRead::End ->
-                                                    |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::MissingValue },
-                                                _ -> |request|::Invocation::ReadError
-                                            }
-                                        },
-                                        bit == 8u32 -> {
-                                            state.timings = true;
-                                            parse_analyze_loop(args, output, state)
-                                        },
-                                        bit == 16u32 -> {
-                                            let val_index: u64 = args.index;
-                                            match |cursor|::next_value(args, output) {
-                                                |argv|::ArgumentRead::Ok { length as _ } -> {
-                                                    state.has_target = true;
-                                                    state.target_arg_index = val_index;
-                                                    parse_analyze_loop(args, output, state)
-                                                },
-                                                |argv|::ArgumentRead::End ->
-                                                    |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::MissingValue },
-                                                _ -> |request|::Invocation::ReadError
-                                            }
-                                        },
-                                        bit == 32u32 -> {
-                                            state.all = true;
-                                            parse_analyze_loop(args, output, state)
-                                        },
-                                        bit == 64u32 -> {
-                                            state.padding = true;
-                                            parse_analyze_loop(args, output, state)
-                                        },
-                                        bit == 128u32 -> {
-                                            state.sparse = true;
-                                            parse_analyze_loop(args, output, state)
-                                        },
-                                        bit == 256u32 -> {
-                                            state.allocations = true;
-                                            parse_analyze_loop(args, output, state)
-                                        },
-                                        bit == 512u32 -> {
-                                            match |cursor|::next_value(args, output) {
-                                                |argv|::ArgumentRead::Ok { length as vlen } -> {
-                                                    transition vlen <= output.length {
-                                                        false -> |request|::Invocation::ReadError,
-                                                        true -> {
-                                                            let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@output[0..vlen]);
-                                                            match parsed.found && parsed.value <= 4294967295u64 {
-                                                                false ->
-                                                                    |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::InvalidNumber },
-                                                                true -> {
-                                                                    state.min_padding = parsed.value as u32;
-                                                                    parse_analyze_loop(args, output, state)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                |argv|::ArgumentRead::End ->
-                                                    |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::MissingValue },
-                                                _ -> |request|::Invocation::ReadError
-                                            }
-                                        },
-                                        bit == 1024u32 -> {
-                                            match |cursor|::next_value(args, output) {
-                                                |argv|::ArgumentRead::Ok { length as vlen } -> {
-                                                    transition vlen <= output.length {
-                                                        false -> |request|::Invocation::ReadError,
-                                                        true -> {
-                                                            let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@output[0..vlen]);
-                                                            match parsed.found && parsed.value <= 255u64 {
-                                                                false ->
-                                                                    |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::InvalidNumber },
-                                                                true -> {
-                                                                    state.min_padding_percent = parsed.value as u8;
-                                                                    parse_analyze_loop(args, output, state)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                |argv|::ArgumentRead::End ->
-                                                    |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::MissingValue },
-                                                _ -> |request|::Invocation::ReadError
-                                            }
-                                        },
-                                        bit == 2048u32 -> {
-                                            match |cursor|::next_value(args, output) {
-                                                |argv|::ArgumentRead::Ok { length as vlen } -> {
-                                                    transition vlen <= output.length {
-                                                        false -> |request|::Invocation::ReadError,
-                                                        true -> {
-                                                            let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@output[0..vlen]);
-                                                            match parsed.found && parsed.value <= 4294967295u64 {
-                                                                false ->
-                                                                    |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::InvalidNumber },
-                                                                true -> {
-                                                                    state.min_element_size = parsed.value as u32;
-                                                                    parse_analyze_loop(args, output, state)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                |argv|::ArgumentRead::End ->
-                                                    |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::MissingValue },
-                                                _ -> |request|::Invocation::ReadError
-                                            }
-                                        },
-                                        bit == 4096u32 -> {
-                                            match |cursor|::next_value(args, output) {
-                                                |argv|::ArgumentRead::Ok { length as vlen } -> {
-                                                    transition vlen <= output.length {
-                                                        false -> |request|::Invocation::ReadError,
-                                                        true -> {
-                                                            let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@output[0..vlen]);
-                                                            match parsed.found && parsed.value <= 255u64 {
-                                                                false ->
-                                                                    |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::InvalidNumber },
-                                                                true -> {
-                                                                    state.max_access_percent = parsed.value as u8;
-                                                                    parse_analyze_loop(args, output, state)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                |argv|::ArgumentRead::End ->
-                                                    |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::MissingValue },
-                                                _ -> |request|::Invocation::ReadError
-                                            }
-                                        },
-                                        bit == 8192u32 -> {
-                                            match |cursor|::next_value(args, output) {
-                                                |argv|::ArgumentRead::Ok { length as vlen } -> {
-                                                    transition vlen <= output.length {
-                                                        false -> |request|::Invocation::ReadError,
-                                                        true -> {
-                                                            let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@output[0..vlen]);
-                                                            match parsed.found {
-                                                                false ->
-                                                                    |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::InvalidNumber },
-                                                                true -> {
-                                                                    state.min_allocation = parsed.value;
-                                                                    parse_analyze_loop(args, output, state)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                |argv|::ArgumentRead::End ->
-                                                    |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::MissingValue },
-                                                _ -> |request|::Invocation::ReadError
-                                            }
-                                        },
-                                        bit == 16384u32 -> {
-                                            match state.has_view {
-                                                true -> |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::DuplicateView },
-                                                false -> {
-                                                    state.has_view = true;
-                                                    state.view_kind = |request|::ANALYZE_VIEW_SUMMARY;
-                                                    parse_analyze_loop(args, output, state)
-                                                }
-                                            }
-                                        },
-                                        bit == 32768u32 -> {
-                                            match state.has_view {
-                                                true -> |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::DuplicateView },
-                                                false -> {
-                                                    state.has_view = true;
-                                                    state.view_kind = |request|::ANALYZE_VIEW_DETAILS;
-                                                    parse_analyze_loop(args, output, state)
-                                                }
-                                            }
-                                        },
-                                        bit == 65536u32 -> {
-                                            match state.has_view {
-                                                true -> |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::DuplicateView },
-                                                false -> {
-                                                    match |cursor|::next_value(args, output) {
-                                                        |argv|::ArgumentRead::Ok { length as vlen } -> {
-                                                            transition vlen <= output.length {
-                                                                false -> |request|::Invocation::ReadError,
-                                                                true -> {
-                                                                    let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@output[0..vlen]);
-                                                                    transition {
-                                                                        !parsed.found ->
-                                                                            |request|::Invocation::AnalyzeUsage {
-                                                                                reason: |request|::AnalyzeUsageReason::InvalidNumber
-                                                                            },
-                                                                        parsed.value == 0u64 ->
-                                                                            |request|::Invocation::AnalyzeUsage {
-                                                                                reason: |request|::AnalyzeUsageReason::FindingStartsAtOne
-                                                                            },
-                                                                        _ -> {
-                                                                            state.has_view = true;
-                                                                            state.view_kind = |request|::ANALYZE_VIEW_FINDING;
-                                                                            state.finding_number = parsed.value;
-                                                                            parse_analyze_loop(args, output, state)
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        },
-                                                        |argv|::ArgumentRead::End ->
-                                                            |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::MissingValue },
-                                                        _ -> |request|::Invocation::ReadError
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        length > 0u64 && token[0u64] == 45u8 ->
-                                            |request|::Invocation::UnknownOption { command: |request|::OptionCommand::Analyze, length: length },
-                                        state.has_root -> |request|::Invocation::AnalyzeUsage { reason: |request|::AnalyzeUsageReason::UnexpectedPositional },
-                                        _ -> {
-                                            state.has_root = true;
-                                            state.root_arg_index = args.index -| 1u64;
-                                            parse_analyze_loop(args, output, state)
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    transition take_argument(args, @output[..length], scratch, state) {
+                        Step::Next -> parse_arguments(args, output, scratch, state),
+                        Step::Refused { reason } -> |request|::Invocation::AnalyzeUsage { reason: reason, length: length },
+                        Step::Help -> |request|::Invocation::AnalyzeHelp,
+                        Step::UnknownOption -> |request|::Invocation::UnknownOption { command: |request|::OptionCommand::Analyze, length: length },
+                        Step::ReadError -> |request|::Invocation::ReadError
                     }
                 }
             }
@@ -450,31 +261,11 @@ public machine parse_analyze(
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
     terminates? {
-    mutable state: AnalyzeParseState = AnalyzeParseState {
-        seen_flags: 0u32,
-        has_root: false,
-        root_arg_index: 0u64,
-        has_artifact: false,
-        artifact_arg_index: 0u64,
-        has_max_bytes: false,
-        max_bytes: 0u64,
-        has_wire: false,
-        wire_arg_index: 0u64,
-        has_target: false,
-        target_arg_index: 0u64,
-        timings: false,
-        all: false,
-        padding: false,
-        sparse: false,
-        allocations: false,
-        min_padding: 16u32,
-        min_padding_percent: 20u8,
-        min_element_size: 64u32,
-        max_access_percent: 25u8,
-        min_allocation: 0u64,
-        has_view: false,
-        view_kind: |request|::ANALYZE_VIEW_BRIEF,
-        finding_number: 0u64
-    };
-    parse_analyze_loop(args, output, @mutable state)
+    mutable state: AnalyzeParseState;
+    state.result.min_padding = 16u32;
+    state.result.min_padding_percent = 20u32;
+    state.result.min_element_size = 64u32;
+    state.result.max_access_percent = 25u32;
+    mutable scratch: [u8; 4096];
+    parse_arguments(args, output, @mutable scratch[..], @mutable state)
 }

@@ -103,9 +103,16 @@ public const ANALYZE_VIEW_SUMMARY: u8 = 1u8;
 public const ANALYZE_VIEW_DETAILS: u8 = 2u8;
 public const ANALYZE_VIEW_FINDING: u8 = 3u8;
 
-public data AnalyzeUsageReason [copy] {
+public data OptionIssue [copy] {
     case DuplicateFlag;
     case MissingValue;
+    case InvalidValue;
+    case InvalidEncoding;
+    case UnexpectedPositional;
+}
+
+public data AnalyzeUsageReason [copy] {
+    case Option(issue: OptionIssue);
     case InvalidNumber;
     case InvalidMaxBytes;
     case DuplicateView;
@@ -114,7 +121,6 @@ public data AnalyzeUsageReason [copy] {
     case PercentageOutOfRange;
     case MaxBytesRequiresArtifact;
     case NeedSingleInput;
-    case UnexpectedPositional;
 }
 
 public data AnalyzeRequest [copy] {
@@ -132,21 +138,17 @@ public data AnalyzeRequest [copy] {
     sparse: bool;
     allocations: bool;
     min_padding: u32;
-    min_padding_percent: u8;
+    min_padding_percent: u32;
     min_element_size: u32;
-    max_access_percent: u8;
+    max_access_percent: u32;
     min_allocation: u64;
     view_kind: u8;
     finding_number: u64;
 }
 
 public data ComplexityUsageReason [copy] {
-    case InvalidValue;
-    case InvalidEncoding;
-    case DuplicateFlag;
-    case MissingValue;
+    case Option(issue: OptionIssue);
     case InvalidNumber;
-    case UnexpectedPositional;
     case BinariesMustPair;
     case BinariesRequireMeasurements;
     case MeasurementsRequireCompare;
@@ -232,7 +234,7 @@ public data Invocation [copy] {
     case FormatUsage;
     case FormatSource(input: |format|::Input, check: bool);
     case AnalyzeHelp;
-    case AnalyzeUsage(reason: AnalyzeUsageReason);
+    case AnalyzeUsage(reason: AnalyzeUsageReason, length: u64);
     case AnalyzeArtifact(request: AnalyzeRequest);
     case AnalyzeSource(request: AnalyzeRequest);
     case ComplexityHelp;
