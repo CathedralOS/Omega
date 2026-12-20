@@ -772,9 +772,13 @@ impl<'a> SideTableContext<'a> {
                         Unserved::Type("missing quotient carrier"),
                     )
                 })?;
-                let Some(ValueType::Record(record, _, _)) =
-                    self.lower_type(machine_id, carrier, type_args)?
-                else {
+                let prev_active_tparams = self.active_type_parameters;
+                if !definition.type_parameters.is_empty() {
+                    self.active_type_parameters = Some(definition.type_parameters);
+                }
+                let lowered = self.lower_type(machine_id, carrier, type_args);
+                self.active_type_parameters = prev_active_tparams;
+                let Some(ValueType::Record(record, _, _)) = lowered? else {
                     return Err(refuse(
                         machine_id,
                         Construct::Machine,

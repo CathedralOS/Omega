@@ -311,6 +311,7 @@ pub(crate) fn lower_machine_contracts(
     let mut clause_calls = Vec::new();
     requires_scope.premises = requires_clauses.clone();
     requires_scope.at_completion = false;
+    requires_scope.collects_clause_calls = true;
     ensures_scope.at_completion = true;
 
     let direct_citation =

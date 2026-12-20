@@ -126,6 +126,7 @@ struct ClauseScope<'a> {
     layout_queries: Vec<(ExpressionHandle, ScalarTerm)>, // Guarded at 128 to prevent infinite recursion on cyclic inline predicates.
     premises: Vec<Proposition>,
     at_completion: bool,
+    collects_clause_calls: bool,
 }
 
 /// Flat stack of saved argument-substitution frames, avoiding nested `Vec<Vec<...>>`
@@ -289,6 +290,7 @@ impl<'a> ClauseScope<'a> {
             layout_queries: Vec::new(),
             premises: Vec::new(),
             at_completion: false,
+            collects_clause_calls: false,
         }
     }
 
@@ -380,6 +382,7 @@ impl<'a> ClauseScope<'a> {
             layout_queries: Vec::new(),
             premises: Vec::new(),
             at_completion: false,
+            collects_clause_calls: false,
         }
     }
 
@@ -423,6 +426,7 @@ impl<'a> ClauseScope<'a> {
             layout_queries: Vec::new(),
             premises: Vec::new(),
             at_completion: false,
+            collects_clause_calls: false,
         }
     }
 

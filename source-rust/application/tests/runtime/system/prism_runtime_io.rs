@@ -398,7 +398,7 @@ machine entry_start()
     let rejected = inspect();
     assert!(!rejected.status.success(), "{}", show(&rejected));
     assert!(
-        String::from_utf8_lossy(&rejected.stderr).contains("UnexpectedEnd"),
+        String::from_utf8_lossy(&rejected.stderr).contains("unexpected end of Psi artifact"),
         "{}",
         show(&rejected)
     );

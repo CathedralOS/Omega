@@ -12547,7 +12547,8 @@ fn attach_side_table_closed_reach_applications(
                     .map(|text| (svc.id, text.to_owned()))
             })
             .collect();
-        let Ok(template_commitment) = terminal_psi::closed_reach_template_commitment(
+        module.identities = std::mem::take(identities).build();
+        let template_commitment = terminal_psi::closed_reach_template_commitment(
             base_commitment,
             &telescope,
             &suspension_dependency,
@@ -12564,12 +12565,14 @@ fn attach_side_table_closed_reach_applications(
             |formal, fields| {
                 terminal_semantics::borrowed_storage::portable_write_path(
                     module,
-                    &machine.contract,
+                    &module.machines[machine_index].contract,
                     formal,
                     fields,
                 )
             },
-        ) else {
+        );
+        *identities = std::mem::take(&mut module.identities).into_builder();
+        let Ok(template_commitment) = template_commitment else {
             continue;
         };
 
@@ -13318,7 +13321,8 @@ fn attach_boundary_slot_specialization_identities(
                     .map(|text| (svc.id, text.to_owned()))
             })
             .collect();
-        let Ok(template_commitment) = terminal_psi::closed_reach_template_commitment(
+        module.identities = std::mem::take(identities).build();
+        let template_commitment = terminal_psi::closed_reach_template_commitment(
             base_commitment,
             &telescope,
             &suspension_dependency,
@@ -13335,12 +13339,14 @@ fn attach_boundary_slot_specialization_identities(
             |formal, fields| {
                 terminal_semantics::borrowed_storage::portable_write_path(
                     module,
-                    &machine.contract,
+                    &module.machines[machine_index].contract,
                     formal,
                     fields,
                 )
             },
-        ) else {
+        );
+        *identities = std::mem::take(&mut module.identities).into_builder();
+        let Ok(template_commitment) = template_commitment else {
             continue;
         };
 
