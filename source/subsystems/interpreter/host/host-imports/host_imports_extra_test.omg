@@ -764,6 +764,11 @@ public machine test_serial_resolution_and_row_allowlist()
     require_true(!|ser|::row_allowed(111u8, 0u8, false));
 
     // Only an uninstalled import (38, 253) may appear in a dormant body, and never in a live body.
+    // Verified component providers (38, 18) are admitted (`#24431`); unverified (38, 250) fail closed.
+    require_true(|ser|::row_allowed(38u8, 18u8, true));
+    require_true(|ser|::row_allowed(38u8, 18u8, false));
+    require_true(!|ser|::row_allowed(38u8, 250u8, false));
+    require_true(!|ser|::row_allowed(38u8, 250u8, true));
     require_true(|ser|::row_allowed(38u8, 253u8, false));
     require_true(!|ser|::row_allowed(38u8, 253u8, true));
     require_true(!|ser|::row_allowed(38u8, 252u8, false));
@@ -799,7 +804,8 @@ public machine test_serial_resolution_and_row_allowlist()
             true -> {},
             false -> {
                 let fact: u8 = fact_u64 as u8;
-                let expect_host_call: bool = fact == 4u8 || fact == 6u8 || fact == 8u8 || fact == 11u8 || fact == 12u8 || fact == 13u8 || fact == 253u8;
+                let expect_host_call: bool = fact == 4u8 || fact == 6u8 || fact == 8u8 || fact == 11u8 || fact == 12u8 || fact == 13u8 || fact == 18u8
+                    || fact == 253u8;
                 require_true(|ser|::resolution_valid(false, fact, 0u64) == expect_host_call);
                 require_true(|ser|::resolution_valid(true, fact, 0u64) == (fact == 5u8));
                 require_true(|ser|::resolution_valid(false, fact, 18446744073709551615u64) == (fact == 2u8));
@@ -2681,4 +2687,80 @@ public machine test_wasi_rel_path_normalize_with_scratch_exceeds_64_segments()
     require_true(|hie|::hi_normalize_wasi_rel_path_with_scratch("a", @mutable empty_segs[..], @mutable norm_out[..]).errno == |wp1|::WASI_P1_EINVAL);
     let root_only: |wp1|::WasiPathNormalizeResult = |hie|::hi_normalize_wasi_rel_path_with_scratch("./", @mutable empty_segs[..], @mutable norm_out[..]);
     require_true(root_only.errno == |wp1|::WASI_P1_ESUCCESS && root_only.length == 1u64 && norm_out[0u64] == 47u8);
+}
+
+public machine test_serial_projection_dormant_portable_crossings()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap {
+    // Mirrors `#24447`: `(121, 255)` is admitted only on unreachable bodies when
+    // `dormant_portable_crossings` was certified by `dormant_portable_provider_calls_valid`.
+    let empty_calls: [u64; 0] = [];
+    let empty_catalog: [u64; 0] = [];
+    let bodies: [|ser|::SerialBodySlice; 2] = [
+        |ser|::SerialBodySlice {
+            id: 10u64,
+            calls_start: 0u64,
+            calls_len: 0u64,
+            rows_start: 0u64,
+            rows_len: 1u64
+        },
+        |ser|::SerialBodySlice {
+            id: 20u64,
+            calls_start: 0u64,
+            calls_len: 0u64,
+            rows_start: 1u64,
+            rows_len: 1u64
+        }
+    ];
+    let dormant_rows: [|ser|::SerialSyncRow; 2] = [
+        |ser|::SerialSyncRow { tag: 0u8, fact: 0u8 },
+        |ser|::SerialSyncRow { tag: 121u8, fact: 255u8 }
+    ];
+    mutable id_slots: [|ser|::IdSlot; 2];
+    mutable live_flags: [bool; 2];
+    mutable worklist: [u64; 2];
+
+    let ok_dormant: |ser|::SerialProjectionOutcome = |ser|::admit_serial_projection_with_dormant(
+        10u64,
+        @bodies[..],
+        @empty_calls[..],
+        @dormant_rows[..],
+        @empty_catalog[..],
+        @mutable id_slots[..],
+        @mutable live_flags[..],
+        @mutable worklist[..],
+        true
+    );
+    require_true(ok_dormant.status == |ser|::SYNC_OK && ok_dormant.live_body_count == 1u64);
+
+    let refused_no_flag: |ser|::SerialProjectionOutcome = |ser|::admit_serial_projection_with_dormant(
+        10u64,
+        @bodies[..],
+        @empty_calls[..],
+        @dormant_rows[..],
+        @empty_catalog[..],
+        @mutable id_slots[..],
+        @mutable live_flags[..],
+        @mutable worklist[..],
+        false
+    );
+    require_true(refused_no_flag.status == |ser|::SYNC_ERR_UNSUPPORTED_SYNC && refused_no_flag.offending_machine == 20u64 && refused_no_flag.offending_tag == 121u8);
+
+    // Live body carrying `(121, 255)` fails closed even when `dormant_portable_crossings` is true.
+    let live_crossing_rows: [|ser|::SerialSyncRow; 2] = [
+        |ser|::SerialSyncRow { tag: 121u8, fact: 255u8 },
+        |ser|::SerialSyncRow { tag: 0u8, fact: 0u8 }
+    ];
+    let refused_live: |ser|::SerialProjectionOutcome = |ser|::admit_serial_projection_with_dormant(
+        10u64,
+        @bodies[..],
+        @empty_calls[..],
+        @live_crossing_rows[..],
+        @empty_catalog[..],
+        @mutable id_slots[..],
+        @mutable live_flags[..],
+        @mutable worklist[..],
+        true
+    );
+    require_true(refused_live.status == |ser|::SYNC_ERR_UNSUPPORTED_SYNC && refused_live.offending_machine == 10u64 && refused_live.offending_tag == 121u8);
 }

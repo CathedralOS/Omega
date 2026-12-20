@@ -46,6 +46,8 @@ public const ADMISSION_PUBLICATION: u8 = 2u8;
 public const ADMISSION_INVENTORY: u8 = 3u8;
 public const ADMISSION_BUILD_WAIT: u8 = 4u8;
 public const ADMISSION_PUBLICATION_PORTABLE: u8 = 5u8;
+public const ADMISSION_PSI_DORMANT_PORTABLE: u8 = 6u8;
+public const ADMISSION_NATIVE_DORMANT_PORTABLE: u8 = 7u8;
 
 // CheckedBoundaryExecution classes.
 public const BOUNDARY_EXEC_ORDINARY: u8 = 0u8;
@@ -376,7 +378,7 @@ machine boundary_pending_provider_allowed(
                 false -> false,
                 true -> {
                     let decl: BoundaryDeclRow = boundaries[idx];
-                    match mode == ADMISSION_NATIVE {
+                    match mode == ADMISSION_NATIVE || mode == ADMISSION_NATIVE_DORMANT_PORTABLE {
                         true -> decl.is_local_provider_native,
                         false ->
                             match mode == ADMISSION_PUBLICATION || mode == ADMISSION_PUBLICATION_PORTABLE {
@@ -424,11 +426,14 @@ machine row_admitted(
                     match interrupts && row.kind == SYNC_ROW_OTHER && (row.tag == TAG_CALLBACK_REGISTRATION || row.tag == TAG_INTERRUPT_REGISTRATION) {
                         true -> true,
                         false ->
-                            match mode == ADMISSION_PSI {
-                                true -> sync_row_reviewed(row),
+                            match mode == ADMISSION_PSI || mode == ADMISSION_PSI_DORMANT_PORTABLE {
+                                true ->
+                                    sync_row_reviewed(row) || (mode == ADMISSION_PSI_DORMANT_PORTABLE && row.kind == SYNC_ROW_OTHER && row.tag == TAG_SUSPENSION),
                                 false ->
-                                    match mode == ADMISSION_NATIVE || mode == ADMISSION_PUBLICATION {
-                                        true -> sync_row_reviewed_for_publication(row),
+                                    match mode == ADMISSION_NATIVE || mode == ADMISSION_NATIVE_DORMANT_PORTABLE || mode == ADMISSION_PUBLICATION {
+                                        true ->
+                                            sync_row_reviewed_for_publication(row) || (mode == ADMISSION_NATIVE_DORMANT_PORTABLE && row.kind == SYNC_ROW_OTHER
+                                                && row.tag == TAG_SUSPENSION),
                                         false ->
                                             match mode == ADMISSION_INVENTORY {
                                                 true ->
@@ -791,7 +796,8 @@ public machine first_unreviewed_sync_row(
     entry_id: u64,
     mode: u8
 ) -> SyncReviewResult {
-    let interrupts: bool = (mode == ADMISSION_NATIVE || mode == ADMISSION_PUBLICATION || mode == ADMISSION_PUBLICATION_PORTABLE) && summary.interrupts_reviewed;
+    let interrupts: bool = (mode == ADMISSION_NATIVE || mode == ADMISSION_NATIVE_DORMANT_PORTABLE || mode == ADMISSION_PUBLICATION || mode == ADMISSION_PUBLICATION_PORTABLE)
+        && summary.interrupts_reviewed;
     let caller_transfers: bool = entry_kind == ENTRY_MACHINE && summary.caller_owned_transfers;
     let transfer_closed: bool = caller_transfers || summary.direct_transfer_closed;
     let machines_empty: bool = machines.length == 0u64;
@@ -2505,6 +2511,467 @@ public machine portable_provider_calls_valid(
             ok && has_provider_crossing && all_flags_true(@covered_scratch[..], plans.length, 0u64)
         }
     }
+}
+
+public data ProviderCandidateEdge [copy] {
+    boundary_id: u64;
+    candidate_machine_id: u64;
+}
+
+machine push_dormant_reach_slot(
+    machines: @[SyncMachineRow],
+    target_machine_id: u64,
+    live_scratch: @mutable [bool],
+    worklist_scratch: @mutable [u64],
+    worklist_tail: u64,
+    ok_out: @mutable bool
+) -> u64
+    requires machines.length <= live_scratch.length && worklist_tail <= worklist_scratch.length
+    ensures result <= worklist_scratch.length {
+    let target_slot: u64 = find_machine_index(machines, 0u64, machines.length, target_machine_id);
+    match target_slot >= machines.length {
+        true -> {
+            $ok_out = false;
+            worklist_tail
+        },
+        false ->
+            match live_scratch[target_slot] {
+                true -> worklist_tail,
+                false ->
+                    match worklist_tail >= worklist_scratch.length {
+                        true -> {
+                            $ok_out = false;
+                            worklist_tail
+                        },
+                        false -> {
+                            live_scratch[target_slot] = true;
+                            worklist_scratch[worklist_tail] = target_slot;
+                            worklist_tail + 1u64
+                        }
+                    }
+            }
+    }
+}
+
+machine push_boundary_candidates(
+    machines: @[SyncMachineRow],
+    candidates: @[ProviderCandidateEdge],
+    candidate_index: u64,
+    boundary_id: u64,
+    live_scratch: @mutable [bool],
+    worklist_scratch: @mutable [u64],
+    worklist_tail: u64,
+    ok_out: @mutable bool
+) -> u64
+    requires machines.length <= live_scratch.length && candidate_index <= candidates.length && worklist_tail <= worklist_scratch.length
+    ensures result <= worklist_scratch.length
+    terminates by candidates.length - candidate_index {
+    transition candidate_index < candidates.length && $ok_out {
+        false -> worklist_tail,
+        true -> {
+            let edge: ProviderCandidateEdge = candidates[candidate_index];
+            let next_tail: u64 = match edge.boundary_id == boundary_id {
+                true -> push_dormant_reach_slot(machines, edge.candidate_machine_id, live_scratch, worklist_scratch, worklist_tail, ok_out),
+                false -> worklist_tail
+            };
+            push_boundary_candidates(machines, candidates, candidate_index + 1u64, boundary_id, live_scratch, worklist_scratch, next_tail, ok_out)
+        }
+    }
+}
+
+machine push_catalog_machines(
+    machines: @[SyncMachineRow],
+    catalog_machine_ids: @[u64],
+    catalog_index: u64,
+    live_scratch: @mutable [bool],
+    worklist_scratch: @mutable [u64],
+    worklist_tail: u64,
+    ok_out: @mutable bool
+) -> u64
+    requires machines.length <= live_scratch.length && catalog_index <= catalog_machine_ids.length && worklist_tail <= worklist_scratch.length
+    ensures result <= worklist_scratch.length
+    terminates by catalog_machine_ids.length - catalog_index {
+    transition catalog_index < catalog_machine_ids.length && $ok_out {
+        false -> worklist_tail,
+        true -> {
+            let next_tail: u64 = push_dormant_reach_slot(machines, catalog_machine_ids[catalog_index], live_scratch, worklist_scratch, worklist_tail, ok_out);
+            push_catalog_machines(machines, catalog_machine_ids, catalog_index + 1u64, live_scratch, worklist_scratch, next_tail, ok_out)
+        }
+    }
+}
+
+machine scan_dormant_reach_ops(
+    machines: @[SyncMachineRow],
+    ops: @[TransferOperationRow],
+    op_checks: @[PortableTransferOpCheck],
+    candidates: @[ProviderCandidateEdge],
+    catalog_machine_ids: @[u64],
+    op_end: u64,
+    op_index: u64,
+    live_scratch: @mutable [bool],
+    worklist_scratch: @mutable [u64],
+    worklist_tail: u64,
+    catalog_expanded: @mutable bool,
+    ok_out: @mutable bool
+) -> u64
+    requires ops.length == op_checks.length
+    requires op_index <= op_end && op_end <= ops.length
+    requires machines.length <= live_scratch.length && worklist_tail <= worklist_scratch.length
+    ensures result <= worklist_scratch.length
+    terminates by op_end - op_index {
+    transition op_index < op_end && $ok_out {
+        false -> worklist_tail,
+        true -> {
+            let transfer_op: TransferOperationRow = ops[op_index];
+            let op_check: PortableTransferOpCheck = op_checks[op_index];
+            match transfer_op.has_suspension_crossing {
+                true -> {
+                    $ok_out = false;
+                    worklist_tail
+                },
+                false -> {
+                    let after_row_tail: u64 = match transfer_op.row.kind == SYNC_ROW_BOUNDARY_CALL {
+                        true ->
+                            match op_check.may_suspend_known && !op_check.call_may_suspend {
+                                false -> {
+                                    $ok_out = false;
+                                    worklist_tail
+                                },
+                                true ->
+                                    push_boundary_candidates(
+                                        machines,
+                                        candidates,
+                                        0u64,
+                                        transfer_op.row.boundary_id,
+                                        live_scratch,
+                                        worklist_scratch,
+                                        worklist_tail,
+                                        ok_out
+                                    )
+                            },
+                        false ->
+                            match transfer_op.row.kind == SYNC_ROW_CATALOG_CALL && !$catalog_expanded {
+                                true -> {
+                                    $catalog_expanded = true;
+                                    push_catalog_machines(machines, catalog_machine_ids, 0u64, live_scratch, worklist_scratch, worklist_tail, ok_out)
+                                },
+                                false -> worklist_tail
+                            }
+                    };
+                    let after_direct_tail: u64 = match $ok_out && transfer_op.has_direct_callee {
+                        true -> push_dormant_reach_slot(machines, transfer_op.direct_callee_id, live_scratch, worklist_scratch, after_row_tail, ok_out),
+                        false -> after_row_tail
+                    };
+                    scan_dormant_reach_ops(
+                        machines,
+                        ops,
+                        op_checks,
+                        candidates,
+                        catalog_machine_ids,
+                        op_end,
+                        op_index + 1u64,
+                        live_scratch,
+                        worklist_scratch,
+                        after_direct_tail,
+                        catalog_expanded,
+                        ok_out
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine scan_dormant_reach_blocks(
+    machines: @[SyncMachineRow],
+    blocks: @[SyncBlockRow],
+    ops: @[TransferOperationRow],
+    op_checks: @[PortableTransferOpCheck],
+    candidates: @[ProviderCandidateEdge],
+    catalog_machine_ids: @[u64],
+    block_end: u64,
+    block_index: u64,
+    live_scratch: @mutable [bool],
+    worklist_scratch: @mutable [u64],
+    worklist_tail: u64,
+    catalog_expanded: @mutable bool,
+    ok_out: @mutable bool
+) -> u64
+    requires ops.length == op_checks.length
+    requires block_index <= block_end && block_end <=
+    blocks.length
+    requires machines.length <= live_scratch.length && worklist_tail <= worklist_scratch.length
+    ensures result <= worklist_scratch.length
+    terminates by block_end - block_index {
+    transition block_index < block_end && $ok_out {
+        false -> worklist_tail,
+        true -> {
+            let block_row: SyncBlockRow = blocks[block_index];
+            match block_row.op_start > ops.length || block_row.op_count > ops.length - block_row.op_start {
+                true -> {
+                    $ok_out = false;
+                    worklist_tail
+                },
+                false -> {
+                    let next_tail: u64 = scan_dormant_reach_ops(
+                        machines,
+                        ops,
+                        op_checks,
+                        candidates,
+                        catalog_machine_ids,
+                        block_row.op_start + block_row.op_count,
+                        block_row.op_start,
+                        live_scratch,
+                        worklist_scratch,
+                        worklist_tail,
+                        catalog_expanded,
+                        ok_out
+                    );
+                    scan_dormant_reach_blocks(
+                        machines,
+                        blocks,
+                        ops,
+                        op_checks,
+                        candidates,
+                        catalog_machine_ids,
+                        block_end,
+                        block_index + 1u64,
+                        live_scratch,
+                        worklist_scratch,
+                        next_tail,
+                        catalog_expanded,
+                        ok_out
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine walk_dormant_reach_queue(
+    machines: @[SyncMachineRow],
+    blocks: @[SyncBlockRow],
+    ops: @[TransferOperationRow],
+    op_checks: @[PortableTransferOpCheck],
+    candidates: @[ProviderCandidateEdge],
+    catalog_machine_ids: @[u64],
+    live_scratch: @mutable [bool],
+    worklist_scratch: @mutable [u64],
+    worklist_head: u64,
+    worklist_tail: u64,
+    catalog_expanded: @mutable bool,
+    ok_out: @mutable bool
+)
+    requires ops.length == op_checks.length
+    requires machines.length <= live_scratch.length
+    requires worklist_head <= worklist_tail && worklist_tail <= worklist_scratch.length
+    terminates by worklist_scratch.length - worklist_head {
+    transition worklist_head < worklist_tail && $ok_out {
+        false -> {},
+        true -> {
+            let slot: u64 = worklist_scratch[worklist_head];
+            match slot >= machines.length {
+                true -> {
+                    $ok_out = false;
+                },
+                false -> {
+                    let machine_row: SyncMachineRow = machines[slot];
+                    match machine_row.declared_must_suspend || machine_row.declared_must_block || machine_row.published_may_suspend || machine_row.block_start > blocks.length
+                            || machine_row.block_count > blocks.length - machine_row.block_start {
+                        true -> {
+                            $ok_out = false;
+                        },
+                        false -> {
+                            let next_tail: u64 = scan_dormant_reach_blocks(
+                                machines,
+                                blocks,
+                                ops,
+                                op_checks,
+                                candidates,
+                                catalog_machine_ids,
+                                machine_row.block_start + machine_row.block_count,
+                                machine_row.block_start,
+                                live_scratch,
+                                worklist_scratch,
+                                worklist_tail,
+                                catalog_expanded,
+                                ok_out
+                            );
+                            match next_tail >= worklist_head + 1u64 {
+                                false -> {
+                                    $ok_out = false;
+                                },
+                                true ->
+                                    walk_dormant_reach_queue(
+                                        machines,
+                                        blocks,
+                                        ops,
+                                        op_checks,
+                                        candidates,
+                                        catalog_machine_ids,
+                                        live_scratch,
+                                        worklist_scratch,
+                                        worklist_head + 1u64,
+                                        next_tail,
+                                        catalog_expanded,
+                                        ok_out
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `synchronization/transfers.rs::dormant_portable_provider_calls` (`#24447`).
+// Admits an image whose suspending provider crossings are strictly unreachable from
+// `entry_id` while still recomputing and verifying every crossing, plan, and site
+// across the module via `portable_provider_calls_valid`.
+public machine dormant_portable_provider_calls_valid(
+    entry_kind: u8,
+    entry_id: u64,
+    tables: @TransferModuleTables,
+    machines: @[SyncMachineRow],
+    transfer_boundaries: @[TransferBoundaryRow],
+    blocks: @[SyncBlockRow],
+    ops: @[TransferOperationRow],
+    op_checks: @[PortableTransferOpCheck],
+    candidates: @[ProviderCandidateEdge],
+    catalog_machine_ids: @[u64],
+    plans: @[SuspensionCallPlanRow],
+    sites: @[SuspensionCallSiteRow],
+    covered_scratch: @mutable [bool],
+    live_scratch: @mutable [bool],
+    worklist_scratch: @mutable [u64]
+) -> bool
+    requires ops.length == op_checks.length && plans.length <= covered_scratch.length
+    requires machines.length <= live_scratch.length && machines.length <= worklist_scratch.length {
+    match entry_kind != ENTRY_MACHINE || machines.length == 0u64 {
+        true -> false,
+        false -> {
+            let entry_slot: u64 = find_machine_index(machines, 0u64, machines.length, entry_id);
+            match entry_slot >= machines.length {
+                true -> false,
+                false -> {
+                    clear_seen_flags(live_scratch, machines.length, 0u64);
+                    live_scratch[entry_slot] = true;
+                    worklist_scratch[0u64] = entry_slot;
+                    mutable catalog_expanded: bool = false;
+                    mutable reach_ok: bool = true;
+                    walk_dormant_reach_queue(
+                        machines,
+                        blocks,
+                        ops,
+                        op_checks,
+                        candidates,
+                        catalog_machine_ids,
+                        live_scratch,
+                        worklist_scratch,
+                        0u64,
+                        1u64,
+                        @mutable catalog_expanded,
+                        @mutable reach_ok
+                    );
+                    match reach_ok {
+                        false -> false,
+                        true -> portable_provider_calls_valid(tables, machines, transfer_boundaries, blocks, ops, op_checks, plans, sites, covered_scratch)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `synchronization.rs::first_unreviewed_row` with `#24447` dormant crossings.
+public machine admit_psi_with_dormant_portable(
+    summary: @SyncModuleSummary,
+    tables: @TransferModuleTables,
+    boundaries: @[BoundaryDeclRow],
+    transfer_boundaries: @[TransferBoundaryRow],
+    machines: @[SyncMachineRow],
+    blocks: @[SyncBlockRow],
+    sync_ops: @[SyncOperationRow],
+    transfer_ops: @[TransferOperationRow],
+    op_checks: @[PortableTransferOpCheck],
+    candidates: @[ProviderCandidateEdge],
+    catalog_machine_ids: @[u64],
+    plans: @[SuspensionCallPlanRow],
+    sites: @[SuspensionCallSiteRow],
+    covered_scratch: @mutable [bool],
+    live_scratch: @mutable [bool],
+    worklist_scratch: @mutable [u64]
+) -> SyncReviewResult
+    requires transfer_ops.length == op_checks.length && plans.length <= covered_scratch.length
+    requires machines.length <= live_scratch.length && machines.length <= worklist_scratch.length {
+    let dormant_ok: bool = dormant_portable_provider_calls_valid(
+        summary.entry_kind,
+        summary.entry_id,
+        tables,
+        machines,
+        transfer_boundaries,
+        blocks,
+        transfer_ops,
+        op_checks,
+        candidates,
+        catalog_machine_ids,
+        plans,
+        sites,
+        covered_scratch,
+        live_scratch,
+        worklist_scratch
+    );
+    let mode: u8 = match dormant_ok {
+        true -> ADMISSION_PSI_DORMANT_PORTABLE,
+        false -> ADMISSION_PSI
+    };
+    first_unreviewed_sync_row(summary, boundaries, machines, blocks, sync_ops, summary.entry_kind, summary.entry_id, mode)
+}
+
+// Mirrors `synchronization.rs::first_unreviewed_hardware_row(..., Admission::Native)` with `#24447`.
+public machine admit_psi_native_with_dormant_portable(
+    summary: @SyncModuleSummary,
+    tables: @TransferModuleTables,
+    boundaries: @[BoundaryDeclRow],
+    transfer_boundaries: @[TransferBoundaryRow],
+    machines: @[SyncMachineRow],
+    blocks: @[SyncBlockRow],
+    sync_ops: @[SyncOperationRow],
+    transfer_ops: @[TransferOperationRow],
+    op_checks: @[PortableTransferOpCheck],
+    candidates: @[ProviderCandidateEdge],
+    catalog_machine_ids: @[u64],
+    plans: @[SuspensionCallPlanRow],
+    sites: @[SuspensionCallSiteRow],
+    covered_scratch: @mutable [bool],
+    live_scratch: @mutable [bool],
+    worklist_scratch: @mutable [u64]
+) -> SyncReviewResult
+    requires transfer_ops.length == op_checks.length && plans.length <= covered_scratch.length
+    requires machines.length <= live_scratch.length && machines.length <= worklist_scratch.length {
+    let dormant_ok: bool = dormant_portable_provider_calls_valid(
+        summary.entry_kind,
+        summary.entry_id,
+        tables,
+        machines,
+        transfer_boundaries,
+        blocks,
+        transfer_ops,
+        op_checks,
+        candidates,
+        catalog_machine_ids,
+        plans,
+        sites,
+        covered_scratch,
+        live_scratch,
+        worklist_scratch
+    );
+    let mode: u8 = match dormant_ok {
+        true -> ADMISSION_NATIVE_DORMANT_PORTABLE,
+        false -> ADMISSION_NATIVE
+    };
+    first_unreviewed_sync_row(summary, boundaries, machines, blocks, sync_ops, summary.entry_kind, summary.entry_id, mode)
 }
 
 // Mirrors `synchronization.rs::first_unreviewed_hardware_row(..., Admission::Publication)` (`#19940`).
