@@ -483,12 +483,17 @@ public machine canonical_external_execution(
                             },
                         false -> {
                             transition (declaration.has_numeric_intrinsic) {
-                                true ->
-                                    ExecutionOutcome {
-                                        status: EXT_OK,
-                                        has_execution: true,
-                                        execution_id: numeric_to_execution(declaration.numeric_intrinsic_id)
-                                    },
+                                true -> {
+                                    let exec_id: u32 = numeric_to_execution(declaration.numeric_intrinsic_id);
+                                    transition (exec_id == EXEC_NONE) {
+                                        true -> ExecutionOutcome {
+                                                status: EXT_ERR_INVALID_RECORD,
+                                                has_execution: false,
+                                                execution_id: EXEC_NONE
+                                            },
+                                        false -> ExecutionOutcome { status: EXT_OK, has_execution: true, execution_id: exec_id }
+                                    }
+                                },
                                 false -> {
                                     transition (has_sealed) {
                                         true -> sealed_native_execution(declaration.sealed_intrinsic, target_kind),
@@ -513,13 +518,23 @@ public machine reconcile_sealed_execution(
     has_retained: bool,
     retained: u32
 ) -> ExecutionOutcome {
-    transition (has_retained && retained != expected) {
+    let valid_sealed: bool = expected >= EXEC_HOSTED_EXIT_PROCESS_I32 && expected <= EXEC_WASM_ATOMIC_NOTIFY;
+    transition (!valid_sealed) {
         true -> ExecutionOutcome {
-                status: EXT_ERR_SEALED_EXECUTION_DRIFT,
+                status: EXT_ERR_INVALID_RECORD,
                 has_execution: false,
                 execution_id: EXEC_NONE
             },
-        false -> ExecutionOutcome { status: EXT_OK, has_execution: true, execution_id: expected }
+        false -> {
+            transition (has_retained && retained != expected) {
+                true -> ExecutionOutcome {
+                        status: EXT_ERR_SEALED_EXECUTION_DRIFT,
+                        has_execution: false,
+                        execution_id: EXEC_NONE
+                    },
+                false -> ExecutionOutcome { status: EXT_OK, has_execution: true, execution_id: expected }
+            }
+        }
     }
 }
 

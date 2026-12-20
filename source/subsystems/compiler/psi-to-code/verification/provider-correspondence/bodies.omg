@@ -227,7 +227,10 @@ public machine selected_external_execution(
                                                     |ep|::ExecutionOutcome {
                                                         status: |ep|::EXT_OK,
                                                         has_execution: has_retained,
-                                                        execution_id: retained_exec
+                                                        execution_id: match (has_retained) {
+                                                            true -> retained_exec,
+                                                            false -> |ep|::EXEC_NONE
+                                                        }
                                                     }
                                             }
                                         }
@@ -235,41 +238,63 @@ public machine selected_external_execution(
                                 },
                                 false -> {
                                     let cand: |ep|::ExternalProviderRecord = external_providers[num_sel.provider_index];
-                                    transition (!cand.has_numeric_intrinsic) {
+                                    transition (cand.sealed_intrinsic != |ep|::SEALED_NONE) {
                                         true ->
                                             |ep|::ExecutionOutcome {
-                                                status: BODY_ERR_NUMERIC_MISSING_MEANING,
+                                                status: |ep|::EXT_ERR_DUAL_CANONICAL_MEANINGS,
                                                 has_execution: false,
                                                 execution_id: |ep|::EXEC_NONE
                                             },
                                         false -> {
-                                            let exec_id: u32 = |ep|::numeric_to_execution(cand.numeric_intrinsic_id);
-                                            transition (!has_retained) {
-                                                true -> |ep|::ExecutionOutcome {
-                                                        status: |ep|::EXT_OK,
-                                                        has_execution: true,
-                                                        execution_id: exec_id
+                                            transition (!cand.has_numeric_intrinsic) {
+                                                true ->
+                                                    |ep|::ExecutionOutcome {
+                                                        status: BODY_ERR_NUMERIC_MISSING_MEANING,
+                                                        has_execution: false,
+                                                        execution_id: |ep|::EXEC_NONE
                                                     },
                                                 false -> {
-                                                    let rec_status: u32 = |ep|::reconcile_numeric_meaning(
-                                                        true,
-                                                        cand.numeric_intrinsic_id,
-                                                        cand.numeric_has_signature,
-                                                        true,
-                                                        retained_exec
-                                                    );
-                                                    transition (rec_status != |ep|::EXT_OK) {
+                                                    let exec_id: u32 = |ep|::numeric_to_execution(cand.numeric_intrinsic_id);
+                                                    transition (exec_id == |ep|::EXEC_NONE) {
                                                         true ->
                                                             |ep|::ExecutionOutcome {
-                                                                status: rec_status,
+                                                                status: |ep|::EXT_ERR_INVALID_RECORD,
                                                                 has_execution: false,
                                                                 execution_id: |ep|::EXEC_NONE
                                                             },
-                                                        false -> |ep|::ExecutionOutcome {
-                                                                status: |ep|::EXT_OK,
-                                                                has_execution: true,
-                                                                execution_id: exec_id
+                                                        false -> {
+                                                            transition (!has_retained) {
+                                                                true ->
+                                                                    |ep|::ExecutionOutcome {
+                                                                        status: |ep|::EXT_OK,
+                                                                        has_execution: true,
+                                                                        execution_id: exec_id
+                                                                    },
+                                                                false -> {
+                                                                    let rec_status: u32 = |ep|::reconcile_numeric_meaning(
+                                                                        true,
+                                                                        cand.numeric_intrinsic_id,
+                                                                        cand.numeric_has_signature,
+                                                                        true,
+                                                                        retained_exec
+                                                                    );
+                                                                    transition (rec_status != |ep|::EXT_OK) {
+                                                                        true ->
+                                                                            |ep|::ExecutionOutcome {
+                                                                                status: rec_status,
+                                                                                has_execution: false,
+                                                                                execution_id: |ep|::EXEC_NONE
+                                                                            },
+                                                                        false ->
+                                                                            |ep|::ExecutionOutcome {
+                                                                                status: |ep|::EXT_OK,
+                                                                                has_execution: true,
+                                                                                execution_id: exec_id
+                                                                            }
+                                                                    }
+                                                                }
                                                             }
+                                                        }
                                                     }
                                                 }
                                             }

@@ -719,3 +719,150 @@ public machine test_installed_helper_roots_heapsort_48_and_error_precedence(
     require_true(out[0u64].status == |cbr|::CBROOT_ERR_NO_UNIQUE_HELPER_BODY);
     let _touch: u64 = bufs.plans.length;
 }
+
+public machine test_external_execution_rejects_invalid_ids_and_stale_retained(
+    bufs: @mutable CorrespondenceModulesBufs
+)
+    satisfies CorrespondenceModulesTests::run
+    crashes? Trap {
+    let _touch: u64 = bufs.plans.length;
+
+    // 1. reconcile_sealed_execution rejects EXEC_NONE, out-of-range, and numeric execution IDs.
+    let bad_none: |ep|::ExecutionOutcome = |ep|::reconcile_sealed_execution(|ep|::EXEC_NONE, false, 0u32);
+    require_true(bad_none.status == |ep|::EXT_ERR_INVALID_RECORD && !bad_none.has_execution && bad_none.execution_id == |ep|::EXEC_NONE);
+    let bad_oob: |ep|::ExecutionOutcome = |ep|::reconcile_sealed_execution(99u32, false, 0u32);
+    require_true(bad_oob.status == |ep|::EXT_ERR_INVALID_RECORD && !bad_oob.has_execution && bad_oob.execution_id == |ep|::EXEC_NONE);
+    let bad_num: |ep|::ExecutionOutcome = |ep|::reconcile_sealed_execution(|ep|::numeric_to_execution(5u32), false, 0u32);
+    require_true(bad_num.status == |ep|::EXT_ERR_INVALID_RECORD && !bad_num.has_execution && bad_num.execution_id == |ep|::EXEC_NONE);
+
+    // 2. canonical_external_execution fails closed when has_numeric_intrinsic maps to EXEC_NONE.
+    let num_zero_decl: |ep|::ExternalProviderRecord = |ep|::ExternalProviderRecord {
+        requirement_decl_id: 1u32,
+        requirement_identity_id: 10u32,
+        has_requirement_package: false,
+        requirement_package_id: 0u32,
+        has_requirement_schema: true,
+        schema_identity_id: 10u32,
+        schema_method_id: 30u32,
+        schema_owner_id: 40u32,
+        realization_machine_id: 2u32,
+        realization_callable_id: 50u32,
+        has_realization_package: false,
+        realization_package_id: 0u32,
+        has_target: true,
+        target_id: 1u32,
+        binding_kind: |ep|::BINDING_COMPILER_INTRINSIC,
+        has_provider: false,
+        provider_identity_id: 0u32,
+        has_provider_package: false,
+        provider_package_id: 0u32,
+        has_numeric_intrinsic: true,
+        numeric_intrinsic_id: 0u32,
+        numeric_has_signature: true,
+        sealed_intrinsic: |ep|::SEALED_NONE,
+        valid: true
+    };
+    let canon_zero: |ep|::ExecutionOutcome = |ep|::canonical_external_execution(num_zero_decl, 1u32, |ep|::TARGET_KIND_HOSTED);
+    require_true(canon_zero.status == |ep|::EXT_ERR_INVALID_RECORD && !canon_zero.has_execution && canon_zero.execution_id == |ep|::EXEC_NONE);
+
+    let num_huge_decl: |ep|::ExternalProviderRecord = |ep|::ExternalProviderRecord {
+        requirement_decl_id: 1u32,
+        requirement_identity_id: 10u32,
+        has_requirement_package: false,
+        requirement_package_id: 0u32,
+        has_requirement_schema: true,
+        schema_identity_id: 10u32,
+        schema_method_id: 30u32,
+        schema_owner_id: 40u32,
+        realization_machine_id: 2u32,
+        realization_callable_id: 50u32,
+        has_realization_package: false,
+        realization_package_id: 0u32,
+        has_target: true,
+        target_id: 1u32,
+        binding_kind: |ep|::BINDING_COMPILER_INTRINSIC,
+        has_provider: false,
+        provider_identity_id: 0u32,
+        has_provider_package: false,
+        provider_package_id: 0u32,
+        has_numeric_intrinsic: true,
+        numeric_intrinsic_id: 1000001u32,
+        numeric_has_signature: true,
+        sealed_intrinsic: |ep|::SEALED_NONE,
+        valid: true
+    };
+    let canon_huge: |ep|::ExecutionOutcome = |ep|::canonical_external_execution(num_huge_decl, 1u32, |ep|::TARGET_KIND_HOSTED);
+    require_true(canon_huge.status == |ep|::EXT_ERR_INVALID_RECORD && !canon_huge.has_execution && canon_huge.execution_id == |ep|::EXEC_NONE);
+
+    let num_ok_decl: |ep|::ExternalProviderRecord = |ep|::ExternalProviderRecord {
+        requirement_decl_id: 1u32,
+        requirement_identity_id: 10u32,
+        has_requirement_package: false,
+        requirement_package_id: 0u32,
+        has_requirement_schema: true,
+        schema_identity_id: 10u32,
+        schema_method_id: 30u32,
+        schema_owner_id: 40u32,
+        realization_machine_id: 2u32,
+        realization_callable_id: 50u32,
+        has_realization_package: false,
+        realization_package_id: 0u32,
+        has_target: true,
+        target_id: 1u32,
+        binding_kind: |ep|::BINDING_COMPILER_INTRINSIC,
+        has_provider: false,
+        provider_identity_id: 0u32,
+        has_provider_package: false,
+        provider_package_id: 0u32,
+        has_numeric_intrinsic: true,
+        numeric_intrinsic_id: 5u32,
+        numeric_has_signature: true,
+        sealed_intrinsic: |ep|::SEALED_NONE,
+        valid: true
+    };
+    let canon_ok: |ep|::ExecutionOutcome = |ep|::canonical_external_execution(num_ok_decl, 1u32, |ep|::TARGET_KIND_HOSTED);
+    require_true(canon_ok.status == |ep|::EXT_OK && canon_ok.has_execution && canon_ok.execution_id == |ep|::numeric_to_execution(5u32));
+
+    // 3. selected_external_execution fails closed on invalid numeric_intrinsic_id even when !has_retained,
+    //    and clears stale retained_exec when !has_retained and no external provider matches.
+    let plan: |ep|::PlanSummary = |ep|::PlanSummary {
+        plan_digest: 999u64,
+        target_id: 1u32,
+        target_kind: |ep|::TARGET_KIND_HOSTED,
+        trait_name_id: 10u32,
+        has_trait_package: false,
+        trait_package_id: 0u32,
+        has_origin_package: false,
+        origin_package_id: 0u32,
+        has_provider_type: false,
+        provider_type_id: 0u32,
+        has_provider_type_package: false,
+        provider_type_package_id: 0u32,
+        single_method_and_row: true,
+        method_requirement_identity_id: 10u32,
+        has_method_owner_package: false,
+        method_owner_package_id: 0u32,
+        method_name_id: 30u32,
+        method_owner_id: 40u32,
+        row_binds_method: true
+    };
+    let row: |ep|::PlanRowSummary = |ep|::PlanRowSummary {
+        row_index: 0u32,
+        requirement_identity_id: 10u32,
+        binding_kind: |ep|::BINDING_COMPILER_INTRINSIC,
+        machine_or_adapter_id: 50u32,
+        has_adapter_package: false,
+        adapter_package_id: 0u32
+    };
+    let bad_num_providers: [|ep|::ExternalProviderRecord; 1] = [num_zero_decl];
+    let sel_bad_num: |ep|::ExecutionOutcome = |bd|::selected_external_execution(@bad_num_providers[..], 1u32, plan, row, false, 0u32, false, 0u32);
+    require_true(sel_bad_num.status == |ep|::EXT_ERR_INVALID_RECORD && !sel_bad_num.has_execution && sel_bad_num.execution_id == |ep|::EXEC_NONE);
+
+    let ok_num_providers: [|ep|::ExternalProviderRecord; 1] = [num_ok_decl];
+    let sel_ok_num: |ep|::ExecutionOutcome = |bd|::selected_external_execution(@ok_num_providers[..], 1u32, plan, row, false, 0u32, false, 0u32);
+    require_true(sel_ok_num.status == |ep|::EXT_OK && sel_ok_num.has_execution && sel_ok_num.execution_id == |ep|::numeric_to_execution(5u32));
+
+    let empty_providers: [|ep|::ExternalProviderRecord; 0] = [];
+    let sel_no_match: |ep|::ExecutionOutcome = |bd|::selected_external_execution(@empty_providers[..], 1u32, plan, row, false, 777u32, false, 0u32);
+    require_true(sel_no_match.status == |ep|::EXT_OK && !sel_no_match.has_execution && sel_no_match.execution_id == |ep|::EXEC_NONE);
+}
