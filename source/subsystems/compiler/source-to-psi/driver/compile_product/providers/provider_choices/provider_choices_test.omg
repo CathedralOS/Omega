@@ -694,3 +694,37 @@ public machine test_export_scopes_target_admission_and_handoff_cache()
     require_true(!|choices_mod|::handoff_cache_entry_matches(|choices_mod|::HANDOFF_CACHE_VERSION, 11u64, 11u64, 77u64, 78u64));
     require_true(!|choices_mod|::handoff_cache_entry_matches(|choices_mod|::HANDOFF_CACHE_VERSION, 11u64, 11u64, 0u64, 0u64));
 }
+
+// #23954, #24214, #24403: target-specific provider/callback review audit,
+// global ELF lookup, selected service identities, fence inventories, and
+// compile-time-folded private generic helper retention.
+public machine test_package_review_evidence_service_identities_and_folded_helpers()
+    satisfies CompilerDriverProviderChoicesTests::run
+    crashes? Trap {
+    // #23954: inactive-target private providers stay in effects audit only.
+    require_true(|choices_mod|::classify_inactive_target_provider_audit(true, false, true) == |choices_mod|::AUDIT_INCLUDE_CALLABLE_AND_EFFECTS);
+    require_true(|choices_mod|::classify_inactive_target_provider_audit(false, true, true) == |choices_mod|::AUDIT_EFFECTS_ONLY_INACTIVE_TARGET);
+    require_true(|choices_mod|::classify_inactive_target_provider_audit(false, true, false) == |choices_mod|::AUDIT_EXCLUDE);
+
+    require_true(|choices_mod|::validate_elf_review_lookup(true, true, false, false));
+    require_true(!|choices_mod|::validate_elf_review_lookup(false, true, false, false));
+    require_true(!|choices_mod|::validate_elf_review_lookup(true, false, false, false));
+    require_true(!|choices_mod|::validate_elf_review_lookup(true, true, true, false));
+    require_true(!|choices_mod|::validate_elf_review_lookup(true, true, false, true));
+
+    // #24214: preserve distinct service identities, sorted layouts, and fence envelopes.
+    require_true(|choices_mod|::service_selection_identity_admitted(true, false, true));
+    require_true(!|choices_mod|::service_selection_identity_admitted(true, true, true));
+    require_true(!|choices_mod|::service_selection_identity_admitted(false, false, true));
+    require_true(!|choices_mod|::service_selection_identity_admitted(true, false, false));
+    require_true(|choices_mod|::fence_inventory_matches_callable_envelope(true, true, true));
+    require_true(!|choices_mod|::fence_inventory_matches_callable_envelope(true, false, true));
+    require_true(!|choices_mod|::fence_inventory_matches_callable_envelope(false, false, false));
+
+    // #24403: compile-time-folded private generic helpers skip body retention only when undemanded.
+    require_true(!|choices_mod|::should_retain_private_generic_helper_in_review(true, false, false, false));
+    require_true(|choices_mod|::should_retain_private_generic_helper_in_review(true, true, false, false));
+    require_true(|choices_mod|::should_retain_private_generic_helper_in_review(true, false, true, false));
+    require_true(|choices_mod|::should_retain_private_generic_helper_in_review(true, false, false, true));
+    require_true(|choices_mod|::should_retain_private_generic_helper_in_review(false, false, false, false));
+}
