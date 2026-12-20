@@ -392,6 +392,76 @@ fn prepare_test_source(source: &str) -> prepare_typed_source::PreparedSideTableS
     .expect("Stage 04 side-table preparation should succeed")
 }
 
+#[cfg(test)]
+fn check_and_publish(
+    source: &str,
+) -> [Result<(), prepare_typed_source::SourcePreparationFailure>; 2] {
+    let check = SourcePublication::judge_prepared_side_table_with_timings(
+        prepare_test_source(source),
+        None,
+        ProofWorkPolicy::default(),
+        &mut CompileTimings::default(),
+    )
+    .map(|_| ());
+    let publish = SourcePublication::judge_and_publish_prepared_side_table(
+        prepare_test_source(source),
+        None,
+        PsiOptimizationSelections::default(),
+        ProofWorkPolicy::default(),
+        terminal_codec::TerminalPublication::Portable,
+        &mut CompileTimings::default(),
+    )
+    .map(|_| ());
+    [check, publish]
+}
+
+#[test]
+fn prepared_contract_call_refusal_points_to_the_nested_call() {
+    let source = "machine above(x: u64) -> bool reaches none {
+        mutable flag: bool = false;
+        flag = x > 0;
+        flag
+    }
+    machine main(x: u64) -> u64 requires x < 10 && above(x) reaches none { x }";
+    for result in check_and_publish(source) {
+        let failure =
+            result.expect_err("the predicate uses an assignment outside the inline subset");
+        let [error] = failure.diagnostics.as_slice() else {
+            panic!("{:?}", failure.diagnostics);
+        };
+        assert!(
+            error
+                .message
+                .contains("unsupported call expression in contract proposition")
+        );
+        let span = error.source_span.expect("predicate call").span;
+        assert_eq!(span.start, source.rfind("above(x)").unwrap());
+    }
+}
+
+#[test]
+fn prepared_unused_result_keeps_the_rule_and_call_site() {
+    let source = "machine read() -> u64 { 1 } machine main() { read(); }";
+    for result in check_and_publish(source) {
+        let failure = result.expect_err("a call result needs an explicit discard");
+        let [error] = failure.diagnostics.as_slice() else {
+            panic!("{:?}", failure.diagnostics);
+        };
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::CheckingRefusalKind::RuleViolation.into())
+        );
+        assert_eq!(
+            error.message,
+            "use the returned value or explicitly discard it with `_ =`"
+        );
+        assert_eq!(
+            error.source_span.expect("call site").span.start,
+            source.rfind("read()").unwrap()
+        );
+    }
+}
+
 #[test]
 fn prepared_indexed_constructors_reach_their_law_in_check_and_publication() {
     use diagnostics::{CheckingRefusalKind, RefusalKind};
@@ -399,23 +469,7 @@ fn prepared_indexed_constructors_reach_their_law_in_check_and_publication() {
         .join("../../../../samples/spec/language/source_indexed_type_parameter");
     for variant in ["local", "invalid_local"] {
         let source = std::fs::read_to_string(family.join(variant).join("main.omg")).unwrap();
-        let check = SourcePublication::judge_prepared_side_table_with_timings(
-            prepare_test_source(&source),
-            None,
-            ProofWorkPolicy::default(),
-            &mut CompileTimings::default(),
-        )
-        .map(|_| ());
-        let publish = SourcePublication::judge_and_publish_prepared_side_table(
-            prepare_test_source(&source),
-            None,
-            PsiOptimizationSelections::default(),
-            ProofWorkPolicy::default(),
-            terminal_codec::TerminalPublication::Portable,
-            &mut CompileTimings::default(),
-        )
-        .map(|_| ());
-        for result in [check, publish] {
+        for result in check_and_publish(&source) {
             if variant == "local" {
                 result.expect("the constructor adds seven to the total");
             } else {

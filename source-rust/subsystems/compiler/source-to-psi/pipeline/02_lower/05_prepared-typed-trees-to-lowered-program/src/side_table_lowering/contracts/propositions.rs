@@ -398,11 +398,13 @@ pub(super) fn lower_proposition(
             if let Some(prop) = try_inline_proposition_call(context, scope, expr_handle, &call)? {
                 return Ok(prop);
             }
-            Err(refuse(
+            let mut error = refuse(
                 scope.machine_id,
                 Construct::Machine,
                 Unserved::Expression("unsupported call expression in contract proposition"),
-            ))
+            );
+            error.source_span = Some(call.target.source_span());
+            Err(error)
         }
         ExpressionNode::Name { members, .. } => {
             let idents = context.syntax.expressions.identifier_path_members(members);
