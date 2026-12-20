@@ -225,6 +225,7 @@ pub fn prepare_syntax_side_table_with_adapters(
     // Pass 1: Record provider bindings from explicit Build overrides, capabilities,
     // boundary traits/machines, conformances, and domain declarations.
     record_provider_bindings(
+        &index,
         syntax,
         dense_index,
         resolved,

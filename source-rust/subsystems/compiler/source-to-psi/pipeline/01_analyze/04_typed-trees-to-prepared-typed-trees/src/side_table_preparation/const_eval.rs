@@ -172,12 +172,7 @@ fn extent_result(
                 if selected.any(|row| row.provider_symbol_id != provider) {
                     return Some(ExtentResult::UnboundProvider);
                 }
-                let implementation =
-                    syntax.root_item_handles().iter().copied().find(|&handle| {
-                        resolved
-                            .item_symbol(dense, handle)
-                            .is_some_and(|symbol| symbol.raw() == provider)
-                    })?;
+                let implementation = index.roots_for_symbol(syntax, provider).next()?;
                 let Item::Conformance(conformance) = syntax.items.item(implementation) else {
                     return None;
                 };

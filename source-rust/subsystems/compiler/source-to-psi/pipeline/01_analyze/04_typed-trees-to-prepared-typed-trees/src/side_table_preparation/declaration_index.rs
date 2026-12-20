@@ -119,6 +119,9 @@ pub(super) struct ConformanceMethodRecord {
 
 #[derive(Debug, Default)]
 pub(super) struct DeclarationIndex {
+    // Sorted by (resolved symbol, source order). A symbol can have multiple
+    // roots, and some lookups select the first root of a particular kind.
+    roots_by_symbol: Vec<(u32, u32)>,
     pub(super) consts: Vec<ConstDeclRecord>,
     pub(super) machines: Vec<MachineTemplateRecord>,
     pub(super) default_headers: Vec<Machine>,
@@ -176,10 +179,15 @@ impl DeclarationIndex {
             resolved,
             typed,
         };
-        let mut index = Self::default();
-        for &item_handle in &syntax.roots.items {
-            index.index_item(inputs, item_handle, false, 0, &[]);
+        let mut index = Self {
+            roots_by_symbol: Vec::with_capacity(syntax.roots.items.len()),
+            ..Self::default()
+        };
+        for (ordinal, &item_handle) in syntax.roots.items.iter().enumerate() {
+            let ordinal = u32::try_from(ordinal).expect("root ordinal exceeds u32");
+            index.index_item(inputs, item_handle, Some(ordinal), 0, &[]);
         }
+        index.roots_by_symbol.sort_unstable();
         for (type_ref_handle, node) in syntax.type_references.iter_type_references() {
             match node {
                 TypeReferenceNode::Named(ident) => {
@@ -291,11 +299,11 @@ impl DeclarationIndex {
                 enclosing_type_params_start: 0,
                 enclosing_type_params_len: 0,
             });
-            if let Some(&conformance_item) = syntax.roots.items.iter().find(|&&item| {
-                resolved
-                    .item_symbol(dense_index, item)
-                    .is_some_and(|sym| sym.raw() == call.conformance_symbol)
-            }) && let Item::Conformance(conformance) = syntax.items.item(conformance_item)
+            let conformance_item = index
+                .roots_for_symbol(syntax, call.conformance_symbol)
+                .next();
+            if let Some(conformance_item) = conformance_item
+                && let Item::Conformance(conformance) = syntax.items.item(conformance_item)
             {
                 let receiver_type_id = syntax
                     .type_references
@@ -317,7 +325,7 @@ impl DeclarationIndex {
                 enclosing.extend_from_slice(trait_params);
                 enclosing.extend_from_slice(method_params);
                 for nested in body.nested_machines.handles() {
-                    index.index_item(inputs, nested, true, enclosing.len(), &enclosing);
+                    index.index_item(inputs, nested, None, enclosing.len(), &enclosing);
                 }
             }
         }
@@ -340,11 +348,11 @@ impl DeclarationIndex {
         index
     }
 
-    pub(super) fn index_item(
+    fn index_item(
         &mut self,
         inputs: PreparationInputs<'_>,
         item_handle: ItemHandle,
-        is_nested: bool,
+        root_ordinal: Option<u32>,
         enclosing_generic_param_count: usize,
         enclosing_params: &[TypeParameter],
     ) {
@@ -360,6 +368,12 @@ impl DeclarationIndex {
         let symbol_id = resolved
             .item_symbol(dense_index, item_handle)
             .map_or(NONE_SENTINEL, |symbol| symbol.raw());
+
+        if let Some(ordinal) = root_ordinal
+            && symbol_id != NONE_SENTINEL
+        {
+            self.roots_by_symbol.push((symbol_id, ordinal));
+        }
 
         match syntax.items.item(item_handle) {
             Item::Data(_) => {
@@ -397,7 +411,7 @@ impl DeclarationIndex {
                         symbol_id,
                         declaration_index: item_slot,
                         body_source: MachineBodySource::RootItem(item_handle),
-                        is_nested,
+                        is_nested: root_ordinal.is_none(),
                         is_bodyless: machine.bodyless || machine.boundary,
                         generic_param_count,
                         enclosing_generic_param_count,
@@ -415,7 +429,7 @@ impl DeclarationIndex {
                         self.index_item(
                             inputs,
                             nested_handle,
-                            true,
+                            None,
                             child_enclosing,
                             &child_params,
                         );
@@ -480,7 +494,7 @@ impl DeclarationIndex {
                             self.index_item(
                                 inputs,
                                 nested_handle,
-                                true,
+                                None,
                                 child_enclosing,
                                 &child_params,
                             );
@@ -502,6 +516,40 @@ impl DeclarationIndex {
             | Item::Use(_)
             | Item::TypeAlias(_) => {}
         }
+    }
+
+    pub(super) fn roots_for_symbol<'a>(
+        &'a self,
+        syntax: &'a SyntaxTrees,
+        symbol: u32,
+    ) -> impl Iterator<Item = ItemHandle> + 'a {
+        let start = self
+            .roots_by_symbol
+            .partition_point(|&(key, _)| key < symbol);
+        self.roots_by_symbol[start..]
+            .iter()
+            .take_while(move |&&(key, _)| key == symbol)
+            .map(|&(_, ordinal)| syntax.roots.items[ordinal as usize])
+    }
+
+    pub(super) fn requirement_binding(
+        &self,
+        syntax: &SyntaxTrees,
+        symbol: SymbolId,
+    ) -> Option<ExpressionHandle> {
+        self.roots_for_symbol(syntax, symbol.raw())
+            .find_map(|handle| {
+                let Item::Const(constant) = syntax.items.item(handle) else {
+                    return None;
+                };
+                let value = constant.value();
+                (value.is_valid()
+                    && matches!(
+                        syntax.expressions.expression(value),
+                        ExpressionNode::RequirementBinding(_)
+                    ))
+                .then_some(value)
+            })
     }
 
     #[inline]

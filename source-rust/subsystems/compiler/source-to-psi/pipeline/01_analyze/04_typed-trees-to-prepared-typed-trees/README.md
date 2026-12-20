@@ -13,6 +13,11 @@ indexes integers and nullary cases by their full value so repeated arguments
 reuse the first ID without scanning every earlier constant. The index stores
 pool positions. Growing it leaves the IDs and the order of the pool intact.
 
+The [declaration index](src/side_table_preparation/declaration_index.rs) groups
+root items by resolved symbol. Static arguments, aliases and providers look up
+only that symbol's declarations in source order. A helper nested inside a
+machine stays outside this root lookup.
+
 A helper nested in a selected method keeps the enclosing specialization in
 its key. Sibling requirements use that conformance even when another method
 has the same type arguments. The prepared argument list puts captured
