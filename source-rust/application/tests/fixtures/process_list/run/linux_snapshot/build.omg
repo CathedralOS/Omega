@@ -1,0 +1,14 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {system}/process_list/process_list.omg as listing;
+
+machine build(
+    plan: @mutable BuildPlan
+) {
+    plan.product = BuildProduct::Application { name: "snapshot" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let reach: [BoundaryServiceReference; 1] = [Build::service::<|listing|::ProcessListHost>(plan)];
+    _ = |dependency|::add(plan, system, @reach[..]);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+}

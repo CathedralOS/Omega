@@ -91,6 +91,23 @@ fn build_target(project_dir: &Path, target: &str, out_dir: &Path) -> PathBuf {
 }
 
 #[test]
+fn linux_process_list_publishes_complete_utf8_rows() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/process_list/run/linux_snapshot");
+    let scratch = TemporaryDirectory::create("omega_linux_process_list", false).unwrap();
+    for target in ["linux_x86_64", "linux_arm64"] {
+        let executable = build_target(&fixture, target, &scratch.path().join(target));
+        if target == host_target() {
+            let output = Command::new(executable)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}", show(&output));
+        }
+    }
+}
+
+#[test]
 fn saved_run_field_survives_an_element_write_and_whole_owner_move() {
     let scratch = TemporaryDirectory::create("run-field", false).unwrap();
     let project = scratch.path();

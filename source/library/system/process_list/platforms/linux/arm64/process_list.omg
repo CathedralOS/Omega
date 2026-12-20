@@ -1,0 +1,84 @@
+use process_list/process_list.omg as listing;
+use process_list/platforms/linux/process_list.omg as proc;
+use calling/calling.omg as abi;
+use calling/platforms/posix/byte_view_calling.omg as byte_views;
+
+boundary trait Arm64ProcIo: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine getpid(
+    ) -> u32
+        reaches |listing|::ProcessListHost;
+
+    machine openat(
+        directory: i32,
+        path: @[u8; 16],
+        flags: i32,
+        mode: i32
+    ) -> i32
+        reaches |listing|::ProcessListHost;
+
+    machine getdents64(
+        directory: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        reaches |listing|::ProcessListHost;
+
+    machine read(
+        descriptor: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        reaches |listing|::ProcessListHost;
+
+    machine close(
+        descriptor: i32
+    ) -> i32
+        reaches none;
+}
+
+Arm64ProcFile satisfies |proc|::ProcIo {
+    machine open(
+        directory: i32,
+        path: @[u8; 16]
+    ) -> i32
+        reaches |listing|::ProcessListHost {
+        Arm64ProcIo::openat(directory, path, 524288, 0)
+    }
+
+    machine next(
+        directory: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        reaches |listing|::ProcessListHost {
+        Arm64ProcIo::getdents64(directory, buffer)
+    }
+
+    machine read(
+        descriptor: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        reaches |listing|::ProcessListHost {
+        Arm64ProcIo::read(descriptor, buffer)
+    }
+
+    machine close(
+        descriptor: i32
+    ) -> i32
+        reaches none {
+        Arm64ProcIo::close(descriptor)
+    }
+}
+
+public LinuxArm64ProcessList satisfies |listing|::ProcessListHost {
+    machine current_id(
+    ) -> u32
+        reaches |listing|::ProcessListHost {
+        Arm64ProcIo::getpid()
+    }
+
+    machine read(
+        entries: @mutable [|listing|::ProcessEntry],
+        names: @mutable [u8]
+    ) -> |listing|::ProcessListResult
+        reaches |listing|::ProcessListHost {
+        |proc|::snapshot::<Arm64ProcFile>(entries, names)
+    }
+}

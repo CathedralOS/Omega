@@ -27,6 +27,7 @@ use cpu_topology/platforms/linux/bindings.omg as linux_cpu_topology;
 use filesystem/platforms/linux/bindings.omg as linux_filesystem;
 use network/platforms/linux/bindings.omg as linux_network;
 use process_exit/platforms/linux/bindings.omg as linux_process_exit;
+use process_list/platforms/linux/bindings.omg as linux_process_list;
 use thread/platforms/linux/bindings.omg as linux_threads;
 use time/platforms/linux/bindings.omg as linux_time;
 use virtual_memory/platforms/linux/bindings.omg as linux_virtual_memory;
@@ -90,6 +91,7 @@ machine build<'selection>(
     |linux_filesystem|::configure(builder);
     |linux_network|::configure(builder);
     |linux_process_exit|::configure(builder);
+    |linux_process_list|::configure(builder);
     |linux_threads|::configure(builder);
     |linux_time|::configure(builder);
     |linux_virtual_memory|::configure(builder);
