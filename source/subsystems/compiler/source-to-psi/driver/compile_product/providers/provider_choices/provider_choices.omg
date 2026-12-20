@@ -1502,3 +1502,81 @@ public machine handoff_cache_entry_matches(
     reaches none {
     entry_version == HANDOFF_CACHE_VERSION && entry_source_key == current_source_key && entry_compiler_binary_id != 0u64 && entry_compiler_binary_id == current_compiler_binary_id
 }
+
+// --- #23954, #24214, #24403 Package review evidence, selected service identities, and folded helpers ---
+
+public const AUDIT_INCLUDE_CALLABLE_AND_EFFECTS: u8 = 0u8;
+public const AUDIT_EFFECTS_ONLY_INACTIVE_TARGET: u8 = 1u8;
+public const AUDIT_EXCLUDE: u8 = 2u8;
+
+// Mirrors `#23954` package review retention:
+// private providers selected only for another target remain roots for the
+// internal effects audit while staying excluded from the current target's
+// executable callable list.
+public machine classify_inactive_target_provider_audit(
+    selected_for_current_target: bool,
+    selected_for_other_target: bool,
+    is_private_provider: bool
+) -> u8
+    reaches none {
+    match {
+        selected_for_current_target -> AUDIT_INCLUDE_CALLABLE_AND_EFFECTS,
+        selected_for_other_target && is_private_provider -> AUDIT_EFFECTS_ONLY_INACTIVE_TARGET,
+        _ -> AUDIT_EXCLUDE
+    }
+}
+
+// Mirrors `#23954` `elf_review_preserves_global_and_versioned_lookup`:
+// honors an explicit empty version for global ELF lookup while enforcing
+// target compatibility, non-empty symbol names, and absence of NUL bytes.
+public machine validate_elf_review_lookup(
+    target_is_elf: bool,
+    symbol_name_nonempty: bool,
+    symbol_has_nul: bool,
+    version_has_nul: bool
+) -> bool
+    reaches none {
+    target_is_elf && symbol_name_nonempty && !symbol_has_nul && !version_has_nul
+}
+
+// Mirrors `#24214` selected service identity preservation and synchronization:
+// rejects colliding qualified method applications and ensures entryless fence
+// inventories match the callable envelope.
+public machine service_selection_identity_admitted(
+    preserves_original_service_reach: bool,
+    collides_with_distinct_application: bool,
+    opaque_layouts_sorted_by_record: bool
+) -> bool
+    reaches none {
+    preserves_original_service_reach && !collides_with_distinct_application && opaque_layouts_sorted_by_record
+}
+
+public machine fence_inventory_matches_callable_envelope(
+    entryless_fence_inventory_present: bool,
+    envelope_permits_fence: bool,
+    suspension_crossing_verified: bool
+) -> bool
+    reaches none {
+    match entryless_fence_inventory_present {
+        true -> envelope_permits_fence && suspension_crossing_verified,
+        false -> suspension_crossing_verified
+    }
+}
+
+// Mirrors `#24403` `side_table_lowering.rs::indexed_helpers`:
+// keeps monomorphic private machines and demanded closed generic specs in
+// `indexed_helpers` (fail-closed body requirement), while allowing
+// compile-time-folded private generic helpers with no runtime instances and no
+// live callers/initializer callbacks to skip body retention.
+public machine should_retain_private_generic_helper_in_review(
+    is_private_generic_machine: bool,
+    has_runtime_instances: bool,
+    called_by_lowered_machine: bool,
+    referenced_as_initializer_callback: bool
+) -> bool
+    reaches none {
+    match !is_private_generic_machine {
+        true -> true,
+        false -> has_runtime_instances || called_by_lowered_machine || referenced_as_initializer_callback
+    }
+}
