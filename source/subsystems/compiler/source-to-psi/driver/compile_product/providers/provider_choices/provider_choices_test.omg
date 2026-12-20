@@ -655,3 +655,42 @@ public machine test_calling_policies_target_layouts_and_canonical_issuers()
     require_true(|choices_mod|::classify_exact_issuer_identity(true, false, true) == |choices_mod|::ISSUER_IDENTITY_DYNAMIC_SPECIALIZATION);
     require_true(|choices_mod|::classify_exact_issuer_identity(true, true, false) == |choices_mod|::ISSUER_IDENTITY_DYNAMIC_SPECIALIZATION);
 }
+
+// #24315, #24385, #24354, #24360, #24381: export layout scopes, target-family
+// admission filtering, alias fallback in NativeAccess handoff, native service
+// package ownership, descriptor recording, and compiler-binary-keyed handoff cache.
+public machine test_export_scopes_target_admission_and_handoff_cache()
+    satisfies CompilerDriverProviderChoicesTests::run
+    crashes? Trap {
+    // #24315: export machines, export constants, and bound callbacks populate layout scopes.
+    require_true(|choices_mod|::target_layout_scope_includes_root(false, false, true, false, false));
+    require_true(|choices_mod|::target_layout_scope_includes_root(false, false, false, true, false));
+    require_true(|choices_mod|::target_layout_scope_includes_root(false, false, false, false, true));
+    require_true(!|choices_mod|::target_layout_scope_includes_root(false, false, false, false, false));
+
+    // #24385: Wasm/FixedImage sealed intrinsics filtered outside their target families.
+    require_true(|choices_mod|::external_provider_applies_to_target(|choices_mod|::INTRINSIC_FAMILY_HOSTED, false, false, false, false));
+    require_true(!|choices_mod|::external_provider_applies_to_target(|choices_mod|::INTRINSIC_FAMILY_WASM, false, false, false, false));
+    require_true(|choices_mod|::external_provider_applies_to_target(|choices_mod|::INTRINSIC_FAMILY_WASM, false, false, true, false));
+    require_true(!|choices_mod|::external_provider_applies_to_target(|choices_mod|::INTRINSIC_FAMILY_FIXED_IMAGE, false, false, false, false));
+    require_true(|choices_mod|::external_provider_applies_to_target(|choices_mod|::INTRINSIC_FAMILY_FIXED_IMAGE, false, false, false, true));
+    require_true(!|choices_mod|::external_provider_applies_to_target(|choices_mod|::INTRINSIC_FAMILY_HOSTED, true, false, false, false));
+    require_true(!|choices_mod|::external_provider_applies_to_target(99u8, false, false, true, true));
+
+    // #24354: source-anchored alias fallback preserves fail-closed NativeAccess validation.
+    require_true(|choices_mod|::validate_native_access_with_alias_fallback(false, true, false, true, true));
+    require_true(!|choices_mod|::validate_native_access_with_alias_fallback(false, true, false, false, true));
+    require_true(!|choices_mod|::validate_native_access_with_alias_fallback(true, true, true, true, false));
+
+    // #24360: package owner retained on non-generic native services; toolchain stays unowned.
+    require_true(|choices_mod|::native_service_package_owner_id(false, 42u64) == 42u64);
+    require_true(|choices_mod|::native_service_package_owner_id(true, 42u64) == 0u64);
+    require_true(|choices_mod|::should_record_filesystem_native_import_descriptor(true, true));
+    require_true(!|choices_mod|::should_record_filesystem_native_import_descriptor(true, false));
+
+    // #24381: handoff cache v5 invalidates on compiler binary identity change or version bump.
+    require_true(|choices_mod|::handoff_cache_entry_matches(|choices_mod|::HANDOFF_CACHE_VERSION, 11u64, 11u64, 77u64, 77u64));
+    require_true(!|choices_mod|::handoff_cache_entry_matches(4u32, 11u64, 11u64, 77u64, 77u64));
+    require_true(!|choices_mod|::handoff_cache_entry_matches(|choices_mod|::HANDOFF_CACHE_VERSION, 11u64, 11u64, 77u64, 78u64));
+    require_true(!|choices_mod|::handoff_cache_entry_matches(|choices_mod|::HANDOFF_CACHE_VERSION, 11u64, 11u64, 0u64, 0u64));
+}
