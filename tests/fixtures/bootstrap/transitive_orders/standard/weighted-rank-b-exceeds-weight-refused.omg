@@ -1,0 +1,4 @@
+machine bad(rem: u64, sp: u64) -> u64 requires rem <= 16u64 && sp <= 32u64 terminates by 33u64 * rem + sp {
+    transition rem > 0u64 { true -> bad(rem - 1u64, 33u64), false -> 0u64 }
+}
+machine main() -> u8 { let _r: u64 = bad(2u64, 2u64); 42 }

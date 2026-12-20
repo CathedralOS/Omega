@@ -1,0 +1,80 @@
+
+data Span [copy] {
+    start: u32;
+    count: u32;
+}
+
+data Ws {
+    a: u64;
+    arr: [u32; 4];
+    c: u64;
+}
+
+machine scan_direct(span: Span, off: u32) -> u32
+    requires off <= span.count
+    terminates?
+{
+    transition off < span.count {
+        true -> scan_direct(span, off + 1u32),
+        _ -> off
+    }
+}
+
+machine scan_block(span: Span, off: u32) -> u32
+    requires off <= span.count
+    terminates?
+{
+    transition off < span.count {
+        true -> {
+            let _: u32 = off;
+            scan_block(span, off + 1u32)
+        },
+        _ -> off
+    }
+}
+
+machine span_rem(span: Span, off: u32) -> u32 {
+    match off <= span.count {
+        true -> {
+            let rem: u32 = span.count - off;
+            rem
+        },
+        _ -> 0u32
+    }
+}
+
+machine need_le16(x: u64) -> u64 requires x <= 16 { x }
+
+machine guarded_mut_and_fwd_helper(ws: @mutable Ws) -> u64 {
+    match ws.a < 64u64 && ws.c <= 16u64 {
+        true -> inner(ws),
+        _ -> 0u64
+    }
+
+    machine inner(ws: @mutable Ws) -> u64
+        requires ws.a < 64 && ws.c <= 16
+    {
+        write_a(ws);
+        let d: u64 = ws.c;
+        need_le16(d)
+    }
+
+    machine write_a(ws: @mutable Ws) {
+        ws.a = 10u64;
+    }
+}
+
+machine main() -> u8 terminates? {
+    let sp: Span = Span { start: 0u32, count: 5u32 };
+    let r1: u32 = scan_direct(sp, 0u32);
+    let r2: u32 = scan_block(sp, 0u32);
+    let r3: u32 = span_rem(sp, 2u32);
+    mutable ws: Ws;
+    ws.a = 1u64;
+    ws.c = 12u64;
+    let r4: u64 = guarded_mut_and_fwd_helper(@mutable ws);
+    match r1 == 5u32 && r2 == 5u32 && r3 == 3u32 && r4 == 12u64 && ws.a == 10u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

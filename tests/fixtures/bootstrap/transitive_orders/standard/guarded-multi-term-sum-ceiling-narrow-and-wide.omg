@@ -1,0 +1,38 @@
+
+machine take_narrow(v: u64) -> u64 requires v <= 1048576u64 terminates? { v }
+machine take_wide(v: u64) -> u64 requires v <= 5000000000u64 terminates? { v }
+machine check_narrow(pool: @[u8], s: u64, l: u64, acc: u64) -> u64
+    requires acc <= 1048576u64
+    terminates?
+{
+    match s <= 1048576u64 && l <= 65536u64 && s + l <= pool.length && acc + 8u64 + l <= 1048576u64 {
+        true -> {
+            let e: u64 = s + l;
+            match e > 0u64 {
+                true -> take_narrow(acc + 8u64 + l),
+                _ -> 0u64
+            }
+        },
+        _ -> 0u64
+    }
+}
+machine check_wide(acc: u64, l: u64) -> u64
+    requires acc <= 5000000000u64, l <= 1000000000u64
+    terminates?
+{
+    match acc + 8u64 + l <= 5000000000u64 {
+        true -> take_wide(acc + 8u64 + l),
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? {
+    let buf: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let n1: u64 = check_narrow(@buf[..], 1u64, 3u64, 100u64);
+    let n2: u64 = check_narrow(@buf[..], 1u64, 3u64, 1048570u64);
+    let w1: u64 = check_wide(4000000000u64, 999999992u64);
+    let w2: u64 = check_wide(4000000000u64, 999999993u64);
+    match n1 == 111u64 && n2 == 0u64 && w1 == 5000000000u64 && w2 == 0u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

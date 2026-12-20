@@ -1,0 +1,19 @@
+machine read_slot(s: @[u64], limit: u64, root_slot: u64, dfs_top: u64) -> u64
+    requires limit <= s.length
+    requires root_slot <= limit
+{
+    transition dfs_top == 0u64 && root_slot == limit {
+        true -> 0u64,
+        false -> {
+            transition dfs_top == 0u64 {
+                true -> s[root_slot],
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable arr: [u64; 2] = [42u64, 99u64];
+    match read_slot(@arr[0..2], 2u64, 0u64, 0u64) == 42u64 { true -> 42u8, _ -> 1u8 }
+}

@@ -1,0 +1,2 @@
+
+machine main() -> u8 terminates? { let e: [u8; 0] = [1u8]; 42u8 }

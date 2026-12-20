@@ -1,0 +1,8 @@
+machine need(x: i64) -> i64 requires x <= 4294967295i64 { x }
+machine bad(x: i64) -> i64 {
+    match x <= 4294967296i64 {
+        true -> need(x),
+        _ -> 0i64
+    }
+}
+machine main() -> u8 { let _v: i64 = bad(1i64); 0u8 }

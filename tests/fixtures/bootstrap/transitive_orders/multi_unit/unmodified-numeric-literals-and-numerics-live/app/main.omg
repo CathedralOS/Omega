@@ -1,0 +1,34 @@
+use {wire}/codec_bytes.omg as cb;
+use numerics/arithmetic.omg as arith;
+use numerics/integer_carrier.omg as ic;
+use numeric_literals.omg as nl;
+
+public machine main() -> u8 terminates? {
+    let a_mode: u8 = |arith|::arith_from_name("Wrapping");
+    let fi_u64: |ic|::OptFixedInteger = |ic|::fixed_int_from_decimal_spelling("u64");
+    let fi_i128: |ic|::OptFixedInteger = |ic|::fixed_int_from_decimal_spelling("i128");
+    mutable large: [u8; 64];
+    let p_hex: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(false, 16u8, "2a", @mutable large[0..64]);
+    let p_neg: |nl|::IntegerParseResult = |nl|::int_lit_from_parts(true, 10u8, "42", @mutable large[0..64]);
+    let v_neg: |nl|::IntegerLiteral = |nl|::int_lit_from_value(-42i64);
+    let b_neg: |nl|::OptU64 = |nl|::int_lit_bits_u64(v_neg);
+    mutable out: [u8; 64];
+    let sp: |cb|::WriteResult = |nl|::int_lit_canonical_spelling(p_hex.literal, @mutable out[0..64]);
+    let sp_ok: bool = sp.ok && sp.next_pos == 4u64 && out[0] == 48u8 && out[1] == 120u8 && out[2] == 50u8 && out[3] == 97u8;
+    mutable fout: [u8; 64];
+    let fl: |nl|::FloatParseResult = |nl|::float_lit_parse_normalize("3_1.4f64", @mutable fout[0..64]);
+    mutable nout: [u8; 64];
+    let nf: |cb|::WriteResult = |nl|::negated_float_spelling("3.14", @mutable nout[0..64]);
+    match a_mode == |arith|::ARITH_WRAPPING &&
+          fi_u64.some && fi_u64.carrier.width == 64u64 &&
+          fi_i128.some && fi_i128.carrier.width == 128u64 &&
+          p_hex.ok && p_hex.literal.magnitude == 42u64 &&
+          p_neg.ok && p_neg.literal.negative && p_neg.literal.magnitude == 42u64 &&
+          b_neg.some && b_neg.value == 18446744073709551574u64 &&
+          sp_ok &&
+          fl.ok && fl.landing == |nl|::FLOAT_FMT_F64 && fl.text_len == 4u64 &&
+          nf.ok && nf.next_pos == 5u64 && nout[0] == 45u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

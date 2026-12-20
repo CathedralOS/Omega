@@ -1,0 +1,24 @@
+kernel-frame-copy	exit	42
+nat-ranking-views-and-owned-record-return	exit	42
+wrapping-domain-shifts	exit	42
+asm-demand-and-transitive-slice-term	exit	42
+literal-pair-wrapping-u32-and-stable-slice-term	exit	42
+clamped-match-ceiling-flipped-entry-and-subrange-order	exit	42
+unmodified-source-text-live	exit	42
+unmodified-numeric-literals-and-numerics-live	exit	42
+unmodified-byte-predicates-live	exit	42
+const-expr-qualified-array-length	exit	42
+cross-unit-record-const-composition	exit	42
+cross-unit-const-field-only-demand	exit	42
+terminates-arrow-nat-descending-pr152	exit	42
+pr178_multi_unit_stale_expr_table_reset	exit	42
+formatted-byte-observation-catalog-pr197	exit	42
+nat-increasing-to-unbounded-step-refused	refuse	2
+nat-increasing-to-changed-limit-refused	refuse	2
+nat-fake-module-ranking-refused	refuse	2
+wrapping-shift-plain-left-rejected	refuse	1
+wrapping-shift-bool-count-rejected	refuse	1
+wrapping-u32-implicit-drop-refused	refuse	1
+flipped-const-slice-length-short-refused	refuse	2
+terminates-arrow-nondecreasing-pr152	refuse	2	0	bad_arrow(xs, idx)
+formatted-byte-observation-edited-refused-pr197	refuse	1	1	public machine valid_utf8<'input>(

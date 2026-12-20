@@ -1,0 +1,10 @@
+
+machine span(base: u64, rs: u64, re: u64) -> u64 {
+    mutable lo: u64 = match rs > base { true -> rs, false -> base };
+    lo = 0u64;
+    match lo < re {
+        true -> re - base,
+        false -> 0u64
+    }
+}
+machine main() -> u8 { _ = span(10u64, 20u64, 5u64); 0 }

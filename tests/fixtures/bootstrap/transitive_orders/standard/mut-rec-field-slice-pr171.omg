@@ -1,0 +1,27 @@
+
+data Header [copy] {
+    count: u64;
+}
+
+machine touch(header: @mutable Header, buf: @mutable [u32]) -> u64
+    requires header.count <= buf.length
+{
+    match header.count < buf.length {
+        true -> {
+            buf[header.count] = 42u32;
+            header.count = header.count + 1u64;
+            42u64
+        },
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    mutable h: Header = Header { count: 0u64 };
+    mutable buf: [u32; 2] = [0u32, 0u32];
+    let r: u64 = touch(@mutable h, @mutable buf[..]);
+    match r == 42u64 && h.count == 1u64 && buf[0] == 42u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

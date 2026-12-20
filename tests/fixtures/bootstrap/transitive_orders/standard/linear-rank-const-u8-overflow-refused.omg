@@ -1,0 +1,10 @@
+machine bad(g: u8) -> u8
+    requires g <= 100u8
+    reaches none
+    terminates by 3 * (100 - g) + 2
+{
+    transition g == 100u8 { true -> 0u8, _ -> bad(g + 1u8) }
+}
+public machine main() -> u8 reaches none {
+    transition bad(100u8) == 0u8 { true -> 42u8, _ -> 1u8 }
+}

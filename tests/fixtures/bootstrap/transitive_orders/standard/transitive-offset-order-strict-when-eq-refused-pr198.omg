@@ -1,0 +1,16 @@
+
+machine bad_strict_index(
+    methods: @[u64],
+    method_index: u64,
+    out_owners: @mutable [u64],
+    raw_end: u64
+)
+    requires out_owners.length >= 1u64
+    requires methods.length <= out_owners.length - 1u64
+    requires method_index <= methods.length
+    requires raw_end >= 1u64 && raw_end - 1u64 <= method_index
+{
+    out_owners[raw_end] = 1u64;
+}
+
+public machine main() -> u8 { 42u8 }

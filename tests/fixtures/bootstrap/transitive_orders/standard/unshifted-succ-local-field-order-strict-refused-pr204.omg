@@ -1,0 +1,23 @@
+
+data Tbl {
+    pkg_count: u64;
+    root_idx: u64;
+}
+
+machine need_strict(table: @Tbl, count: u64) -> u64
+    requires table.pkg_count <= 64u64 && count < table.pkg_count
+{
+    count
+}
+
+machine caller(table: @Tbl, count: u64) -> u64
+    requires table.pkg_count <= 64u64 && count <= table.pkg_count
+{
+    let next_count: u64 = count + 1u64;
+    match next_count > table.pkg_count {
+        true -> 0u64,
+        _ -> need_strict(table, next_count)
+    }
+}
+
+public machine main() -> u8 { 42u8 }

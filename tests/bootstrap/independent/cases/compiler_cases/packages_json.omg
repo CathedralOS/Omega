@@ -1,0 +1,1271 @@
+use buffer.omg as buf;
+use packages_json_syntax.omg as pjs;
+use sources.omg as src;
+use wire.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/numeric/numeric_conversion.omg as convert;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+// Loads `packages.json` trees into `PacketEncoder`, matching `compiler_cases.py:package_sources`.
+const LOCAL_SRC_STRIDE: u64 = 24u64;
+
+data LocalSourcesTable [linear] {
+    paths_buf: |buf|::ByteBuffer;
+    records_buf: |buf|::ByteBuffer;
+}
+
+data LocalScanOutcome {
+    case Ok(table: LocalSourcesTable);
+    case Failed;
+}
+
+data LocalStepOutcome {
+    case Ok(table: LocalSourcesTable);
+    case Failed(table: LocalSourcesTable);
+}
+
+public data PopulateOutcome {
+    case Ok(encoder: |wire|::PacketEncoder, entry_unit: u32);
+    case Failed(encoder: |wire|::PacketEncoder);
+}
+
+machine local_sources_close(
+    table: LocalSourcesTable
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let { paths_buf, records_buf } = move table;
+    |buf|::buffer_close(move paths_buf);
+    |buf|::buffer_close(move records_buf);
+}
+
+data LocalWorkOutcome {
+    case Ok(queue_bytes: |buf|::ByteBuffer, table: LocalSourcesTable);
+    case Failed(queue_bytes: |buf|::ByteBuffer, table: LocalSourcesTable);
+}
+
+data QueueDecodeOutcome {
+    case Ok(next_cursor: u64, ready_fs: |buf|::ByteBuffer, ready_rel: |buf|::ByteBuffer);
+    case Failed(ready_fs: |buf|::ByteBuffer, ready_rel: |buf|::ByteBuffer);
+}
+
+machine collect_local_sources(
+    case_dir: @[u8]
+) -> LocalScanOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration
+    crashes? Trap
+    crashes? Abort {
+    transition |buf|::buffer_open(4096u64) {
+        |buf|::BufferOpenOutcome::Failed -> LocalScanOutcome::Failed,
+        |buf|::BufferOpenOutcome::Ok { buffer as paths_buf } -> {
+            transition |buf|::buffer_open(4096u64) {
+                |buf|::BufferOpenOutcome::Failed -> {
+                    |buf|::buffer_close(move paths_buf);
+                    LocalScanOutcome::Failed
+                },
+                |buf|::BufferOpenOutcome::Ok { buffer as records_buf } -> {
+                    let init_table: LocalSourcesTable = LocalSourcesTable { paths_buf: move paths_buf, records_buf: move records_buf };
+                    transition |buf|::buffer_open(4096u64) {
+                        |buf|::BufferOpenOutcome::Failed -> {
+                            local_sources_close(move init_table);
+                            LocalScanOutcome::Failed
+                        },
+                        |buf|::BufferOpenOutcome::Ok { buffer as queue_buf } ->
+                            match enqueue_dir(move queue_buf, case_dir, "") {
+                                |buf|::BufferGrowOutcome::Failed { buffer as kept_queue } -> {
+                                    |buf|::buffer_close(move kept_queue);
+                                    local_sources_close(move init_table);
+                                    LocalScanOutcome::Failed
+                                },
+                                |buf|::BufferGrowOutcome::Ok { buffer as seeded_queue } -> {
+                                    let scanned: LocalStepOutcome = blocks? process_queue(0u64, move seeded_queue, move init_table);
+                                    transition scanned {
+                                        LocalStepOutcome::Failed { table } -> {
+                                            local_sources_close(move table);
+                                            LocalScanOutcome::Failed
+                                        },
+                                        LocalStepOutcome::Ok { table } -> LocalScanOutcome::Ok { table: move table }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine enqueue_dir(
+        queue_bytes: |buf|::ByteBuffer,
+        fs_dir: @[u8],
+        rel_prefix: @[u8]
+    ) -> |buf|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |buf|::buffer_push_u64_le(move queue_bytes, fs_dir.length) {
+            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |buf|::BufferGrowOutcome::Ok { buffer as step_fs_len } ->
+                match |buf|::buffer_push_slice(move step_fs_len, fs_dir) {
+                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |buf|::BufferGrowOutcome::Ok { buffer as step_fs_bytes } ->
+                        match |buf|::buffer_push_u64_le(move step_fs_bytes, rel_prefix.length) {
+                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |buf|::BufferGrowOutcome::Ok { buffer as step_rel_len } -> |buf|::buffer_push_slice(move step_rel_len, rel_prefix)
+                        }
+                }
+        }
+    }
+
+    machine push_local_record(
+        table: LocalSourcesTable,
+        rel_path: @[u8]
+    ) -> LocalStepOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let { paths_buf, records_buf } = move table;
+        let start_offset: u64 = paths_buf.length;
+        transition |buf|::buffer_push_slice(move paths_buf, rel_path) {
+            |buf|::BufferGrowOutcome::Failed { buffer as kept_paths } ->
+                LocalStepOutcome::Failed {
+                    table: LocalSourcesTable { paths_buf: move kept_paths, records_buf: move records_buf }
+                },
+            |buf|::BufferGrowOutcome::Ok { buffer as next_paths } ->
+                match |pjs|::push_u64_pair(move records_buf, start_offset, rel_path.length) {
+                    |buf|::BufferGrowOutcome::Failed { buffer as kept_records } ->
+                        LocalStepOutcome::Failed {
+                            table: LocalSourcesTable { paths_buf: move next_paths, records_buf: move kept_records }
+                        },
+                    |buf|::BufferGrowOutcome::Ok { buffer as rec_step } ->
+                        match |buf|::buffer_push_u64_le(move rec_step, 0u64) {
+                            |buf|::BufferGrowOutcome::Failed { buffer as kept_records } ->
+                                LocalStepOutcome::Failed {
+                                    table: LocalSourcesTable { paths_buf: move next_paths, records_buf: move kept_records }
+                                },
+                            |buf|::BufferGrowOutcome::Ok { buffer as next_records } ->
+                                LocalStepOutcome::Ok {
+                                    table: LocalSourcesTable { paths_buf: move next_paths, records_buf: move next_records }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine process_queue(
+        cursor: u64,
+        queue_bytes: |buf|::ByteBuffer,
+        table: LocalSourcesTable
+    ) -> LocalStepOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration
+        crashes? Trap
+        crashes? Abort {
+        transition cursor < queue_bytes.length {
+            false -> {
+                |buf|::buffer_close(move queue_bytes);
+                LocalStepOutcome::Ok { table: move table }
+            },
+            true -> {
+                transition |buf|::buffer_open(4096u64) {
+                    |buf|::BufferOpenOutcome::Failed -> {
+                        |buf|::buffer_close(move queue_bytes);
+                        LocalStepOutcome::Failed { table: move table }
+                    },
+                    |buf|::BufferOpenOutcome::Ok { buffer as current_fs_buffer } -> {
+                        transition |buf|::buffer_open(1024u64) {
+                            |buf|::BufferOpenOutcome::Failed -> {
+                                |buf|::buffer_close(move current_fs_buffer);
+                                |buf|::buffer_close(move queue_bytes);
+                                LocalStepOutcome::Failed { table: move table }
+                            },
+                            |buf|::BufferOpenOutcome::Ok { buffer as current_rel_buffer } -> {
+                                transition decode_queue_entry(@queue_bytes, cursor, move current_fs_buffer, move current_rel_buffer) {
+                                    QueueDecodeOutcome::Failed { ready_fs as kept_fs, ready_rel as kept_rel } -> {
+                                        |buf|::buffer_close(move kept_fs);
+                                        |buf|::buffer_close(move kept_rel);
+                                        |buf|::buffer_close(move queue_bytes);
+                                        LocalStepOutcome::Failed { table: move table }
+                                    },
+                                    QueueDecodeOutcome::Ok { next_cursor, ready_fs, ready_rel } -> {
+                                        let step_outcome: LocalWorkOutcome = blocks? run_decoded_dir(@ready_fs, @ready_rel, move queue_bytes, move table);
+                                        |buf|::buffer_close(move ready_fs);
+                                        |buf|::buffer_close(move ready_rel);
+                                        transition step_outcome {
+                                            LocalWorkOutcome::Failed { queue_bytes as kept_queue, table as kept_table } -> {
+                                                |buf|::buffer_close(move kept_queue);
+                                                LocalStepOutcome::Failed { table: move kept_table }
+                                            },
+                                            LocalWorkOutcome::Ok { queue_bytes as next_queue, table as next_table } ->
+                                                blocks? process_queue(next_cursor, move next_queue, move next_table)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine decode_queue_entry(
+        queue_bytes: @|buf|::ByteBuffer,
+        cursor: u64,
+        current_fs_buffer: |buf|::ByteBuffer,
+        current_rel_buffer: |buf|::ByteBuffer
+    ) -> QueueDecodeOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let queue_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@queue_bytes.run);
+        transition queue_bytes.length <= queue_raw.length && cursor <= queue_bytes.length && queue_bytes.length - cursor >= 8u64 && cursor <= 1000000000u64 {
+            false -> QueueDecodeOutcome::Failed {
+                    ready_fs: move current_fs_buffer,
+                    ready_rel: move current_rel_buffer
+                },
+            true -> {
+                let q_slice: @[u8] = @queue_raw[0..queue_bytes.length];
+                let fs_len: u64 = |buf|::read_u64_le(q_slice, cursor);
+                let fs_start: u64 = cursor + 8u64;
+                transition fs_start <= q_slice.length && fs_len <= q_slice.length - fs_start && fs_len <= 1000000u64 {
+                    false -> QueueDecodeOutcome::Failed {
+                            ready_fs: move current_fs_buffer,
+                            ready_rel: move current_rel_buffer
+                        },
+                    true -> {
+                        let fs_end: u64 = fs_start + fs_len;
+                        transition fs_end <= q_slice.length && q_slice.length - fs_end >= 8u64 && fs_end <= 1000000000u64 {
+                            false -> QueueDecodeOutcome::Failed {
+                                    ready_fs: move current_fs_buffer,
+                                    ready_rel: move current_rel_buffer
+                                },
+                            true -> {
+                                let rel_len: u64 = |buf|::read_u64_le(q_slice, fs_end);
+                                let rel_start: u64 = fs_end + 8u64;
+                                transition rel_start <= q_slice.length && rel_len <= q_slice.length - rel_start && rel_len <= 1000000u64 {
+                                    false -> QueueDecodeOutcome::Failed {
+                                            ready_fs: move current_fs_buffer,
+                                            ready_rel: move current_rel_buffer
+                                        },
+                                    true -> {
+                                        let next_cursor: u64 = rel_start + rel_len;
+                                        let fs_bytes: @[u8] = @q_slice[fs_start..fs_end];
+                                        let rel_bytes: @[u8] = @q_slice[rel_start..next_cursor];
+                                        transition |buf|::buffer_push_slice(move current_fs_buffer, fs_bytes) {
+                                            |buf|::BufferGrowOutcome::Failed { buffer as kept_fs } ->
+                                                QueueDecodeOutcome::Failed { ready_fs: move kept_fs, ready_rel: move current_rel_buffer },
+                                            |buf|::BufferGrowOutcome::Ok { buffer as ready_fs } ->
+                                                match |buf|::buffer_push_slice(move current_rel_buffer, rel_bytes) {
+                                                    |buf|::BufferGrowOutcome::Failed { buffer as kept_rel } ->
+                                                        QueueDecodeOutcome::Failed { ready_fs: move ready_fs, ready_rel: move kept_rel },
+                                                    |buf|::BufferGrowOutcome::Ok { buffer as ready_rel } ->
+                                                        QueueDecodeOutcome::Ok {
+                                                            next_cursor: next_cursor,
+                                                            ready_fs: move ready_fs,
+                                                            ready_rel: move ready_rel
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_decoded_dir(
+        ready_fs: @|buf|::ByteBuffer,
+        ready_rel: @|buf|::ByteBuffer,
+        queue_bytes: |buf|::ByteBuffer,
+        table: LocalSourcesTable
+    ) -> LocalWorkOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration
+        crashes? Trap
+        crashes? Abort {
+        let fs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready_fs.run);
+        let rel_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready_rel.run);
+        transition ready_fs.length <= fs_raw.length && ready_rel.length <= rel_raw.length {
+            false -> LocalWorkOutcome::Failed { queue_bytes: move queue_bytes, table: move table },
+            true -> blocks? scan_one_dir(@fs_raw[0..ready_fs.length], @rel_raw[0..ready_rel.length], move queue_bytes, move table)
+        }
+    }
+
+    machine scan_one_dir(
+        fs_dir: @[u8],
+        rel_prefix: @[u8],
+        queue_bytes: |buf|::ByteBuffer,
+        table: LocalSourcesTable
+    ) -> LocalWorkOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_obs|::no_nul(fs_dir) {
+            false -> LocalWorkOutcome::Failed { queue_bytes: move queue_bytes, table: move table },
+            true -> blocks? open_and_walk_dir(fs_dir, rel_prefix, move queue_bytes, move table)
+        }
+    }
+
+    machine open_and_walk_dir(
+        fs_dir: @[u8],
+        rel_prefix: @[u8],
+        queue_bytes: |buf|::ByteBuffer,
+        table: LocalSourcesTable
+    ) -> LocalWorkOutcome
+        requires |byte_obs|::no_nul(fs_dir)
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? |fs|::Filesystem::open_dir(fs_dir as + |paths|::Path) {
+            |fs|::OpenDirResult::Error { .. } -> LocalWorkOutcome::Failed { queue_bytes: move queue_bytes, table: move table },
+            |fs|::OpenDirResult::Ok { directory } -> {
+                mutable dir_handle: |fs|::ReadDir = move directory;
+                let walk_res: LocalWorkOutcome = blocks? walk_entries(fs_dir, rel_prefix, @mutable dir_handle, move queue_bytes, move table);
+                _ = blocks? |fs|::Filesystem::close_dir(move dir_handle);
+                walk_res
+            }
+        }
+    }
+
+    machine walk_entries(
+        fs_dir: @[u8],
+        rel_prefix: @[u8],
+        directory: @mutable |fs|::ReadDir,
+        queue_bytes: |buf|::ByteBuffer,
+        table: LocalSourcesTable
+    ) -> LocalWorkOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? |fs|::Filesystem::read_dir_next(directory) {
+            |fs|::DirEntryResult::Error { .. } -> LocalWorkOutcome::Failed { queue_bytes: move queue_bytes, table: move table },
+            |fs|::DirEntryResult::End -> LocalWorkOutcome::Ok { queue_bytes: move queue_bytes, table: move table },
+            |fs|::DirEntryResult::Ok { entry } -> {
+                let name_len: u64 = entry.name_len;
+                transition name_len <= 765u64 {
+                    false -> LocalWorkOutcome::Failed { queue_bytes: move queue_bytes, table: move table },
+                    true -> {
+                        let entry_name: @[u8] = @entry.name[0..name_len];
+                        let skip: bool = |buf|::bytes_equal(entry_name, ".") || |buf|::bytes_equal(entry_name, "..");
+                        transition skip {
+                            true -> blocks? walk_entries(fs_dir, rel_prefix, directory, move queue_bytes, move table),
+                            false -> {
+                                transition |buf|::buffer_open(512u64) {
+                                    |buf|::BufferOpenOutcome::Failed -> LocalWorkOutcome::Failed { queue_bytes: move queue_bytes, table: move table },
+                                    |buf|::BufferOpenOutcome::Ok { buffer as rel_buf } -> {
+                                        transition build_rel_path(rel_prefix, entry_name, move rel_buf) {
+                                            |buf|::BufferGrowOutcome::Failed { buffer as kept_rel } -> {
+                                                |buf|::buffer_close(move kept_rel);
+                                                LocalWorkOutcome::Failed { queue_bytes: move queue_bytes, table: move table }
+                                            },
+                                            |buf|::BufferGrowOutcome::Ok { buffer as full_rel_buf } -> {
+                                                transition entry.is_dir {
+                                                    true -> {
+                                                        let pushed: LocalWorkOutcome = blocks? push_subdir_to_queue(
+                                                            fs_dir,
+                                                            entry_name,
+                                                            @full_rel_buf,
+                                                            move queue_bytes,
+                                                            move table
+                                                        );
+                                                        |buf|::buffer_close(move full_rel_buf);
+                                                        transition pushed {
+                                                            LocalWorkOutcome::Failed { queue_bytes as kept_queue, table as kept_table } ->
+                                                                LocalWorkOutcome::Failed { queue_bytes: move kept_queue, table: move kept_table },
+                                                            LocalWorkOutcome::Ok { queue_bytes as next_queue, table as next_table } ->
+                                                                blocks? walk_entries(fs_dir, rel_prefix, directory, move next_queue, move next_table)
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        transition |buf|::bytes_ends_with(entry_name, ".omg") {
+                                                            false -> {
+                                                                |buf|::buffer_close(move full_rel_buf);
+                                                                blocks? walk_entries(fs_dir, rel_prefix, directory, move queue_bytes, move table)
+                                                            },
+                                                            true -> {
+                                                                let recorded: LocalStepOutcome = push_from_rel_buf(@full_rel_buf, move table);
+                                                                |buf|::buffer_close(move full_rel_buf);
+                                                                transition recorded {
+                                                                    LocalStepOutcome::Failed { table as next_table } ->
+                                                                        LocalWorkOutcome::Failed { queue_bytes: move queue_bytes, table: move next_table },
+                                                                    LocalStepOutcome::Ok { table as next_table } ->
+                                                                        blocks? walk_entries(fs_dir, rel_prefix, directory, move queue_bytes, move next_table)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_rel_path(
+        rel_prefix: @[u8],
+        entry_name: @[u8],
+        rel_buf: |buf|::ByteBuffer
+    ) -> |buf|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition rel_prefix.length > 0u64 {
+            false -> |buf|::buffer_push_slice(move rel_buf, entry_name),
+            true ->
+                match |buf|::buffer_push_slice(move rel_buf, rel_prefix) {
+                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |buf|::BufferGrowOutcome::Ok { buffer as with_prefix } ->
+                        match |buf|::buffer_push_byte(move with_prefix, 47u8) {
+                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |buf|::BufferGrowOutcome::Ok { buffer as with_slash } -> |buf|::buffer_push_slice(move with_slash, entry_name)
+                        }
+                }
+        }
+    }
+
+    machine push_from_rel_buf(
+        full_rel_buf: @|buf|::ByteBuffer,
+        table: LocalSourcesTable
+    ) -> LocalStepOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let rel_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_rel_buf.run);
+        transition full_rel_buf.length <= rel_raw.length {
+            false -> LocalStepOutcome::Failed { table: move table },
+            true -> push_local_record(move table, @rel_raw[0..full_rel_buf.length])
+        }
+    }
+
+    machine push_subdir_to_queue(
+        fs_dir: @[u8],
+        entry_name: @[u8],
+        full_rel_buf: @|buf|::ByteBuffer,
+        queue_bytes: |buf|::ByteBuffer,
+        table: LocalSourcesTable
+    ) -> LocalWorkOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let rel_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_rel_buf.run);
+        transition full_rel_buf.length <= rel_raw.length {
+            false -> LocalWorkOutcome::Failed { queue_bytes: move queue_bytes, table: move table },
+            true ->
+                match |buf|::buffer_open(1024u64) {
+                    |buf|::BufferOpenOutcome::Failed -> LocalWorkOutcome::Failed { queue_bytes: move queue_bytes, table: move table },
+                    |buf|::BufferOpenOutcome::Ok { buffer as child_buf } ->
+                        match |src|::join_path(fs_dir, entry_name, move child_buf) {
+                            |buf|::BufferGrowOutcome::Failed { buffer as kept_child } -> {
+                                |buf|::buffer_close(move kept_child);
+                                LocalWorkOutcome::Failed { queue_bytes: move queue_bytes, table: move table }
+                            },
+                            |buf|::BufferGrowOutcome::Ok { buffer as child_dir } -> {
+                                let enqueued: |buf|::BufferGrowOutcome = enqueue_from_child_buf(@child_dir, @rel_raw[0..full_rel_buf.length], move queue_bytes);
+                                |buf|::buffer_close(move child_dir);
+                                transition enqueued {
+                                    |buf|::BufferGrowOutcome::Failed { buffer as kept_queue } ->
+                                        LocalWorkOutcome::Failed { queue_bytes: move kept_queue, table: move table },
+                                    |buf|::BufferGrowOutcome::Ok { buffer as next_queue } ->
+                                        LocalWorkOutcome::Ok { queue_bytes: move next_queue, table: move table }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine enqueue_from_child_buf(
+        child_dir: @|buf|::ByteBuffer,
+        full_rel: @[u8],
+        queue_bytes: |buf|::ByteBuffer
+    ) -> |buf|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let child_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@child_dir.run);
+        transition child_dir.length <= child_raw.length {
+            false -> |buf|::BufferGrowOutcome::Failed { buffer: move queue_bytes },
+            true -> enqueue_dir(move queue_bytes, @child_raw[0..child_dir.length], full_rel)
+        }
+    }
+}
+
+machine mark_local_source_matched(
+    table: @mutable LocalSourcesTable,
+    pkg_name: @[u8],
+    fname: @[u8]
+) -> bool
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buf|::buffer_open(512u64) {
+        |buf|::BufferOpenOutcome::Failed -> false,
+        |buf|::BufferOpenOutcome::Ok { buffer as rel_buf } -> {
+            transition build_normalized_rel(pkg_name, fname, move rel_buf) {
+                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                    |buf|::buffer_close(move kept_buffer);
+                    false
+                },
+                |buf|::BufferGrowOutcome::Ok { buffer as full_rel } -> {
+                    let marked: bool = apply_match_on_table(@full_rel, table);
+                    |buf|::buffer_close(move full_rel);
+                    marked
+                }
+            }
+        }
+    }
+
+    machine build_normalized_rel(
+        pkg_name: @[u8],
+        fname: @[u8],
+        rel_buf: |buf|::ByteBuffer
+    ) -> |buf|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |buf|::buffer_push_slice(move rel_buf, pkg_name) {
+            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |buf|::BufferGrowOutcome::Ok { buffer as with_pkg } ->
+                match |buf|::buffer_push_byte(move with_pkg, 47u8) {
+                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |buf|::BufferGrowOutcome::Ok { buffer as with_slash } -> push_normalized(move with_slash, fname, 0u64)
+                }
+        }
+    }
+
+    machine apply_match_on_table(
+        full_rel: @|buf|::ByteBuffer,
+        table: @mutable LocalSourcesTable
+    ) -> bool
+        reaches none {
+        let full_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_rel.run);
+        transition full_rel.length <= full_raw.length {
+            false -> false,
+            true -> {
+                let count: u64 = table.records_buf.length / LOCAL_SRC_STRIDE;
+                mark_matching_slots(@full_raw[0..full_rel.length], @table.paths_buf, @mutable table.records_buf, 0u64, count);
+                true
+            }
+        }
+    }
+
+    machine push_normalized(
+        buffer: |buf|::ByteBuffer,
+        fname: @[u8],
+        index: u64
+    ) -> |buf|::BufferGrowOutcome
+        requires index <= fname.length
+        terminates by fname.length - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition index < fname.length {
+            false -> |buf|::BufferGrowOutcome::Ok { buffer: move buffer },
+            true -> {
+                let raw_byte: u8 = fname[index];
+                let out_byte: u8 = match raw_byte == 92u8 {
+                    true -> 47u8,
+                    false -> raw_byte
+                };
+                match |buf|::buffer_push_byte(move buffer, out_byte) {
+                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |buf|::BufferGrowOutcome::Ok { buffer as next_buf } -> push_normalized(move next_buf, fname, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine slot_matches_rel(
+        target_rel: @[u8],
+        paths_buf: @|buf|::ByteBuffer,
+        records_buf: @|buf|::ByteBuffer,
+        slot: u64
+    ) -> bool
+        reaches none {
+        let paths_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@paths_buf.run);
+        let recs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@records_buf.run);
+        transition paths_buf.length <= paths_raw.length && records_buf.length <= recs_raw.length && slot <= 1000000000u64 {
+            false -> false,
+            true -> {
+                let paths_slice: @[u8] = @paths_raw[0..paths_buf.length];
+                let recs_slice: @[u8] = @recs_raw[0..records_buf.length];
+                let base: u64 = slot * LOCAL_SRC_STRIDE;
+                transition recs_slice.length >= LOCAL_SRC_STRIDE && base <= recs_slice.length - LOCAL_SRC_STRIDE {
+                    false -> false,
+                    true -> {
+                        let path_start: u64 = |buf|::read_u64_le(recs_slice, base);
+                        let path_len: u64 = |buf|::read_u64_le(recs_slice, base + 8u64);
+                        transition path_start <= paths_slice.length && path_len <= paths_slice.length - path_start && path_start <= 1000000000u64
+                                && path_len <= 1000000u64 {
+                            false -> false,
+                            true -> |buf|::bytes_equal(@paths_slice[path_start..path_start + path_len], target_rel)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine mark_matching_slots(
+        target_rel: @[u8],
+        paths_buf: @|buf|::ByteBuffer,
+        records_buf: @mutable |buf|::ByteBuffer,
+        slot: u64,
+        count: u64
+    )
+        requires slot <= count
+        terminates by count - slot
+        reaches none {
+        transition slot < count {
+            false -> {},
+            true -> {
+                match slot_matches_rel(target_rel, paths_buf, records_buf, slot) {
+                    true ->
+                        match slot <= 1000000000u64 {
+                            true -> {
+                                let base: u64 = slot * LOCAL_SRC_STRIDE;
+                                _ = |buf|::buffer_write_u64_le_at(records_buf, base + 16u64, 1u64);
+                            },
+                            false -> {}
+                        },
+                    false -> {}
+                };
+                mark_matching_slots(target_rel, paths_buf, records_buf, slot + 1u64, count)
+            }
+        }
+    }
+}
+
+machine all_local_sources_matched(
+    table: @LocalSourcesTable
+) -> bool
+    reaches none {
+    let recs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@table.records_buf.run);
+    transition table.records_buf.length <= recs_raw.length {
+        false -> false,
+        true -> {
+            let recs_slice: @[u8] = @recs_raw[0..table.records_buf.length];
+            let count: u64 = recs_slice.length / LOCAL_SRC_STRIDE;
+            check_slot(recs_slice, 0u64, count)
+        }
+    }
+
+    machine check_slot(
+        recs_slice: @[u8],
+        slot: u64,
+        count: u64
+    ) -> bool
+        requires slot <= count
+        terminates by count - slot
+        reaches none {
+        transition slot < count {
+            false -> true,
+            true -> {
+                transition slot <= 1000000000u64 && recs_slice.length >= LOCAL_SRC_STRIDE {
+                    false -> false,
+                    true -> {
+                        let base: u64 = slot * LOCAL_SRC_STRIDE;
+                        transition base <= recs_slice.length - LOCAL_SRC_STRIDE && base <= recs_slice.length - 24u64 {
+                            false -> false,
+                            true ->
+                                match |buf|::read_u64_le(recs_slice, base + 16u64) != 0u64 {
+                                    true -> check_slot(recs_slice, slot + 1u64, count),
+                                    false -> false
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine load_packages_json_into_encoder(
+    root: @[u8],
+    case_dir: @[u8],
+    json_bytes: @[u8],
+    encoder: |wire|::PacketEncoder
+) -> PopulateOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration
+    crashes? Trap
+    crashes? Abort {
+    transition |pjs|::parsed_open() {
+        |pjs|::ParseOpenOutcome::Failed -> PopulateOutcome::Failed { encoder: move encoder },
+        |pjs|::ParseOpenOutcome::Ok { parsed } -> {
+            let parse_cursor: |pjs|::JsonCursor = |pjs|::parse_all_packages(json_bytes, move parsed);
+            let { ok, pos as _, parsed as ready_parsed } = move parse_cursor;
+            transition ok && |pjs|::validate_parsed_packages(@ready_parsed) {
+                false -> {
+                    |pjs|::parsed_close(move ready_parsed);
+                    PopulateOutcome::Failed { encoder: move encoder }
+                },
+                true -> {
+                    let res: PopulateOutcome = blocks? populate_encoder(root, case_dir, @ready_parsed, move encoder);
+                    |pjs|::parsed_close(move ready_parsed);
+                    res
+                }
+            }
+        }
+    }
+
+    machine populate_encoder(
+        root: @[u8],
+        case_dir: @[u8],
+        parsed: @|pjs|::ParsedPackagesJson,
+        encoder: |wire|::PacketEncoder
+    ) -> PopulateOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration
+        crashes? Trap
+        crashes? Abort {
+        let pkg_count: u64 = |pjs|::parsed_record_count(parsed);
+        let strs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@parsed.strs.run);
+        transition pkg_count > 0u64 && parsed.strs.length <= strs_raw.length {
+            false -> PopulateOutcome::Failed { encoder: move encoder },
+            true -> {
+                let strs: @[u8] = @strs_raw[0..parsed.strs.length];
+                let local_scan: LocalScanOutcome = blocks? collect_local_sources(case_dir);
+                transition local_scan {
+                    LocalScanOutcome::Failed -> PopulateOutcome::Failed { encoder: move encoder },
+                    LocalScanOutcome::Ok { table as initial_local } -> {
+                        mutable local_table: LocalSourcesTable = move initial_local;
+                        let after_pkgs_outcome: PopulateOutcome = add_pkgs(parsed, strs, 0u64, pkg_count, move encoder);
+                        transition after_pkgs_outcome {
+                            PopulateOutcome::Failed { encoder as kept_encoder } -> {
+                                local_sources_close(move local_table);
+                                PopulateOutcome::Failed { encoder: move kept_encoder }
+                            },
+                            PopulateOutcome::Ok { encoder as after_pkgs, entry_unit as _ } -> {
+                                let after_edges_outcome: PopulateOutcome = add_edges(parsed, strs, 0u64, pkg_count, move after_pkgs);
+                                transition after_edges_outcome {
+                                    PopulateOutcome::Failed { encoder as kept_encoder } -> {
+                                        local_sources_close(move local_table);
+                                        PopulateOutcome::Failed { encoder: move kept_encoder }
+                                    },
+                                    PopulateOutcome::Ok { encoder as after_edges, entry_unit as _ } -> {
+                                        let units_outcome: PopulateOutcome = blocks? add_units(
+                                            root,
+                                            case_dir,
+                                            parsed,
+                                            strs,
+                                            @mutable local_table,
+                                            0u64,
+                                            pkg_count,
+                                            move after_edges,
+                                            0u32,
+                                            0u64
+                                        );
+                                        local_sources_close(move local_table);
+                                        units_outcome
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine add_pkgs(
+        parsed: @|pjs|::ParsedPackagesJson,
+        strs: @[u8],
+        index: u64,
+        count: u64,
+        encoder: |wire|::PacketEncoder
+    ) -> PopulateOutcome
+        requires index <= count
+        terminates by count - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition index < count {
+            false -> PopulateOutcome::Ok { encoder: move encoder, entry_unit: 0u32 },
+            true -> {
+                let record: |pjs|::PackageJsonRecord = |pjs|::parsed_record_get(parsed, index);
+                transition record.name_start <= strs.length && record.name_len <= strs.length - record.name_start {
+                    false -> PopulateOutcome::Failed { encoder: move encoder },
+                    true ->
+                        match |wire|::encoder_add_package(move encoder, @strs[record.name_start..record.name_start + record.name_len], record.role) {
+                            |wire|::AddRowOutcome::Failed { encoder as kept_encoder } -> PopulateOutcome::Failed { encoder: move kept_encoder },
+                            |wire|::AddRowOutcome::Ok { encoder as next_enc, index as _ } -> add_pkgs(parsed, strs, index + 1u64, count, move next_enc)
+                        }
+                }
+            }
+        }
+    }
+
+    machine add_edges(
+        parsed: @|pjs|::ParsedPackagesJson,
+        strs: @[u8],
+        pkg_index: u64,
+        pkg_count: u64,
+        encoder: |wire|::PacketEncoder
+    ) -> PopulateOutcome
+        requires pkg_index <= pkg_count
+        terminates by pkg_count - pkg_index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let uses_total: u64 = |pjs|::parsed_uses_count(parsed);
+        transition pkg_index < pkg_count {
+            false -> PopulateOutcome::Ok { encoder: move encoder, entry_unit: 0u32 },
+            true -> {
+                let record: |pjs|::PackageJsonRecord = |pjs|::parsed_record_get(parsed, pkg_index);
+                transition pkg_index <= 4294967295u64 && record.uses_first <= uses_total && record.uses_count <= uses_total - record.uses_first {
+                    false -> PopulateOutcome::Failed { encoder: move encoder },
+                    true -> {
+                        let owner_u32: u32 = |convert|::narrow_u64_to_u32_wrapping(pkg_index);
+                        let res: PopulateOutcome = add_pkg_edges(
+                            parsed,
+                            strs,
+                            pkg_count,
+                            owner_u32,
+                            record.uses_first,
+                            record.uses_first + record.uses_count,
+                            move encoder
+                        );
+                        transition res {
+                            PopulateOutcome::Failed { encoder as kept_encoder } -> PopulateOutcome::Failed { encoder: move kept_encoder },
+                            PopulateOutcome::Ok { encoder as next_enc, entry_unit as _ } -> add_edges(parsed, strs, pkg_index + 1u64, pkg_count, move next_enc)
+                        }
+                    }
+                }
+            }
+        }
+
+        machine add_pkg_edges(
+            parsed: @|pjs|::ParsedPackagesJson,
+            strs: @[u8],
+            pkg_count: u64,
+            owner: u32,
+            use_idx: u64,
+            use_end: u64,
+            encoder: |wire|::PacketEncoder
+        ) -> PopulateOutcome
+            requires use_idx <= use_end
+            terminates by use_end - use_idx
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition use_idx < use_end {
+                false -> PopulateOutcome::Ok { encoder: move encoder, entry_unit: 0u32 },
+                true -> {
+                    let use_item: |pjs|::PackageUseItem = |pjs|::parsed_use_get(parsed, use_idx);
+                    transition use_item.pkg_start <= strs.length && use_item.pkg_len <= strs.length - use_item.pkg_start && use_item.alias_start <= strs.length
+                            && use_item.alias_len <= strs.length - use_item.alias_start {
+                        false -> PopulateOutcome::Failed { encoder: move encoder },
+                        true -> {
+                            let target_name: @[u8] = @strs[use_item.pkg_start..use_item.pkg_start + use_item.pkg_len];
+                            let alias_name: @[u8] = @strs[use_item.alias_start..use_item.alias_start + use_item.alias_len];
+                            let target_idx: u64 = |pjs|::find_pkg_index(parsed, strs, target_name, 0u64, pkg_count);
+                            transition target_idx < pkg_count && target_idx <= 4294967295u64 && alias_name.length > 0u64 {
+                                false -> PopulateOutcome::Failed { encoder: move encoder },
+                                true -> {
+                                    let target_u32: u32 = |convert|::narrow_u64_to_u32_wrapping(target_idx);
+                                    match |wire|::encoder_add_edge(move encoder, owner, target_u32, alias_name) {
+                                        |wire|::EncodeOutcome::Failed { encoder as kept_encoder } -> PopulateOutcome::Failed { encoder: move kept_encoder },
+                                        |wire|::EncodeOutcome::Ok { encoder as next_enc } ->
+                                            add_pkg_edges(parsed, strs, pkg_count, owner, use_idx + 1u64, use_end, move next_enc)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine add_units(
+        root: @[u8],
+        case_dir: @[u8],
+        parsed: @|pjs|::ParsedPackagesJson,
+        strs: @[u8],
+        local_table: @mutable LocalSourcesTable,
+        pkg_index: u64,
+        pkg_count: u64,
+        encoder: |wire|::PacketEncoder,
+        entry_unit: u32,
+        total_units: u64
+    ) -> PopulateOutcome
+        requires pkg_index <= pkg_count
+        terminates?
+        blocks?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort {
+        let files_total: u64 = |pjs|::parsed_files_count(parsed);
+        transition pkg_index < pkg_count {
+            false -> {
+                transition total_units > 0u64 && all_local_sources_matched(local_table) {
+                    true -> PopulateOutcome::Ok { encoder: move encoder, entry_unit: entry_unit },
+                    false -> PopulateOutcome::Failed { encoder: move encoder }
+                }
+            },
+            true -> {
+                let record: |pjs|::PackageJsonRecord = |pjs|::parsed_record_get(parsed, pkg_index);
+                let bounds_ok: bool = record.name_start <= strs.length && record.name_len <= strs.length - record.name_start && record.root_start <= strs.length
+                    && record.root_len <= strs.length - record.root_start && record.entry_start <= strs.length && record.entry_len <= strs.length - record.entry_start
+                    && pkg_index <= 4294967295u64 && record.files_first <= files_total && record.files_count <= files_total - record.files_first
+                    && total_units <= 1000000000u64 && record.files_count <= 1000000000u64;
+                transition bounds_ok {
+                    false -> PopulateOutcome::Failed { encoder: move encoder },
+                    true -> {
+                        let pname: @[u8] = @strs[record.name_start..record.name_start + record.name_len];
+                        let proot: @[u8] = @strs[record.root_start..record.root_start + record.root_len];
+                        let pentry: @[u8] = @strs[record.entry_start..record.entry_start + record.entry_len];
+                        let owner_u32: u32 = |convert|::narrow_u64_to_u32_wrapping(pkg_index);
+                        let res: PopulateOutcome = blocks? add_pkg_files(
+                            root,
+                            case_dir,
+                            parsed,
+                            strs,
+                            local_table,
+                            owner_u32,
+                            pname,
+                            record.has_root,
+                            proot,
+                            record.has_entry,
+                            pentry,
+                            record.files_first,
+                            record.files_first + record.files_count,
+                            move encoder,
+                            entry_unit
+                        );
+                        transition res {
+                            PopulateOutcome::Failed { encoder as kept_encoder } -> PopulateOutcome::Failed { encoder: move kept_encoder },
+                            PopulateOutcome::Ok { encoder as next_enc, entry_unit as next_entry } ->
+                                blocks? add_units(
+                                    root,
+                                    case_dir,
+                                    parsed,
+                                    strs,
+                                    local_table,
+                                    pkg_index + 1u64,
+                                    pkg_count,
+                                    move next_enc,
+                                    next_entry,
+                                    total_units + record.files_count
+                                )
+                        }
+                    }
+                }
+            }
+        }
+
+        machine add_pkg_files(
+            root: @[u8],
+            case_dir: @[u8],
+            parsed: @|pjs|::ParsedPackagesJson,
+            strs: @[u8],
+            local_table: @mutable LocalSourcesTable,
+            owner: u32,
+            pkg_name: @[u8],
+            has_root: bool,
+            pkg_root: @[u8],
+            has_entry: bool,
+            entry_file: @[u8],
+            file_idx: u64,
+            file_end: u64,
+            encoder: |wire|::PacketEncoder,
+            entry_unit: u32
+        ) -> PopulateOutcome
+            requires file_idx <= file_end
+            terminates?
+            blocks?
+            reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery
+            crashes? Trap
+            crashes? Abort {
+            transition file_idx < file_end {
+                false -> PopulateOutcome::Ok { encoder: move encoder, entry_unit: entry_unit },
+                true -> {
+                    let file_item: |pjs|::PackageFileItem = |pjs|::parsed_file_get(parsed, file_idx);
+                    transition file_item.path_start <= strs.length && file_item.path_len <= strs.length - file_item.path_start {
+                        false -> PopulateOutcome::Failed { encoder: move encoder },
+                        true -> {
+                            let fname: @[u8] = @strs[file_item.path_start..file_item.path_start + file_item.path_len];
+                            transition |buf|::bytes_ends_with(fname, ".omg") {
+                                false -> PopulateOutcome::Failed { encoder: move encoder },
+                                true -> {
+                                    let loaded: |src|::ReadFileOutcome = blocks? read_unit_file(
+                                        root,
+                                        case_dir,
+                                        local_table,
+                                        pkg_name,
+                                        has_root,
+                                        pkg_root,
+                                        fname
+                                    );
+                                    transition loaded {
+                                        |src|::ReadFileOutcome::Failed { buffer as kept_buffer } -> {
+                                            |buf|::buffer_close(move kept_buffer);
+                                            PopulateOutcome::Failed { encoder: move encoder }
+                                        },
+                                        |src|::ReadFileOutcome::Ok { buffer as unit_buf } -> {
+                                            let unit_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@unit_buf.run);
+                                            transition unit_buf.length <= unit_raw.length {
+                                                false -> {
+                                                    |buf|::buffer_close(move unit_buf);
+                                                    PopulateOutcome::Failed { encoder: move encoder }
+                                                },
+                                                true -> {
+                                                    let add_res: |wire|::AddRowOutcome = |wire|::encoder_add_unit(
+                                                        move encoder,
+                                                        owner,
+                                                        @unit_raw[0..unit_buf.length],
+                                                        fname
+                                                    );
+                                                    |buf|::buffer_close(move unit_buf);
+                                                    transition add_res {
+                                                        |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                                            PopulateOutcome::Failed { encoder: move kept_encoder },
+                                                        |wire|::AddRowOutcome::Ok { encoder as next_enc, index as unit_index } -> {
+                                                            let updated_entry: u32 = match has_entry && |buf|::bytes_equal(fname, entry_file) {
+                                                                true -> |convert|::narrow_u64_to_u32_wrapping(unit_index),
+                                                                false -> entry_unit
+                                                            };
+                                                            blocks? add_pkg_files(
+                                                                root,
+                                                                case_dir,
+                                                                parsed,
+                                                                strs,
+                                                                local_table,
+                                                                owner,
+                                                                pkg_name,
+                                                                has_root,
+                                                                pkg_root,
+                                                                has_entry,
+                                                                entry_file,
+                                                                file_idx + 1u64,
+                                                                file_end,
+                                                                move next_enc,
+                                                                updated_entry
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine read_unit_file(
+            root: @[u8],
+            case_dir: @[u8],
+            local_table: @mutable LocalSourcesTable,
+            pkg_name: @[u8],
+            has_root: bool,
+            pkg_root: @[u8],
+            fname: @[u8]
+        ) -> |src|::ReadFileOutcome
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery
+            crashes? Trap
+            crashes? Abort {
+            transition |buf|::buffer_open(4096u64) {
+                |buf|::BufferOpenOutcome::Failed -> {
+                    crash Trap;
+                },
+                |buf|::BufferOpenOutcome::Ok { buffer as path_buf1 } -> {
+                    let local_base_res: |buf|::BufferGrowOutcome = |src|::join_path(case_dir, pkg_name, move path_buf1);
+                    transition local_base_res {
+                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |src|::ReadFileOutcome::Failed { buffer: move kept_buffer },
+                        |buf|::BufferGrowOutcome::Ok { buffer as local_base } -> {
+                            transition |buf|::buffer_open(4096u64) {
+                                |buf|::BufferOpenOutcome::Failed -> |src|::ReadFileOutcome::Failed { buffer: move local_base },
+                                |buf|::BufferOpenOutcome::Ok { buffer as path_buf2 } -> {
+                                    let base_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@local_base.run);
+                                    transition local_base.length <= base_raw.length {
+                                        false -> {
+                                            |buf|::buffer_close(move path_buf2);
+                                            |src|::ReadFileOutcome::Failed { buffer: move local_base }
+                                        },
+                                        true -> {
+                                            let local_file_res: |buf|::BufferGrowOutcome = |src|::join_path(
+                                                @base_raw[0..local_base.length],
+                                                fname,
+                                                move path_buf2
+                                            );
+                                            |buf|::buffer_close(move local_base);
+                                            transition local_file_res {
+                                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                    |src|::ReadFileOutcome::Failed { buffer: move kept_buffer },
+                                                |buf|::BufferGrowOutcome::Ok { buffer as local_path } -> {
+                                                    let local_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@local_path.run);
+                                                    transition local_path.length <= local_raw.length {
+                                                        false -> |src|::ReadFileOutcome::Failed { buffer: move local_path },
+                                                        true -> {
+                                                            transition has_root {
+                                                                false -> {
+                                                                    _ = mark_local_source_matched(local_table, pkg_name, fname);
+                                                                    let res: |src|::ReadFileOutcome = blocks? read_from_path(@local_raw[0..local_path.length]);
+                                                                    |buf|::buffer_close(move local_path);
+                                                                    res
+                                                                },
+                                                                true -> {
+                                                                    let res: |src|::ReadFileOutcome = blocks? read_with_root(
+                                                                        root,
+                                                                        local_table,
+                                                                        pkg_name,
+                                                                        pkg_root,
+                                                                        fname,
+                                                                        @local_raw[0..local_path.length]
+                                                                    );
+                                                                    |buf|::buffer_close(move local_path);
+                                                                    res
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine read_with_root(
+            root: @[u8],
+            local_table: @mutable LocalSourcesTable,
+            pkg_name: @[u8],
+            pkg_root: @[u8],
+            fname: @[u8],
+            local_path: @[u8]
+        ) -> |src|::ReadFileOutcome
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery
+            crashes? Trap
+            crashes? Abort {
+            transition |buf|::buffer_open(4096u64) {
+                |buf|::BufferOpenOutcome::Failed -> {
+                    crash Trap;
+                },
+                |buf|::BufferOpenOutcome::Ok { buffer as path_buf1 } -> {
+                    transition |src|::join_path(root, pkg_root, move path_buf1) {
+                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |src|::ReadFileOutcome::Failed { buffer: move kept_buffer },
+                        |buf|::BufferGrowOutcome::Ok { buffer as base_path } -> {
+                            transition |buf|::buffer_open(4096u64) {
+                                |buf|::BufferOpenOutcome::Failed -> |src|::ReadFileOutcome::Failed { buffer: move base_path },
+                                |buf|::BufferOpenOutcome::Ok { buffer as path_buf2 } -> {
+                                    let base_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@base_path.run);
+                                    transition base_path.length <= base_raw.length {
+                                        false -> {
+                                            |buf|::buffer_close(move path_buf2);
+                                            |src|::ReadFileOutcome::Failed { buffer: move base_path }
+                                        },
+                                        true -> {
+                                            let maintained_res: |buf|::BufferGrowOutcome = |src|::join_path(
+                                                @base_raw[0..base_path.length],
+                                                fname,
+                                                move path_buf2
+                                            );
+                                            |buf|::buffer_close(move base_path);
+                                            transition maintained_res {
+                                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                    |src|::ReadFileOutcome::Failed { buffer: move kept_buffer },
+                                                |buf|::BufferGrowOutcome::Ok { buffer as maintained_path } -> {
+                                                    let maintained_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@maintained_path.run);
+                                                    transition maintained_path.length <= maintained_raw.length {
+                                                        false -> |src|::ReadFileOutcome::Failed { buffer: move maintained_path },
+                                                        true -> {
+                                                            let maintained_slice: @[u8] = @maintained_raw[0..maintained_path.length];
+                                                            let maintained_exists: bool = blocks? |src|::host_path_exists(maintained_slice);
+                                                            let local_exists: bool = blocks? |src|::host_path_exists(local_path);
+                                                            transition maintained_exists && local_exists {
+                                                                true -> {
+                                                                    |buf|::buffer_close(move maintained_path);
+                                                                    match |buf|::buffer_open(4096u64) {
+                                                                        |buf|::BufferOpenOutcome::Ok { buffer as empty_fail } ->
+                                                                            |src|::ReadFileOutcome::Failed { buffer: move empty_fail },
+                                                                        |buf|::BufferOpenOutcome::Failed -> {
+                                                                            crash Trap;
+                                                                        }
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    transition local_exists {
+                                                                        true -> {
+                                                                            _ = mark_local_source_matched(local_table, pkg_name, fname);
+                                                                            |buf|::buffer_close(move maintained_path);
+                                                                            blocks? read_from_path(local_path)
+                                                                        },
+                                                                        false -> {
+                                                                            let res: |src|::ReadFileOutcome = blocks? read_from_path(maintained_slice);
+                                                                            |buf|::buffer_close(move maintained_path);
+                                                                            res
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine read_from_path(
+            path: @[u8]
+        ) -> |src|::ReadFileOutcome
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort {
+            transition |buf|::buffer_open(8192u64) {
+                |buf|::BufferOpenOutcome::Failed -> {
+                    crash Trap;
+                },
+                |buf|::BufferOpenOutcome::Ok { buffer as out_buf } -> blocks? |src|::read_host_file(path, move out_buf)
+            }
+        }
+    }
+}

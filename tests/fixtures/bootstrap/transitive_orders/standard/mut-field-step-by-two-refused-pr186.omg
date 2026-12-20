@@ -1,0 +1,37 @@
+data Op [copy] {
+    operand: u64;
+    access: u8;
+}
+
+data Constr [copy] {
+    operands: [Op; 8];
+    operand_count: u64;
+}
+
+data Eff [copy] {
+    reads: [u64; 8];
+    writes: [u64; 8];
+    read_count: u64;
+    write_count: u64;
+}
+
+machine collect_bad(c: @Constr, eff: @mutable Eff, idx: u64) -> u8
+    requires c.operand_count <= 8u64
+    requires idx <= c.operand_count
+    requires eff.read_count <= idx
+    requires eff.write_count <= idx
+    terminates by c.operand_count - idx
+{
+    match idx < c.operand_count {
+        false -> 0u8,
+        true -> {
+            let rc: u64 = eff.read_count;
+            eff.read_count = rc + 2u64;
+            collect_bad(c, eff, idx + 1u64)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    42u8
+}

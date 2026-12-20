@@ -1,0 +1,5 @@
+machine bad(count: u64, out: @[u64], i: u64) -> u64 requires count <= 64u64 && count + 1u64 <= out.length {
+    mutable c: u64 = count;
+    match c <= 64u64 && i < c + 1u64 { true -> { c = 100u64; out[i] }, _ -> 0u64 }
+}
+machine main() -> u8 { 42u8 }

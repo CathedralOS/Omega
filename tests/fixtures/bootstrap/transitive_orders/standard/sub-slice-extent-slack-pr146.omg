@@ -1,0 +1,18 @@
+machine find_sep(input: @[u8], idx: u64) -> u8
+    requires input.length >= 2u64, idx <= input.length - 2u64
+    terminates by idx
+{
+    transition input[idx] == 58u8 && input[idx + 1u64] == 58u8 {
+        true -> 42u8,
+        _ -> {
+            transition idx > 0u64 {
+                true -> find_sep(input, idx - 1u64),
+                _ -> 1u8
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable b: [u8; 5] = [97u8, 58u8, 58u8, 98u8, 99u8];
+    find_sep(@b[..], 3u64)
+}

@@ -1,0 +1,10 @@
+data Env [copy] { complete: bool; s0: u64; s1: u64; }
+machine bad(bytes: @[u8]) -> Env
+    ensures !result.complete || (result.s0 <= result.s1 && result.s1 <= bytes.length)
+{
+    match bytes.length < 4u64 {
+        true -> Env { complete: false, s0: 0u64, s1: 0u64 },
+        _ -> Env { complete: true, s0: 4u64, s1: 2u64 }
+    }
+}
+machine main() -> u8 { let b: [u8; 4] = [0u8, 0u8, 0u8, 0u8]; let _: Env = bad(@b[..]); 0u8 }

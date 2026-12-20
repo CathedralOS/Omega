@@ -1,0 +1,43 @@
+machine rehash_mut(slots: @mutable [u64], mask: u64) -> u64
+    requires slots.length >= 2u64 && mask == slots.length - 1u64
+{
+    slots[0u64] = mask;
+    mask
+}
+
+machine probe_subslice(slots: @[u64], mask: u64) -> u64
+    requires slots.length > 0u64 && mask == slots.length - 1u64
+{
+    slots[mask]
+}
+
+machine stream_zero(out: @mutable [u64], buf: @[u8], pos: u64, rem: u64) -> u64
+    requires pos <= buf.length && rem == buf.length - pos
+{
+    transition out.length > 0u64 {
+        true -> { out[0u64] = rem; rem },
+        false -> rem
+    }
+}
+
+machine run_checks(slots: @mutable [u64], buf: @[u8]) -> u64 {
+    transition slots.length >= 2u64 {
+        false -> 0u64,
+        true -> {
+            let mask: u64 = slots.length - 1u64;
+            let a: u64 = rehash_mut(slots, mask);
+            let b: u64 = probe_subslice(@slots[..], mask);
+            let c: u64 = stream_zero(slots, buf, 0u64, buf.length);
+            match a == 3u64 && b == 35u64 && c == 4u64 {
+                true -> 42u64,
+                false -> 1u64
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable slots: [u64; 4] = [0u64, 1u64, 2u64, 35u64];
+    let buf: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    match run_checks(@mutable slots[..], @buf[..]) == 42u64 { true -> 42u8, false -> 1u8 }
+}

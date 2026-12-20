@@ -1,0 +1,4 @@
+machine bad_add(a: i128, b: i128) -> i128 {
+    a + b
+}
+public machine main() -> u8 { 42u8 }

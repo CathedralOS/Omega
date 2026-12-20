@@ -1,0 +1,6 @@
+data P [copy] { s: u64; l: u64; }
+machine need(seg: @[u8], st: u64, ln: u64) -> u64 requires st + ln <= seg.length { ln }
+machine bad(seg: @[u8], a: P, b: P) -> u64 requires a.s <= 4096u64 && a.l <= 4096u64 && b.l <= 4096u64 {
+    match a.l <= b.l && a.s + a.l <= seg.length { true -> need(seg, a.s, b.l), false -> 0u64 }
+}
+machine main() -> u8 { 42u8 }

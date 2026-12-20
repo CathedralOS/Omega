@@ -1,0 +1,8 @@
+
+machine bad_signed() -> i32
+    ensures result >= 1
+{
+    -3
+}
+
+public machine main() -> u8 { let _v: i32 = bad_signed(); 42u8 }

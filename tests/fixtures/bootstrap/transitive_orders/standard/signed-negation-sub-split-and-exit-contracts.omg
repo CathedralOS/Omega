@@ -1,0 +1,46 @@
+
+machine abs_i64(v: i64) -> u64 terminates? {
+    transition v < 0 {
+        true -> abs_neg(v),
+        _ -> v as u64
+    }
+}
+
+machine abs_neg(v: i64) -> u64
+requires v < 0 terminates? {
+    match v == -9223372036854775808i64 {
+        true -> 9223372036854775808u64,
+        _ -> (0 - v) as u64
+    }
+}
+
+machine floor_diff(nb0: u64, db0: u64, dec: bool) -> i64
+ensures result >= -2048, result <= 2048 terminates? {
+    let nb: i64 = (match nb0 <= 1024 { true -> nb0, _ -> 1024 }) as i64;
+    let db: i64 = (match db0 <= 1024 { true -> db0, _ -> 1024 }) as i64;
+    let est: i64 = nb - db;
+    let _mag: u64 = match est < 0 {
+        true -> (0 - est) as u64,
+        _ -> est as u64
+    };
+    transition dec {
+        true -> (est - 1),
+        _ -> est
+    }
+}
+
+machine use_range(x: i64) -> i64
+requires x >= -2048, x <= 2048 terminates? {
+    x + 2048
+}
+
+machine main() -> u8 terminates? {
+    let a1: u64 = abs_i64(-42);
+    let a2: u64 = abs_i64(-9223372036854775808i64);
+    let e: i64 = floor_diff(20, 61, true);
+    let u: i64 = use_range(e);
+    transition a1 == 42 && a2 == 9223372036854775808u64 && e == -42 && u == 2006 {
+        true -> 42,
+        _ -> 1
+    }
+}

@@ -1,0 +1,23 @@
+
+data Buf {
+    items: [u64; 8];
+}
+
+machine copy_entries(src: @[u64], dst: @mutable [u64])
+    requires src.length <= dst.length
+{}
+
+machine bad_overcap(right: @Buf, left_count: u64, right_count: u64, out: @mutable Buf) -> bool
+    requires left_count <= 8u64 && right_count <= 8u64
+{
+    let second: @[u64] = @right.items[..right_count];
+    transition right_count <= 9u64 - left_count {
+        false -> false,
+        true -> {
+            copy_entries(second, @mutable out.items[left_count..]);
+            true
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }

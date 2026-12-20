@@ -1,0 +1,49 @@
+
+data DfsState [copy] {
+    visited: u64;
+    remaining: u64;
+}
+
+machine discover(state: DfsState, inc: bool) -> DfsState
+    ensures result.remaining <= state.remaining
+{
+    match inc {
+        false -> state,
+        true -> DfsState { visited: state.visited +% 1u64, remaining: state.remaining }
+    }
+}
+
+machine visit_edge(state: DfsState, flag: bool) -> DfsState
+    ensures result.remaining <= state.remaining
+{
+    match flag {
+        true -> discover(state, true),
+        false -> state
+    }
+}
+
+machine visit_component(state: DfsState) -> DfsState
+    terminates by state.remaining
+{
+    transition state.remaining > 0u64 {
+        false -> state,
+        true -> {
+            let rem: u64 = state.remaining - 1u64;
+            let advanced: DfsState = DfsState { visited: state.visited, remaining: rem };
+            let next: DfsState = match rem > 20u64 {
+                true -> visit_edge(advanced, true),
+                false -> DfsState { visited: state.visited +% 1u64, remaining: rem }
+            };
+            visit_component(next)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let start: DfsState = DfsState { visited: 0u64, remaining: 42u64 };
+    let done: DfsState = visit_component(start);
+    match done.visited == 42u64 && done.remaining == 0u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

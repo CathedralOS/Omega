@@ -1,0 +1,7 @@
+
+machine bad(lo: u64, hi: u64, other: u64) -> u64
+    requires other <= hi && lo <= hi
+{
+    lo + ((hi - other) / 2u64)
+}
+machine main() -> u8 { let _: u64 = bad(1u64, 2u64, 0u64); 0 }

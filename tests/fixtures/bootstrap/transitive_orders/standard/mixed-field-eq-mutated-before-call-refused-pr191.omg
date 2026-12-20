@@ -1,0 +1,27 @@
+
+const MAX_BLOCKS: u64 = 16u64;
+
+data Func [copy] {
+    block_count: u64;
+}
+
+machine walk_blocks(block_count: u64, func: @mutable Func) -> u64
+    requires func.block_count == block_count
+    requires block_count <= MAX_BLOCKS
+{
+    block_count
+}
+
+public machine main() -> u8 {
+    mutable f: Func;
+    f.block_count = 2u64;
+    let bc: u64 = f.block_count;
+    f.block_count = 3u64;
+    transition bc <= MAX_BLOCKS {
+        true -> {
+            let _: u64 = walk_blocks(bc, @mutable f);
+            42u8
+        },
+        _ -> 1u8
+    }
+}

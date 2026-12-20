@@ -1,0 +1,8 @@
+
+machine bad(s: @[u8], split: u64, total: u64, idx: u64) -> u8
+    requires total <= s.length
+    requires split <= total
+{
+    match idx <= total - split { true -> s[split + idx], false -> 0u8 }
+}
+machine main() -> u8 { mutable arr: [u8; 4]; bad(@arr[0..4], 1u64, 4u64, 3u64) }

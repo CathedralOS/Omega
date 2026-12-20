@@ -1,0 +1,5 @@
+machine copy_b(src: @[u8], dst: @[u8], base: u64) -> u64 requires base <= dst.length && src.length <= dst.length - base { src.length }
+machine bad(root: @[u8], out: @[u8]) -> u64 {
+    transition root.length <= out.length && 1u64 <= out.length { true -> copy_b(root, out, 1u64), _ -> 0u64 }
+}
+machine main() -> u8 { let a: [u8; 1] = [0u8]; let _r: u64 = bad(@a[..], @a[..]); 42 }

@@ -1,0 +1,6 @@
+data Scan [copy] { count: u64; index: u64; }
+machine bad(rows: @[u64], count: u64, idx: u64) -> Scan
+    requires count == 0u64 || idx < rows.length
+    ensures result.count == 1u64 || result.index < rows.length
+{ Scan { count: count, index: idx } }
+machine main() -> u8 reaches none { 42u8 }

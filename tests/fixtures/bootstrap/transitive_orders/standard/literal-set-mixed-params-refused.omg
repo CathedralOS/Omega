@@ -1,0 +1,5 @@
+
+machine bad(a: u8, b: u8) -> u8
+    requires a == 2u8 || b == 8u8 || a == 16u8
+{ a }
+machine main() -> u8 { bad(2u8, 8u8) }

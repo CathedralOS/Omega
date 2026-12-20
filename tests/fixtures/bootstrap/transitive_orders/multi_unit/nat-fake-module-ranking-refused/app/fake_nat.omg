@@ -1,0 +1,1 @@
+public machine Nat::Descending(v: u64) -> u64;

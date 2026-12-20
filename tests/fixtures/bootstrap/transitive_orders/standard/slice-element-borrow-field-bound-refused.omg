@@ -1,0 +1,4 @@
+data Pair [copy] { a: u64; b: u64; }
+machine need_b_pos(p: @Pair) -> u64 requires p.b > 0u64 { p.b - 1u64 }
+machine bad(xs: @[Pair]) -> u64 requires xs.length > 0u64 { need_b_pos(@xs[0u64]) }
+machine main() -> u8 { 42u8 }

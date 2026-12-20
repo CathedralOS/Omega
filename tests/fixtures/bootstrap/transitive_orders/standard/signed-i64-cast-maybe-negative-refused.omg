@@ -1,0 +1,2 @@
+machine bad(v: i64) -> u64 requires v >= -1 { v as u64 }
+machine main() -> u8 { _ = bad(0); 0 }

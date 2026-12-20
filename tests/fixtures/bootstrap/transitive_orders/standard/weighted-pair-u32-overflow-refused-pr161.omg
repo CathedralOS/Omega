@@ -1,0 +1,16 @@
+machine bad_u32_pair(
+    budget: u32,
+    pot: u32
+) -> u32
+    requires budget <= 4000000u32 && pot <= 65000u32
+    terminates by 65536u32 * budget + pot
+{
+    transition pot == 0u32 {
+        true -> 0u32,
+        false -> bad_u32_pair(budget, pot - 1u32)
+    }
+}
+
+public machine main() -> u8 {
+    match bad_u32_pair(1u32, 1u32) == 0u32 { true -> 42u8, _ -> 1u8 }
+}

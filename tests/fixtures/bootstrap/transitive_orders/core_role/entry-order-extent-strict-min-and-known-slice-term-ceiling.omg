@@ -1,0 +1,56 @@
+machine read_csr_end(n: u64, pos: u64, offsets: @[u64]) -> u64
+    requires n <= 64u64 && offsets.length == n + 1u64 && pos < n
+{
+    offsets[pos + 1u64]
+}
+machine read_csr_left(n: u64, pos: u64, offsets: @[u64]) -> u64
+    requires n <= 64u64 && 1u64 + n <= offsets.length && pos < n
+{
+    offsets[pos + 1u64]
+}
+machine take_plus_one(count: u64, out: @mutable [u64]) -> u64
+    requires count <= 1000u64 && count + 1u64 <= out.length
+{
+    out[count] = count + 1u64;
+    out[count]
+}
+machine take_left_one(count: u64, out: @mutable [u64]) -> u64
+    requires count <= 1000u64 && 1u64 + count <= out.length
+{
+    out[count] = count + 2u64;
+    out[count]
+}
+machine take_single(count: u64, out: @[u64]) -> u64
+    requires count <= out.length
+{
+    count
+}
+machine take_scaled(count: u32, wide: @[u64]) -> u64
+    requires count <= 1000u32 && ((count * 2u32) as u64) <= wide.length
+{
+    count as u64
+}
+machine take_slice_plus_one(sub: @[u64], out: @[u64]) -> u64
+    requires sub.length <= 1000u64 && sub.length + 1u64 <= out.length
+{
+    sub.length
+}
+machine run_all(count: u64, c32: u32, sub: @[u64]) -> bool
+    requires count <= 64u64 && c32 <= 64u32 && sub.length <= 64u64
+{
+    mutable out: [u64; 65];
+    mutable wide: [u64; 128];
+    let a: u64 = take_plus_one(count, @mutable out[..]);
+    let b: u64 = take_left_one(count, @mutable out[..]);
+    let c: u64 = take_single(count, @out[..]);
+    let d: u64 = take_scaled(c32, @wide[..]);
+    let e: u64 = take_slice_plus_one(sub, @out[..]);
+    a == 5u64 && b == 6u64 && c == 4u64 && d == 4u64 && e == 4u64
+}
+machine main() -> u8 {
+    let offs: [u64; 4] = [0u64, 3u64, 7u64, 11u64];
+    let r1: u64 = read_csr_end(3u64, 2u64, @offs[..]);
+    let r2: u64 = read_csr_left(3u64, 1u64, @offs[..]);
+    let r3: bool = run_all(4u64, 4u32, @offs[..]);
+    match r1 == 11u64 && r2 == 7u64 && r3 { true -> 42u8, _ -> 7u8 }
+}

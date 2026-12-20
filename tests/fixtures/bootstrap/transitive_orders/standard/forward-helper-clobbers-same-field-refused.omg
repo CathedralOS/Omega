@@ -1,0 +1,10 @@
+
+data Ws { a: u64; arr: [u32; 4]; c: u64; }
+machine need_le(x: u64) -> u64 requires x <= 16 { x }
+machine outer(ws: @mutable Ws) -> u64 requires ws.c <= 16 {
+    clobber_c(ws);
+    let d: u64 = ws.c;
+    need_le(d)
+    machine clobber_c(ws: @mutable Ws) { ws.c = 99u64; }
+}
+machine main() -> u8 { mutable ws: Ws; let _: u64 = match ws.c <= 16u64 { true -> outer(@mutable ws), _ -> 0u64 }; 0 }

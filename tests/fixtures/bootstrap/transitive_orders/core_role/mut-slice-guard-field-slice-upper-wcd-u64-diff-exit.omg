@@ -1,0 +1,91 @@
+
+data Span [copy] {
+    next_offset: u64;
+}
+
+data Lookup [copy] {
+    found: bool;
+    position: u64;
+}
+
+machine push_guarded(stack: @mutable [u64], stack_len: @mutable [u64], value: u64) -> bool {
+    match stack_len.length > 0u64 && stack_len[0u64] < stack.length {
+        false -> false,
+        true -> {
+            let sp: u64 = stack_len[0u64];
+            stack[sp] = value;
+            stack_len[0u64] = sp + 1u64;
+            true
+        }
+    }
+}
+
+machine read_span(input: @[u8], off: u64) -> Span
+    ensures result.next_offset <= input.length
+{
+    match off <= input.length {
+        true -> Span { next_offset: off },
+        false -> Span { next_offset: input.length }
+    }
+}
+
+machine guarded_field_slice_add(input: @[u8]) -> u64 {
+    match input.length > 1073741824u64 {
+        true -> 0u64,
+        false -> {
+            let s: Span = read_span(input, 2u64);
+            s.next_offset + 12u64
+        }
+    }
+}
+
+machine bounded_span_exit(input: @[u8]) -> Span
+    requires input.length <= 100u64
+    ensures result.next_offset <= 100u64
+{
+    read_span(input, 3u64)
+}
+
+machine euler_wcd(sp: u64, clock: u64, acc: u64) -> u64
+    requires sp <= 65u64 && clock <= 256u64 && acc <= 1000u64
+    terminates by 2u64 * (256u64 - clock) + sp
+{
+    transition sp > 0u64 {
+        false -> acc,
+        true -> match clock < 2u64 && sp < 65u64 && acc < 1000u64 {
+            true -> euler_wcd(sp + 1u64, clock + 1u64, acc + 1u64),
+            false -> euler_wcd(sp - 1u64, clock, acc)
+        }
+    }
+}
+
+machine diff_exit_lookup(blocks: @[u64], count: u64, target: u64) -> Lookup
+    requires count <= blocks.length
+    ensures !result.found || result.position < count
+{
+    match count == 0u64 {
+        true -> Lookup { found: false, position: 0u64 },
+        _ -> match target > 0u64 && target - 1u64 < count && blocks[target - 1u64] == target {
+            true -> Lookup { found: true, position: target - 1u64 },
+            _ -> Lookup { found: false, position: 0u64 }
+        }
+    }
+}
+
+machine main() -> u8 {
+    mutable stack: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable stack_len: [u64; 1] = [0u64];
+    let ok1: bool = push_guarded(@mutable stack[..], @mutable stack_len[..], 77u64);
+    let bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let added: u64 = guarded_field_slice_add(@bytes[..]);
+    let bsp: Span = bounded_span_exit(@bytes[..]);
+    let ew: u64 = euler_wcd(1u64, 0u64, 0u64);
+    let blocks: [u64; 3] = [1u64, 2u64, 3u64];
+    let lk: Lookup = diff_exit_lookup(@blocks[..], 3u64, 2u64);
+    transition ok1 && (stack[0u64] == 77u64) && (stack_len[0u64] == 1u64) &&
+        (added == 14u64) && (bsp.next_offset == 3u64) && (ew == 2u64) &&
+        lk.found && (lk.position == 1u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

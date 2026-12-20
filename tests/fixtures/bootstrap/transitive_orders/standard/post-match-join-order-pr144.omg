@@ -1,0 +1,44 @@
+data LineCursor [copy] { byte_offset: u64; line: u64; column: u64; }
+machine scan_forward(source: @[u8], byte_index: u64, limit: u64) -> u64
+    requires byte_index <= limit && limit <= source.length
+    terminates by limit - byte_index
+{
+    transition byte_index >= limit {
+        true -> byte_index,
+        false -> scan_forward(source, byte_index + 1u64, limit)
+    }
+}
+machine advance_to(cursor: @mutable LineCursor, source: @[u8], target_offset: u64) -> u64 {
+    let clamped_target: u64 = match target_offset <= source.length {
+        true -> target_offset,
+        false -> source.length
+    };
+    match clamped_target < cursor.byte_offset || cursor.line == 0u64 || cursor.column == 0u64 {
+        true -> {
+            cursor.byte_offset = 0u64;
+            cursor.line = 1u64;
+            cursor.column = 1u64;
+        },
+        false -> {}
+    };
+    let start_offset: u64 = cursor.byte_offset;
+    scan_forward(source, start_offset, clamped_target)
+}
+machine use_bounded(a: u64, b: u64) -> u64 requires a <= b { b - a }
+machine clamp(init: u64, limit: u64) -> u64 {
+    mutable x: u64 = init;
+    match x > limit {
+        true -> { x = limit; },
+        false -> {}
+    };
+    use_bounded(x, limit)
+}
+machine main() -> u8 {
+    let buf: [u8; 4] = [65u8, 66u8, 67u8, 68u8];
+    mutable cur: LineCursor = LineCursor { byte_offset: 3u64, line: 1u64, column: 4u64 };
+    let r1: u64 = advance_to(@mutable cur, @buf[..], 2u64);
+    let r2: u64 = advance_to(@mutable cur, @buf[..], 4u64);
+    let c1: u64 = clamp(10u64, 4u64);
+    let c2: u64 = clamp(2u64, 4u64);
+    match r1 == 2u64 && r2 == 4u64 && c1 == 0u64 && c2 == 2u64 { true -> 42u8, false -> 1u8 }
+}

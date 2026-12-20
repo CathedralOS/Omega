@@ -1,0 +1,5 @@
+machine f(left: i64, right: i64) -> i64 {
+    let m: i64 = -9223372036854775807i64 - 1i64;
+    match right > 1i64 { true -> 0i64, false -> match left >= m - right { true -> left + right, false -> 0i64 } }
+}
+machine main() -> u8 { 42u8 }

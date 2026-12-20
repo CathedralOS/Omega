@@ -1,0 +1,12 @@
+const MAX_U64: u64 = 18446744073709551615u64;
+const ONE_BELOW_SIGN: u64 = 9223372036854775807u64;
+machine main() -> u8 { 42u8 }
+machine bad(bits: u64) -> i64 {
+    match bits < ONE_BELOW_SIGN {
+        true -> 0i64,
+        false -> {
+            let off: u64 = MAX_U64 - bits;
+            off as i64
+        }
+    }
+}

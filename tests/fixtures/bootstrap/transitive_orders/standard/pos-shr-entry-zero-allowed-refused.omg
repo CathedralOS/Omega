@@ -1,0 +1,6 @@
+machine main() -> u8 { 42u8 }
+machine bad(x: u64, k: u64) -> i64
+    requires k <= 63u64
+{
+    (x >> k) as i64
+}

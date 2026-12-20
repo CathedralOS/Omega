@@ -1,0 +1,2 @@
+machine bad(a: u64) -> u64 requires a >= 2u64, a <= 100u64 { (a * 3u64) - 7u64 }
+machine main() -> u8 { 42u8 }

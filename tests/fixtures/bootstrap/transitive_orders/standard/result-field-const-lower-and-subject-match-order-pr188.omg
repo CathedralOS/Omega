@@ -1,0 +1,38 @@
+
+data Reduced [copy] {
+    size: u32;
+    val: u64;
+}
+
+machine reduce_elem(size: u32, val: u64) -> Reduced
+    requires size == 2u32 || size == 4u32 || size == 8u32 || size == 16u32
+    ensures result.size >= 2u32 && result.size <= 16u32
+    terminates by size
+{
+    transition size > 2u32 {
+        true -> {
+            let half: u32 = match size {
+                16u32 -> 8u32,
+                8u32 -> 4u32,
+                _ -> 2u32
+            };
+            let mask: u64 = (1u64 <<% (half as u64)) -% 1u64;
+            match (val & mask) == ((val >> (half as u64)) & mask) {
+                true -> reduce_elem(half, val & mask),
+                _ -> Reduced { size: size, val: val }
+            }
+        },
+        _ -> Reduced { size: size, val: val }
+    }
+}
+
+public machine main() -> u8 {
+    let r1: Reduced = reduce_elem(16u32, 0xAAAAu64);
+    let r2: Reduced = reduce_elem(16u32, 0x0F0Fu64);
+    let d1: u32 = r1.size - 2u32;
+    let d2: u32 = r2.size - 2u32;
+    transition r1.size == 2u32 && r2.size == 8u32 && d1 == 0u32 && d2 == 6u32 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

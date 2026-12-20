@@ -1,0 +1,4 @@
+machine id_ge(i: u64) -> u64 ensures result >= i { i }
+machine need_gt(a: u64, b: u64) -> u64 requires a < b { a }
+machine bad(i: u64) -> u64 { let r: u64 = id_ge(i); need_gt(i, r) }
+machine main() -> u8 { transition bad(5) == 5 { true -> 42, _ -> 1 } }

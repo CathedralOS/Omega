@@ -1,0 +1,5 @@
+
+machine use_radix(r: u8) -> u8
+    requires r == 2u8 || r == 8u8 || r == 10u8 || r == 16u8
+{ r }
+machine main() -> u8 { use_radix(12u8) }

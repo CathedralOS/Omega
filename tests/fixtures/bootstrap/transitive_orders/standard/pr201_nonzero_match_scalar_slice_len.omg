@@ -1,0 +1,36 @@
+
+machine is_dense(a: @[u64]) -> bool {
+    a.length == 0u64
+}
+
+machine build_sparse(a: @[u64], ord: @mutable [u64]) -> u64
+    requires a.length <= ord.length {
+    a.length
+}
+
+machine plan(machines: @[u64], machine_count: u64, ord: @mutable [u64]) -> u64
+    requires machine_count <= machines.length {
+    let active: @[u64] = @machines[0u64..machine_count];
+    let pair_count: u64 = match is_dense(active) {
+        true -> 0u64,
+        false -> machine_count
+    };
+    transition pair_count <= ord.length {
+        false -> 0u64,
+        true ->
+            match pair_count == 0u64 {
+                true -> 0u64,
+                false -> build_sparse(active, ord)
+            }
+    }
+}
+
+public machine main() -> u8 {
+    let ms: [u64; 3] = [1u64, 2u64, 3u64];
+    mutable ord: [u64; 3];
+    let n: u64 = plan(@ms[..], 3u64, @mutable ord[..]);
+    transition n == 3u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}

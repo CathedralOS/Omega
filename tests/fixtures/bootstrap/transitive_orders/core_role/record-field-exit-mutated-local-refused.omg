@@ -1,0 +1,10 @@
+data Pair [copy] { a: u64; }
+machine make(limit: u64) -> Pair ensures result.a <= limit { Pair { a: limit } }
+machine need(x: u64, limit: u64) -> u64 requires x <= limit { x }
+public machine main() -> u8 {
+    let lim: u64 = 10u64;
+    mutable p: Pair = make(lim);
+    p.a = 999u64;
+    let r: u64 = need(p.a, lim);
+    match r == 0u64 { true -> 1u8, _ -> 42u8 }
+}

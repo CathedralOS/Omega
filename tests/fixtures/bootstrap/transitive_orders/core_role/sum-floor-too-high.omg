@@ -1,0 +1,3 @@
+machine need_three(w: u64) -> u64 requires w >= 3u64 { w }
+machine bad_sum3(w: u64) -> u64 requires w >= 1u64 && w <= 10u64 { need_three(w + w) }
+machine main() -> u8 { 0u8 }

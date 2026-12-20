@@ -1,0 +1,4 @@
+machine bad(value: i64) -> i64 {
+    match value < -9223372036854775807i64 - 1i64 { true -> 0i64, false -> -value }
+}
+machine main() -> u8 { 42u8 }

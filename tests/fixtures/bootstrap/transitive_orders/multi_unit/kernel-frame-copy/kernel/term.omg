@@ -1,0 +1,17 @@
+public const MAX_TERMS: u32 = 16384;
+public data TermArena [copy] {
+    tag: [u8; 16384];
+    c0: [u32; 16384];
+    c1: [u32; 16384];
+    c2: [u32; 16384];
+    c3: [u32; 16384];
+    req_bind: [u16; 16384];
+    has_lparam: [u8; 16384];
+    const_levels: [u16; 4096];
+    const_levels_len: u32;
+    hc_slots: [u16; 16384];
+    hc_dirty: [u16; 16384];
+    hc_dirty_len: u32;
+    count: u32;
+    dirty: bool;
+}

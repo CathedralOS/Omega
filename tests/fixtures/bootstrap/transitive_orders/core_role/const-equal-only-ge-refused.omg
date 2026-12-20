@@ -1,0 +1,3 @@
+machine need(s: @[u64], n: u64) -> u64 requires n <= 64u64 && s.length == n + 1u64 { n }
+machine bad(s: @[u64]) -> u64 { match s.length >= 4u64 { true -> need(s, 3u64), false -> 0u64 } }
+machine main() -> u8 { 42u8 }

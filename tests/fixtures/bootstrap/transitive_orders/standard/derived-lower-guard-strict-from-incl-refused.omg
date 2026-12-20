@@ -1,0 +1,10 @@
+
+machine need_lt(a: u64, b: u64) -> u64 requires a < b { b - a }
+machine span(base: u64, rs: u64, re: u64) -> u64 {
+    let lo: u64 = match rs > base { true -> rs, false -> base };
+    match lo <= re {
+        true -> need_lt(base, re),
+        false -> 0u64
+    }
+}
+machine main() -> u8 { _ = span(10u64, 5u64, 10u64); 0 }

@@ -1,0 +1,2 @@
+machine f() -> i64 { let m: i64 = -9223372036854775807i64 - 1i64; m - 1i64 }
+machine main() -> u8 { 42u8 }

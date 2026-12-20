@@ -1,0 +1,25 @@
+const MAX_ITEMS: u64 = 64u64;
+
+machine place_slot(entry_index: u64) -> u64
+    requires entry_index < MAX_ITEMS
+{
+    entry_index
+}
+
+machine promote_loop(seen: @[u64], seen_len: u64, entry_index: u64) -> u64
+    requires entry_index <= seen_len && seen_len <= seen.length && seen.length <= 65u64
+    terminates by seen_len - entry_index
+{
+    transition entry_index == seen_len {
+        true -> 42u64,
+        false -> {
+            let _slot: u64 = place_slot(entry_index);
+            promote_loop(seen, seen_len, entry_index + 1u64)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let seen: [u64; 3] = [10u64, 20u64, 30u64];
+    match promote_loop(@seen[..], 3u64, 0u64) == 42u64 { true -> 42u8, false -> 1u8 }
+}

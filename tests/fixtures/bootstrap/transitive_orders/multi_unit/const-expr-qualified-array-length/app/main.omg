@@ -1,0 +1,15 @@
+use {defs}/defs.omg as d;
+
+const QTABLE: [u8; |d|::BASE * 2u64 + |d|::PAD] = [3u8, 6u8, 9u8, 12u8, 15u8];
+
+data QBox {
+    slots: [u64; (|d|::BASE + |d|::PAD) * 2u64];
+}
+
+machine main() -> u8 {
+    let q: QBox = QBox { slots: [1u64, 2u64, 3u64, 4u64, 5u64, 6u64] };
+    match QTABLE[4] == 15u8 && q.slots[5] == 6u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

@@ -1,0 +1,2 @@
+machine f(a: u16, b: u16) -> u16 requires a <= 10u16 && b <= 10u16 terminates by 65535u16 * a + b { transition b == 0u16 { true -> 0u16, false -> f(a, b - 1u16) } }
+machine main() -> u8 { 42u8 }

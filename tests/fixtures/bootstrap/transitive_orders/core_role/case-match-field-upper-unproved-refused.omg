@@ -1,0 +1,11 @@
+data K [copy] { case A; case B; }
+data R [copy] { n: u64; }
+machine bad(k: K, xs: @[u64], extra: u64) -> R reaches none
+    ensures result.n <= xs.length
+{
+    match k {
+        K::A -> { R { n: 0u64 } },
+        K::B -> { R { n: extra } }
+    }
+}
+machine main() -> u8 reaches none { 42u8 }

@@ -1,0 +1,11 @@
+machine skip(p: @[u8]) -> bool { false }
+machine first_byte(p: @[u8]) -> u8 requires p.length > 0 { p[0] }
+machine check(p: @[u8], mode: u32) -> u8 {
+    transition {
+        mode == 1 -> 7,
+        p.length == 0 -> 7,
+        skip(p) -> 7,
+        _ -> first_byte(p)
+    }
+}
+machine main() -> u8 { match check("A", 0) == 65 { true -> 42, _ -> 7 } }

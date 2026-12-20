@@ -1,0 +1,8 @@
+
+machine bad(h: u64) -> u64 {
+    mutable d: u64 = 8u64;
+    let r: u64 = h % d;
+    d = 2u64;
+    d - r
+}
+machine main() -> u8 { let _: u64 = bad(7u64); 0 }

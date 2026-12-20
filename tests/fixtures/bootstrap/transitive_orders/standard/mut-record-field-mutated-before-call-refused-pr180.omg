@@ -1,0 +1,20 @@
+
+public data State [copy] { count: u64; }
+machine sum_entries(state: @State, entries: @[u64]) -> u64
+    requires state.count <= entries.length
+{
+    0u64
+}
+machine run_bad(state: @mutable State, entries: @mutable [u64], flag: bool) -> u64 {
+    transition state.count > entries.length {
+        true -> 0u64,
+        _ -> {
+            state.count = 99u64;
+            transition flag {
+                true -> sum_entries(state, @entries[..]),
+                _ -> 1u64
+            }
+        }
+    }
+}
+public machine main() -> u8 { 0u8 }

@@ -1,0 +1,90 @@
+
+use consts.omg as c;
+
+data Set [copy] {
+    items: [u64; 256];
+    len: u64;
+}
+
+data Span [copy] {
+    start: u64;
+    count: u64;
+}
+
+machine need_len_le(a: @[u32], b: @[u8]) -> u64
+    requires a.length <= b.length
+{
+    a.length
+}
+
+machine check_flipped_and_subrange(
+    buf: @[u32],
+    dst: @[u8],
+    x: u64,
+    tag: u64,
+    n: u64
+) -> u64
+    requires |c|::CAP <= buf.length && |c|::CAP <= dst.length && 10u64 <= x && x <= 100u64 && 42u64 == tag && n <= |c|::CAP
+{
+    let a: u64 = need_len_le(@buf[0u64..n], dst);
+    let b: u64 = x - 10u64;
+    match a <= 256u64 {
+        true -> a + b + (tag - 42u64),
+        _ -> 0u64
+    }
+}
+
+machine find_with_clamps(s: @Set, pos: u64) -> u64 {
+    let n: u64 = match s.len <= 256u64 {
+        true -> s.len,
+        _ -> 256u64
+    };
+    let m: u64 = match s.len >= 256u64 {
+        true -> 256u64,
+        _ -> s.len
+    };
+    let k: u64 = match s.len < 256u64 {
+        true -> s.len,
+        _ -> 255u64
+    };
+    let v1: u64 = match pos < n && s.items[pos] == 10u64 {
+        true -> 20u64,
+        _ -> 0u64
+    };
+    let v2: u64 = match pos < m && s.items[pos] == 10u64 {
+        true -> 12u64,
+        _ -> 0u64
+    };
+    let v3: u64 = match s.items[k] == 5u64 {
+        true -> 5u64,
+        _ -> 0u64
+    };
+    v1 + v2 + v3
+}
+
+machine scan_span(span: Span, off: u64) -> u64
+    requires off <= span.count
+    terminates?
+{
+    transition off < span.count {
+        true -> scan_span(span, off + 1u64),
+        _ -> off
+    }
+}
+
+machine main() -> u8 terminates? {
+    mutable s: Set;
+    s.len = 2u64;
+    s.items[0] = 10u64;
+    s.items[2] = 5u64;
+    let r1: u64 = find_with_clamps(@s, 0u64);
+    mutable buf: [u32; 256];
+    mutable dst: [u8; 256];
+    let r2: u64 = check_flipped_and_subrange(@buf[..], @dst[..], 12u64, 42u64, 3u64);
+    let sp: Span = Span { start: 1u64, count: 0u64 };
+    let r3: u64 = scan_span(sp, 0u64);
+    match r1 == 37u64 && r2 == 5u64 && r3 == 0u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

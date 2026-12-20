@@ -1,0 +1,14 @@
+machine bad_encode_unguarded(output: @mutable [u8], space: u8) -> u64 {
+    let frame_len: u64 = match space == 4u8 {
+        true -> 48u64,
+        _ -> 40u64
+    };
+    match output.length >= frame_len {
+        false -> 0u64,
+        _ -> {
+            output[47u64] = 99u8;
+            frame_len
+        }
+    }
+}
+public machine main() -> u8 { 42u8 }

@@ -1,0 +1,69 @@
+
+machine step_floor(a: u64, b: u64) -> u64 requires a >= 1u64 {
+    match b > a { true -> b - 2u64, false -> 0u64 }
+}
+
+machine pick_diff_a(s: @[u8], cur: u64, k: u64) -> u8 requires cur < s.length {
+    match k <= cur { true -> s[cur - k], false -> 0u8 }
+}
+
+machine pick_diff_b(s: @[u8], cur: u64) -> u8 requires cur <= s.length {
+    match cur > 0u64 { true -> s[cur - 1u64], false -> 0u8 }
+}
+
+machine lower_p1(s: @[u8], pos: u64, cur: u64) -> u8 {
+    match pos > cur {
+        true -> 0u8,
+        false -> match cur < s.length { true -> s[pos], false -> 0u8 }
+    }
+}
+
+machine lower_p2(s: @[u8], pos: u64, cur: u64) -> u8 {
+    match cur < s.length {
+        false -> 0u8,
+        true -> match pos <= cur { true -> s[pos], false -> 0u8 }
+    }
+}
+
+machine lower_p3(s: @[u8], pos: u64, cur: u64) -> u8 requires pos <= cur {
+    match cur < s.length { true -> s[pos], false -> 0u8 }
+}
+
+machine lower_p4(s: @[u8], pos: u64, cur: u64) -> u8 requires pos < cur {
+    match cur <= s.length { true -> s[pos], false -> 0u8 }
+}
+
+machine sum_diff_p1(s: @[u8], split: u64, total: u64, idx: u64) -> u8
+    requires total <= s.length
+    requires split <= total
+{
+    match idx < total - split { true -> s[split + idx], false -> 0u8 }
+}
+
+machine sum_diff_p2(s: @[u8], split: u64, total: u64, idx: u64) -> u8
+    requires total < s.length
+    requires split <= total
+{
+    match idx <= total - split { true -> s[split + idx], false -> 0u8 }
+}
+
+machine main() -> u8 terminates? {
+    mutable arr: [u8; 4];
+    arr[0] = 10u8;
+    arr[1] = 20u8;
+    arr[2] = 22u8;
+    arr[3] = 30u8;
+    let ok_floor: bool = step_floor(2u64, 44u64) == 42u64;
+    let ok_diff: bool = (pick_diff_a(@arr[0..4], 2u64, 1u64) == 20u8) &&
+        (pick_diff_b(@arr[0..4], 3u64) == 22u8);
+    let ok_lower: bool = (lower_p1(@arr[0..4], 1u64, 2u64) == 20u8) &&
+        (lower_p2(@arr[0..4], 1u64, 2u64) == 20u8) &&
+        (lower_p3(@arr[0..4], 1u64, 2u64) == 20u8) &&
+        (lower_p4(@arr[0..4], 2u64, 4u64) == 22u8);
+    let ok_sum_diff: bool = (sum_diff_p1(@arr[0..4], 1u64, 4u64, 1u64) == 22u8) &&
+        (sum_diff_p2(@arr[0..4], 1u64, 3u64, 2u64) == 30u8);
+    match ok_floor && ok_diff && ok_lower && ok_sum_diff {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

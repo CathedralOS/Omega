@@ -1,0 +1,17 @@
+machine count_down(prior: u64, remaining: u64, acc: u64) -> u64
+    requires prior <= 100u64, remaining <= 100u64, acc <= 100u64
+    terminates by 0u128 + (prior as u128) + (remaining as u128)
+{
+    transition {
+        prior > 0u64 -> count_down(prior - 1u64, remaining, match acc < 100u64 { true -> acc + 1u64, _ -> acc }),
+        remaining > 0u64 -> count_down(prior, remaining - 1u64, match acc < 100u64 { true -> acc + 1u64, _ -> acc }),
+        _ -> acc
+    }
+}
+
+public machine main() -> u8 {
+    match count_down(20u64, 15u64, 7u64) == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

@@ -1,0 +1,13 @@
+machine bad_first_set_bit(bits: u64, idx: u16) -> u16
+    requires idx <= 64u16
+    ensures result <= 64u16
+{
+    transition idx < 64u16 {
+        false -> 65u16,
+        true -> idx
+    }
+}
+
+public machine main() -> u8 {
+    match bad_first_set_bit(0u64, 0u16) == 64u16 { true -> 42u8, false -> 1u8 }
+}

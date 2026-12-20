@@ -1,0 +1,5 @@
+machine bad(buf: @[u8], d_start: u64, plen: u64) -> u64
+requires d_start <= buf.length, plen <= buf.length - d_start {
+    d_start + plen + 1
+}
+machine main() -> u8 { _ = bad("abcd", 1, 3); 0 }

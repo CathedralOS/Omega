@@ -1,0 +1,22 @@
+
+data Page [copy] {
+    len: u64;
+}
+
+machine capped_17(v: u64) -> Page
+    requires v <= 17u64
+    ensures result.len <= 17u64
+{
+    Page { len: v }
+}
+
+machine consume_16(p: Page) -> u64
+    requires p.len <= 16u64
+{
+    p.len
+}
+
+public machine main() -> u8 {
+    let _x: u64 = consume_16(capped_17(5u64));
+    42u8
+}

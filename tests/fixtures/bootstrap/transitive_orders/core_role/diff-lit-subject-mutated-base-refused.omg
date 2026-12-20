@@ -1,0 +1,20 @@
+
+machine bad(input: @[u8], init: u64) -> u8 {
+    mutable offset: u64 = init;
+    match offset <= input.length && 65u64 <= input.length - offset {
+        false -> 0u8,
+        true -> {
+            offset = input.length;
+            match offset <= 1000u64 {
+                true -> input[offset + 64u64],
+                false -> 0u8
+            }
+        }
+    }
+}
+
+machine main() -> u8 {
+    let b: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let _x: u8 = bad(b[0u64..4u64], 0u64);
+    42u8
+}

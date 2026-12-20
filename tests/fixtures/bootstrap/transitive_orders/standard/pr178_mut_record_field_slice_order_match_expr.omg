@@ -1,0 +1,41 @@
+
+data FrontierState {
+    step_count: u64;
+    next_len: u64;
+}
+
+machine advance(steps: @mutable [u64], frontier: @mutable [u64], st: FrontierState) -> u64
+    requires steps.length <= 16u64 && frontier.length <= 16u64
+    requires st.step_count <= steps.length
+    requires st.next_len <= frontier.length
+    reaches none
+{
+    st.step_count + st.next_len + 40u64
+}
+
+machine run_step(steps: @mutable [u64], frontier: @mutable [u64], bump: u64) -> u64
+    requires steps.length <= 16u64 && frontier.length <= 16u64
+    reaches none
+{
+    mutable st: FrontierState = FrontierState { step_count: 0u64, next_len: 0u64 };
+    st.step_count = bump;
+    st.next_len = bump;
+    match st.step_count <= steps.length {
+        true ->
+            match st.next_len <= frontier.length {
+                true -> advance(steps, frontier, st),
+                _ -> 0u64
+            },
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    mutable steps: [u64; 2] = [0u64, 0u64];
+    mutable frontier: [u64; 2] = [0u64, 0u64];
+    let out: u64 = run_step(@mutable steps[..], @mutable frontier[..], 1u64);
+    match out == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

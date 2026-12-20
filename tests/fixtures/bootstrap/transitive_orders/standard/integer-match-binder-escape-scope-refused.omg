@@ -1,0 +1,6 @@
+
+machine main() -> u8 {
+    let x: u64 = 5u64;
+    let y: u64 = match x { 0u64 -> 1u64, n -> n };
+    match n == 5u64 { true -> 42u8, _ -> 1u8 }
+}

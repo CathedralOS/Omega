@@ -1,0 +1,25 @@
+
+machine is_cont(b: u8) -> bool { (b & 192u8) == 128u8 }
+machine need_lt(bytes: @[u8], idx: u64, end: u64) -> bool
+    requires idx < end && end <= bytes.length
+{
+    is_cont(bytes[idx])
+}
+machine bad(bytes: @[u8], end: u64, b1: u8) -> bool
+    requires end <= bytes.length
+{
+    mutable idx: u64 = 0;
+    let ok: bool = is_cont(b1);
+    match ok && idx < end {
+        true -> {
+            idx = end;
+            need_lt(bytes, idx, end)
+        },
+        _ -> false
+    }
+}
+machine main() -> u8 {
+    mutable u: [u8; 2];
+    let _: bool = bad(@u[0..2], 2, 128u8);
+    0
+}

@@ -1,0 +1,16 @@
+machine read_slot_bad(s: @[u64], limit: u64, root_slot: u64, dfs_top: u64) -> u64
+    requires limit <= s.length
+    requires root_slot <= limit
+{
+    transition dfs_top == 0u64 && root_slot == limit {
+        true -> 0u64,
+        false -> {
+            transition dfs_top == 0u64 {
+                true -> 0u64,
+                false -> s[root_slot]
+            }
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }

@@ -1,0 +1,111 @@
+
+data Proto [copy] {
+    step_len: u64;
+}
+
+data Bag [copy] {
+    items: [u64; 4];
+    count: u64;
+}
+
+machine write_first(out: @mutable [u64], v: u64) -> u64
+    ensures result <= out.length
+{
+    match out.length > 0u64 {
+        true -> {
+            out[0u64] = v;
+            1u64
+        },
+        false -> 0u64
+    }
+}
+
+machine append_tail(buf: @mutable [u64], off: u64, v: u64) -> u64
+    requires off <= buf.length
+    ensures result <= buf.length
+{
+    let wrote: u64 = write_first(@mutable buf[off..buf.length], v);
+    match wrote <= buf.length - off {
+        true -> off + wrote,
+        false -> off
+    }
+}
+
+machine sum_slice(s: @mutable [u64], idx: u64, acc: u64) -> u64
+    requires idx <= s.length && acc <= 1000u64
+    terminates by s.length - idx
+{
+    match idx == s.length {
+        true -> acc,
+        false -> {
+            let v: u64 = s[idx];
+            match v <= 100u64 && acc <= 900u64 {
+                true -> sum_slice(s, idx + 1u64, acc + v),
+                false -> acc
+            }
+        }
+    }
+}
+
+machine count_steps(proto: Proto, pos: u64, acc: u64) -> u64
+    requires pos <= proto.step_len && acc <= 1000u64
+    terminates by proto.step_len - pos
+{
+    match pos < proto.step_len {
+        false -> acc,
+        true -> match acc < 1000u64 {
+            true -> count_steps(proto, pos + 1u64, acc + 1u64),
+            false -> acc
+        }
+    }
+}
+
+machine run_proto_slice(parts: @[Proto], idx: u64) -> u64
+    requires idx < parts.length
+{
+    let c1: u64 = count_steps(parts[idx], 0u64, 0u64);
+    let c2: u64 = count_steps(Proto { step_len: 5u64 }, 3u64, 0u64);
+    match c1 <= 1000u64 && c2 <= 1000u64 {
+        true -> c1 + c2,
+        false -> 0u64
+    }
+}
+
+machine dfs_weighted(sp: u64, rem: u64, acc: u64) -> u64
+    requires sp <= 1048576u64 && rem <= 1048576u64 && acc <= 1000u64
+    terminates by 2u64 * rem + sp
+{
+    transition sp == 0u64 {
+        true -> acc,
+        false -> {
+            let next_sp_base: u64 = sp - 1u64;
+            let added: u64 = match rem >= 2u64 { true -> 2u64, false -> 0u64 };
+            let next_sp: u64 = match added <= 1048576u64 - next_sp_base {
+                true -> next_sp_base + added,
+                false -> next_sp_base
+            };
+            let next_rem: u64 = match added <= rem { true -> rem - added, false -> rem };
+            transition 2u64 * next_rem + next_sp < 2u64 * rem + sp && acc < 1000u64 {
+                true -> dfs_weighted(next_sp, next_rem, acc + 1u64),
+                false -> acc
+            }
+        }
+    }
+}
+
+machine main() -> u8 {
+    mutable buf: [u64; 4] = [1u64, 2u64, 0u64, 0u64];
+    let n1: u64 = append_tail(@mutable buf[..], 2u64, 9u64);
+    mutable bag: Bag = Bag { items: [3u64, 4u64, 5u64, 0u64], count: 3u64 };
+    let bag_sum: u64 = match bag.count <= 4u64 {
+        true -> sum_slice(@mutable bag.items[0u64..bag.count], 0u64, 0u64),
+        false -> 0u64
+    };
+    let ps: [Proto; 2] = [Proto { step_len: 4u64 }, Proto { step_len: 6u64 }];
+    let steps_total: u64 = run_proto_slice(@ps[0u64..2u64], 1u64);
+    let dfs_n: u64 = dfs_weighted(1u64, 4u64, 0u64);
+    match n1 == 3u64 && buf[2u64] == 9u64 && bag_sum == 12u64 && steps_total == 8u64 && dfs_n == 5u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

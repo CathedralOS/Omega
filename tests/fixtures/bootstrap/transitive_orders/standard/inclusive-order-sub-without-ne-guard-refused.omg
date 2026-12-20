@@ -1,0 +1,2 @@
+machine bad(first: u64, cur: u64) -> u64 requires first <= cur { cur - 1u64 }
+machine main() -> u8 { let _r: u64 = bad(0u64, 0u64); 42 }

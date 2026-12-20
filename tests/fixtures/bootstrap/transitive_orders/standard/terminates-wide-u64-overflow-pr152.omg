@@ -1,0 +1,13 @@
+machine bad_wide(a: u64, b: u64) -> u64
+    requires b <= 4u64
+    terminates by 4294967296u64 * a + b
+{
+    match a == 0u64 {
+        true -> 0u64,
+        false -> bad_wide(a - 1u64, 0u64)
+    }
+}
+public machine main() -> u8 {
+    let r: u64 = bad_wide(1u64, 0u64);
+    match r == 0u64 { true -> 42u8, _ -> 1u8 }
+}

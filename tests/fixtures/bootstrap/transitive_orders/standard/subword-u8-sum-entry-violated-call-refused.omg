@@ -1,0 +1,9 @@
+machine main() -> u8 { 42u8 }
+machine need(acc: u8, rem: u8) -> u8
+    requires acc <= 64u8 && rem <= 64u8 && acc + rem <= 64u8
+{
+    acc + rem
+}
+machine bad() -> u8 {
+    need(40u8, 30u8)
+}

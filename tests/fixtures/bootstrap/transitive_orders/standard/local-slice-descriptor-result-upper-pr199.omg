@@ -1,0 +1,35 @@
+
+data Out [copy] {
+    written: u64;
+}
+
+machine emit_sub(dst: @mutable [u8]) -> u64
+    ensures result <= dst.length
+{
+    transition dst.length > 0u64 {
+        true -> {
+            dst[0u64] = 42u8;
+            1u64
+        },
+        _ -> 0u64
+    }
+}
+
+machine append_sub(out: @mutable [u8], offset: u64) -> Out
+    requires offset <= out.length
+    ensures result.written <= out.length
+{
+    let out_len: u64 = out.length;
+    let dst: @mutable [u8] = @mutable out[offset..out_len];
+    let n: u64 = emit_sub(dst);
+    Out { written: n }
+}
+
+public machine main() -> u8 {
+    mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let res: Out = append_sub(@mutable buf[..], 1u64);
+    transition res.written == 1u64 && buf[1u64] == 42u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

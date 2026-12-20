@@ -1,0 +1,11 @@
+data Pair [copy] { a: u64; b: u64; }
+machine bad(limit: u64, flag: bool) -> Pair
+    requires limit < 100u64
+    ensures result.a <= limit
+{
+    match flag {
+        true -> Pair { a: limit, b: 0u64 },
+        _ -> Pair { a: limit + 1u64, b: 0u64 }
+    }
+}
+public machine main() -> u8 { let p: Pair = bad(5u64, true); match p.a == 5u64 { true -> 42u8, _ -> 1u8 } }

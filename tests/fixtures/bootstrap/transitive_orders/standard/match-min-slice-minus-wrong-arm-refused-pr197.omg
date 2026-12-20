@@ -1,0 +1,23 @@
+
+machine need_dst(destination: @mutable [u8], start_cursor: u64, limit: u64) -> u64
+    requires start_cursor <= destination.length
+    requires limit <= destination.length - start_cursor
+{ limit }
+
+machine bad_append(output: @mutable [u8], cursor: u64, source: @[u8]) -> u64
+    requires cursor <= output.length
+{
+    let remaining: u64 = output.length - cursor;
+    let copy_length: u64 = match source.length <= remaining {
+        true -> remaining,
+        false -> source.length
+    };
+    need_dst(output, cursor, copy_length)
+}
+
+public machine main() -> u8 {
+    mutable out: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let src: [u8; 2] = [1u8, 2u8];
+    let _n: u64 = bad_append(@mutable out[..], 1u64, @src[..]);
+    42u8
+}

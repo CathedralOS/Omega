@@ -1,0 +1,18 @@
+
+machine sub_span(p: @[u64], start: u64, span: u64) -> u64
+    requires start <= p.length && span <= p.length - start
+{
+    span
+}
+
+machine bad(p: @mutable [u64], count: u64) -> u64
+    requires count < p.length
+{
+    sub_span(@p[..count], 0u64, count + 1u64)
+}
+
+machine main() -> u8 {
+    mutable a: [u64; 3] = [1u64, 2u64, 3u64];
+    let _r: u64 = bad(@mutable a[0u64..3u64], 1u64);
+    42u8
+}

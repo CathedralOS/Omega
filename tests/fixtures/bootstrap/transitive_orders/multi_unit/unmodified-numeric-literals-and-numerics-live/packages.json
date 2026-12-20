@@ -1,0 +1,32 @@
+[
+  {
+    "name": "omega",
+    "files": [
+      "numeric/numeric_policy.omg"
+    ]
+  },
+  {
+    "name": "wire",
+    "uses": [
+      "omega"
+    ],
+    "files": [
+      "codec_bytes.omg"
+    ]
+  },
+  {
+    "name": "app",
+    "role": 1,
+    "uses": [
+      "omega",
+      "wire"
+    ],
+    "entry": "main.omg",
+    "files": [
+      "numerics/arithmetic.omg",
+      "numerics/integer_carrier.omg",
+      "numeric_literals.omg",
+      "main.omg"
+    ]
+  }
+]

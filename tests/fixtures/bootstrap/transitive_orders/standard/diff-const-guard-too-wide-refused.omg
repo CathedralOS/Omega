@@ -1,0 +1,9 @@
+
+machine need_le_64(x: u64) -> u64 requires x <= 64u64 { x }
+machine bad(lo: u64, hi: u64) -> u64 requires lo <= hi {
+    match hi - lo <= 65u64 {
+        true -> { let d: u64 = hi - lo; need_le_64(d) },
+        false -> 0u64
+    }
+}
+machine main() -> u8 { _ = bad(0u64, 65u64); 0 }

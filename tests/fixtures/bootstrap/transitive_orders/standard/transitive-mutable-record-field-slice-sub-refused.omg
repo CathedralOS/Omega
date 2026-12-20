@@ -1,0 +1,12 @@
+data R [copy] { start: u64; end: u64; }
+machine f(s: @[u8], init_start: u64) -> u64 {
+    mutable r: R = R { start: init_start, end: 0u64 };
+    transition r.end <= s.length {
+        true -> {
+            r.end = 100u64;
+            transition r.start <= r.end { true -> s.length - r.start, false -> 0u64 }
+        },
+        false -> 0u64
+    }
+}
+machine main() -> u8 { 42u8 }

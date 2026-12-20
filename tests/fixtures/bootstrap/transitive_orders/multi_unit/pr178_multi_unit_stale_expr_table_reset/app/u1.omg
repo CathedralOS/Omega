@@ -1,0 +1,21 @@
+
+data Pair [copy] {
+    left: u64;
+    right: u64;
+}
+
+machine sum_pair(p: Pair) -> u64
+    requires p.left <= 100u64 && p.right <= 100u64
+    reaches none
+{
+    p.left + p.right
+}
+
+public machine main() -> u8 {
+    let p: Pair = Pair { left: 20u64, right: 22u64 };
+    let out: u64 = sum_pair(p);
+    match out == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

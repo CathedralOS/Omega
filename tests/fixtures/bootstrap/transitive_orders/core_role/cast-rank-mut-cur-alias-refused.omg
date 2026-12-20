@@ -1,0 +1,11 @@
+data Node [copy] { origin: u32; }
+machine bad(nodes: @[Node], idx: u32) -> u32
+    requires (idx as u64) < nodes.length
+    terminates by idx as u64
+{
+    mutable cur: u64 = idx as u64;
+    let node: Node = nodes[idx as u64];
+    let orig: u64 = node.origin as u64;
+    transition orig < nodes.length && orig < cur { true -> bad(nodes, node.origin), false -> idx }
+}
+machine main() -> u8 reaches none { 42u8 }

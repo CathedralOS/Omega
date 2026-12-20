@@ -1,0 +1,10 @@
+
+machine bad(arr: @mutable [u32; 256], start: u64, end: u64, read_i: u64, write_i: u64) -> u32
+    requires start < write_i && write_i <= read_i && read_i <= end && end <= 256u64
+{
+    match read_i <= end {
+        true -> arr[write_i],
+        _ -> 0u32
+    }
+}
+machine main() -> u8 { mutable arr: [u32; 256]; let _: u32 = bad(@mutable arr, 0u64, 256u64, 256u64, 256u64); 0 }

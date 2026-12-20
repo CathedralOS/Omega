@@ -1,0 +1,15 @@
+data Span [copy] {
+    ok: bool;
+    cursor: u64;
+    section_end: u64;
+}
+machine bad_take_span(buf: @[u8], cur: u64, end: u64, n: u64) -> Span
+    requires cur <= end
+    ensures result.cursor <= buf.length
+{
+    match n <= end - cur {
+        true -> Span { ok: true, cursor: cur + n, section_end: end },
+        _ -> Span { ok: false, cursor: 0u64, section_end: end }
+    }
+}
+public machine main() -> u8 { 42u8 }

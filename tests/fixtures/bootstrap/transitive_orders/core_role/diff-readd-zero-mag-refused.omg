@@ -1,0 +1,10 @@
+machine bad(v: i64) -> u64 {
+    match v <= 0i64 && v != -9223372036854775808i64 {
+        true -> {
+            let mag: u64 = (-v) as u64;
+            (18446744073709551615u64 - mag) + 1u64
+        },
+        _ -> 0u64
+    }
+}
+public machine main() -> u8 { let r: u64 = bad(0i64); match r == 0u64 { true -> 42u8, _ -> 1u8 } }

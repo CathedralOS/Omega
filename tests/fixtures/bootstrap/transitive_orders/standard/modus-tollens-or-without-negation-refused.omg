@@ -1,0 +1,4 @@
+machine bad(s: @[u8], a: u64, b: u64) -> u8 {
+    match a == 0u64 || b < s.length { true -> s[b], false -> 0u8 }
+}
+machine main() -> u8 { 42u8 }

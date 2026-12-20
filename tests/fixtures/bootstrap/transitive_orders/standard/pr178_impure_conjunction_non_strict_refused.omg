@@ -1,0 +1,13 @@
+
+machine helper_ok(x: u64) -> bool reaches none {
+    x == 0u64
+}
+
+machine read_guarded_bad(xs: @[u64], idx: u64) -> u64 reaches none {
+    transition idx <= xs.length && helper_ok(0u64) {
+        true -> xs[idx],
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }

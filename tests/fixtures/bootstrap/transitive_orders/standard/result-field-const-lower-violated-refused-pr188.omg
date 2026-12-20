@@ -1,0 +1,14 @@
+
+data Reduced [copy] {
+    size: u32;
+    val: u64;
+}
+
+machine bad_lower(size: u32, val: u64) -> Reduced
+    requires size == 2u32 || size == 4u32
+    ensures result.size >= 4u32
+{
+    Reduced { size: size, val: val }
+}
+
+public machine main() -> u8 { 42u8 }

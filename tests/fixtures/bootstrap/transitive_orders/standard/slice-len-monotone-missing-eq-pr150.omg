@@ -1,0 +1,23 @@
+data FieldSpan [copy] {
+    offset: u64;
+    length: u64;
+}
+
+machine cmp_loop(src: @[u8], base: u64, tgt: @[u8]) -> bool
+    requires base <= src.length && tgt.length <= src.length - base
+{
+    true
+}
+
+machine check_span(backing: @[u8], span: FieldSpan, expected: @[u8]) -> bool {
+    match span.offset <= backing.length && span.length <= backing.length - span.offset {
+        true -> cmp_loop(backing, span.offset, expected),
+        _ -> false
+    }
+}
+
+public machine main() -> u8 {
+    let a: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let b: [u8; 2] = [2u8, 3u8];
+    match check_span(@a[0..4], FieldSpan { offset: 1u64, length: 2u64 }, @b[0..2]) { true -> 42u8, _ -> 1u8 }
+}

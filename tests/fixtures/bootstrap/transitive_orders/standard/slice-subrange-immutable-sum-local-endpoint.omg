@@ -1,0 +1,20 @@
+
+machine sum_first_last(x: @[u8]) -> u8 terminates? {
+    match x.length >= 2u64 {
+        true -> (x[0u64] +% x[x.length - 1u64]),
+        _ -> 0u8
+    }
+}
+machine slice_window(pool: @[u8], s: u64, l: u64) -> u8 terminates? {
+    match s <= 1048576u64 && l <= 65536u64 && s + l <= pool.length {
+        true -> {
+            let e: u64 = s + l;
+            sum_first_last(@pool[s..e])
+        },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 terminates? {
+    let p: [u8; 5] = [10u8, 20u8, 5u8, 22u8, 99u8];
+    slice_window(@p[..], 1u64, 3u64)
+}

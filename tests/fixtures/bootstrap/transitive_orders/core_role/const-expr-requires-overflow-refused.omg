@@ -1,0 +1,5 @@
+const MAX_U64: u64 = 18446744073709551615u64;
+machine main() -> u8 { 42u8 }
+machine bad(x: u64) -> u64
+    requires x <= MAX_U64 + 1u64
+{ x }

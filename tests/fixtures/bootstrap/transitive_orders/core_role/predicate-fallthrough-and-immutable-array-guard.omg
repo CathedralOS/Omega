@@ -1,0 +1,65 @@
+data Prop {
+    cases_left: [u8; 8];
+}
+
+machine touch(x: u8) -> u8 { x }
+
+machine dec_mut_block(p: @mutable Prop, i: u64) -> u8
+    requires i < 8u64
+{
+    transition {
+        p.cases_left[i] == 0u8 -> 0u8,
+        _ -> {
+            let rem: u8 = p.cases_left[i] - 1u8;
+            p.cases_left[i] = rem;
+            rem
+        }
+    }
+}
+
+machine dec_mut_pure_chain(p: @mutable Prop, i: u64) -> u8
+    requires i < 8u64
+{
+    transition {
+        p.cases_left[i] == 0u8 -> 0u8,
+        p.cases_left[i] == 1u8 -> 10u8,
+        _ -> p.cases_left[i] - 1u8
+    }
+}
+
+machine dec_imm_after_call(p: @Prop, i: u64) -> u8
+    requires i < 8u64
+{
+    transition {
+        p.cases_left[i] == 0u8 -> 0u8,
+        _ -> {
+            let _t: u8 = touch(1u8);
+            p.cases_left[i] - 1u8
+        }
+    }
+}
+
+machine dec_imm_local_after_call(i: u64) -> u8
+    requires i < 4u64
+{
+    let arr: [u8; 4] = [0u8, 5u8, 6u8, 7u8];
+    transition {
+        arr[i] == 0u8 -> 0u8,
+        _ -> {
+            let _t: u8 = touch(2u8);
+            arr[i] - 1u8
+        }
+    }
+}
+
+machine main() -> u8 {
+    mutable p: Prop = Prop { cases_left: [0u8, 3u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8] };
+    let r1: u8 = dec_mut_block(@mutable p, 1u64);
+    let r2: u8 = dec_mut_pure_chain(@mutable p, 1u64);
+    let r3: u8 = dec_imm_after_call(@p, 2u64);
+    let r4: u8 = dec_imm_local_after_call(1u64);
+    match r1 == 2u8 && r2 == 1u8 && r3 == 1u8 && r4 == 4u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

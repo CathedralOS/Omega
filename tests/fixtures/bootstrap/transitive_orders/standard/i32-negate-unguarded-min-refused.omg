@@ -1,0 +1,5 @@
+
+machine bad(x: i32) -> i32 {
+    0i32 - x
+}
+machine main() -> u8 { let _: i32 = bad(-2147483648i32); 0 }

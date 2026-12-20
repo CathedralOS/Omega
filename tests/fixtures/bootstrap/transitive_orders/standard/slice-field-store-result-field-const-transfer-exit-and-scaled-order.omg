@@ -1,0 +1,99 @@
+data Row [copy] {
+    val: u64;
+    live: bool;
+}
+
+data CarryOut [copy] {
+    mask: u64;
+    carry: u64;
+}
+
+data ScanPos [copy] {
+    offset: u64;
+    seen: bool;
+}
+
+machine retire_one(rows: @mutable [Row], idx: u64) {
+    match idx < rows.length {
+        true -> {
+            rows[idx].live = false;
+        },
+        false -> {}
+    }
+}
+
+machine make_carry(flag: bool) -> CarryOut
+    ensures result.carry <= 1u64
+{
+    let c: u64 = match flag { true -> 1u64, _ -> 0u64 };
+    CarryOut { mask: 7u64, carry: c }
+}
+
+machine wrap_carry(flag: bool, use_it: bool) -> CarryOut
+    ensures result.carry <= 1u64
+{
+    let inner: CarryOut = match use_it {
+        true -> make_carry(flag),
+        _ -> CarryOut { mask: 0u64, carry: 0u64 }
+    };
+    CarryOut { mask: inner.mask, carry: inner.carry }
+}
+
+machine clamp_step(pos: u64, steps: u64, limit: u64) -> u64
+    requires pos <= limit
+    ensures result <= limit
+    terminates by steps
+{
+    transition steps > 0u64 && pos < limit {
+        true -> clamp_step(pos + 1u64, steps - 1u64, limit),
+        _ -> pos
+    }
+}
+
+machine scan_zeros(src: @[u8], offset: u64, seen: bool) -> ScanPos
+    requires offset <= src.length
+    ensures result.offset <= src.length
+    terminates by src.length - offset
+{
+    transition offset < src.length {
+        true -> {
+            let b: u8 = src[offset];
+            transition b == 48u8 {
+                true -> scan_zeros(src, offset + 1u64, true),
+                _ -> ScanPos { offset: offset, seen: seen }
+            }
+        },
+        _ -> ScanPos { offset: offset, seen: seen }
+    }
+}
+
+machine sum_words(words: @[u64], idx: u64, total: u64) -> u64
+    requires idx <= words.length && words.length <= 16u64 && total <= idx * 64u64
+    terminates by words.length - idx
+{
+    transition idx < words.length {
+        true -> {
+            let bits: u64 = words[idx];
+            match bits <= 64u64 {
+                true -> sum_words(words, idx + 1u64, total + bits),
+                _ -> total
+            }
+        },
+        _ -> total
+    }
+}
+
+machine main() -> u8 {
+    mutable rows: [Row; 2] = [Row { val: 10u64, live: true }, Row { val: 20u64, live: true }];
+    retire_one(@mutable rows[..], 1u64);
+    let c: CarryOut = wrap_carry(true, true);
+    let cl: u64 = clamp_step(2u64, 5u64, 4u64);
+    let src: [u8; 3] = [48u8, 48u8, 49u8];
+    let sp: ScanPos = scan_zeros(@src[..], 0u64, false);
+    let ws: [u64; 3] = [10u64, 20u64, 12u64];
+    let tot: u64 = sum_words(@ws[..], 0u64, 0u64);
+    transition rows[0u64].live && !rows[1u64].live && (c.carry == 1u64) && (cl == 4u64) && (sp.offset == 2u64) && sp.seen && (tot == 42u64) {
+        true -> 42,
+        _ -> 1
+    }
+}

@@ -1,0 +1,34 @@
+const CHUNK_BLOCKS: u64 = 16u64;
+data Hasher [copy] { block_len: u64; blocks_compressed: u64; }
+machine flush_words(hasher: @mutable Hasher)
+    requires hasher.blocks_compressed < CHUNK_BLOCKS
+    ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
+{
+    transition hasher.blocks_compressed + 1u64 == CHUNK_BLOCKS {
+        true -> finish_chunk(hasher),
+        _ -> advance_block(hasher)
+    }
+    machine advance_block(hasher: @mutable Hasher)
+        requires hasher.blocks_compressed < 15u64
+        ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
+    {
+        hasher.blocks_compressed = hasher.blocks_compressed + 1u64;
+        hasher.block_len = 0u64;
+    }
+    machine finish_chunk(hasher: @mutable Hasher)
+        ensures hasher.block_len == 0u64 && hasher.blocks_compressed < CHUNK_BLOCKS
+    {
+        hasher.blocks_compressed = 0u64;
+        hasher.block_len = 0u64;
+    }
+}
+machine main() -> u8 {
+    mutable h: Hasher = Hasher { block_len: 64u64, blocks_compressed: 15u64 };
+    match h.blocks_compressed < CHUNK_BLOCKS {
+        true -> {
+            flush_words(@mutable h);
+            match h.block_len == 0u64 && h.blocks_compressed == 0u64 { true -> 42u8, false -> 1u8 }
+        },
+        false -> 1u8
+    }
+}

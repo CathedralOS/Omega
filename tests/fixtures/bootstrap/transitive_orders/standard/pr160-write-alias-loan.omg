@@ -1,0 +1,12 @@
+machine take_both(dest: @write [u8], other: @[u8]) -> u8
+    requires dest.length > 0u64, other.length > 0u64
+{
+    dest[0u64] = other[0u64];
+    0u8
+}
+
+public machine main() -> u8 {
+    mutable buf: [u8; 2] = [42u8, 0u8];
+    let _r: u8 = take_both(@write buf[..], @buf[..]);
+    buf[0u64]
+}

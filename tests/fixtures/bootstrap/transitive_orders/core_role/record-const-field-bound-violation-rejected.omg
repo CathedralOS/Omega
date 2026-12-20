@@ -1,0 +1,3 @@
+data Bounded [copy] requires x <= 10u32 { x: u32; }
+const BAD: Bounded = Bounded { x: 11u32 };
+machine main() -> u8 { let _b: Bounded = BAD; 42u8 }

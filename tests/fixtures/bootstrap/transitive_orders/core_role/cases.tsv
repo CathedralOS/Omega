@@ -1,0 +1,412 @@
+immutable-record-field-call-guard	exit	42
+transitive-slice-length-cast	exit	42
+stable-conjunct-nested-match	exit	42
+unsigned-nonzero-and-guarded-call	exit	42
+guarded-local-initializer-index	exit	42
+slice-length-requires-in-transition-block	exit	42
+mixed-bool-local-call-guard	exit	42
+mixed-bool-local-block-mutation-guard	exit	42
+mixed-bool-local-false-disjunction	exit	42
+slice-length-starts-with-transitive	exit	42
+slice-length-strict-positive	exit	42
+slice-length-equal-symmetric	exit	42
+slice-length-known-vs-forwarded	exit	42
+slice-extent-ends-with-ci	exit	42
+slice-extent-has-prefix-and-contains-substr	exit	42
+slice-extent-known-slice-subtraction	exit	42
+quoted-bytes-array-u8-add-and-len-eq	exit	42
+transition-fallthrough-transfer-guard	exit	42
+indexed-floor-and-discard-match	exit	42
+slice-sum-ceiling-and-strict-slack	exit	42
+slice-length-to-scalar-and-match-upper	exit	42
+block-armed-let-match-and-literal-slice-extent	exit	42
+non-copy-record-move-local	exit	42
+signed-unary-negation-live	exit	42
+guarded-literal-set-live	exit	42
+mul-quotient-guard-live	exit	42
+add-pair-wide-exit-lower-and-split-cancel	exit	42
+call-param-lower-and-const-expr-requires	exit	42
+predicate-fallthrough-and-immutable-array-guard	exit	42
+wide-signed-requires-and-mul	exit	42
+radix-split-const-extent-transition-exit-and-indexed-add	exit	42
+saturating-mul-call-lower-extent-min-bridge-and-sub-slice-rank	exit	42
+subrange-oob-call-param-slice-diff-lit-eq-extent-and-sum-rank	exit	42
+mut-slice-guard-field-slice-upper-wcd-u64-diff-exit	exit	42
+slice-term-const-floor-extent-chain-and-sum-order	exit	42
+entry-order-slice-extent-and-strict-succ-order	exit	42
+entry-order-extent-strict-min-and-known-slice-term-ceiling	exit	42
+div-lower-cond-field-upper-and-mut-scalar-guard	exit	42
+sibling-arm-isolation-and-impure-short-circuit	exit	42
+record-consts-and-case-arm-transitions	exit	42
+const-field-chains-and-payload-sum-membership	exit	42
+recursive-exact-const-and-case-match-field-bounds	exit	42
+scalar-cond-result-field-ne-and-eq-slice-bounds	exit	42
+scalar-cond-result-field-param-and-const-bounds	exit	42
+scalar-cond-entry-bounds-and-exit-propagation	exit	42
+guarded-upper-signed-div-mod-and-shifted-sub-order	exit	42
+policy-binary-guard-and-guarded-local-struct-return	exit	42
+cast-widened-rank-and-projected-local-slice-alias	exit	42
+local-max-sub-and-cast-slice-alias	exit	42
+bounded-match-sum-cap-and-general-match-bool	exit	42
+scalar-sentinel-ensures-and-offset-param-upper	exit	42
+weighted-triple-rank-and-literal-descent	exit	42
+field-diff-call-and-modus-tollens-pos	exit	42
+guarded-order-transfer-and-arm-crash-ok	exit	42
+match-arm-crash-fires-trap	exit	-4
+transitive-slice-call-and-multi-param-ensures-pos	exit	42
+sub-monotone-sum-and-fixed-array-len-pos	exit	42
+disj-syllogism-order-and-strict-ceiling-pos	exit	42
+mul-add-floors-and-readonly-call-guards-pos	exit	42
+transition-arm-guard-and-post-decl-local-pos	exit	42
+record-cond-order-subrange-sum-and-param-field-ensures-pos	exit	42
+imm-origin-sum-floor-slack-wrapping	exit	42
+scaled-slice-order	exit	42
+wildcard-let-full-subrange-and-place-eq-disj	exit	42
+pr139-transfer-const-varsum-mut-record	exit	42
+pr141-u64-call-slack-cond-ensures	exit	42
+mutable-record-field-call-guard	refuse	2	0	sub_u(p.argc, np) }, _ -> 0 }; match d == 42 { true -> 42, _ -> 1 } }
+borrowed-record-field-call-guard	refuse	2	0	sub_u(p.argc, np) }, _ -> 0 } }
+transitive-slice-length-disjunction	refuse	2
+transitive-inclusive-boundary-cast	refuse	2
+transitive-mutable-intermediate-split	refuse	2
+volatile-conjunct-dropped-after-call	refuse	2
+signed-nonzero-cast-refused	refuse	2
+impure-call-arg-drops-volatile-guard	refuse	2
+stale-local-before-guard-refused	refuse	2
+mixed-bool-local-volatile-conjunct-refused	refuse	2
+mixed-bool-local-mutable-flag-refused	refuse	2
+mixed-bool-local-disjunction-refused	refuse	2
+slice-length-order-unguarded-refused	refuse	2
+slice-length-inclusive-cannot-prove-strict	refuse	2
+slice-length-reversed-order-refused	refuse	2
+slice-length-inclusive-index-refused	refuse	2
+slice-length-equal-from-inclusive-refused	refuse	2
+slice-extent-inclusive-index-refused	refuse	2
+slice-extent-wrong-slice-refused	refuse	2
+slice-extent-cancel-strict-refused	refuse	2
+slice-extent-cancel-unproved-subtrahend-refused	refuse	2
+slice-extent-successor-without-positive-refused	refuse	2
+slice-extent-subtraction-without-order-refused	refuse	2
+quoted-bytes-array-wrong-length-refused	refuse	1
+quoted-bytes-array-non-u8-refused	refuse	2
+u8-literal-add-overflow-refused	refuse	2
+slice-length-literal-eq-mismatch-refused	refuse	2
+slice-length-literal-eq-oob-index-refused	refuse	2
+transition-fallthrough-volatile-after-call-refused	refuse	2
+indexed-floor-inclusive-zero-refused	refuse	2
+indexed-floor-different-index-refused	refuse	2
+indexed-floor-mutated-before-sub-refused	refuse	2
+discard-match-arm-type-mismatch-refused	refuse	1
+slice-sum-ceiling-inclusive-oob-refused	refuse	2
+slice-sum-ceiling-unguarded-call-refused	refuse	2
+slice-length-to-scalar-unguarded-refused	refuse	2
+u64-below-max-zero-subtrahend-refused	refuse	2
+match-upper-weak-arm-refused	refuse	2
+variable-sum-left-sum-unguarded-refused	refuse	2
+transitive-guard-order-inclusive-strict-refused	refuse	2
+block-armed-let-match-missing-value-refused	refuse	1
+block-armed-let-match-wrong-type-refused	refuse	1
+block-armed-let-match-compound-expr-refused	refuse	1
+block-armed-let-match-compound-unit-refused	refuse	2
+literal-slice-extent-diff-unguarded-refused	refuse	2
+non-copy-record-reuse-after-move-refused	refuse	2	0	machine main() -> u8 { let a: Boxed = init(); let b: Boxed = a; match a.len == 1u64 { true -> 42, _ -> 1 } }
+place-not-equal-wrong-boundary-refused	refuse	2
+subtraction-floor-insufficient-refused	refuse	2
+callee-mutating-same-field-refused	refuse	2
+signed-neg-unguarded-i64-refused	refuse	2	0	-v }
+signed-neg-unguarded-i8-refused	refuse	2	0	-v }
+signed-neg-cast-positive-refused	refuse	2	0	(-v) as u64 }
+signed-neg-mutated-i64-refused	refuse	2	0	-v },
+guarded-litset-wrong-member-refused	refuse	2	0	use_radix(r)
+guarded-litset-inequality-refused	refuse	2	0	use_radix(r),
+mul-quotient-fallback-arm-refused	refuse	2	0	* base
+mul-quotient-wrong-divisor-refused	refuse	2	0	* base,
+mul-quotient-mutated-base-refused	refuse	2	0	* base,
+record-field-exit-bad-arm-refused	refuse	2	0	ensures result.a <= limit
+record-field-exit-strict-from-weak-refused	refuse	2	0	ensures result.out_len < buf.length
+record-field-exit-wrong-slice-refused	refuse	2	0	ensures result.out_len <= a.length
+record-field-exit-mutated-local-refused	refuse	2	0	need(p.a, lim);
+diff-headroom-oob-index-refused	refuse	2	0	buf[off + 4u64] = 1u8; 1u8 },
+diff-headroom-overflow-add-refused	refuse	2	0	+ 5u64,
+diff-headroom-zero-subtrahend-refused	refuse	2	0	buf[off],
+disjunctive-sum-overflow-branch2-refused	refuse	2	0	+ d,
+disjunctive-sum-overflow-branch1-refused	refuse	2	0	+ d,
+diff-readd-too-large-refused	refuse	2	0	+ 2u64
+diff-readd-zero-mag-refused	refuse	2	0	+ 1u64
+widened-litset-wrong-member-refused	refuse	2	0	need(r as u64),
+mutable-record-field-mutated-litset-refused	refuse	2	0	need(bx.r as u64);
+dynamic-subrange-strict-zero-refused	refuse	2	0	need_nonempty(@src[..n], 0u64)
+dynamic-subrange-nonzero-index-refused	refuse	2	0	need_le(@src[..n], 1u64)
+scalar-slice-exit-strict-from-weak-refused	refuse	2	0	ensures result < s.length { weak(s, end) }
+scalar-slice-exit-wrong-slice-refused	refuse	2	0	ensures result <= a.length { helper(b, end) }
+slice-len-snapshot-oob-refused	refuse	2	0	s[n]
+add-pair-exceeds-rhs-refused	refuse	2	0	need_le(kept + inc, idx + 1u64)
+add-pair-strict-needs-strict-operand-refused	refuse	2	0	need_lt(kept + inc, idx + 1u64)
+add-pair-mutable-snapshot-refused	refuse	2	0	need_le(s, idx + 1u64),
+wide-exit-lower-strict-u64-max-refused	refuse	2	0	ensures result > a
+wide-exit-lower-unguarded-below-max-refused	refuse	2	0	ensures result >= a
+wide-exit-lower-signed-neg-wide-refused	refuse	2	0	ensures result >= a
+split-cancel-wrong-subtrahend-refused	refuse	2	0	need_split(dest.len, suffix_len)
+split-cancel-unguarded-minuend-refused	refuse	2	0	need_split(source.len, suffix_len)
+call-param-lower-unguarded-arg-refused	refuse	2	0	need_pos(sat_add_u64(x, 1u64))
+call-param-lower-insufficient-floor-refused	refuse	2	0	need_two(sat_add_u64(x, 1u64))
+call-param-lower-wide-floor-too-low-refused	refuse	2	0	need_cap(MAX_U64 - y)
+const-expr-slice-len-rhs-mismatch-refused	refuse	2	0	check_slice(@buf[..])
+const-expr-slice-len-lhs-mismatch-refused	refuse	2	0	check_slice(@buf[..])
+const-expr-scalar-eq-mismatch-refused	refuse	2	0	check_val(19u64);
+const-expr-requires-overflow-refused	refuse	2	0	<= MAX_U64 + 1u64
+const-expr-requires-underflow-refused	refuse	2	0	machine bad(x: u64) -> u64
+fallthrough-mut-write-expires-refused	refuse	2	0	- 1u8
+fallthrough-mut-call-expires-refused	refuse	2	0	- 1u8
+fallthrough-impure-predicate-expires-refused	refuse	2	0	- 1u8
+fallthrough-impure-target-expires-refused	refuse	2	0	- 1u8)
+fallthrough-volatile-under-stable-guard-expires-on-write-refused	refuse	2	0	- 1u8
+fallthrough-wrong-zero-guard-refused	refuse	2	0	- 1u8
+wide-signed-requires-off-by-one-upper-refused	refuse	2	0	need(x),
+wide-signed-requires-off-by-one-lower-refused	refuse	2	0	need(x),
+wide-signed-transitive-wrong-direction-refused	refuse	2	0	need(cmin, cmax)
+wide-signed-mul-two-overflow-refused	refuse	2	0	* 2i64
+wide-signed-mul-asymmetric-overflow-refused	refuse	2	0	* scale
+wide-signed-shl-zero-base-div-refused	refuse	2	0	/ div
+wide-signed-div-by-one-sub-one-refused	refuse	2	0	- 1i64
+radix-split-digit-off-by-one-refused	refuse	2	0	+ digit
+radix-split-wrong-neq-threshold-refused	refuse	2	0	+ digit
+radix-split-mutated-acc-refused	refuse	2	0	* 10u64 + digit
+const-extent-inclusive-index-refused	refuse	2	0	input[offset + idx]
+const-extent-limit-too-small-refused	refuse	2	0	input[offset + idx]
+const-extent-unbounded-other-refused	refuse	2	0	+ idx]
+transition-exit-unsigned-guard-too-loose-refused	refuse	2	0	ensures result <= 16u64
+transition-exit-signed-guard-too-loose-refused	refuse	2	0	ensures result >= -10i32 && result <= 10i32
+indexed-add-flipped-order-refused	refuse	2	0	span_width(offsets[k], offsets[k + 1u64])
+indexed-add-mut-slice-call-refused	refuse	2	0	span_width(offsets[k], offsets[k + 1u64], sink)
+sat-mul-signed-i64-refused	refuse	2	0	*| 4i64;
+sat-mul-mixed-width-refused	refuse	1	0	*| 4u64;
+call-lower-inclusive-bound-index-refused	refuse	2	0	input[offset],
+call-lower-mutated-offset-refused	refuse	2	0	input[offset],
+slice-extent-zero-const-index-zero-refused	refuse	2	0	offsets[0u64] = 0u64;
+slice-extent-one-const-index-one-refused	refuse	2	0	offsets[1u64] = 0u64;
+small-bridge-off-by-one-refused	refuse	2	0	accept_count(match_count + 1u64, count)
+sub-slice-rank-missing-shift-entry-refused	refuse	1	0	machine bad(blocks: @[u64], i: u64) -> bool
+sub-slice-rank-shift2-insufficient-entry-refused	refuse	1	0	machine bad(blocks: @[u64], i: u64) -> bool
+sub-slice-rank-non-increasing-self-call-refused	refuse	2	0	bad(blocks, i),
+slice-term-headroom-inclusive-guard-refused	refuse	2	0	bad(blocks, i + 1u64),
+slice-term-headroom-step-two-refused	refuse	2	0	bad(blocks, i + 2u64),
+omitted-subrange-span-exceeding-end-refused	refuse	2	0	sub_span(@p[..count], 0u64, count + 1u64)
+call-param-upper-inclusive-index-refused	refuse	2	0	entries[pos],
+call-param-upper-without-ensures-refused	refuse	2	0	entries[end_len - 1u64],
+diff-lit-subject-off-by-one-refused	refuse	2	0	input[offset + 64u64]
+diff-lit-subject-mutated-base-refused	refuse	2	0	input[offset + 64u64],
+slice-extent-equal-called-with-le-refused	refuse	2	0	need_eq(n, offsets)
+slice-extent-equal-off-by-one-index-refused	refuse	2	0	offsets[i + 2u64],
+sum-pair-rank-unbounded-overflow-refused	refuse	1	0	machine bad(a: u64, b: u64) -> u64
+sum-pair-rank-non-decreasing-self-call-refused	refuse	2	0	bad(a, b),
+sum-pair-rank-increasing-other-refused	refuse	2	0	bad(a - 1u64, b + 1u64),
+mut-slice-guard-clobbered-before-snapshot-refused	refuse	2	0	stack[sp] }
+mut-slice-guard-inclusive-le-refused	refuse	2	0	stack[sp] }
+mut-slice-guard-u64-add-clobbered-refused	refuse	2	0	+ 1u64 }
+field-slice-guard-unbounded-add-refused	refuse	2	0	+ 12u64 }
+field-const-exit-slice-too-large-refused	refuse	2	0	ensures result.next_offset <= 100u64 { read_span(input) }
+wcd-u64-unbounded-sp-refused	refuse	1	0	machine bad(sp: u64, clock: u64) -> u64
+wcd-u64-missing-clock-bound-refused	refuse	1	0	machine bad(sp: u64, clock: u64) -> u64
+wcd-u64-sp-jump-two-refused	refuse	2	0	bad(sp + 2u64, clock + 1u64), false -> sp } }
+diff-exit-inclusive-le-refused	refuse	2	0	ensures !result.found || result.position < count {
+diff-exit-wrong-param-refused	refuse	2	0	ensures !result.found || result.position < other {
+const-floor-off-by-one-refused	refuse	2	0	need(s, 0u64), false -> false } }
+const-floor-strict-equal-refused	refuse	2	0	need(s, 0u64), false -> false } }
+const-equal-only-ge-refused	refuse	2	0	need(s, 3u64), false -> 0u64 } }
+extent-chain-weak-le-refused	refuse	2	0	out[i], _ -> 0u64 }
+extent-chain-wrong-slice-refused	refuse	2	0	b[i], _ -> 0u64 }
+extent-chain-mutable-count-refused	refuse	2	0	out[i] }, _ -> 0u64 }
+sum-order-reversed-direction-refused	refuse	2	0	need(seg, a.s, b.l), false -> 0u64 }
+sum-order-strict-from-le-refused	refuse	2	0	need(seg, a.s, b.l), false -> 0u64 }
+sum-order-mutable-field-refused	refuse	2	0	need(seg, a.s, b.l) }, false -> 0u64 }
+entry-order-extent-zero-addend-not-strict-refused	refuse	2	0	buf[pos], _ -> 0u64 }
+entry-order-extent-wrong-slice-refused	refuse	2	0	b[pos], _ -> 0u64 }
+strict-succ-le-guard-refused	refuse	2	0	step(count, i + 1u64), _ -> i }
+strict-succ-plus-two-refused	refuse	2	0	need_le(i, count), _ -> 0u64 }
+strict-succ-not-strict-goal-refused	refuse	2	0	need_lt(i, count), _ -> 0u64 }
+strict-succ-index-strict-refused	refuse	2	0	s[i], _ -> 0u64 }
+strict-succ-rank-le-guard-refused	refuse	2	0	bad(count, i + 1u64), _ -> i }
+strict-succ-mutable-right-refused	refuse	2	0	need_le(i, c) }, _ -> 0u64 }
+extent-zero-addend-not-strict-refused	refuse	2	0	offsets[pos + 1u64]
+extent-strict-addend-inclusive-pos-refused	refuse	2	0	offsets[pos + 1u64]
+known-slice-const-addend-off-by-one-refused	refuse	2	0	take_plus_one(count, @out[..])
+known-slice-const-addend-strict-refused	refuse	2	0	take_strict(count, @out[..])
+known-slice-const-addend-two-refused	refuse	2	0	take_plus_two(count, @out[..])
+known-slice-left-const-addend-two-refused	refuse	2	0	take_left_two(count, @out[..])
+known-slice-product-over-ceiling-refused	refuse	2	0	take_scaled(count, @wide[..])
+known-slice-sublen-addend-over-ceiling-refused	refuse	2	0	take_sub(sub, @out[..])
+known-slice-single-param-over-ceiling-refused	refuse	2	0	take_single(count, @out[..])
+div-lower-off-by-one-refused	refuse	2	0	need_ge1(wc)
+div-lower-scaled-off-by-one-refused	refuse	2	0	need_ge3(x / 8u64)
+cond-field-upper-unguarded-flag-refused	refuse	2	0	* wc
+cond-field-upper-false-flag-refused	refuse	2	0	* wc, true -> 0u64 }
+cond-field-match-one-unbounded-arm-refused	refuse	2	0	* wc, _ -> 0u64 }
+cond-field-mutable-alias-refused	refuse	2	0	* wc, _ -> 0u64 }
+cond-field-slice-unguarded-flag-refused	refuse	2	0	* wc
+mut-scalar-guard-invalidated-by-write-refused	refuse	2	0	- 1u64
+mut-scalar-guard-invalidated-by-call-refused	refuse	2	0	- 1u64
+impure-or-right-side-impure-refused	refuse	2	0	machine bad(ws: @mutable Ws, wl: @mutable u64) -> u64 {
+impure-and-right-side-impure-refused	refuse	2	0	machine bad(ws: @mutable Ws, wl: @mutable u64) -> u64 {
+impure-or-true-arm-refused	refuse	2	0	machine bad(ws: @mutable Ws, wl: @mutable u64) -> u64 {
+impure-and-false-arm-refused	refuse	2	0	machine bad(ws: @mutable Ws, wl: @mutable u64) -> u64 {
+impure-or-mutated-in-arm-refused	refuse	2	0	machine bad(ws: @mutable Ws, wl: @mutable u64) -> u64 {
+closed-inner-match-true-arm-write-refused	refuse	2	0	- 1u64
+closed-inner-match-true-arm-call-refused	refuse	2	0	- 1u64
+closed-inner-match-else-arm-write-refused	refuse	2	0	- 1u64
+closed-inner-stmt-arm-range-write-refused	refuse	2	0	- 1u64
+record-const-missing-field-rejected	refuse	1	0	Pair { a: 1u32 };
+record-const-unknown-field-rejected	refuse	1	0	c: 2u32 };
+record-const-duplicate-field-rejected	refuse	1	0	a: 2u32 };
+record-const-wrong-type-rejected	refuse	1	0	Other { a: 1u32, b: 2u32 };
+record-const-field-bound-violation-rejected	refuse	1	0	const BAD: Bounded = Bounded { x: 11u32 };
+record-const-cycle-rejected	refuse	1	0	A: Pair = B;
+record-const-affine-refused	refuse	2	0	const BAD: Aff = Aff { x: 1u32 };
+case-arm-transition-in-let-init-refused	refuse	2	0	@116
+case-arm-transition-non-exhaustive-rejected	refuse	1	0	-> 1u64 }
+case-arm-transition-unproved-requires-refused	refuse	2	0	step(x),
+const-field-missing-rejected	refuse	1	0	missing; 42u8 }
+const-field-type-mismatch-rejected	refuse	1	0	token; 42u8 }
+const-field-write-rejected	refuse	1	0	C.token = 2u32; 42u8 }
+const-field-on-sum-const-rejected	refuse	1	0	x; 42u8 }
+const-field-on-scalar-const-rejected	refuse	1	0	field; 42u8 }
+payload-sum-membership-wrong-subject-rejected	refuse	1	0	in B::X;
+payload-sum-membership-unknown-case-rejected	refuse	1	0	Z;
+payload-sum-equality-still-refused	refuse	2	0	== b;
+exact-const-call-value-mismatch-refused	refuse	2	0	ensures result.count == 0u64 { helper() }
+exact-const-bool-call-mismatch-refused	refuse	2	0	ensures result.ok == true { helper() }
+exact-const-upper-bound-not-exact-refused	refuse	2	0	ensures result.count == 0u64 { helper() }
+case-match-field-upper-unproved-refused	refuse	2	0	ensures result.n <= xs.length
+cond-ne-guard-wrong-const-in-literal-refused	refuse	2	0	ensures result.status != 0u8 || result.index < rows.length
+cond-eq-guard-wrong-const-in-literal-refused	refuse	2	0	ensures result.count == 0u64 || result.index < rows.length
+cond-ne-consumer-wrong-branch-refused	refuse	2	0	rows[r.index], false -> 0u64 }
+cond-ne-consumer-wrong-const-guard-refused	refuse	2	0	rows[r.index], false -> 0u64 }
+cond-eq-consumer-wrong-branch-refused	refuse	2	0	rows[r.index], false -> 0u64 }
+cond-eq-consumer-wrong-const-refused	refuse	2	0	rows[r.index], false -> 0u64 }
+cond-ne-call-mismatch-guard-const-refused	refuse	2	0	ensures result.status != 0u8 || result.index < rows.length
+cond-ne-call-mismatch-op-refused	refuse	2	0	ensures result.status != 0u8 || result.index < rows.length
+cond-ne-omitted-zero-not-ne-zero-refused	refuse	2	0	ensures result.status != 0u8 || result.index < rows.length
+cond-bool-ne-wrong-branch-refused	refuse	2	0	rows[r.index], false -> 0u64 }
+scalar-cond-entry-wrong-const-refused	refuse	2	0	f(rows, 1u64, idx) }
+scalar-cond-entry-unguarded-index-refused	refuse	2	0	rows[idx] }
+scalar-cond-entry-wrong-branch-index-refused	refuse	2	0	rows[idx], false -> 0u64 }
+scalar-cond-entry-ne-wrong-const-refused	refuse	2	0	f(rows, 2u8, idx) }
+scalar-cond-entry-ne-wrong-branch-refused	refuse	2	0	rows[idx], false -> 0u64 }
+scalar-cond-entry-exit-mismatch-refused	refuse	2	0	ensures result.count == 1u64 || result.index < rows.length
+guarded-upper-missing-len-eq-refused	refuse	2	0	b[i]
+guarded-upper-wrong-len-dir-refused	refuse	2	0	b[i]
+signed-div-neg-dividend-refused	refuse	2	0	need_nonneg(v / 2i64) }
+signed-div-too-tight-min-refused	refuse	2	0	need_ge5(v / 2i64) }
+signed-mod-neg-dividend-nonneg-refused	refuse	2	0	need_nonneg(v % 8i64) }
+shifted-sub-inclusive-guard-refused	refuse	2	0	need_lt(idx + 1u64, count), false -> 0u64 }
+shifted-sub-overstep-plus2-refused	refuse	2	0	need_lt(idx + 2u64, count), false -> 0u64 }
+policy-binary-wrap-vs-sat-mismatch-refused	refuse	2	0	fields[start +% 1u64] }
+policy-binary-wrap-vs-exact-mismatch-refused	refuse	2	0	fields[start + 1u64] }
+policy-binary-wrong-const-refused	refuse	2	0	fields[start +% 2u64] }
+guarded-local-return-unguarded-refused	refuse	2	0	ensures result.next_count <= dst.length {
+guarded-local-return-wrong-branch-refused	refuse	2	0	ensures result.next_count <= dst.length {
+cast-rank-narrowing-cast-refused	refuse	2	0	terminates by idx as u16 { idx }
+cast-rank-signed-target-refused	refuse	2	0	terminates by idx as i64 { idx }
+cast-rank-non-decreasing-refused	refuse	2	0	bad(nodes, node.origin), false -> idx }
+cast-rank-mut-cur-alias-refused	refuse	2	0	bad(nodes, node.origin), false -> idx }
+projected-local-mut-slice-refused	refuse	2	0	<< action.place }
+projected-local-mut-local-refused	refuse	2	0	<< action.place }
+projected-local-wrong-field-refused	refuse	2	0	<< action.place }
+projected-local-wrong-index-refused	refuse	2	0	<< action.place }
+local-max-mutable-refused	refuse	2	0	- right
+local-max-too-small-refused	refuse	2	0	- right
+cast-slice-alias-mutable-refused	refuse	2	0	nodes[cur]
+cast-slice-alias-non-strict-refused	refuse	2	0	nodes[cur]
+cast-slice-alias-signed-refused	refuse	2	0	idx as u64;
+sum-cap-mutable-bounded-refused	refuse	2	0	need(off, w) }
+sum-cap-unbounded-fallback-refused	refuse	2	0	need(off, w) }
+sum-cap-looser-arm-guard-refused	refuse	2	0	need(off, w) }
+sum-cap-missing-nonunderflow-refused	refuse	2	0	- w { true -> 0u8, false -> need(off, w) }
+match-bool-swapped-branch-refused	refuse	2	0	b[row.idx], false -> a[row.idx] }
+match-bool-different-cond-refused	refuse	2	0	a[row.idx], false -> 0u64 }
+match-bool-mutable-cond-refused	refuse	2	0	a[idx], false -> b[idx] }
+match-bool-only-one-arm-implies-refused	refuse	2	0	a[x], false -> 0u64 }
+match-bool-negated-guard-refused	refuse	2	0	a[row.idx], false -> 0u64 }
+sentinel-ensures-wrong-sentinel-refused	refuse	2	0	ensures result <= 64u64 || result == 18446744073709551615u64 {
+sentinel-ensures-exceeds-cap-refused	refuse	2	0	ensures result <= 64u64 || result == 18446744073709551615u64 {
+sentinel-ensures-caller-mismatch-sentinel-refused	refuse	2	0	ensures result <= 64u64 || result == 1000u64 { inner() }
+sentinel-ensures-caller-unguarded-use-refused	refuse	2	0	+ 1u64 }
+offset-upper-overflowing-param-refused	refuse	2	0	ensures result <= value + 16u64 {
+offset-upper-exceeds-delta-refused	refuse	2	0	ensures result <= value + 16u64
+offset-upper-strict-equal-refused	refuse	2	0	ensures result < value + 16u64
+offset-upper-caller-over-cap-refused	refuse	2	0	need(bump(x)) }
+weighted-triple-b-weight-too-small-for-c-refused	refuse	2	0	bad(rem, top - 1u64, 2u64) }
+weighted-triple-a-weight-too-small-refused	refuse	2	0	bad(rem - 1u64, 128u64, 1u64) }
+weighted-triple-unbounded-rem-refused	refuse	1	0	machine bad(rem: u64, top: u64, has_cur: u64) -> u64
+literal-descent-not-strict-refused	refuse	2	0	bad(0u64) }
+literal-descent-equal-not-decreasing-refused	refuse	2	0	bad(1u64), false -> 0u64 }
+field-diff-call-wrong-other-field-refused	refuse	2	0	ensures result.count <= len - result.start
+field-diff-call-unbounded-arg-refused	refuse	2	0	ensures result.count <= len - result.start
+field-diff-call-strict-escalation-refused	refuse	2	0	ensures result.count < len - result.start
+guarded-order-transfer-le-off-by-one-refused	refuse	2	0	buf[i], false -> 0u64 }
+guarded-order-transfer-unbounded-upper-refused	refuse	2	0	buf[i], false -> 0u64 }
+guarded-order-transfer-mutated-upper-refused	refuse	2	0	buf[i] }, false -> 0u64 }
+modus-tollens-diff-pos-not-strictly-below-refused	refuse	2	0	+ 2u64
+modus-tollens-diff-pos-ge2-not-entailed-refused	refuse	2	0	+ 2u64
+match-arm-crash-missing-ceiling-refused	refuse	2	0	machine bad(cond: bool) {
+match-arm-crash-caller-missing-ceiling-refused	refuse	2	0	machine caller() { assert_true(true); }
+match-arm-crash-trailing-stmt-refused	refuse	2	0	crash Trap; x = 1u64; } };
+transitive-slice-call-reversed-order-refused	refuse	2	0	clear(dst, n);
+transitive-slice-call-strict-escalation-refused	refuse	2	0	dst[n]
+transitive-slice-call-unrelated-slice-refused	refuse	2	0	clear(dst, n);
+multi-param-ensures-unproven-second-refused	refuse	2	0	ensures result <= b
+multi-param-ensures-exceeds-cap-refused	refuse	2	0	takes8(m)
+multi-param-ensures-inclusive-slice-index-refused	refuse	2	0	buf[m]
+sub-monotone-exceeds-cap-refused	refuse	2	0	step(next_a, b)
+sub-monotone-add-instead-of-sub-refused	refuse	2	0	step(next_a, b)
+sub-monotone-zero-delta-tightened-cap-refused	refuse	2	0	step(next_a, b)
+fixed-array-len-wrong-type-refused	refuse	1	0	length
+fixed-array-len-oob-index-refused	refuse	1	0	machine bad(h: @Holder) -> u64 {
+fixed-array-len-non-array-field-refused	refuse	2	0	machine bad(h: @Holder) -> u64 {
+fixed-array-len-assign-refused	refuse	2	0	machine bad(h: @mutable Holder) {
+disj-syllogism-unmatched-negation-refused	refuse	2	0	right[c] }
+disj-syllogism-inclusive-order-refused	refuse	2	0	right[c] }
+disj-syllogism-reversed-order-refused	refuse	2	0	right[c] }
+strict-entry-order-ceiling-without-ne-refused	refuse	2	0	sink(i) }
+strict-entry-order-ceiling-one-too-high-refused	refuse	2	0	sink(i) } }
+strict-entry-order-ceiling-one-too-tight-refused	refuse	2	0	sink(i) }
+mul-floor-zero-factor-refused	refuse	2	0	- 1u64 }
+mul-floor-sub-exceeds-product-refused	refuse	2	0	- 7u64 }
+mul-floor-one-factor-unbounded-refused	refuse	2	0	- 1u64 }
+readonly-guard-missing-bound-conjunct-refused	refuse	2	0	ensures result <= 64u64
+mutating-call-in-guard-refused	refuse	2	0	ensures result <= 64u64
+mutating-call-in-args-invalidates-bound-refused	refuse	2	0	step(@mutable stack[..], n, bump(@mutable n))
+transition-arm-weak-disj-order-refused	refuse	2	0	right[c];
+transition-arm-missing-negation-refused	refuse	2	0	right[c];
+post-decl-mutable-local-mutated-after-guard-refused	refuse	2	0	arr[x]
+post-decl-local-off-by-one-refused	refuse	2	0	arr[x],
+strict-carrier-max-le-add-one-refused	refuse	2	0	+ 1u64
+record-cond-order-call-missing-strict-refused	refuse	2	0	push_item(items, meta)
+record-cond-order-wrong-guard-val-refused	refuse	2	0	items[meta.count] }
+subrange-call-mutated-start-sum-refused	refuse	2	0	+ kept
+param-field-ensures-wrong-delta-refused	refuse	2	0	ensures result.depth == meta.depth + 1u64
+param-field-ensures-upper-exceeded-refused	refuse	2	0	ensures result.count <= meta.count
+imm-origin-unguarded	refuse	2	0	@127
+sum-floor-zero-width	refuse	2	0	need_pos(w + w) }
+sum-floor-too-high	refuse	2	0	need_three(w + w) }
+slack-exceeded	refuse	2	0	hex_tail(slot_bytes, decl_bytes.length + 2u64)
+wrap-cast-overflow	refuse	2	0	(250u64 +% masked) as u8
+wrap-open-floor	refuse	2	0	need_pos(1u64 +% x) }
+scaled-slice-mul-too-big	refuse	2	0	walk_obs(visited, max_idx)
+scaled-slice-shl-too-big	refuse	2	0	walk_obs(visited, max_idx)
+scaled-slice-entry-too-big	refuse	2	0	walk_obs(visited, max_idx)
+partial-subrange-extent	refuse	2	0	read_span(bytes[1u64..], offset, width)
+disj-wrong-branch	refuse	2	0	b[bi],
+disj-missing-outer	refuse	2	0	b[bi],
+pr139-neg-transfer-nonzero	refuse	2	0	ensures result.count <= out.length
+pr139-neg-transfer-strict-zero	refuse	2	0	ensures result.count < out.length
+pr139-neg-varsum-no-rem-guard	refuse	2	0	+ 1u64
+pr139-neg-mut-rec-clobber-guard	refuse	2	0	+ n;
+pr139-neg-mut-rec-clobber-ensures	refuse	2	0	ensures st.used <= st.limit
+pr139-neg-mut-rec-clobber-chain	refuse	2	0	step(@mutable s, 1u64);
+pr141-neg-u64-call-overflow	refuse	2	0	+ lits
+pr141-neg-extent-slack-too-small	refuse	2	0	write4(buf, off + 5u64); }
+pr141-neg-extent-slack-strict	refuse	2	0	write4_strict(buf, off); }
+pr141-neg-cond-conj-bad-pair	refuse	2	0	ensures !result.complete || (result.s0 <= result.s1 && result.s1 <= bytes.length)
+pr141-neg-cond-lower-too-small	refuse	2	0	ensures !result.ok || result.cursor >= 5u64
+pr141-neg-cond-callee-not-neg	refuse	2	0	ensures !result.complete || result.s0 <= result.s1

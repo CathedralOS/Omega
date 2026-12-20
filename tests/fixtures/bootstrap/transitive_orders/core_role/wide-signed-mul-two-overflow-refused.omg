@@ -1,0 +1,6 @@
+machine bad(acc: i64) -> i64
+    requires acc >= 1i64 && acc <= 4611686018427387904i64
+{
+    acc * 2i64
+}
+machine main() -> u8 { let _v: i64 = bad(1i64); 0u8 }

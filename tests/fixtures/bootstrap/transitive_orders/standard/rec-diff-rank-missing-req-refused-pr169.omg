@@ -1,0 +1,13 @@
+
+data Cursor [copy] {
+    pos: u64;
+    end: u64;
+}
+
+machine bad_wf(c: Cursor) -> u64
+    terminates by c.end - c.pos
+{
+    c.pos
+}
+
+public machine main() -> u8 { 0u8 }

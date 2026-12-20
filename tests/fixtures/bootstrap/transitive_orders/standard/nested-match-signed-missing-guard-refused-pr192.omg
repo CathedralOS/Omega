@@ -1,0 +1,40 @@
+
+const I64_HALF_MAX: i64 = 4611686018427387903i64;
+
+data OptI64 [copy] {
+    present: bool;
+    value: i64;
+}
+
+machine some_i64(v: i64) -> OptI64 { OptI64 { present: true, value: v } }
+machine none_i64() -> OptI64 { OptI64 { present: false, value: 0i64 } }
+
+machine bad_mul_step(cur_l: i64, cur_r: i64, acc: i64, rem: u64) -> OptI64
+    requires cur_l >= 1i64
+    requires cur_r >= 1i64
+    requires acc >= 0i64
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> none_i64(),
+        false -> {
+            let upd: OptI64 = some_i64(acc);
+            match upd.present {
+                false -> none_i64(),
+                true -> {
+                    let next_r: i64 = cur_r / 2i64;
+                    match next_r <= 0i64 {
+                        true -> some_i64(upd.value),
+                        false ->
+                            match cur_l <= I64_HALF_MAX {
+                                false -> none_i64(),
+                                true -> bad_mul_step(cur_l + cur_l, next_r, upd.value, rem - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 { 42u8 }

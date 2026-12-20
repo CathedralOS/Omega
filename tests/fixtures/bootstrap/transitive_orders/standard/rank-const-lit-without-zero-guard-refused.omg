@@ -1,0 +1,4 @@
+machine bad(declared: u64) -> u64 requires declared <= 1u64 terminates by 1u64 - declared {
+    bad(1u64)
+}
+machine main() -> u8 { let _r: u64 = bad(0u64); 42 }

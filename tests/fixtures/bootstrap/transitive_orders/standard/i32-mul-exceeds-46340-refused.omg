@@ -1,0 +1,7 @@
+
+machine bad(a: i32, b: i32) -> i32
+    requires a >= -46341 && a <= 46341 && b >= -46341 && b <= 46341
+{
+    a * b
+}
+machine main() -> u8 { let _: i32 = bad(46341i32, 46341i32); 0 }

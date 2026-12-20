@@ -1,0 +1,17 @@
+
+machine first_or_zero(items: @[u64]) -> u64 {
+    transition items.length > 0u64 {
+        true -> items[0],
+        false -> 0u64
+    }
+}
+
+machine bad_alias_write(stack: @mutable [u64], len: u64) -> u64
+    requires len <= stack.length && stack.length > 0u64
+{
+    let members: @[u64] = @stack[0u64..len];
+    stack[0] = 99u64;
+    first_or_zero(members)
+}
+
+public machine main() -> u8 { 0u8 }

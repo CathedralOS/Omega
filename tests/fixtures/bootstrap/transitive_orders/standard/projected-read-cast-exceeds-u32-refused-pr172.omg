@@ -1,0 +1,14 @@
+
+public data TermNode [copy] {
+    kind: u8;
+    a: u64;
+}
+
+machine extract_op_bad(ns: @[TermNode], head: u64) -> u32 {
+    match head < ns.length && ns[head].kind == 1u8 && ns[head].a <= 4294967296u64 {
+        false -> 0u32,
+        true -> ns[head].a as u32
+    }
+}
+
+public machine main() -> u8 { 0u8 }

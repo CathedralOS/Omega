@@ -1,0 +1,2 @@
+machine bad(a: @[u8], b: @[u8]) -> @[u8] { a }
+machine main() -> u8 { 42u8 }

@@ -1,0 +1,110 @@
+
+data Node [copy] { kind: u32; left: u64; }
+
+machine find_slot(s: @[u64], lo: u64, rem: u64) -> u64
+    requires lo <= s.length && rem <= s.length - lo
+    ensures result <= s.length
+{
+    lo + rem
+}
+
+machine clamp_and_sub_ceiling(arr: @[u64; 8], tlen: u64, sp: u64, ep: u64) -> u64 {
+    let limit: u64 = match tlen <= 8u64 { true -> tlen, _ -> 8u64 };
+    let e_pos: u64 = match ep <= limit { true -> ep, _ -> limit };
+    let a: u64 = match sp < e_pos { true -> arr[sp], _ -> 0u64 };
+    transition limit > 2u64 {
+        false -> a,
+        true -> {
+            let last: u64 = limit - 1u64;
+            let interior: u64 = last - 1u64;
+            let slot: u64 = find_slot(@arr[1u64..last], 0u64, interior);
+            let b: u64 = match slot < interior {
+                true -> arr[slot + 1u64],
+                false -> slot
+            };
+            match a < 100u64 && b < 100u64 {
+                true -> a + b,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine advance_up_to(lim: u64, cur: u64) -> u64
+    requires cur <= lim
+    ensures result <= lim
+{
+    cur
+}
+
+machine consume_step(lim: u64, idx: u64) -> u64
+    requires idx <= lim
+{
+    idx
+}
+
+machine advance_ne_step(lim: u64, cur: u64) -> u64
+    requires cur <= lim && lim < 100u64
+{
+    let next: u64 = advance_up_to(lim, cur);
+    transition next == lim {
+        true -> next,
+        _ -> consume_step(lim, next + 1u64)
+    }
+}
+
+machine take_pos(s: @[u64], pos: u64) -> u64
+    requires pos <= s.length
+{
+    pos
+}
+
+machine u64_eq_succ(s: @[u64], idx: u64, next: u64) -> u64
+    requires idx < s.length, next == idx + 1u64
+{
+    take_pos(s, next)
+}
+
+machine peel_nodes(nodes: @[Node], idx: u64) -> u64
+    requires idx < nodes.length
+    ensures result < nodes.length
+    terminates by idx
+{
+    let n: Node = nodes[idx];
+    transition n.kind == 1u32 && n.left < idx {
+        true -> peel_nodes(nodes, n.left),
+        false -> idx
+    }
+}
+
+machine scan_inclusive(nodes: @[Node], root: u64, scan: u64, acc: u64) -> u64
+    requires root < nodes.length, root < 16u64, scan <= root + 1u64
+    terminates by (root + 1u64 - scan)
+{
+    transition scan <= root {
+        false -> acc,
+        true -> {
+            let _n: Node = nodes[scan];
+            let next_acc: u64 = match acc < 100u64 { true -> acc + 1u64, false -> acc };
+            scan_inclusive(nodes, root, scan + 1u64, next_acc)
+        }
+    }
+}
+
+machine main() -> u8 {
+    let arr: [u64; 8] = [10u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64];
+    let r1: u64 = clamp_and_sub_ceiling(@arr, 6u64, 0u64, 5u64);
+    let r2: u64 = advance_ne_step(5u64, 2u64);
+    let r3: u64 = u64_eq_succ(@arr[..], 3u64, 4u64);
+    let nodes: [Node; 3] = [
+        Node { kind: 0u32, left: 0u64 },
+        Node { kind: 1u32, left: 0u64 },
+        Node { kind: 1u32, left: 1u64 }
+    ];
+    let r4: u64 = peel_nodes(@nodes[..], 2u64);
+    let r5: u64 = scan_inclusive(@nodes[..], 2u64, 0u64, 0u64);
+    match r1 == 14u64 && r2 == 3u64 && r3 == 4u64 && r4 == 0u64 && r5 == 3u64 {
+        true -> 42,
+        false -> 1
+    }
+}

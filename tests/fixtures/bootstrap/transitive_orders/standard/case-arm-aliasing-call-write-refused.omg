@@ -1,0 +1,7 @@
+data K [copy] { case A; case B; }
+machine consume(s: @[u64], v: u64) -> u64 { v }
+machine f(k: K) -> u64 {
+    mutable a: [u64; 2] = [1u64, 2u64];
+    consume(@a[..], match k { K::A -> { a[0u64] = 9u64; 1u64 }, K::B -> 0u64 })
+}
+machine main() -> u8 { 42u8 }

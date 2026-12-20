@@ -1,0 +1,11 @@
+machine zero_it(v: @mutable u64) { $v = 0u64; }
+machine bad(walk_len: @mutable u64) -> u64 {
+    transition $walk_len > 0u64 {
+        true -> {
+            zero_it(walk_len);
+            $walk_len - 1u64
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { 42u8 }

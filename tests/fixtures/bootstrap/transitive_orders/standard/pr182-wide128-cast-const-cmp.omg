@@ -1,0 +1,18 @@
+
+const I64_MIN_VAL: i64 = -9223372036854775807i64 - 1i64;
+const I64_MAX_VAL: i64 = 9223372036854775807i64;
+
+machine checked_add_i64(a: i64, b: i64) -> i64 {
+    let sum: i128 = (a as i128) + (b as i128);
+    match sum >= (I64_MIN_VAL as i128) && sum <= (I64_MAX_VAL as i128) {
+        true -> sum as i64,
+        false -> 0i64
+    }
+}
+
+public machine main() -> u8 {
+    match checked_add_i64(20i64, 22i64) == 42i64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

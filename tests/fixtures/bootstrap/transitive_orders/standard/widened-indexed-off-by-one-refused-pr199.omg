@@ -1,0 +1,22 @@
+
+const MAX_SCRATCH: u64 = 16384u64;
+
+machine take_le(n: u32) -> u32
+    requires (n as u64) <= MAX_SCRATCH
+{
+    n
+}
+
+machine bad_clamp(arr: @mutable [u32; 1]) -> u32 {
+    let v: u32 = match (arr[0u64] as u64) <= 16385u64 {
+        true -> arr[0u64],
+        _ -> 0u32
+    };
+    take_le(v)
+}
+
+public machine main() -> u8 {
+    mutable arr: [u32; 1] = [16385u32];
+    let _x: u32 = bad_clamp(@mutable arr);
+    42u8
+}

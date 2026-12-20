@@ -1,0 +1,33 @@
+
+machine search_suffix(
+    sparse: @[u64],
+    limit: u64
+) -> u64
+    requires limit <= sparse.length
+    ensures result <= limit {
+    limit
+}
+
+public machine find_idx_bad(
+    sparse: @[u64],
+    count: u64,
+    dense_count: u64,
+    other: u64
+) -> u64
+    ensures result <= count {
+    transition other <= count && count - other <= sparse.length && dense_count <= count {
+        false -> count,
+        true -> {
+            let suffix_count: u64 = count - other;
+            let position: u64 = search_suffix(sparse, suffix_count);
+            transition position <= 18446744073709551615u64 - dense_count {
+                true -> dense_count + position,
+                false -> count
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    42u8
+}

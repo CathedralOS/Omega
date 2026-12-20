@@ -1,0 +1,47 @@
+data Kind [copy] {
+    case Lit(value: u64);
+    case Param(symbol: u32);
+    case Empty;
+}
+
+data Tag [copy] {
+    case Alpha;
+    case Beta;
+}
+
+machine same_kind(first: Kind, second: Kind) -> bool {
+    match (first, second) {
+        (Kind::Lit { value as a }, Kind::Lit { value as b }) -> a == b,
+        (Kind::Param { symbol as a }, Kind::Param { symbol as b }) -> a == b,
+        (_, Kind::Empty) -> true,
+        _ -> false
+    }
+}
+
+machine pair_score(a: Tag, b: Tag) -> u8 {
+    match (a, b) {
+        (Tag::Alpha, Tag::Alpha) -> 10u8,
+        (Tag::Alpha, Tag::Beta) -> 20u8,
+        (Tag::Beta, _) -> 12u8
+    }
+}
+
+public machine main() -> u8 {
+    let k1: Kind = Kind::Lit { value: 7u64 };
+    let k2: Kind = Kind::Lit { value: 7u64 };
+    let k3: Kind = Kind::Lit { value: 9u64 };
+    let k4: Kind = Kind::Param { symbol: 3u32 };
+    let k5: Kind = Kind::Empty;
+    let ok1: bool = same_kind(k1, k2);
+    let ok2: bool = !same_kind(k1, k3);
+    let ok3: bool = same_kind(k4, k5);
+    let ok4: bool = !same_kind(k5, k4);
+    let s1: u8 = pair_score(Tag::Alpha, Tag::Alpha);
+    let s2: u8 = pair_score(Tag::Alpha, Tag::Beta);
+    let s3: u8 = pair_score(Tag::Beta, Tag::Alpha);
+    let s4: u8 = pair_score(Tag::Beta, Tag::Beta);
+    match ok1 && ok2 && ok3 && ok4 && s1 == 10u8 && s2 == 20u8 && s3 == 12u8 && s4 == 12u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

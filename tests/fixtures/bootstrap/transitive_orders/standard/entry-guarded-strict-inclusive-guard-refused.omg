@@ -1,0 +1,9 @@
+machine bad(out: @mutable [u64], outer_count: u64, scan_index: u64, written_count: u64) -> u64
+    requires outer_count <= out.length, scan_index <= outer_count, written_count <= scan_index
+{
+    transition scan_index <= outer_count {
+        false -> written_count,
+        true -> { out[written_count] = scan_index; written_count }
+    }
+}
+machine main() -> u8 { mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64]; let _r: u64 = bad(@mutable out[..], 3u64, 0u64, 0u64); 42 }

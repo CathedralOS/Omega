@@ -1,0 +1,23 @@
+
+data Token {
+    value: u8;
+}
+
+machine consume(t: Token) -> u8 {
+    t.value
+}
+
+machine bad_reuse(flag: bool) -> u8 {
+    let t1: Token = Token { value: 21u8 };
+    let a: u8 = match flag {
+        true -> consume(t1),
+        false -> 0u8
+    };
+    let b: u8 = consume(t1);
+    transition a == b {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+
+public machine main() -> u8 { 42u8 }

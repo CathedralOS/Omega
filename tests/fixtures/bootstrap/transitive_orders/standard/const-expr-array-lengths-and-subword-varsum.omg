@@ -1,0 +1,62 @@
+const N: u64 = 3u64;
+const M: u8 = 2u8;
+const TABLE: [u8; N * 2 + 1] = [10u8, 20u8, 30u8, 40u8, 50u8, 60u8, 70u8];
+
+data Frame {
+    moves: [u64; N * 4];
+    header: [u8; (M + 1u8) * 2];
+    tail: [u8; 12 - N * 2];
+}
+
+machine add_u16_cap(a: u16, b: u16, cap: u16) -> u16
+    requires a <= cap && b <= cap && a + b <= cap
+{
+    a + b
+}
+
+machine add_u8_cap(a: u8, b: u8, cap: u8) -> u8
+    requires a <= cap && b <= cap && a + b <= cap
+{
+    a + b
+}
+
+machine step_u16_cap(acc: u16, rem: u16, cap: u16) -> u16
+    requires acc <= cap && rem <= cap && acc + rem <= cap
+    terminates by rem
+{
+    match rem == 0u16 || acc >= cap {
+        true -> acc,
+        false -> step_u16_cap(acc + 1u16, rem - 1u16, cap)
+    }
+}
+
+machine main() -> u8 {
+    let f: Frame = Frame {
+        moves: [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64],
+        header: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8],
+        tail: [6u8, 5u8, 4u8, 3u8, 2u8, 1u8]
+    };
+    let buf: [u8; (24 - 4) / 2] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8];
+    let grid: [[u8; M + 1]; 2 * 2] = [
+        [1u8, 2u8, 3u8],
+        [4u8, 5u8, 6u8],
+        [7u8, 8u8, 9u8],
+        [10u8, 11u8, 12u8]
+    ];
+    let row: [u8; M + 1] = grid[3];
+    let s16: u16 = add_u16_cap(120u16, 80u16, 200u16);
+    let s8: u8 = add_u8_cap(20u8, 22u8, 42u8);
+    let r16: u16 = step_u16_cap(10u16, 5u16, 15u16);
+    match TABLE[6] == 70u8 &&
+        f.moves[11] == 12u64 &&
+        f.header[5] == 6u8 &&
+        f.tail[0] == 6u8 &&
+        buf[9] == 10u8 &&
+        row[2] == 12u8 &&
+        s16 == 200u16 &&
+        s8 == 42u8 &&
+        r16 == 15u16 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

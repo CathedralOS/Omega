@@ -1,0 +1,17 @@
+public data Cursor { buffered_count: u64; }
+public machine bad(cursor: @mutable Cursor, lookahead: u64) -> u64 {
+    transition lookahead < 16u64 {
+        false -> 0u64,
+        true -> {
+            let needed: u64 = lookahead + 1u64;
+            transition needed > cursor.buffered_count {
+                false -> 0u64,
+                true -> {
+                    cursor.buffered_count = 100u64;
+                    needed - cursor.buffered_count
+                }
+            }
+        }
+    }
+}
+public machine main() -> u8 { 42u8 }

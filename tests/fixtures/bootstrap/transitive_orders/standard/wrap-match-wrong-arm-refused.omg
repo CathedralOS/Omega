@@ -1,0 +1,5 @@
+machine bad(buckets: @[u32], slot: u64) -> u32 requires slot < buckets.length {
+    let next_slot: u64 = match slot + 1u64 == buckets.length { true -> slot + 1u64, false -> 0u64 };
+    buckets[next_slot]
+}
+machine main() -> u8 { 42u8 }

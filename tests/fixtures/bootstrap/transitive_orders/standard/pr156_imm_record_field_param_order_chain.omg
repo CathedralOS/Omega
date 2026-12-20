@@ -1,0 +1,23 @@
+data PopOutcome [copy] {
+    new_top: u64;
+}
+
+machine accept_top(top: u64, limit: u64) -> u64
+    requires top <= limit
+{
+    top
+}
+
+machine step_order(tarjan_top: u64, limit: u64, raw: u64) -> u64
+    requires tarjan_top <= limit
+{
+    let pop_res: PopOutcome = PopOutcome { new_top: raw };
+    transition pop_res.new_top <= tarjan_top {
+        false -> 0u64,
+        true -> accept_top(pop_res.new_top, limit)
+    }
+}
+
+public machine main() -> u8 {
+    match step_order(5u64, 10u64, 2u64) == 2u64 { true -> 42u8, _ -> 1u8 }
+}

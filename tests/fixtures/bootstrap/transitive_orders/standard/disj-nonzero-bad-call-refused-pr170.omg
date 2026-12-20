@@ -1,0 +1,17 @@
+
+data JoinEntry [copy] {
+    type_handle: u32;
+    tag: u32;
+}
+
+machine need_guard(cursor: u64, chosen: JoinEntry) -> u64
+    requires cursor != 0u64 || chosen.type_handle == 0u32
+{
+    cursor
+}
+
+machine bad_caller() -> u64 {
+    need_guard(0u64, JoinEntry { type_handle: 5u32, tag: 1u32 })
+}
+
+public machine main() -> u8 { 0u8 }

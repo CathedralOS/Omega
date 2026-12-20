@@ -1,0 +1,27 @@
+
+machine bump(p: @mutable u64) {
+    $p = $p +% 1u64;
+}
+
+machine peek_and_bump(stack: @mutable [u64], top_in: u64) -> u64
+    requires top_in <= stack.length
+{
+    match top_in > 0u64 {
+        true -> {
+            mutable top: u64 = top_in - 1u64;
+            let vid: u64 = stack[top];
+            bump(@mutable top);
+            vid +% top
+        },
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    mutable stk: [u64; 4] = [10u64, 20u64, 39u64, 99u64];
+    let r: u64 = peek_and_bump(@mutable stk[..], 3u64);
+    transition r == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

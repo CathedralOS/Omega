@@ -1,0 +1,41 @@
+machine mul_and_add_floors(n: u64, r: u64, a: u64, x: u64, y: u64) -> u64
+    requires n <= 1000000u64, r < n, a >= 2u64, a <= 100u64, x >= 1u64, x <= 100u64, y >= 1u64, y <= 100u64
+{
+    let u: u64 = n * 2u64 - 1u64;
+    let v: u64 = (a * 3u64) - 6u64;
+    let p: u64 = (x * y) - 1u64;
+    let s: u64 = (a + 3u64) - 5u64;
+    u + v + p + s
+}
+machine same_pair(a: u64, b: u64) -> bool { a == b }
+machine find_capped(idx: u64, a: u64, b: u64) -> u64
+    ensures result <= 64u64
+{
+    match idx < 64u64 && same_pair(a, b) {
+        true -> idx,
+        false -> 64u64
+    }
+}
+machine weight(idx: u32) -> u64 requires idx < 60u32 { (idx as u64) + 1u64 }
+machine step(buf: @mutable [u32], sp: u64, w: u64) -> u64 requires sp <= buf.length { w }
+machine call_with_readonly_arg(nodes: @[u64], root: u32) -> u64 {
+    match root >= 60u32 || (root as u64) >= nodes.length {
+        true -> 0u64,
+        false -> {
+            mutable stack: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+            stack[0u64] = root;
+            step(@mutable stack[..], 1u64, weight(root))
+        }
+    }
+}
+machine main() -> u8 {
+    let f: u64 = mul_and_add_floors(5u64, 2u64, 3u64, 2u64, 4u64);
+    let c1: u64 = find_capped(12u64, 7u64, 7u64);
+    let c2: u64 = find_capped(12u64, 7u64, 8u64);
+    let ns: [u64; 5] = [1u64, 2u64, 3u64, 4u64, 5u64];
+    let w: u64 = call_with_readonly_arg(@ns[..], 3u32);
+    match f == 20u64 && c1 == 12u64 && c2 == 64u64 && w == 4u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

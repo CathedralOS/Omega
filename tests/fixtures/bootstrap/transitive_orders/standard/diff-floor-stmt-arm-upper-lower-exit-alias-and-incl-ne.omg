@@ -1,0 +1,101 @@
+
+data Res [copy] { ok: bool; val: u64; }
+
+machine step18(pos: u64, end: u64) -> u64 requires pos <= end terminates by end - pos {
+    transition pos < end {
+        true -> {
+            let rem: u64 = end - pos;
+            transition rem > 18 {
+                true -> step18(pos + 18, end),
+                _ -> pos
+            }
+        },
+        _ -> pos
+    }
+}
+
+machine read_chunk(text: @[u8], pos: u64, chunk_end: u64, val: u64, scale: u64) -> Res
+    requires pos <= chunk_end && chunk_end <= text.length
+    requires val < 1000000000000000000u64
+    requires scale <= 1000000000000000000u64
+    terminates by chunk_end - pos
+{
+    transition pos < chunk_end {
+        true -> {
+            let b: u8 = text[pos];
+            match b >= 48u8 && b <= 57u8 {
+                true -> {
+                    let d: u64 = (b - 48u8) as u64;
+                    match scale <= 100000000000000000u64 && val < 100000000000000000u64 {
+                        true -> read_chunk(text, pos + 1, chunk_end, val * 10 + d, scale * 10),
+                        _ -> Res { ok: false, val: 0 }
+                    }
+                },
+                _ -> Res { ok: false, val: 0 }
+            }
+        },
+        _ -> Res { ok: true, val: val }
+    }
+}
+
+machine find_exp(text: @[u8], i: u64) -> u64
+    requires i <= text.length
+    ensures result >= i && result <= text.length
+    terminates by text.length - i
+{
+    transition i < text.length {
+        true -> match text[i] == 101u8 { true -> i, _ -> find_exp(text, i + 1) },
+        _ -> text.length
+    }
+}
+
+machine find_dot(text: @[u8], i: u64, limit: u64) -> u64
+    requires limit <= text.length && i <= limit
+    ensures result >= i && result <= limit
+    terminates by limit - i
+{
+    transition i < limit {
+        true -> match text[i] == 46u8 { true -> i, _ -> find_dot(text, i + 1, limit) },
+        _ -> limit
+    }
+}
+
+machine need_range(s: @[u8], a: u64, len: u64) -> u64
+    requires a <= s.length && len <= s.length - a
+{
+    len
+}
+
+machine next_pos(text: @[u8], pos: u64) -> u64 requires pos <= text.length {
+    transition pos == text.length {
+        true -> pos,
+        _ -> pos + 1
+    }
+}
+
+machine parse_all(text: @[u8]) -> bool requires text.length >= 1 {
+    let b0: u8 = text[0];
+    let start: u64 = match b0 == 45u8 || b0 == 43u8 { true -> 1, _ -> 0 };
+    let exp_pos: u64 = find_exp(text, start);
+    let mant_end: u64 = exp_pos;
+    let dot_pos: u64 = find_dot(text, start, mant_end);
+    let whole_start: u64 = start;
+    let whole_len: u64 = dot_pos - start;
+    let frac_start: u64 = match dot_pos < mant_end { true -> dot_pos + 1, _ -> mant_end };
+    let frac_len: u64 = mant_end - frac_start;
+    (need_range(text, whole_start, whole_len) == 2) &&
+        (need_range(text, frac_start, frac_len) == 1) &&
+        (next_pos(text, exp_pos) == 6)
+}
+
+machine main() -> u8 {
+    let s18: u64 = step18(0, 40);
+    let digs: [u8; 2] = [52, 50];
+    let rc: Res = read_chunk(@digs[0..2], 0, 2, 0, 1);
+    let txt: [u8; 6] = [43, 49, 50, 46, 53, 101];
+    let ok: bool = parse_all(@txt[0..6]);
+    transition (s18 == 36) && rc.ok && (rc.val == 42) && ok {
+        true -> 42,
+        _ -> 1
+    }
+}

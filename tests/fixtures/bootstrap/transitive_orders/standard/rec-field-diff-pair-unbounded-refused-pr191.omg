@@ -1,0 +1,16 @@
+
+data Page [copy] {
+    len: u64;
+}
+
+machine bad_merge(left: Page, right: Page, li: u64, ri: u64) -> u64
+    requires li <= left.len && ri <= right.len
+    terminates by left.len - li + (right.len - ri)
+{
+    transition li < left.len {
+        true -> bad_merge(left, right, li + 1u64, ri),
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }

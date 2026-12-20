@@ -1,0 +1,10 @@
+machine min_u64(a: u64, b: u64) -> u64
+    ensures result <= a
+    ensures result <= b
+{ transition a < b { true -> a, false -> b } }
+machine takes8(n: u64) -> u64 requires n <= 8u64 { n }
+machine bad(raw: u64) -> u64 {
+    let m: u64 = min_u64(raw, 9u64);
+    takes8(m)
+}
+machine main() -> u8 { 42u8 }

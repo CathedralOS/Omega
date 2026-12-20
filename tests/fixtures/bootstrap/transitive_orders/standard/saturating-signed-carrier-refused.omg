@@ -1,0 +1,3 @@
+
+machine bad(a: i32, b: i32) -> i32 { a +| b }
+machine main() -> u8 { _ = bad(1i32, 2i32); 0 }

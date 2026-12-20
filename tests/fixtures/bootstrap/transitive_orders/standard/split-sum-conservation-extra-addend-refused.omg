@@ -1,0 +1,18 @@
+machine tgt(low: u64, span: u64) -> u64 requires low <= 100u64 && span <= 100u64 - low { low + span }
+machine bad(low: u64, span: u64) -> u64 requires low <= 100u64 && span <= 100u64 - low {
+    transition span == 0u64 {
+        true -> low,
+        false -> {
+            let rem: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= rem && half <= 100u64 - low {
+                false -> low,
+                true -> {
+                    let mid: u64 = low + half;
+                    transition mid >= 99u64 { true -> low, false -> tgt(mid + 2u64, rem - half) }
+                }
+            }
+        }
+    }
+}
+machine main() -> u8 { let _r: u64 = bad(0u64, 4u64); 42 }

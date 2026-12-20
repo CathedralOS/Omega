@@ -1,0 +1,17 @@
+
+data Arena { arr: [u32; 4]; c: u64; }
+machine bad(a: @mutable Arena) -> u64 requires a.c <= 16u64 terminates? {
+    fill(a, 0u64);
+    a.c + 1u64
+    machine fill(a: @mutable Arena, i: u64) requires i <= 3u64 terminates? {
+        transition i < 3u64 {
+            true -> {
+                a.arr[i] = 1u32;
+                a.c = 18446744073709551615u64;
+                fill(a, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+machine main() -> u8 terminates? { mutable a: Arena; let _: u64 = match a.c <= 16u64 { true -> bad(@mutable a), _ -> 0u64 }; 0 }

@@ -1,0 +1,374 @@
+use {compiler_cases}/buffer.omg as buf;
+use {compiler_cases}/fixtures.omg as fix;
+use {compiler_cases}/runner.omg as run;
+use {compiler_cases}/sources.omg as src;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/arguments/arguments.omg as args_svc;
+use {system}/console/stderr.omg;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+// Standalone CLI runner for `cases.tsv` fixture directories, matching
+// `compiler_cases.py <suite> <constructor> <output> [--case NAME] [--seconds N]`.
+machine copy_arg(
+    source: @[u8],
+    dest: @mutable [u8; 1024]
+) -> u64
+    ensures result <= 1024u64
+    reaches none {
+    transition source.length <= 1024u64 {
+        false -> 0u64,
+        true -> {
+            |buf|::copy_bytes(@mutable dest[..], 0u64, source);
+            source.length
+        }
+    }
+}
+
+data CliArgsState [copy] {
+    suite_buf: [u8; 1024];
+    suite_len: u64;
+    constructor_buf: [u8; 1024];
+    constructor_len: u64;
+    output_buf: [u8; 1024];
+    output_len: u64;
+    manifest_buf: [u8; 1024];
+    manifest_len: u64;
+    emit_packets: bool;
+    timeout_seconds: u64;
+    default_role: u32;
+    parse_ok: bool;
+}
+
+machine parse_cli(
+    arg_index: u64,
+    cli: @mutable CliArgsState,
+    scratch_arg: @mutable [u8; 1024],
+    scratch_value: @mutable [u8; 1024],
+    filter_buf: |buf|::ByteBuffer
+) -> |buf|::ByteBuffer
+    requires arg_index <= 256u64
+    terminates by 256u64 - arg_index
+    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+    crashes? Trap
+    crashes? Abort {
+    transition arg_index >= 256u64 {
+        true -> {
+            match |args_svc|::ProcessArgumentReader::read_argument(arg_index, @mutable scratch_arg[..]) {
+                |args_svc|::ArgumentRead::End -> {},
+                _ -> {
+                    cli.parse_ok = false;
+                }
+            };
+            filter_buf
+        },
+        false -> {
+            transition |args_svc|::ProcessArgumentReader::read_argument(arg_index, @mutable scratch_arg[..]) {
+                |args_svc|::ArgumentRead::End -> filter_buf,
+                |args_svc|::ArgumentRead::Ok { length } -> {
+                    transition length <= 1024u64 {
+                        false -> {
+                            cli.parse_ok = false;
+                            filter_buf
+                        },
+                        true -> {
+                            let slice: @[u8] = @scratch_arg[0..length];
+                            transition |buf|::bytes_equal(slice, "--emit-packets") {
+                                true -> {
+                                    cli.emit_packets = true;
+                                    parse_cli(arg_index + 1u64, cli, scratch_arg, scratch_value, move filter_buf)
+                                },
+                                false -> {
+                                    transition |buf|::bytes_equal(slice, "--case") || |buf|::bytes_equal(slice, "--seconds") || |buf|::bytes_equal(
+                                            slice,
+                                            "--emit-manifest"
+                                        ) || |buf|::bytes_equal(slice, "--role") {
+                                        true -> {
+                                            transition arg_index + 1u64 < 256u64 {
+                                                false -> {
+                                                    cli.parse_ok = false;
+                                                    filter_buf
+                                                },
+                                                true -> {
+                                                    transition |args_svc|::ProcessArgumentReader::read_argument(arg_index + 1u64, @mutable scratch_value[..]) {
+                                                        |args_svc|::ArgumentRead::Ok { length as value_len } -> {
+                                                            transition value_len <= 1024u64 {
+                                                                false -> {
+                                                                    cli.parse_ok = false;
+                                                                    filter_buf
+                                                                },
+                                                                true -> {
+                                                                    let value_slice: @[u8] = @scratch_value[0..value_len];
+                                                                    transition |buf|::bytes_equal(slice, "--case") {
+                                                                        true ->
+                                                                            match value_len > 0u64 {
+                                                                                false -> {
+                                                                                    cli.parse_ok = false;
+                                                                                    filter_buf
+                                                                                },
+                                                                                true ->
+                                                                                    match |run|::filter_push_case(move filter_buf, value_slice) {
+                                                                                        |buf|::BufferGrowOutcome::Failed { buffer as kept_filters } -> {
+                                                                                            cli.parse_ok = false;
+                                                                                            kept_filters
+                                                                                        },
+                                                                                        |buf|::BufferGrowOutcome::Ok { buffer as next_filters } ->
+                                                                                            parse_cli(
+                                                                                                arg_index + 2u64,
+                                                                                                cli,
+                                                                                                scratch_arg,
+                                                                                                scratch_value,
+                                                                                                move next_filters
+                                                                                            )
+                                                                                    }
+                                                                            },
+                                                                        false -> {
+                                                                            match |buf|::bytes_equal(slice, "--emit-manifest") {
+                                                                                true -> {
+                                                                                    cli.manifest_len = copy_arg(value_slice, @mutable cli.manifest_buf);
+                                                                                    cli.parse_ok = cli.manifest_len == value_len && value_len > 0u64;
+                                                                                },
+                                                                                false ->
+                                                                                    match |buf|::bytes_equal(slice, "--role") {
+                                                                                        true ->
+                                                                                            match |buf|::parse_u64(value_slice) {
+                                                                                                |buf|::ParseU64Outcome::Ok { value } -> {
+                                                                                                    match value <= 4294967295u64 {
+                                                                                                        true -> {
+                                                                                                            cli.default_role = value as u32;
+                                                                                                        },
+                                                                                                        false -> {
+                                                                                                            cli.parse_ok = false;
+                                                                                                        }
+                                                                                                    };
+                                                                                                },
+                                                                                                |buf|::ParseU64Outcome::Invalid -> {
+                                                                                                    cli.parse_ok = false;
+                                                                                                }
+                                                                                            },
+                                                                                        false ->
+                                                                                            match |buf|::parse_u64(value_slice) {
+                                                                                                |buf|::ParseU64Outcome::Ok { value } -> {
+                                                                                                    cli.timeout_seconds = value;
+                                                                                                },
+                                                                                                |buf|::ParseU64Outcome::Invalid -> {
+                                                                                                    cli.parse_ok = false;
+                                                                                                }
+                                                                                            }
+                                                                                    }
+                                                                            };
+                                                                            transition cli.parse_ok {
+                                                                                true ->
+                                                                                    parse_cli(
+                                                                                        arg_index + 2u64,
+                                                                                        cli,
+                                                                                        scratch_arg,
+                                                                                        scratch_value,
+                                                                                        move filter_buf
+                                                                                    ),
+                                                                                false -> filter_buf
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        _ -> {
+                                                            cli.parse_ok = false;
+                                                            filter_buf
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            match !|run|::is_valid_positional_arg(slice) || |buf|::bytes_starts_with(slice, "-") {
+                                                true -> {
+                                                    cli.parse_ok = false;
+                                                },
+                                                false ->
+                                                    match cli.suite_len == 0u64 {
+                                                        true -> {
+                                                            cli.suite_len = copy_arg(slice, @mutable cli.suite_buf);
+                                                        },
+                                                        false ->
+                                                            match cli.constructor_len == 0u64 {
+                                                                true -> {
+                                                                    cli.constructor_len = copy_arg(slice, @mutable cli.constructor_buf);
+                                                                },
+                                                                false ->
+                                                                    match cli.output_len == 0u64 {
+                                                                        true -> {
+                                                                            cli.output_len = copy_arg(slice, @mutable cli.output_buf);
+                                                                        },
+                                                                        false -> {
+                                                                            cli.parse_ok = false;
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            };
+                                            transition cli.parse_ok {
+                                                true -> parse_cli(arg_index + 1u64, cli, scratch_arg, scratch_value, move filter_buf),
+                                                false -> filter_buf
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    cli.parse_ok = false;
+                    filter_buf
+                }
+            }
+        }
+    }
+}
+
+public machine main()
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
+    transition |buf|::buffer_open(4096u64) {
+        |buf|::BufferOpenOutcome::Failed -> {
+            |proc_exit|::ProcessExit::exit_process(1i32);
+        },
+        |buf|::BufferOpenOutcome::Ok { buffer as initial_filters } -> {
+            mutable cli: CliArgsState;
+            cli.suite_len = 0u64;
+            cli.constructor_len = 0u64;
+            cli.output_len = 0u64;
+            cli.manifest_len = 0u64;
+            cli.emit_packets = false;
+            cli.timeout_seconds = 0u64;
+            cli.default_role = 0u32;
+            cli.parse_ok = true;
+
+            mutable scratch_arg: [u8; 1024];
+            mutable scratch_value: [u8; 1024];
+            let ready_filters: |buf|::ByteBuffer = parse_cli(1u64, @mutable cli, @mutable scratch_arg, @mutable scratch_value, move initial_filters);
+
+            transition !cli.parse_ok || cli.suite_len == 0u64 || cli.suite_len > 1024u64 || cli.constructor_len > 1024u64 || cli.output_len > 1024u64
+                    || cli.manifest_len > 1024u64 {
+                true -> {
+                    |buf|::buffer_close(move ready_filters);
+                    |stderr|::ErrorConsole::write_line("usage: compiler_cases <suite> <constructor> <output> [--case NAME] [--seconds N]");
+                    |proc_exit|::ProcessExit::exit_process(2i32);
+                },
+                false -> {
+                    let exit_code: i32 = blocks? run_cli_with_filters(@cli, @ready_filters);
+                    |buf|::buffer_close(move ready_filters);
+                    |proc_exit|::ProcessExit::exit_process(exit_code);
+                }
+            }
+        }
+    }
+
+    machine run_cli_with_filters(
+        cli: @CliArgsState,
+        ready_filters: @|buf|::ByteBuffer
+    ) -> i32
+        requires cli.suite_len > 0u64 && cli.suite_len <= 1024u64 && cli.constructor_len <= 1024u64 && cli.output_len <= 1024u64 && cli.manifest_len <= 1024u64
+        blocks?
+        terminates?
+        reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+        crashes? Trap
+        crashes? Abort {
+        let filters_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready_filters.run);
+        transition ready_filters.length <= filters_raw.length {
+            false -> 1i32,
+            true -> {
+                let filter_bytes: @[u8] = @filters_raw[0..ready_filters.length];
+                mutable exit_code: i32 = 1i32;
+                match |buf|::buffer_open(4096u64) {
+                    |buf|::BufferOpenOutcome::Failed -> {},
+                    |buf|::BufferOpenOutcome::Ok { buffer as root_buf } -> {
+                        match blocks? |src|::find_repo_root(move root_buf) {
+                            |src|::RootOutcome::Failed { buffer as kept_root } -> {
+                                |buf|::buffer_close(move kept_root);
+                            },
+                            |src|::RootOutcome::Ok { buffer as ready_root } -> {
+                                match |run|::case_store_open() {
+                                    |run|::CaseStoreOutcome::Failed -> {},
+                                    |run|::CaseStoreOutcome::Ok { store } -> {
+                                        let root_raw1: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready_root.run);
+                                        match ready_root.length <= root_raw1.length {
+                                            false -> {
+                                                |run|::case_store_close(move store);
+                                                |stderr|::ErrorConsole::write_line("compiler_cases: invalid root buffer");
+                                            },
+                                            true -> {
+                                                let loaded: |fix|::LoadSuiteOutcome = blocks? |fix|::load_fixture_suite(
+                                                    @root_raw1[0..ready_root.length],
+                                                    @cli.suite_buf[0..cli.suite_len],
+                                                    cli.default_role,
+                                                    move store
+                                                );
+                                                match loaded {
+                                                    |fix|::LoadSuiteOutcome::Failed { store as kept_store } -> {
+                                                        |run|::case_store_close(move kept_store);
+                                                        |stderr|::ErrorConsole::write_line("compiler_cases: failed to load fixture suite");
+                                                    },
+                                                    |fix|::LoadSuiteOutcome::Ok { store as ready_store } -> {
+                                                        match cli.manifest_len > 0u64 {
+                                                            true -> {
+                                                                let ok: bool = blocks? |run|::emit_manifest(
+                                                                    @ready_store,
+                                                                    @cli.manifest_buf[0..cli.manifest_len],
+                                                                    cli.emit_packets,
+                                                                    filter_bytes
+                                                                );
+                                                                exit_code = match ok {
+                                                                    true -> 0i32,
+                                                                    false -> 1i32
+                                                                };
+                                                            },
+                                                            false -> {
+                                                                match cli.constructor_len == 0u64 || cli.output_len == 0u64 {
+                                                                    true -> {
+                                                                        |stderr|::ErrorConsole::write_line("usage: compiler_cases <suite> <constructor> <output> [--case NAME] [--seconds N]");
+                                                                        exit_code = 2i32;
+                                                                    },
+                                                                    false -> {
+                                                                        let ok: bool = blocks? |run|::execute_case_store(
+                                                                            @root_raw1[0..ready_root.length],
+                                                                            @ready_store,
+                                                                            @cli.constructor_buf[0..cli.constructor_len],
+                                                                            @cli.output_buf[0..cli.output_len],
+                                                                            cli.timeout_seconds,
+                                                                            filter_bytes
+                                                                        );
+                                                                        exit_code = match ok {
+                                                                            true -> 0i32,
+                                                                            false -> 1i32
+                                                                        };
+                                                                    }
+                                                                };
+                                                            }
+                                                        };
+                                                        |run|::case_store_close(move ready_store);
+                                                    }
+                                                };
+                                            }
+                                        };
+                                    }
+                                };
+                                |buf|::buffer_close(move ready_root);
+                            }
+                        };
+                    }
+                };
+                exit_code
+            }
+        }
+    }
+}

@@ -1,0 +1,34 @@
+
+data DomainSet {
+    words: [u64; 2];
+}
+
+data Graph {
+    crossing: DomainSet;
+    parameters: DomainSet;
+}
+
+data State {
+    graph: Graph;
+}
+
+machine reset_and_move(state: @mutable State) {
+    state.graph.crossing = DomainSet { .. };
+    let fresh: DomainSet = DomainSet { words: [20u64, 22u64] };
+    state.graph.parameters = fresh;
+}
+
+public machine main() -> u8 {
+    mutable s: State = State {
+        graph: Graph {
+            crossing: DomainSet { words: [99u64, 88u64] },
+            parameters: DomainSet { words: [1u64, 2u64] }
+        }
+    };
+    reset_and_move(@mutable s);
+    match s.graph.crossing.words[0u64] == 0u64 && s.graph.crossing.words[1u64] == 0u64 &&
+        s.graph.parameters.words[0u64] == 20u64 && s.graph.parameters.words[1u64] == 22u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

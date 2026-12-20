@@ -1,0 +1,9 @@
+machine main() -> u8 { 42u8 }
+machine scan(rows: @[u64]) -> u64
+    requires rows.length > 0u64
+{ rows.length }
+machine bad(rows: @[u64], start: u64, end: u64) -> u64
+    requires start <= end, end <= rows.length
+{
+    scan(@rows[start..end])
+}

@@ -1,0 +1,58 @@
+
+public data Cur [copy] {
+    status: u8;
+    row_count: u64;
+    unit_count: u64;
+}
+public data SliceRange [copy] {
+    start: u64;
+    end: u64;
+}
+machine add_within_limit(base: u64, delta: u64, limit: u64) -> u64
+    requires base <= limit && delta <= limit - base
+    ensures result <= limit
+{
+    base + delta
+}
+machine range_valid(r: SliceRange, pool_len: u64) -> bool
+    ensures !result || (r.start <= r.end && r.end <= pool_len)
+{
+    transition r.start <= r.end {
+        true -> {
+            transition r.end <= pool_len {
+                true -> true,
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+machine outer_cursor(out_rows: @mutable [u64], cur: Cur, count: u64, flag: bool) -> Cur
+    requires cur.row_count <= out_rows.length && count <= 6u64
+    ensures result.row_count <= out_rows.length && result.unit_count == cur.unit_count
+{
+    let needed: u64 = count + 1u64;
+    transition flag && needed <= out_rows.length - cur.row_count {
+        true -> {
+            let slot: u64 = add_within_limit(cur.row_count, count, out_rows.length);
+            Cur { status: 0u8, row_count: slot, unit_count: cur.unit_count }
+        },
+        _ -> fail_cursor(cur, 1u8)
+    }
+
+    machine fail_cursor(c: Cur, st: u8) -> Cur
+        ensures result.row_count == c.row_count && result.unit_count == c.unit_count
+    {
+        Cur { status: st, row_count: c.row_count, unit_count: c.unit_count }
+    }
+}
+public machine main() -> u8 {
+    mutable rows: [u64; 8];
+    let c0: Cur = Cur { status: 0u8, row_count: 1u64, unit_count: 3u64 };
+    let c1: Cur = outer_cursor(@mutable rows[..], c0, 2u64, true);
+    let ok: bool = range_valid(SliceRange { start: 1u64, end: 3u64 }, 8u64);
+    match ok && c1.row_count == 3u64 && c1.unit_count == 3u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

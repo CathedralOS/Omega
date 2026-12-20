@@ -1,0 +1,3 @@
+machine need_b(s: @[u64]) -> u64 requires s.length <= 4096u64 { s.length }
+machine bad(a: @[u64], b: @[u64]) -> u64 requires a.length <= 4096u64, a.length <= b.length { need_b(b) }
+machine main() -> u8 { 42u8 }

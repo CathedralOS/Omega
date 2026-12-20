@@ -1,0 +1,7 @@
+machine bad(mapped: i64, scale: i64) -> i64 {
+    match mapped < -2147483648i64 || mapped > 4294967296i64 || scale < -2147483647i64 || scale > 2147483647i64 {
+        true -> 0i64,
+        _ -> mapped * scale
+    }
+}
+machine main() -> u8 { let _v: i64 = bad(1i64, 2i64); 0u8 }

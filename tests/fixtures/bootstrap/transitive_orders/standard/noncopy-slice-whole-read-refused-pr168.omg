@@ -1,0 +1,13 @@
+
+data Row {
+    source_kind: u8;
+    value: u32;
+}
+
+machine read_whole(formals: @[Row], i: u64) -> Row
+    requires i < formals.length
+{
+    formals[i]
+}
+
+public machine main() -> u8 { 0u8 }

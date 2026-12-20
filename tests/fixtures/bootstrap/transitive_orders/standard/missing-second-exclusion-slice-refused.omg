@@ -1,0 +1,2 @@
+machine f(s: @[u8]) -> u8 { transition s.length == 0u64 { true -> 0u8, false -> s[1u64] } }
+machine main() -> u8 { 42u8 }

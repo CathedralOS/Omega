@@ -1,0 +1,6 @@
+
+machine f(a: u8, b: u8) -> u8
+requires a <= 25, b <= 6 terminates? {
+    a * 10 + b
+}
+machine main() -> u8 terminates? { f(0, 0) }

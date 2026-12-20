@@ -1,0 +1,52 @@
+
+data Span [copy] {
+    a: u32;
+    b: u32;
+}
+data Ent [copy] {
+    kind: u8;
+    span: Span;
+}
+data Cur [copy] {
+    position: u64;
+    ring: [Ent; 8];
+    ring_head: u64;
+    buffered_count: u64;
+    error_status: u8;
+}
+
+machine fill(c: @mutable Cur, rem: u64)
+    terminates by rem {
+    transition rem > 0u64 && c.buffered_count < 8u64 && c.error_status == 0u8 {
+        false -> {},
+        true -> {
+            let e: Ent = scan_next(c);
+            let slot: u64 = (c.ring_head +% c.buffered_count) & 7u64;
+            c.ring[slot] = e;
+            c.buffered_count = c.buffered_count + 1u64;
+            fill(c, rem - 1u64)
+        }
+    }
+}
+
+machine scan_next(c: @mutable Cur) -> Ent {
+    scan_loop(c, 1u64)
+    machine scan_loop(c: @mutable Cur, steps: u64) -> Ent
+        terminates by steps {
+        transition steps == 0u64 {
+            true -> {
+                c.position = 1u64;
+                c.buffered_count = 99u64;
+                c.error_status = 1u8;
+                Ent { kind: 1u8, span: Span { a: 0u32, b: 0u32 } }
+            },
+            false -> scan_loop(c, steps - 1u64)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable c: Cur = Cur { .. };
+    fill(@mutable c, 1u64);
+    42u8
+}

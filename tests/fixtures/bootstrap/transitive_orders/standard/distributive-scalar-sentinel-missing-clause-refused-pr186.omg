@@ -1,0 +1,19 @@
+machine push_one(a: @[u64], b: @[u64], sp: u64) -> u64
+    requires sp <= a.length
+    ensures result <= a.length || result == 18446744073709551615u64
+{
+    sp
+}
+
+machine wrap_pair(a: @[u64], b: @[u64], sp: u64) -> u64
+    requires sp <= a.length && sp <= b.length
+    ensures result <= a.length && result <= b.length || result == 18446744073709551615u64
+{
+    push_one(a, b, sp)
+}
+
+public machine main() -> u8 {
+    let a: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    let b: [u64; 3] = [10u64, 20u64, 30u64];
+    match wrap_pair(@a[0..4], @b[0..3], 0u64) == 0u64 { true -> 42u8, _ -> 1u8 }
+}

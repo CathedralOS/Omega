@@ -1,0 +1,14 @@
+
+machine qnan_bits(exp_bits: u64, frac_bits: u64) -> u64
+requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52, exp_bits + frac_bits <= 63 terminates? {
+    (((1u64 << (exp_bits as u8)) - 1) << (frac_bits as u8)) | (1u64 << ((frac_bits - 1) as u8))
+}
+
+machine main() -> u8 terminates? {
+    let q64: u64 = qnan_bits(11, 52);
+    let q32: u64 = qnan_bits(8, 23);
+    transition q64 == 9221120237041090560u64 && q32 == 2143289344u64 {
+        true -> 42,
+        _ -> 1
+    }
+}

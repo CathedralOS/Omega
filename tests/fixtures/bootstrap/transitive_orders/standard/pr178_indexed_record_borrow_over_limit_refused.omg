@@ -1,0 +1,26 @@
+
+const MAX_ITEMS: u64 = 8u64;
+
+data Row [copy] {
+    count: u64;
+    tag: u64;
+}
+
+machine check_row(row: @Row) -> u64
+    requires row.count <= MAX_ITEMS
+    reaches none
+{
+    row.count
+}
+
+machine pick_row_bad(rows: @[Row], idx: u64) -> u64
+    requires idx < rows.length
+    reaches none
+{
+    match rows[idx].count <= 9u64 {
+        true -> check_row(@rows[idx]),
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }

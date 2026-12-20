@@ -1,0 +1,2 @@
+const N: u64 = 5u64;
+machine main() -> u8 reaches none { let _x: u64 = N.field; 42u8 }

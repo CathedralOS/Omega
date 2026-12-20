@@ -1,0 +1,8 @@
+data Tri [copy] { start: u64; mid: u64; count: u64; }
+machine inner(len: u64) -> Tri
+    ensures result.mid <= len, result.count <= len - result.mid
+{ Tri { start: 0u64, mid: 0u64, count: len } }
+machine bad(len: u64) -> Tri
+    ensures result.count <= len - result.start
+{ inner(len) }
+machine main() -> u8 { 42u8 }

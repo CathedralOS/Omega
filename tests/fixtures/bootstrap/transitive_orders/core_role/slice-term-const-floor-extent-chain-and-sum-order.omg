@@ -1,0 +1,116 @@
+
+data PathRow [copy] {
+    path_start: u64;
+    path_len: u64;
+}
+
+machine need_64_rem(input: @[u8], off: u64) -> bool
+    requires off <= input.length && 64u64 <= input.length - off
+{
+    input[off + 63u64] >= 0u8
+}
+
+machine need_len_m1(blocks: @[u64], i: u64) -> bool
+    requires blocks.length > 1u64 && i <= blocks.length - 1u64
+{
+    blocks[i] >= 0u64
+}
+
+machine need_eq_plus1(s: @[u64], n: u64) -> u64
+    requires n <= 64u64 && s.length == n + 1u64
+{
+    s[n]
+}
+
+machine check_const_extents(buf: @[u8], blocks: @[u64]) -> u64 {
+    let ok1: bool = buf.length != 64u64 || !need_64_rem(buf, 0u64);
+    let ok2: bool = match blocks.length <= 1u64 {
+        true -> false,
+        _ -> need_len_m1(blocks, 0u64)
+    };
+    let v3: u64 = match blocks.length == 4u64 {
+        true -> need_eq_plus1(blocks, 3u64),
+        false -> 0u64
+    };
+    match !ok1 && ok2 {
+        true -> v3,
+        false -> 0u64
+    }
+}
+
+machine extent_chain_idx(count: u64, out: @mutable [u64], i: u64) -> u64
+    requires count <= 64u64 && count + 1u64 <= out.length && i <= count + 1u64
+{
+    let direct: u64 = match i < count + 1u64 {
+        true -> { out[i] = 11u64; out[i] },
+        _ -> 0u64
+    };
+    let lim: u64 = count + 1u64;
+    let snap: u64 = match i < lim {
+        true -> out[i],
+        _ -> 0u64
+    };
+    match direct <= 100u64 && snap <= 100u64 {
+        true -> direct + snap,
+        false -> 0u64
+    }
+}
+
+machine need_span(seg: @[u8], a_start: u64, len: u64) -> u64
+    requires a_start + len <= seg.length
+{
+    len
+}
+
+machine need_strict_span(seg: @[u8], a_start: u64, len: u64) -> u64
+    requires a_start + len < seg.length
+{
+    seg[a_start + len] as u64
+}
+
+machine sum_order_eq_field(seg: @[u8], a: PathRow, b: PathRow) -> u64 {
+    match a.path_start <= 4096u64 && a.path_len <= 4096u64 && b.path_len <= 4096u64 {
+        false -> 0u64,
+        true -> {
+            let ok: bool = a.path_len == b.path_len;
+            let r1: u64 = match ok {
+                true -> match a.path_start + a.path_len <= seg.length {
+                    true -> need_span(seg, a.path_start, b.path_len),
+                    false -> 0u64
+                },
+                false -> 0u64
+            };
+            let r2: u64 = match a.path_len < b.path_len {
+                true -> match a.path_start + b.path_len <= seg.length {
+                    true -> need_strict_span(seg, a.path_start, a.path_len),
+                    false -> 0u64
+                },
+                false -> 0u64
+            };
+            match r1 <= 100u64 && r2 <= 300u64 {
+                true -> r1 + r2,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine main() -> u8 {
+    let buf: [u8; 64] = [
+        1u8,1u8,1u8,1u8,1u8,1u8,1u8,1u8, 1u8,1u8,1u8,1u8,1u8,1u8,1u8,1u8,
+        1u8,1u8,1u8,1u8,1u8,1u8,1u8,1u8, 1u8,1u8,1u8,1u8,1u8,1u8,1u8,1u8,
+        1u8,1u8,1u8,1u8,1u8,1u8,1u8,1u8, 1u8,1u8,1u8,1u8,1u8,1u8,1u8,1u8,
+        1u8,1u8,1u8,1u8,1u8,1u8,1u8,1u8, 1u8,1u8,1u8,1u8,1u8,1u8,1u8,1u8
+    ];
+    let blocks: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let c1: u64 = check_const_extents(@buf[..], @blocks[..]);
+    mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let c2: u64 = extent_chain_idx(3u64, @mutable out[..], 3u64);
+    let seg: [u8; 6] = [5u8, 6u8, 7u8, 8u8, 9u8, 10u8];
+    let r_eq: u64 = sum_order_eq_field(@seg[..], PathRow { path_start: 1u64, path_len: 2u64 }, PathRow { path_start: 0u64, path_len: 2u64 });
+    let r_lt: u64 = sum_order_eq_field(@seg[..], PathRow { path_start: 1u64, path_len: 2u64 }, PathRow { path_start: 0u64, path_len: 3u64 });
+    transition (c1 == 40u64) && (c2 == 22u64) && (r_eq == 2u64) && (r_lt == 8u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

@@ -1,0 +1,16 @@
+
+data St [copy] {
+    pending: [u64; 32];
+    len: u64;
+}
+machine bad_idx(st: @mutable St) -> u64 {
+    match st.len > 0u64 && st.len <= 32u64 {
+        true -> {
+            st.len = 40u64;
+            let last: u64 = st.len - 1u64;
+            st.pending[last]
+        },
+        false -> 0u64
+    }
+}
+public machine main() -> u8 { 42u8 }

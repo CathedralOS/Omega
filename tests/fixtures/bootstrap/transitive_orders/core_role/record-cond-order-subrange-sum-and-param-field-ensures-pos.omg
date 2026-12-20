@@ -1,0 +1,80 @@
+data Meta [copy] {
+    depth: u64;
+    count: u64;
+}
+data Span [copy] {
+    start: u64;
+    end: u64;
+}
+machine push_frame(starts: @mutable [u64], meta: Meta) -> Meta
+    requires meta.depth < starts.length
+    ensures result.depth == meta.depth + 1u64
+    ensures result.count == meta.count
+{
+    starts[meta.depth] = meta.count;
+    Meta { depth: meta.depth + 1u64, count: meta.count }
+}
+machine push_item(items: @mutable [u64], meta: Meta, id: u64) -> Meta
+    requires meta.depth == 0u64 || meta.count < items.length
+    ensures result.depth == meta.depth
+    ensures meta.depth == 0u64 || result.count == meta.count + 1u64
+{
+    match meta.depth == 0u64 {
+        true -> meta,
+        false -> {
+            items[meta.count] = id;
+            Meta { depth: meta.depth, count: meta.count + 1u64 }
+        }
+    }
+}
+machine shrink(buf: @mutable [u64]) -> u64
+    ensures result <= buf.length
+{
+    match buf.length > 0u64 { true -> buf.length - 1u64, false -> 0u64 }
+}
+machine compact_span(items: @mutable [u64], start: u64, meta: Meta) -> Span
+    requires start < meta.count && meta.count <= items.length
+    ensures result.start <= result.end && result.end <= meta.count
+{
+    let kept: u64 = shrink(@mutable items[start..meta.count]);
+    Span { start: start, end: start + kept }
+}
+machine pop_frame(meta: Meta) -> Meta
+    ensures result.depth <= meta.depth
+    ensures result.count <= meta.count
+{
+    match meta.depth > 0u64 {
+        true -> Meta { depth: meta.depth - 1u64, count: meta.count },
+        false -> meta
+    }
+}
+machine main() -> u8 {
+    mutable starts: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable items: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let m0: Meta = Meta { depth: 0u64, count: 0u64 };
+    let noop: Meta = push_item(@mutable items[..], m0, 99u64);
+    let m1: Meta = push_frame(@mutable starts[..], m0);
+    match m1.count < 4u64 {
+        false -> 2u8,
+        true -> {
+            let m2: Meta = push_item(@mutable items[..], m1, 11u64);
+            match m2.count < 4u64 {
+                false -> 3u8,
+                true -> {
+                    let m3: Meta = push_item(@mutable items[..], m2, 22u64);
+                    match m3.count > 0u64 && m3.count <= 4u64 {
+                        false -> 4u8,
+                        true -> {
+                            let sp: Span = compact_span(@mutable items[..], 0u64, m3);
+                            let m4: Meta = pop_frame(m3);
+                            match noop.count == 0u64 && m1.depth == 1u64 && m3.count == 2u64 && sp.start == 0u64 && sp.end == 1u64 && m4.depth == 0u64 {
+                                true -> 42u8,
+                                false -> 1u8
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

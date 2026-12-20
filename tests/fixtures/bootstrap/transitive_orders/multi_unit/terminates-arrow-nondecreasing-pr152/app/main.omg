@@ -1,0 +1,15 @@
+use {omega}/language/core/math/nat.omg as nat;
+machine bad_arrow(xs: @[u64], idx: u64) -> u64
+    requires idx <= xs.length
+    terminates by (xs.length - idx) -> |nat|::Nat::Descending
+{
+    match idx >= xs.length {
+        true -> 0u64,
+        false -> bad_arrow(xs, idx)
+    }
+}
+public machine main() -> u8 {
+    mutable a: [u64; 2] = [1u64, 2u64];
+    let r: u64 = bad_arrow(@a[0..2], 0u64);
+    match r == 0u64 { true -> 42u8, _ -> 1u8 }
+}

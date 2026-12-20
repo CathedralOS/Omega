@@ -1,0 +1,2 @@
+machine bad(e: i64) -> i64 { e - 1 }
+machine main() -> u8 { _ = bad(0); 0 }

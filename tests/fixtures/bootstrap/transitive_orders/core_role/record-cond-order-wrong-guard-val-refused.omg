@@ -1,0 +1,7 @@
+data Meta [copy] { depth: u64; count: u64; }
+machine bad(items: @[u64], meta: Meta) -> u64
+    requires meta.depth == 1u64 || meta.count < items.length
+{
+    match meta.depth == 0u64 { true -> 0u64, false -> items[meta.count] }
+}
+machine main() -> u8 { 42u8 }

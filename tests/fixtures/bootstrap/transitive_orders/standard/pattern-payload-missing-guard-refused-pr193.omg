@@ -1,0 +1,35 @@
+
+data Handle [copy] { arena_index: u32; generation: u32; }
+data App [copy] { member: Handle; }
+data Sel [copy] { case Other; case Name(application: App); }
+data Res [copy] { case Bad; case Ok(v: u64); }
+
+machine touch_arena(arena: @mutable [u8], x: u64) -> Res
+    requires arena.length >= 1u64
+{
+    arena[0u64] = 1u8;
+    Res::Ok { v: x }
+}
+
+machine bad_walk(arena: @mutable [u8], sel: Sel, remaining: u64) -> u64
+    requires arena.length >= 1u64
+    terminates by remaining
+{
+    transition sel {
+        Sel::Name { application } -> {
+            let next: u64 = application.member.arena_index as u64;
+            transition touch_arena(arena, remaining) {
+                Res::Bad -> 0u64,
+                Res::Ok { v } -> {
+                    transition next == 0u64 {
+                        true -> 1u64,
+                        false -> bad_walk(arena, sel, remaining - 1u64)
+                    }
+                }
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }

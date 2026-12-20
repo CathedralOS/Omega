@@ -1,0 +1,7 @@
+machine bad(inbound: @mutable [u64], idx: u64) -> u64 requires idx < inbound.length {
+    match inbound[idx] >= 0u64 {
+        true -> { let r: u64 = inbound[idx] - 1u64; r },
+        false -> 0u64
+    }
+}
+machine main() -> u8 { 42u8 }

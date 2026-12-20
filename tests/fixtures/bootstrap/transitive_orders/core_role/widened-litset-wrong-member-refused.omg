@@ -1,0 +1,8 @@
+machine need(b: u64) -> u64 requires b == 2u64 || b == 8u64 || b == 10u64 || b == 16u64 { b }
+machine bad(r: u8) -> u64 {
+    match r == 2u8 || r == 12u8 {
+        true -> need(r as u64),
+        _ -> 0u64
+    }
+}
+public machine main() -> u8 { let r: u64 = bad(2u8); match r == 2u64 { true -> 42u8, _ -> 1u8 } }

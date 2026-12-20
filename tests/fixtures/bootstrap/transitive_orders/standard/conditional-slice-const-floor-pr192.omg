@@ -1,0 +1,40 @@
+
+const POLICY_ALPHA: u8 = 2u8;
+const ALPHA_REGS: u64 = 10u64;
+
+machine write_alpha(regs: @mutable [u64])
+    requires regs.length >= ALPHA_REGS
+{
+    regs[9u64] = 42u64;
+}
+
+machine policy_clobbers(policy: u8, out: @mutable [u64]) -> u64
+    requires out.length >= 4u64 && (policy != POLICY_ALPHA || out.length >= ALPHA_REGS)
+    ensures result <= out.length
+{
+    transition policy == POLICY_ALPHA {
+        true -> {
+            write_alpha(out);
+            ALPHA_REGS
+        },
+        false -> 4u64
+    }
+}
+
+machine forward_clobbers(policy: u8, out: @mutable [u64]) -> u64
+    requires out.length >= 4u64 && (policy != POLICY_ALPHA || out.length >= 12u64)
+{
+    policy_clobbers(policy, out)
+}
+
+public machine main() -> u8 {
+    mutable big: [u64; 12];
+    mutable small: [u64; 4];
+    let n1: u64 = policy_clobbers(POLICY_ALPHA, @mutable big[..]);
+    let n2: u64 = policy_clobbers(1u8, @mutable small[..]);
+    let n3: u64 = forward_clobbers(POLICY_ALPHA, @mutable big[..]);
+    transition n1 == 10u64 && n2 == 4u64 && n3 == 10u64 && big[9u64] == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

@@ -1,0 +1,21 @@
+
+machine bad(src: @[u8], off: u64) -> u64
+    terminates?
+{
+    let lim: u64 = match off <= src.length {
+        true -> off,
+        _ -> off
+    };
+    accept_limit(src, lim)
+
+    machine accept_limit(s: @[u8], n: u64) -> u64
+        requires n <= s.length
+    {
+        n
+    }
+}
+machine main() -> u8 terminates? {
+    mutable buf: [u8; 2];
+    let _: u64 = bad(@buf[0..2], 5u64);
+    0
+}

@@ -1,0 +1,21 @@
+
+machine narrow_byte_count(byte_count: u32, has1: bool, has2: bool, has4: bool, has8: bool) -> u8 {
+    let ok: bool = match byte_count {
+        1u32 -> has1,
+        2u32 -> has2,
+        4u32 -> has4,
+        8u32 -> has8,
+        _ -> false
+    };
+    transition !ok {
+        true -> 0u8,
+        false -> byte_count as u8
+    }
+}
+
+public machine main() -> u8 {
+    match narrow_byte_count(8u32, true, true, true, true) == 8u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

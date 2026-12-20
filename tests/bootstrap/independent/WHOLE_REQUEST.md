@@ -882,7 +882,7 @@ list across cases. For example, the [math-kernel tests](../../fixtures/bootstrap
 read the current kernel modules on every run. Pass `--case kernel-typing` to run
 just the typechecker test.
 
-Some suites also test declarations taken from the current compiler or system library. For example, the [typed slice runner](cases/typed_slices.py) runs the [authored slice cases](../../fixtures/bootstrap/compiler_cases/typed_slices/) and checks that changing the index in the kernel’s own lookup produces a refusal. Run the suite-specific command to exercise both.
+Some suites also test declarations taken from the current compiler or system library. For example, the [typed slice runner](cases/typed_slices/main.omg) runs the [authored slice cases](../../fixtures/bootstrap/compiler_cases/typed_slices/) and checks that changing the index in the kernel’s own lookup produces a refusal. Run the suite-specific command (`omega run cases/typed_slices/build.omg -- <constructor> <out>`) to exercise both.
 
 For example, run the floating-literal controls with the native constructor
 at `$work/omega` and a new output directory.
@@ -892,12 +892,12 @@ python3 tests/bootstrap/independent/cases/compiler_cases.py \
   tests/fixtures/bootstrap/compiler_cases/floating_literals "$work/omega" "$work/floating"
 ```
 
-The [fixed-array result tests](cases/fixed_array_results.py) compile the production BLAKE3
+The [fixed-array result tests](cases/fixed_array_results/main.omg) compile the production BLAKE3
 block-word loader and check all 16 little-endian words. They also carry array
 results between files large enough to require separate parser tables. Run them
 with the same constructor and output-directory arguments.
 
-The [BLAKE3 compression tests](cases/blake3_compression.py) run the unchanged IV,
+The [BLAKE3 compression tests](cases/blake3_compression/main.omg) run the unchanged IV,
 block loader, and all seven rounds of the production compression function.
 The two single-block cases compare all eight output words against the published
 digests for empty input and `abc`. Each produced a 22,268-byte tape that
@@ -1131,7 +1131,7 @@ compiler and exits 42 on the seed. Removing the dependency edge, making the
 callee private or borrowing another file's import yields the original exact
 refusal. The actual wire codec and its caller use four scalar parameter homes
 across files and produce the same 1,607-byte tape, also exiting 42.
-[Directory controls](cases/directory_names.py) · [Product wire control](product/product_wire.py)
+[Directory controls](cases/directory_names/main.omg) · [Product wire control](product/product_wire.py)
 
 On the 3,994,887-byte construction packet
 `a0e745fd4cc419d7bdee25e8590d3898ef3285549efab14b76c62c19c68f26f6`,

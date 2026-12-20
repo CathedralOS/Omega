@@ -1,0 +1,3 @@
+data R [copy] { next_index: u64; }
+machine bad(idx: u64) -> R requires idx >= 1u64 ensures result.next_index >= idx { R { next_index: idx - 1u64 } }
+machine main() -> u8 { let _r: R = bad(2u64); 42 }

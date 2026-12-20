@@ -1,0 +1,8 @@
+data Row [copy] { place: u64; }
+machine bad(actions: @[Row], i: u64, j: u64) -> u64 requires i < actions.length, j < actions.length {
+    transition actions[j].place >= 64u64 {
+        true -> 0u64,
+        false -> { let action: Row = actions[i]; 1u64 << action.place }
+    }
+}
+machine main() -> u8 reaches none { 42u8 }

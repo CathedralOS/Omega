@@ -1,0 +1,3 @@
+
+const BAD: [u8; 4] = "abc";
+machine main() -> u8 terminates? { BAD[0] }

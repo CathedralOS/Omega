@@ -1,0 +1,3 @@
+machine weak(s: @[u8], end: u64) -> u64 requires end <= s.length ensures result <= s.length { end }
+machine bad(s: @[u8], end: u64) -> u64 requires end <= s.length ensures result < s.length { weak(s, end) }
+public machine main() -> u8 { let r: u64 = bad("abc", 3u64); match r == 3u64 { true -> 42u8, _ -> 1u8 } }

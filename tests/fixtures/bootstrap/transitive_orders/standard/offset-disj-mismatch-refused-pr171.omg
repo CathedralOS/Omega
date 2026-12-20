@@ -1,0 +1,11 @@
+
+machine bad_disj(slot: u64) -> u64
+    requires slot < 4u64 || slot - 5u64 <= 10u64
+{
+    slot
+}
+
+public machine main() -> u8 {
+    let _x: u64 = bad_disj(0u64);
+    42u8
+}

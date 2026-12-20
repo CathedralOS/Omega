@@ -1,0 +1,18 @@
+
+machine msx64_off(slot: u64) -> u64
+    requires slot < 4u64 || slot - 4u64 <= 536870907u64
+{
+    match slot < 4u64 {
+        true -> slot,
+        false -> 32u64 + (slot - 4u64) * 8u64
+    }
+}
+
+public machine main() -> u8 {
+    let a: u64 = msx64_off(2u64);
+    let b: u64 = msx64_off(5u64);
+    match a == 2u64 && b == 40u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

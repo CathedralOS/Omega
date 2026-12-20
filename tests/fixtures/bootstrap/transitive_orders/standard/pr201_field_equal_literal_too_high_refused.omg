@@ -1,0 +1,16 @@
+
+data CursorState [copy] {
+    count: u64;
+}
+
+machine need_eq(state: @mutable CursorState, expected: u64) -> u64
+    requires state.count == expected {
+    state.count
+}
+
+machine bad_hi(state: @mutable CursorState) -> u64 {
+    state.count = 1u64;
+    need_eq(state, 0u64)
+}
+
+public machine main() -> u8 { 42u8 }

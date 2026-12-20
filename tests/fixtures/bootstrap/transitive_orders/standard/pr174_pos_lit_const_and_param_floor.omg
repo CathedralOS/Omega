@@ -1,0 +1,36 @@
+
+const ZERO_IDX: u64 = 0u64;
+
+machine read_zero(dist: @[u64], node_count: u64) -> u64
+    requires node_count <= dist.length && node_count >= 1u64
+{
+    dist[ZERO_IDX]
+}
+
+machine write_zero_cond(
+    elements: @mutable [u64],
+    el_count: u64,
+    has_selector: bool,
+    val: u64
+) -> u64
+    requires el_count <= elements.length
+    requires !has_selector || el_count < elements.length
+{
+    transition has_selector {
+        true -> {
+            elements[0u64] = val;
+            el_count + 1u64
+        },
+        false -> el_count
+    }
+}
+
+public machine main() -> u8 {
+    mutable arr: [u64; 2] = [10u64, 20u64];
+    let n: u64 = write_zero_cond(@mutable arr[..], 1u64, true, 42u64);
+    let z: u64 = read_zero(@arr[..], 2u64);
+    match z == 42u64 && n == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

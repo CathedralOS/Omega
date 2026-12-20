@@ -1,0 +1,3 @@
+data Cursor [copy] { depth: u16; }
+machine bad(c: Cursor) -> u16 { c.depth + 1u16 }
+machine main() -> u8 { let _r: u16 = bad(Cursor { depth: 0u16 }); 42 }

@@ -1,0 +1,22 @@
+
+data Counts { scalar_count: u64; }
+machine read_existing(counts: @mutable Counts, scalars: @mutable [u8], existing: u64) -> u8 {
+    transition counts.scalar_count <= scalars.length {
+        false -> 1u8,
+        true -> {
+            let slot: u64 = counts.scalar_count;
+            transition existing < slot {
+                true -> {
+                    scalars[existing] = 42u8;
+                    scalars[existing]
+                },
+                false -> 1u8
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable counts: Counts = Counts { scalar_count: 2u64 };
+    mutable scalars: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    read_existing(@mutable counts, @mutable scalars[..], 1u64)
+}

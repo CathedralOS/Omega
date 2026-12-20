@@ -1,0 +1,28 @@
+
+use types.omg as demand_types;
+
+const CALL_KIND_GENERAL: u8 = 2u8;
+
+data PlannedCallKey [copy] {
+    program_kind: u8;
+    requester_symbol: |demand_types|::SymbolKey;
+    target_symbol: |demand_types|::SymbolKey;
+    argument_fingerprint: u64;
+}
+
+const EMPTY_PLANNED_CALL: PlannedCallKey = PlannedCallKey {
+    program_kind: CALL_KIND_GENERAL,
+    requester_symbol: |demand_types|::NO_SYMBOL_KEY,
+    target_symbol: |demand_types|::NO_SYMBOL_KEY,
+    argument_fingerprint: 9u64
+};
+
+machine main() -> u8 {
+    let key: PlannedCallKey = EMPTY_PLANNED_CALL;
+    match key.program_kind == 2u8 && key.requester_symbol.arena_index == 0u32 &&
+        key.requester_symbol.generation == 7u32 && key.target_symbol.generation == 7u32 &&
+        key.argument_fingerprint == 9u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

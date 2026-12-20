@@ -1,0 +1,5 @@
+machine count_rows(rows: @mutable [[u8; 4]]) -> u64 { rows.length }
+public machine main() -> u8 {
+    mutable buf: [[u8; 4]; 2];
+    match count_rows(@buf[..]) == 2u64 { true -> 42u8, _ -> 1u8 }
+}

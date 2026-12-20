@@ -1,0 +1,5 @@
+machine f(a: u64, b: u64, c: u64, d: u64) -> u64
+    requires a <= b && c <= d
+    terminates by b - a + (d - c)
+{ match a < b { true -> f(a + 1u64, b, c, d), false -> 0u64 } }
+machine main() -> u8 { 42u8 }

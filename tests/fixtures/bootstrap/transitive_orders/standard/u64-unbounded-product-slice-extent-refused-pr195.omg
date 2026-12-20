@@ -1,0 +1,12 @@
+
+machine bad_prod(n: u64, wc: u64, rows: @[u64]) -> u64
+    requires n <= 1000000u64 && n * wc <= rows.length
+{
+    rows.length
+}
+
+public machine main() -> u8 {
+    let rows: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let _v: u64 = bad_prod(2u64, 2u64, @rows[..]);
+    42u8
+}

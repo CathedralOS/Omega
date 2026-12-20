@@ -1,0 +1,44 @@
+
+data Cursor [copy] {
+    byte_offset: u64;
+    line: u32;
+    line_start_offset: u64;
+}
+
+machine scan_range(
+    source: @[u8],
+    byte_index: u64,
+    limit: u64,
+    line_start: u64
+) -> u64
+    requires byte_index <= limit && limit <= source.length && line_start <= byte_index {
+    limit - line_start
+}
+
+machine advance(cursor: @mutable Cursor, source: @[u8], target: u64) -> u64 {
+    let clamped: u64 = match target <= source.length {
+        true -> target,
+        false -> source.length
+    };
+    match clamped < cursor.byte_offset || cursor.line == 0u32 || cursor.line_start_offset > cursor.byte_offset {
+        true -> {
+            cursor.byte_offset = 0u64;
+            cursor.line = 1u32;
+            cursor.line_start_offset = 0u64;
+        },
+        false -> {}
+    };
+    let start_offset: u64 = cursor.byte_offset;
+    let start_line: u64 = cursor.line_start_offset;
+    scan_range(source, start_offset, clamped, start_line)
+}
+
+public machine main() -> u8 {
+    let text: [u8; 4] = [65u8, 66u8, 67u8, 68u8];
+    mutable cur: Cursor = Cursor { byte_offset: 3u64, line: 0u32, line_start_offset: 2u64 };
+    let span: u64 = advance(@mutable cur, @text[..], 4u64);
+    transition span == 4u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}

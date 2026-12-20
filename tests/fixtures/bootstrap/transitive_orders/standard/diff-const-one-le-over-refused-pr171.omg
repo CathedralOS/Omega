@@ -1,0 +1,11 @@
+
+machine check_raw(raw_end: u64, method_index: u64) -> u64
+    requires raw_end >= 1u64 && raw_end - 1u64 <= method_index
+{
+    raw_end - 1u64
+}
+
+public machine main() -> u8 {
+    let _r: u64 = check_raw(44u64, 42u64);
+    42u8
+}

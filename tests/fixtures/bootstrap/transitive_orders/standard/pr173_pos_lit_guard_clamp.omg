@@ -1,0 +1,21 @@
+
+machine min_visit_cap(node_len: u64, visited_len: u64) -> u64
+    ensures result <= visited_len
+    ensures result <= 100u64
+{
+    let bounded: u64 = match node_len <= visited_len {
+        true -> node_len,
+        false -> visited_len
+    };
+    match bounded <= 100u64 {
+        true -> bounded,
+        false -> 100u64
+    }
+}
+
+public machine main() -> u8 {
+    match min_visit_cap(500u64, 200u64) == 100u64 && min_visit_cap(50u64, 200u64) == 50u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

@@ -1,0 +1,5 @@
+machine need_nonempty(s: @[u8], i: u64) -> u8 requires i < s.length { s[i] }
+machine bad(src: @[u8], n: u64) -> u8 requires n <= src.length {
+    need_nonempty(@src[..n], 0u64)
+}
+public machine main() -> u8 { bad("abc", 0u64) }

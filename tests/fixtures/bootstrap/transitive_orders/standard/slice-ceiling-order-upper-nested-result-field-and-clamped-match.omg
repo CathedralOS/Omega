@@ -1,0 +1,73 @@
+
+data Inner [copy] { pos: u64; }
+data Outer [copy] { inner: Inner; tag: u64; }
+
+machine low_bits(x: u64) -> u64
+    ensures result < 64u64
+{
+    x & 63u64
+}
+
+machine inner_scale(masks: @[u64], idx: u64) -> u64
+    requires idx < masks.length, masks.length <= 288230376151711743u64
+{
+    let b: u64 = low_bits(masks[idx]);
+    idx * 64u64 + b
+}
+
+machine forward_scale(masks: @[u64], next_idx: u64) -> u64
+    requires next_idx <= masks.length, next_idx > 0u64, masks.length <= 288230376151711743u64
+{
+    let b: u64 = low_bits(masks[next_idx - 1u64]);
+    let prev: u64 = (next_idx - 1u64) * 64u64 + b;
+    let direct: u64 = inner_scale(masks, next_idx - 1u64);
+    prev ^ direct ^ prev
+}
+
+machine init_inner(masks: @[u64]) -> Inner
+    ensures result.pos <= masks.length
+{
+    Inner { pos: 0u64 }
+}
+
+machine step_outer(masks: @[u64], cur: Inner) -> Outer
+    requires cur.pos <= masks.length, masks.length <= 288230376151711743u64
+    ensures result.inner.pos <= masks.length
+{
+    match cur.pos < masks.length {
+        true -> Outer { inner: Inner { pos: cur.pos + 1u64 }, tag: masks[cur.pos] },
+        false -> Outer { inner: cur, tag: 0u64 }
+    }
+}
+
+machine step_forward(masks: @[u64], cur: Inner) -> Outer
+    requires cur.pos <= masks.length, masks.length <= 288230376151711743u64
+    ensures result.inner.pos <= masks.length
+{
+    step_outer(masks, cur)
+}
+
+machine accept_both(src: @[u64], dst: @[u64], n: u64) -> u64
+    requires n <= src.length, n <= dst.length
+{ n }
+
+machine clamped_two_slices(src: @[u64], dst: @[u64], want: u64) -> u64 {
+    let sc: u64 = src.length;
+    let c1: u64 = match want <= sc { true -> want, false -> sc };
+    let c2: u64 = match c1 <= dst.length { true -> c1, false -> dst.length };
+    accept_both(src, dst, c2)
+}
+
+machine main() -> u8 {
+    let m: [u64; 3] = [5u64, 7u64, 9u64];
+    let d: [u64; 2] = [1u64, 2u64];
+    let r1: u64 = forward_scale(@m[..], 2u64);
+    let c0: Inner = init_inner(@m[..]);
+    let o1: Outer = step_forward(@m[..], c0);
+    let o2: Outer = step_forward(@m[..], o1.inner);
+    let c: u64 = clamped_two_slices(@m[..], @d[..], 10u64);
+    match (r1 == 71u64) && (o1.tag == 5u64) && (o2.tag == 7u64) && (o2.inner.pos == 2u64) && (c == 2u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

@@ -1,0 +1,12 @@
+
+machine check_slots(locals: @[u32], slots: @[u32]) -> u32
+    requires locals.length == 0u64 || slots.length > 0u64
+{
+    0u32
+}
+
+public machine main() -> u8 {
+    let loc: [u32; 1] = [1u32];
+    let empty: [u32; 0] = [];
+    match check_slots(@loc[..], @empty[..]) == 0u32 { true -> 42u8, false -> 1u8 }
+}

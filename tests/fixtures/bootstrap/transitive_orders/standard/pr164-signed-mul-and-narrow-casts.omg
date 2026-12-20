@@ -1,0 +1,24 @@
+public machine compute_disp(cur_disp: i32, base_off: u32, idx_delta: i32, scale: u8) -> i32 {
+    let scaled: i64 = (idx_delta as i64) * (scale as i64);
+    let total: i64 = (cur_disp as i64) + (base_off as i64) + scaled;
+    match total >= -2147483648i64 && total <= 2147483647i64 {
+        true -> total as i32,
+        false -> 0i32
+    }
+}
+
+public machine narrow_u32(value: i64) -> u32 {
+    match value >= 0i64 && value <= 4294967295i64 {
+        true -> value as u32,
+        false -> 0u32
+    }
+}
+
+public machine main() -> u8 {
+    let d: i32 = compute_disp(10i32, 8u32, 3i32, 8u8);
+    let u: u32 = narrow_u32(3000000000i64);
+    match d == 42i32 && u == 3000000000u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

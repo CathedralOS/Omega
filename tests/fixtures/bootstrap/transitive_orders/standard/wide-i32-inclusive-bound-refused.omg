@@ -1,0 +1,8 @@
+
+machine bad(raw: u32) -> i32 {
+    match raw <= 2147483648u32 {
+        true -> raw as i32,
+        _ -> 0i32
+    }
+}
+machine main() -> u8 { let _: i32 = bad(0u32); 0 }

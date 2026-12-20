@@ -1,0 +1,14 @@
+
+data Token [linear] {
+    id: u64;
+}
+
+data Holder [linear] {
+    tok: Token;
+}
+
+machine bad_overwrite_linear(h: @mutable Holder, t: Token) {
+    h.tok = t;
+}
+
+public machine main() -> u8 { 42u8 }

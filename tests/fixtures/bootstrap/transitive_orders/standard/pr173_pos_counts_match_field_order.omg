@@ -1,0 +1,30 @@
+
+data OutputCounts [copy] {
+    written_count: u64;
+    required_count: u64;
+    count_overflow: bool;
+}
+
+machine include_row(counts: OutputCounts, capacity: u64) -> OutputCounts
+    requires counts.written_count <= capacity
+    ensures result.written_count <= capacity
+{
+    let written: u64 = match counts.written_count < capacity {
+        true -> counts.written_count + 1u64,
+        false -> counts.written_count
+    };
+    match counts.required_count == 18446744073709551615u64 {
+        true -> OutputCounts { written_count: written, required_count: counts.required_count, count_overflow: true },
+        false -> OutputCounts { written_count: written, required_count: counts.required_count + 1u64, count_overflow: counts.count_overflow }
+    }
+}
+
+public machine main() -> u8 {
+    let c0: OutputCounts = OutputCounts { written_count: 1u64, required_count: 1u64, count_overflow: false };
+    let c1: OutputCounts = include_row(c0, 2u64);
+    let c2: OutputCounts = include_row(c1, 2u64);
+    match c1.written_count == 2u64 && c2.written_count == 2u64 && c2.required_count == 3u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

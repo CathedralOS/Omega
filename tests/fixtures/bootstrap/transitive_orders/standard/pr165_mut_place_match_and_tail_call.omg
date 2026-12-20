@@ -1,0 +1,33 @@
+const MAX_BUF: u64 = 4u64;
+public data CodeBuf { ok: bool; len: u64; bytes: [u8; 4]; }
+
+public machine push_byte(buf: @mutable CodeBuf, v: u8) -> u8
+    requires buf.len <= MAX_BUF
+    ensures buf.len <= MAX_BUF
+{
+    match buf.ok && buf.len < MAX_BUF {
+        true -> {
+            let pos: u64 = buf.len;
+            buf.bytes[pos] = v;
+            buf.len = pos + 1u64;
+            v
+        },
+        false -> {
+            buf.ok = false;
+            0u8
+        }
+    }
+}
+
+public machine push_byte_wrap(buf: @mutable CodeBuf, v: u8) -> u8
+    requires buf.len <= MAX_BUF
+    ensures buf.len <= MAX_BUF
+{
+    push_byte(buf, v)
+}
+
+public machine main() -> u8 {
+    mutable b: CodeBuf = CodeBuf { ok: true, len: 0u64, bytes: [0u8, 0u8, 0u8, 0u8] };
+    let r: u8 = push_byte_wrap(@mutable b, 42u8);
+    match b.len == 1u64 && b.bytes[0u64] == 42u8 && r == 42u8 { true -> 42u8, false -> 1u8 }
+}

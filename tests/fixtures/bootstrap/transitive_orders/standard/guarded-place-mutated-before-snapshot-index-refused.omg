@@ -1,0 +1,9 @@
+
+data C { offset: u64; other: u64; }
+machine f(s: @[u8], c: @mutable C) -> u8 {
+    match c.offset < s.length {
+        true -> { c.offset = 999u64; let p: u64 = c.offset; s[p] },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 { mutable c: C = C { offset: 0u64, other: 0u64 }; f("ab", @mutable c) }

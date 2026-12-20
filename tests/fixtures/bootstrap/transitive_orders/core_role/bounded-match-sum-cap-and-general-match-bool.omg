@@ -1,0 +1,91 @@
+
+data Buf [copy] { length: u64; bytes: [u8; 32]; }
+data Row [copy] { kind: u8; idx: u64; }
+
+machine write_range(buf: @mutable Buf, offset: u64, width: u64) -> u8
+    reaches none
+    requires width <= 8u64
+    requires offset <= 32u64
+    requires offset + width <= 32u64
+{
+    match width > 0u64 {
+        true -> {
+            buf.bytes[offset] = 7u8;
+            1u8
+        },
+        false -> 0u8
+    }
+}
+
+machine write_clamped_le(buf: @mutable Buf, offset: u64, width: u64) -> u8 reaches none {
+    match width == 1u64 || width == 4u64 || width == 8u64 {
+        false -> 0u8,
+        true -> {
+            let bounded: u64 = match buf.length <= 32u64 {
+                true -> buf.length,
+                false -> 32u64
+            };
+            match bounded < width || offset > bounded - width {
+                true -> 0u8,
+                false -> write_range(buf, offset, width)
+            }
+        }
+    }
+}
+
+machine write_clamped_gt(buf: @mutable Buf, offset: u64, width: u64) -> u8 reaches none {
+    match width == 4u64 {
+        false -> 0u8,
+        true -> {
+            let bounded: u64 = match buf.length > 32u64 {
+                true -> 32u64,
+                false -> buf.length
+            };
+            match bounded < width || offset > bounded - width {
+                true -> 0u8,
+                false -> write_range(buf, offset, width)
+            }
+        }
+    }
+}
+
+machine select_sym(row: Row, a: @[u64], b: @[u64]) -> u64 reaches none {
+    let has_sym: bool = match row.kind == 1u8 {
+        true -> row.idx < a.length,
+        false -> row.idx < b.length
+    };
+    match has_sym {
+        false -> 0u64,
+        true -> match row.kind == 1u8 {
+            true -> a[row.idx],
+            false -> b[row.idx]
+        }
+    }
+}
+
+machine select_both_arms(flag: bool, x: u64, a: @[u64]) -> u64 reaches none {
+    let ok: bool = match flag {
+        true -> x < a.length && x < 2u64,
+        false -> x < a.length && x < 4u64
+    };
+    match ok {
+        true -> a[x],
+        false -> 0u64
+    }
+}
+
+machine main() -> u8 reaches none {
+    mutable buf: Buf;
+    buf.length = 16u64;
+    let w1: u8 = write_clamped_le(@mutable buf, 12u64, 4u64);
+    let w2: u8 = write_clamped_gt(@mutable buf, 0u64, 4u64);
+    let a: [u64; 2] = [11u64, 22u64];
+    let b: [u64; 3] = [33u64, 44u64, 55u64];
+    let s1: u64 = select_sym(Row { kind: 1u8, idx: 1u64 }, @a[0..2], @b[0..3]);
+    let s2: u64 = select_sym(Row { kind: 2u8, idx: 2u64 }, @a[0..2], @b[0..3]);
+    let s3: u64 = select_both_arms(false, 1u64, @a[0..2]);
+    match w1 == 1u8 && w2 == 1u8 && buf.bytes[12] == 7u8 && s1 == 22u64 && s2 == 55u64 && s3 == 22u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

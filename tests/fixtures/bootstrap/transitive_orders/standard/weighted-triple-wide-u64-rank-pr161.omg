@@ -1,0 +1,27 @@
+machine dfs_wide(
+    rem_a: u64,
+    rem_b: u64,
+    sp: u64,
+    acc: u64
+) -> u64
+    requires rem_a <= 1000000u64
+    requires rem_b <= 1000000000000u64
+    requires sp <= 1000000u64
+    requires acc <= 1000u64
+    terminates by 2u64 * rem_a + rem_b + sp
+{
+    transition sp == 0u64 {
+        true -> acc,
+        false -> {
+            let next_acc: u64 = match acc < 1000u64 { true -> acc + 1u64, false -> acc };
+            transition rem_b > 0u64 {
+                true -> dfs_wide(rem_a, rem_b - 1u64, sp, next_acc),
+                false -> dfs_wide(rem_a, rem_b, sp - 1u64, next_acc)
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    match dfs_wide(0u64, 40u64, 2u64, 0u64) == 42u64 { true -> 42u8, _ -> 1u8 }
+}

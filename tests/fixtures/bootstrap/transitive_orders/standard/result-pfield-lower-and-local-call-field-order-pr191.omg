@@ -1,0 +1,44 @@
+
+data StepState [copy] {
+    ok: bool;
+    tail: u64;
+}
+
+machine advance_one(cap: u64, bump: bool, st: StepState) -> StepState
+    requires st.tail <= cap
+    ensures result.tail >= st.tail && result.tail <= cap
+{
+    transition bump && st.tail < cap {
+        true -> StepState { ok: true, tail: st.tail + 1u64 },
+        false -> st
+    }
+}
+
+machine walk_topo(cap: u64, head: u64, st: StepState) -> u64
+    requires head <= st.tail && st.tail <= cap
+    terminates by cap - head
+{
+    transition head >= st.tail {
+        true -> head,
+        false -> match head == 0u64 {
+            true -> {
+                let s1: StepState = advance_one(cap, true, st);
+                let s2: StepState = advance_one(cap, true, s1);
+                walk_topo(cap, head + 1u64, s2)
+            },
+            false -> {
+                let s0: StepState = StepState { ok: true, tail: st.tail };
+                walk_topo(cap, head + 1u64, s0)
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let st0: StepState = StepState { ok: true, tail: 2u64 };
+    let r: u64 = walk_topo(42u64, 0u64, st0);
+    transition r == 4u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

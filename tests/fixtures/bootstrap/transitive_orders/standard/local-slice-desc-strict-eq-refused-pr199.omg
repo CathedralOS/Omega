@@ -1,0 +1,26 @@
+
+data Out [copy] {
+    written: u64;
+}
+
+machine emit_sub(dst: @mutable [u8]) -> u64
+    ensures result <= dst.length
+{
+    0u64
+}
+
+machine bad_strict(out: @mutable [u8], offset: u64) -> Out
+    requires offset <= out.length
+    ensures result.written < out.length
+{
+    let out_len: u64 = out.length;
+    let dst: @mutable [u8] = @mutable out[offset..out_len];
+    let n: u64 = emit_sub(dst);
+    Out { written: n }
+}
+
+public machine main() -> u8 {
+    mutable buf: [u8; 2] = [0u8, 0u8];
+    let _o: Out = bad_strict(@mutable buf[..], 0u64);
+    42u8
+}

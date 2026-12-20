@@ -1,0 +1,17 @@
+
+data SliceState [copy] {
+    row_count: u64;
+}
+
+data InsertResult [copy] {
+    ok: bool;
+    state: SliceState;
+}
+
+machine insert_bad(state: SliceState, rows: @[u64]) -> InsertResult
+    ensures result.state.row_count <= rows.length || !result.ok
+{
+    InsertResult { ok: true, state: state }
+}
+
+public machine main() -> u8 { 0u8 }

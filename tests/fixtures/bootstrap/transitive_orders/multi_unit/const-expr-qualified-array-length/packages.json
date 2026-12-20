@@ -1,0 +1,18 @@
+[
+  {
+    "name": "defs",
+    "files": [
+      "defs.omg"
+    ]
+  },
+  {
+    "name": "app",
+    "uses": [
+      "defs"
+    ],
+    "entry": "main.omg",
+    "files": [
+      "main.omg"
+    ]
+  }
+]

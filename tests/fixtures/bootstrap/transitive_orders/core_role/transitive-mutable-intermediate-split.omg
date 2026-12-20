@@ -1,0 +1,14 @@
+machine verdict(x: u64) -> u8 {
+    mutable lim: u64 = 5000000000;
+    transition x < lim {
+        true -> {
+            lim = 5;
+            transition lim < 1024 {
+                true -> { let a: u32 = x as u32; match a == 1 { true -> 42, _ -> 7 } },
+                _ -> 7
+            }
+        },
+        _ -> 7
+    }
+}
+machine main() -> u8 { verdict(1) }

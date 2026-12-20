@@ -1,0 +1,17 @@
+
+machine write_rest(out: @mutable [u8], pos: u64) -> u64
+    requires pos <= out.length
+{
+    pos
+}
+machine bad(out: @mutable [u8]) -> u64
+    requires out.length >= 1
+{
+    out[0] = 65u8;
+    write_rest(out, 2)
+}
+machine main() -> u8 {
+    mutable out: [u8; 2];
+    let _: u64 = bad(@mutable out[0..2]);
+    0
+}

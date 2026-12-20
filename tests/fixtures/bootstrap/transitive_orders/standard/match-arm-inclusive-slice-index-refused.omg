@@ -1,0 +1,20 @@
+
+machine bad_copy(src: @[u8], i: u64, out: @mutable [u8], pos: u64) -> u64
+requires i <= src.length, pos <= out.length terminates? {
+    transition i < src.length {
+        true ->
+            match pos <= out.length {
+                true -> {
+                    out[pos] = src[i];
+                    pos
+                },
+                _ -> pos
+            },
+        _ -> pos
+    }
+}
+machine main() -> u8 terminates? {
+    mutable buf: [u8; 4];
+    let _r: u64 = bad_copy("a", 0, @mutable buf[..], 0);
+    42
+}

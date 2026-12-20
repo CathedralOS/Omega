@@ -1,0 +1,11 @@
+
+machine append_span(used: u32, count: u64) -> u64
+    requires count <= 4294967295u64 - (used as u64)
+{
+    count
+}
+
+public machine main() -> u8 {
+    let _total: u64 = append_span(4294967290u32, 10u64);
+    42u8
+}

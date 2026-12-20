@@ -1,0 +1,52 @@
+machine match_at(buf: @[u8], lim: u64, pos: u64, lit: @[u8]) -> bool terminates? {
+    transition lim <= buf.length && pos <= lim && lit.length <= lim - pos && lit.length <= buf.length - pos {
+        true -> walk(buf, pos, lit, 0),
+        _ -> false
+    }
+    machine walk(buf: @[u8], pos: u64, lit: @[u8], i: u64) -> bool
+    requires pos <= buf.length, lit.length <= buf.length - pos terminates? {
+        transition i < lit.length { true -> step(buf, pos, lit, i), _ -> true }
+    }
+    machine step(buf: @[u8], pos: u64, lit: @[u8], i: u64) -> bool
+    requires pos <= buf.length, lit.length <= buf.length - pos, i < lit.length terminates? {
+        transition buf[pos + i] == lit[i] { true -> walk(buf, pos, lit, i + 1), _ -> false }
+    }
+}
+machine find_from(buf: @[u8], lim: u64, start: u64, lit: @[u8]) -> u64 terminates? {
+    transition lim <= buf.length && lit.length > 0 && start <= lim && lit.length <= lim - start {
+        true -> walk(buf, lim, start, lit),
+        _ -> lim
+    }
+    machine walk(buf: @[u8], lim: u64, pos: u64, lit: @[u8]) -> u64
+    requires lim <= buf.length, lit.length > 0, lit.length <= lim terminates? {
+        transition pos <= lim - lit.length {
+            true -> {
+                match match_at(buf, lim, pos, lit) {
+                    true -> pos,
+                    _ -> walk(buf, lim, pos + 1, lit)
+                }
+            },
+            _ -> lim
+        }
+    }
+}
+machine accept_span(lim: u64, ns: u64, nlen: u64, off: u64) -> u64
+requires lim <= 64, ns <= lim, nlen <= lim, off <= 128 terminates? {
+    let rem: u64 = lim - nlen;
+    rem + ns + off
+}
+machine clamp_and_splice(lim: u64, ns: u64, ne0: u64, s0: u64, sl: u64) -> u64
+requires lim <= 64, ns < lim, s0 <= lim, sl <= lim - s0 terminates? {
+    let ne: u64 = match ne0 <= lim { true -> ne0, _ -> lim };
+    let nlen: u64 = match ne >= ns { true -> ne - ns, _ -> 0 };
+    let s1: u64 = s0 + sl;
+    let tail: u64 = lim - s1;
+    let a: u64 = accept_span(lim, ns, nlen, ne + 8);
+    match a == 22 && tail == 3 { true -> 25, _ -> 0 }
+}
+machine main() -> u8 terminates? {
+    let hay: [u8; 6] = "abcdef";
+    let pos: u64 = find_from(@hay[..], 6, 1, "de");
+    let v: u64 = clamp_and_splice(10, 2, 7, 3, 4);
+    match pos == 3 && v == 25 { true -> 42, _ -> 7 }
+}

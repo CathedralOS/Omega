@@ -1,0 +1,14 @@
+
+machine narrow_byte_count_over(byte_count: u32, has1: bool, has_big: bool) -> u8 {
+    let ok: bool = match byte_count {
+        1u32 -> has1,
+        256u32 -> has_big,
+        _ -> false
+    };
+    transition !ok {
+        true -> 0u8,
+        false -> byte_count as u8
+    }
+}
+
+public machine main() -> u8 { 0u8 }

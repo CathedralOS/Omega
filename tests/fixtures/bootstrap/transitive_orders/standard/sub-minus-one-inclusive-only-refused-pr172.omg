@@ -1,0 +1,8 @@
+
+machine rev_bad(pos: u64, arity: u64) -> u64
+    requires pos <= arity && arity >= 1u64
+{
+    arity - 1u64 - pos
+}
+
+public machine main() -> u8 { 0u8 }

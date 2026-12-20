@@ -1,0 +1,16 @@
+
+machine take_4(src: @[u8]) -> u8
+    requires src.length == 4u64
+{
+    src[3]
+}
+machine read_at(bytes: @[u8], off: u64) -> u8 {
+    match off <= bytes.length && 3u64 <= bytes.length - off {
+        false -> 0u8,
+        true -> {
+            let end: u64 = off + 3u64;
+            take_4(@bytes[off..end])
+        }
+    }
+}
+public machine main() -> u8 { 0u8 }

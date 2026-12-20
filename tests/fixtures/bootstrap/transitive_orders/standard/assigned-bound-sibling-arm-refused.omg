@@ -1,0 +1,18 @@
+machine main() -> u8 { 42u8 }
+data Table {
+    entry_count: u64;
+}
+machine need_le8(table: @mutable Table)
+    requires table.entry_count <= 8u64
+{
+}
+machine bad(table: @mutable Table, flag: bool) {
+    match flag {
+        true -> {
+            table.entry_count = 3u64;
+        },
+        false -> {
+            need_le8(table);
+        }
+    };
+}

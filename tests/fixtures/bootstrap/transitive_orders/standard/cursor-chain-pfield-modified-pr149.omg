@@ -1,0 +1,15 @@
+data Cursor [copy] {
+    ok: bool;
+    cursor: u64;
+    section_end: u64;
+}
+machine bad_step(buf: @[u8], state: Cursor) -> Cursor
+    requires state.section_end <= buf.length && state.cursor <= state.section_end
+    ensures result.section_end == state.section_end && result.cursor <= result.section_end
+{
+    match state.ok && state.section_end < 100u64 {
+        true -> Cursor { ok: true, cursor: state.cursor, section_end: state.section_end + 1u64 },
+        _ -> state
+    }
+}
+public machine main() -> u8 { 42u8 }

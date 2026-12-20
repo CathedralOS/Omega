@@ -1,0 +1,3 @@
+data Pair [copy] { count: u64; }
+machine bad(n: u64) -> Pair ensures result.count <= n { Pair { count: 1u64 } }
+machine main() -> u8 { 42u8 }

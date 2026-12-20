@@ -1,0 +1,17 @@
+data Frame { count: u64; }
+machine need_small(frame: @Frame) -> u64
+    requires frame.count <= 8u64
+{
+    frame.count
+}
+machine bad_copy(frame_in: Frame) -> u64
+    requires frame_in.count <= 8u64
+{
+    mutable frame: Frame = frame_in;
+    frame.count = 99u64;
+    need_small(@frame)
+}
+machine main() -> u8 {
+    let _r: u64 = bad_copy(Frame { count: 3u64 });
+    42u8
+}

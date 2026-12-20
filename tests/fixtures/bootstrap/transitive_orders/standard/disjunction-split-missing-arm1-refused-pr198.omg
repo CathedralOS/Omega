@@ -1,0 +1,11 @@
+
+machine bad_no_arm1(left: @[u64], right: @[u64], li: u64, ri: u64) -> u64
+    requires li <= left.length && ri <= right.length
+{
+    transition {
+        ri == right.length || li < left.length -> left[li],
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }

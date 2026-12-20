@@ -1,0 +1,38 @@
+data Writer {
+    offset: u64;
+}
+
+machine copy_loop(dst: @mutable [u8], dst_off: u64, src: @[u8], idx: u64)
+    requires dst_off <= dst.length
+    requires src.length <= dst.length - dst_off
+    requires idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        true -> {
+            dst[dst_off + idx] = src[idx];
+            copy_loop(dst, dst_off, src, idx + 1u64)
+        },
+        _ -> done()
+    }
+    machine done() {}
+}
+
+machine bad_write_stale(w: @mutable Writer, buf: @mutable [u8], bytes: @[u8]) -> u8 {
+    let off: u64 = w.offset;
+    w.offset = 0u64;
+    match w.offset <= buf.length && bytes.length <= buf.length - w.offset {
+        false -> 1u8,
+        true -> {
+            copy_loop(buf, off, bytes, 0u64);
+            0u8
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable w: Writer = Writer { offset: 4u64 };
+    mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let src: [u8; 2] = [1u8, 2u8];
+    match bad_write_stale(@mutable w, @mutable buf[0..4], @src[0..2]) == 0u8 { true -> 42u8, _ -> 1u8 }
+}

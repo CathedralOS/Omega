@@ -1,0 +1,17 @@
+
+data Cursor [copy] {
+    count: u64;
+}
+
+machine need(state: @mutable Cursor, idx: u64) -> u64
+    requires state.count == idx {
+    idx
+}
+
+machine bad_expr(state: @mutable Cursor, idx: u64) -> u64
+    requires idx < 100u64 {
+    state.count = idx + 2u64;
+    need(state, idx + 1u64)
+}
+
+public machine main() -> u8 { 42u8 }

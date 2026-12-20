@@ -1,0 +1,2 @@
+public const BASE: u64 = 2u64;
+public const PAD: u64 = 1u64;

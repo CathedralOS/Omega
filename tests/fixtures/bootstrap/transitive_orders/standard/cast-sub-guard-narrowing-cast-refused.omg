@@ -1,0 +1,13 @@
+
+data Arena { occ: [bool; 16]; }
+machine bad(a: @mutable Arena, x: u32) -> u64 {
+    match (x as u8) < 16u8 {
+        true -> {
+            let idx: u64 = x as u64;
+            a.occ[idx] = true;
+            idx
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { mutable a: Arena; let _: u64 = bad(@mutable a, 256u32); 0 }

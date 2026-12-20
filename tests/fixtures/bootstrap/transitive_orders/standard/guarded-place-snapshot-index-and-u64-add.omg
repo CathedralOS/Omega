@@ -1,0 +1,20 @@
+
+data Cursor [copy] { offset: u64; other: u64; }
+machine read_step(encoded: @[u8], cursor: @mutable Cursor) -> u8 {
+    match cursor.offset < encoded.length {
+        true -> {
+            let p: u64 = cursor.offset;
+            let b: u8 = encoded[p];
+            cursor.offset = p + 1u64;
+            b
+        },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 {
+    mutable c: Cursor = Cursor { offset: 0u64, other: 0u64 };
+    let b0: u8 = read_step("AB", @mutable c);
+    let b1: u8 = read_step("AB", @mutable c);
+    let b2: u8 = read_step("AB", @mutable c);
+    match b0 == 65u8 && b1 == 66u8 && b2 == 0u8 && c.offset == 2u64 { true -> 42, _ -> 1 }
+}

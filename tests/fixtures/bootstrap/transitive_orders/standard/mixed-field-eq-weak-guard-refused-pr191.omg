@@ -1,0 +1,30 @@
+
+const MAX_BLOCKS: u64 = 16u64;
+
+data Func [copy] {
+    block_count: u64;
+}
+
+machine touch(func: @mutable Func) {
+    func.block_count = 1u64;
+}
+
+machine bad_loop(block_count: u64, block_index: u64, func: @mutable Func) -> u64
+    requires func.block_count == block_count
+    requires block_count <= MAX_BLOCKS
+    requires block_index <= block_count
+    terminates by block_count - block_index
+{
+    transition block_index < block_count {
+        true -> {
+            touch(func);
+            match func.block_count <= block_count {
+                true -> bad_loop(block_count, block_index + 1u64, func),
+                false -> 0u64
+            }
+        },
+        false -> block_index
+    }
+}
+
+public machine main() -> u8 { 42u8 }

@@ -1,0 +1,8 @@
+data D [copy] { out_len: u64; }
+machine make_c(s: @[u64]) -> D ensures result.out_len <= s.length { D { out_len: s.length } }
+machine need_both(a: @[u64], b: @[u64], n: u64) -> u64 requires n <= a.length && n <= b.length { n }
+machine bad(a: @[u64], b: @[u64]) -> u64 {
+    let r1: D = make_c(a); let r2: D = make_c(b);
+    match r1.out_len != r2.out_len { true -> need_both(a, b, r1.out_len), _ -> 0u64 }
+}
+machine main() -> u8 { 42u8 }

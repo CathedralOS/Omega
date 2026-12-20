@@ -1,0 +1,15 @@
+
+public data Header [copy] {
+    next_block_id: u64;
+}
+
+machine alias_mutated_bad(header: @mutable Header) -> u64 {
+    let obs: u64 = header.next_block_id;
+    header.next_block_id = 0u64;
+    match header.next_block_id < 10000u64 {
+        true -> obs + 1u64,
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 { 0u8 }

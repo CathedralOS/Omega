@@ -1,0 +1,24 @@
+
+data Row [copy] {
+    operand_count: u64;
+}
+
+machine walk_row(base: @Row, idx: u64, acc: u64) -> u64
+    requires base.operand_count < 8u64
+    requires idx <= base.operand_count + 1u64
+    terminates by base.operand_count + 1u64 - idx
+{
+    transition idx < base.operand_count + 1u64 && acc < 1000u64 {
+        false -> acc,
+        true -> walk_row(base, idx + 1u64, acc + 7u64)
+    }
+}
+
+public machine main() -> u8 {
+    let r: Row = Row { operand_count: 5u64 };
+    let total: u64 = walk_row(@r, 0u64, 0u64);
+    match total == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

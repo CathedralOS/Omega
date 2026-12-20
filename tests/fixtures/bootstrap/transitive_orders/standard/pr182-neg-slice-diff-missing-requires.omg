@@ -1,0 +1,13 @@
+
+machine push_scope_bad(stack: @mutable [u32], active: u64, added: @[u32]) -> u64
+    requires active <= stack.length
+    ensures active <= stack.length && added.length <= stack.length - active
+{
+    active
+}
+
+public machine main() -> u8 {
+    mutable buf: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let add: [u32; 2] = [7u32, 9u32];
+    match push_scope_bad(@mutable buf[..], 1u64, @add[..]) == 1u64 { true -> 42u8, false -> 1u8 }
+}

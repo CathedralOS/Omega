@@ -1,0 +1,13 @@
+machine main() -> u8 { 42u8 }
+machine need_strict(pool: @[u8], start: u64, span_len: u64) -> bool
+    requires start <= pool.length, span_len < pool.length - start
+{ true }
+machine bad(pool: @[u8], a_start: u64, a_len: u64, b_start: u64, b_len: u64) -> bool
+    requires a_start <= pool.length, a_len <= pool.length - a_start,
+             b_start <= pool.length, b_len <= pool.length - b_start
+{
+    match a_len == b_len {
+        false -> false,
+        true -> need_strict(pool, b_start, a_len)
+    }
+}

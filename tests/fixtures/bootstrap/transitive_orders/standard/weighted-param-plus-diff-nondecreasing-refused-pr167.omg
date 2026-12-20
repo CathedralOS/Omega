@@ -1,0 +1,12 @@
+const MAX_ITEMS: u64 = 65536u64;
+machine bad(cur_len: u64, cursor: u64) -> u8
+    requires cur_len <= MAX_ITEMS
+    requires cursor <= cur_len
+    terminates by 65537u64 * cur_len + (cur_len - cursor)
+{
+    match cursor < cur_len {
+        true -> bad(cur_len, cursor),
+        false -> 42u8
+    }
+}
+public machine main() -> u8 { 42u8 }

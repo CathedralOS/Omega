@@ -1,0 +1,16 @@
+
+machine bad_cast(width: u32, has_wide: bool) -> u8 {
+    let is_wide: bool = has_wide && width == 300u32;
+    let ok: bool = match is_wide {
+        true -> true,
+        false -> match width {
+            8u32 -> true,
+            _ -> false
+        }
+    };
+    transition !ok {
+        true -> 0u8,
+        false -> width as u8
+    }
+}
+public machine main() -> u8 { 42u8 }

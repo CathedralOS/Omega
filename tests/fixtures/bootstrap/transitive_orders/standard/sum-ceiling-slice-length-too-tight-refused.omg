@@ -1,0 +1,7 @@
+machine finish_sum(base: u64, alen: u64) -> u64
+requires base <= 512, alen <= 512 - base { base + alen }
+machine bad(arg: @[u8], base: u64) -> u64
+requires base <= 512, arg.length <= 513 - base {
+    finish_sum(base, arg.length)
+}
+machine main() -> u8 { _ = bad("a", 1); 0 }

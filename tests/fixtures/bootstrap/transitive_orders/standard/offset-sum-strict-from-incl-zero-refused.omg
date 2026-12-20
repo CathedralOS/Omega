@@ -1,0 +1,12 @@
+
+machine need_strict(start: u64, end: u64) -> u64
+requires start < end terminates? { end - start }
+
+machine bad(start: u64, idx: u64, off: u64) -> u64
+requires start <= idx, idx < 1000, off < 16 terminates? {
+    need_strict(start, idx + off)
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = bad(1, 1, 0);
+    42
+}

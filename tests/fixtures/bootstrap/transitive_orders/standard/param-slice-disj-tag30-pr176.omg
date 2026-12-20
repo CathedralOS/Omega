@@ -1,0 +1,40 @@
+
+public data State [copy] {
+    len: u64;
+    using_open_slots: bool;
+}
+public data MatchRes [copy] {
+    found: bool;
+    slot_position: u64;
+}
+machine find_slot(state: State, slots: @[u64]) -> MatchRes
+    ensures !state.using_open_slots || slots.length == 0u64 || result.slot_position < slots.length
+{
+    match state.using_open_slots {
+        true ->
+            match slots.length > 0u64 {
+                true -> MatchRes { found: true, slot_position: 0u64 },
+                false -> MatchRes { found: false, slot_position: 0u64 }
+            },
+        false -> MatchRes { found: false, slot_position: 0u64 }
+    }
+}
+public machine clear_slot(state: State, slots: @mutable [u64]) -> u8 {
+    match state.using_open_slots && slots.length == 0u64 {
+        true -> 1u8,
+        false -> {
+            let m: MatchRes = find_slot(state, @slots[..]);
+            match state.using_open_slots {
+                true -> {
+                    slots[m.slot_position] = 42u64;
+                    42u8
+                },
+                false -> 2u8
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable slots: [u64; 4];
+    clear_slot(State { len: 1u64, using_open_slots: true }, @mutable slots[..])
+}

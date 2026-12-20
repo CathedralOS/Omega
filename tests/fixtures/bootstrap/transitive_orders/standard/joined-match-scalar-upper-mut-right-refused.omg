@@ -1,0 +1,8 @@
+
+machine diff(a: u64, b0: u64) -> u64 {
+    mutable b: u64 = b0;
+    let m: u64 = match a <= b { true -> { let t: u64 = a; t }, false -> { let t: u64 = b; t } };
+    b = 0u64;
+    b - m
+}
+machine main() -> u8 { _ = diff(10u64, 20u64); 0 }

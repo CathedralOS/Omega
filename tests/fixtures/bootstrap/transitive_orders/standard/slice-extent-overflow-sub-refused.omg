@@ -1,0 +1,6 @@
+machine bad(buf: @[u8], pos: u64) -> u64
+requires pos < 1000u64, pos + 4u64 <= buf.length {
+    let next: u64 = pos + 5u64;
+    buf.length - next
+}
+machine main() -> u8 { let buf: [u8; 8] = [0,0,0,0,0,0,0,0]; _ = bad(@buf[0..8], 0u64); 0 }

@@ -1,0 +1,35 @@
+
+public data Header [copy] {
+    remaining_elements: u64;
+    next_block_id: u64;
+}
+
+machine step_header(header: @mutable Header, flag: bool) -> u64 {
+    match header.remaining_elements == 0u64 {
+        true -> 0u64,
+        false -> {
+            transition !flag {
+                true -> 0u64,
+                false -> {
+                    header.remaining_elements = header.remaining_elements - 1u64;
+                    let obs: u64 = header.next_block_id;
+                    match header.next_block_id < 10000u64 {
+                        true -> {
+                            header.next_block_id = obs + 1u64;
+                        },
+                        false -> {}
+                    };
+                    header.next_block_id
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable h: Header = Header { remaining_elements: 3u64, next_block_id: 41u64 };
+    match step_header(@mutable h, true) == 42u64 && h.remaining_elements == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

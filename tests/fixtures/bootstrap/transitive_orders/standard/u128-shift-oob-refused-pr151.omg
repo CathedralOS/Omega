@@ -1,0 +1,4 @@
+machine bad_shift() -> u128 {
+    1u128 << 128u128
+}
+public machine main() -> u8 { 42u8 }

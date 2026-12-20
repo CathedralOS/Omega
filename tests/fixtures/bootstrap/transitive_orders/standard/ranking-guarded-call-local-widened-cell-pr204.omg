@@ -1,0 +1,25 @@
+
+machine mk_u32(x: u32) -> u32 { x }
+
+machine prep(work_len: u32, rem_expands: u32, work_cap: u64, stride: u64) -> u32
+    requires work_cap <= 1024u64 && stride <= 2048u64 && work_cap < stride && (work_len as u64) <= work_cap
+    terminates by stride * (rem_expands as u64) + (work_len as u64)
+{
+    transition rem_expands == 0u32 {
+        true -> work_len,
+        _ -> {
+            let next_w: u32 = mk_u32(work_len);
+            match (next_w as u64) > work_cap {
+                true -> 0u32,
+                _ -> prep(next_w, rem_expands - 1u32, work_cap, stride)
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    match prep(42u32, 2u32, 100u64, 101u64) == 42u32 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

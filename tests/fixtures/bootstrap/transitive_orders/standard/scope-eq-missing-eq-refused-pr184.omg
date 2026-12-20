@@ -1,0 +1,22 @@
+
+data Span [copy] { offset: u64; len: u64; }
+machine check_tail(buf: @[u8], base: u64, expected: @[u8], i: u64) -> u8
+    requires i <= expected.length && base <= buf.length && expected.length <= buf.length - base
+{
+    match i < expected.length {
+        true -> buf[base + i],
+        false -> 1u8
+    }
+}
+machine run_check(exp: @[u8]) -> u8 {
+    let arr: [u8; 8] = [42u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8];
+    let r: Span = Span { offset: 0u64, len: 2u64 };
+    match r.offset <= 8u64 && r.len <= 8u64 - r.offset {
+        true -> check_tail(@arr[..], r.offset, exp, 0u64),
+        _ -> 1u8
+    }
+}
+public machine main() -> u8 {
+    let want: [u8; 2] = [42u8, 1u8];
+    run_check(@want[..])
+}

@@ -1,0 +1,39 @@
+
+data TableState {
+    entry_count: u64;
+    promoted: bool;
+}
+
+machine clobber(state: @mutable TableState) {
+    state.promoted = true;
+}
+
+machine bad_probe(
+    state: @mutable TableState,
+    entries: @mutable [u64],
+    slots: @mutable [u64],
+    key: u64
+) -> u64 {
+    let entry_count: u64 = state.entry_count;
+    match entry_count > entries.length || (state.promoted && slots.length == 0u64) {
+        true -> 0u64,
+        false -> {
+            clobber(state);
+            match !state.promoted {
+                true -> 1u64,
+                false -> {
+                    let start: u64 = key % slots.length;
+                    slots[start]
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable st: TableState = TableState { entry_count: 0u64, promoted: false };
+    mutable entries: [u64; 1] = [0u64];
+    mutable slots: [u64; 1] = [0u64];
+    let _: u64 = bad_probe(@mutable st, @mutable entries[..], @mutable slots[0..0], 1u64);
+    0u8
+}

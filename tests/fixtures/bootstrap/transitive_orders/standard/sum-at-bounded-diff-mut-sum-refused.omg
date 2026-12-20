@@ -1,0 +1,20 @@
+
+machine bad(s: @[u8], total: u64, idx: u64) -> u8
+    requires total <= s.length
+    requires idx < 100u64
+{
+    mutable split: u64;
+    split = 10u64;
+    match split < 100u64 {
+        false -> 0u8,
+        true -> {
+            let sum: u64 = split + idx;
+            split = 0u64;
+            match split <= total {
+                false -> 0u8,
+                true -> match idx < total - split { true -> s[sum], false -> 0u8 }
+            }
+        }
+    }
+}
+machine main() -> u8 { mutable arr: [u8; 4]; bad(@arr[0..4], 4u64, 1u64) }

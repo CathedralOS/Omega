@@ -1,0 +1,7 @@
+machine bad(s: @[u8], low: u64, half: u64) -> u64 requires low <= s.length {
+    match half <= s.length - low {
+        true -> { let mid: u64 = low + half; mid + 1u64 },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { let a: [u8; 2] = [0u8, 0u8]; let _r: u64 = bad(@a[..], 0u64, 1u64); 42 }

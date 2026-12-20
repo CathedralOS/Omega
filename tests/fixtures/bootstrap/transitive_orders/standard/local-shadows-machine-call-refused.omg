@@ -1,0 +1,6 @@
+machine main() -> u8 { 42u8 }
+machine shifted(x: u64) -> u64 { x }
+machine bad() -> u64 {
+    let shifted: u64 = 1u64;
+    shifted(2u64)
+}

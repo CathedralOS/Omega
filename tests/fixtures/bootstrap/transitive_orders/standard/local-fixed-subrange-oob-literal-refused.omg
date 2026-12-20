@@ -1,0 +1,7 @@
+
+machine bad(src: @[u8], idx: u64) -> u8
+requires idx < 1000000000, idx + 16 <= src.length terminates? {
+    let s: @[u8] = @src[idx..idx + 16];
+    s[16]
+}
+machine main() -> u8 terminates? { bad("0123456789abcdef", 0) }

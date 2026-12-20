@@ -1,0 +1,41 @@
+
+data StepOut [copy] {
+    next_cursor: u64;
+    value: u64;
+}
+
+machine step_cursor(cursor: u64, cap: u64) -> StepOut
+    requires cursor <= cap
+    ensures cursor <= result.next_cursor && result.next_cursor <= cap
+{
+    transition cursor < cap {
+        true -> StepOut { next_cursor: cursor + 1u64, value: cursor },
+        false -> StepOut { next_cursor: cursor, value: cursor }
+    }
+}
+
+machine step_strict(cursor: u64, cap: u64) -> StepOut
+    requires cursor < cap
+    ensures cursor < result.next_cursor && result.next_cursor <= cap
+{
+    StepOut { next_cursor: cursor + 1u64, value: cursor }
+}
+
+machine scan_steps(cursor: u64, cap: u64) -> u64
+    requires cursor < cap
+    requires cap <= 1000u64
+{
+    let out1: StepOut = step_cursor(cursor, cap);
+    let delta1: u64 = out1.next_cursor - cursor;
+    let out2: StepOut = step_strict(cursor, cap);
+    let delta2: u64 = (out2.next_cursor - 1u64) - cursor;
+    delta1 + delta2 + 41u64
+}
+
+public machine main() -> u8 {
+    let total: u64 = scan_steps(3u64, 10u64);
+    transition total == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

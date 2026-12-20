@@ -1,0 +1,12 @@
+machine touch_two(a: @mutable [u64], b: @mutable [u64]) -> u64 {
+    0u64
+}
+
+machine bad_double(slots: @mutable [u64]) -> u64 {
+    touch_two(slots, slots)
+}
+
+public machine main() -> u8 {
+    mutable buf: [u64; 2] = [0u64, 0u64];
+    match bad_double(@mutable buf[0..2]) == 0u64 { true -> 42u8, _ -> 1u8 }
+}

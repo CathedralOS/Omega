@@ -1,0 +1,34 @@
+use {omega}/language/core/math/nat.omg as nat;
+machine sum_slice(xs: @[u64], idx: u64, acc: u64) -> u64
+    requires idx <= xs.length && acc <= 1000u64
+    terminates by (xs.length - idx) -> |nat|::Nat::Descending
+{
+    match idx >= xs.length {
+        true -> acc,
+        false -> {
+            let v: u64 = xs[idx];
+            match v <= 100u64 && acc <= 900u64 {
+                true -> sum_slice(xs, idx + 1u64, acc + v),
+                false -> acc
+            }
+        }
+    }
+}
+machine param_arrow_scan(limit: u64, cur: u64, acc: u64) -> u64
+    requires limit <= 16u64 && cur <= limit && acc <= 1000u64
+    terminates by (limit - cur) -> |nat|::Nat::Descending
+{
+    match cur >= limit {
+        true -> acc,
+        false -> match acc <= 900u64 {
+            true -> param_arrow_scan(limit, cur + 1u64, acc + 10u64),
+            false -> acc
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable a: [u64; 3] = [4u64, 5u64, 3u64];
+    let s1: u64 = sum_slice(@a[0..3], 0u64, 0u64);
+    let s2: u64 = param_arrow_scan(3u64, 0u64, 0u64);
+    match s1 == 12u64 && s2 == 30u64 { true -> 42u8, _ -> 1u8 }
+}

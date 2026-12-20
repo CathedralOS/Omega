@@ -1,0 +1,15 @@
+data Outcome [copy] {
+    count: u64;
+    edges: u64;
+}
+
+machine walk(n: u64, acc: Outcome) -> Outcome
+    ensures result.edges == 0u64
+{
+    acc
+}
+
+public machine main() -> u8 {
+    let o: Outcome = walk(0u64, Outcome { count: 1u64, edges: 0u64 });
+    match o.edges == 0u64 { true -> 42u8, _ -> 1u8 }
+}

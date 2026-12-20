@@ -1,0 +1,109 @@
+
+data Set {
+    len: u64;
+    spilled: bool;
+    items: [u32; 16];
+    buckets: [u32; 32];
+}
+
+data Out [copy] {
+    ok: bool;
+    pos: u64;
+}
+
+// 1. Forward sibling helper writing s.buckets inside spill(s) preserves s.len (offset 0)
+//    without double-adding the narrowed offset past sizeof(Set).
+machine spill(s: @mutable Set)
+    terminates?
+{
+    zero(s, 0u64);
+    s.spilled = true;
+
+    machine zero(s: @mutable Set, i: u64)
+        requires i <= 32u64
+        terminates?
+    {
+        transition i < 32u64 {
+            true -> {
+                s.buckets[i] = 0u32;
+                zero(s, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine insert_item(s: @mutable Set, v: u32) -> bool
+    terminates?
+{
+    match s.len >= 16u64 {
+        true -> false,
+        _ -> {
+            match !s.spilled && s.len >= 4u64 {
+                true -> spill(s),
+                _ -> {}
+            };
+            let idx: u64 = s.len;
+            s.items[idx] = v;
+            s.len = idx + 1u64;
+            true
+        }
+    }
+}
+
+// 2. Multi-word [copy] record returned from a block-armed let-match (JoinedMatchValue).
+machine step(p: u64) -> Out
+    requires p < 100u64
+{
+    Out { ok: true, pos: p + 10u64 }
+}
+
+machine run_out(flag: bool, s: @mutable Set, pos: u64) -> Out
+    requires pos < 50u64
+{
+    let r: Out = match flag {
+        true -> {
+            s.buckets[0] = 7u32;
+            step(pos)
+        },
+        _ -> {
+            s.buckets[0] = 9u32;
+            Out { ok: false, pos: pos }
+        }
+    };
+    r
+}
+
+// 3. Transitive statement-arm interval + word ceiling and right-hand MatchExpr lower bound.
+machine clamp_span(ds: u64, de: u64, new_end: u64) -> u64 {
+    match ds <= de && de <= 256u64 {
+        true -> {
+            let safe_end: u64 = match new_end >= ds && new_end <= de {
+                true -> new_end,
+                _ -> ds
+            };
+            let e32: u32 = safe_end as u32;
+            let rem: u64 = safe_end - ds;
+            (e32 as u64) + rem
+        },
+        _ -> 0u64
+    }
+}
+
+machine main() -> u8
+    terminates?
+{
+    mutable s: Set;
+    s.len = 4u64;
+    let ok_ins: bool = insert_item(@mutable s, 77u32);
+    let o1: Out = run_out(true, @mutable s, 32u64);
+    let o2: Out = run_out(false, @mutable s, 11u64);
+    let c1: u64 = clamp_span(10u64, 50u64, 26u64); // 26 + 16 = 42
+    let c2: u64 = clamp_span(10u64, 50u64, 5u64);  // 10 + 0 = 10
+    match ok_ins && s.spilled && s.len == 5u64 && s.items[4] == 77u32 &&
+        o1.ok && o1.pos == 42u64 && !o2.ok && o2.pos == 11u64 && s.buckets[0] == 9u32 &&
+        c1 == 42u64 && c2 == 10u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

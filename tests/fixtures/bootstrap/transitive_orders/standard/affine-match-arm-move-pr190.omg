@@ -1,0 +1,30 @@
+
+data Token {
+    value: u8;
+}
+
+machine consume(t: Token) -> u8 {
+    t.value
+}
+
+machine run_both(flag: bool, tag: u8) -> u8 {
+    let t1: Token = Token { value: 21u8 };
+    let a: u8 = match flag {
+        true -> consume(t1),
+        false -> consume(t1)
+    };
+    let t2: Token = Token { value: 21u8 };
+    let b: u8 = match tag {
+        0u8 -> consume(t2),
+        1u8 -> consume(t2),
+        _ -> consume(t2)
+    };
+    transition a == 21u8 && b == 21u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+
+public machine main() -> u8 {
+    run_both(true, 1u8)
+}

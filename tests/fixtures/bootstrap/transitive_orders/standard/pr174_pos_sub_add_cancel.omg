@@ -1,0 +1,30 @@
+
+machine read_span_end(
+    pred_offsets: @[u64],
+    block_count: u64,
+    target_block: u64
+) -> u64
+    requires pred_offsets.length > 0u64
+    requires block_count <= pred_offsets.length - 1u64
+{
+    match target_block == 0u64 || target_block > block_count {
+        true -> 0u64,
+        false -> {
+            let t_slot: u64 = target_block - 1u64;
+            let p_start: u64 = pred_offsets[t_slot];
+            let p_end: u64 = pred_offsets[t_slot + 1u64];
+            match p_end >= p_start {
+                true -> p_end - p_start,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let offs: [u64; 3] = [0u64, 42u64, 84u64];
+    match read_span_end(@offs[..], 2u64, 1u64) == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

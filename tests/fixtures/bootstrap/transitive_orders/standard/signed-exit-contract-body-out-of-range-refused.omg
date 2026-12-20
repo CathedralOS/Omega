@@ -1,0 +1,11 @@
+
+machine bad_diff(nb0: u64, db0: u64) -> i64
+ensures result >= -1023 terminates? {
+    let nb: i64 = (match nb0 <= 1024 { true -> nb0, _ -> 1024 }) as i64;
+    let db: i64 = (match db0 <= 1024 { true -> db0, _ -> 1024 }) as i64;
+    nb - db
+}
+machine main() -> u8 terminates? {
+    let _r: i64 = bad_diff(0, 1);
+    42
+}

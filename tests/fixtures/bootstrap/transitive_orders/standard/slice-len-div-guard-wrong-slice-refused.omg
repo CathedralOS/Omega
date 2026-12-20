@@ -1,0 +1,11 @@
+machine main() -> u8 { 42u8 }
+machine need_64(x: u64) -> u64 requires x <= 64u64 { x }
+machine bad(a: @[u64], b: @[u64], words: u64) -> u64 {
+    match words == 0u64 || a.length / words > 64u64 {
+        true -> 0u64,
+        false -> {
+            let count: u64 = b.length / words;
+            need_64(count)
+        }
+    }
+}

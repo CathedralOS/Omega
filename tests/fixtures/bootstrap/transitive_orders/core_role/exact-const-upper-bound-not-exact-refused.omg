@@ -1,0 +1,4 @@
+data C [copy] { count: u64; }
+machine helper() -> C reaches none ensures result.count <= 1u64 { C { count: 0u64 } }
+machine bad() -> C reaches none ensures result.count == 0u64 { helper() }
+machine main() -> u8 reaches none { 42u8 }

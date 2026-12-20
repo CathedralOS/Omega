@@ -1,0 +1,23 @@
+
+machine bytes_eq(a: @[u8], b: @[u8]) -> bool
+    requires a.length == b.length
+{
+    a.length == b.length
+}
+
+machine check_views(a: @[u8], b: @[u8]) -> bool {
+    match a.length < b.length || b.length == 0u64 {
+        true -> false,
+        false -> {
+            let offset: u64 = a.length - b.length;
+            let tail: @[u8] = @a[offset..(a.length - 1u64)];
+            bytes_eq(tail, b)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let a: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let b: [u8; 2] = [3u8, 4u8];
+    match check_views(@a[..], @b[..]) { true -> 42u8, false -> 1u8 }
+}

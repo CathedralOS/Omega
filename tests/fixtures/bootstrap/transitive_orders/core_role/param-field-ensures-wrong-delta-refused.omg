@@ -1,0 +1,7 @@
+data Meta [copy] { depth: u64; count: u64; }
+machine bad(meta: Meta) -> Meta
+    ensures result.depth == meta.depth + 1u64
+{
+    meta
+}
+machine main() -> u8 { 42u8 }

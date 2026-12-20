@@ -1,0 +1,18 @@
+machine bad_wide_triple(
+    rem_a: u64,
+    rem_b: u64,
+    sp: u64
+) -> u64
+    requires rem_b <= 1000000000000u64
+    requires sp <= 1000000u64
+    terminates by 2u64 * rem_a + rem_b + sp
+{
+    transition sp == 0u64 {
+        true -> 0u64,
+        false -> bad_wide_triple(rem_a, rem_b, sp - 1u64)
+    }
+}
+
+public machine main() -> u8 {
+    match bad_wide_triple(0u64, 1u64, 1u64) == 0u64 { true -> 42u8, _ -> 1u8 }
+}

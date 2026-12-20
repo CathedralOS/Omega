@@ -1,0 +1,15 @@
+machine patch(field: u64, target: u64) -> u64
+    requires ((field | target) & 3u64) == 0u64
+{
+    field
+}
+machine bad(field: u64, target: u64) -> u64 {
+    match (field & 3u64) == 0u64 {
+        true -> patch(field, target),
+        false -> 0u64
+    }
+}
+public machine main() -> u8 {
+    let _r: u64 = bad(4u64, 5u64);
+    42u8
+}

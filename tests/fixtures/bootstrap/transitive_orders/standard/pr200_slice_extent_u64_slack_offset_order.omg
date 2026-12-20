@@ -1,0 +1,36 @@
+
+machine collect_step(
+    methods: @[u64],
+    method_index: u64,
+    out_r: @mutable [u64],
+    raw_end: u64
+) -> u64
+    requires out_r.length >= 1u64
+    requires methods.length <= out_r.length - 1u64
+    requires method_index <= methods.length
+    requires raw_end >= 1u64 && raw_end - 1u64 <= method_index
+    terminates by methods.length - method_index {
+    transition method_index < methods.length {
+        false -> raw_end,
+        true -> {
+            let item: u64 = methods[method_index];
+            match item == 0u64 {
+                true -> collect_step(methods, method_index + 1u64, out_r, raw_end),
+                false -> {
+                    out_r[raw_end] = item;
+                    collect_step(methods, method_index + 1u64, out_r, raw_end + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let methods: [u64; 3] = [0u64, 10u64, 30u64];
+    mutable out_r: [u64; 4];
+    let end: u64 = collect_step(@methods[..], 0u64, @mutable out_r[..], 1u64);
+    transition end == 3u64 && out_r[1] == 10u64 && out_r[2] == 30u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}

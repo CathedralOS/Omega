@@ -1,0 +1,5 @@
+machine pack_sub(e: i64) -> u64 requires e >= -1075, e < -1022 { 1 }
+machine bad(e: i64) -> u64 {
+    transition e >= -1075 && e <= -1022 { true -> pack_sub(e), _ -> 0 }
+}
+machine main() -> u8 { _ = bad(-1030); 0 }

@@ -1,0 +1,23 @@
+machine main() -> u8 { 42u8 }
+machine bad(rows: @[u64], len: u64, lo: u64, span: u64) -> u64
+    requires len <= rows.length && lo <= len && span <= len - lo
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < len - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match mid + 1u64 < len {
+                        true -> bad(rows, len, mid + 2u64, span_m1 - half),
+                        false -> lo
+                    }
+                }
+            }
+        }
+    }
+}

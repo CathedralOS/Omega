@@ -1,0 +1,10 @@
+data K [copy] { case A; case B; }
+machine bad(k: K, flag: bool) -> u64 {
+    match k {
+        K::A -> {
+            transition flag { true -> 1u64 }
+        },
+        K::B -> 3u64
+    }
+}
+machine main() -> u8 { 42u8 }

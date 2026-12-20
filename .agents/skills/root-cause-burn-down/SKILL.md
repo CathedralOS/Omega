@@ -23,7 +23,7 @@ Work backwards from the real end-to-end acceptance gate. Separate **root-cause d
 
 - Assign **one worker per top root-cause bucket** (most-constraining / highest-fan-out first) with **disjoint file ownership** so PRs never fight on merge.
 - **Right-size concurrency for token efficiency (don't megaswarm shared pins or tiny tails):**
-  - **Shared-pin lanes (e.g. `bootstrap/omega/compiler/`):** Cap at **1–2 big-batch workers** max — every PR mutates shared identity pins (`source-closure.sh`, `transitive_orders.py`), so 5+ workers burn 20–40% of tokens on rebase/re-pin churn.
+  - **Shared-pin lanes (e.g. `bootstrap/omega/compiler/`):** Cap at **1–2 big-batch workers** max — every PR mutates shared identity pins (`source-closure.sh`, `tests/bootstrap/independent/cases/transitive_orders/`, `tests/fixtures/bootstrap/transitive_orders/`), so 5+ workers burn 20–40% of tokens on rebase/re-pin churn.
   - **Disjoint lanes (`source-rust/` stages, `.omg`-only `source/`):** Default to **3–6 big-batch workers** (1 per disjoint subsystem) rather than 15+ small ones.
   - **Minimum batch size (`>= 20–30` failures):** Never spawn a fresh worker for a 5–15 test tail; combine related small tails into one batch worker so the fixed worktree/build/Clippy/CI startup cost amortizes across 30–50 fixes.
 - **Host compute split:** Cap concurrent local Rust builds to **2–3** to prevent `mbx` CPU contention; offload heavy Rust `--release` buckets and full sweeps to clean LAN VMs (`omega-macbookair`, `omega-mac-intel`, `omega-linux` — never touch `omega-mac` `192.168.0.116`), and run zero-Rust-rebuild `source/` workers locally with a prebuilt release `omega` binary and `OMEGA_LIBRARY_ROOT=<worktree>/source/library`.

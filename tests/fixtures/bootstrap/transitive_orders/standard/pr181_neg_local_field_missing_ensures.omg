@@ -1,0 +1,44 @@
+
+data RawSpan [copy] {
+    start: u64;
+    end: u64;
+}
+
+machine scan_raw_unbounded(text: @[u8], pos: u64) -> RawSpan
+    requires pos <= text.length
+    ensures result.start <= result.end
+{
+    RawSpan { start: pos, end: text.length }
+}
+
+machine find_sep(start: u64, end: u64) -> u64
+    requires start <= end
+    ensures result >= start && result <= end
+{
+    match end - start > 2u64 {
+        true -> start + 2u64,
+        false -> end
+    }
+}
+
+machine check_atom_unbounded(text: @[u8], pos: u64) -> u8
+    requires pos <= text.length
+{
+    let raw: RawSpan = scan_raw_unbounded(text, pos);
+    let colon: u64 = find_sep(raw.start, raw.end);
+    match colon >= raw.end || colon == raw.start {
+        true -> 1u8,
+        false -> {
+            let len_len: u64 = colon - raw.start;
+            match len_len > 1u64 && text[raw.start] == 48u8 {
+                true -> 42u8,
+                false -> 2u8
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let buf: [u8; 4] = [48u8, 49u8, 58u8, 97u8];
+    check_atom_unbounded(@buf[..], 0u64)
+}

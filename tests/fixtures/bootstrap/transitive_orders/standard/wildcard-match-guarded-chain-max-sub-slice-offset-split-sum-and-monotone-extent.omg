@@ -1,0 +1,144 @@
+
+data Atom [copy] {
+    tag: u8;
+}
+
+data Counter [copy] {
+    n: u64;
+}
+
+machine bump_and_tag(counter: @mutable Counter) -> u8 {
+    match counter.n < 100u64 {
+        true -> {
+            counter.n = counter.n + 1u64;
+            1u8
+        },
+        _ -> 0u8
+    }
+}
+
+machine wildcard_owner(counter: @mutable Counter) -> Atom {
+    match bump_and_tag(counter) {
+        _ -> Atom { tag: 7u8 }
+    }
+}
+
+machine wildcard_ordinal(member: u8) -> u64 {
+    match member {
+        _ -> 11u64
+    }
+}
+
+machine guarded_chain_prefix(text: @[u8], base: u8) -> u64 {
+    match {
+        base == 10u8 -> 0u64,
+        text.length < 2u64 -> 99u64,
+        text[0u64] != 48u8 -> 98u64,
+        base == 16u8 && (text[1u64] == 120u8 || text[1u64] == 88u8) -> 2u64,
+        _ -> 97u64
+    }
+}
+
+machine sat_add_u64(a: u64, b: u64) -> u64 {
+    let max_u64: u64 = 18446744073709551615u64;
+    match b <= max_u64 - a {
+        true -> a + b,
+        _ -> max_u64
+    }
+}
+
+machine complement_u8(a: u8) -> u8 {
+    let max_u8: u8 = 255u8;
+    max_u8 - a
+}
+
+machine has_suffix_ok(s: @[u8]) -> bool {
+    transition s.length >= 6u64 {
+        false -> false,
+        true -> {
+            let suffix_start: u64 = s.length - 6u64;
+            s[suffix_start] == 124u8 && s[suffix_start + 1u64] == 58u8 && s[suffix_start + 5u64] == 116u8
+        }
+    }
+}
+
+machine pool_copy(src_off: u64, src_len: u64, out: @mutable [u8], dst_pos: u64) -> u64
+    requires src_off <= 945u64 && src_len <= 945u64 - src_off && dst_pos <= out.length && src_len <= out.length - dst_pos
+{
+    dst_pos + src_len
+}
+
+machine nested_match_pool(src_off: u64, src_len: u64, out: @mutable [u8], dst_pos: u64) -> u64 {
+    match src_off <= 945u64 && src_len <= 945u64 - src_off {
+        true ->
+            match dst_pos <= out.length && src_len <= out.length - dst_pos {
+                true -> pool_copy(src_off, src_len, out, dst_pos),
+                _ -> dst_pos
+            },
+        _ -> dst_pos
+    }
+}
+
+machine split_target(low: u64, span: u64) -> u64
+    requires low <= 100u64 && span <= 100u64 - low
+{
+    low + span
+}
+
+machine split_step(low: u64, span: u64) -> u64
+    requires low <= 100u64 && span <= 100u64 - low
+{
+    transition span == 0u64 {
+        true -> low,
+        false -> {
+            let rem: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= rem && half <= 100u64 - low {
+                false -> low,
+                true -> {
+                    let mid: u64 = low + half;
+                    transition mid >= 100u64 {
+                        true -> low,
+                        false -> split_target(mid + 1u64, rem - half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_pair(a: @[u8], sa: u64, b: @[u8], sb: u64, len: u64) -> bool
+    requires sa <= a.length && len <= a.length - sa && sb <= b.length && len <= b.length - sb
+{
+    len > 0u64
+}
+
+machine eq_spans(a: @[u8], sa: u64, la: u64, b: @[u8], sb: u64, lb: u64) -> bool {
+    transition la == lb && sa <= a.length && la <= a.length - sa && sb <= b.length && lb <= b.length - sb {
+        true -> walk_pair(a, sa, b, sb, la),
+        _ -> false
+    }
+}
+
+machine main() -> u8 {
+    mutable c: Counter = Counter { n: 0u64 };
+    let at: Atom = wildcard_owner(@mutable c);
+    let ord: u64 = wildcard_ordinal(3u8);
+    let hex: [u8; 3] = [48u8, 120u8, 65u8];
+    let pfx: u64 = guarded_chain_prefix(@hex[..], 16u8);
+    let s64a: u64 = sat_add_u64(18446744073709551610u64, 10u64);
+    let s64b: u64 = sat_add_u64(10u64, 5u64);
+    let c8: u8 = complement_u8(200u8);
+    let suf: [u8; 7] = [65u8, 124u8, 58u8, 58u8, 78u8, 97u8, 116u8];
+    let suf_ok: bool = has_suffix_ok(@suf[..]);
+    mutable out: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let pos: u64 = nested_match_pool(10u64, 4u64, @mutable out[..], 2u64);
+    let sp: u64 = split_step(10u64, 20u64);
+    let eq_ok: bool = eq_spans(@hex[..], 1u64, 2u64, @suf[..], 2u64, 2u64);
+    transition (c.n == 1u64) && (at.tag == 7u8) && (ord == 11u64) && (pfx == 2u64)
+        && (s64a == 18446744073709551615u64) && (s64b == 15u64) && (c8 == 55u8)
+        && suf_ok && (pos == 6u64) && (sp == 30u64) && eq_ok {
+        true -> 42,
+        _ -> 1
+    }
+}

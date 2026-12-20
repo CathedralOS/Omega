@@ -1,0 +1,2 @@
+machine bad(v: i8) -> i8 { -v }
+public machine main() -> u8 { let r: i8 = bad(1i8); match r == 0i8 { true -> 1u8, _ -> 42u8 } }

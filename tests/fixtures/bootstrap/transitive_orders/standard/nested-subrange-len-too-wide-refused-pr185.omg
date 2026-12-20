@@ -1,0 +1,23 @@
+
+machine need_small(s: @[u8]) -> u8
+    requires s.length <= 64u64
+{
+    match s.length > 0u64 { true -> s[0u64], false -> 0u8 }
+}
+machine take_nested_bad(buf: @[u8], start: u64, n: u64, off: u64) -> u8
+    requires start <= 64u64 && n <= 65u64 && start + n <= buf.length
+{
+    let end: u64 = start + n;
+    let outer: @[u8] = @buf[start..end];
+    match off <= outer.length {
+        true -> {
+            let inner: @[u8] = @outer[off..outer.length];
+            need_small(inner)
+        },
+        _ -> 0u8
+    }
+}
+public machine main() -> u8 {
+    let arr: [u8; 4] = [1u8, 2u8, 42u8, 4u8];
+    take_nested_bad(@arr[..], 1u64, 3u64, 1u64)
+}

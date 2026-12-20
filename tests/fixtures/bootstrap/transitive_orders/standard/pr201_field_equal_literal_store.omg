@@ -1,0 +1,25 @@
+
+data CursorState [copy] {
+    count: u64;
+}
+
+machine need_eq(state: @mutable CursorState, expected: u64) -> u64
+    requires state.count == expected {
+    state.count
+}
+
+machine run_cursor(state: @mutable CursorState) -> u8 {
+    state.count = 0u64;
+    let a: u64 = need_eq(state, 0u64);
+    state.count = 3u64;
+    let b: u64 = need_eq(state, 3u64);
+    transition a == 0u64 && b == 3u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}
+
+public machine main() -> u8 {
+    mutable st: CursorState = CursorState { count: 9u64 };
+    run_cursor(@mutable st)
+}

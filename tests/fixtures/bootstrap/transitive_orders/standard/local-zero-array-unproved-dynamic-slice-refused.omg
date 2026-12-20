@@ -1,0 +1,7 @@
+
+machine take(s: @[u8]) -> u64 terminates? { s.length }
+machine bad(n: u64) -> u64 terminates? {
+    let e: [u8; 0] = [];
+    take(@e[0u64..n])
+}
+machine main() -> u8 terminates? { (bad(1u64) & 255u64) as u8 }

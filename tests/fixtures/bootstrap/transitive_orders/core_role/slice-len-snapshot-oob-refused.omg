@@ -1,0 +1,5 @@
+machine bad(s: @[u8]) -> u8 {
+    let n: u64 = s.length;
+    s[n]
+}
+public machine main() -> u8 { bad("abc") }

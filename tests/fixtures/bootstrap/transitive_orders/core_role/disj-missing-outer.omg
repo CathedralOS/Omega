@@ -1,0 +1,10 @@
+machine bad_merge2(a: @[u8], ai: u64, b: @[u8], bi: u64) -> u8
+    requires ai <= a.length
+    requires bi <= b.length
+{
+    match ai == a.length {
+        true -> b[bi],
+        false -> 0u8
+    }
+}
+machine main() -> u8 { 0u8 }

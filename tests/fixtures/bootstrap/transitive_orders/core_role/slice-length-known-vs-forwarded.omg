@@ -1,0 +1,8 @@
+machine need_le(a: @[u8], b: @[u8]) -> u8 requires a.length <= b.length { 42 }
+machine check_both(s: @[u8]) -> u8 {
+    transition s.length >= 3 && s.length <= 4 {
+        true -> match need_le("abc", s) == 42 && need_le(s, "abcd") == 42 { true -> 42, _ -> 7 },
+        _ -> 7
+    }
+}
+machine main() -> u8 { check_both("xyz") }

@@ -1,0 +1,11 @@
+machine main() -> u8 { 42u8 }
+data Stream [copy] { kinds: [u8; 8]; token_len: u64; }
+machine next_sem(kinds: @[u8], start: u64) -> u64
+    requires start <= kinds.length
+{ start }
+machine bad(stream: @Stream, start: u64, end: u64) -> u64
+    requires end <= stream.token_len && stream.token_len <= 8u64
+{
+    let kinds: @[u8] = @stream.kinds[0u64..end];
+    next_sem(kinds, start)
+}

@@ -1,0 +1,12 @@
+machine read_unless_end(entries: @mutable [u64], count: @mutable u64, pos: u64) -> u64
+    requires $count <= entries.length
+    requires pos <= $count {
+    let _cur_count: u64 = $count;
+    entries[pos]
+}
+public machine main() -> u8 {
+    mutable entries: [u64; 3] = [10u64, 42u64, 7u64];
+    mutable count: u64 = 3u64;
+    let _v: u64 = read_unless_end(@mutable entries[..], @mutable count, 1u64);
+    42u8
+}

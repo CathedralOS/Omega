@@ -1,0 +1,2 @@
+machine bad(x: u64, limit: u64) -> u64 requires x <= limit && limit < 100u64 ensures result <= limit { x + 1u64 }
+machine main() -> u8 { let _r: u64 = bad(5u64, 5u64); 42 }

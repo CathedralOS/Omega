@@ -1,0 +1,10 @@
+machine read_write_slice(dest: @write [u8]) -> u8
+    requires dest.length > 0u64
+{
+    dest[0u64]
+}
+
+public machine main() -> u8 {
+    mutable buf: [u8; 2] = [42u8, 0u8];
+    read_write_slice(@write buf[..])
+}

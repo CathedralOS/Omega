@@ -1,0 +1,14 @@
+
+machine bad(s: @[u8], last: u64) -> u8 requires last < s.length {
+    mutable idx: u64;
+    idx = 10u64;
+    match idx < 100u64 {
+        false -> 0u8,
+        true -> {
+            let nxt: u64 = idx + 1u64;
+            idx = 0u64;
+            match idx < last { true -> s[nxt], false -> 0u8 }
+        }
+    }
+}
+machine main() -> u8 { mutable arr: [u8; 3]; bad(@arr[0..3], 2u64) }

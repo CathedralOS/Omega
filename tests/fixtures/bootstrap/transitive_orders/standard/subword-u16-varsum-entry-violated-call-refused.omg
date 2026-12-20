@@ -1,0 +1,11 @@
+machine main() -> u8 { 42u8 }
+machine need(a: u16, b: u16, cap: u16) -> u16
+    requires a <= cap && b <= cap && a + b <= cap
+{
+    a + b
+}
+machine bad(cap: u16) -> u16
+    requires cap >= 100u16
+{
+    need(80u16, 40u16, cap)
+}

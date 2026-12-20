@@ -1,0 +1,66 @@
+
+const U64_MAX_VAL: u64 = 18446744073709551615u64;
+
+machine merge_unparen(a: @[u8], b: @[u8], li: u64, ri: u64, acc: u64) -> u64
+    requires a.length <= U64_MAX_VAL - b.length
+    requires li <= a.length
+    requires ri <= b.length
+    requires acc <= 1000u64
+    terminates by a.length - li + b.length - ri
+{
+    match li < a.length && ri < b.length {
+        true -> match acc < 1000u64 {
+            false -> acc,
+            true -> match a[li] <= b[ri] {
+                true -> merge_unparen(a, b, li + 1u64, ri, acc + 1u64),
+                false -> merge_unparen(a, b, li, ri + 1u64, acc + 1u64)
+            }
+        },
+        false -> match li < a.length {
+            true -> match acc < 1000u64 {
+                true -> merge_unparen(a, b, li + 1u64, ri, acc + 1u64),
+                false -> acc
+            },
+            false -> match ri < b.length {
+                true -> match acc < 1000u64 {
+                    true -> merge_unparen(a, b, li, ri + 1u64, acc + 1u64),
+                    false -> acc
+                },
+                false -> acc
+            }
+        }
+    }
+}
+
+machine merge_paren(a: @[u8], b: @[u8], li: u64, ri: u64, acc: u64) -> u64
+    requires a.length <= U64_MAX_VAL - b.length
+    requires li <= a.length
+    requires ri <= b.length
+    requires acc <= 1000u64
+    terminates by (a.length - li) + (b.length - ri)
+{
+    match li < a.length {
+        true -> match acc < 1000u64 {
+            true -> merge_paren(a, b, li + 1u64, ri, acc + 1u64),
+            false -> acc
+        },
+        false -> match ri < b.length {
+            true -> match acc < 1000u64 {
+                true -> merge_paren(a, b, li, ri + 1u64, acc + 1u64),
+                false -> acc
+            },
+            false -> acc
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let a: [u8; 3] = [1u8, 4u8, 6u8];
+    let b: [u8; 2] = [2u8, 5u8];
+    let c1: u64 = merge_unparen(@a[..], @b[..], 0u64, 0u64, 0u64);
+    let c2: u64 = merge_paren(@a[..], @b[..], 0u64, 0u64, 0u64);
+    transition c1 == 5u64 && c2 == 5u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

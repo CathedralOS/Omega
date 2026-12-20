@@ -1,0 +1,7 @@
+machine take(a: u64, s: @[u8]) -> u8 { 1 }
+machine bump(v: @mutable u64) -> u64 { $v = 99; 0 }
+machine bad(src: @[u8]) -> u8 {
+    mutable ne: u64 = 2;
+    match ne <= src.length { true -> take(bump(@mutable ne), @src[0..ne]), _ -> 0 }
+}
+machine main() -> u8 { bad("abcd") }

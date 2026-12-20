@@ -1,0 +1,14 @@
+
+machine read_if_present(head: @[u32], count: u64) -> u32
+    requires head.length == 0u64 || count <= head.length
+{
+    match head.length == 0u64 {
+        true -> 0u32,
+        false -> 1u32
+    }
+}
+
+public machine main() -> u8 {
+    let h: [u32; 2] = [1u32, 2u32];
+    match read_if_present(@h[..], 5u64) == 1u32 { true -> 42u8, false -> 1u8 }
+}

@@ -1,0 +1,9 @@
+machine bad(a: @[u8], b: @[u8], i: u64) -> bool
+    requires i <= a.length && i <= b.length
+{
+    transition i == a.length {
+        true -> true,
+        false -> a[i] != b[i]
+    }
+}
+machine main() -> u8 reaches none { 42u8 }

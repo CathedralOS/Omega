@@ -1,0 +1,24 @@
+public data WireReader { offset: u64; }
+public data ReadU64Result { status: u8; value: u64; }
+
+public machine read_u64(r: @mutable WireReader, bytes: @[u8]) -> ReadU64Result {
+    ReadU64Result { status: 0u8, value: 42u64 }
+}
+
+public machine read_id(r: @mutable WireReader, bytes: @[u8]) -> ReadU64Result {
+    let res: ReadU64Result = read_u64(r, bytes);
+    match res.status != 0u8 {
+        true -> res,
+        _ -> match res.value == 0u64 {
+            true -> ReadU64Result { status: 2u8, value: 0u64 },
+            _ -> res
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable r: WireReader = WireReader { offset: 0u64 };
+    let buf: [u8; 2] = [1u8, 2u8];
+    let got: ReadU64Result = read_id(@mutable r, @buf[..]);
+    match got.value == 42u64 { true -> 42u8, false -> 1u8 }
+}

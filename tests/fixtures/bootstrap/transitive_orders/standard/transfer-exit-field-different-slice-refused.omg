@@ -1,0 +1,5 @@
+data S [copy] { offset: u64; }
+machine bad(a: @[u8], b: @[u8], off: u64) -> S requires off <= a.length && off <= b.length ensures result.offset <= a.length terminates by a.length - off {
+    transition off < a.length && off < b.length { true -> bad(b, a, off + 1u64), _ -> S { offset: off } }
+}
+machine main() -> u8 { let x: [u8; 1] = [0u8]; let r: S = bad(@x[..], @x[..], 0u64); transition r.offset == 1u64 { true -> 42, _ -> 1 } }

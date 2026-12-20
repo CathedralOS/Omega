@@ -1,0 +1,4 @@
+
+const E: [u8; 0] = [];
+machine take(s: @[u8]) -> u64 terminates? { s.length }
+machine main() -> u8 terminates? { (take(@E[0u64..1u64]) & 255u64) as u8 }

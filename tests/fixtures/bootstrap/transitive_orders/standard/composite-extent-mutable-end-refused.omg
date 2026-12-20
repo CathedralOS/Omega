@@ -1,0 +1,15 @@
+machine need(dst: @mutable [u8], wo: u64, cnt: u64) -> u64 requires wo <= dst.length && cnt <= dst.length - wo { cnt }
+machine bad(start: u64, e: u64, dst: @mutable [u8], wo: u64) -> u64 requires start <= 1000u64 {
+    mutable end: u64 = e;
+    match start <= end && wo <= dst.length && (end - start) <= dst.length - wo {
+        true -> {
+            end = start + 100u64;
+            match start <= end {
+                true -> { let count: u64 = end - start; need(dst, wo, count) },
+                _ -> 0u64
+            }
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { mutable b: [u8; 2] = [0u8, 0u8]; transition bad(0u64, 1u64, @mutable b[..], 0u64) == 1u64 { true -> 42, _ -> 1 } }

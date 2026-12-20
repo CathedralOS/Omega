@@ -1,0 +1,15 @@
+data Table { count: u64; rows: [u64; 16]; }
+machine contains(table: @Table, start: u64, count: u64) -> bool
+    ensures !result || (start <= table.rows.length && count <= table.rows.length - start)
+{
+    transition {
+        start > table.rows.length -> false,
+        table.count > table.rows.length -> false,
+        _ -> true
+    }
+}
+machine main() -> u8 {
+    mutable t: Table;
+    t.count = 10u64;
+    match contains(@t, 2u64, 4u64) { true -> 42, _ -> 1 }
+}

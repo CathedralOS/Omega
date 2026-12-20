@@ -1,0 +1,18 @@
+data Pair [copy] {
+    ok: bool;
+    lo: u64;
+    hi: u64;
+}
+machine make_cond_pair(x: u64, y: u64) -> Pair
+    ensures !result.ok || result.lo <= result.hi
+{
+    match x <= y {
+        true -> Pair { ok: true, lo: x, hi: y },
+        _ -> Pair { ok: false, lo: x, hi: y }
+    }
+}
+machine bad_diff(x: u64, y: u64) -> u64 {
+    let p: Pair = make_cond_pair(x, y);
+    p.hi - p.lo
+}
+public machine main() -> u8 { 42u8 }

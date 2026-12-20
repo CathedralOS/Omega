@@ -1,0 +1,13 @@
+
+data Pair [copy] { head: u32; argc: u32; }
+machine clobber(p: @mutable Pair) -> u32 { p.argc = 0u32; 1u32 }
+machine sub_u(a: u32, b: u32) -> u32 requires a >= b { a - b }
+machine add_u(a: u32, b: u32) -> u32 requires a <= 100u32 && b <= 100u32 { a + b }
+machine main() -> u8 {
+    mutable p: Pair = Pair { head: 1u32, argc: 10u32 };
+    let r: u32 = match p.argc >= 4u32 && p.argc <= 50u32 {
+        true -> add_u(clobber(@mutable p), sub_u(p.argc, 4u32)),
+        _ -> 0u32
+    };
+    match r == 0u32 { true -> 42, _ -> 1 }
+}

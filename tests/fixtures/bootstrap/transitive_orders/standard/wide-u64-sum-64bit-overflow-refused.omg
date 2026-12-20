@@ -1,0 +1,8 @@
+data Acc [copy] { total_bytes: u64; }
+machine bad(acc: Acc, bytes_per_blob: u64) -> u64 {
+    match acc.total_bytes <= 10000000000000000000 && bytes_per_blob <= 10000000000000000000 {
+        true -> acc.total_bytes + bytes_per_blob,
+        _ -> 0
+    }
+}
+machine main() -> u8 { let a: Acc = Acc { total_bytes: 1 }; _ = bad(a, 1); 0 }

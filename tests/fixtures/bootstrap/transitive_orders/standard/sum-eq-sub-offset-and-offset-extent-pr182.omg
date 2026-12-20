@@ -1,0 +1,27 @@
+
+public machine read_spill(spill: @[u8], clamped: u64, total: u64, word_index: u64) -> u8
+    requires clamped <= spill.length && total == 4u64 + clamped && word_index < total
+{
+    match word_index < 4u64 {
+        true -> 0u8,
+        false -> spill[word_index - 4u64]
+    }
+}
+public machine read_stack_top(count: u64, stack: @[u8], sp: u64) -> u8
+    requires count <= 1000u64 && count + 1u64 <= stack.length && sp <= count + 1u64
+{
+    match sp == 0u64 {
+        true -> 0u8,
+        false -> {
+            let top: u64 = sp - 1u64;
+            stack[top]
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable spill: [u8; 2] = [20u8, 22u8];
+    mutable stack: [u8; 3] = [1u8, 2u8, 22u8];
+    let a: u8 = read_spill(@spill[..], 2u64, 6u64, 4u64);
+    let b: u8 = read_stack_top(2u64, @stack[..], 3u64);
+    match a == 20u8 && b == 22u8 { true -> 42u8, _ -> 1u8 }
+}

@@ -1,0 +1,16 @@
+
+public data Header [copy] {
+    remaining_elements: u64;
+}
+
+machine step_header_bad(header: @mutable Header) -> u64 {
+    match header.remaining_elements == 0u64 {
+        true -> 0u64,
+        false -> {
+            header.remaining_elements = 0u64;
+            header.remaining_elements - 1u64
+        }
+    }
+}
+
+public machine main() -> u8 { 0u8 }

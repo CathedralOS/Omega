@@ -1,0 +1,35 @@
+
+public const SENTINEL: u64 = 18446744073709551615u64;
+machine find_node(nodes: @[u64], idx: u64, target: u64) -> u64
+    requires idx <= nodes.length
+    ensures result == SENTINEL || result < nodes.length
+    terminates by nodes.length - idx
+{
+    match idx < nodes.length {
+        false -> SENTINEL,
+        true ->
+            match nodes[idx] == target {
+                true -> idx,
+                false -> find_node(nodes, idx + 1u64, target)
+            }
+    }
+}
+public machine push_root(nodes: @[u64], queue: @mutable [u64], stack: @mutable [u8], entry_pos: u64) -> u8
+    requires nodes.length <= queue.length && stack.length >= nodes.length * 4u64
+{
+    let entry_idx: u64 = find_node(nodes, 0u64, 99u64);
+    match entry_idx != SENTINEL && entry_pos < nodes.length {
+        true -> {
+            queue[0u64] = entry_idx;
+            stack[0u64] = 42u8;
+            stack[0u64]
+        },
+        false -> 1u8
+    }
+}
+public machine main() -> u8 {
+    mutable nodes: [u64; 1] = [99u64];
+    mutable queue: [u64; 1] = [0u64];
+    mutable stack: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    push_root(@nodes[..], @mutable queue[..], @mutable stack[..], 0u64)
+}

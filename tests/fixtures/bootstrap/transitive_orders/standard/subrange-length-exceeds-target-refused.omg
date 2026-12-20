@@ -1,0 +1,8 @@
+
+machine need_len_le(a: @[u32], b: @[u8]) -> u64 requires a.length <= b.length { a.length }
+machine bad(buf: @[u32], dst: @[u8], n: u64) -> u64
+    requires 257u64 <= buf.length && 256u64 <= dst.length && n <= 257u64
+{
+    need_len_le(@buf[0u64..n], dst)
+}
+machine main() -> u8 { mutable b: [u32; 257]; mutable d: [u8; 256]; let _: u64 = bad(@b[..], @d[..], 257u64); 0 }

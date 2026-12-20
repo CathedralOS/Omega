@@ -1,0 +1,1466 @@
+use buffer.omg as buf;
+use packages_json.omg as pj;
+use runner.omg as run;
+use sources.omg as src;
+use wire.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+// Loads `cases.tsv`, `packages.json`, and `.omg` fixture trees matching
+// `compiler_cases.py:fixture_rows` and `package_sources`.
+const DIR_ENTRY_STRIDE: u64 = 24u64;
+
+data DirEntryRecord [copy] {
+    name_start: u64;
+    name_len: u64;
+    is_dir: bool;
+    is_file: bool;
+    matched: bool;
+}
+
+machine dir_entry_count(
+    entries: @|buf|::ByteBuffer
+) -> u64
+    reaches none {
+    entries.length / DIR_ENTRY_STRIDE
+}
+
+machine dir_entry_get(
+    entries: @|buf|::ByteBuffer,
+    slot: u64
+) -> DirEntryRecord
+    reaches none {
+    let raw_in: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@entries.run);
+    transition slot <= 1000000000u64 && entries.length <= raw_in.length {
+        false -> DirEntryRecord {
+                name_start: 0u64,
+                name_len: 0u64,
+                is_dir: false,
+                is_file: false,
+                matched: false
+            },
+        true -> {
+            let raw: @[u8] = @raw_in[0..entries.length];
+            let base: u64 = slot * DIR_ENTRY_STRIDE;
+            transition raw.length >= DIR_ENTRY_STRIDE && base <= raw.length - DIR_ENTRY_STRIDE {
+                false -> DirEntryRecord {
+                        name_start: 0u64,
+                        name_len: 0u64,
+                        is_dir: false,
+                        is_file: false,
+                        matched: false
+                    },
+                true -> {
+                    let flags: u64 = |buf|::read_u64_le(raw, base + 16u64);
+                    DirEntryRecord {
+                        name_start: |buf|::read_u64_le(raw, base),
+                        name_len: |buf|::read_u64_le(raw, base + 8u64),
+                        is_dir: (flags & 1u64) != 0u64,
+                        is_file: (flags & 2u64) != 0u64,
+                        matched: (flags & 4u64) != 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine dir_entry_push(
+    entries: |buf|::ByteBuffer,
+    name_start: u64,
+    name_len: u64,
+    is_dir: bool,
+    is_file: bool
+) -> |buf|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let dir_bit: u64 = match is_dir {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let file_bit: u64 = match is_file {
+        true -> 2u64,
+        false -> 0u64
+    };
+    let flags: u64 = dir_bit | file_bit;
+    transition |buf|::buffer_push_u64_le(move entries, name_start) {
+        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |buf|::BufferGrowOutcome::Ok { buffer as entries_step1 } ->
+            match |buf|::buffer_push_u64_le(move entries_step1, name_len) {
+                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                |buf|::BufferGrowOutcome::Ok { buffer as entries_step2 } -> |buf|::buffer_push_u64_le(move entries_step2, flags)
+            }
+    }
+}
+
+machine dir_entry_write(
+    entries: @mutable |buf|::ByteBuffer,
+    slot: u64,
+    record: DirEntryRecord
+)
+    reaches none {
+    match slot <= 1000000000u64 {
+        false -> {},
+        true -> {
+            let base: u64 = slot * DIR_ENTRY_STRIDE;
+            let dir_bit: u64 = match record.is_dir {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let file_bit: u64 = match record.is_file {
+                true -> 2u64,
+                false -> 0u64
+            };
+            let match_bit: u64 = match record.matched {
+                true -> 4u64,
+                false -> 0u64
+            };
+            _ = |buf|::buffer_write_u64_le_at(entries, base, record.name_start);
+            _ = |buf|::buffer_write_u64_le_at(entries, base + 8u64, record.name_len);
+            _ = |buf|::buffer_write_u64_le_at(entries, base + 16u64, dir_bit | file_bit | match_bit);
+        }
+    };
+}
+
+machine dir_entry_mark_matched(
+    entries: @mutable |buf|::ByteBuffer,
+    slot: u64
+)
+    reaches none {
+    let rec: DirEntryRecord = dir_entry_get(entries, slot);
+    dir_entry_write(
+        entries,
+        slot,
+        DirEntryRecord {
+            name_start: rec.name_start,
+            name_len: rec.name_len,
+            is_dir: rec.is_dir,
+            is_file: rec.is_file,
+            matched: true
+        }
+    );
+}
+
+data DirScanOutcome {
+    case Ok(entries: |buf|::ByteBuffer, names: |buf|::ByteBuffer);
+    case Failed;
+}
+
+public data LoadSuiteOutcome {
+    case Ok(store: |run|::CaseStore);
+    case Failed(store: |run|::CaseStore);
+}
+
+data LoadRowOutcome {
+    case Ok(store: |run|::CaseStore, encoder: |wire|::PacketEncoder);
+    case Failed(store: |run|::CaseStore);
+}
+
+public machine load_relative_suite(
+    root: @[u8],
+    rel_suite: @[u8],
+    default_role: u32,
+    store: |run|::CaseStore
+) -> LoadSuiteOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery
+    crashes? Trap
+    crashes? Abort {
+    transition |buf|::buffer_open(4096u64) {
+        |buf|::BufferOpenOutcome::Failed -> LoadSuiteOutcome::Failed { store: move store },
+        |buf|::BufferOpenOutcome::Ok { buffer as path_buf } -> {
+            transition |src|::join_path(root, rel_suite, move path_buf) {
+                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                    |buf|::buffer_close(move kept_buffer);
+                    LoadSuiteOutcome::Failed { store: move store }
+                },
+                |buf|::BufferGrowOutcome::Ok { buffer as full_suite } -> {
+                    let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_suite.run);
+                    transition full_suite.length <= s_raw.length {
+                        false -> {
+                            |buf|::buffer_close(move full_suite);
+                            LoadSuiteOutcome::Failed { store: move store }
+                        },
+                        true -> {
+                            let res: LoadSuiteOutcome = blocks? load_fixture_suite(root, @s_raw[0..full_suite.length], default_role, move store);
+                            |buf|::buffer_close(move full_suite);
+                            res
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine load_fixture_suite(
+    root: @[u8],
+    suite_dir: @[u8],
+    default_role: u32,
+    store: |run|::CaseStore
+) -> LoadSuiteOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery
+    crashes? Trap
+    crashes? Abort {
+    transition |wire|::encoder_open() {
+        |wire|::EncoderOpenOutcome::Failed -> LoadSuiteOutcome::Failed { store: move store },
+        |wire|::EncoderOpenOutcome::Ok { encoder } -> blocks? load_with_encoder(root, suite_dir, default_role, move store, move encoder)
+    }
+
+    machine load_with_encoder(
+        root: @[u8],
+        suite_dir: @[u8],
+        default_role: u32,
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder
+    ) -> LoadSuiteOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort {
+        let scan_res: DirScanOutcome = blocks? scan_directory(suite_dir);
+        transition scan_res {
+            DirScanOutcome::Failed -> {
+                |wire|::encoder_close(move encoder);
+                LoadSuiteOutcome::Failed { store: move store }
+            },
+            DirScanOutcome::Ok { entries as scanned_entries, names as dir_names } -> {
+                let manifest_res: |src|::ReadFileOutcome = blocks? read_suite_manifest(suite_dir);
+                transition manifest_res {
+                    |src|::ReadFileOutcome::Failed { buffer as kept_manifest } -> {
+                        |buf|::buffer_close(move kept_manifest);
+                        |buf|::buffer_close(move dir_names);
+                        |buf|::buffer_close(move scanned_entries);
+                        |wire|::encoder_close(move encoder);
+                        LoadSuiteOutcome::Failed { store: move store }
+                    },
+                    |src|::ReadFileOutcome::Ok { buffer as manifest_buf } -> {
+                        mutable entries_mut: |buf|::ByteBuffer = move scanned_entries;
+                        let man_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@manifest_buf.run);
+                        let dir_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@dir_names.run);
+                        transition manifest_buf.length <= man_raw.length && dir_names.length <= dir_raw.length {
+                            false -> {
+                                |buf|::buffer_close(move manifest_buf);
+                                |buf|::buffer_close(move dir_names);
+                                |buf|::buffer_close(move entries_mut);
+                                |wire|::encoder_close(move encoder);
+                                LoadSuiteOutcome::Failed { store: move store }
+                            },
+                            true -> {
+                                let proc_res: LoadSuiteOutcome = blocks? process_manifest_rows(
+                                    root,
+                                    suite_dir,
+                                    default_role,
+                                    @man_raw[0..manifest_buf.length],
+                                    0u64,
+                                    0u64,
+                                    @mutable entries_mut,
+                                    @dir_raw[0..dir_names.length],
+                                    move store,
+                                    move encoder
+                                );
+                                |buf|::buffer_close(move manifest_buf);
+                                |buf|::buffer_close(move dir_names);
+                                transition proc_res {
+                                    LoadSuiteOutcome::Failed { store as failed_store } -> {
+                                        |buf|::buffer_close(move entries_mut);
+                                        LoadSuiteOutcome::Failed { store: move failed_store }
+                                    },
+                                    LoadSuiteOutcome::Ok { store as ready_store } -> {
+                                        let all_matched: bool = check_all_suite_entries_matched(@entries_mut);
+                                        |buf|::buffer_close(move entries_mut);
+                                        match all_matched {
+                                            true -> LoadSuiteOutcome::Ok { store: move ready_store },
+                                            false -> LoadSuiteOutcome::Failed { store: move ready_store }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_suite_manifest(
+        suite_dir: @[u8]
+    ) -> |src|::ReadFileOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition |buf|::buffer_open(4096u64) {
+            |buf|::BufferOpenOutcome::Failed -> {
+                crash Trap;
+            },
+            |buf|::BufferOpenOutcome::Ok { buffer as path_buf } -> {
+                transition |src|::join_path(suite_dir, "cases.tsv", move path_buf) {
+                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |src|::ReadFileOutcome::Failed { buffer: move kept_buffer },
+                    |buf|::BufferGrowOutcome::Ok { buffer as full_path } -> {
+                        transition |buf|::buffer_open(16384u64) {
+                            |buf|::BufferOpenOutcome::Failed -> |src|::ReadFileOutcome::Failed { buffer: move full_path },
+                            |buf|::BufferOpenOutcome::Ok { buffer as content_buf } -> {
+                                let full_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_path.run);
+                                transition full_path.length <= full_raw.length {
+                                    false -> {
+                                        |buf|::buffer_close(move content_buf);
+                                        |src|::ReadFileOutcome::Failed { buffer: move full_path }
+                                    },
+                                    true -> {
+                                        let res: |src|::ReadFileOutcome = blocks? |src|::read_host_file(@full_raw[0..full_path.length], move content_buf);
+                                        |buf|::buffer_close(move full_path);
+                                        res
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_directory(
+        dir_path: @[u8]
+    ) -> DirScanOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_obs|::no_nul(dir_path) {
+            false -> DirScanOutcome::Failed,
+            true -> blocks? open_and_scan(dir_path)
+        }
+    }
+
+    machine open_and_scan(
+        dir_path: @[u8]
+    ) -> DirScanOutcome
+        requires |byte_obs|::no_nul(dir_path)
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort {
+        transition |buf|::buffer_open(4096u64) {
+            |buf|::BufferOpenOutcome::Failed -> DirScanOutcome::Failed,
+            |buf|::BufferOpenOutcome::Ok { buffer as entries_buf } -> {
+                transition |buf|::buffer_open(16384u64) {
+                    |buf|::BufferOpenOutcome::Failed -> {
+                        |buf|::buffer_close(move entries_buf);
+                        DirScanOutcome::Failed
+                    },
+                    |buf|::BufferOpenOutcome::Ok { buffer as names_buf } -> {
+                        transition blocks? |fs|::Filesystem::open_dir(dir_path as + |paths|::Path) {
+                            |fs|::OpenDirResult::Error { .. } -> {
+                                |buf|::buffer_close(move names_buf);
+                                |buf|::buffer_close(move entries_buf);
+                                DirScanOutcome::Failed
+                            },
+                            |fs|::OpenDirResult::Ok { directory } -> {
+                                mutable dir_handle: |fs|::ReadDir = move directory;
+                                let read_res: DirScanOutcome = blocks? scan_loop(@mutable dir_handle, move entries_buf, move names_buf);
+                                _ = blocks? |fs|::Filesystem::close_dir(move dir_handle);
+                                read_res
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_loop(
+        directory: @mutable |fs|::ReadDir,
+        entries_buf: |buf|::ByteBuffer,
+        names_buf: |buf|::ByteBuffer
+    ) -> DirScanOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? |fs|::Filesystem::read_dir_next(directory) {
+            |fs|::DirEntryResult::Error { .. } -> {
+                |buf|::buffer_close(move names_buf);
+                |buf|::buffer_close(move entries_buf);
+                DirScanOutcome::Failed
+            },
+            |fs|::DirEntryResult::End -> DirScanOutcome::Ok { entries: move entries_buf, names: move names_buf },
+            |fs|::DirEntryResult::Ok { entry } -> {
+                let len: u64 = entry.name_len;
+                transition len <= 765u64 {
+                    false -> {
+                        |buf|::buffer_close(move names_buf);
+                        |buf|::buffer_close(move entries_buf);
+                        DirScanOutcome::Failed
+                    },
+                    true -> {
+                        let entry_name: @[u8] = @entry.name[0..len];
+                        let skip: bool = |buf|::bytes_equal(entry_name, ".") || |buf|::bytes_equal(entry_name, "..");
+                        transition skip {
+                            true -> blocks? scan_loop(directory, move entries_buf, move names_buf),
+                            false -> {
+                                let name_start: u64 = names_buf.length;
+                                transition |buf|::buffer_push_slice(move names_buf, entry_name) {
+                                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                        |buf|::buffer_close(move kept_buffer);
+                                        |buf|::buffer_close(move entries_buf);
+                                        DirScanOutcome::Failed
+                                    },
+                                    |buf|::BufferGrowOutcome::Ok { buffer as next_names } -> {
+                                        transition dir_entry_push(move entries_buf, name_start, len, entry.is_dir, entry.is_file) {
+                                            |buf|::BufferGrowOutcome::Failed { buffer as kept_entries } -> {
+                                                |buf|::buffer_close(move next_names);
+                                                |buf|::buffer_close(move kept_entries);
+                                                DirScanOutcome::Failed
+                                            },
+                                            |buf|::BufferGrowOutcome::Ok { buffer as next_entries } ->
+                                                blocks? scan_loop(directory, move next_entries, move next_names)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_all_suite_entries_matched(
+        entries: @|buf|::ByteBuffer
+    ) -> bool
+        reaches none {
+        let count: u64 = dir_entry_count(entries);
+        check_loop(entries, count, 0u64)
+
+        machine check_loop(
+            entries: @|buf|::ByteBuffer,
+            count: u64,
+            index: u64
+        ) -> bool
+            requires index <= count
+            terminates by count - index
+            reaches none {
+            transition index < count {
+                false -> true,
+                true -> {
+                    let rec: DirEntryRecord = dir_entry_get(entries, index);
+                    match rec.matched {
+                        true -> check_loop(entries, count, index + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+
+    machine process_manifest_rows(
+        root: @[u8],
+        suite_dir: @[u8],
+        default_role: u32,
+        manifest: @[u8],
+        cursor: u64,
+        row_count: u64,
+        entries: @mutable |buf|::ByteBuffer,
+        dir_names: @[u8],
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder
+    ) -> LoadSuiteOutcome
+        requires cursor <= manifest.length
+        terminates?
+        blocks?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort {
+        transition cursor < manifest.length {
+            false -> {
+                |wire|::encoder_close(move encoder);
+                transition row_count > 0u64 {
+                    true -> LoadSuiteOutcome::Ok { store: move store },
+                    false -> LoadSuiteOutcome::Failed { store: move store }
+                }
+            },
+            true -> {
+                let line_end: u64 = |run|::find_line_end(manifest, cursor);
+                let trimmed_end: u64 = match line_end > cursor && manifest[line_end - 1u64] == 13u8 {
+                    true -> line_end - 1u64,
+                    false -> line_end
+                };
+                let next_cursor: u64 = match line_end < manifest.length {
+                    true -> line_end + 1u64,
+                    false -> line_end
+                };
+                let row: @[u8] = @manifest[cursor..trimmed_end];
+                transition row.length == 0u64 {
+                    true -> {
+                        |wire|::encoder_close(move encoder);
+                        LoadSuiteOutcome::Failed { store: move store }
+                    },
+                    false -> {
+                        let row_res: LoadRowOutcome = blocks? handle_row(root, suite_dir, default_role, row, entries, dir_names, move store, move encoder);
+                        transition row_res {
+                            LoadRowOutcome::Failed { store as kept_store } -> LoadSuiteOutcome::Failed { store: move kept_store },
+                            LoadRowOutcome::Ok { store as next_store, encoder as next_enc } ->
+                                match row_count < 1000000000u64 {
+                                    false -> {
+                                        |wire|::encoder_close(move next_enc);
+                                        LoadSuiteOutcome::Failed { store: move next_store }
+                                    },
+                                    true ->
+                                        blocks? process_manifest_rows(
+                                            root,
+                                            suite_dir,
+                                            default_role,
+                                            manifest,
+                                            next_cursor,
+                                            row_count + 1u64,
+                                            entries,
+                                            dir_names,
+                                            move next_store,
+                                            move next_enc
+                                        )
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine handle_row(
+        root: @[u8],
+        suite_dir: @[u8],
+        default_role: u32,
+        row: @[u8],
+        entries: @mutable |buf|::ByteBuffer,
+        dir_names: @[u8],
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder
+    ) -> LoadRowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort {
+        let tab1: u64 = |run|::find_tab(row, 0u64);
+        transition tab1 < row.length {
+            false -> {
+                |wire|::encoder_close(move encoder);
+                LoadRowOutcome::Failed { store: move store }
+            },
+            true -> {
+                let name: @[u8] = @row[0..tab1];
+                let col2_start: u64 = tab1 + 1u64;
+                let tab2: u64 = |run|::find_tab(row, col2_start);
+                transition tab2 < row.length {
+                    false -> {
+                        |wire|::encoder_close(move encoder);
+                        LoadRowOutcome::Failed { store: move store }
+                    },
+                    true -> {
+                        let outcome_str: @[u8] = @row[col2_start..tab2];
+                        let col3_start: u64 = tab2 + 1u64;
+                        let tab3: u64 = |run|::find_tab(row, col3_start);
+                        let status_str: @[u8] = @row[col3_start..tab3];
+                        let is_exit: bool = |buf|::bytes_equal(outcome_str, "exit");
+                        let is_refuse: bool = |buf|::bytes_equal(outcome_str, "refuse");
+                        let valid_name: bool = |run|::is_valid_case_name(name);
+                        let status_parsed: |buf|::ParseI32Outcome = |buf|::parse_i32(status_str);
+                        transition (is_exit || is_refuse) && valid_name {
+                            false -> {
+                                |wire|::encoder_close(move encoder);
+                                LoadRowOutcome::Failed { store: move store }
+                            },
+                            true ->
+                                match status_parsed {
+                                    |buf|::ParseI32Outcome::Invalid -> {
+                                        |wire|::encoder_close(move encoder);
+                                        LoadRowOutcome::Failed { store: move store }
+                                    },
+                                    |buf|::ParseI32Outcome::Ok { value as status_code } -> {
+                                        transition tab3 < row.length {
+                                            false ->
+                                                blocks? load_and_encode_case(
+                                                    root,
+                                                    suite_dir,
+                                                    default_role,
+                                                    name,
+                                                    is_exit,
+                                                    status_code,
+                                                    false,
+                                                    0u64,
+                                                    @row[0..0],
+                                                    entries,
+                                                    dir_names,
+                                                    move store,
+                                                    move encoder
+                                                ),
+                                            true -> {
+                                                let col4_start: u64 = tab3 + 1u64;
+                                                let tab4: u64 = |run|::find_tab(row, col4_start);
+                                                transition is_refuse && tab4 < row.length {
+                                                    false -> {
+                                                        |wire|::encoder_close(move encoder);
+                                                        LoadRowOutcome::Failed { store: move store }
+                                                    },
+                                                    true -> {
+                                                        let col5_start: u64 = tab4 + 1u64;
+                                                        let tab5: u64 = |run|::find_tab(row, col5_start);
+                                                        transition tab5 == row.length && col5_start < tab5 {
+                                                            false -> {
+                                                                |wire|::encoder_close(move encoder);
+                                                                LoadRowOutcome::Failed { store: move store }
+                                                            },
+                                                            true -> {
+                                                                transition |buf|::parse_u64(@row[col4_start..tab4]) {
+                                                                    |buf|::ParseU64Outcome::Invalid -> {
+                                                                        |wire|::encoder_close(move encoder);
+                                                                        LoadRowOutcome::Failed { store: move store }
+                                                                    },
+                                                                    |buf|::ParseU64Outcome::Ok { value as unit_index } ->
+                                                                        blocks? load_and_encode_case(
+                                                                            root,
+                                                                            suite_dir,
+                                                                            default_role,
+                                                                            name,
+                                                                            is_exit,
+                                                                            status_code,
+                                                                            true,
+                                                                            unit_index,
+                                                                            @row[col5_start..tab5],
+                                                                            entries,
+                                                                            dir_names,
+                                                                            move store,
+                                                                            move encoder
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine match_case_in_inventory(
+        entries: @mutable |buf|::ByteBuffer,
+        dir_names: @[u8],
+        name: @[u8]
+    ) -> u8
+        reaches none {
+        let count: u64 = dir_entry_count(entries);
+        find_matches(entries, count, dir_names, name, 0u64, 0u8, 0u64)
+
+        machine find_matches(
+            entries: @mutable |buf|::ByteBuffer,
+            count: u64,
+            dir_names: @[u8],
+            name: @[u8],
+            index: u64,
+            found_kind: u8,
+            found_slot: u64
+        ) -> u8
+            requires index <= count
+            terminates by count - index
+            reaches none {
+            transition index < count {
+                false ->
+                    match found_kind != 0u8 && found_slot < count {
+                        false -> 0u8,
+                        true -> {
+                            dir_entry_mark_matched(entries, found_slot);
+                            found_kind
+                        }
+                    },
+                true -> {
+                    let rec: DirEntryRecord = dir_entry_get(entries, index);
+                    transition rec.name_start <= dir_names.length && rec.name_len <= dir_names.length - rec.name_start {
+                        false -> 0u8,
+                        true -> {
+                            let entry_name: @[u8] = @dir_names[rec.name_start..rec.name_start + rec.name_len];
+                            match |buf|::bytes_equal(entry_name, "cases.tsv") || |buf|::bytes_equal(entry_name, "packages.json") {
+                                true -> {
+                                    dir_entry_mark_matched(entries, index);
+                                    find_matches(entries, count, dir_names, name, index + 1u64, found_kind, found_slot)
+                                },
+                                false -> {
+                                    let is_match_dir: bool = rec.is_dir && |buf|::bytes_equal(entry_name, name);
+                                    let is_match_file: bool = !rec.is_dir && rec.name_len >= 4u64 && rec.name_len - 4u64 == name.length && |buf|::bytes_starts_with(
+                                        entry_name,
+                                        name
+                                    ) && |buf|::bytes_ends_with(entry_name, ".omg");
+                                    let kind_here: u8 = match is_match_dir {
+                                        true -> 2u8,
+                                        false ->
+                                            match is_match_file {
+                                                true -> 1u8,
+                                                false -> 0u8
+                                            }
+                                    };
+                                    transition kind_here == 0u8 {
+                                        true -> {
+                                            match !rec.is_dir && !|buf|::bytes_ends_with(entry_name, ".omg") {
+                                                true -> {
+                                                    dir_entry_mark_matched(entries, index);
+                                                },
+                                                false -> {}
+                                            };
+                                            find_matches(entries, count, dir_names, name, index + 1u64, found_kind, found_slot)
+                                        },
+                                        false ->
+                                            match rec.matched || found_kind != 0u8 {
+                                                true -> 0u8,
+                                                false -> find_matches(entries, count, dir_names, name, index + 1u64, kind_here, index)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine load_and_encode_case(
+        root: @[u8],
+        suite_dir: @[u8],
+        default_role: u32,
+        name: @[u8],
+        is_exit: bool,
+        status_code: i32,
+        has_loc: bool,
+        loc_unit: u64,
+        loc_text: @[u8],
+        entries: @mutable |buf|::ByteBuffer,
+        dir_names: @[u8],
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder
+    ) -> LoadRowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort {
+        let match_kind: u8 = match_case_in_inventory(entries, dir_names, name);
+        transition match_kind == 0u8 {
+            true -> {
+                |wire|::encoder_close(move encoder);
+                LoadRowOutcome::Failed { store: move store }
+            },
+            false -> {
+                mutable active_enc: |wire|::PacketEncoder = move encoder;
+                |wire|::encoder_reset(@mutable active_enc);
+                transition match_kind == 1u8 {
+                    true ->
+                        blocks? load_single_file_case(
+                            suite_dir,
+                            default_role,
+                            name,
+                            is_exit,
+                            status_code,
+                            has_loc,
+                            loc_unit,
+                            loc_text,
+                            move store,
+                            move active_enc
+                        ),
+                    false ->
+                        blocks? load_directory_case(
+                            root,
+                            suite_dir,
+                            default_role,
+                            name,
+                            is_exit,
+                            status_code,
+                            has_loc,
+                            loc_unit,
+                            loc_text,
+                            move store,
+                            move active_enc
+                        )
+                }
+            }
+        }
+    }
+
+    machine load_single_file_case(
+        suite_dir: @[u8],
+        default_role: u32,
+        name: @[u8],
+        is_exit: bool,
+        status_code: i32,
+        has_loc: bool,
+        loc_unit: u64,
+        loc_text: @[u8],
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder
+    ) -> LoadRowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort {
+        let file_res: |src|::ReadFileOutcome = blocks? read_joined_with_suffix(suite_dir, name, ".omg");
+        transition file_res {
+            |src|::ReadFileOutcome::Failed { buffer as kept_buffer } -> {
+                |buf|::buffer_close(move kept_buffer);
+                |wire|::encoder_close(move encoder);
+                LoadRowOutcome::Failed { store: move store }
+            },
+            |src|::ReadFileOutcome::Ok { buffer as src_buf } -> {
+                transition |wire|::encoder_add_package(move encoder, "app", default_role) {
+                    |wire|::AddRowOutcome::Failed { encoder as kept_encoder } -> {
+                        |buf|::buffer_close(move src_buf);
+                        |wire|::encoder_close(move kept_encoder);
+                        LoadRowOutcome::Failed { store: move store }
+                    },
+                    |wire|::AddRowOutcome::Ok { encoder as enc_with_pkg, index as _ } -> {
+                        let src_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@src_buf.run);
+                        transition src_buf.length <= src_raw.length {
+                            false -> {
+                                |buf|::buffer_close(move src_buf);
+                                |wire|::encoder_close(move enc_with_pkg);
+                                LoadRowOutcome::Failed { store: move store }
+                            },
+                            true -> {
+                                let unit_res: |wire|::AddRowOutcome = |wire|::encoder_add_unit(move enc_with_pkg, 0u32, @src_raw[0..src_buf.length], "main.omg");
+                                |buf|::buffer_close(move src_buf);
+                                transition unit_res {
+                                    |wire|::AddRowOutcome::Failed { encoder as kept_encoder } -> {
+                                        |wire|::encoder_close(move kept_encoder);
+                                        LoadRowOutcome::Failed { store: move store }
+                                    },
+                                    |wire|::AddRowOutcome::Ok { encoder as enc_with_unit, index as _ } ->
+                                        finish_encoded_case(name, is_exit, status_code, has_loc, loc_unit, loc_text, 0u32, move store, move enc_with_unit)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_joined_with_suffix(
+        dir: @[u8],
+        name: @[u8],
+        suffix: @[u8]
+    ) -> |src|::ReadFileOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition |buf|::buffer_open(4096u64) {
+            |buf|::BufferOpenOutcome::Failed -> {
+                crash Trap;
+            },
+            |buf|::BufferOpenOutcome::Ok { buffer as path_buf } -> {
+                transition |src|::join_path(dir, name, move path_buf) {
+                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |src|::ReadFileOutcome::Failed { buffer: move kept_buffer },
+                    |buf|::BufferGrowOutcome::Ok { buffer as path_with_name } ->
+                        match |buf|::buffer_push_slice(move path_with_name, suffix) {
+                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |src|::ReadFileOutcome::Failed { buffer: move kept_buffer },
+                            |buf|::BufferGrowOutcome::Ok { buffer as full_path } -> {
+                                transition |buf|::buffer_open(8192u64) {
+                                    |buf|::BufferOpenOutcome::Failed -> |src|::ReadFileOutcome::Failed { buffer: move full_path },
+                                    |buf|::BufferOpenOutcome::Ok { buffer as out_buf } -> {
+                                        let full_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_path.run);
+                                        transition full_path.length <= full_raw.length {
+                                            false -> {
+                                                |buf|::buffer_close(move out_buf);
+                                                |src|::ReadFileOutcome::Failed { buffer: move full_path }
+                                            },
+                                            true -> {
+                                                let res: |src|::ReadFileOutcome = blocks? |src|::read_host_file(@full_raw[0..full_path.length], move out_buf);
+                                                |buf|::buffer_close(move full_path);
+                                                res
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine load_directory_case(
+        root: @[u8],
+        suite_dir: @[u8],
+        default_role: u32,
+        name: @[u8],
+        is_exit: bool,
+        status_code: i32,
+        has_loc: bool,
+        loc_unit: u64,
+        loc_text: @[u8],
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder
+    ) -> LoadRowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort {
+        transition |buf|::buffer_open(4096u64) {
+            |buf|::BufferOpenOutcome::Failed -> {
+                |wire|::encoder_close(move encoder);
+                LoadRowOutcome::Failed { store: move store }
+            },
+            |buf|::BufferOpenOutcome::Ok { buffer as c_buf } -> {
+                transition |src|::join_path(suite_dir, name, move c_buf) {
+                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                        |buf|::buffer_close(move kept_buffer);
+                        |wire|::encoder_close(move encoder);
+                        LoadRowOutcome::Failed { store: move store }
+                    },
+                    |buf|::BufferGrowOutcome::Ok { buffer as case_dir_buf } -> {
+                        let case_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@case_dir_buf.run);
+                        transition case_dir_buf.length <= case_raw.length {
+                            false -> {
+                                |buf|::buffer_close(move case_dir_buf);
+                                |wire|::encoder_close(move encoder);
+                                LoadRowOutcome::Failed { store: move store }
+                            },
+                            true -> {
+                                let res: LoadRowOutcome = blocks? load_case_dir_inner(
+                                    root,
+                                    suite_dir,
+                                    @case_raw[0..case_dir_buf.length],
+                                    default_role,
+                                    name,
+                                    is_exit,
+                                    status_code,
+                                    has_loc,
+                                    loc_unit,
+                                    loc_text,
+                                    move store,
+                                    move encoder
+                                );
+                                |buf|::buffer_close(move case_dir_buf);
+                                res
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine load_case_dir_inner(
+        root: @[u8],
+        suite_dir: @[u8],
+        case_dir: @[u8],
+        default_role: u32,
+        name: @[u8],
+        is_exit: bool,
+        status_code: i32,
+        has_loc: bool,
+        loc_unit: u64,
+        loc_text: @[u8],
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder
+    ) -> LoadRowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort {
+        let child_manifest: |src|::ReadFileOutcome = blocks? read_joined_with_suffix(case_dir, "packages.json", "");
+        transition child_manifest {
+            |src|::ReadFileOutcome::Ok { buffer as json_buf } -> {
+                let json_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@json_buf.run);
+                transition json_buf.length <= json_raw.length {
+                    false -> {
+                        |buf|::buffer_close(move json_buf);
+                        |wire|::encoder_close(move encoder);
+                        LoadRowOutcome::Failed { store: move store }
+                    },
+                    true -> {
+                        let pop: |pj|::PopulateOutcome = blocks? |pj|::load_packages_json_into_encoder(
+                            root,
+                            case_dir,
+                            @json_raw[0..json_buf.length],
+                            move encoder
+                        );
+                        |buf|::buffer_close(move json_buf);
+                        transition pop {
+                            |pj|::PopulateOutcome::Failed { encoder as kept_encoder } -> {
+                                |wire|::encoder_close(move kept_encoder);
+                                LoadRowOutcome::Failed { store: move store }
+                            },
+                            |pj|::PopulateOutcome::Ok { encoder as ready_enc, entry_unit } ->
+                                finish_encoded_case(name, is_exit, status_code, has_loc, loc_unit, loc_text, entry_unit, move store, move ready_enc)
+                        }
+                    }
+                }
+            },
+            |src|::ReadFileOutcome::Failed { buffer as kept_child_path } -> {
+                |buf|::buffer_close(move kept_child_path);
+                let parent_manifest: |src|::ReadFileOutcome = blocks? read_joined_with_suffix(suite_dir, "packages.json", "");
+                transition parent_manifest {
+                    |src|::ReadFileOutcome::Ok { buffer as json_buf } -> {
+                        let json_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@json_buf.run);
+                        transition json_buf.length <= json_raw.length {
+                            false -> {
+                                |buf|::buffer_close(move json_buf);
+                                |wire|::encoder_close(move encoder);
+                                LoadRowOutcome::Failed { store: move store }
+                            },
+                            true -> {
+                                let pop: |pj|::PopulateOutcome = blocks? |pj|::load_packages_json_into_encoder(
+                                    root,
+                                    case_dir,
+                                    @json_raw[0..json_buf.length],
+                                    move encoder
+                                );
+                                |buf|::buffer_close(move json_buf);
+                                transition pop {
+                                    |pj|::PopulateOutcome::Failed { encoder as kept_encoder } -> {
+                                        |wire|::encoder_close(move kept_encoder);
+                                        LoadRowOutcome::Failed { store: move store }
+                                    },
+                                    |pj|::PopulateOutcome::Ok { encoder as ready_enc, entry_unit } ->
+                                        finish_encoded_case(name, is_exit, status_code, has_loc, loc_unit, loc_text, entry_unit, move store, move ready_enc)
+                                }
+                            }
+                        }
+                    },
+                    |src|::ReadFileOutcome::Failed { buffer as kept_parent_path } -> {
+                        |buf|::buffer_close(move kept_parent_path);
+                        blocks? load_plain_dir_case(case_dir, default_role, name, is_exit, status_code, has_loc, loc_unit, loc_text, move store, move encoder)
+                    }
+                }
+            }
+        }
+    }
+
+    machine load_plain_dir_case(
+        case_dir: @[u8],
+        default_role: u32,
+        name: @[u8],
+        is_exit: bool,
+        status_code: i32,
+        has_loc: bool,
+        loc_unit: u64,
+        loc_text: @[u8],
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder
+    ) -> LoadRowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? scan_directory(case_dir) {
+            DirScanOutcome::Failed -> {
+                |wire|::encoder_close(move encoder);
+                LoadRowOutcome::Failed { store: move store }
+            },
+            DirScanOutcome::Ok { entries as c_entries, names as c_names } -> {
+                mutable entries_buffer: |buf|::ByteBuffer = move c_entries;
+                let c_names_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@c_names.run);
+                transition c_names.length <= c_names_raw.length {
+                    false -> {
+                        |buf|::buffer_close(move c_names);
+                        |buf|::buffer_close(move entries_buffer);
+                        |wire|::encoder_close(move encoder);
+                        LoadRowOutcome::Failed { store: move store }
+                    },
+                    true -> {
+                        let c_names_slice: @[u8] = @c_names_raw[0..c_names.length];
+                        let main_found: bool = validate_and_sort_plain_dir(@mutable entries_buffer, c_names_slice);
+                        transition main_found {
+                            false -> {
+                                |buf|::buffer_close(move c_names);
+                                |buf|::buffer_close(move entries_buffer);
+                                |wire|::encoder_close(move encoder);
+                                LoadRowOutcome::Failed { store: move store }
+                            },
+                            true -> {
+                                transition |wire|::encoder_add_package(move encoder, "app", default_role) {
+                                    |wire|::AddRowOutcome::Failed { encoder as kept_encoder } -> {
+                                        |buf|::buffer_close(move c_names);
+                                        |buf|::buffer_close(move entries_buffer);
+                                        |wire|::encoder_close(move kept_encoder);
+                                        LoadRowOutcome::Failed { store: move store }
+                                    },
+                                    |wire|::AddRowOutcome::Ok { encoder as enc_with_pkg, index as _ } -> {
+                                        let loaded: LoadRowOutcome = blocks? add_plain_dir_units(
+                                            case_dir,
+                                            name,
+                                            is_exit,
+                                            status_code,
+                                            has_loc,
+                                            loc_unit,
+                                            loc_text,
+                                            @entries_buffer,
+                                            c_names_slice,
+                                            0u64,
+                                            move store,
+                                            move enc_with_pkg
+                                        );
+                                        |buf|::buffer_close(move c_names);
+                                        |buf|::buffer_close(move entries_buffer);
+                                        loaded
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_and_sort_plain_dir(
+        entries: @mutable |buf|::ByteBuffer,
+        c_names: @[u8]
+    ) -> bool
+        reaches none {
+        let count: u64 = dir_entry_count(entries);
+        let ok: bool = check_all_omg(entries, c_names, count, 0u64, false);
+        match ok {
+            true -> {
+                sort_dir_entries(entries, c_names, count);
+                true
+            },
+            false -> false
+        }
+
+        machine check_all_omg(
+            entries: @|buf|::ByteBuffer,
+            c_names: @[u8],
+            count: u64,
+            index: u64,
+            saw_main: bool
+        ) -> bool
+            requires index <= count
+            terminates by count - index
+            reaches none {
+            transition index < count {
+                false -> saw_main,
+                true -> {
+                    let rec: DirEntryRecord = dir_entry_get(entries, index);
+                    transition rec.name_start <= c_names.length && rec.name_len <= c_names.length - rec.name_start {
+                        false -> false,
+                        true -> {
+                            let entry_name: @[u8] = @c_names[rec.name_start..rec.name_start + rec.name_len];
+                            transition !rec.is_dir && |buf|::bytes_ends_with(entry_name, ".omg") {
+                                false -> false,
+                                true -> {
+                                    let is_main: bool = |buf|::bytes_equal(entry_name, "main.omg");
+                                    check_all_omg(entries, c_names, count, index + 1u64, saw_main || is_main)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine sort_dir_entries(
+            entries: @mutable |buf|::ByteBuffer,
+            c_names: @[u8],
+            count: u64
+        )
+            terminates?
+            reaches none {
+            outer_loop(entries, c_names, count, 0u64);
+
+            machine outer_loop(
+                entries: @mutable |buf|::ByteBuffer,
+                c_names: @[u8],
+                count: u64,
+                slot: u64
+            )
+                requires slot <= count
+                terminates by count - slot
+                reaches none {
+                transition slot < count {
+                    false -> {},
+                    true -> {
+                        inner_loop(entries, c_names, count, slot, slot + 1u64);
+                        outer_loop(entries, c_names, count, slot + 1u64)
+                    }
+                }
+            }
+
+            machine inner_loop(
+                entries: @mutable |buf|::ByteBuffer,
+                c_names: @[u8],
+                count: u64,
+                slot: u64,
+                other: u64
+            )
+                requires slot < count && other <= count
+                terminates by count - other
+                reaches none {
+                transition other < count {
+                    false -> {},
+                    true -> {
+                        let left_entry: DirEntryRecord = dir_entry_get(entries, slot);
+                        let right_entry: DirEntryRecord = dir_entry_get(entries, other);
+                        match left_entry.name_start <= c_names.length && left_entry.name_len <= c_names.length - left_entry.name_start && right_entry.name_start <= c_names.length
+                                && right_entry.name_len <= c_names.length - right_entry.name_start {
+                            false -> {},
+                            true -> {
+                                let left_name: @[u8] = @c_names[left_entry.name_start..left_entry.name_start + left_entry.name_len];
+                                let right_name: @[u8] = @c_names[right_entry.name_start..right_entry.name_start + right_entry.name_len];
+                                let swap: bool = match |buf|::bytes_equal(right_name, "main.omg") {
+                                    true -> !|buf|::bytes_equal(left_name, "main.omg"),
+                                    false -> !|buf|::bytes_equal(left_name, "main.omg") && |buf|::bytes_compare(right_name, left_name) < 0i32
+                                };
+                                match swap {
+                                    true -> {
+                                        dir_entry_write(entries, slot, right_entry);
+                                        dir_entry_write(entries, other, left_entry);
+                                    },
+                                    false -> {}
+                                };
+                            }
+                        };
+                        inner_loop(entries, c_names, count, slot, other + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine add_plain_dir_units(
+        case_dir: @[u8],
+        name: @[u8],
+        is_exit: bool,
+        status_code: i32,
+        has_loc: bool,
+        loc_unit: u64,
+        loc_text: @[u8],
+        entries: @|buf|::ByteBuffer,
+        c_names: @[u8],
+        unit_slot: u64,
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder
+    ) -> LoadRowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort {
+        let count: u64 = dir_entry_count(entries);
+        transition unit_slot < count {
+            false -> finish_encoded_case(name, is_exit, status_code, has_loc, loc_unit, loc_text, 0u32, move store, move encoder),
+            true -> {
+                let rec: DirEntryRecord = dir_entry_get(entries, unit_slot);
+                transition rec.name_start <= c_names.length && rec.name_len <= c_names.length - rec.name_start {
+                    false -> {
+                        |wire|::encoder_close(move encoder);
+                        LoadRowOutcome::Failed { store: move store }
+                    },
+                    true -> {
+                        let fname: @[u8] = @c_names[rec.name_start..rec.name_start + rec.name_len];
+                        let read_res: |src|::ReadFileOutcome = blocks? read_joined_with_suffix(case_dir, fname, "");
+                        transition read_res {
+                            |src|::ReadFileOutcome::Failed { buffer as kept_buffer } -> {
+                                |buf|::buffer_close(move kept_buffer);
+                                |wire|::encoder_close(move encoder);
+                                LoadRowOutcome::Failed { store: move store }
+                            },
+                            |src|::ReadFileOutcome::Ok { buffer as ubuf } -> {
+                                let u_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ubuf.run);
+                                transition ubuf.length <= u_raw.length {
+                                    false -> {
+                                        |buf|::buffer_close(move ubuf);
+                                        |wire|::encoder_close(move encoder);
+                                        LoadRowOutcome::Failed { store: move store }
+                                    },
+                                    true -> {
+                                        let add_u: |wire|::AddRowOutcome = |wire|::encoder_add_unit(move encoder, 0u32, @u_raw[0..ubuf.length], fname);
+                                        |buf|::buffer_close(move ubuf);
+                                        transition add_u {
+                                            |wire|::AddRowOutcome::Failed { encoder as kept_encoder } -> {
+                                                |wire|::encoder_close(move kept_encoder);
+                                                LoadRowOutcome::Failed { store: move store }
+                                            },
+                                            |wire|::AddRowOutcome::Ok { encoder as next_enc, index as _ } ->
+                                                blocks? add_plain_dir_units(
+                                                    case_dir,
+                                                    name,
+                                                    is_exit,
+                                                    status_code,
+                                                    has_loc,
+                                                    loc_unit,
+                                                    loc_text,
+                                                    entries,
+                                                    c_names,
+                                                    unit_slot + 1u64,
+                                                    move store,
+                                                    move next_enc
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_encoded_case(
+        name: @[u8],
+        is_exit: bool,
+        status_code: i32,
+        has_loc: bool,
+        loc_unit: u64,
+        loc_text: @[u8],
+        entry_unit: u32,
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder
+    ) -> LoadRowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |wire|::encoder_encode(move encoder, entry_unit, "main") {
+            |wire|::EncodeOutcome::Failed { encoder as kept_encoder } -> {
+                |wire|::encoder_close(move kept_encoder);
+                LoadRowOutcome::Failed { store: move store }
+            },
+            |wire|::EncodeOutcome::Ok { encoder as ready } -> {
+                mutable loc_ok: bool = true;
+                mutable resolved_coord: u32 = 0u32;
+                match has_loc {
+                    true -> {
+                        let u_count: u64 = |wire|::encoder_unit_count(@ready);
+                        match loc_unit < u_count {
+                            false -> {
+                                loc_ok = false;
+                            },
+                            true -> {
+                                let staged_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.staged.run);
+                                let uspan: |wire|::UnitDataSpan = |wire|::encoder_unit_data_span(@ready, loc_unit);
+                                match uspan.ok && ready.staged.length <= staged_raw.length && uspan.start <= ready.staged.length && uspan.len <= ready.staged.length - uspan.start {
+                                    false -> {
+                                        loc_ok = false;
+                                    },
+                                    true -> {
+                                        let u_bytes: @[u8] = @staged_raw[uspan.start..uspan.start + uspan.len];
+                                        let row_start: u32 = |wire|::encoder_unit_data_start(@ready, loc_unit);
+                                        mutable rel_off: u64 = 0u64;
+                                        mutable found_off: bool = false;
+                                        match loc_text.length > 1u64 && loc_text[0] == 64u8 {
+                                            true ->
+                                                match |buf|::parse_u64(@loc_text[1..loc_text.length]) {
+                                                    |buf|::ParseU64Outcome::Ok { value } -> {
+                                                        match value <= u_bytes.length {
+                                                            true -> {
+                                                                rel_off = value;
+                                                                found_off = true;
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                    },
+                                                    |buf|::ParseU64Outcome::Invalid -> {}
+                                                },
+                                            false -> {}
+                                        };
+                                        match !found_off {
+                                            true ->
+                                                match |buf|::bytes_find_from(u_bytes, loc_text, 0u64) {
+                                                    |buf|::FindOutcome::Found { offset } -> {
+                                                        rel_off = offset;
+                                                        found_off = true;
+                                                    },
+                                                    |buf|::FindOutcome::Missing -> {}
+                                                },
+                                            false -> {}
+                                        };
+                                        match found_off && rel_off <= 4294967295u64 && (row_start as u64) + rel_off <= 4294967295u64 {
+                                            true -> {
+                                                resolved_coord = row_start + (rel_off as u32);
+                                            },
+                                            false -> {
+                                                loc_ok = false;
+                                            }
+                                        };
+                                    }
+                                };
+                            }
+                        };
+                    },
+                    false -> {}
+                };
+                transition !loc_ok {
+                    true -> {
+                        |wire|::encoder_close(move ready);
+                        LoadRowOutcome::Failed { store: move store }
+                    },
+                    false -> {
+                        let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+                        transition ready.packet.length <= pkt_raw.length {
+                            false -> {
+                                |wire|::encoder_close(move ready);
+                                LoadRowOutcome::Failed { store: move store }
+                            },
+                            true -> {
+                                let pkt: @[u8] = @pkt_raw[0..ready.packet.length];
+                                transition is_exit {
+                                    true -> finish_store_add(|run|::case_store_add_exit(move store, name, pkt, status_code), move ready),
+                                    false ->
+                                        match has_loc {
+                                            true ->
+                                                finish_store_add(
+                                                    |run|::case_store_add_refuse_coord(move store, name, pkt, status_code, resolved_coord),
+                                                    move ready
+                                                ),
+                                            false -> finish_store_add(|run|::case_store_add_refuse_status(move store, name, pkt, status_code), move ready)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine finish_store_add(
+            add_outcome: |run|::StoreAddOutcome,
+            ready: |wire|::PacketEncoder
+        ) -> LoadRowOutcome
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition add_outcome {
+                |run|::StoreAddOutcome::Failed { store as kept_store } -> {
+                    |wire|::encoder_close(move ready);
+                    LoadRowOutcome::Failed { store: move kept_store }
+                },
+                |run|::StoreAddOutcome::Ok { store as next_store } -> LoadRowOutcome::Ok { store: move next_store, encoder: move ready }
+            }
+        }
+    }
+}

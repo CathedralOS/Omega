@@ -1,0 +1,51 @@
+machine bump(buf: @mutable [u64]) -> u64
+    requires buf.length >= 1u64
+{
+    buf[0u64] = buf[0u64] +% 1u64;
+    buf[0u64]
+}
+machine multi_wildcard(buf: @mutable [u64]) -> u64
+    requires buf.length >= 1u64
+{
+    let _: u64 = bump(buf);
+    let _: u64 = bump(buf);
+    let _: u64 = bump(buf);
+    buf[0u64]
+}
+machine read_span(bytes: @[u8], offset: u64, width: u64) -> u64
+    requires offset <= bytes.length
+    requires width <= bytes.length - offset
+{
+    offset + width
+}
+machine call_full_subrange(bytes: @mutable [u8], offset: u64, width: u64) -> u64 {
+    match bytes.length < width || offset > bytes.length - width {
+        true -> 0u64,
+        false -> read_span(bytes[..], offset, width)
+    }
+}
+machine merge_pick(a: @[u8], ai: u64, b: @[u8], bi: u64) -> u8
+    requires ai <= a.length
+    requires bi <= b.length
+{
+    match ai == a.length && bi == b.length {
+        true -> 0u8,
+        false -> match ai == a.length {
+            true -> b[bi],
+            false -> a[ai]
+        }
+    }
+}
+machine main() -> u8 {
+    mutable nums: [u64; 1] = [0u64];
+    mutable raw: [u8; 8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8];
+    let a: [u8; 2] = [10u8, 20u8];
+    let b: [u8; 2] = [30u8, 36u8];
+    let r1: u64 = multi_wildcard(@mutable nums[..]);
+    let r2: u64 = call_full_subrange(@mutable raw[..], 3u64, 4u64);
+    let r3: u8 = merge_pick(@a[..], 2u64, @b[..], 1u64);
+    match r1 == 3u64 && r2 == 7u64 && r3 == 36u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

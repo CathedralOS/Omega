@@ -1,0 +1,21 @@
+const LOW_FLOOR: u64 = 18446744070709551614u64;
+const MAX_U64: u64 = 18446744073709551615u64;
+const CAP: u64 = 3000000000u64;
+machine main() -> u8 { 42u8 }
+machine sat_add_u64(a: u64, b: u64) -> u64
+    ensures result >= a
+{
+    match b > MAX_U64 - a { true -> MAX_U64, false -> a + b }
+}
+machine need_cap(d: u64) -> u64
+    requires d <= CAP
+{ d }
+machine bad(x: u64) -> u64 {
+    match x >= LOW_FLOOR {
+        true -> {
+            let y: u64 = sat_add_u64(x, 1u64);
+            need_cap(MAX_U64 - y)
+        },
+        false -> 0u64
+    }
+}

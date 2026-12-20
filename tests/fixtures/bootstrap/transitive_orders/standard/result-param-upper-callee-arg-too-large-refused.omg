@@ -1,0 +1,13 @@
+
+machine helper(k: u64) -> u64
+    ensures result <= k
+{
+    k
+}
+machine bad(n: u64, m: u64) -> u64
+    requires n <= m
+    ensures result <= n
+{
+    helper(m)
+}
+machine main() -> u8 { let _: u64 = bad(1u64, 5u64); 0 }

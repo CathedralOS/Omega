@@ -1,0 +1,3 @@
+machine need_le(a: @[u8], b: @[u8]) -> u8 requires a.length <= b.length { 42 }
+machine bad(s: @[u8], pref: @[u8]) -> u8 { need_le(pref, s) }
+machine main() -> u8 { bad("abcd", "ab") }

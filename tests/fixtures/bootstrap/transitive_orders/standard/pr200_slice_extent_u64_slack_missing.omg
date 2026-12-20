@@ -1,0 +1,20 @@
+
+machine collect_step_bad(
+    methods: @[u64],
+    method_index: u64,
+    out_r: @mutable [u64],
+    raw_end: u64
+) -> u64
+    requires out_r.length >= 1u64
+    requires method_index <= methods.length
+    requires raw_end >= 1u64 && raw_end - 1u64 <= method_index
+    terminates by methods.length - method_index {
+    transition method_index < methods.length {
+        false -> raw_end,
+        true -> collect_step_bad(methods, method_index + 1u64, out_r, raw_end)
+    }
+}
+
+public machine main() -> u8 {
+    42u8
+}

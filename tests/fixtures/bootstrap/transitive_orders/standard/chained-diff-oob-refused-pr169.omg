@@ -1,0 +1,16 @@
+
+machine bad_copy(bytes: @[u8], start_offset: u64) -> u8
+    requires start_offset <= bytes.length
+{
+    transition 68u64 <= bytes.length - start_offset && start_offset <= 1000000u64 {
+        false -> 0u8,
+        true -> {
+            let c_start: u64 = start_offset + 8u64;
+            let c_end: u64 = c_start + 61u64;
+            let sub: @[u8] = @bytes[c_start..c_end];
+            sub[0]
+        }
+    }
+}
+
+public machine main() -> u8 { 0u8 }

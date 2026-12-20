@@ -1,0 +1,14 @@
+
+const MAX_SPEC_ARGS: u64 = 64u64;
+const UNSELECTED_SLOT: u32 = 4294967295u32;
+
+machine link_entry(entry_id: u32, slot: u32) -> u32
+    requires entry_id > 0u32 && entry_id <= (MAX_SPEC_ARGS as u32) && slot != UNSELECTED_SLOT
+{
+    entry_id
+}
+
+public machine main() -> u8 {
+    let _r: u32 = link_entry(42u32, UNSELECTED_SLOT);
+    42u8
+}

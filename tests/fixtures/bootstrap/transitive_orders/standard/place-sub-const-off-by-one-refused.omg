@@ -1,0 +1,5 @@
+const BUF_MAX: u64 = 32u64;
+machine bad(buf: @[u8; 32], s: u64) -> u8 {
+    match s <= BUF_MAX - 4u64 { true -> buf[s + 4u64], _ -> 0u8 }
+}
+machine main() -> u8 { let b: [u8; 32] = [0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8]; bad(@b, 0u64) }

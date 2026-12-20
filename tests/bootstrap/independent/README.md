@@ -74,7 +74,7 @@ precedes the Epsilon observation and contributes no offset.
 | Native Gamma and its successors | [Native compiler](native/source_test.py) and [successor runs](native/successor_test.py) |
 | Delta syntax and literal compilation | [Syntax](delta/delta_syntax.py) and [literal compiler](delta/delta_literal_compiler.py) |
 | Epsilon programs | [Compiler tests](epsilon/README.md) |
-| Omega language rules | [Case runner](cases/compiler_cases.py) and [source cases](../../fixtures/bootstrap/compiler_cases/) |
+| Omega language rules | [Case runner](cases/compiler_cases.py), [Omega case library](cases/compiler_cases/), suite runners (`cases/<suite>/`), and [source cases](../../fixtures/bootstrap/compiler_cases/) |
 | Service grants and effects | [Process domain](services/process_domain.py) and [service reach](services/service_reach.py) |
 | Product and regression inputs | [Wire decoder](product/product_wire.py), [request clearing](product/request_clear.py) and [streaming parser](product/streaming_parse.py) |
 

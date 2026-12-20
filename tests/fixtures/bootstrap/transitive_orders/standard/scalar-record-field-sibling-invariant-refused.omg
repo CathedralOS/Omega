@@ -1,0 +1,3 @@
+data Bounded [copy] requires lim <= 10 { lim: u32; other: u32; }
+machine overwrite(v: @mutable u32) { $v = 42u32; }
+machine main() -> u8 { mutable b: Bounded; overwrite(@mutable b.other); 0 }

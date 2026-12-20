@@ -1,0 +1,17 @@
+machine main() -> u8 { 42u8 }
+machine bad(sp: u64, rem: u64) -> u64
+    requires sp <= 1048576u64 && rem <= 1048576u64
+    terminates by 2u64 * rem + sp
+{
+    transition rem == 0u64 {
+        true -> 0u64,
+        false -> {
+            let next_rem: u64 = rem - 1u64;
+            let next_sp: u64 = match sp <= 1048574u64 { true -> sp + 2u64, false -> sp };
+            transition 3u64 * next_rem + next_sp < 3u64 * rem + sp {
+                true -> bad(next_sp, next_rem),
+                false -> 0u64
+            }
+        }
+    }
+}

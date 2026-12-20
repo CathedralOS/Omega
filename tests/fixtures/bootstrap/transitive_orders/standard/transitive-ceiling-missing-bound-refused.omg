@@ -1,0 +1,2 @@
+machine bad(s: @[u64], a: u64, b: u64) -> u64 requires a <= b && b <= s.length { a + 1u64 }
+machine main() -> u8 { 42u8 }

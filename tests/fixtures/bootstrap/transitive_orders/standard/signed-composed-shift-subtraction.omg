@@ -1,0 +1,20 @@
+
+machine ieee_shift(frac_bits: u64, bias_u: u64, exp: i64, subnormal: bool) -> i64
+requires frac_bits >= 1, frac_bits <= 52, exp >= -2048, exp <= 2048 terminates? {
+    let bias: i64 = (match bias_u <= 1023 { true -> bias_u, _ -> 1023 }) as i64;
+    let min_exp: i64 = 1 - bias;
+    let prec: i64 = (frac_bits + 1) as i64;
+    match subnormal {
+        true -> (frac_bits as i64) - min_exp,
+        _ -> prec - 1 - exp
+    }
+}
+
+machine main() -> u8 terminates? {
+    let s1: i64 = ieee_shift(52, 1023, -1050, true);
+    let s2: i64 = ieee_shift(52, 1023, 10, false);
+    transition s1 == 1074 && s2 == 42 {
+        true -> 42,
+        _ -> 1
+    }
+}

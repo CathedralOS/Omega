@@ -1,0 +1,2 @@
+machine bad(x: u8) -> u64 { match x { _ -> true } }
+machine main() -> u8 { let _r: u64 = bad(1u8); 42 }

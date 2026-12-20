@@ -1,0 +1,5 @@
+machine bad_narrow(a: u64, b: u64) -> u64 {
+    let wide: u128 = (a as u128) + (b as u128);
+    wide as u64
+}
+public machine main() -> u8 { 42u8 }

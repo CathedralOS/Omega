@@ -1,0 +1,17 @@
+data S [copy] { used: u64; limit: u64; }
+machine step(st: @mutable S, n: u64) -> u64
+    requires st.used <= st.limit
+    ensures st.used <= st.limit
+{
+    match n > st.limit - st.used {
+        true -> 0u64,
+        _ -> { st.used = st.used + n; n }
+    }
+}
+machine main() -> u8 {
+    mutable s: S = S { used: 0u64, limit: 10u64 };
+    let _: u64 = step(@mutable s, 2u64);
+    s.used = 99u64;
+    let _: u64 = step(@mutable s, 1u64);
+    0u8
+}

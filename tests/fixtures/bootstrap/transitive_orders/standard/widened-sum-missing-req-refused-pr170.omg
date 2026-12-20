@@ -1,0 +1,12 @@
+
+machine appended_count(used: u32, count: u64) -> u32
+    requires count <= 4294967295u64 - (used as u64)
+{
+    count as u32
+}
+
+machine bad_caller(used: u32, items: @[u64]) -> u32 {
+    appended_count(used, items.length)
+}
+
+public machine main() -> u8 { 0u8 }

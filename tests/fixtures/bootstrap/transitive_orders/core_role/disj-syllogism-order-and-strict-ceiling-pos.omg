@@ -1,0 +1,46 @@
+machine pick_disj(a: u64, b: u64, c: u64, d: u64, right: @[u64]) -> u64
+    requires d <= right.length
+{
+    match a < b || c < d {
+        false -> 0u64,
+        true -> match {
+            a < b -> 1u64,
+            _ -> right[c]
+        }
+    }
+}
+machine pick_lit_disj(a: u64, c: u64, d: u64, right: @[u64]) -> u64
+    requires d <= right.length
+{
+    match a < 4u64 || c < d {
+        false -> 0u64,
+        true -> match {
+            a < 4u64 -> 1u64,
+            _ -> right[c]
+        }
+    }
+}
+machine sink_u32_limit(i: u64) -> u64 requires i < 4294967295u64 { i + 1u64 }
+machine strict_via_ne(entries: @[u64], i: u64) -> u64
+    requires i <= entries.length
+    requires entries.length <= 4294967295u64
+{
+    match i == entries.length { true -> 0u64, false -> sink_u32_limit(i) }
+}
+machine strict_direct(entries: @[u64], i: u64) -> u64
+    requires i < entries.length
+    requires entries.length <= 4294967295u64
+{
+    sink_u32_limit(i)
+}
+machine main() -> u8 {
+    let arr: [u64; 3] = [10u64, 20u64, 30u64];
+    let r1: u64 = pick_disj(5u64, 3u64, 2u64, 3u64, @arr[..]);
+    let r2: u64 = pick_lit_disj(9u64, 1u64, 3u64, @arr[..]);
+    let r3: u64 = strict_via_ne(@arr[..], 2u64);
+    let r4: u64 = strict_direct(@arr[..], 1u64);
+    match r1 == 30u64 && r2 == 20u64 && r3 == 3u64 && r4 == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

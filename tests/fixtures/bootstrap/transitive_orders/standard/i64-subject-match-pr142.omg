@@ -1,0 +1,13 @@
+machine map_sys(number: i64) -> u8 {
+    match number {
+        257i64 -> 10u8,
+        -5i64 -> 32u8,
+        _ -> 1u8
+    }
+}
+machine main() -> u8 {
+    let a: u8 = map_sys(257i64);
+    let b: u8 = map_sys(-5i64);
+    let c: u8 = map_sys(999i64);
+    match a == 10u8 && b == 32u8 && c == 1u8 { true -> 42u8, _ -> 1u8 }
+}

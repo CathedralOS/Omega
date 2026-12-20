@@ -1,0 +1,5 @@
+machine sink(i: u64) -> u64 requires i < 4294967295u64 { i }
+machine bad(entries: @[u64], i: u64) -> u64
+    requires i <= entries.length, entries.length <= 4294967295u64
+{ sink(i) }
+machine main() -> u8 { 42u8 }

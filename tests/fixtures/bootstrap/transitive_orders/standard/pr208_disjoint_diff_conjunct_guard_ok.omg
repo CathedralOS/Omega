@@ -1,0 +1,25 @@
+public data PairTables [copy] {
+    first_count: u64;
+    second_count: u64;
+}
+machine bump_both(tables: @mutable PairTables, delta: u64, skip: bool) -> u64 {
+    match skip {
+        true -> 0u64,
+        false -> {
+            let max_u64: u64 = 18446744073709551615u64;
+            match (delta <= max_u64 - tables.first_count) && (delta <= max_u64 - tables.second_count) {
+                true -> {
+                    tables.first_count = tables.first_count + delta;
+                    tables.second_count = tables.second_count + delta;
+                },
+                false -> {}
+            };
+            tables.second_count
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable tables: PairTables = PairTables { first_count: 10u64, second_count: 20u64 };
+    let v: u64 = bump_both(@mutable tables, 22u64, false);
+    match (v == 42u64) && (tables.first_count == 32u64) { true -> 42u8, false -> 1u8 }
+}

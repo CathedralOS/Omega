@@ -1,0 +1,38 @@
+
+data SliceState [copy] {
+    row_count: u64;
+}
+
+data InsertResult [copy] {
+    ok: bool;
+    state: SliceState;
+}
+
+machine insert_inner(state: SliceState, rows: @[u64]) -> InsertResult
+    ensures result.state.row_count <= rows.length || !result.ok
+{
+    match state.row_count > rows.length {
+        true -> InsertResult { ok: false, state: state },
+        false ->
+            match state.row_count < rows.length {
+                false -> InsertResult { ok: false, state: state },
+                true -> InsertResult { ok: true, state: SliceState { row_count: state.row_count + 1u64 } }
+            }
+    }
+}
+
+machine insert_outer(state: SliceState, rows: @[u64]) -> InsertResult
+    ensures result.state.row_count <= rows.length || !result.ok
+{
+    insert_inner(state, rows)
+}
+
+public machine main() -> u8 {
+    let rows: [u64; 2] = [1u64, 2u64];
+    let r1: InsertResult = insert_outer(SliceState { row_count: 1u64 }, @rows[..]);
+    let r2: InsertResult = insert_outer(SliceState { row_count: 2u64 }, @rows[..]);
+    match r1.ok && r1.state.row_count == 2u64 && !r2.ok {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

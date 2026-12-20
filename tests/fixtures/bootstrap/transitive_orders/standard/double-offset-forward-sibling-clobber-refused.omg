@@ -1,0 +1,18 @@
+
+data Ws { a: u64; b: u64; c: u64; }
+machine top(ws: @mutable Ws) {
+    helper(ws);
+    machine helper(ws: @mutable Ws) {
+        ws.b = 18446744073709551615u64;
+    }
+}
+machine caller(ws: @mutable Ws) -> u64 requires ws.b <= 16u64 {
+    top(ws);
+    ws.b + 1u64
+}
+machine main() -> u8 {
+    mutable ws: Ws;
+    ws.b = 5u64;
+    let _: u64 = match ws.b <= 16u64 { true -> caller(@mutable ws), _ -> 0u64 };
+    0
+}

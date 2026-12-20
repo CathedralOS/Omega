@@ -1,0 +1,13 @@
+const MAX_U64: u64 = 18446744073709551615u64;
+machine main() -> u8 { 42u8 }
+machine sat_add_u64(a: u64, b: u64) -> u64
+    ensures result >= a
+{
+    match b > MAX_U64 - a { true -> MAX_U64, false -> a + b }
+}
+machine need_pos(v: u64) -> u64
+    requires v >= 1u64
+{ v - 1u64 }
+machine bad(x: u64) -> u64 {
+    need_pos(sat_add_u64(x, 1u64))
+}

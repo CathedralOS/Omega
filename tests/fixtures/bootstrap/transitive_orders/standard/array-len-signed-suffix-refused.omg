@@ -1,0 +1,2 @@
+data Bad { a: [u8; 4i64 + 1]; }
+machine main() -> u8 { 42u8 }

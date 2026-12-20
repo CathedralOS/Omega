@@ -1,0 +1,21 @@
+machine main() -> u8 { 42u8 }
+machine bad(lit: @[u8], out: @mutable [u8]) -> u8 {
+    transition lit.length <= 100u64 {
+        true -> {
+            mutable base: u64 = 4u64;
+            let payload_len: u64 = lit.length + 1u64;
+            transition base <= 100u64 {
+                true -> {
+                    let data_end: u64 = base + payload_len;
+                    base = 50u64;
+                    transition base <= 100u64 && out.length >= data_end {
+                        true -> { out[base + lit.length] = 10u8; 1u8 },
+                        _ -> 0u8
+                    }
+                },
+                _ -> 0u8
+            }
+        },
+        _ -> 0u8
+    }
+}

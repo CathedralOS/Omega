@@ -1,0 +1,11 @@
+
+data Ws { a: u64; b: u64; }
+machine touch(v: u64) -> u64 { v }
+machine need_b(ws: @mutable Ws, tag: u64) -> u64 requires ws.b <= 16 { tag }
+machine bad(ws: @mutable Ws) -> u64 {
+    match ws.b <= 16u64 {
+        true -> need_b(ws, touch(1u64)),
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { mutable ws: Ws; let _: u64 = bad(@mutable ws); 0 }

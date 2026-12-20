@@ -1,0 +1,10 @@
+machine main() -> u8 { 42u8 }
+machine bad(rem: u64, p: u64, d: u64) -> u64
+    requires rem <= 64u64 && p <= 128u64 && d <= 128u64
+    terminates by 257u64 * rem + p + d
+{
+    match p > 0u64 && d < 128u64 {
+        true -> bad(rem, p - 1u64, d + 1u64),
+        false -> 0u64
+    }
+}

@@ -1,0 +1,33 @@
+machine scan_wide_u64(
+    rem_u: u64,
+    sp: u64,
+    acc: u64
+) -> u64
+    requires rem_u <= 4611686018427387900u64 && sp <= 4611686018427387900u64 && acc <= 100u64
+    terminates by 2u64 * rem_u + sp
+{
+    transition sp == 0u64 || acc >= 100u64 {
+        true -> acc,
+        false -> scan_wide_u64(rem_u, sp - 1u64, acc + 1u64)
+    }
+}
+
+machine search_cast_u32(
+    budget: u32,
+    pot: u32,
+    acc: u32
+) -> u32
+    requires budget <= 4000000u32 && pot <= 65000u32 && acc <= 100u32
+    terminates by 65536u64 * (budget as u64) + (pot as u64)
+{
+    transition pot == 0u32 || acc >= 100u32 {
+        true -> acc,
+        false -> search_cast_u32(budget, pot - 1u32, acc + 1u32)
+    }
+}
+
+public machine main() -> u8 {
+    let a: u64 = scan_wide_u64(1u64, 20u64, 0u64);
+    let b: u32 = search_cast_u32(1u32, 22u32, 0u32);
+    match a == 20u64 && b == 22u32 { true -> 42u8, _ -> 1u8 }
+}

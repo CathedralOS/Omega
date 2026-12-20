@@ -1,0 +1,6 @@
+machine main() -> u8 { 42u8 }
+machine bad(x: u8) -> i8
+    requires x <= 128u8
+{
+    x as i8
+}

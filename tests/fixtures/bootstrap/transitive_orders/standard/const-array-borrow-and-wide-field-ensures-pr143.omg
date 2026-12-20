@@ -1,0 +1,19 @@
+const MAGIC: [u8; 4] = [42u8, 1u8, 2u8, 3u8];
+data Header { count: u64; }
+machine read_first(buf: @[u8; 4]) -> u8 {
+    buf[0u64]
+}
+machine decode_header(value: u64) -> Header
+    ensures result.count <= 4294967295u64
+{
+    transition value <= 4294967295u64 {
+        true -> Header { count: value },
+        false -> Header { count: 0u64 }
+    }
+}
+machine main() -> u8 {
+    let hdr: Header = decode_header(40u64);
+    let narrow: u32 = hdr.count as u32;
+    let magic0: u8 = read_first(@MAGIC);
+    match narrow == 40u32 && magic0 == 42u8 { true -> 42u8, _ -> 1u8 }
+}

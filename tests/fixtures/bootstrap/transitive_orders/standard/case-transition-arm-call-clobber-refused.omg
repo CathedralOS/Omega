@@ -1,0 +1,26 @@
+
+data Tag [copy] { case A; case B; }
+data Ws { a: u64; b: u64; }
+machine clobber(ws: @mutable Ws) -> u64 {
+    ws.a = 18446744073709551615u64;
+    0u64
+}
+machine maybe_clobber(ws: @mutable Ws, t: Tag) -> u64 {
+    transition t {
+        Tag::A -> {
+            let _: u64 = clobber(ws);
+            0u64
+        },
+        Tag::B -> 0u64
+    }
+}
+machine bad(ws: @mutable Ws, t: Tag) -> u64 requires ws.a <= 10u64 {
+    let _: u64 = maybe_clobber(ws, t);
+    ws.a + 1u64
+}
+machine main() -> u8 {
+    mutable w: Ws;
+    w.a = 5u64;
+    let _: u64 = match w.a <= 10u64 { true -> bad(@mutable w, Tag::A), _ -> 0u64 };
+    0
+}

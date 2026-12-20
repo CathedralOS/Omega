@@ -1,0 +1,5 @@
+machine bad_hex(nibble: u64) -> u8 {
+    let masked: u64 = nibble & 15u64;
+    (250u64 +% masked) as u8
+}
+machine main() -> u8 { 0u8 }

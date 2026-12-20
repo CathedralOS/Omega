@@ -1,0 +1,158 @@
+
+data Found [copy] {
+    pos: u64;
+}
+
+machine bytes_eq_loop(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == b.length && i <= a.length
+    terminates by a.length - i
+{
+    transition i < a.length {
+        true -> {
+            transition a[i] == b[i] {
+                true -> bytes_eq_loop(a, b, i + 1u64),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine bytes_eq(a: @[u8], b: @[u8]) -> bool {
+    transition a.length == b.length {
+        true -> bytes_eq_loop(a, b, 0u64),
+        _ -> false
+    }
+}
+
+machine nested_readonly_base(op: @[u8]) -> u64 {
+    let base: u64 = match bytes_eq(op, "a") {
+        true -> 40u64,
+        _ ->
+            match bytes_eq(op, "b") {
+                true -> 48u64,
+                _ -> 999u64
+            }
+    };
+    base + 1u64
+}
+
+machine bsearch_const(arr: @[u8; 16], low: u64, span: u64, target: u8) -> u64
+    requires low <= 16u64 && span <= 16u64 - low
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> low,
+        false -> {
+            let rem: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= rem && half <= 16u64 - low {
+                false -> low,
+                true -> {
+                    let mid: u64 = low + half;
+                    transition mid >= 16u64 {
+                        true -> low,
+                        false -> {
+                            transition arr[mid] < target {
+                                true -> bsearch_const(arr, mid + 1u64, rem - half, target),
+                                _ -> bsearch_const(arr, low, half, target)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bsearch_slice(s: @[u8], low: u64, span: u64, target: u8) -> Found
+    requires low <= s.length && span <= s.length - low
+    ensures result.pos <= s.length
+    terminates by span
+{
+    match span == 0u64 {
+        true -> Found { pos: low },
+        false -> {
+            let rem: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= rem && half < s.length - low {
+                true -> {
+                    let mid: u64 = low + half;
+                    transition s[mid] < target {
+                        true -> bsearch_slice(s, mid + 1u64, rem - half, target),
+                        _ -> bsearch_slice(s, low, half, target)
+                    }
+                },
+                false -> Found { pos: low }
+            }
+        }
+    }
+}
+
+machine check_width_start(text: @[u8], pos: u64) -> u8 {
+    match pos < text.length {
+        false -> 0u8,
+        true -> {
+            let width_start: u64 = pos + 1u64;
+            match width_start == text.length {
+                true -> 1u8,
+                false -> text[width_start]
+            }
+        }
+    }
+}
+
+machine copy_zero_base(src: @[u8], dst: @mutable [u8], base: u64, idx: u64)
+    requires base <= dst.length && src.length <= dst.length - base && idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx >= src.length {
+        true -> {},
+        _ -> {
+            dst[base + idx] = src[idx];
+            copy_zero_base(src, dst, base, idx + 1u64)
+        }
+    }
+}
+
+machine write_joined(root: @[u8], field: @[u8], out: @mutable [u8]) -> u64 {
+    transition root.length >= out.length {
+        true -> 0u64,
+        _ -> {
+            let prefix: u64 = root.length + 1u64;
+            let avail: u64 = out.length - prefix;
+            transition field.length > avail {
+                true -> 0u64,
+                _ -> {
+                    copy_zero_base(root, out, 0u64, 0u64);
+                    out[root.length] = 46u8;
+                    copy_zero_base(field, out, prefix, 0u64);
+                    prefix + field.length
+                }
+            }
+        }
+    }
+}
+
+machine check_subrange_end(pos: u64, count: u64) -> u64
+    requires pos <= count
+{
+    count - pos
+}
+
+machine main() -> u8 {
+    let b1: u64 = nested_readonly_base("b");
+    let arr: [u8; 16] = [1u8, 3u8, 5u8, 7u8, 9u8, 11u8, 13u8, 15u8, 17u8, 19u8, 21u8, 23u8, 25u8, 27u8, 29u8, 31u8];
+    let idx1: u64 = bsearch_const(@arr, 0u64, 16u64, 13u8);
+    let count: u64 = 10u64;
+    let fnd: Found = bsearch_slice(@arr[0u64..count], 0u64, count, 11u8);
+    let rem: u64 = check_subrange_end(fnd.pos, count);
+    let w: u8 = check_width_start("u64", 0u64);
+    mutable out: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let n: u64 = write_joined("ab", "cd", @mutable out[..]);
+    transition (b1 == 49u64) && (idx1 == 6u64) && (fnd.pos == 5u64) && (rem == 5u64)
+        && (w == 54u8) && (n == 5u64) && (out[2u64] == 46u8) && (out[4u64] == 100u8) {
+        true -> 42,
+        _ -> 1
+    }
+}

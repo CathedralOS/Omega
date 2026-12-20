@@ -1,0 +1,18 @@
+
+machine need_le(x: u64, y: u64) -> u8 requires x <= y { 0u8 }
+machine main() -> u8 {
+    mutable a: u64;
+    a = 10u64;
+    match a >= 1u64 {
+        false -> 1u8,
+        true -> {
+            let d: u64 = a - 1u64;
+            a = 0u64;
+            let b: u64 = 5u64;
+            match a <= b {
+                true -> need_le(d, b),
+                false -> 1u8
+            }
+        }
+    }
+}

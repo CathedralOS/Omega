@@ -1,0 +1,10 @@
+machine main() -> u8 { 42u8 }
+data AffineFact { tag: u64; }
+machine touch(a: @mutable AffineFact) -> u64 {
+    a.tag
+}
+machine bad(facts: @mutable [AffineFact], i: u64) -> u64
+    requires i < facts.length
+{
+    touch(@mutable facts[i])
+}

@@ -1,0 +1,4 @@
+data State { a: u64; }
+machine clobber(s: @mutable State) { s.a = 9u64; }
+machine bad(s: @mutable State) ensures s.a == 0u64 { s.a = 0u64; clobber(s); }
+machine main() -> u8 { mutable s: State; bad(@mutable s); 0 }

@@ -1,0 +1,29 @@
+
+machine find_ord(selected: @[u64], idx: u64, target: u64) -> u64
+    requires idx <= selected.length
+    ensures result <= selected.length
+    terminates by selected.length - idx
+{
+    match idx == selected.length {
+        true -> selected.length,
+        false ->
+            match selected[idx] == target {
+                true -> idx,
+                false -> find_ord(selected, idx + 1u64, target)
+            }
+    }
+}
+public machine read_matched(selected: @[u64], matched: @[u8], target: u64) -> u8
+    requires selected.length == matched.length
+{
+    let ord: u64 = find_ord(selected, 0u64, target);
+    match ord == selected.length {
+        true -> 0u8,
+        false -> matched[ord]
+    }
+}
+public machine main() -> u8 {
+    mutable sel: [u64; 2] = [7u64, 9u64];
+    mutable mat: [u8; 2] = [1u8, 42u8];
+    read_matched(@sel[..], @mat[..], 9u64)
+}

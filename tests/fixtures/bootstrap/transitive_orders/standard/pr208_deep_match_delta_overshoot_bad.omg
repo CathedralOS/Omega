@@ -1,0 +1,36 @@
+machine split_run_loop(cursor: u64, run_end: u64, max_width: u64, acc: u64) -> u64
+    requires cursor <= run_end
+    requires run_end <= 1000000u64
+    requires acc <= 1000000u64
+    terminates by run_end - cursor {
+    match cursor >= run_end {
+        true -> acc,
+        false -> {
+            let remaining: u64 = run_end - cursor;
+            let step: u64 = match max_width >= 32u64 && remaining >= 32u64 {
+                true -> 32u64,
+                false -> match max_width >= 16u64 && remaining >= 16u64 {
+                    true -> 16u64,
+                    false -> match remaining >= 8u64 {
+                        true -> 8u64,
+                        false -> match remaining >= 4u64 {
+                            true -> 8u64,
+                            false -> match remaining >= 2u64 {
+                                true -> 2u64,
+                                false -> 1u64
+                            }
+                        }
+                    }
+                }
+            };
+            match acc < 1000000u64 {
+                true -> split_run_loop(cursor + step, run_end, max_width, acc + 1u64),
+                false -> acc
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    let _steps: u64 = split_run_loop(0u64, 63u64, 32u64, 36u64);
+    42u8
+}

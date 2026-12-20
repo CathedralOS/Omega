@@ -1,0 +1,5 @@
+machine need_le(s: @[u8], i: u64) -> u64 requires i <= s.length { i }
+machine bad(src: @[u8], n: u64) -> u64 requires n <= src.length {
+    need_le(@src[..n], 1u64)
+}
+public machine main() -> u8 { let r: u64 = bad("abc", 0u64); match r == 1u64 { true -> 42u8, _ -> 1u8 } }

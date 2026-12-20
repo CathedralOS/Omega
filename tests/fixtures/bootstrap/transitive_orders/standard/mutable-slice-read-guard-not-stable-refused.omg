@@ -1,0 +1,20 @@
+
+machine clear_buf(buf: @mutable [u8]) -> u8 requires buf.length >= 1 terminates? {
+    buf[0] = 0;
+    0
+}
+
+machine bad(buf: @mutable [u8]) -> u8 requires buf.length >= 1 terminates? {
+    transition buf[0] > 0 {
+        true -> {
+            let _z: u8 = clear_buf(buf);
+            buf[0] - 1
+        },
+        _ -> 0
+    }
+}
+
+machine main() -> u8 terminates? {
+    mutable b: [u8; 2] = [5, 6];
+    bad(@mutable b[..])
+}

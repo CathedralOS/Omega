@@ -1,0 +1,15 @@
+
+machine bad(mutable out: @mutable [u8], short: @mutable [u8]) -> u8 terminates? {
+    match out.length >= 16u64 {
+        true -> {
+            out = short;
+            out[8u64]
+        },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 terminates? {
+    mutable a: [u8; 16];
+    mutable b: [u8; 2];
+    bad(@mutable a[..], @mutable b[..])
+}

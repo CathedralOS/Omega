@@ -1,0 +1,17 @@
+
+data Pool { buf: [u32; 512]; len: u64; }
+machine need(ws: @mutable Pool, src: @[u32]) -> u32
+    requires ws.len <= 512u64 && src.length <= 512u64 - ws.len
+{
+    let end: u64 = ws.len + src.length;
+    end as u32
+}
+machine bad(ws: @mutable Pool, src: @[u32]) -> u32
+    terminates?
+{
+    transition ws.len <= 512u64 && src.length <= 513u64 - ws.len {
+        true -> need(ws, src),
+        _ -> 0u32
+    }
+}
+machine main() -> u8 terminates? { mutable p: Pool; mutable s: [u32; 1]; let _: u32 = bad(@mutable p, @s[0..1]); 0 }

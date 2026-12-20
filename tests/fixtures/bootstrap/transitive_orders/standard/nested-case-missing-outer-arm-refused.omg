@@ -1,0 +1,9 @@
+data Mode [copy] { case A; case B; case C; case D; }
+machine bad(a: Mode, b: Mode) -> u8 {
+    transition a {
+        Mode::A -> 1u8,
+        Mode::B -> { transition b { Mode::D -> 2u8, _ -> 3u8 } },
+        Mode::C -> 4u8
+    }
+}
+machine main() -> u8 { 42u8 }

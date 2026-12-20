@@ -1,0 +1,12 @@
+
+machine peek_top_bad(stack: @[u64], top: @mutable u64) -> u64 {
+    match $top == 0u64 {
+        true -> 0u64,
+        false -> {
+            let idx: u64 = $top - 1u64;
+            stack[idx]
+        }
+    }
+}
+
+public machine main() -> u8 { 0u8 }

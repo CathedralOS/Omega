@@ -1,0 +1,73 @@
+
+const I64_HALF_MAX: i64 = 4611686018427387903i64;
+const I64_HALF_MIN: i64 = -4611686018427387904i64;
+
+data OptI64 [copy] {
+    present: bool;
+    value: i64;
+}
+
+machine some_i64(v: i64) -> OptI64
+    ensures result.value == v
+{
+    OptI64 { present: true, value: v }
+}
+
+machine none_i64() -> OptI64
+    ensures result.value == 0i64
+{
+    OptI64 { present: false, value: 0i64 }
+}
+
+machine mul_pos_step(cur_l: i64, cur_r: i64, acc: i64, rem: u64) -> OptI64
+    requires cur_l >= 1i64
+    requires cur_r >= 1i64
+    requires acc >= 0i64
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> none_i64(),
+        false -> {
+            let upd: OptI64 = match (cur_r % 2i64) != 0i64 {
+                true -> match acc <= 9223372036854775807i64 - cur_l {
+                    true -> some_i64(acc + cur_l),
+                    false -> none_i64()
+                },
+                false -> some_i64(acc)
+            };
+            match upd.present && upd.value >= 0i64 {
+                false -> none_i64(),
+                true -> {
+                    let next_r: i64 = cur_r / 2i64;
+                    match next_r <= 0i64 {
+                        true -> some_i64(upd.value),
+                        false ->
+                            match cur_l <= I64_HALF_MAX {
+                                false -> none_i64(),
+                                true -> mul_pos_step(cur_l + cur_l, next_r, upd.value, rem - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine double_neg(x: i64) -> i64
+    requires x <= -1i64
+    ensures result <= -1i64
+{
+    match x >= I64_HALF_MIN {
+        true -> x + x,
+        false -> -1i64
+    }
+}
+
+public machine main() -> u8 {
+    let r: OptI64 = mul_pos_step(6i64, 7i64, 0i64, 8u64);
+    let n: i64 = double_neg(-3i64);
+    transition r.present && r.value == 42i64 && n == -6i64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

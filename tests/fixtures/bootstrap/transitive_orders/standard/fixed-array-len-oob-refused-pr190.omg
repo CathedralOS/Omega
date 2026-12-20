@@ -1,0 +1,13 @@
+
+data Frame {
+    buf: [u8; 8];
+    count: u8;
+}
+
+machine bad_read(f: @Frame, idx: u64) -> u8
+    requires idx <= f.buf.length
+{
+    f.buf[idx]
+}
+
+public machine main() -> u8 { 42u8 }

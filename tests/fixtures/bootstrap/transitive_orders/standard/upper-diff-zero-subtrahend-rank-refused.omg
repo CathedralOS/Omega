@@ -1,0 +1,10 @@
+machine main() -> u8 { 42u8 }
+machine bad(s: @[u8], idx: u64) -> bool
+    requires s.length <= 1000u64 && idx <= s.length
+    terminates by s.length - idx
+{
+    transition idx <= s.length - 0u64 {
+        true -> bad(s, idx + 1u64),
+        false -> false
+    }
+}

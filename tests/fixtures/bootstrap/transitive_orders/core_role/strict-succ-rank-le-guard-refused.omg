@@ -1,0 +1,4 @@
+machine bad(count: u64, i: u64) -> u64 requires count <= 64u64 && i <= count + 1u64 terminates by count + 1u64 - i {
+    transition i <= count + 1u64 { true -> bad(count, i + 1u64), _ -> i }
+}
+machine main() -> u8 { 42u8 }

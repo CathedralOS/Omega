@@ -1,0 +1,6 @@
+use fake_nat.omg as nat;
+machine loop(x: u64) -> u8
+terminates by x -> |nat|::Nat::Descending {
+    transition x == 0u64 { true -> 0, _ -> loop(x - 1u64) }
+}
+machine main() -> u8 { loop(2u64) }

@@ -1,0 +1,12 @@
+
+public machine u0_read(xs: @[u64], i: u64) -> u64
+    requires i < xs.length
+    reaches none
+{
+    let a: u64 = xs[i];
+    let b: u64 = xs[0u64];
+    match a <= 100u64 && b <= 100u64 {
+        true -> a + b,
+        _ -> 0u64
+    }
+}

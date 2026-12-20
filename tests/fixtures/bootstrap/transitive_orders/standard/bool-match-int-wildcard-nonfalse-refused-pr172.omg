@@ -1,0 +1,13 @@
+
+machine narrow_byte_count_bad(byte_count: u32, has1: bool, has8: bool) -> u8 {
+    let ok: bool = match byte_count {
+        1u32 -> has1,
+        _ -> has8
+    };
+    transition !ok {
+        true -> 0u8,
+        false -> byte_count as u8
+    }
+}
+
+public machine main() -> u8 { 0u8 }

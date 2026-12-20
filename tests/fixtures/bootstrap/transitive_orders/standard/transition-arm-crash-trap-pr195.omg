@@ -1,0 +1,45 @@
+
+data Pair {
+    start: u64;
+    end: u64;
+}
+
+machine clamp_pair(a: Pair, b: Pair) -> Pair
+    crashes? Trap
+{
+    transition a.start <= b.start && b.start <= a.end {
+        true -> Pair { start: a.start, end: b.start },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine nested_crash(limit: u64, pos: u64) -> u64
+    crashes? Trap
+{
+    transition pos <= limit {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            transition pos < limit {
+                false -> {
+                    crash Trap;
+                },
+                true -> limit - pos
+            }
+        }
+    }
+}
+
+public machine main() -> u8
+    crashes? Trap
+{
+    let p: Pair = clamp_pair(Pair { start: 10u64, end: 50u64 }, Pair { start: 30u64, end: 40u64 });
+    let d: u64 = nested_crash(p.end, 8u64);
+    match p.start == 10u64 && p.end == 30u64 && d == 22u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

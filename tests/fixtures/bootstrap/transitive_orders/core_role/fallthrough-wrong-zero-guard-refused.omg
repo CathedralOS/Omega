@@ -1,0 +1,10 @@
+data Prop { cases_left: [u8; 8]; }
+machine main() -> u8 { 42u8 }
+machine bad(p: @mutable Prop, i: u64) -> u8
+    requires i < 8u64
+{
+    transition {
+        p.cases_left[i] == 2u8 -> 0u8,
+        _ -> p.cases_left[i] - 1u8
+    }
+}

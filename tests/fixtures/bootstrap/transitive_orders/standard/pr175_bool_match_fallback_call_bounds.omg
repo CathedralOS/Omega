@@ -1,0 +1,31 @@
+
+machine enqueue_preds(
+    block_count: u64,
+    queue: @mutable [u64],
+    q_tail: u64,
+    remaining: u64
+) -> u64
+    requires block_count > 0u64 && block_count <= queue.length && q_tail < block_count && q_tail < queue.length
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> q_tail,
+        true -> {
+            queue[q_tail] = remaining;
+            let next_tail: u64 = match q_tail + 1u64 == block_count {
+                true -> 0u64,
+                false -> q_tail + 1u64
+            };
+            enqueue_preds(block_count, queue, next_tail, remaining - 1u64)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable q: [u64; 3] = [0u64, 0u64, 0u64];
+    let end_tail: u64 = enqueue_preds(3u64, @mutable q[..], 1u64, 4u64);
+    match end_tail == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

@@ -1,0 +1,7 @@
+machine callee(ok: bool, x: u64, limit: u64) -> u64 requires !ok || x <= limit {
+    match ok { true -> limit - x, false -> 0u64 }
+}
+machine bad(x: u64, limit: u64) -> u64 {
+    callee(true, x, limit)
+}
+machine main() -> u8 { 42u8 }

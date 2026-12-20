@@ -1,0 +1,12 @@
+
+machine bad(start: u64, other: u64, total: u64, eff: u64) -> u64 {
+    match other >= total {
+        true -> total,
+        _ -> {
+            let rem: u64 = total - other;
+            let take: u64 = match eff < rem { true -> eff, _ -> rem };
+            start + take
+        }
+    }
+}
+public machine main() -> u8 { let _x: u64 = bad(1u64, 1u64, 10u64, 5u64); 42u8 }

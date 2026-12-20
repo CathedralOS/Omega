@@ -1,0 +1,22 @@
+
+machine go(base: u64, upper: u64) -> u64
+    requires base <= upper
+    ensures result >= base && result <= upper
+{
+    base
+}
+
+machine lower_bound(start: u64, len: u64) -> u64
+    requires start <= 1000u64 && len <= 1000u64
+    ensures result <= len
+{
+    let end_idx: u64 = start + len;
+    go(start, end_idx) - start
+}
+
+public machine main() -> u8 {
+    match lower_bound(10u64, 5u64) == 0u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

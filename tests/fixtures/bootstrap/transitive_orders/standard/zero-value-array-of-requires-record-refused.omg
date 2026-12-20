@@ -1,0 +1,3 @@
+data Bounded [copy] requires v <= 10u64 { v: u64; }
+machine bad() -> u64 { let a: [Bounded; 2] = zero_value::<[Bounded; 2]>(); a[0u64].v }
+machine main() -> u8 { 42u8 }

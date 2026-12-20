@@ -1,0 +1,10 @@
+
+machine need_sum_upper(oi: u64, ni: u64, comps: u64) -> u64
+    requires comps <= oi + ni
+{
+    comps
+}
+
+public machine main() -> u8 {
+    (need_sum_upper(0u64, 0u64, 1u64) & 255u64) as u8
+}

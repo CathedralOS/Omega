@@ -1,0 +1,7 @@
+machine main() -> u8 { 42u8 }
+machine bad(input: @[u8], offset: u64, other: u64, idx: u64) -> u8
+    requires offset <= input.length && 64u64 <= input.length - offset
+    requires other <= input.length && idx < 64u64
+{
+    input[other + idx]
+}

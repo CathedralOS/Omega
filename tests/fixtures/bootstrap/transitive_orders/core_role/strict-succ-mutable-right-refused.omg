@@ -1,0 +1,6 @@
+machine need_le(i: u64, c: u64) -> u64 requires i <= c { i }
+machine bad(count: u64, i: u64) -> u64 requires count <= 64u64 {
+    mutable c: u64 = count;
+    match c <= 64u64 && i < c + 1u64 { true -> { c = 0u64; need_le(i, c) }, _ -> 0u64 }
+}
+machine main() -> u8 { 42u8 }

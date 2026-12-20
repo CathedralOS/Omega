@@ -1,0 +1,4 @@
+data Span [copy] { next_offset: u64; }
+machine read_span(input: @[u8]) -> Span ensures result.next_offset <= input.length { Span { next_offset: input.length } }
+machine bad(input: @[u8]) -> Span requires input.length <= 101u64 ensures result.next_offset <= 100u64 { read_span(input) }
+machine main() -> u8 { 42u8 }

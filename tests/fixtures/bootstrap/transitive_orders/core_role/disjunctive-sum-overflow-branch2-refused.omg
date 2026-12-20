@@ -1,0 +1,7 @@
+machine bad(acc: u64, d: u64) -> u64 requires d <= 9u64 {
+    match acc <= 1844674407370955160u64 || (acc == 1844674407370955161u64 && d <= 6u64) {
+        true -> acc * 10u64 + d,
+        _ -> 0u64
+    }
+}
+public machine main() -> u8 { let r: u64 = bad(1u64, 1u64); match r == 11u64 { true -> 42u8, _ -> 1u8 } }

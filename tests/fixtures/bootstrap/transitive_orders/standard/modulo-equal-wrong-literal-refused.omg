@@ -1,0 +1,2 @@
+machine need(x: u64) -> u64 requires (x % 4u64) == 2u64 { x }
+machine main() -> u8 { let _r: u64 = need(5u64); 42 }

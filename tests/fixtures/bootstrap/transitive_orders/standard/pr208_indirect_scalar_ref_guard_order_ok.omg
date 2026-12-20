@@ -1,0 +1,34 @@
+machine touch_slice(items: @mutable [u64], len: u64)
+    requires len <= items.length {
+    match len > 0u64 {
+        true -> { items[0u64] = items[0u64]; },
+        false -> {}
+    };
+}
+machine read_at(items: @mutable [u64], len: u64, start: u64) -> u64
+    requires start <= items.length {
+    match (start < len) && (start < items.length) {
+        true -> items[start],
+        false -> 0u64
+    }
+}
+machine step_ref(items: @mutable [u64], len: @mutable u64) -> u64 {
+    match $len <= 1u64 {
+        true -> 0u64,
+        false -> match $len <= items.length {
+            true -> {
+                touch_slice(items, $len);
+                let v: u64 = read_at(items, $len, 1u64);
+                $len = 2u64;
+                v
+            },
+            false -> 0u64
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable items: [u64; 3] = [10u64, 42u64, 7u64];
+    mutable len: u64 = 3u64;
+    let v: u64 = step_ref(@mutable items[..], @mutable len);
+    match (v == 42u64) && (len == 2u64) { true -> 42u8, false -> 1u8 }
+}

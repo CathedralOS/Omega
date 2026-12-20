@@ -1,0 +1,3 @@
+machine need(a: @[u64], b: @[u64], mask: u64) -> u64 requires b.length > 0u64 && mask == b.length - 1u64 { mask }
+machine f(a: @[u64], b: @[u64]) -> u64 requires a.length > 0u64 && b.length > 0u64 { need(a, b, a.length - 1u64) }
+machine main() -> u8 { 42u8 }

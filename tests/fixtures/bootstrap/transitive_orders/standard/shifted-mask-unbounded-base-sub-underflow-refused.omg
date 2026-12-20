@@ -1,0 +1,9 @@
+
+machine bad_base(x: u64, s: u64) -> u64
+requires x <= 15, s <= 4 terminates? {
+    (x << (s as u8)) - 1
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = bad_base(1, 2);
+    42
+}

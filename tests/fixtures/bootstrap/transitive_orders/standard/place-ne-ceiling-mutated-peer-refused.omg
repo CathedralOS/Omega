@@ -1,0 +1,15 @@
+const BUF_MAX: u64 = 32u64;
+machine bad(text: @[u8; 32], len: u64, pos: u64) -> u8 {
+    mutable clamped: u64 = match len <= BUF_MAX { true -> len, _ -> BUF_MAX };
+    transition pos < clamped {
+        false -> 0u8,
+        _ -> {
+            mutable w: u64 = pos + 1u64;
+            transition w == clamped {
+                true -> 1u8,
+                _ -> { w = 32u64; text[w] }
+            }
+        }
+    }
+}
+machine main() -> u8 { let b: [u8; 32] = [0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8]; bad(@b, 5u64, 3u64) }

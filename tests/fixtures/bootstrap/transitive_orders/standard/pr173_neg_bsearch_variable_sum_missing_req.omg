@@ -1,0 +1,9 @@
+
+machine add_within_limit(base: u64, delta: u64, limit: u64) -> u64
+    requires base <= limit && delta <= 10u64 && limit <= 100u64
+    ensures result <= limit
+{
+    base + delta
+}
+
+public machine main() -> u8 { 0u8 }

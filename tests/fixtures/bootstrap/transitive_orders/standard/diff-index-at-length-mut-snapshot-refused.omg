@@ -1,0 +1,14 @@
+
+machine pick(s: @[u8]) -> u8 {
+    mutable cur: u64;
+    cur = 5u64;
+    match cur >= 1u64 {
+        false -> 0u8,
+        true -> {
+            let d: u64 = cur - 1u64;
+            cur = 0u64;
+            match cur < s.length { true -> s[d], false -> 0u8 }
+        }
+    }
+}
+machine main() -> u8 { mutable arr: [u8; 2]; pick(@arr[0..2]) }

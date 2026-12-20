@@ -1,0 +1,10 @@
+data LineCursor [copy] { byte_offset: u64; }
+machine scan(byte_index: u64, limit: u64) -> u64 requires byte_index <= limit { byte_index }
+machine advance(cursor: @mutable LineCursor, limit: u64) -> u64 {
+    match limit < cursor.byte_offset {
+        true -> { cursor.byte_offset = 0u64; },
+        false -> { cursor.byte_offset = 99u64; }
+    };
+    scan(cursor.byte_offset, limit)
+}
+machine main() -> u8 { 42u8 }

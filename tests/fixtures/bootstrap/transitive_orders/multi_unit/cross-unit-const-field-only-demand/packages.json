@@ -1,0 +1,11 @@
+[
+  {
+    "name": "app",
+    "role": 1,
+    "entry": "main.omg",
+    "files": [
+      "defs.omg",
+      "main.omg"
+    ]
+  }
+]

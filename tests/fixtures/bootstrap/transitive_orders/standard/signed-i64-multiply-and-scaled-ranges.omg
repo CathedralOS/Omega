@@ -1,0 +1,46 @@
+
+machine acc_exp(eval: i64, d: i64) -> i64
+requires d >= 0, d < 10 terminates? {
+    match eval >= 0 && eval < 100000 {
+        true -> eval * 10 + d,
+        _ -> 100000
+    }
+}
+
+machine need_le_7(x: i64) -> i64
+requires x <= 7 terminates? { x }
+
+machine need_ge_neg7(x: i64) -> i64
+requires x >= -7 terminates? { x }
+
+machine check_scaled(a: i64, b: i64) -> i64
+requires a >= -2, a <= 2, b >= -2, b <= 2 terminates? {
+    let p1: i64 = need_le_7(a * 3);
+    let p2: i64 = need_ge_neg7(b * 3);
+    let p3: i64 = need_le_7(b * (-3));
+    let p4: i64 = need_ge_neg7(a * (-3));
+    let u0: i64 = a * 0;
+    let u1: i64 = a * 1;
+    let un: i64 = b * (-1);
+    transition p1 == 6 && p2 == -6 && p3 == 6 && p4 == -6 {
+        true -> u0 + u1 + un,
+        _ -> 0
+    }
+}
+
+machine neg_guarded(v: i64) -> i64 terminates? {
+    transition v != -9223372036854775808i64 {
+        true -> v * (-1),
+        _ -> 0
+    }
+}
+
+machine main() -> u8 terminates? {
+    let e: i64 = acc_exp(4, 2);
+    let s: i64 = check_scaled(2, -2);
+    let n: i64 = neg_guarded(-12);
+    transition e == 42 && s == 4 && n == 12 {
+        true -> 42,
+        _ -> 1
+    }
+}

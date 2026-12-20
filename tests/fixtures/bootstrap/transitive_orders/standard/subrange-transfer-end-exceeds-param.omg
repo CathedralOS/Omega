@@ -1,0 +1,16 @@
+machine main() -> u8 { 42u8 }
+data CountRec [copy] { count: u64; }
+machine bad(rows: @mutable [u64], len: u64, cap: u64) -> CountRec
+    requires len <= rows.length
+    ensures result.count <= cap
+{
+    transition len == 0u64 {
+        true -> CountRec { count: 0u64 },
+        false -> inner(@mutable rows[0..len])
+    }
+    machine inner(sub: @mutable [u64]) -> CountRec
+        ensures result.count <= sub.length
+    {
+        CountRec { count: sub.length }
+    }
+}

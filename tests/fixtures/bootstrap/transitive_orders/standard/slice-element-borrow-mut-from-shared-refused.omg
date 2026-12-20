@@ -1,0 +1,4 @@
+data D [copy] { x: u64; }
+machine bump(d: @mutable D) -> u64 { d.x }
+machine bad(xs: @[D]) -> u64 requires xs.length > 0u64 { bump(@mutable xs[0u64]) }
+machine main() -> u8 { 42u8 }

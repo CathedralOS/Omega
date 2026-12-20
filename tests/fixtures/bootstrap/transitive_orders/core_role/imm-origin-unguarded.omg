@@ -1,0 +1,7 @@
+machine bad_utf8(bytes: @[u8], idx: u64) -> u64
+    requires idx < bytes.length
+{
+    let second: u64 = idx + 1u64;
+    second + 1u64
+}
+machine main() -> u8 { 0u8 }

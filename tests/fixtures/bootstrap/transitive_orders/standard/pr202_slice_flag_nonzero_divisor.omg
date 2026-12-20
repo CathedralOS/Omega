@@ -1,0 +1,23 @@
+
+machine reduce(locals: @[u64], slots: @[u64], idx: u64, acc: u64) -> u64
+    requires idx <= locals.length
+    requires locals.length == 0u64 || slots.length > 0u64
+    terminates by locals.length - idx {
+    transition idx < locals.length {
+        false -> acc,
+        true -> {
+            let rem: u64 = locals[idx] % slots.length;
+            reduce(locals, slots, idx + 1u64, acc +% rem)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let locals: [u64; 2] = [5u64, 7u64];
+    let slots: [u64; 3] = [0u64, 0u64, 0u64];
+    let total: u64 = reduce(@locals[..], @slots[..], 0u64, 39u64);
+    transition total == 42u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}

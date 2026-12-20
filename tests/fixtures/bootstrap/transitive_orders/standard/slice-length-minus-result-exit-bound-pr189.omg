@@ -1,0 +1,31 @@
+
+machine consume_blocks(data: @[u8], pos: u64) -> u64
+    requires pos <= data.length
+    ensures result <= data.length && data.length - result < 64u64
+    terminates by data.length - pos
+{
+    transition 64u64 <= data.length - pos {
+        true -> consume_blocks(data, pos + 64u64),
+        false -> pos
+    }
+}
+
+machine consume_wrapper(data: @[u8]) -> u64
+    ensures result <= data.length && data.length - result < 64u64
+{
+    consume_blocks(data, 0u64)
+}
+
+machine run_feed(data: @[u8]) -> u8 {
+    let tail: u64 = consume_wrapper(data);
+    let rem: u64 = data.length - tail;
+    transition tail == 128u64 && rem == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+
+public machine main() -> u8 {
+    mutable data: [u8; 170];
+    run_feed(@data[..])
+}

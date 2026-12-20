@@ -1,0 +1,4 @@
+machine f(parameters: @[u8], i: u64) -> u64 requires i < parameters.length {
+    transition true { true -> { let nxt: u64 = i + 1; nxt }, _ -> 0 }
+}
+machine main() -> u8 { let p: [u8; 2] = [1, 2]; match f(@p[..], 0) == 1 { true -> 42, _ -> 7 } }

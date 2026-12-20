@@ -1,0 +1,9 @@
+data Hit [copy] { found: bool; index: u64; }
+machine find(bytes: @[u8]) -> Hit ensures !result.found || result.index < bytes.length {
+    Hit { found: false, index: 0u64 }
+}
+machine bad(bytes: @[u8]) -> u64 {
+    let hit: Hit = find(bytes);
+    match hit.found { false -> hit.index + 1u64, true -> 0u64 }
+}
+machine main() -> u8 { 42u8 }

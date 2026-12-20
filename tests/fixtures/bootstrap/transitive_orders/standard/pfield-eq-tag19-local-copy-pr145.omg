@@ -1,0 +1,46 @@
+data Cursor { ok: bool; cursor: u64; section_end: u64; value: u8; }
+machine step_byte(buf: @[u8], st: Cursor) -> Cursor
+    requires st.section_end <= buf.length && st.cursor <= st.section_end
+    ensures result.section_end == st.section_end && result.cursor <= result.section_end
+{
+    match st.ok {
+        false -> st,
+        _ -> match st.cursor < st.section_end {
+            true -> Cursor {
+                ok: true,
+                cursor: st.cursor + 1u64,
+                section_end: st.section_end,
+                value: buf[st.cursor]
+            },
+            _ -> Cursor {
+                ok: false,
+                cursor: st.cursor,
+                section_end: st.section_end,
+                value: 0u8
+            }
+        }
+    }
+}
+machine copy_local(buf: @[u8], st: Cursor) -> Cursor
+    requires st.section_end <= buf.length && st.cursor <= st.section_end
+    ensures result.section_end == st.section_end && result.cursor <= result.section_end
+{
+    let after: Cursor = step_byte(buf, st);
+    match after.ok {
+        false -> after,
+        _ -> {
+            let se: u64 = after.section_end;
+            let cur: u64 = after.cursor;
+            match cur <= se {
+                true -> Cursor { ok: true, cursor: cur, section_end: se, value: after.value },
+                _ -> Cursor { ok: false, cursor: se, section_end: se, value: 0u8 }
+            }
+        }
+    }
+}
+machine main() -> u8 {
+    let arr: [u8; 2] = [42u8, 9u8];
+    let st: Cursor = Cursor { ok: true, cursor: 0u64, section_end: 2u64, value: 0u8 };
+    let r: Cursor = copy_local(@arr[..], st);
+    r.value
+}

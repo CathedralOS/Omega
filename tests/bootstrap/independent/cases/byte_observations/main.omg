@@ -1,0 +1,791 @@
+use {compiler_cases}/buffer.omg as buf;
+use {compiler_cases}/runner.omg as run;
+use {compiler_cases}/sources.omg as src;
+use {compiler_cases}/wire.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+// Run the four sealed core byte observations against actual Alpha byte views.
+machine encode_core_pair(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    driver: @[u8],
+    unit1_src: @[u8],
+    unit1_path: @[u8],
+    role: u32,
+    use_edge: bool,
+    edge_alias: @[u8],
+    is_exit: bool,
+    expected_code: i32
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
+            mutable enc: |wire|::PacketEncoder = move encoder;
+            |wire|::encoder_reset(@mutable enc);
+            transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
+                    match |wire|::encoder_add_package(move e1, "omega_language_core", role) {
+                        |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                        |wire|::AddRowOutcome::Ok { encoder as e2, index as _ } ->
+                            match use_edge {
+                                true ->
+                                    match |wire|::encoder_add_edge(move e2, 0u32, 1u32, edge_alias) {
+                                        |wire|::EncodeOutcome::Failed { encoder as kept_encoder } ->
+                                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                        |wire|::EncodeOutcome::Ok { encoder as e3 } ->
+                                            finish_with_edge(move e3, move store, case_name, driver, unit1_src, unit1_path, is_exit, expected_code)
+                                    },
+                                false -> finish_with_edge(move e2, move store, case_name, driver, unit1_src, unit1_path, is_exit, expected_code)
+                            }
+                    }
+            }
+        }
+    }
+
+    machine finish_with_edge(
+        encoder: |wire|::PacketEncoder,
+        store: |run|::CaseStore,
+        case_name: @[u8],
+        driver: @[u8],
+        unit1_src: @[u8],
+        unit1_path: @[u8],
+        is_exit: bool,
+        expected_code: i32
+    ) -> |run|::StoreAndEncoderOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |wire|::encoder_add_unit(move encoder, 0u32, driver, "main.omg") {
+            |wire|::AddRowOutcome::Failed { encoder as kept_encoder } -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+            |wire|::AddRowOutcome::Ok { encoder as e4, index as _ } ->
+                match |wire|::encoder_add_unit(move e4, 1u32, unit1_src, unit1_path) {
+                    |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                        |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                    |wire|::AddRowOutcome::Ok { encoder as e5, index as _ } ->
+                        match |wire|::encoder_encode(move e5, 0u32, "main") {
+                            |wire|::EncodeOutcome::Failed { encoder as kept_encoder } ->
+                                |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                            |wire|::EncodeOutcome::Ok { encoder as ready } -> {
+                                let add_res: |run|::StoreAddOutcome = add_ready_packet(@ready, move store, case_name, is_exit, expected_code);
+                                transition add_res {
+                                    |run|::StoreAddOutcome::Ok { store as ns } -> |run|::StoreAndEncoderOutcome::Ok { store: move ns, encoder: move ready },
+                                    |run|::StoreAddOutcome::Failed { store as kept_store } ->
+                                        |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move ready }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine add_ready_packet(
+        ready: @|wire|::PacketEncoder,
+        store: |run|::CaseStore,
+        case_name: @[u8],
+        is_exit: bool,
+        expected_code: i32
+    ) -> |run|::StoreAddOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+        transition ready.packet.length <= pkt_raw.length {
+            false -> |run|::StoreAddOutcome::Failed { store: move store },
+            true ->
+                match is_exit {
+                    true -> |run|::case_store_add_exit(move store, case_name, @pkt_raw[0..ready.packet.length], expected_code),
+                    false -> |run|::case_store_add_refuse_status(move store, case_name, @pkt_raw[0..ready.packet.length], expected_code)
+                }
+        }
+    }
+}
+
+machine step_single_exit(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    source_text: @[u8]
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> |run|::case_store_add_single_exit(move store, move encoder, case_name, source_text, 42i32)
+    }
+}
+
+machine step_single_refuse(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    source_text: @[u8]
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> |run|::case_store_add_single_refuse(move store, move encoder, case_name, source_text, 1i32)
+    }
+}
+
+data CheckRow [copy] {
+    data_start: u64;
+    data_len: u64;
+    expected: bool;
+}
+
+machine push_byte_list(
+    output: |buf|::ByteBuffer,
+    data_bytes: @[u8],
+    index: u64
+) -> |buf|::BufferGrowOutcome
+    requires index <= data_bytes.length
+    terminates by data_bytes.length - index
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition index < data_bytes.length {
+        false -> |buf|::buffer_push_slice(move output, "];"),
+        true ->
+            match index > 0u64 {
+                true ->
+                    match |buf|::buffer_push_byte(move output, 44u8) {
+                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                        |buf|::BufferGrowOutcome::Ok { buffer as b1 } -> push_item(move b1, data_bytes, index)
+                    },
+                false -> push_item(move output, data_bytes, index)
+            }
+    }
+
+    machine push_item(
+        output: |buf|::ByteBuffer,
+        data_bytes: @[u8],
+        index: u64
+    ) -> |buf|::BufferGrowOutcome
+        requires index < data_bytes.length
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |buf|::buffer_push_u64_decimal(move output, data_bytes[index] as u64) {
+            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |buf|::BufferGrowOutcome::Ok { buffer as b2 } -> push_byte_list(move b2, data_bytes, index + 1u64)
+        }
+    }
+}
+
+machine append_decl(
+    output: |buf|::ByteBuffer,
+    row_index: u64,
+    data_bytes: @[u8]
+) -> |buf|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition data_bytes.length == 0u64 {
+        true -> |buf|::BufferGrowOutcome::Ok { buffer: move output },
+        false ->
+            match |buf|::buffer_push_slice(move output, "let input") {
+                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                |buf|::BufferGrowOutcome::Ok { buffer as b1 } ->
+                    match |buf|::buffer_push_u64_decimal(move b1, row_index) {
+                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                        |buf|::BufferGrowOutcome::Ok { buffer as b2 } ->
+                            match |buf|::buffer_push_slice(move b2, ":[u8;") {
+                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                |buf|::BufferGrowOutcome::Ok { buffer as b3 } ->
+                                    match |buf|::buffer_push_u64_decimal(move b3, data_bytes.length) {
+                                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                            |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                        |buf|::BufferGrowOutcome::Ok { buffer as b4 } ->
+                                            match |buf|::buffer_push_slice(move b4, "]=[") {
+                                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                    |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                                |buf|::BufferGrowOutcome::Ok { buffer as b5 } -> push_byte_list(move b5, data_bytes, 0u64)
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine append_pred(
+    output: |buf|::ByteBuffer,
+    operation: @[u8],
+    row_index: u64,
+    data_len: u64,
+    expected: bool
+) -> |buf|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let prefix: @[u8] = match row_index == 0u64 {
+        true -> "(|obs|::",
+        false -> " && (|obs|::"
+    };
+    let tail: @[u8] = match expected {
+        true -> "==true)",
+        false -> "==false)"
+    };
+    match |buf|::buffer_push_two(move output, prefix, operation) {
+        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |buf|::BufferGrowOutcome::Ok { buffer as b1 } ->
+            match data_len == 0u64 {
+                true -> |buf|::buffer_push_two(move b1, "(\"\")", tail),
+                false ->
+                    match |buf|::buffer_push_slice(move b1, "(@input") {
+                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                        |buf|::BufferGrowOutcome::Ok { buffer as b2 } ->
+                            match |buf|::buffer_push_u64_decimal(move b2, row_index) {
+                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                |buf|::BufferGrowOutcome::Ok { buffer as b3 } -> |buf|::buffer_push_two(move b3, "[..])", tail)
+                            }
+                    }
+            }
+    }
+}
+
+machine push_decls(
+    output: |buf|::ByteBuffer,
+    pool: @[u8],
+    rows: @[CheckRow],
+    row_index: u64
+) -> |buf|::BufferGrowOutcome
+    requires row_index <= rows.length
+    terminates by rows.length - row_index
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition row_index < rows.length {
+        false -> |buf|::buffer_push_slice(move output, "match "),
+        true -> {
+            let row: CheckRow = rows[row_index];
+            transition row.data_start <= pool.length && row.data_len <= pool.length - row.data_start {
+                false -> |buf|::BufferGrowOutcome::Failed { buffer: move output },
+                true -> {
+                    let end: u64 = row.data_start + row.data_len;
+                    match append_decl(move output, row_index, @pool[row.data_start..end]) {
+                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                        |buf|::BufferGrowOutcome::Ok { buffer as b1 } -> push_decls(move b1, pool, rows, row_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_preds(
+    output: |buf|::ByteBuffer,
+    operation: @[u8],
+    rows: @[CheckRow],
+    row_index: u64
+) -> |buf|::BufferGrowOutcome
+    requires row_index <= rows.length
+    terminates by rows.length - row_index
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition row_index < rows.length {
+        false -> |buf|::buffer_push_slice(move output, "{true->42,_->7}}"),
+        true -> {
+            let row: CheckRow = rows[row_index];
+            match append_pred(move output, operation, row_index, row.data_len, row.expected) {
+                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                |buf|::BufferGrowOutcome::Ok { buffer as b1 } -> push_preds(move b1, operation, rows, row_index + 1u64)
+            }
+        }
+    }
+}
+
+machine add_checks_case(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    operation: @[u8],
+    pool: @[u8],
+    rows: @[CheckRow],
+    catalog: @[u8]
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
+            match |buf|::buffer_open(4096u64) {
+                |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                |buf|::BufferOpenOutcome::Ok { buffer as drv_init } ->
+                    match |buf|::buffer_push_slice(move drv_init, "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8 {") {
+                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                            |buf|::buffer_close(move kept_buffer);
+                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                        },
+                        |buf|::BufferGrowOutcome::Ok { buffer as b1 } ->
+                            match push_decls(move b1, pool, rows, 0u64) {
+                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                    |buf|::buffer_close(move kept_buffer);
+                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                },
+                                |buf|::BufferGrowOutcome::Ok { buffer as b2 } ->
+                                    match push_preds(move b2, operation, rows, 0u64) {
+                                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                            |buf|::buffer_close(move kept_buffer);
+                                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                        },
+                                        |buf|::BufferGrowOutcome::Ok { buffer as drv_buf } -> {
+                                            let res: |run|::StoreAndEncoderOutcome = submit_driver(@drv_buf, move store, move encoder, case_name, catalog);
+                                            |buf|::buffer_close(move drv_buf);
+                                            res
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine submit_driver(
+        drv_buf: @|buf|::ByteBuffer,
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder,
+        case_name: @[u8],
+        catalog: @[u8]
+    ) -> |run|::StoreAndEncoderOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@drv_buf.run);
+        transition drv_buf.length <= raw.length {
+            false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+            true ->
+                encode_core_pair(
+                    |run|::StoreAndEncoderOutcome::Ok { store: move store, encoder: move encoder },
+                    case_name,
+                    @raw[0..drv_buf.length],
+                    catalog,
+                    "collections/byte_observation.omg",
+                    1u32,
+                    false,
+                    "",
+                    true,
+                    42i32
+                )
+        }
+    }
+}
+
+machine populate_all(
+    catalog: @[u8],
+    int_catalog: @[u8],
+    store: |run|::CaseStore,
+    encoder: |wire|::PacketEncoder
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let utf8_pool: [u8; 64] = [
+        97u8,
+        0u8,
+        194u8,
+        128u8,
+        223u8,
+        191u8,
+        224u8,
+        160u8,
+        128u8,
+        237u8,
+        159u8,
+        191u8,
+        239u8,
+        191u8,
+        191u8,
+        240u8,
+        144u8,
+        128u8,
+        128u8,
+        244u8,
+        143u8,
+        191u8,
+        191u8,
+        97u8,
+        241u8,
+        128u8,
+        128u8,
+        128u8,
+        122u8,
+        128u8,
+        192u8,
+        128u8,
+        193u8,
+        191u8,
+        224u8,
+        159u8,
+        191u8,
+        237u8,
+        160u8,
+        128u8,
+        240u8,
+        143u8,
+        191u8,
+        191u8,
+        244u8,
+        144u8,
+        128u8,
+        128u8,
+        245u8,
+        128u8,
+        128u8,
+        128u8,
+        255u8,
+        194u8,
+        224u8,
+        160u8,
+        240u8,
+        144u8,
+        128u8,
+        97u8,
+        226u8,
+        40u8,
+        161u8,
+        0u8
+    ];
+    let utf8_rows: [CheckRow; 24] = [
+        CheckRow { data_start: 0u64, data_len: 0u64, expected: true },
+        CheckRow { data_start: 0u64, data_len: 1u64, expected: true },
+        CheckRow { data_start: 1u64, data_len: 1u64, expected: true },
+        CheckRow { data_start: 2u64, data_len: 2u64, expected: true },
+        CheckRow { data_start: 4u64, data_len: 2u64, expected: true },
+        CheckRow { data_start: 6u64, data_len: 3u64, expected: true },
+        CheckRow { data_start: 9u64, data_len: 3u64, expected: true },
+        CheckRow { data_start: 12u64, data_len: 3u64, expected: true },
+        CheckRow { data_start: 15u64, data_len: 4u64, expected: true },
+        CheckRow { data_start: 19u64, data_len: 4u64, expected: true },
+        CheckRow { data_start: 23u64, data_len: 6u64, expected: true },
+        CheckRow { data_start: 29u64, data_len: 1u64, expected: false },
+        CheckRow { data_start: 30u64, data_len: 2u64, expected: false },
+        CheckRow { data_start: 32u64, data_len: 2u64, expected: false },
+        CheckRow { data_start: 34u64, data_len: 3u64, expected: false },
+        CheckRow { data_start: 37u64, data_len: 3u64, expected: false },
+        CheckRow { data_start: 40u64, data_len: 4u64, expected: false },
+        CheckRow { data_start: 44u64, data_len: 4u64, expected: false },
+        CheckRow { data_start: 48u64, data_len: 4u64, expected: false },
+        CheckRow { data_start: 52u64, data_len: 1u64, expected: false },
+        CheckRow { data_start: 53u64, data_len: 1u64, expected: false },
+        CheckRow { data_start: 54u64, data_len: 2u64, expected: false },
+        CheckRow { data_start: 56u64, data_len: 3u64, expected: false },
+        CheckRow { data_start: 59u64, data_len: 4u64, expected: false }
+    ];
+    let four_pool: [u8; 4] = [97u8, 97u8, 0u8, 255u8];
+    let non_empty_rows: [CheckRow; 4] = [
+        CheckRow { data_start: 0u64, data_len: 0u64, expected: false },
+        CheckRow { data_start: 0u64, data_len: 1u64, expected: true },
+        CheckRow { data_start: 1u64, data_len: 2u64, expected: true },
+        CheckRow { data_start: 3u64, data_len: 1u64, expected: true }
+    ];
+    let no_nul_rows: [CheckRow; 4] = [
+        CheckRow { data_start: 0u64, data_len: 0u64, expected: true },
+        CheckRow { data_start: 0u64, data_len: 1u64, expected: true },
+        CheckRow { data_start: 1u64, data_len: 2u64, expected: false },
+        CheckRow { data_start: 3u64, data_len: 1u64, expected: true }
+    ];
+    let ascii_rows: [CheckRow; 4] = [
+        CheckRow { data_start: 0u64, data_len: 0u64, expected: true },
+        CheckRow { data_start: 0u64, data_len: 1u64, expected: true },
+        CheckRow { data_start: 1u64, data_len: 2u64, expected: true },
+        CheckRow { data_start: 3u64, data_len: 1u64, expected: false }
+    ];
+
+    let s00: |run|::StoreAndEncoderOutcome = |run|::StoreAndEncoderOutcome::Ok { store: move store, encoder: move encoder };
+    let s01: |run|::StoreAndEncoderOutcome = add_checks_case(move s00, "utf8-0", "valid_utf8", @utf8_pool[..], @utf8_rows[0..3], catalog);
+    let s02: |run|::StoreAndEncoderOutcome = add_checks_case(move s01, "utf8-3", "valid_utf8", @utf8_pool[..], @utf8_rows[3..6], catalog);
+    let s03: |run|::StoreAndEncoderOutcome = add_checks_case(move s02, "utf8-6", "valid_utf8", @utf8_pool[..], @utf8_rows[6..9], catalog);
+    let s04: |run|::StoreAndEncoderOutcome = add_checks_case(move s03, "utf8-9", "valid_utf8", @utf8_pool[..], @utf8_rows[9..12], catalog);
+    let s05: |run|::StoreAndEncoderOutcome = add_checks_case(move s04, "utf8-12", "valid_utf8", @utf8_pool[..], @utf8_rows[12..15], catalog);
+    let s06: |run|::StoreAndEncoderOutcome = add_checks_case(move s05, "utf8-15", "valid_utf8", @utf8_pool[..], @utf8_rows[15..18], catalog);
+    let s07: |run|::StoreAndEncoderOutcome = add_checks_case(move s06, "utf8-18", "valid_utf8", @utf8_pool[..], @utf8_rows[18..21], catalog);
+    let s08: |run|::StoreAndEncoderOutcome = add_checks_case(move s07, "utf8-21", "valid_utf8", @utf8_pool[..], @utf8_rows[21..24], catalog);
+    let s09: |run|::StoreAndEncoderOutcome = add_checks_case(move s08, "non_empty", "non_empty", @four_pool[..], @non_empty_rows[..], catalog);
+    let s10: |run|::StoreAndEncoderOutcome = add_checks_case(move s09, "no_nul", "no_nul", @four_pool[..], @no_nul_rows[..], catalog);
+    let s11: |run|::StoreAndEncoderOutcome = add_checks_case(move s10, "ascii_only", "ascii_only", @four_pool[..], @ascii_rows[..], catalog);
+
+    let s12: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s11,
+        "selected-subrange",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{let frame:[u8;4]=[255,104,105,0]; match |obs|::valid_utf8(@frame[1..3]) && |obs|::no_nul(@frame[1..3]) {true->42,_->7}}",
+        catalog,
+        "collections/byte_observation.omg",
+        1u32,
+        false,
+        "",
+        true,
+        42i32
+    );
+    let s13: |run|::StoreAndEncoderOutcome = step_single_exit(
+        move s12,
+        "same-name-authored-body",
+        "machine valid_utf8(value:@[u8])->bool{false} machine main()->u8{match valid_utf8(\"ascii\"){true->7,_->42}}"
+    );
+    let demanded_driver: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8 {match |obs|::valid_utf8(\"a\"){true->42,_->7}}";
+    let s14: |run|::StoreAndEncoderOutcome = add_edited_catalog(move s13, demanded_driver, catalog);
+    let s15: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s14,
+        "uncatalogued-file",
+        "use {omega}/language/core/other.omg as obs;machine main()->u8 {match |obs|::valid_utf8(\"a\"){true->42,_->7}}",
+        catalog,
+        "other.omg",
+        1u32,
+        false,
+        "",
+        false,
+        1i32
+    );
+    let s16: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s15,
+        "uncatalogued-owner",
+        "use {dep}/collections/byte_observation.omg as obs;machine main()->u8 {match |obs|::valid_utf8(\"a\"){true->42,_->7}}",
+        catalog,
+        "collections/byte_observation.omg",
+        0u32,
+        true,
+        "dep",
+        false,
+        1i32
+    );
+    let s17: |run|::StoreAndEncoderOutcome = step_single_refuse(move s16, "authored-bodyless", "machine innocent()->u8; machine main()->u8{42}");
+    let s18: |run|::StoreAndEncoderOutcome = step_single_refuse(
+        move s17,
+        "authored-bodyless-contract",
+        "machine unknown(x:u8)->u8 ensures result==x; machine main()->u8 {unknown(42)}"
+    );
+    let s19: |run|::StoreAndEncoderOutcome = step_single_refuse(
+        move s18,
+        "predicate-missing-operand",
+        "boundary trait Fetch { machine get(x:u8)->u8 requires x < ; } machine main()->u8 {42}"
+    );
+    let s20: |run|::StoreAndEncoderOutcome = step_single_refuse(
+        move s19,
+        "predicate-missing-after-comma",
+        "boundary trait Fetch { machine get(x:u8)->u8 requires x < 5,; } machine main()->u8 {42}"
+    );
+
+    let int_driver: @[u8] = "use {omega}/language/core/numeric/integer.omg as ints;\nmachine main() -> u8 terminates? {\n    let ok_ctz32: bool = |ints|::trailing_zeros_u32(0u32) == 32u32\n        && |ints|::trailing_zeros_u32(1u32) == 0u32\n        && |ints|::trailing_zeros_u32(16u32) == 4u32\n        && |ints|::trailing_zeros_u32(2147483648u32) == 31u32;\n    let ok_ctz64: bool = |ints|::trailing_zeros_u64(0u64) == 64u64\n        && |ints|::trailing_zeros_u64(1u64) == 0u64\n        && |ints|::trailing_zeros_u64(9223372036854775808u64) == 63u64\n        && |ints|::trailing_zeros_u64(18446744073709551615u64) == 0u64;\n    let ok_clz32: bool = |ints|::leading_zeros_u32(0u32) == 32u32\n        && |ints|::leading_zeros_u32(1u32) == 31u32\n        && |ints|::leading_zeros_u32(2147483648u32) == 0u32;\n    let ok_clz64: bool = |ints|::leading_zeros_u64(0u64) == 64u64\n        && |ints|::leading_zeros_u64(1u64) == 63u64\n        && |ints|::leading_zeros_u64(9223372036854775808u64) == 0u64\n        && |ints|::leading_zeros_u64(18446744073709551615u64) == 0u64;\n    let ok_bswap32: bool = |ints|::swap_bytes_u32(305419896u32) == 2018915346u32\n        && |ints|::swap_bytes_u32(2147483649u32) == 16777344u32;\n    let ok_bswap64: bool = |ints|::swap_bytes_u64(81985529216486895u64) == 17279655951921914625u64\n        && |ints|::swap_bytes_u64(9223372036854775809u64) == 72057594037928064u64;\n    match ok_ctz32 && ok_ctz64 && ok_clz32 && ok_clz64 && ok_bswap32 && ok_bswap64 {\n        true -> 42,\n        _ -> 7\n    }\n}\n";
+    let s21: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s20,
+        "core-integer-bit-primitives",
+        int_driver,
+        int_catalog,
+        "numeric/integer.omg",
+        1u32,
+        false,
+        "",
+        true,
+        42i32
+    );
+    let s22: |run|::StoreAndEncoderOutcome = encode_core_pair(
+        move s21,
+        "integer-primitive-non-core-owner",
+        "use {dep}/numeric/integer.omg as ints; machine main()->u8 { match |ints|::trailing_zeros_u32(1u32) == 0u32 { true -> 42, _ -> 7 } }",
+        "public machine trailing_zeros_u32(value: u32) -> u32 reaches none;\n",
+        "numeric/integer.omg",
+        0u32,
+        true,
+        "dep",
+        false,
+        1i32
+    );
+    encode_core_pair(
+        move s22,
+        "integer-primitive-wrong-signature",
+        "use {omega}/language/core/numeric/integer.omg as ints;machine main()->u8 { match |ints|::trailing_zeros_u32(1u8) == 0u8 { true -> 42, _ -> 7 } }",
+        "public machine trailing_zeros_u32(value: u8) -> u8 reaches none;\n",
+        "numeric/integer.omg",
+        1u32,
+        false,
+        "",
+        false,
+        2i32
+    )
+
+    machine add_edited_catalog(
+        state: |run|::StoreAndEncoderOutcome,
+        driver: @[u8],
+        catalog: @[u8]
+    ) -> |run|::StoreAndEncoderOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state {
+            |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+                |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+            |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
+                match |buf|::buffer_open(4096u64) {
+                    |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                    |buf|::BufferOpenOutcome::Ok { buffer as b_init } ->
+                        match |buf|::buffer_push_two(move b_init, catalog, "// edited\n") {
+                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                |buf|::buffer_close(move kept_buffer);
+                                |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                            },
+                            |buf|::BufferGrowOutcome::Ok { buffer as edited_buf } -> {
+                                let out: |run|::StoreAndEncoderOutcome = finish_edited(@edited_buf, driver, move store, move encoder);
+                                |buf|::buffer_close(move edited_buf);
+                                out
+                            }
+                        }
+                }
+        }
+
+        machine finish_edited(
+            edited_buf: @|buf|::ByteBuffer,
+            driver: @[u8],
+            store: |run|::CaseStore,
+            encoder: |wire|::PacketEncoder
+        ) -> |run|::StoreAndEncoderOutcome
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@edited_buf.run);
+            transition edited_buf.length <= raw.length {
+                false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                true ->
+                    encode_core_pair(
+                        |run|::StoreAndEncoderOutcome::Ok { store: move store, encoder: move encoder },
+                        "edited-catalog",
+                        driver,
+                        @raw[0..edited_buf.length],
+                        "collections/byte_observation.omg",
+                        1u32,
+                        false,
+                        "",
+                        false,
+                        1i32
+                    )
+            }
+        }
+    }
+}
+
+public machine main()
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
+    mutable exit_code: i32 = 1i32;
+    match |buf|::buffer_open(4096u64) {
+        |buf|::BufferOpenOutcome::Failed -> {},
+        |buf|::BufferOpenOutcome::Ok { buffer as r_buf } ->
+            match blocks? |src|::find_repo_root(move r_buf) {
+                |src|::RootOutcome::Failed { buffer as kept_root } -> |buf|::buffer_close(move kept_root),
+                |src|::RootOutcome::Ok { buffer as root_buf } -> {
+                    exit_code = blocks? run_with_root(@root_buf);
+                    |buf|::buffer_close(move root_buf);
+                }
+            }
+    };
+    |proc_exit|::ProcessExit::exit_process(exit_code);
+
+    machine run_with_root(
+        root_buf: @|buf|::ByteBuffer
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
+        let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@root_buf.run);
+        transition root_buf.length <= root_raw.length {
+            false -> 1i32,
+            true -> {
+                let root: @[u8] = @root_raw[0..root_buf.length];
+                transition |buf|::buffer_open(8192u64) {
+                    |buf|::BufferOpenOutcome::Failed -> 1i32,
+                    |buf|::BufferOpenOutcome::Ok { buffer as c_init } ->
+                        match blocks? |src|::read_repo_file(root, "source/library/core/collections/byte_observation.omg", move c_init) {
+                            |src|::ReadFileOutcome::Failed { buffer as kept_buffer } -> {
+                                |buf|::buffer_close(move kept_buffer);
+                                1i32
+                            },
+                            |src|::ReadFileOutcome::Ok { buffer as cat_buf } ->
+                                match |buf|::buffer_open(16384u64) {
+                                    |buf|::BufferOpenOutcome::Failed -> {
+                                        |buf|::buffer_close(move cat_buf);
+                                        1i32
+                                    },
+                                    |buf|::BufferOpenOutcome::Ok { buffer as i_init } ->
+                                        match blocks? |src|::read_repo_file(root, "source/library/core/numeric/integer.omg", move i_init) {
+                                            |src|::ReadFileOutcome::Failed { buffer as kept_buffer } -> {
+                                                |buf|::buffer_close(move kept_buffer);
+                                                |buf|::buffer_close(move cat_buf);
+                                                1i32
+                                            },
+                                            |src|::ReadFileOutcome::Ok { buffer as int_buf } -> {
+                                                let code: i32 = blocks? run_with_cats(root, @cat_buf, @int_buf);
+                                                |buf|::buffer_close(move cat_buf);
+                                                |buf|::buffer_close(move int_buf);
+                                                code
+                                            }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine run_with_cats(
+        root: @[u8],
+        cat_buf: @|buf|::ByteBuffer,
+        int_buf: @|buf|::ByteBuffer
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
+        let cat_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@cat_buf.run);
+        let int_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@int_buf.run);
+        transition cat_buf.length <= cat_raw.length && int_buf.length <= int_raw.length {
+            false -> 1i32,
+            true ->
+                match |run|::case_store_open() {
+                    |run|::CaseStoreOutcome::Failed -> 1i32,
+                    |run|::CaseStoreOutcome::Ok { store } ->
+                        match |wire|::encoder_open() {
+                            |wire|::EncoderOpenOutcome::Failed -> {
+                                |run|::case_store_close(move store);
+                                1i32
+                            },
+                            |wire|::EncoderOpenOutcome::Ok { encoder } ->
+                                match populate_all(@cat_raw[0..cat_buf.length], @int_raw[0..int_buf.length], move store, move encoder) {
+                                    |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } -> {
+                                        |wire|::encoder_close(move kept_encoder);
+                                        |run|::case_store_close(move kept_store);
+                                        1i32
+                                    },
+                                    |run|::StoreAndEncoderOutcome::Ok { store as ready_store, encoder as ready_enc } -> {
+                                        |wire|::encoder_close(move ready_enc);
+                                        let code: i32 = blocks? |run|::dispatch_runner_cli(root, @ready_store, false);
+                                        |run|::case_store_close(move ready_store);
+                                        code
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+}

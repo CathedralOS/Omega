@@ -1,0 +1,13 @@
+
+data Span { start: u64; end: u64; }
+machine clobber(s: @mutable Span) -> u64 { s.start = 100u64; s.end = 1u64; 0u64 }
+machine bad(span: @mutable Span) -> u64 {
+    match span.start <= span.end {
+        true -> {
+            let _: u64 = clobber(span);
+            span.end - span.start
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { mutable s: Span; let _: u64 = bad(@mutable s); 0 }

@@ -1,0 +1,1 @@
+machine main() -> u8 { let p: [u16; 3] = "abc"; match p[0] == 97 { true -> 42, _ -> 7 } }

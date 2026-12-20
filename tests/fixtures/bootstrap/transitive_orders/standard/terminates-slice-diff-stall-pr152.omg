@@ -1,0 +1,19 @@
+machine bad_slice_diff(stack: @[u64], stack_stride: u64, stack_len: u64, pool: @[u64], pool_len: u64) -> u64
+    requires stack.length <= 16u64
+    requires stack_stride == stack.length + 1u64
+    requires stack_len <= stack.length
+    requires pool.length <= 16u64
+    requires pool_len <= pool.length
+    terminates by stack_stride * (pool.length - pool_len) + stack_len
+{
+    match stack_len == 0u64 {
+        true -> 0u64,
+        false -> bad_slice_diff(stack, stack_stride, stack_len, pool, pool_len)
+    }
+}
+public machine main() -> u8 {
+    mutable st: [u64; 2] = [0u64, 0u64];
+    mutable pl: [u64; 2] = [0u64, 0u64];
+    let r: u64 = bad_slice_diff(@st[0..2], 3u64, 1u64, @pl[0..2], 0u64);
+    match r == 0u64 { true -> 42u8, _ -> 1u8 }
+}

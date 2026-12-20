@@ -1,0 +1,10 @@
+const LIM: u64 = 16u64;
+machine walk(pos: u64, limit: u64) -> u64 requires pos <= limit ensures result <= limit { pos }
+machine bad(pos: u64, raw: u64) -> u64
+    ensures result <= LIM
+{
+    let limit: u64 = match raw <= 17u64 { true -> raw, _ -> 17u64 };
+    let start: u64 = match pos <= limit { true -> pos, _ -> limit };
+    walk(start, limit)
+}
+machine main() -> u8 { let _r: u64 = bad(0u64, 17u64); 42 }

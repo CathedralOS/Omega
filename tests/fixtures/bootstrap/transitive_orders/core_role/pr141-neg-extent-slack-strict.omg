@@ -1,0 +1,7 @@
+machine write4_strict(buf: @mutable [u8], off: u64)
+    requires buf.length >= 4u64 && off < buf.length - 4u64
+{ buf[off] = 1u8; }
+machine bad(buf: @mutable [u8], off: u64)
+    requires buf.length >= 4u64 && off <= buf.length - 4u64
+{ write4_strict(buf, off); }
+machine main() -> u8 { mutable b: [u8; 8]; bad(@mutable b[..], 0u64); 0u8 }

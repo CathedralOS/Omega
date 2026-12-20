@@ -1,0 +1,15 @@
+data Prog { function_count: u64; functions: [u64; 16]; }
+machine sum_count(program: @Prog, index: u64) -> u64
+    requires index <= program.function_count && program.function_count <= program.functions.length
+    terminates by program.function_count - index
+{
+    transition index < program.function_count {
+        false -> 42u64,
+        true -> sum_count(program, index + 1u64)
+    }
+}
+machine main() -> u8 {
+    mutable p: Prog;
+    p.function_count = 3u64;
+    match sum_count(@p, 0u64) == 42u64 { true -> 42, _ -> 1 }
+}

@@ -1,0 +1,50 @@
+data Outcome [copy] {
+    count: u64;
+    edges: u64;
+}
+
+machine fail_out() -> Outcome
+    ensures result.edges == 0u64
+{
+    Outcome { count: 0u64, edges: 0u64 }
+}
+
+machine walk(n: u64, acc: Outcome) -> Outcome
+    requires acc.edges == 0u64
+    ensures result.edges == 0u64
+    terminates by n
+{
+    transition n == 0u64 {
+        true -> acc,
+        false -> {
+            transition {
+                n == 1u64 -> fail_out(),
+                _ -> walk(n - 1u64, acc)
+            }
+        }
+    }
+}
+
+machine clamp_lo(start: u64, end: u64) -> u64
+    requires start <= end
+    ensures start <= result, result <= end
+    terminates by end - start
+{
+    transition start < end {
+        false -> start,
+        true -> {
+            let middle: u64 = start + (end - start) / 2u64;
+            transition middle >= start && middle < end && middle - start < end - start && end - (middle + 1u64) < end - start {
+                false -> start,
+                true -> clamp_lo(middle + 1u64, end)
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let seed: Outcome = fail_out();
+    let o: Outcome = walk(2u64, seed);
+    let c: u64 = clamp_lo(10u64, 42u64);
+    match o.edges == 0u64 && c == 42u64 { true -> 42u8, _ -> 1u8 }
+}

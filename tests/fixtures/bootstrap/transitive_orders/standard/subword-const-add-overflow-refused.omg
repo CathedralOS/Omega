@@ -1,0 +1,7 @@
+
+const BASE: u8 = 200;
+machine f(w: u8) -> u8
+requires w <= 56 terminates? {
+    BASE + w
+}
+machine main() -> u8 terminates? { f(0) }

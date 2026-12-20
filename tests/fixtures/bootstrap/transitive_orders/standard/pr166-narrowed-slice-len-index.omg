@@ -1,0 +1,22 @@
+
+machine read_at_u32(
+    items: @[u64],
+    idx: u32
+) -> u64
+    requires items.length <= 65536u64
+{
+    let n: u32 = items.length as u32;
+    match idx < n {
+        true -> items[idx as u64],
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    let items: [u64; 3] = [10u64, 42u64, 99u64];
+    let got: u64 = read_at_u32(@items[..], 1u32);
+    match got == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

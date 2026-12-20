@@ -1,0 +1,4 @@
+machine bad(v: i64) -> i64 {
+    (v / 1i64) - 1i64
+}
+machine main() -> u8 { let _v: i64 = bad(4i64); 0u8 }

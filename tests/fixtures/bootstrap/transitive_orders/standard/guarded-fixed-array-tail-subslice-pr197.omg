@@ -1,0 +1,45 @@
+
+data Buf {
+    items: [u64; 8];
+}
+
+machine copy_entries(src: @[u64], dst: @mutable [u64], idx: u64)
+    requires idx <= src.length
+    requires src.length <= dst.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        true -> {
+            dst[idx] = src[idx];
+            copy_entries(src, dst, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine concat_bufs(left: @Buf, right: @Buf, left_count: u64, right_count: u64, out: @mutable Buf) -> bool
+    requires left_count <= 8u64 && right_count <= 8u64
+{
+    let first: @[u64] = @left.items[..left_count];
+    let second: @[u64] = @right.items[..right_count];
+    transition right_count <= 8u64 - left_count {
+        false -> false,
+        true -> {
+            copy_entries(first, @mutable out.items[..left_count], 0u64);
+            copy_entries(second, @mutable out.items[left_count..], 0u64);
+            copy_entries(@right.items[..right_count], @mutable out.items[left_count..], 0u64);
+            true
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let a: Buf = Buf { items: [20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64] };
+    let b: Buf = Buf { items: [22u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64] };
+    mutable out: Buf = Buf { .. };
+    let ok: bool = concat_bufs(@a, @b, 1u64, 1u64, @mutable out);
+    match ok && out.items[0u64] == 20u64 && out.items[1u64] == 22u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

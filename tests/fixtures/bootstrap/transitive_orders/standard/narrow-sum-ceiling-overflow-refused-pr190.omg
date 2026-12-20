@@ -1,0 +1,8 @@
+
+machine bad_split_u8(offset: u8, span: u8) -> u8
+    requires offset <= 255u8 && span <= 255u8 - offset
+{
+    (offset + span) + 1u8
+}
+
+public machine main() -> u8 { 42u8 }

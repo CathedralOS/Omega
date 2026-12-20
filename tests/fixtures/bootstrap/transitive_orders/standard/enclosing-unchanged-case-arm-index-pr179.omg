@@ -1,0 +1,41 @@
+
+data St [copy] {
+    pending: [u64; 4];
+    len: u64;
+}
+data Reg [copy] { inst: u64; }
+data Kind [copy] { case A; case B; }
+machine swap_remove(st: @mutable St, regs: @mutable [Reg], pos: u64, vreg: u64, id: u64, k: Kind)
+    requires vreg < regs.length
+{
+    match st.len > 0u64 && st.len <= 4u64 {
+        true -> {
+            match pos < st.len {
+                true -> {
+                    match k {
+                        Kind::A -> {
+                            regs[vreg].inst = id;
+                            let last: u64 = st.len - 1u64;
+                            st.pending[pos] = st.pending[last];
+                            st.len = last;
+                        },
+                        _ -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+public machine main() -> u8 {
+    mutable st: St = St { pending: [10u64, 42u64, 0u64, 0u64], len: 2u64 };
+    st.pending[0u64] = 10u64;
+    st.pending[1u64] = 42u64;
+    mutable regs: [Reg; 1] = [Reg { inst: 0u64 }];
+    swap_remove(@mutable st, @mutable regs[..], 0u64, 0u64, 9u64, Kind::A);
+    match st.pending[0u64] == 42u64 && st.len == 1u64 && regs[0u64].inst == 9u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

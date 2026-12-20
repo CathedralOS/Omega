@@ -1,0 +1,12 @@
+
+machine bad(src: @[u8], i: u64) -> u64
+    requires i <= src.length
+    terminates by src.length - i
+{
+    let x: u64 = match i < src.length {
+        true -> bad(src, i + 1u64),
+        _ -> 0u64
+    };
+    x +% 1u64
+}
+public machine main() -> u8 { let a: [u8; 2] = [1u8, 2u8]; let _x: u64 = bad(@a[..], 0u64); 42u8 }

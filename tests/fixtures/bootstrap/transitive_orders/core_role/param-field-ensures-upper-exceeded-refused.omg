@@ -1,0 +1,8 @@
+data Meta [copy] { depth: u64; count: u64; }
+machine bad(meta: Meta) -> Meta
+    requires meta.count < 100u64
+    ensures result.count <= meta.count
+{
+    Meta { depth: meta.depth, count: meta.count + 1u64 }
+}
+machine main() -> u8 { 42u8 }

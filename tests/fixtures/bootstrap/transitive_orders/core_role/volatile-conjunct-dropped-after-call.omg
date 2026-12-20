@@ -1,0 +1,12 @@
+data Env { count: u64; }
+machine shrink(env: @mutable Env) { env.count = 0; }
+machine bad(env: @mutable Env, i: u64) -> u64 {
+    transition i < env.count && i < 128 {
+        true -> {
+            shrink(env);
+            env.count - i
+        },
+        false -> 0
+    }
+}
+machine main() -> u8 { mutable e: Env; e.count = 10; match bad(@mutable e, 3) == 7 { true -> 42, _ -> 7 } }

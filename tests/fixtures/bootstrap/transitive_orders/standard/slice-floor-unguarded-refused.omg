@@ -1,0 +1,4 @@
+machine bad(jobs: @[u64], stack: @mutable [u64]) -> u64 requires jobs.length <= stack.length {
+    stack[0u64] = 1u64; 1u64
+}
+machine main() -> u8 { 42u8 }

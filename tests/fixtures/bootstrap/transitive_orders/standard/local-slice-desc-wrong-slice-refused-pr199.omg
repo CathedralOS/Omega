@@ -1,0 +1,26 @@
+
+data Out [copy] {
+    written: u64;
+}
+
+machine emit_sub(dst: @mutable [u8]) -> u64
+    ensures result <= dst.length
+{
+    0u64
+}
+
+machine bad_other(out: @mutable [u8], other: @mutable [u8]) -> Out
+    ensures result.written <= out.length
+{
+    let other_len: u64 = other.length;
+    let dst: @mutable [u8] = @mutable other[0u64..other_len];
+    let n: u64 = emit_sub(dst);
+    Out { written: n }
+}
+
+public machine main() -> u8 {
+    mutable a: [u8; 1] = [0u8];
+    mutable b: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let _o: Out = bad_other(@mutable a[..], @mutable b[..]);
+    42u8
+}

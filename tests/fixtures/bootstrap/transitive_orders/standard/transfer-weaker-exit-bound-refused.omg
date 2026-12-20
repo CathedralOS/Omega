@@ -1,0 +1,5 @@
+machine helper() -> u64 ensures result <= 25 { 10 }
+machine bad() -> u64 ensures result <= 20 {
+    transition { _ -> helper() }
+}
+machine main() -> u8 { _ = bad(); 0 }

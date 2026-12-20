@@ -1,0 +1,8 @@
+data PathSlice [copy] { start: u64; len: u64; }
+machine bad(segments: @[u8], left: PathSlice, depth: u64) -> u8
+    requires left.start <= segments.length && left.len <= segments.length - left.start
+    requires depth <= left.len
+{
+    segments[left.start + depth]
+}
+public machine main() -> u8 { 42u8 }

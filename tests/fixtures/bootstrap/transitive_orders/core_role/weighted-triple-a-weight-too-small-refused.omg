@@ -1,0 +1,7 @@
+machine bad(rem: u64, top: u64, has_cur: u64) -> u64
+    requires rem <= 128u64 && top <= 128u64 && has_cur <= 1u64
+    terminates by 256u64 * rem + 2u64 * top + has_cur
+{
+    match rem == 0u64 { true -> 0u64, false -> bad(rem - 1u64, 128u64, 1u64) }
+}
+machine main() -> u8 reaches none { 42u8 }

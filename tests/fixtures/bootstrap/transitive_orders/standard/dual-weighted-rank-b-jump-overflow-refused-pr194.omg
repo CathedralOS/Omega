@@ -1,0 +1,14 @@
+
+machine bad_jump(rem: u32, pend: u32) -> u32
+    requires (pend as u64) <= 100u64 && (rem as u64) <= 100u64
+    terminates by 6u64 * (rem as u64) + 2u64 * (pend as u64)
+{
+    transition rem > 0u32 && pend <= 97u32 {
+        true -> bad_jump(rem - 1u32, pend + 3u32),
+        false -> pend
+    }
+}
+
+public machine main() -> u8 {
+    (bad_jump(2u32, 0u32) & 255u32) as u8
+}

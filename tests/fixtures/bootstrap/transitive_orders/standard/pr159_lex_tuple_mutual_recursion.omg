@@ -1,0 +1,41 @@
+
+machine walk_node(depth: u64, acc: u64) -> u64
+    requires acc <= 1000u64
+    terminates by (depth, 0u64)
+{
+    match depth > 0u64 {
+        false -> acc,
+        true -> walk_fields(3u64, 0u64, depth - 1u64, acc)
+    }
+}
+
+machine walk_fields(count: u64, idx: u64, depth: u64, acc: u64) -> u64
+    requires idx <= count
+    requires acc <= 1000u64
+    terminates by (depth, count - idx)
+{
+    match idx < count {
+        false -> match depth > 0u64 {
+            true -> walk_fields(3u64, 0u64, depth - 1u64, acc),
+            false -> acc
+        },
+        true -> {
+            let next_acc: u64 = match acc <= 990u64 {
+                true -> acc + 7u64,
+                false -> acc
+            };
+            match idx + 1u64 == count {
+                true -> walk_node(depth, next_acc),
+                false -> walk_fields(count, idx + 1u64, depth, next_acc)
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let total: u64 = walk_fields(3u64, 0u64, 1u64, 0u64);
+    match total == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

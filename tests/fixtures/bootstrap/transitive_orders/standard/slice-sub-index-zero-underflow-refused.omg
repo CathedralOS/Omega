@@ -1,0 +1,7 @@
+machine main() -> u8 { 42u8 }
+machine bad(flags: @[bool], flen: u64) -> bool {
+    match flen > flags.length {
+        true -> false,
+        false -> flags[flen - 1u64]
+    }
+}

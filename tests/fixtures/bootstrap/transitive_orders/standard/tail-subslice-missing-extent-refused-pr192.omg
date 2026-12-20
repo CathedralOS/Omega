@@ -1,0 +1,14 @@
+
+machine append(output: @mutable [u64], exprs: @[u64])
+    requires exprs.length <= output.length
+{
+    let _: u64 = output.length;
+}
+
+machine bad_insert(page: @mutable [u64], used: u32, exprs: @[u64])
+    requires (used as u64) <= page.length
+{
+    append(@mutable page[(used as u64)..], exprs);
+}
+
+public machine main() -> u8 { 42u8 }

@@ -1,0 +1,5 @@
+machine need_lt(i: u64, count: u64) -> u64 requires i < count { i }
+machine bad(count: u64, i: u64) -> u64 requires count <= 64u64 {
+    transition i < count + 1u64 { true -> need_lt(i, count), _ -> 0u64 }
+}
+machine main() -> u8 { 42u8 }

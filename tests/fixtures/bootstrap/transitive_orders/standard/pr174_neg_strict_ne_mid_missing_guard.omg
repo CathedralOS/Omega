@@ -1,0 +1,11 @@
+
+machine check_sorted_bad(xs: @[u64], count: u64, idx: u64) -> bool
+    requires count <= xs.length && idx <= count
+{
+    match idx == count {
+        true -> true,
+        false -> xs[idx + 1u64] >= xs[idx]
+    }
+}
+
+public machine main() -> u8 { 0u8 }

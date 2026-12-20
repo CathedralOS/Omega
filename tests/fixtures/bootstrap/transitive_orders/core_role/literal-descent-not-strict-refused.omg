@@ -1,0 +1,2 @@
+machine bad(n: u64) -> u64 terminates by n { bad(0u64) }
+machine main() -> u8 reaches none { 42u8 }

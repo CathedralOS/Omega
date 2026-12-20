@@ -1,0 +1,64 @@
+
+data CaseRow [copy] {
+    field_start: u64;
+}
+
+data Update [copy] {
+    accepted: bool;
+    next_count: u64;
+}
+
+machine read_pair_wrapping(fields: @[u64], row: CaseRow) -> u64 {
+    match row.field_start < fields.length && row.field_start +% 1u64 < fields.length {
+        false -> 0u64,
+        true -> {
+            let a: u64 = fields[row.field_start];
+            let b: u64 = fields[row.field_start +% 1u64];
+            match a <= 1000u64 && b <= 1000u64 {
+                true -> a + b,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine read_saturating(fields: @[u64], start: u64) -> u64 {
+    match start +| 1u64 < fields.length {
+        false -> 0u64,
+        true -> fields[start +| 1u64]
+    }
+}
+
+machine measure_plan(n: u64) -> Update {
+    Update { accepted: true, next_count: n }
+}
+
+machine merge_guarded_local(dst: @mutable [u64], count: u64, next: u64) -> Update
+    requires count <= dst.length
+    ensures result.next_count <= dst.length
+{
+    let plan: Update = measure_plan(next);
+    transition !plan.accepted || plan.next_count > dst.length {
+        true -> Update { accepted: false, next_count: count },
+        false -> {
+            match plan.next_count > 0u64 {
+                true -> { dst[0u64] = plan.next_count; },
+                false -> {}
+            };
+            plan
+        }
+    }
+}
+
+machine main() -> u8 reaches none {
+    let fields: [u64; 3] = [10u64, 25u64, 50u64];
+    mutable dst: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let p: u64 = read_pair_wrapping(@fields[..], CaseRow { field_start: 1u64 });
+    let s: u64 = read_saturating(@fields[..], 1u64);
+    let u1: Update = merge_guarded_local(@mutable dst[..], 1u64, 3u64);
+    let u2: Update = merge_guarded_local(@mutable dst[..], 1u64, 9u64);
+    match p == 75u64 && s == 50u64 && u1.accepted && u1.next_count == 3u64 && !u2.accepted && u2.next_count == 1u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

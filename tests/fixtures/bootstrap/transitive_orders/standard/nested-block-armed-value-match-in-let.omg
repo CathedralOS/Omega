@@ -1,0 +1,62 @@
+
+data Pair [copy] { tag: u8; val: u64; }
+machine make_val(x: u64) -> u64 { x }
+machine f1(a: bool, b: u8, x: u64) -> Pair {
+    let out: Pair = match a {
+        false -> Pair { tag: 0u8, val: 0u64 },
+        true ->
+            match b == 0u8 {
+                true -> Pair { tag: 1u8, val: 10u64 },
+                false ->
+                    match b == 1u8 {
+                        true -> {
+                            let v: u64 = make_val(x);
+                            Pair { tag: 2u8, val: v }
+                        },
+                        false -> Pair { tag: 3u8, val: 99u64 }
+                    }
+            }
+    };
+    out
+}
+machine f2(a: bool, b: u8, x: u64) -> Pair {
+    let out: Pair = match a {
+        false -> Pair { tag: 0u8, val: 0u64 },
+        true ->
+            match b == 0u8 {
+                true -> {
+                    let v: u64 = make_val(x);
+                    Pair { tag: 4u8, val: v }
+                },
+                false ->
+                    match b == 1u8 {
+                        true -> {
+                            let v: u64 = make_val(x);
+                            Pair { tag: 5u8, val: v }
+                        },
+                        false -> Pair { tag: 6u8, val: 0u64 }
+                    }
+            }
+    };
+    out
+}
+machine pure_nested(s: @[u8], a: bool, b: bool) -> u8 requires s.length >= 4u64 {
+    let idx: u64 = match a {
+        true -> match b { true -> 1u64, false -> 2u64 },
+        false -> 3u64
+    };
+    s[idx]
+}
+machine main() -> u8 terminates? {
+    mutable arr: [u8; 4];
+    arr[2] = 7u8;
+    let r1: Pair = f1(true, 1u8, 42u64);
+    let r2: Pair = f2(true, 0u8, 11u64);
+    let r3: Pair = f2(true, 1u8, 22u64);
+    let p: u8 = pure_nested(@arr[0..4], true, false);
+    match (r1.tag == 2u8) && (r1.val == 42u64) && (r2.tag == 4u8) && (r2.val == 11u64) &&
+        (r3.tag == 5u8) && (r3.val == 22u64) && (p == 7u8) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

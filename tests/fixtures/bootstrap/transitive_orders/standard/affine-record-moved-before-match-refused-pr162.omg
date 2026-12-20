@@ -1,0 +1,11 @@
+public data ReadU64Result { status: u8; value: u64; }
+machine consume(x: ReadU64Result) -> u8 { x.status }
+public machine bad(flag: bool) -> ReadU64Result {
+    let res: ReadU64Result = ReadU64Result { status: 0u8, value: 42u64 };
+    let _c: u8 = consume(res);
+    match flag {
+        true -> res,
+        _ -> ReadU64Result { status: 1u8, value: 0u64 }
+    }
+}
+public machine main() -> u8 { 42u8 }

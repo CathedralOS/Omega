@@ -1,0 +1,11 @@
+
+data State { a: u64; }
+data NonCopy { ok: bool; pos: u64; }
+machine bad(flag: bool, s: @mutable State) -> u64 {
+    let r: NonCopy = match flag {
+        true -> { s.a = 1u64; NonCopy { ok: true, pos: 1u64 } },
+        _ -> { s.a = 2u64; NonCopy { ok: false, pos: 2u64 } }
+    };
+    r.pos
+}
+machine main() -> u8 { mutable s: State; let _: u64 = bad(true, @mutable s); 0 }

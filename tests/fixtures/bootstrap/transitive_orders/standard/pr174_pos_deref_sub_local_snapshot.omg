@@ -1,0 +1,24 @@
+
+machine peek_top(stack: @[u64], top: @mutable u64) -> u64 {
+    match $top == 0u64 {
+        true -> 0u64,
+        false ->
+            match $top <= stack.length {
+                false -> 0u64,
+                true -> {
+                    let idx: u64 = $top - 1u64;
+                    $top = idx;
+                    stack[idx]
+                }
+            }
+    }
+}
+
+public machine main() -> u8 {
+    let stk: [u64; 2] = [42u64, 99u64];
+    mutable top: u64 = 1u64;
+    match peek_top(@stk[..], @mutable top) == 42u64 && top == 0u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

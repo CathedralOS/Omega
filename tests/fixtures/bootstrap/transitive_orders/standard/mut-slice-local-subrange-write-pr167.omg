@@ -1,0 +1,12 @@
+machine write_u64_le_at(out: @mutable [u8], off: u64, value: u64)
+    requires off <= out.length && 8u64 <= out.length - off
+{
+    let slice: @mutable [u8] = @mutable out[off..off + 8u64];
+    slice[0u64] = (value & 255u64) as u8;
+    slice[7u64] = ((value >> 56u64) & 255u64) as u8;
+}
+public machine main() -> u8 {
+    mutable buf: [u8; 16];
+    write_u64_le_at(@mutable buf[..], 4u64, 42u64);
+    buf[4u64]
+}

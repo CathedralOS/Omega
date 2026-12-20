@@ -1,0 +1,20 @@
+
+machine copy_buf(buf: @mutable [u8; 64], dst_off: u64, src: @[u8], src_off: u64, count: u64)
+    requires dst_off + count <= 64u64
+    requires src_off + count <= src.length
+{
+    let _: u64 = dst_off + count;
+}
+
+machine feed_bad(buf: @mutable [u8; 64], blen: u64, data: @[u8])
+    requires blen < 64u64
+{
+    let need: u64 = 64u64 - blen;
+    let take: u64 = match data.length > need {
+        true -> data.length,
+        _ -> need
+    };
+    copy_buf(buf, blen, data, 0u64, take);
+}
+
+public machine main() -> u8 { 42u8 }

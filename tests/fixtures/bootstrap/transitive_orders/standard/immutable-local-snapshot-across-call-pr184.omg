@@ -1,0 +1,30 @@
+
+data Counter [copy] { count: u64; }
+machine scan(homes: @[u64], limit: u64) -> u64
+    requires limit <= homes.length
+{
+    limit
+}
+machine insert_home(c: @mutable Counter, homes: @mutable [u64], val: u64) -> bool {
+    transition c.count < homes.length {
+        false -> false,
+        true -> {
+            let slot: u64 = c.count;
+            let found: u64 = scan(@homes[..], slot);
+            match found < slot {
+                true -> false,
+                false -> {
+                    homes[slot] = val;
+                    c.count = slot + 1u64;
+                    true
+                }
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable c: Counter = Counter { count: 0u64 };
+    mutable homes: [u64; 2] = [0u64, 0u64];
+    let ok: bool = insert_home(@mutable c, @mutable homes[..], 42u64);
+    match ok && homes[0u64] == 42u64 { true -> 42u8, _ -> 1u8 }
+}

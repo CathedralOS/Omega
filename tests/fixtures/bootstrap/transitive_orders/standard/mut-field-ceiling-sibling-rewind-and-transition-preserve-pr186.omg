@@ -1,0 +1,105 @@
+data Op [copy] {
+    operand: u64;
+    access: u8;
+}
+
+data Constr [copy] {
+    operands: [Op; 8];
+    operand_count: u64;
+}
+
+data Eff [copy] {
+    reads: [u64; 8];
+    writes: [u64; 8];
+    read_count: u64;
+    write_count: u64;
+}
+
+data Hdr [copy] {
+    entry_count: u64;
+}
+
+machine collect_loop(c: @Constr, eff: @mutable Eff, idx: u64) -> u8
+    requires c.operand_count <= 8u64
+    requires idx <= c.operand_count
+    requires eff.read_count <= idx
+    requires eff.write_count <= idx
+    terminates by c.operand_count - idx
+{
+    match idx < c.operand_count {
+        false -> 0u8,
+        true -> {
+            let op: Op = c.operands[idx];
+            match op.access == 1u8 {
+                true -> {
+                    let rc: u64 = eff.read_count;
+                    eff.reads[rc] = op.operand;
+                    eff.read_count = rc + 1u64;
+                    collect_loop(c, eff, idx + 1u64)
+                },
+                false -> {
+                    let wc: u64 = eff.write_count;
+                    eff.writes[wc] = op.operand;
+                    eff.write_count = wc + 1u64;
+                    collect_loop(c, eff, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine probe_step(header: @mutable Hdr, entries: @mutable [u64], flag: u32, rem: u64) -> u64
+    requires header.entry_count <= entries.length
+    terminates by rem
+{
+    transition rem == 0u64 {
+        true -> header.entry_count,
+        false -> {
+            transition flag == 0u32 {
+                true -> {
+                    let ni: u64 = header.entry_count;
+                    transition ni < entries.length {
+                        false -> ni,
+                        true -> {
+                            entries[ni] = 42u64;
+                            header.entry_count = ni + 1u64;
+                            ni + 1u64
+                        }
+                    }
+                },
+                false -> probe_step(header, entries, 0u32, rem - 1u64)
+            }
+        }
+    }
+}
+
+machine collect_wrapper(c: @Constr, eff: @mutable Eff) {
+    eff.read_count = 0u64;
+    eff.write_count = 0u64;
+    match c.operand_count <= 8u64 {
+        true -> { _ = collect_loop(c, eff, 0u64); },
+        _ -> {}
+    }
+}
+
+public machine main() -> u8 {
+    mutable c: Constr;
+    c.operands[0u64] = Op { operand: 20u64, access: 1u8 };
+    c.operands[1u64] = Op { operand: 22u64, access: 2u8 };
+    c.operand_count = 2u64;
+    mutable eff: Eff;
+    mutable hdr: Hdr;
+    hdr.entry_count = 0u64;
+    mutable entries: [u64; 2] = [0u64, 0u64];
+    let cnt: u64 = probe_step(@mutable hdr, @mutable entries[0..2], 1u32, 2u64);
+    let c_imm: Constr = c;
+    collect_wrapper(@c_imm, @mutable eff);
+    let rc_out: u64 = eff.read_count;
+    let wc_out: u64 = eff.write_count;
+    let r0: u64 = eff.reads[0u64];
+    let w0: u64 = eff.writes[0u64];
+    match rc_out == 1u64 && wc_out == 1u64 && r0 == 20u64 && w0 == 22u64 && cnt == 1u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

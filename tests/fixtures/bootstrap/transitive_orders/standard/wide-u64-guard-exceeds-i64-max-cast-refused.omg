@@ -1,0 +1,8 @@
+const TOO_BIG: u64 = 10000000000000000000u64;
+machine main() -> u8 { 42u8 }
+machine bad(mag: u64) -> i64 {
+    match mag > TOO_BIG {
+        true -> 0i64,
+        false -> mag as i64
+    }
+}

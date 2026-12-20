@@ -1,0 +1,9 @@
+[
+  {
+    "name": "app",
+    "files": [
+      "main.omg",
+      "fake_nat.omg"
+    ]
+  }
+]

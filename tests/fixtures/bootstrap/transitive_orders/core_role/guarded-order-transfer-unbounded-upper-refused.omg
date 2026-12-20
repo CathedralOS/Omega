@@ -1,0 +1,8 @@
+data Counts [copy] { written: u64; }
+machine fill(n: u64) -> Counts { Counts { written: n } }
+machine bad(buf: @[u64], n: u64, i: u64) -> u64 {
+    let c: Counts = fill(n);
+    let total: u64 = c.written;
+    match i < total { true -> buf[i], false -> 0u64 }
+}
+machine main() -> u8 { 42u8 }

@@ -1,0 +1,47 @@
+machine wide_cast_pair(a: u32, b: u64, acc: u64) -> u64
+    requires a <= 3u32 && b <= 4u64 && acc <= 100u64
+    terminates by 4294967296u64 * (a as u64) + b
+{
+    match b > 0u64 {
+        true -> match acc <= 90u64 {
+            true -> wide_cast_pair(a, b - 1u64, acc + 2u64),
+            false -> acc
+        },
+        false -> match a > 0u32 {
+            true -> match acc <= 90u64 {
+                true -> wide_cast_pair(a - 1u32, 3u64, acc + 1u64),
+                false -> acc
+            },
+            false -> acc
+        }
+    }
+}
+machine wide_triple(a: u64, b: u64, c: u64, acc: u64) -> u64
+    requires a <= 2u64 && b <= 2u64 && c <= 1u64 && acc <= 100u64
+    terminates by 4294967296u64 * a + 2u64 * b + c
+{
+    match c > 0u64 {
+        true -> match acc <= 90u64 {
+            true -> wide_triple(a, b, 0u64, acc + 1u64),
+            false -> acc
+        },
+        false -> match b > 0u64 {
+            true -> match acc <= 90u64 {
+                true -> wide_triple(a, b - 1u64, 1u64, acc + 1u64),
+                false -> acc
+            },
+            false -> match a > 0u64 {
+                true -> match acc <= 90u64 {
+                    true -> wide_triple(a - 1u64, 2u64, 1u64, acc + 1u64),
+                    false -> acc
+                },
+                false -> acc
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    let r1: u64 = wide_cast_pair(2u32, 1u64, 0u64);
+    let r2: u64 = wide_triple(1u64, 1u64, 1u64, 0u64);
+    match r1 == 16u64 && r2 == 9u64 { true -> 42u8, _ -> 1u8 }
+}

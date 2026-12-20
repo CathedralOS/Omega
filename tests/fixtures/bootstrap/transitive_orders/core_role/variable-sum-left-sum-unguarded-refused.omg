@@ -1,0 +1,5 @@
+machine bad(src_len: u64, s0: u64, sl: u64) -> u64 requires s0 <= 10, sl <= 10 {
+    let s1: u64 = s0 + sl;
+    src_len - s1
+}
+machine main() -> u8 { _ = bad(5, 4, 4); 0 }

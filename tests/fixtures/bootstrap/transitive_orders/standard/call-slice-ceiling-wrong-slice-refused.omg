@@ -1,0 +1,12 @@
+machine main() -> u8 { 42u8 }
+machine copy_other(start: @[u64], other: @[u64]) -> u64 ensures result <= other.length { other.length }
+machine need_le_128(n: u64) -> u64 requires n <= 128u64 { n }
+machine bad(start: @[u64], other: @[u64]) -> u64 {
+    match start.length <= 128u64 {
+        true -> {
+            let n: u64 = copy_other(start, other);
+            need_le_128(n)
+        },
+        false -> 0u64
+    }
+}

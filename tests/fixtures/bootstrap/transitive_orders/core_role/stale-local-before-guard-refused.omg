@@ -1,0 +1,8 @@
+machine f() -> u8 {
+    mutable arr: [u8; 16];
+    mutable d: u32 = 20;
+    let a: u32 = d - 1;
+    d = 5;
+    transition d <= 16 { true -> arr[a as u64], _ -> 7 }
+}
+machine main() -> u8 { f() }

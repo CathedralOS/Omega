@@ -1,0 +1,15 @@
+
+data Work { cur: [u32; 4]; }
+machine step(ws: @mutable Work, d: u64, k: u64) -> u32
+    requires d < 4u64, k < 4u64
+{
+    match ws.cur[d] < 256u32 {
+        true -> {
+            ws.cur[k] = 4294967295u32;
+            ws.cur[d] = ws.cur[d] + 1u32;
+        },
+        _ -> {}
+    };
+    ws.cur[d]
+}
+machine main() -> u8 { mutable w: Work; let _: u32 = step(@mutable w, 0u64, 0u64); 0 }

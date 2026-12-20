@@ -1,0 +1,36 @@
+
+const ROWS: u64 = 4u64;
+const COLS: u64 = 8u64;
+
+machine fill_row(row: u64, col: u64, limit: u64, table: @mutable [u8])
+    requires row < ROWS
+    requires limit <= COLS
+    requires ROWS * COLS <= table.length
+    requires col <= limit
+    terminates by limit - col
+{
+    transition col < limit {
+        true -> {
+            let slot: u64 = row * COLS + col;
+            table[slot] = (slot as u8) + 1u8;
+            fill_row(row, col + 1u64, limit, table)
+        },
+        _ -> {}
+    }
+}
+
+machine check_cap(cap: u64) -> u64
+    requires ROWS * COLS <= cap
+{
+    cap - 32u64
+}
+
+public machine main() -> u8 {
+    mutable table: [u8; 32];
+    fill_row(3u64, 0u64, 8u64, @mutable table[..]);
+    let extra: u64 = check_cap(42u64);
+    transition table[31u64] == 32u8 && extra == 10u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

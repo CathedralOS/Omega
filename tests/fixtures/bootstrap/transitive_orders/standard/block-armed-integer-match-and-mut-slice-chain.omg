@@ -1,0 +1,119 @@
+
+data Counter [copy] { calls: u64; }
+
+machine next_tag(c: @mutable Counter, v: u8) -> u8 {
+    match c.calls < 100 {
+        true -> { c.calls = c.calls + 1; },
+        _ -> {}
+    };
+    v
+}
+
+machine classify_block_first(c: @mutable Counter, v: u8) -> u64 {
+    match next_tag(c, v) {
+        2u8 -> {
+            let bonus: u64 = 10;
+            bonus + 2
+        },
+        1u8 -> 20,
+        _ -> match v == 0u8 {
+            true -> 30,
+            _ -> 40
+        }
+    }
+}
+
+machine classify_plain_then_block(x: u64) -> u64 {
+    match x {
+        0u64 -> 1,
+        2u64 -> {
+            let exact: u64 = x - 2;
+            exact + 5
+        },
+        _ -> {
+            let base: u64 = 7;
+            base + 2
+        }
+    }
+}
+
+machine classify_let_joined_int(x: u64) -> u64 {
+    let out: u64 = match x {
+        0u64 -> 1,
+        2u64 -> {
+            x - 2 + 5
+        },
+        _ -> {
+            9
+        }
+    };
+    out
+}
+
+machine classify_guarded_blocks(a: u64, b: u64) -> u64 {
+    match {
+        a < 10 -> {
+            let r: u64 = 10 - a;
+            r
+        },
+        b < 20 -> {
+            let r: u64 = 20 - b;
+            r
+        },
+        _ -> {
+            let r: u64 = 3;
+            r
+        }
+    }
+}
+
+machine fill_mut_slice(buf: @mutable [u8], n: u64)
+    requires n <= buf.length
+    terminates?
+{
+    step(buf, 0, n)
+
+    machine step(buf: @mutable [u8], i: u64, n: u64)
+        requires i <= n && n <= buf.length
+        terminates?
+    {
+        transition i < n {
+            true -> {
+                buf[i] = 7u8;
+                step(buf, i + 1, n)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine main() -> u8 terminates? {
+    mutable c: Counter = Counter { calls: 0 };
+    let r2: u64 = classify_block_first(@mutable c, 2u8);
+    let r1: u64 = classify_block_first(@mutable c, 1u8);
+    let r0: u64 = classify_block_first(@mutable c, 0u8);
+    let r9: u64 = classify_block_first(@mutable c, 9u8);
+    let single_eval: bool = c.calls == 4 && r2 == 12 && r1 == 20 && r0 == 30 && r9 == 40;
+
+    let p0: u64 = classify_plain_then_block(0);
+    let p2: u64 = classify_plain_then_block(2);
+    let p5: u64 = classify_plain_then_block(5);
+    let j0: u64 = classify_let_joined_int(0);
+    let j2: u64 = classify_let_joined_int(2);
+    let j5: u64 = classify_let_joined_int(5);
+    let plain_then_block_ok: bool = p0 == 1 && p2 == 5 && p5 == 9 && j0 == 1 && j2 == 5 && j5 == 9;
+
+    let g1: u64 = classify_guarded_blocks(4, 100);
+    let g2: u64 = classify_guarded_blocks(50, 15);
+    let g3: u64 = classify_guarded_blocks(50, 50);
+    let guarded_ok: bool = g1 == 6 && g2 == 5 && g3 == 3;
+
+    mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    fill_mut_slice(@mutable buf[..], 4);
+    let slice_ok: bool = buf[0] == 7u8 && buf[1] == 7u8 && buf[2] == 7u8 && buf[3] == 7u8;
+
+    match single_eval && plain_then_block_ok && guarded_ok && slice_ok {
+        true -> 42,
+        _ -> 1
+    }
+}

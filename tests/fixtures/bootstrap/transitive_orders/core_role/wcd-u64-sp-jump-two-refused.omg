@@ -1,0 +1,5 @@
+machine bad(sp: u64, clock: u64) -> u64
+    requires sp <= 65u64 && clock <= 256u64
+    terminates by 2u64 * (256u64 - clock) + sp
+{ transition clock < 256u64 && sp <= 63u64 { true -> bad(sp + 2u64, clock + 1u64), false -> sp } }
+machine main() -> u8 { 42u8 }

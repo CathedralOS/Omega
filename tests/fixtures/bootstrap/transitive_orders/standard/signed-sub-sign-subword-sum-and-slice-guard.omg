@@ -1,0 +1,91 @@
+const SIGN_BIT_U64: u64 = 9223372036854775808u64;
+const MAX_U64: u64 = 18446744073709551615u64;
+
+machine reinterpret_u64_to_i64(bits: u64) -> i64 {
+    match bits < SIGN_BIT_U64 {
+        true -> bits as i64,
+        false -> {
+            let negative_offset: u64 = MAX_U64 - bits;
+            let negative_base: i64 = -1i64;
+            negative_base - (negative_offset as i64)
+        }
+    }
+}
+
+machine sub_neg_i8(a: i8, b: i8) -> i8
+    requires a <= -1i8 && b <= 0i8
+{
+    a - b
+}
+
+machine add_opp_i64(a: i64, b: i64) -> i64
+    requires a >= 0i64 && b <= 0i64
+{
+    a + b
+}
+
+machine add_opp_i8(a: i8, b: i8) -> i8
+    requires a <= 0i8 && b >= 0i8
+{
+    a + b
+}
+
+machine trailing_ones_u64(value: u64) -> u8 {
+    step(value, 0u8, 64u8)
+
+    machine step(cur: u64, acc: u8, rem: u8) -> u8
+        requires acc <= 64u8 && rem <= 64u8 && acc + rem <= 64u8
+        terminates by rem
+    {
+        match rem == 0u8 || (cur & 1u64) == 0u64 {
+            true -> acc,
+            false -> step(cur >> 1u64, acc + 1u8, rem - 1u8)
+        }
+    }
+}
+
+machine subword_u16_const(a: u16, b: u16) -> u16
+    requires a <= 1000u16 && b <= 1000u16 && a + b <= 1000u16
+{
+    a + b
+}
+
+machine work_window_sum(work: @[u64], top: u64, p1: u64, p2: u64, p3: u64, p4: u64) -> u64 {
+    match work.length >= 4u64 && top <= work.length - 4u64 && p1 <= p2 && p3 <= p4 {
+        true -> (work[top + 1u64] & 1023u64) + (work[top + 2u64] & 1023u64) + (work[top + 3u64] & 1023u64),
+        false -> 0u64
+    }
+}
+
+machine succ_mid_read(s: @[u64], a: u64, mid: u64) -> u64
+    requires a < mid && mid < s.length
+{
+    s[a + 1u64]
+}
+
+machine main() -> u8 {
+    let i_min: i64 = reinterpret_u64_to_i64(SIGN_BIT_U64);
+    let i_neg42: i64 = reinterpret_u64_to_i64(MAX_U64 - 41u64);
+    let i_pos7: i64 = reinterpret_u64_to_i64(7u64);
+    let s8: i8 = sub_neg_i8(-1i8, -128i8);
+    let a64: i64 = add_opp_i64(9223372036854775807i64, -9223372036854775765i64);
+    let a8: i8 = add_opp_i8(-128i8, 127i8);
+    let ones: u8 = trailing_ones_u64(31u64);
+    let u16c: u16 = subword_u16_const(600u16, 400u16);
+    let arr: [u64; 5] = [10u64, 11u64, 12u64, 13u64, 14u64];
+    let wsum: u64 = work_window_sum(@arr[0..5], 1u64, 0u64, 1u64, 2u64, 3u64);
+    let smid: u64 = succ_mid_read(@arr[0..5], 1u64, 3u64);
+    match i_min == -9223372036854775808i64 &&
+        i_neg42 == -42i64 &&
+        i_pos7 == 7i64 &&
+        s8 == 127i8 &&
+        a64 == 42i64 &&
+        a8 == -1i8 &&
+        ones == 5u8 &&
+        u16c == 1000u16 &&
+        wsum == 39u64 &&
+        smid == 12u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

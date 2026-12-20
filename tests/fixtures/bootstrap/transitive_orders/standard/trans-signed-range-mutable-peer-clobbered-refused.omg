@@ -1,0 +1,14 @@
+machine main() -> u8 { 42u8 }
+machine bad(init_a: i64, b: i64) -> u64 {
+    mutable a: i64 = init_a;
+    transition a >= 0i64 {
+        true -> {
+            a = -5i64;
+            transition b >= a {
+                true -> b as u64,
+                false -> 0u64
+            }
+        },
+        false -> 0u64
+    }
+}

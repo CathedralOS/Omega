@@ -1,0 +1,7 @@
+
+use {omega}/language/core/numeric/numeric_policy.omg;
+machine bad(a: u32) -> u32 {
+    let aw: u32 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+    aw + 1u32
+}
+machine main() -> u8 { let _: u32 = bad(1u32); 0 }

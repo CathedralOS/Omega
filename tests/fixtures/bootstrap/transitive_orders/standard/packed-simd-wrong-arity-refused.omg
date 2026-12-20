@@ -1,0 +1,12 @@
+
+asm machine apply_vpor(out: @mutable [u8; 16], a: @[u8; 16]) {
+    vpor $out, $a;
+    ret;
+}
+
+machine main() -> u8 terminates? {
+    let a: [u8; 16] = "0123456789abcdef";
+    mutable out: [u8; 16];
+    apply_vpor(@mutable out, @a);
+    out[0]
+}

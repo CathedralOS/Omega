@@ -1,0 +1,8 @@
+
+machine bad(value: i64) -> i64 {
+    match value <= 0i64 {
+        true -> value + 9223372036854775807i64 + 1i64,
+        _ -> 0i64
+    }
+}
+machine main() -> u8 { let _: i64 = bad(0i64); 0 }

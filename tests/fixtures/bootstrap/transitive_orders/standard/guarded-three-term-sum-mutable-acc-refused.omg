@@ -1,0 +1,13 @@
+
+machine take_cap(v: u64) -> u64 requires v <= 100u64 terminates? { v }
+machine bad(l: u64) -> u64 requires l <= 50u64 terminates? {
+    mutable acc: u64 = 10u64;
+    match acc + 8u64 + l <= 100u64 {
+        true -> {
+            acc = 90u64;
+            take_cap(acc + 8u64 + l)
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { (bad(20u64) & 255u64) as u8 }

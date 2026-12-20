@@ -1,0 +1,6 @@
+machine do_sub(sh: u64) -> u64 requires sh >= 12 { sh }
+machine bad(e: i64) -> u64 requires e >= -1075, e < -1021 {
+    let sh: u64 = (-1011 - e) as u64;
+    do_sub(sh)
+}
+machine main() -> u8 { _ = bad(-1030); 0 }

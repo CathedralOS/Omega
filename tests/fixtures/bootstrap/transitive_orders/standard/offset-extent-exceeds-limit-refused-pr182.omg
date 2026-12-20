@@ -1,0 +1,16 @@
+
+public machine bad_stack_top(count: u64, stack: @[u8], sp: u64) -> u8
+    requires count <= 1000u64 && count + 1u64 <= stack.length && sp <= count + 2u64
+{
+    match sp == 0u64 {
+        true -> 0u8,
+        false -> {
+            let top: u64 = sp - 1u64;
+            stack[top]
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable stack: [u8; 3] = [1u8, 2u8, 42u8];
+    bad_stack_top(2u64, @stack[..], 3u64)
+}

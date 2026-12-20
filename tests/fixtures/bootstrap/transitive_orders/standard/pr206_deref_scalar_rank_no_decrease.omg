@@ -1,0 +1,12 @@
+machine scan_count(entries: @mutable [u64], count: @mutable u64, pos: u64) -> u64
+    requires $count <= entries.length
+    requires pos <= $count
+    terminates by $count - pos {
+    match pos < $count {
+        false -> pos,
+        true -> scan_count(entries, count, pos)
+    }
+}
+public machine main() -> u8 {
+    42u8
+}

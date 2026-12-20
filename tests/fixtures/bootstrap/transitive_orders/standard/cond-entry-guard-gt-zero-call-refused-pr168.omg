@@ -1,0 +1,24 @@
+
+data PageEnds [copy] {
+    count: u64;
+    files_per_page: u64;
+    page_count: u64;
+}
+
+machine page_end(plan: PageEnds, page_index: u64, split_ends: @[u64]) -> u64
+    requires page_index < plan.page_count
+    requires plan.files_per_page > 0u64 || page_index < split_ends.length
+{
+    match plan.files_per_page == 0u64 {
+        true -> split_ends[page_index],
+        false -> plan.count
+    }
+}
+
+machine bad_call(plan: PageEnds, idx: u64, splits: @[u64]) -> u64
+    requires idx < plan.page_count
+{
+    page_end(plan, idx, splits)
+}
+
+public machine main() -> u8 { 0u8 }

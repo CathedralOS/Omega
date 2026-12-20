@@ -1,0 +1,12 @@
+
+data Row {
+    source_kind: u8;
+}
+
+machine write_whole(out: @mutable [Row], i: u64, row: Row)
+    requires i < out.length
+{
+    out[i] = row;
+}
+
+public machine main() -> u8 { 0u8 }

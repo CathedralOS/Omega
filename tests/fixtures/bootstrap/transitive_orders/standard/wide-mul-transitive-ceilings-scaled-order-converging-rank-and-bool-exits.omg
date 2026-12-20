@@ -1,0 +1,123 @@
+
+data State [copy] {
+    flag: bool;
+    count: u64;
+}
+
+data Found [copy] {
+    found: bool;
+    idx: u64;
+}
+
+machine mul_bounded(a: u64, b: u64) -> u64
+    requires a <= 1048576u64
+    requires b <= 1048576u64
+{
+    a * b
+}
+
+machine double_step(x: u64, p: u64, limit: u64) -> u64
+    requires p <= limit
+    requires limit <= 1048576u64
+    requires x <= p + p
+    terminates by limit - p
+{
+    match p < limit {
+        false -> x,
+        true -> match x % 2u64 == 0u64 {
+            true -> double_step(x, p + 1u64, limit),
+            false -> double_step(x + 2u64, p + 1u64, limit)
+        }
+    }
+}
+
+machine large_scale_step(x: u64, cursor: u64, limit: u64) -> u64
+    requires cursor <= limit
+    requires limit <= 1024u64
+    requires x <= cursor * 65536u64
+    terminates by limit - cursor
+{
+    match cursor < limit {
+        false -> x + 1u64,
+        true -> large_scale_step(x, cursor + 1u64, limit)
+    }
+}
+
+machine reverse_range(buf: @mutable [u64], left: u64, right: u64)
+    requires left <= right
+    requires right <= buf.length
+    requires buf.length <= 1048576u64
+    terminates by right - left
+{
+    transition left + 1u64 >= right {
+        true -> {},
+        false -> {
+            let hi: u64 = right - 1u64;
+            let tmp: u64 = buf[left];
+            buf[left] = buf[hi];
+            buf[hi] = tmp;
+            reverse_range(buf, left + 1u64, hi)
+        }
+    }
+}
+
+machine empty_state() -> State
+    ensures result.count == 0u64 && !result.flag
+{
+    State { flag: false, count: 0u64 }
+}
+
+machine active_state() -> State
+    ensures result.flag && result.count == 3u64
+{
+    State { flag: true, count: 3u64 }
+}
+
+machine find_val(s: @[u64], key: u64, idx: u64) -> Found
+    requires idx <= s.length
+    ensures !result.found || result.idx < s.length
+{
+    match idx < s.length {
+        false -> Found { found: false, idx: 0u64 },
+        true -> match s[idx] == key {
+            false -> Found { found: false, idx: 0u64 },
+            true -> {
+                let dup: bool = match idx + 1u64 < s.length {
+                    true -> s[idx + 1u64] == key,
+                    false -> false
+                };
+                match dup {
+                    true -> Found { found: false, idx: 0u64 },
+                    false -> Found { found: true, idx: idx }
+                }
+            }
+        }
+    }
+}
+
+machine direct_probe(s: @[u64], idx: u64) -> Found
+    ensures !result.found || result.idx < s.length
+{
+    Found { found: idx < s.length, idx: idx }
+}
+
+machine main() -> u8 {
+    let m: u64 = mul_bounded(3u64, 7u64);
+    let d: u64 = double_step(1u64, 1u64, 4u64);
+    let sc: u64 = large_scale_step(10u64, 1u64, 3u64);
+    mutable arr: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    reverse_range(@mutable arr[..], 0u64, 4u64);
+    let st0: State = empty_state();
+    let st1: State = active_state();
+    let f1: Found = find_val(@arr[..], 30u64, 1u64);
+    let f2: Found = direct_probe(@arr[..], 2u64);
+    transition (m == 21u64) && (d == 7u64) && (sc == 11u64) &&
+        (arr[0u64] == 40u64) && (arr[3u64] == 10u64) &&
+        (!st0.flag) && (st0.count == 0u64) &&
+        st1.flag && (st1.count == 3u64) &&
+        f1.found && (f1.idx == 1u64) &&
+        f2.found && (f2.idx == 2u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

@@ -1,0 +1,2247 @@
+use alpha_stamp.omg as stamp_mod;
+use buffer.omg as buf;
+use sources.omg as src;
+use wire.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/numeric/numeric_conversion.omg as convert;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/arguments/arguments.omg as args_svc;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
+use {system}/console_process/console_process.omg as cp;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+// OS-page-backed case store, CLI parser, `--emit-manifest` parity exporter,
+// and live constructor + Alpha execution harness matching `compiler_cases.py`.
+public const OUTCOME_EXIT: u8 = 0u8;
+public const OUTCOME_REFUSE: u8 = 1u8;
+
+const CASE_STRIDE: u64 = 48u64;
+const POLL_MILLIS: u32 = 1u32;
+
+public data CaseStore [linear] {
+    names: |buf|::ByteBuffer;
+    packets: |buf|::ByteBuffer;
+    records: |buf|::ByteBuffer;
+    count: u64;
+}
+
+public data CaseStoreOutcome {
+    case Ok(store: CaseStore);
+    case Failed;
+}
+
+public data StoreAddOutcome {
+    case Ok(store: CaseStore);
+    case Failed(store: CaseStore);
+}
+
+public data StoreAndEncoderOutcome {
+    case Ok(store: CaseStore, encoder: |wire|::PacketEncoder);
+    case Failed(store: CaseStore, encoder: |wire|::PacketEncoder);
+}
+
+public data CaseView [copy] {
+    ok: bool;
+    name_start: u64;
+    name_len: u64;
+    packet_start: u64;
+    packet_len: u64;
+    outcome: u8;
+    status: i32;
+    has_coord: bool;
+    frame_only: bool;
+    coord_or_exit: u64;
+}
+
+data RunProcessResult {
+    ok: bool;
+    exited: bool;
+    exit_code: u32;
+    signaled: bool;
+    signal_num: u32;
+    stdout_buf: |buf|::ByteBuffer;
+    stderr_buf: |buf|::ByteBuffer;
+}
+
+data DrainStep {
+    ok: bool;
+    buffer: |buf|::ByteBuffer;
+}
+
+data RunnerCliArgs [copy] {
+    constructor_buf: [u8; 1024];
+    constructor_len: u64;
+    output_buf: [u8; 1024];
+    output_len: u64;
+    manifest_buf: [u8; 1024];
+    manifest_len: u64;
+    emit_packets: bool;
+    timeout_seconds: u64;
+    parse_ok: bool;
+}
+
+public machine case_store_open(
+) -> CaseStoreOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buf|::buffer_open(65536u64) {
+        |buf|::BufferOpenOutcome::Failed -> CaseStoreOutcome::Failed,
+        |buf|::BufferOpenOutcome::Ok { buffer as names } -> {
+            transition |buf|::buffer_open(262144u64) {
+                |buf|::BufferOpenOutcome::Failed -> {
+                    |buf|::buffer_close(move names);
+                    CaseStoreOutcome::Failed
+                },
+                |buf|::BufferOpenOutcome::Ok { buffer as packets } -> {
+                    transition |buf|::buffer_open(65536u64) {
+                        |buf|::BufferOpenOutcome::Failed -> {
+                            |buf|::buffer_close(move packets);
+                            |buf|::buffer_close(move names);
+                            CaseStoreOutcome::Failed
+                        },
+                        |buf|::BufferOpenOutcome::Ok { buffer as records } ->
+                            CaseStoreOutcome::Ok {
+                                store: CaseStore {
+                                    names: move names,
+                                    packets: move packets,
+                                    records: move records,
+                                    count: 0u64
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine case_store_close(
+    store: CaseStore
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let { names, packets, records, count as _ } = move store;
+    |buf|::buffer_close(move records);
+    |buf|::buffer_close(move packets);
+    |buf|::buffer_close(move names);
+}
+
+machine push_u64_le(
+    buffer: |buf|::ByteBuffer,
+    value: u64
+) -> |buf|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let bytes: [u8; 8] = [
+        (value & 255u64) as u8,
+        ((value >> 8u64) & 255u64) as u8,
+        ((value >> 16u64) & 255u64) as u8,
+        ((value >> 24u64) & 255u64) as u8,
+        ((value >> 32u64) & 255u64) as u8,
+        ((value >> 40u64) & 255u64) as u8,
+        ((value >> 48u64) & 255u64) as u8,
+        ((value >> 56u64) & 255u64) as u8
+    ];
+    |buf|::buffer_push_slice(move buffer, @bytes[..])
+}
+
+machine read_u64_le(
+    bytes: @[u8],
+    offset: u64
+) -> u64
+    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
+    reaches none {
+    |buf|::read_u64_le(bytes, offset)
+}
+
+public machine case_store_add_full(
+    store: CaseStore,
+    name: @[u8],
+    packet: @[u8],
+    outcome: u8,
+    status: i32,
+    has_coord: bool,
+    frame_only: bool,
+    coord_or_exit: u64
+) -> StoreAddOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let { names, packets, records, count } = move store;
+    let name_start: u64 = names.length;
+    transition |buf|::buffer_push_slice(move names, name) {
+        |buf|::BufferGrowOutcome::Failed { buffer as k_names } ->
+            StoreAddOutcome::Failed {
+                store: CaseStore {
+                    names: move k_names,
+                    packets: move packets,
+                    records: move records,
+                    count: count
+                }
+            },
+        |buf|::BufferGrowOutcome::Ok { buffer as next_names } -> {
+            let packet_start: u64 = packets.length;
+            transition |buf|::buffer_push_slice(move packets, packet) {
+                |buf|::BufferGrowOutcome::Failed { buffer as k_packets } ->
+                    StoreAddOutcome::Failed {
+                        store: CaseStore {
+                            names: move next_names,
+                            packets: move k_packets,
+                            records: move records,
+                            count: count
+                        }
+                    },
+                |buf|::BufferGrowOutcome::Ok { buffer as next_packets } -> {
+                    let coord_flag: u64 = match has_coord {
+                        true -> 1u64 << 40u64,
+                        false -> 0u64
+                    };
+                    let frame_flag: u64 = match frame_only {
+                        true -> 1u64 << 41u64,
+                        false -> 0u64
+                    };
+                    let status_bits: u64 = (|convert|::narrow_i32_to_u32_wrapping(status)) as u64;
+                    let packed_flags: u64 = ((outcome as u64) & 255u64) | (status_bits << 8u64) | coord_flag | frame_flag;
+                    transition count < 18446744073709551615u64 {
+                        false ->
+                            StoreAddOutcome::Failed {
+                                store: CaseStore {
+                                    names: move next_names,
+                                    packets: move next_packets,
+                                    records: move records,
+                                    count: count
+                                }
+                            },
+                        true ->
+                            match push_record(move records, name_start, name.length, packet_start, packet.length, packed_flags, coord_or_exit) {
+                                |buf|::BufferGrowOutcome::Failed { buffer as kept_records } ->
+                                    StoreAddOutcome::Failed {
+                                        store: CaseStore {
+                                            names: move next_names,
+                                            packets: move next_packets,
+                                            records: move kept_records,
+                                            count: count
+                                        }
+                                    },
+                                |buf|::BufferGrowOutcome::Ok { buffer as next_rec } ->
+                                    StoreAddOutcome::Ok {
+                                        store: CaseStore {
+                                            names: move next_names,
+                                            packets: move next_packets,
+                                            records: move next_rec,
+                                            count: count + 1u64
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_record(
+        records: |buf|::ByteBuffer,
+        name_start: u64,
+        name_len: u64,
+        packet_start: u64,
+        packet_len: u64,
+        packed_flags: u64,
+        coord_or_exit: u64
+    ) -> |buf|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |buf|::buffer_ensure_capacity(move records, CASE_STRIDE) {
+            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |buf|::BufferGrowOutcome::Ok { buffer as step_capacity } ->
+                match push_u64_le(move step_capacity, name_start) {
+                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |buf|::BufferGrowOutcome::Ok { buffer as step_name_start } ->
+                        match push_u64_le(move step_name_start, name_len) {
+                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |buf|::BufferGrowOutcome::Ok { buffer as step_name_len } ->
+                                match push_u64_le(move step_name_len, packet_start) {
+                                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                    |buf|::BufferGrowOutcome::Ok { buffer as step_packet_start } ->
+                                        match push_u64_le(move step_packet_start, packet_len) {
+                                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                            |buf|::BufferGrowOutcome::Ok { buffer as step_packet_len } ->
+                                                match push_u64_le(move step_packet_len, packed_flags) {
+                                                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                        |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                                    |buf|::BufferGrowOutcome::Ok { buffer as step_flags } -> push_u64_le(move step_flags, coord_or_exit)
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+}
+
+public machine case_store_add(
+    store: CaseStore,
+    name: @[u8],
+    packet: @[u8],
+    outcome: u8,
+    status: i32,
+    has_coord: bool,
+    coord_or_exit: u64
+) -> StoreAddOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    case_store_add_full(move store, name, packet, outcome, status, has_coord, false, coord_or_exit)
+}
+
+public machine case_store_add_exit(
+    store: CaseStore,
+    name: @[u8],
+    packet: @[u8],
+    expected_exit: i32
+) -> StoreAddOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let exit_bits: u64 = (|convert|::narrow_i32_to_u32_wrapping(expected_exit)) as u64;
+    case_store_add_full(move store, name, packet, OUTCOME_EXIT, 0i32, false, false, exit_bits)
+}
+
+public machine case_store_add_refuse_status(
+    store: CaseStore,
+    name: @[u8],
+    packet: @[u8],
+    expected_status: i32
+) -> StoreAddOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    case_store_add_full(move store, name, packet, OUTCOME_REFUSE, expected_status, false, false, 0u64)
+}
+
+public machine case_store_add_refuse_frame(
+    store: CaseStore,
+    name: @[u8],
+    packet: @[u8],
+    expected_status: i32
+) -> StoreAddOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    case_store_add_full(move store, name, packet, OUTCOME_REFUSE, expected_status, false, true, 0u64)
+}
+
+public machine case_store_add_refuse_coord(
+    store: CaseStore,
+    name: @[u8],
+    packet: @[u8],
+    expected_status: i32,
+    expected_coord: u32
+) -> StoreAddOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    case_store_add_full(move store, name, packet, OUTCOME_REFUSE, expected_status, true, false, expected_coord as u64)
+}
+
+public machine case_store_add_single_exit(
+    store: CaseStore,
+    encoder: |wire|::PacketEncoder,
+    name: @[u8],
+    source: @[u8],
+    expected_exit: i32
+) -> StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |wire|::encode_single_application(move encoder, source, 0u32) {
+        |wire|::EncodeOutcome::Failed { encoder as kept } -> StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept },
+        |wire|::EncodeOutcome::Ok { encoder as ready } -> {
+            let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+            transition ready.packet.length <= pkt_raw.length {
+                false -> StoreAndEncoderOutcome::Failed { store: move store, encoder: move ready },
+                true -> {
+                    let add_res: StoreAddOutcome = case_store_add_exit(move store, name, @pkt_raw[0..ready.packet.length], expected_exit);
+                    transition add_res {
+                        StoreAddOutcome::Ok { store as next_store } -> StoreAndEncoderOutcome::Ok { store: move next_store, encoder: move ready },
+                        StoreAddOutcome::Failed { store as kept_store } -> StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move ready }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine case_store_add_single_refuse(
+    store: CaseStore,
+    encoder: |wire|::PacketEncoder,
+    name: @[u8],
+    source: @[u8],
+    expected_status: i32
+) -> StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |wire|::encode_single_application(move encoder, source, 0u32) {
+        |wire|::EncodeOutcome::Failed { encoder as kept } -> StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept },
+        |wire|::EncodeOutcome::Ok { encoder as ready } -> {
+            let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+            transition ready.packet.length <= pkt_raw.length {
+                false -> StoreAndEncoderOutcome::Failed { store: move store, encoder: move ready },
+                true -> {
+                    let add_res: StoreAddOutcome = case_store_add_refuse_status(move store, name, @pkt_raw[0..ready.packet.length], expected_status);
+                    transition add_res {
+                        StoreAddOutcome::Ok { store as next_store } -> StoreAndEncoderOutcome::Ok { store: move next_store, encoder: move ready },
+                        StoreAddOutcome::Failed { store as kept_store } -> StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move ready }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine case_store_view(
+    store: @CaseStore,
+    case_index: u64
+) -> CaseView
+    reaches none {
+    let rec_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@store.records.run);
+    transition store.records.length <= rec_raw.length && case_index <= 384307168202282325u64 && case_index < store.count {
+        false ->
+            CaseView {
+                ok: false,
+                name_start: 0u64,
+                name_len: 0u64,
+                packet_start: 0u64,
+                packet_len: 0u64,
+                outcome: 0u8,
+                status: 0i32,
+                has_coord: false,
+                frame_only: false,
+                coord_or_exit: 0u64
+            },
+        true -> {
+            let rec_slice: @[u8] = @rec_raw[0..store.records.length];
+            let offset: u64 = case_index * CASE_STRIDE;
+            transition offset <= 18446744073709551567u64 && rec_slice.length >= CASE_STRIDE && offset <= rec_slice.length - CASE_STRIDE {
+                false ->
+                    CaseView {
+                        ok: false,
+                        name_start: 0u64,
+                        name_len: 0u64,
+                        packet_start: 0u64,
+                        packet_len: 0u64,
+                        outcome: 0u8,
+                        status: 0i32,
+                        has_coord: false,
+                        frame_only: false,
+                        coord_or_exit: 0u64
+                    },
+                true -> {
+                    let name_start: u64 = read_u64_le(rec_slice, offset);
+                    let name_len: u64 = read_u64_le(rec_slice, offset + 8u64);
+                    let packet_start: u64 = read_u64_le(rec_slice, offset + 16u64);
+                    let packet_len: u64 = read_u64_le(rec_slice, offset + 24u64);
+                    let packed_flags: u64 = read_u64_le(rec_slice, offset + 32u64);
+                    let coord_or_exit: u64 = read_u64_le(rec_slice, offset + 40u64);
+                    let outcome: u8 = (packed_flags & 255u64) as u8;
+                    let status: i32 = |convert|::narrow_u32_to_i32_wrapping(|convert|::narrow_u64_to_u32_wrapping(packed_flags >> 8u64));
+                    let has_coord: bool = ((packed_flags >> 40u64) & 1u64) != 0u64;
+                    let frame_only: bool = ((packed_flags >> 41u64) & 1u64) != 0u64;
+                    CaseView {
+                        ok: true,
+                        name_start: name_start,
+                        name_len: name_len,
+                        packet_start: packet_start,
+                        packet_len: packet_len,
+                        outcome: outcome,
+                        status: status,
+                        has_coord: has_coord,
+                        frame_only: frame_only,
+                        coord_or_exit: coord_or_exit
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_child_process(
+    executable: @[u8],
+    stdin_bytes: @[u8],
+    timeout_seconds: u64
+) -> RunProcessResult
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    transition |buf|::buffer_open(4096u64) {
+        |buf|::BufferOpenOutcome::Failed ->
+            RunProcessResult {
+                ok: false,
+                exited: false,
+                exit_code: 0u32,
+                signaled: false,
+                signal_num: 0u32,
+                stdout_buf: empty_dummy_buf(),
+                stderr_buf: empty_dummy_buf()
+            },
+        |buf|::BufferOpenOutcome::Ok { buffer as out_buf } -> {
+            transition |buf|::buffer_open(4096u64) {
+                |buf|::BufferOpenOutcome::Failed -> {
+                    |buf|::buffer_close(move out_buf);
+                    RunProcessResult {
+                        ok: false,
+                        exited: false,
+                        exit_code: 0u32,
+                        signaled: false,
+                        signal_num: 0u32,
+                        stdout_buf: empty_dummy_buf(),
+                        stderr_buf: empty_dummy_buf()
+                    }
+                },
+                |buf|::BufferOpenOutcome::Ok { buffer as err_buf } -> {
+                    let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
+                        stdin: |cp|::StreamMode::Pipe,
+                        stdout: |cp|::StreamMode::Pipe,
+                        stderr: |cp|::StreamMode::Pipe
+                    };
+                    let no_args: [@[u8]; 0] = [];
+                    let no_env: [@[u8]; 0] = [];
+                    transition blocks? |cp|::ConsoleProcessService::spawn(executable, @no_args[..], "", @no_env[..], stdio) {
+                        |cp|::SpawnOutcome::Error { .. } ->
+                            RunProcessResult {
+                                ok: false,
+                                exited: false,
+                                exit_code: 0u32,
+                                signaled: false,
+                                signal_num: 0u32,
+                                stdout_buf: move out_buf,
+                                stderr_buf: move err_buf
+                            },
+                        |cp|::SpawnOutcome::Ok { child } -> blocks? drive_child(move child, stdin_bytes, timeout_seconds, move out_buf, move err_buf)
+                    }
+                }
+            }
+        }
+    }
+
+    machine empty_dummy_buf(
+    ) -> |buf|::ByteBuffer
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |buf|::buffer_open(4096u64) {
+            |buf|::BufferOpenOutcome::Ok { buffer } -> move buffer,
+            |buf|::BufferOpenOutcome::Failed -> {
+                crash Trap;
+            }
+        }
+    }
+
+    machine drive_child(
+        child: |cp|::SpawnedChild,
+        stdin_bytes: @[u8],
+        timeout_seconds: u64,
+        stdout_buf: |buf|::ByteBuffer,
+        stderr_buf: |buf|::ByteBuffer
+    ) -> RunProcessResult
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let |cp|::SpawnedChild {
+            process as proc_handle,
+            stdin as in_pipe,
+            stdout as out_pipe,
+            stderr as err_pipe
+        } = move child;
+        let write_ok: bool = blocks? write_all_pipe(@in_pipe, stdin_bytes, 0u64);
+        _ = |cp|::ConsoleProcessService::close_writer(move in_pipe);
+        let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
+        let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+        let max_ticks: u64 = match timeout_seconds == 0u64 {
+            true -> 0u64,
+            false -> freq *| timeout_seconds
+        };
+        transition write_ok {
+            false -> {
+                _ = blocks? |cp|::ConsoleProcessService::terminate(move proc_handle);
+                _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
+                _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
+                RunProcessResult {
+                    ok: false,
+                    exited: false,
+                    exit_code: 0u32,
+                    signaled: false,
+                    signal_num: 0u32,
+                    stdout_buf: move stdout_buf,
+                    stderr_buf: move stderr_buf
+                }
+            },
+            true -> {
+                let result: RunProcessResult = blocks? poll_loop(
+                    move proc_handle,
+                    @out_pipe,
+                    @err_pipe,
+                    move stdout_buf,
+                    move stderr_buf,
+                    start_ticks,
+                    max_ticks
+                );
+                _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
+                _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
+                result
+            }
+        }
+    }
+
+    machine write_all_pipe(
+        pipe: @|cp|::PipeWriter,
+        bytes: @[u8],
+        offset: u64
+    ) -> bool
+        requires offset <= bytes.length
+        terminates by bytes.length - offset
+        blocks? {
+        transition offset < bytes.length {
+            false -> true,
+            true -> {
+                let remaining: u64 = bytes.length - offset;
+                let chunk: u64 = match remaining <= 16384u64 {
+                    true -> remaining,
+                    false -> 16384u64
+                };
+                transition blocks? |cp|::ConsoleProcessService::write_pipe(pipe, @bytes[offset..offset + chunk]) {
+                    |cp|::PipeTransferOutcome::Error { .. } -> false,
+                    |cp|::PipeTransferOutcome::Ok { count } ->
+                        match count > 0u64 && count <= remaining {
+                            false -> false,
+                            true -> blocks? write_all_pipe(pipe, bytes, offset + count)
+                        }
+                }
+            }
+        }
+    }
+
+    machine poll_loop(
+        child: |cp|::ChildProcess,
+        out_pipe: @|cp|::PipeReader,
+        err_pipe: @|cp|::PipeReader,
+        stdout_buf: |buf|::ByteBuffer,
+        stderr_buf: |buf|::ByteBuffer,
+        start_ticks: u64,
+        max_ticks: u64
+    ) -> RunProcessResult
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
+        let d_out: DrainStep = blocks? drain_available(out_pipe, move stdout_buf);
+        let { ok as out_ok, buffer as next_out } = move d_out;
+        let d_err: DrainStep = blocks? drain_available(err_pipe, move stderr_buf);
+        let { ok as err_ok, buffer as next_err } = move d_err;
+        transition state {
+            |cp|::WaitPollOutcome::Error { .. } ->
+                RunProcessResult {
+                    ok: false,
+                    exited: false,
+                    exit_code: 0u32,
+                    signaled: false,
+                    signal_num: 0u32,
+                    stdout_buf: move next_out,
+                    stderr_buf: move next_err
+                },
+            |cp|::WaitPollOutcome::Exited { status } -> {
+                let f_out: DrainStep = blocks? drain_until_eof(out_pipe, move next_out);
+                let { ok as f_out_ok, buffer as final_out } = move f_out;
+                let f_err: DrainStep = blocks? drain_until_eof(err_pipe, move next_err);
+                let { ok as f_err_ok, buffer as final_err } = move f_err;
+                transition out_ok && err_ok && f_out_ok && f_err_ok {
+                    false ->
+                        RunProcessResult {
+                            ok: false,
+                            exited: false,
+                            exit_code: 0u32,
+                            signaled: false,
+                            signal_num: 0u32,
+                            stdout_buf: move final_out,
+                            stderr_buf: move final_err
+                        },
+                    true ->
+                        match status {
+                            |cp|::ExitStatus::Exited { code } ->
+                                RunProcessResult {
+                                    ok: true,
+                                    exited: true,
+                                    exit_code: code,
+                                    signaled: false,
+                                    signal_num: 0u32,
+                                    stdout_buf: move final_out,
+                                    stderr_buf: move final_err
+                                },
+                            |cp|::ExitStatus::Signaled { signal } ->
+                                RunProcessResult {
+                                    ok: true,
+                                    exited: false,
+                                    exit_code: 0u32,
+                                    signaled: true,
+                                    signal_num: signal,
+                                    stdout_buf: move final_out,
+                                    stderr_buf: move final_err
+                                },
+                            |cp|::ExitStatus::Unknown ->
+                                RunProcessResult {
+                                    ok: false,
+                                    exited: false,
+                                    exit_code: 0u32,
+                                    signaled: false,
+                                    signal_num: 0u32,
+                                    stdout_buf: move final_out,
+                                    stderr_buf: move final_err
+                                }
+                        }
+                }
+            },
+            |cp|::WaitPollOutcome::Running { child as live } -> {
+                let now: u64 = |time_host|::TimeHost::monotonic_ticks();
+                let timed_out: bool = max_ticks > 0u64 && (now < start_ticks || now - start_ticks >= max_ticks);
+                transition !out_ok || !err_ok || timed_out {
+                    true -> {
+                        _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
+                        RunProcessResult {
+                            ok: false,
+                            exited: false,
+                            exit_code: 0u32,
+                            signaled: false,
+                            signal_num: 0u32,
+                            stdout_buf: move next_out,
+                            stderr_buf: move next_err
+                        }
+                    },
+                    false -> {
+                        blocks? |time_host|::TimeHost::sleep(POLL_MILLIS);
+                        blocks? poll_loop(move live, out_pipe, err_pipe, move next_out, move next_err, start_ticks, max_ticks)
+                    }
+                }
+            }
+        }
+    }
+
+    machine drain_available(
+        pipe: @|cp|::PipeReader,
+        buffer: |buf|::ByteBuffer
+    ) -> DrainStep
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? |cp|::PipeProbe::available(pipe) {
+            |cp|::PipeTransferOutcome::Error { .. } -> DrainStep { ok: false, buffer: move buffer },
+            |cp|::PipeTransferOutcome::Ok { count } ->
+                match count == 0u64 {
+                    true -> DrainStep { ok: true, buffer: move buffer },
+                    false -> blocks? read_into_buf(pipe, move buffer, count)
+                }
+        }
+    }
+
+    machine drain_until_eof(
+        pipe: @|cp|::PipeReader,
+        buffer: |buf|::ByteBuffer
+    ) -> DrainStep
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        mutable chunk: [u8; 16384];
+        transition blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable chunk[..], 16384u64) {
+            |cp|::PipeTransferOutcome::Error { .. } -> DrainStep { ok: true, buffer: move buffer },
+            |cp|::PipeTransferOutcome::Ok { count } ->
+                match count == 0u64 {
+                    true -> DrainStep { ok: true, buffer: move buffer },
+                    false ->
+                        match count <= 16384u64 {
+                            false -> DrainStep { ok: false, buffer: move buffer },
+                            true ->
+                                match |buf|::buffer_push_slice(move buffer, @chunk[0..count]) {
+                                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> DrainStep { ok: false, buffer: move kept_buffer },
+                                    |buf|::BufferGrowOutcome::Ok { buffer as next_buf } -> blocks? drain_until_eof(pipe, move next_buf)
+                                }
+                        }
+                }
+        }
+    }
+
+    machine read_into_buf(
+        pipe: @|cp|::PipeReader,
+        buffer: |buf|::ByteBuffer,
+        remaining: u64
+    ) -> DrainStep
+        terminates by remaining
+        blocks?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition remaining == 0u64 {
+            true -> DrainStep { ok: true, buffer: move buffer },
+            false -> {
+                let want: u64 = match remaining <= 16384u64 {
+                    true -> remaining,
+                    false -> 16384u64
+                };
+                mutable chunk: [u8; 16384];
+                transition blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable chunk[..], want) {
+                    |cp|::PipeTransferOutcome::Error { .. } -> DrainStep { ok: false, buffer: move buffer },
+                    |cp|::PipeTransferOutcome::Ok { count } ->
+                        match count > 0u64 && count <= remaining && count <= 16384u64 {
+                            false -> DrainStep { ok: false, buffer: move buffer },
+                            true ->
+                                match |buf|::buffer_push_slice(move buffer, @chunk[0..count]) {
+                                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> DrainStep { ok: false, buffer: move kept_buffer },
+                                    |buf|::BufferGrowOutcome::Ok { buffer as next_buf } -> blocks? read_into_buf(pipe, move next_buf, remaining - count)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine filter_push_case(
+    filter_buf: |buf|::ByteBuffer,
+    case_name: @[u8]
+) -> |buf|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition case_name.length == 0u64 {
+        true -> |buf|::BufferGrowOutcome::Failed { buffer: move filter_buf },
+        false ->
+            match push_u64_le(move filter_buf, case_name.length) {
+                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                |buf|::BufferGrowOutcome::Ok { buffer as step_length } -> |buf|::buffer_push_slice(move step_length, case_name)
+            }
+    }
+}
+
+public machine filter_matches_case(
+    filter_bytes: @[u8],
+    case_name: @[u8]
+) -> bool
+    reaches none {
+    transition filter_bytes.length == 0u64 {
+        true -> true,
+        false -> scan_filter(filter_bytes, case_name, 0u64)
+    }
+
+    machine scan_filter(
+        filter_bytes: @[u8],
+        case_name: @[u8],
+        offset: u64
+    ) -> bool
+        requires offset <= filter_bytes.length
+        terminates by filter_bytes.length - offset
+        reaches none {
+        transition offset == filter_bytes.length {
+            true -> false,
+            false -> {
+                transition filter_bytes.length - offset >= 8u64 {
+                    false -> false,
+                    true -> {
+                        let entry_len: u64 = read_u64_le(filter_bytes, offset);
+                        let payload_start: u64 = offset + 8u64;
+                        transition entry_len > 0u64 && entry_len <= filter_bytes.length - payload_start && payload_start <= filter_bytes.length - entry_len {
+                            false -> false,
+                            true -> {
+                                let next_offset: u64 = payload_start + entry_len;
+                                match |buf|::bytes_equal(@filter_bytes[payload_start..next_offset], case_name) {
+                                    true -> true,
+                                    false -> scan_filter(filter_bytes, case_name, next_offset)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine filter_all_exist_in_store(
+    store: @CaseStore,
+    filter_bytes: @[u8]
+) -> bool
+    reaches none {
+    transition filter_bytes.length == 0u64 {
+        true -> true,
+        false -> {
+            let names_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@store.names.run);
+            transition store.names.length <= names_raw.length {
+                false -> false,
+                true -> check_filter_entry(store, @names_raw[0..store.names.length], filter_bytes, 0u64)
+            }
+        }
+    }
+
+    machine store_contains_name(
+        store: @CaseStore,
+        names_slice: @[u8],
+        target_name: @[u8],
+        case_index: u64
+    ) -> bool
+        requires case_index <= store.count
+        terminates by store.count - case_index
+        reaches none {
+        transition case_index < store.count {
+            false -> false,
+            true -> {
+                let view: CaseView = case_store_view(store, case_index);
+                transition view.ok && view.name_start <= names_slice.length && view.name_len <= names_slice.length - view.name_start {
+                    false -> false,
+                    true ->
+                        match |buf|::bytes_equal(@names_slice[view.name_start..view.name_start + view.name_len], target_name) {
+                            true -> true,
+                            false -> store_contains_name(store, names_slice, target_name, case_index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_filter_entry(
+        store: @CaseStore,
+        names_slice: @[u8],
+        filter_bytes: @[u8],
+        offset: u64
+    ) -> bool
+        requires offset <= filter_bytes.length
+        terminates by filter_bytes.length - offset
+        reaches none {
+        transition offset == filter_bytes.length {
+            true -> true,
+            false -> {
+                transition filter_bytes.length - offset >= 8u64 {
+                    false -> false,
+                    true -> {
+                        let entry_len: u64 = read_u64_le(filter_bytes, offset);
+                        let payload_start: u64 = offset + 8u64;
+                        transition entry_len > 0u64 && entry_len <= filter_bytes.length - payload_start && payload_start <= filter_bytes.length - entry_len {
+                            false -> false,
+                            true -> {
+                                let next_offset: u64 = payload_start + entry_len;
+                                match store_contains_name(store, names_slice, @filter_bytes[payload_start..next_offset], 0u64) {
+                                    false -> false,
+                                    true -> check_filter_entry(store, names_slice, filter_bytes, next_offset)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_valid_positional_arg(
+    arg: @[u8]
+) -> bool
+    reaches none {
+    arg.length > 0u64
+}
+
+public machine expected_process_status_matches(
+    expected_exit: i32,
+    ok: bool,
+    exited: bool,
+    exit_code: u32,
+    signaled: bool,
+    signal_num: u32,
+    empty_streams: bool
+) -> bool
+    reaches none {
+    let exit_matches: bool = match expected_exit < 0i32 {
+        true -> {
+            let sig_expect: u32 = (0i64 - (expected_exit as i64)) as u32;
+            (signaled && signal_num == sig_expect) || (exited && expected_exit == -4i32 && exit_code == 3221225501u32)
+        },
+        false -> exited && !signaled && exit_code == (expected_exit as u32)
+    };
+    ok && empty_streams && exit_matches
+}
+
+public machine find_line_end(
+    bytes: @[u8],
+    start: u64
+) -> u64
+    requires start <= bytes.length
+    ensures result >= start && result <= bytes.length
+    terminates by bytes.length - start
+    reaches none {
+    transition start < bytes.length {
+        false -> start,
+        true ->
+            match bytes[start] == 10u8 {
+                true -> start,
+                false -> find_line_end(bytes, start + 1u64)
+            }
+    }
+}
+
+public machine find_tab(
+    bytes: @[u8],
+    start: u64
+) -> u64
+    requires start <= bytes.length
+    ensures result >= start && result <= bytes.length
+    terminates by bytes.length - start
+    reaches none {
+    transition start < bytes.length {
+        false -> start,
+        true ->
+            match bytes[start] == 9u8 {
+                true -> start,
+                false -> find_tab(bytes, start + 1u64)
+            }
+    }
+}
+
+public machine is_valid_case_name(
+    name: @[u8]
+) -> bool
+    reaches none {
+    transition name.length == 0u64 || |buf|::bytes_equal(name, ".") || |buf|::bytes_equal(name, "..") {
+        true -> false,
+        false -> no_slashes(name, 0u64)
+    }
+
+    machine no_slashes(
+        name: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= name.length
+        terminates by name.length - index
+        reaches none {
+        transition index < name.length {
+            false -> true,
+            true -> {
+                let current_byte: u8 = name[index];
+                match current_byte == 47u8 || current_byte == 92u8 || current_byte == 0u8 {
+                    true -> false,
+                    false -> no_slashes(name, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine is_valid_cases_tsv_syntax(
+    manifest: @[u8]
+) -> bool
+    reaches none {
+    check_rows(manifest, 0u64, 0u64)
+
+    machine check_rows(
+        manifest: @[u8],
+        cursor: u64,
+        row_count: u64
+    ) -> bool
+        requires cursor <= manifest.length
+        terminates by manifest.length - cursor
+        reaches none {
+        transition cursor < manifest.length {
+            false -> row_count > 0u64,
+            true -> {
+                let line_end: u64 = find_line_end(manifest, cursor);
+                let trimmed_end: u64 = match line_end > cursor && manifest[line_end - 1u64] == 13u8 {
+                    true -> line_end - 1u64,
+                    false -> line_end
+                };
+                let next_cursor: u64 = match line_end < manifest.length {
+                    true -> line_end + 1u64,
+                    false -> line_end
+                };
+                let row: @[u8] = @manifest[cursor..trimmed_end];
+                transition row.length > 0u64 && is_valid_row_syntax(row) && row_count < 1000000000u64 && next_cursor > cursor && next_cursor <= manifest.length {
+                    false -> false,
+                    true -> check_rows(manifest, next_cursor, row_count + 1u64)
+                }
+            }
+        }
+    }
+
+    machine is_valid_row_syntax(
+        row: @[u8]
+    ) -> bool
+        reaches none {
+        let tab1: u64 = find_tab(row, 0u64);
+        transition tab1 < row.length {
+            false -> false,
+            true -> {
+                let name: @[u8] = @row[0..tab1];
+                let col2_start: u64 = tab1 + 1u64;
+                let tab2: u64 = find_tab(row, col2_start);
+                transition tab2 < row.length {
+                    false -> false,
+                    true -> {
+                        let outcome_str: @[u8] = @row[col2_start..tab2];
+                        let col3_start: u64 = tab2 + 1u64;
+                        let tab3: u64 = find_tab(row, col3_start);
+                        let status_str: @[u8] = @row[col3_start..tab3];
+                        let is_exit: bool = |buf|::bytes_equal(outcome_str, "exit");
+                        let is_refuse: bool = |buf|::bytes_equal(outcome_str, "refuse");
+                        transition (is_exit || is_refuse) && is_valid_case_name(name) {
+                            false -> false,
+                            true ->
+                                match |buf|::parse_i32(status_str) {
+                                    |buf|::ParseI32Outcome::Invalid -> false,
+                                    |buf|::ParseI32Outcome::Ok { value as _ } ->
+                                        match tab3 < row.length {
+                                            false -> true,
+                                            true -> {
+                                                let col4_start: u64 = tab3 + 1u64;
+                                                let tab4: u64 = find_tab(row, col4_start);
+                                                match is_refuse && tab4 < row.length {
+                                                    false -> false,
+                                                    true -> {
+                                                        let col5_start: u64 = tab4 + 1u64;
+                                                        let tab5: u64 = find_tab(row, col5_start);
+                                                        match tab5 == row.length && col5_start < tab5 {
+                                                            false -> false,
+                                                            true ->
+                                                                match |buf|::parse_u64(@row[col4_start..tab4]) {
+                                                                    |buf|::ParseU64Outcome::Invalid -> false,
+                                                                    |buf|::ParseU64Outcome::Ok { value as _ } -> true
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_manifest(
+    store: @CaseStore,
+    output_dir: @[u8],
+    write_packets: bool,
+    filter_bytes: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery
+    crashes? Trap
+    crashes? Abort {
+    transition filter_all_exist_in_store(store, filter_bytes) {
+        false -> false,
+        true -> {
+            let dir_ok: bool = blocks? |src|::host_ensure_dir_all(output_dir);
+            transition dir_ok {
+                false -> false,
+                true -> {
+                    transition |buf|::buffer_open(65536u64) {
+                        |buf|::BufferOpenOutcome::Failed -> false,
+                        |buf|::BufferOpenOutcome::Ok { buffer as manifest_buf } -> {
+                            let built: |buf|::BufferGrowOutcome = blocks? append_rows(store, output_dir, write_packets, filter_bytes, 0u64, move manifest_buf);
+                            transition built {
+                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                    |buf|::buffer_close(move kept_buffer);
+                                    false
+                                },
+                                |buf|::BufferGrowOutcome::Ok { buffer as ready_manifest } -> {
+                                    transition |buf|::buffer_open(4096u64) {
+                                        |buf|::BufferOpenOutcome::Failed -> {
+                                            |buf|::buffer_close(move ready_manifest);
+                                            false
+                                        },
+                                        |buf|::BufferOpenOutcome::Ok { buffer as path_buf } -> {
+                                            transition |src|::join_path(output_dir, "manifest.tsv", move path_buf) {
+                                                |buf|::BufferGrowOutcome::Failed { buffer as kept_path } -> {
+                                                    |buf|::buffer_close(move kept_path);
+                                                    |buf|::buffer_close(move ready_manifest);
+                                                    false
+                                                },
+                                                |buf|::BufferGrowOutcome::Ok { buffer as full_path } -> {
+                                                    let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_path.run);
+                                                    let man_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready_manifest.run);
+                                                    let res: bool = match full_path.length <= path_raw.length && ready_manifest.length <= man_raw.length {
+                                                        true ->
+                                                            blocks? |src|::write_host_file(@path_raw[0..full_path.length], @man_raw[0..ready_manifest.length]),
+                                                        false -> false
+                                                    };
+                                                    |buf|::buffer_close(move full_path);
+                                                    |buf|::buffer_close(move ready_manifest);
+                                                    res
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_rows(
+        store: @CaseStore,
+        output_dir: @[u8],
+        write_packets: bool,
+        filter_bytes: @[u8],
+        case_index: u64,
+        manifest: |buf|::ByteBuffer
+    ) -> |buf|::BufferGrowOutcome
+        requires case_index <= store.count
+        terminates?
+        blocks?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition case_index < store.count {
+            false -> |buf|::BufferGrowOutcome::Ok { buffer: move manifest },
+            true -> {
+                let view: CaseView = case_store_view(store, case_index);
+                transition view.ok {
+                    false -> |buf|::BufferGrowOutcome::Failed { buffer: move manifest },
+                    true -> {
+                        let names_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@store.names.run);
+                        let pkts_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@store.packets.run);
+                        let valid_slices: bool = store.names.length <= names_raw.length && view.name_start <= store.names.length && view.name_len <= store.names.length - view.name_start
+                            && store.packets.length <= pkts_raw.length && view.packet_start <= store.packets.length && view.packet_len <= store.packets.length - view.packet_start;
+                        transition valid_slices {
+                            false -> |buf|::BufferGrowOutcome::Failed { buffer: move manifest },
+                            true -> {
+                                let name: @[u8] = @names_raw[view.name_start..view.name_start + view.name_len];
+                                let selected: bool = filter_matches_case(filter_bytes, name);
+                                transition selected {
+                                    false -> blocks? append_rows(store, output_dir, write_packets, filter_bytes, case_index + 1u64, move manifest),
+                                    true -> {
+                                        let packet: @[u8] = @pkts_raw[view.packet_start..view.packet_start + view.packet_len];
+                                        mutable pkt_ok: bool = true;
+                                        match write_packets {
+                                            true -> {
+                                                pkt_ok = blocks? write_case_file(output_dir, name, ".bin", packet);
+                                            },
+                                            false -> {}
+                                        };
+                                        transition pkt_ok {
+                                            false -> |buf|::BufferGrowOutcome::Failed { buffer: move manifest },
+                                            true -> {
+                                                mutable hex_digest: [u8; 64];
+                                                transition |stamp_mod|::compute_sha256_hex(packet, @mutable hex_digest) {
+                                                    false -> |buf|::BufferGrowOutcome::Failed { buffer: move manifest },
+                                                    true -> {
+                                                        transition append_manifest_line(move manifest, name, @view, packet.length, @hex_digest[..]) {
+                                                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                                |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                                            |buf|::BufferGrowOutcome::Ok { buffer as next_manifest } ->
+                                                                blocks? append_rows(
+                                                                    store,
+                                                                    output_dir,
+                                                                    write_packets,
+                                                                    filter_bytes,
+                                                                    case_index + 1u64,
+                                                                    move next_manifest
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine outcome_label(
+        is_exit: bool
+    ) -> @[u8]
+        reaches none {
+        transition is_exit {
+            true -> "exit",
+            false -> "refuse"
+        }
+    }
+
+    machine coord_flag_label(
+        has_coord: bool
+    ) -> @[u8]
+        reaches none {
+        transition has_coord {
+            true -> "1",
+            false -> "0"
+        }
+    }
+
+    machine append_manifest_line(
+        manifest: |buf|::ByteBuffer,
+        name: @[u8],
+        view: @CaseView,
+        packet_len: u64,
+        hex_digest: @[u8]
+    ) -> |buf|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let outcome_str: @[u8] = outcome_label(view.outcome == OUTCOME_EXIT);
+        let code_value: i32 = match view.outcome == OUTCOME_EXIT {
+            true -> |convert|::narrow_u32_to_i32_wrapping(|convert|::narrow_u64_to_u32_wrapping(view.coord_or_exit)),
+            false -> view.status
+        };
+        let has_coord_str: @[u8] = coord_flag_label(view.has_coord);
+        let coord_value: u64 = match view.has_coord {
+            true -> view.coord_or_exit,
+            false -> 0u64
+        };
+        transition |buf|::buffer_push_slice(move manifest, name) {
+            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+            |buf|::BufferGrowOutcome::Ok { buffer as step_name } ->
+                match |buf|::buffer_push_byte(move step_name, 9u8) {
+                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                    |buf|::BufferGrowOutcome::Ok { buffer as step_tab1 } ->
+                        match |buf|::buffer_push_slice(move step_tab1, outcome_str) {
+                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                            |buf|::BufferGrowOutcome::Ok { buffer as step_outcome } ->
+                                match |buf|::buffer_push_byte(move step_outcome, 9u8) {
+                                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                    |buf|::BufferGrowOutcome::Ok { buffer as step_tab2 } ->
+                                        match |buf|::buffer_push_i32_decimal(move step_tab2, code_value) {
+                                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                            |buf|::BufferGrowOutcome::Ok { buffer as step_code } ->
+                                                match |buf|::buffer_push_byte(move step_code, 9u8) {
+                                                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                        |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                                    |buf|::BufferGrowOutcome::Ok { buffer as step_tab3 } ->
+                                                        match |buf|::buffer_push_slice(move step_tab3, has_coord_str) {
+                                                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                                |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                                            |buf|::BufferGrowOutcome::Ok { buffer as step_has_coord } ->
+                                                                match |buf|::buffer_push_byte(move step_has_coord, 9u8) {
+                                                                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                                        |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                                                    |buf|::BufferGrowOutcome::Ok { buffer as step_tab4 } ->
+                                                                        match |buf|::buffer_push_u64_decimal(move step_tab4, coord_value) {
+                                                                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                                                |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                                                            |buf|::BufferGrowOutcome::Ok { buffer as step_coord } ->
+                                                                                match |buf|::buffer_push_byte(move step_coord, 9u8) {
+                                                                                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                                                        |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                                                                    |buf|::BufferGrowOutcome::Ok { buffer as step_tab5 } ->
+                                                                                        match |buf|::buffer_push_u64_decimal(move step_tab5, packet_len) {
+                                                                                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                                                                |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                                                                                            |buf|::BufferGrowOutcome::Ok { buffer as step_len } ->
+                                                                                                match |buf|::buffer_push_byte(move step_len, 9u8) {
+                                                                                                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                                                                        |buf|::BufferGrowOutcome::Failed {
+                                                                                                            buffer: move kept_buffer
+                                                                                                        },
+                                                                                                    |buf|::BufferGrowOutcome::Ok { buffer as step_tab6 } ->
+                                                                                                        match |buf|::buffer_push_slice(
+                                                                                                                move step_tab6,
+                                                                                                                hex_digest
+                                                                                                            ) {
+                                                                                                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
+                                                                                                                |buf|::BufferGrowOutcome::Failed {
+                                                                                                                    buffer: move kept_buffer
+                                                                                                                },
+                                                                                                            |buf|::BufferGrowOutcome::Ok { buffer as step_digest } ->
+                                                                                                                |buf|::buffer_push_byte(move step_digest, 10u8)
+                                                                                                        }
+                                                                                                }
+                                                                                        }
+                                                                                }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+}
+
+machine build_case_path(
+    output_dir: @[u8],
+    name: @[u8],
+    suffix: @[u8],
+    path_buf: |buf|::ByteBuffer
+) -> |buf|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |src|::join_path(output_dir, name, move path_buf) {
+        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+        |buf|::BufferGrowOutcome::Ok { buffer as with_name } -> |buf|::buffer_push_slice(move with_name, suffix)
+    }
+}
+
+machine write_case_file(
+    output_dir: @[u8],
+    name: @[u8],
+    suffix: @[u8],
+    bytes: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    transition |buf|::buffer_open(4096u64) {
+        |buf|::BufferOpenOutcome::Failed -> false,
+        |buf|::BufferOpenOutcome::Ok { buffer as path_buf } -> {
+            transition build_case_path(output_dir, name, suffix, move path_buf) {
+                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                    |buf|::buffer_close(move kept_buffer);
+                    false
+                },
+                |buf|::BufferGrowOutcome::Ok { buffer as full_path } -> {
+                    let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_path.run);
+                    let ok: bool = match full_path.length <= path_raw.length {
+                        true -> blocks? |src|::write_host_file(@path_raw[0..full_path.length], bytes),
+                        false -> false
+                    };
+                    |buf|::buffer_close(move full_path);
+                    ok
+                }
+            }
+        }
+    }
+}
+
+public machine execute_case_store(
+    root: @[u8],
+    store: @CaseStore,
+    constructor_path: @[u8],
+    output_dir: @[u8],
+    timeout_seconds: u64,
+    filter_bytes: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    transition filter_all_exist_in_store(store, filter_bytes) {
+        false -> {
+            |stderr|::ErrorConsole::write_line("compiler_cases: unknown case");
+            false
+        },
+        true -> {
+            let dir_ok: bool = blocks? |src|::host_ensure_dir(output_dir);
+            transition dir_ok {
+                false -> {
+                    |stderr|::ErrorConsole::write_line("compiler_cases: output directory already exists or cannot be created");
+                    false
+                },
+                true -> {
+                    transition |stamp_mod|::seed_cache_open() {
+                        |stamp_mod|::SeedCacheOutcome::Failed -> false,
+                        |stamp_mod|::SeedCacheOutcome::Ok { cache } ->
+                            blocks? run_cases_loop(root, store, constructor_path, output_dir, timeout_seconds, filter_bytes, 0u64, 0u64, 0u64, move cache)
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_cases_loop(
+        root: @[u8],
+        store: @CaseStore,
+        constructor_path: @[u8],
+        output_dir: @[u8],
+        timeout_seconds: u64,
+        filter_bytes: @[u8],
+        case_index: u64,
+        executed_count: u64,
+        refusal_count: u64,
+        cache: |stamp_mod|::SeedCache
+    ) -> bool
+        requires case_index <= store.count
+        terminates?
+        blocks?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition case_index < store.count {
+            false -> {
+                |stamp_mod|::seed_cache_close(move cache);
+                transition filter_bytes.length > 0u64 && executed_count == 0u64 && refusal_count == 0u64 {
+                    true -> {
+                        |stderr|::ErrorConsole::write_line("compiler_cases: unknown case");
+                        false
+                    },
+                    false -> {
+                        print_summary(executed_count, refusal_count);
+                        true
+                    }
+                }
+            },
+            true -> {
+                let view: CaseView = case_store_view(store, case_index);
+                transition view.ok {
+                    false -> {
+                        |stamp_mod|::seed_cache_close(move cache);
+                        false
+                    },
+                    true -> {
+                        let names_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@store.names.run);
+                        let pkts_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@store.packets.run);
+                        let valid_slices: bool = store.names.length <= names_raw.length && view.name_start <= store.names.length && view.name_len <= store.names.length - view.name_start
+                            && store.packets.length <= pkts_raw.length && view.packet_start <= store.packets.length && view.packet_len <= store.packets.length - view.packet_start;
+                        transition valid_slices {
+                            false -> {
+                                |stamp_mod|::seed_cache_close(move cache);
+                                false
+                            },
+                            true -> {
+                                let name: @[u8] = @names_raw[view.name_start..view.name_start + view.name_len];
+                                let selected: bool = filter_matches_case(filter_bytes, name);
+                                transition selected {
+                                    false ->
+                                        blocks? run_cases_loop(
+                                            root,
+                                            store,
+                                            constructor_path,
+                                            output_dir,
+                                            timeout_seconds,
+                                            filter_bytes,
+                                            case_index + 1u64,
+                                            executed_count,
+                                            refusal_count,
+                                            move cache
+                                        ),
+                                    true -> {
+                                        let packet: @[u8] = @pkts_raw[view.packet_start..view.packet_start + view.packet_len];
+                                        let step_res: |stamp_mod|::StampOutcome = blocks? run_one_case(
+                                            root,
+                                            constructor_path,
+                                            output_dir,
+                                            timeout_seconds,
+                                            name,
+                                            packet,
+                                            @view,
+                                            move cache
+                                        );
+                                        transition step_res {
+                                            |stamp_mod|::StampOutcome::Failed { cache as next_cache } -> {
+                                                |stamp_mod|::seed_cache_close(move next_cache);
+                                                false
+                                            },
+                                            |stamp_mod|::StampOutcome::Ok { cache as next_cache } -> {
+                                                |console|::Console::write(name);
+                                                |console|::Console::write_line(": passed");
+                                                let next_exec: u64 = match view.outcome == OUTCOME_EXIT && executed_count < 18446744073709551615u64 {
+                                                    true -> executed_count + 1u64,
+                                                    false -> executed_count
+                                                };
+                                                let next_ref: u64 = match view.outcome == OUTCOME_REFUSE && refusal_count < 18446744073709551615u64 {
+                                                    true -> refusal_count + 1u64,
+                                                    false -> refusal_count
+                                                };
+                                                blocks? run_cases_loop(
+                                                    root,
+                                                    store,
+                                                    constructor_path,
+                                                    output_dir,
+                                                    timeout_seconds,
+                                                    filter_bytes,
+                                                    case_index + 1u64,
+                                                    next_exec,
+                                                    next_ref,
+                                                    move next_cache
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine print_summary(
+        executed_count: u64,
+        refusal_count: u64
+    )
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput
+        crashes? Trap
+        crashes? Abort {
+        match |buf|::buffer_open(4096u64) {
+            |buf|::BufferOpenOutcome::Failed -> {},
+            |buf|::BufferOpenOutcome::Ok { buffer as line } -> {
+                match |buf|::buffer_push_u64_decimal(move line, executed_count) {
+                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::buffer_close(move kept_buffer),
+                    |buf|::BufferGrowOutcome::Ok { buffer as line_step1 } ->
+                        match |buf|::buffer_push_slice(move line_step1, " executed products and ") {
+                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::buffer_close(move kept_buffer),
+                            |buf|::BufferGrowOutcome::Ok { buffer as line_step2 } ->
+                                match |buf|::buffer_push_u64_decimal(move line_step2, refusal_count) {
+                                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::buffer_close(move kept_buffer),
+                                    |buf|::BufferGrowOutcome::Ok { buffer as line_step3 } ->
+                                        match |buf|::buffer_push_slice(move line_step3, " refusals") {
+                                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::buffer_close(move kept_buffer),
+                                            |buf|::BufferGrowOutcome::Ok { buffer as line_done } -> {
+                                                let line_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@line_done.run);
+                                                match line_done.length <= line_raw.length {
+                                                    true -> |console|::Console::write_line(@line_raw[0..line_done.length]),
+                                                    false -> {}
+                                                };
+                                                |buf|::buffer_close(move line_done);
+                                            }
+                                        }
+                                }
+                        }
+                };
+            }
+        };
+    }
+
+    machine run_one_case(
+        root: @[u8],
+        constructor_path: @[u8],
+        output_dir: @[u8],
+        timeout_seconds: u64,
+        name: @[u8],
+        packet: @[u8],
+        view: @CaseView,
+        cache: |stamp_mod|::SeedCache
+    ) -> |stamp_mod|::StampOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let wrote_bin: bool = blocks? write_case_file(output_dir, name, ".bin", packet);
+        transition wrote_bin {
+            false -> |stamp_mod|::StampOutcome::Failed { cache: move cache },
+            true -> {
+                let proc_res: RunProcessResult = blocks? run_child_process(constructor_path, packet, timeout_seconds);
+                let {
+                    ok,
+                    exited,
+                    exit_code,
+                    signaled,
+                    signal_num as _,
+                    stdout_buf,
+                    stderr_buf
+                } = move proc_res;
+                let obs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@stdout_buf.run);
+                transition stdout_buf.length <= obs_raw.length {
+                    false -> {
+                        |buf|::buffer_close(move stdout_buf);
+                        |buf|::buffer_close(move stderr_buf);
+                        |stamp_mod|::StampOutcome::Failed { cache: move cache }
+                    },
+                    true -> {
+                        let obs_slice: @[u8] = @obs_raw[0..stdout_buf.length];
+                        let wrote_eeout: bool = blocks? write_case_file(output_dir, name, ".eeout", obs_slice);
+                        let clean_proc: bool = ok && exited && exit_code == 0u32 && !signaled && stderr_buf.length == 0u64 && wrote_eeout;
+                        transition clean_proc && obs_slice.length >= 5u64 && obs_slice[0] == 0u8 {
+                            false -> {
+                                |stderr|::ErrorConsole::write(name);
+                                |stderr|::ErrorConsole::write_line(": constructor failed");
+                                |buf|::buffer_close(move stdout_buf);
+                                |buf|::buffer_close(move stderr_buf);
+                                |stamp_mod|::StampOutcome::Failed { cache: move cache }
+                            },
+                            true -> {
+                                let verified_res: |stamp_mod|::StampOutcome = blocks? verify_case_observation(
+                                    root,
+                                    output_dir,
+                                    timeout_seconds,
+                                    name,
+                                    obs_slice,
+                                    view,
+                                    move cache
+                                );
+                                |buf|::buffer_close(move stdout_buf);
+                                |buf|::buffer_close(move stderr_buf);
+                                verified_res
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_case_observation(
+        root: @[u8],
+        output_dir: @[u8],
+        timeout_seconds: u64,
+        name: @[u8],
+        obs_slice: @[u8],
+        view: @CaseView,
+        cache: |stamp_mod|::SeedCache
+    ) -> |stamp_mod|::StampOutcome
+        requires obs_slice.length >= 5u64
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let status: i32 = |buf|::read_i32_le(obs_slice, 1u64);
+        transition view.outcome == OUTCOME_REFUSE {
+            true -> {
+                let expected_len: u64 = match view.frame_only {
+                    true -> 5u64,
+                    false -> 9u64
+                };
+                let refusal_ok: bool = match obs_slice.length == expected_len && status == view.status {
+                    false -> false,
+                    true ->
+                        match view.has_coord {
+                            false -> true,
+                            true ->
+                                match obs_slice.length >= 9u64 {
+                                    true -> (|buf|::read_u32_le(obs_slice, 5u64) as u64) == view.coord_or_exit,
+                                    false -> false
+                                }
+                        }
+                };
+                transition refusal_ok {
+                    true -> |stamp_mod|::StampOutcome::Ok { cache: move cache },
+                    false -> {
+                        |stderr|::ErrorConsole::write(name);
+                        |stderr|::ErrorConsole::write_line(": refusal mismatch");
+                        |stamp_mod|::StampOutcome::Failed { cache: move cache }
+                    }
+                }
+            },
+            false -> {
+                transition status == 0i32 && obs_slice.length > 5u64 {
+                    false -> {
+                        |stderr|::ErrorConsole::write(name);
+                        |stderr|::ErrorConsole::write_line(": constructor refused or empty tape");
+                        |stamp_mod|::StampOutcome::Failed { cache: move cache }
+                    },
+                    true -> {
+                        let wrote_tape: bool = blocks? write_case_file(output_dir, name, ".tape", @obs_slice[5..obs_slice.length]);
+                        transition wrote_tape {
+                            false -> |stamp_mod|::StampOutcome::Failed { cache: move cache },
+                            true -> {
+                                let decoded_exit: i32 = |convert|::narrow_u32_to_i32_wrapping(|convert|::narrow_u64_to_u32_wrapping(view.coord_or_exit));
+                                let stamped: |stamp_mod|::StampOutcome = blocks? stamp_and_execute(
+                                    root,
+                                    output_dir,
+                                    timeout_seconds,
+                                    name,
+                                    @obs_slice[5..obs_slice.length],
+                                    decoded_exit,
+                                    move cache
+                                );
+                                match stamped {
+                                    |stamp_mod|::StampOutcome::Ok { cache as c_ok } -> |stamp_mod|::StampOutcome::Ok { cache: move c_ok },
+                                    |stamp_mod|::StampOutcome::Failed { cache as c_fail } -> {
+                                        |stderr|::ErrorConsole::write(name);
+                                        |stderr|::ErrorConsole::write_line(": stamped Alpha execution mismatch");
+                                        |stamp_mod|::StampOutcome::Failed { cache: move c_fail }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine stamp_and_execute(
+        root: @[u8],
+        output_dir: @[u8],
+        timeout_seconds: u64,
+        name: @[u8],
+        tape: @[u8],
+        expected_exit: i32,
+        cache: |stamp_mod|::SeedCache
+    ) -> |stamp_mod|::StampOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition |buf|::buffer_open(4096u64) {
+            |buf|::BufferOpenOutcome::Failed -> |stamp_mod|::StampOutcome::Failed { cache: move cache },
+            |buf|::BufferOpenOutcome::Ok { buffer as path_buf } -> {
+                transition |src|::join_path(output_dir, name, move path_buf) {
+                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                        |buf|::buffer_close(move kept_buffer);
+                        |stamp_mod|::StampOutcome::Failed { cache: move cache }
+                    },
+                    |buf|::BufferGrowOutcome::Ok { buffer as img_path } -> {
+                        let img_raw1: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@img_path.run);
+                        transition img_path.length <= img_raw1.length {
+                            false -> {
+                                |buf|::buffer_close(move img_path);
+                                |stamp_mod|::StampOutcome::Failed { cache: move cache }
+                            },
+                            true -> {
+                                let stamped: |stamp_mod|::StampOutcome = blocks? |stamp_mod|::stamp_seed(root, move cache, tape, @img_raw1[0..img_path.length]);
+                                transition stamped {
+                                    |stamp_mod|::StampOutcome::Failed { cache as k_cache } -> {
+                                        |buf|::buffer_close(move img_path);
+                                        |stamp_mod|::StampOutcome::Failed { cache: move k_cache }
+                                    },
+                                    |stamp_mod|::StampOutcome::Ok { cache as ready_cache } -> {
+                                        let exec_res: RunProcessResult = blocks? run_child_process(@img_raw1[0..img_path.length], "", timeout_seconds);
+                                        |buf|::buffer_close(move img_path);
+                                        let {
+                                            ok,
+                                            exited,
+                                            exit_code,
+                                            signaled,
+                                            signal_num,
+                                            stdout_buf,
+                                            stderr_buf
+                                        } = move exec_res;
+                                        let empty_streams: bool = stdout_buf.length == 0u64 && stderr_buf.length == 0u64;
+                                        |buf|::buffer_close(move stdout_buf);
+                                        |buf|::buffer_close(move stderr_buf);
+                                        transition expected_process_status_matches(expected_exit, ok, exited, exit_code, signaled, signal_num, empty_streams) {
+                                            true -> |stamp_mod|::StampOutcome::Ok { cache: move ready_cache },
+                                            false -> |stamp_mod|::StampOutcome::Failed { cache: move ready_cache }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine dispatch_runner_cli(
+    root: @[u8],
+    store: @CaseStore,
+    require_output: bool
+) -> i32
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+    crashes? Trap
+    crashes? Abort {
+    transition |buf|::buffer_open(4096u64) {
+        |buf|::BufferOpenOutcome::Failed -> 1i32,
+        |buf|::BufferOpenOutcome::Ok { buffer as initial_filters } -> {
+            mutable cli: RunnerCliArgs;
+            cli.constructor_len = 0u64;
+            cli.output_len = 0u64;
+            cli.manifest_len = 0u64;
+            cli.emit_packets = false;
+            cli.timeout_seconds = 0u64;
+            cli.parse_ok = true;
+
+            mutable scratch_arg: [u8; 1024];
+            mutable scratch_value: [u8; 1024];
+            let ready_filters: |buf|::ByteBuffer = parse_args(1u64, @mutable cli, @mutable scratch_arg, @mutable scratch_value, move initial_filters);
+            let lengths_ok: bool = cli.manifest_len <= 1024u64 && cli.constructor_len <= 1024u64 && cli.output_len <= 1024u64;
+            transition cli.parse_ok && lengths_ok {
+                false -> {
+                    |buf|::buffer_close(move ready_filters);
+                    |stderr|::ErrorConsole::write_line("compiler_cases: invalid command-line arguments");
+                    2i32
+                },
+                true -> {
+                    let exit_code: i32 = blocks? run_with_ready_filters(root, store, require_output, @cli, @ready_filters);
+                    |buf|::buffer_close(move ready_filters);
+                    exit_code
+                }
+            }
+        }
+    }
+
+    machine run_with_ready_filters(
+        root: @[u8],
+        store: @CaseStore,
+        require_output: bool,
+        cli: @RunnerCliArgs,
+        ready_filters: @|buf|::ByteBuffer
+    ) -> i32
+        requires cli.manifest_len <= 1024u64 && cli.constructor_len <= 1024u64 && cli.output_len <= 1024u64
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+        crashes? Trap
+        crashes? Abort {
+        let filters_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready_filters.run);
+        transition ready_filters.length <= filters_raw.length {
+            false -> 1i32,
+            true -> {
+                let filter_bytes: @[u8] = @filters_raw[0..ready_filters.length];
+                transition cli.manifest_len > 0u64 {
+                    true -> {
+                        let ok: bool = blocks? emit_manifest(store, @cli.manifest_buf[0..cli.manifest_len], cli.emit_packets, filter_bytes);
+                        match ok {
+                            true -> 0i32,
+                            false -> 1i32
+                        }
+                    },
+                    false -> {
+                        transition cli.constructor_len == 0u64 || (require_output && cli.output_len == 0u64) {
+                            true -> {
+                                |stderr|::ErrorConsole::write_line("compiler_cases: expected <constructor> <output> [--case <name>] [--seconds <n>]");
+                                2i32
+                            },
+                            false -> {
+                                let ok: bool = match cli.output_len > 0u64 {
+                                    true ->
+                                        blocks? execute_case_store(
+                                            root,
+                                            store,
+                                            @cli.constructor_buf[0..cli.constructor_len],
+                                            @cli.output_buf[0..cli.output_len],
+                                            cli.timeout_seconds,
+                                            filter_bytes
+                                        ),
+                                    false ->
+                                        blocks? execute_with_temp_output(
+                                            root,
+                                            store,
+                                            @cli.constructor_buf[0..cli.constructor_len],
+                                            cli.timeout_seconds,
+                                            filter_bytes
+                                        )
+                                };
+                                match ok {
+                                    true -> 0i32,
+                                    false -> 1i32
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine execute_with_temp_output(
+        root: @[u8],
+        store: @CaseStore,
+        constructor_path: @[u8],
+        timeout_seconds: u64,
+        filter_bytes: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
+        crashes? Trap
+        crashes? Abort {
+        let ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
+        transition |buf|::buffer_open(4096u64) {
+            |buf|::BufferOpenOutcome::Failed -> false,
+            |buf|::BufferOpenOutcome::Ok { buffer as path_buf } -> {
+                transition |src|::join_path(root, "build/compiler-cases-tmp", move path_buf) {
+                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                        |buf|::buffer_close(move kept_buffer);
+                        false
+                    },
+                    |buf|::BufferGrowOutcome::Ok { buffer as base_dir } -> {
+                        let base_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@base_dir.run);
+                        let parent_ok: bool = match base_dir.length <= base_raw.length {
+                            true -> blocks? |src|::host_ensure_dir_all(@base_raw[0..base_dir.length]),
+                            false -> false
+                        };
+                        transition parent_ok {
+                            false -> {
+                                |buf|::buffer_close(move base_dir);
+                                false
+                            },
+                            true -> {
+                                transition |buf|::buffer_push_slice(move base_dir, "/run-") {
+                                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                        |buf|::buffer_close(move kept_buffer);
+                                        false
+                                    },
+                                    |buf|::BufferGrowOutcome::Ok { buffer as pfx } -> {
+                                        transition |buf|::buffer_push_u64_decimal(move pfx, ticks) {
+                                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                                |buf|::buffer_close(move kept_buffer);
+                                                false
+                                            },
+                                            |buf|::BufferGrowOutcome::Ok { buffer as run_dir } -> {
+                                                let rd_raw1: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@run_dir.run);
+                                                let ok: bool = match run_dir.length <= rd_raw1.length {
+                                                    true -> {
+                                                        let res: bool = blocks? execute_case_store(
+                                                            root,
+                                                            store,
+                                                            constructor_path,
+                                                            @rd_raw1[0..run_dir.length],
+                                                            timeout_seconds,
+                                                            filter_bytes
+                                                        );
+                                                        _ = blocks? cleanup_dir(@rd_raw1[0..run_dir.length]);
+                                                        res
+                                                    },
+                                                    false -> false
+                                                };
+                                                |buf|::buffer_close(move run_dir);
+                                                ok
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine cleanup_dir(
+        dir_path: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
+        transition |byte_obs|::no_nul(dir_path) {
+            false -> false,
+            true -> blocks? remove_checked(dir_path)
+        }
+    }
+
+    machine remove_checked(
+        dir_path: @[u8]
+    ) -> bool
+        requires |byte_obs|::no_nul(dir_path)
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
+        transition blocks? |fs|::Filesystem::remove_dir_all(dir_path as + |paths|::Path) {
+            |fs|::UnitResult::Ok -> true,
+            |fs|::UnitResult::Error { .. } -> false
+        }
+    }
+
+    machine copy_arg_1024(
+        source: @[u8],
+        destination: @mutable [u8; 1024]
+    ) -> u64
+        ensures result <= 1024u64
+        reaches none {
+        transition source.length <= 1024u64 {
+            false -> 0u64,
+            true -> {
+                |buf|::copy_bytes(@mutable destination[..], 0u64, source);
+                source.length
+            }
+        }
+    }
+
+    machine parse_args(
+        arg_index: u64,
+        cli: @mutable RunnerCliArgs,
+        scratch_arg: @mutable [u8; 1024],
+        scratch_value: @mutable [u8; 1024],
+        filter_buf: |buf|::ByteBuffer
+    ) -> |buf|::ByteBuffer
+        requires arg_index <= 256u64
+        terminates by 256u64 - arg_index
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
+        transition arg_index >= 256u64 {
+            true -> {
+                match |args_svc|::ProcessArgumentReader::read_argument(arg_index, @mutable scratch_arg[..]) {
+                    |args_svc|::ArgumentRead::End -> {},
+                    _ -> {
+                        cli.parse_ok = false;
+                    }
+                };
+                filter_buf
+            },
+            false -> {
+                transition |args_svc|::ProcessArgumentReader::read_argument(arg_index, @mutable scratch_arg[..]) {
+                    |args_svc|::ArgumentRead::End -> filter_buf,
+                    |args_svc|::ArgumentRead::Ok { length } -> {
+                        transition length <= 1024u64 {
+                            false -> {
+                                cli.parse_ok = false;
+                                filter_buf
+                            },
+                            true -> {
+                                let slice: @[u8] = @scratch_arg[0..length];
+                                match |buf|::bytes_equal(slice, "--emit-packets") {
+                                    true -> {
+                                        cli.emit_packets = true;
+                                        parse_args(arg_index + 1u64, cli, scratch_arg, scratch_value, move filter_buf)
+                                    },
+                                    false ->
+                                        match |buf|::bytes_equal(slice, "--case") || |buf|::bytes_equal(slice, "--seconds") || |buf|::bytes_equal(
+                                                slice,
+                                                "--emit-manifest"
+                                            ) || |buf|::bytes_equal(slice, "--output") {
+                                            true -> {
+                                                transition arg_index + 1u64 < 256u64 {
+                                                    false -> {
+                                                        cli.parse_ok = false;
+                                                        filter_buf
+                                                    },
+                                                    true -> {
+                                                        transition |args_svc|::ProcessArgumentReader::read_argument(
+                                                                arg_index + 1u64,
+                                                                @mutable scratch_value[..]
+                                                            ) {
+                                                            |args_svc|::ArgumentRead::Ok { length as value_len } -> {
+                                                                transition value_len <= 1024u64 {
+                                                                    false -> {
+                                                                        cli.parse_ok = false;
+                                                                        filter_buf
+                                                                    },
+                                                                    true -> {
+                                                                        let value_slice: @[u8] = @scratch_value[0..value_len];
+                                                                        transition |buf|::bytes_equal(slice, "--case") {
+                                                                            true -> {
+                                                                                transition value_len > 0u64 {
+                                                                                    false -> {
+                                                                                        cli.parse_ok = false;
+                                                                                        filter_buf
+                                                                                    },
+                                                                                    true ->
+                                                                                        match filter_push_case(move filter_buf, value_slice) {
+                                                                                            |buf|::BufferGrowOutcome::Failed { buffer as kept_filters } -> {
+                                                                                                cli.parse_ok = false;
+                                                                                                kept_filters
+                                                                                            },
+                                                                                            |buf|::BufferGrowOutcome::Ok { buffer as next_filters } ->
+                                                                                                parse_args(
+                                                                                                    arg_index + 2u64,
+                                                                                                    cli,
+                                                                                                    scratch_arg,
+                                                                                                    scratch_value,
+                                                                                                    move next_filters
+                                                                                                )
+                                                                                        }
+                                                                                }
+                                                                            },
+                                                                            false -> {
+                                                                                match |buf|::bytes_equal(slice, "--emit-manifest") {
+                                                                                    true -> {
+                                                                                        cli.manifest_len = copy_arg_1024(value_slice, @mutable cli.manifest_buf);
+                                                                                        cli.parse_ok = cli.manifest_len == value_len && value_len > 0u64;
+                                                                                    },
+                                                                                    false ->
+                                                                                        match |buf|::bytes_equal(slice, "--output") {
+                                                                                            true -> {
+                                                                                                cli.output_len = copy_arg_1024(
+                                                                                                    value_slice,
+                                                                                                    @mutable cli.output_buf
+                                                                                                );
+                                                                                                cli.parse_ok = cli.output_len == value_len && value_len > 0u64;
+                                                                                            },
+                                                                                            false ->
+                                                                                                match |buf|::parse_u64(value_slice) {
+                                                                                                    |buf|::ParseU64Outcome::Ok { value } -> {
+                                                                                                        cli.timeout_seconds = value;
+                                                                                                    },
+                                                                                                    |buf|::ParseU64Outcome::Invalid -> {
+                                                                                                        cli.parse_ok = false;
+                                                                                                    }
+                                                                                                }
+                                                                                        }
+                                                                                };
+                                                                                transition cli.parse_ok {
+                                                                                    false -> filter_buf,
+                                                                                    true ->
+                                                                                        parse_args(
+                                                                                            arg_index + 2u64,
+                                                                                            cli,
+                                                                                            scratch_arg,
+                                                                                            scratch_value,
+                                                                                            move filter_buf
+                                                                                        )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
+                                                            _ -> {
+                                                                cli.parse_ok = false;
+                                                                filter_buf
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            false -> {
+                                                match !is_valid_positional_arg(slice) || |buf|::bytes_starts_with(slice, "-") {
+                                                    true -> {
+                                                        cli.parse_ok = false;
+                                                    },
+                                                    false ->
+                                                        match cli.constructor_len == 0u64 {
+                                                            true -> {
+                                                                cli.constructor_len = copy_arg_1024(slice, @mutable cli.constructor_buf);
+                                                            },
+                                                            false ->
+                                                                match cli.output_len == 0u64 {
+                                                                    true -> {
+                                                                        cli.output_len = copy_arg_1024(slice, @mutable cli.output_buf);
+                                                                    },
+                                                                    false -> {
+                                                                        cli.parse_ok = false;
+                                                                    }
+                                                                }
+                                                        }
+                                                };
+                                                transition cli.parse_ok {
+                                                    false -> filter_buf,
+                                                    true -> parse_args(arg_index + 1u64, cli, scratch_arg, scratch_value, move filter_buf)
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    _ -> {
+                        cli.parse_ok = false;
+                        filter_buf
+                    }
+                }
+            }
+        }
+    }
+}

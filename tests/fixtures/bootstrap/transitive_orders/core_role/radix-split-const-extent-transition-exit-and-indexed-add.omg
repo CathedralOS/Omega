@@ -1,0 +1,83 @@
+machine accum_decimal(acc: u64, byte: u8) -> u64 {
+    match byte < 48u8 || byte > 57u8 {
+        true -> 0u64,
+        false -> {
+            let digit: u64 = (byte - 48u8) as u64;
+            match acc > 1844674407370955161u64 || (acc == 1844674407370955161u64 && digit > 5u64) {
+                true -> 0u64,
+                false -> acc * 10u64 + digit
+            }
+        }
+    }
+}
+
+machine read_window(input: @[u8], offset: u64, idx: u64) -> u8
+    requires offset <= input.length && 64u64 <= input.length - offset
+    requires idx <= 64u64
+{
+    transition idx >= 64u64 {
+        true -> 0u8,
+        false -> input[offset + idx]
+    }
+}
+
+machine clamp_u64(x: u64) -> u64
+    ensures result <= 16u64
+{
+    transition x <= 16u64 {
+        true -> x,
+        false -> 16u64
+    }
+}
+
+machine clamp_i32(x: i32) -> i32
+    ensures result >= -10i32 && result <= 10i32
+{
+    transition x >= -10i32 && x <= 10i32 {
+        true -> x,
+        false -> 0i32
+    }
+}
+
+machine span_width(pos: u64, end: u64, sink: @mutable [u64]) -> u64
+    requires pos <= end
+{
+    let w: u64 = end - pos;
+    transition sink.length > 0u64 {
+        true -> {
+            sink[0u64] = w;
+            w
+        },
+        false -> w
+    }
+}
+
+machine csr_width(offsets: @[u64], k: u64, sink: @mutable [u64]) -> u64 {
+    match {
+        offsets.length == 0u64 -> 0u64,
+        k >= offsets.length - 1u64 -> 0u64,
+        offsets[k] > offsets[k + 1u64] -> 0u64,
+        _ -> span_width(offsets[k], offsets[k + 1u64], sink)
+    }
+}
+
+machine main() -> u8 {
+    let v1: u64 = accum_decimal(1844674407370955161u64, 53u8);
+    let v2: u64 = accum_decimal(1844674407370955160u64, 57u8);
+    let v3: u64 = accum_decimal(1844674407370955161u64, 54u8);
+    let buf: @[u8] = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefX";
+    let b0: u8 = match 1u64 <= buf.length && 64u64 <= buf.length - 1u64 {
+        true -> read_window(buf, 1u64, 63u64),
+        false -> 0u8
+    };
+    let cu: u64 = clamp_u64(99u64) + clamp_u64(11u64);
+    let cs: i32 = clamp_i32(-5i32) + clamp_i32(40i32);
+    let offs: [u64; 3] = [2u64, 9u64, 15u64];
+    mutable sink: [u64; 1];
+    let w: u64 = csr_width(@offs[0u64..3u64], 1u64, @mutable sink[0u64..1u64]);
+    match v1 == 18446744073709551615u64 && v2 == 18446744073709551609u64 &&
+          v3 == 0u64 && b0 == 88u8 && cu == 27u64 && cs == -5i32 && w == 6u64 && sink[0u64] == 6u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

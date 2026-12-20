@@ -1,0 +1,33 @@
+
+machine enter_loop(rem: u32, pend: u32, acc: u32) -> u32
+    requires (pend as u64) <= 16384u64 && (rem as u64) <= 16384u64
+    terminates by 32770u64 * (rem as u64) + 2u64 * (pend as u64) + 1u64
+{
+    transition rem > 0u32 && pend < 4u32 {
+        true -> enter_loop(rem - 1u32, pend + 1u32, acc +% 10u32),
+        false -> unwind_loop(rem, pend, acc)
+    }
+}
+
+machine unwind_loop(rem: u32, pend: u32, acc: u32) -> u32
+    requires (pend as u64) <= 16384u64 && (rem as u64) <= 16384u64
+    terminates by 32770u64 * (rem as u64) + 2u64 * (pend as u64)
+{
+    transition pend == 0u32 {
+        true -> acc,
+        false -> {
+            transition rem > 0u32 && pend == 4u32 {
+                true -> enter_loop(rem - 1u32, pend, acc +% 1u32),
+                false -> unwind_loop(rem, pend - 1u32, acc)
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let r: u32 = enter_loop(6u32, 0u32, 0u32);
+    transition r == 42u32 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

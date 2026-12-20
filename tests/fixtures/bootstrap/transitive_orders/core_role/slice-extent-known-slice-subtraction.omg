@@ -1,0 +1,8 @@
+machine last_eq(s: @[u8], suf: @[u8], base: u64, i: u64) -> u8
+requires base <= s.length, suf.length <= s.length - base, i < suf.length {
+    match s[base + i] == suf[i] { true -> 42, _ -> 7 }
+}
+machine check(s: @[u8]) -> u8 {
+    transition s.length >= 3 { true -> last_eq(s, "abc", s.length - 3, 2), _ -> 7 }
+}
+machine main() -> u8 { check("xxabc") }

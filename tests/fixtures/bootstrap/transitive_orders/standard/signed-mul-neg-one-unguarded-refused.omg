@@ -1,0 +1,6 @@
+
+machine bad_neg(v: i64) -> i64 terminates? { v * (-1) }
+machine main() -> u8 terminates? {
+    let _r: i64 = bad_neg(7);
+    42
+}

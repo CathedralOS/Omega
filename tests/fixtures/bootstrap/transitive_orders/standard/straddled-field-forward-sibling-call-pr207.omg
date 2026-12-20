@@ -1,0 +1,69 @@
+
+data Span [copy] {
+    a: u32;
+    b: u32;
+}
+data Ent [copy] {
+    kind: u8;
+    span: Span;
+}
+data Cur [copy] {
+    position: u64;
+    ring: [Ent; 8];
+    ring_head: u64;
+    buffered_count: u64;
+    error_status: u8;
+    error_span: Span;
+}
+
+machine pure_helper(buf: @mutable [u8]) -> u64 {
+    match buf.length > 0u64 {
+        true -> { buf[0] = 7u8; 1u64 },
+        false -> 0u64
+    }
+}
+
+machine fill(c: @mutable Cur, rem: u64)
+    terminates by rem {
+    transition rem > 0u64 && c.buffered_count < 8u64 && c.error_status == 0u8 {
+        false -> {},
+        true -> {
+            let e: Ent = scan_next(c);
+            let slot: u64 = (c.ring_head +% c.buffered_count) & 7u64;
+            c.ring[slot] = e;
+            c.buffered_count = c.buffered_count + 1u64;
+            fill(c, rem - 1u64)
+        }
+    }
+}
+
+machine scan_next(c: @mutable Cur) -> Ent {
+    let start_pos: u64 = c.position;
+    transition start_pos <= 10u64 {
+        false -> Ent { kind: 0u8, span: Span { a: 0u32, b: 0u32 } },
+        true -> scan_loop(c, start_pos, 2u64)
+    }
+    machine scan_loop(c: @mutable Cur, pos: u64, steps: u64) -> Ent
+        terminates by steps {
+        transition steps == 0u64 {
+            true -> {
+                mutable scratch: [u8; 4];
+                let _k: u64 = pure_helper(@mutable scratch[0u64..]);
+                c.position = pos;
+                c.error_status = 1u8;
+                c.error_span = Span { a: 1u32, b: 2u32 };
+                Ent { kind: 42u8, span: Span { a: 1u32, b: 2u32 } }
+            },
+            false -> scan_loop(c, pos, steps - 1u64)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable c: Cur = Cur { .. };
+    fill(@mutable c, 2u64);
+    match c.buffered_count == 1u64 && c.ring[0].kind == 42u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

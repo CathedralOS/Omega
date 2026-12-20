@@ -1,0 +1,12 @@
+data Handle [copy] { idx: u64; }
+machine bad(table: @[Handle], current: Handle) -> u8
+    requires current.idx < table.length
+    terminates by current.idx
+{
+    let next: Handle = table[current.idx];
+    match next.idx < table.length {
+        true -> bad(table, next),
+        false -> 42u8
+    }
+}
+public machine main() -> u8 { 42u8 }

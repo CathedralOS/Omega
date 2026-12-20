@@ -1,0 +1,10 @@
+machine bad(mapped: i64, shift: i64) -> i64 {
+    match shift < 0i64 || shift >= 32i64 {
+        true -> 0i64,
+        _ -> {
+            let div: i64 = (0u64 << (shift as u32)) as i64;
+            mapped / div
+        }
+    }
+}
+machine main() -> u8 { let _v: i64 = bad(1i64, 1i64); 0u8 }

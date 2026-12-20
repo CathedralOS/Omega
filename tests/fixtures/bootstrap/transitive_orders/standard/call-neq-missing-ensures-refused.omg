@@ -1,0 +1,3 @@
+machine find_raw(lo: u64, hi: u64) -> u64 { lo }
+machine bad(lo: u64, hi: u64) -> u64 { let f: u64 = find_raw(lo, hi); transition f == hi { true -> 0u64, false -> f + 1u64 } }
+machine main() -> u8 { 42u8 }

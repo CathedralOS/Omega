@@ -1,0 +1,14 @@
+
+machine bad(ds: u64, de: u64, new_end: u64) -> u64 {
+    match ds <= de && de <= 256u64 {
+        true -> {
+            let safe_end: u64 = match new_end >= ds && new_end <= de {
+                true -> new_end,
+                _ -> 0u64
+            };
+            safe_end - ds
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { let _: u64 = bad(10u64, 50u64, 5u64); 0 }

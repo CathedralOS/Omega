@@ -1,0 +1,27 @@
+
+data Pos [copy] {
+    index: u64;
+    found: bool;
+}
+
+machine find_pos(entries: @[u64]) -> Pos
+    ensures result.index <= entries.length
+{
+    Pos { index: entries.length, found: false }
+}
+
+machine need_strict(entries: @mutable [u64], idx: u64, count: u64) -> u64
+    requires idx < count, count <= entries.length
+{
+    entries[idx]
+}
+
+machine bad_alias(entries: @mutable [u64], count: u64) -> u64
+    requires count <= entries.length
+{
+    let pos: Pos = find_pos(@entries[0..count]);
+    let idx: u64 = pos.index;
+    need_strict(entries, idx, count)
+}
+
+public machine main() -> u8 { 0u8 }

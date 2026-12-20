@@ -1,0 +1,6 @@
+machine bad(s: @[u64], start: u64, rem: u64) -> u64
+    requires start <= s.length, rem <= s.length - start, rem < 100u64
+{
+    start + (rem + 1u64)
+}
+machine main() -> u8 { 42u8 }

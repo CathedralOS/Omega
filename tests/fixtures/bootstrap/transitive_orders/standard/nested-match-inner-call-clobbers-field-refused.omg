@@ -1,0 +1,18 @@
+
+data SetBuf { len: u64; spilled: bool; items: [u64; 256]; }
+machine clobber(s: @mutable SetBuf) { s.len = 256u64; }
+machine bad(s: @mutable SetBuf, val: u64) -> bool {
+    match s.len >= 256u64 {
+        true -> false,
+        _ -> {
+            match !s.spilled {
+                true -> clobber(s),
+                _ -> {}
+            };
+            let idx: u64 = s.len;
+            s.items[idx] = val;
+            true
+        }
+    }
+}
+machine main() -> u8 { mutable s: SetBuf; let _: bool = bad(@mutable s, 1u64); 0 }

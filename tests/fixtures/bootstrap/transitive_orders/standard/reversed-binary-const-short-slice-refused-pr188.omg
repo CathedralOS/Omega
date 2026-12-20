@@ -1,0 +1,22 @@
+
+const ROWS: u64 = 4u64;
+const COLS: u64 = 8u64;
+
+machine fill_bad(row: u64, col: u64, limit: u64, table: @mutable [u8])
+    requires row < ROWS
+    requires limit <= COLS
+    requires ROWS * COLS - 1u64 <= table.length
+    requires col <= limit
+    terminates by limit - col
+{
+    transition col < limit {
+        true -> {
+            let slot: u64 = row * COLS + col;
+            table[slot] = 1u8;
+            fill_bad(row, col + 1u64, limit, table)
+        },
+        _ -> {}
+    }
+}
+
+public machine main() -> u8 { 42u8 }

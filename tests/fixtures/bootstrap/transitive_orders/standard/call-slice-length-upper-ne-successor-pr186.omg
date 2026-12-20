@@ -1,0 +1,30 @@
+machine find_sep(s: @[u8]) -> u64
+    ensures result <= s.length
+{
+    match s.length > 0u64 {
+        true -> 0u64,
+        _ -> s.length
+    }
+}
+
+machine tail_byte(s: @[u8], end: u64) -> u8
+    requires end <= s.length
+{
+    let trimmed: @[u8] = @s[0u64..end];
+    let sep: u64 = find_sep(trimmed);
+    match sep == trimmed.length {
+        true -> 0u8,
+        _ -> {
+            let start: u64 = sep + 1u64;
+            match start < trimmed.length {
+                true -> trimmed[start],
+                _ -> 0u8
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let data: [u8; 2] = [1u8, 42u8];
+    tail_byte(@data[0..2], 2u64)
+}

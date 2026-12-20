@@ -1,0 +1,6 @@
+machine main() -> u8 { 42u8 }
+machine bad(x: i8, y: i8) -> i8
+    requires x >= -12i8, x <= 12i8, y >= -12i8, y <= 12i8
+{
+    x * y
+}

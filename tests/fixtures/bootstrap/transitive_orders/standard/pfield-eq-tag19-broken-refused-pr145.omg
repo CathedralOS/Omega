@@ -1,0 +1,8 @@
+data Cursor { cursor: u64; section_end: u64; }
+machine bad_step(st: Cursor) -> Cursor
+    requires st.section_end < 100u64
+    ensures result.section_end == st.section_end
+{
+    Cursor { cursor: st.cursor, section_end: st.section_end + 1u64 }
+}
+machine main() -> u8 { 42u8 }

@@ -1,0 +1,2 @@
+public domain<T> T::Wrapping;
+public domain<T> T::Trapping;

@@ -1,0 +1,15 @@
+machine part(first: u64, end: u64) -> u64 requires first <= end ensures result >= first && result <= end { first }
+machine bad(len: u64) -> u64 {
+    transition {
+        len == 0u64 -> 0u64,
+        _ -> {
+            let last: u64 = len - 1u64;
+            let start: u64 = part(0u64, last);
+            transition {
+                len - start >= 2u64 && start + 1u64 >= last -> 1u64,
+                _ -> start + 2u64
+            }
+        }
+    }
+}
+machine main() -> u8 { 42u8 }

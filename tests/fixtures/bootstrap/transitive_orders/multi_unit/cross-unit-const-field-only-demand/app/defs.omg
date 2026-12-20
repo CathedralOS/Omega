@@ -1,0 +1,6 @@
+
+public data Span [copy] {
+    start_offset: u64;
+    end_offset: u64;
+}
+public const EMPTY_SPAN: Span = Span { start_offset: 0u64, end_offset: 42u64 };

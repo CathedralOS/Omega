@@ -1,0 +1,5 @@
+machine need_ge3(q: u64) -> u64 requires q >= 3u64 { q }
+machine bad(x: u64) -> u64 requires x >= 23u64 && x <= 80u64 {
+    need_ge3(x / 8u64)
+}
+machine main() -> u8 { 42u8 }

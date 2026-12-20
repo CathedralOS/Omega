@@ -1,0 +1,20 @@
+
+data Span {
+    start: u64;
+    end: u64;
+}
+
+machine trailing_start(span: Span, byte_count: u64) -> u64 {
+    match span.start < span.end && byte_count < span.end - span.start {
+        true -> span.end - byte_count,
+        _ -> span.start
+    }
+}
+
+public machine main() -> u8 {
+    let v: u64 = trailing_start(Span { start: 10u64, end: 50u64 }, 8u64);
+    match v == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

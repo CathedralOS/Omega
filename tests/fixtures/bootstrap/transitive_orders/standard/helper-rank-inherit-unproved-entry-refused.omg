@@ -1,0 +1,10 @@
+machine outer(limit: u64) -> u64 {
+    head(0u64, limit)
+    machine head(i: u64, limit: u64) -> u64 requires i <= limit terminates by limit - i {
+        transition i < limit { true -> step(i, limit), _ -> i }
+    }
+    machine step(i: u64, limit: u64) -> u64 {
+        transition i < limit { true -> head(i + 1u64, limit), _ -> i }
+    }
+}
+machine main() -> u8 { transition outer(3u64) == 3u64 { true -> 42, _ -> 1 } }

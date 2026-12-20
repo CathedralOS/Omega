@@ -1,0 +1,9 @@
+machine main() -> u8 { 42u8 }
+machine bad(x: u64) -> u64
+    ensures result <= 16u64
+{
+    transition x <= 17u64 {
+        true -> x,
+        false -> 16u64
+    }
+}

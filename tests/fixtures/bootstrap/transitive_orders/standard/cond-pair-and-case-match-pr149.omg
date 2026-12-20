@@ -1,0 +1,38 @@
+data Tag [copy] {
+    case A;
+    case B;
+}
+data Pair [copy] {
+    ok: bool;
+    lo: u64;
+    hi: u64;
+}
+machine make_cond_pair(x: u64, y: u64) -> Pair
+    ensures !result.ok || result.lo <= result.hi
+{
+    match x <= y {
+        true -> Pair { ok: true, lo: x, hi: y },
+        _ -> Pair { ok: false, lo: x, hi: y }
+    }
+}
+machine select_pair(t: Tag, a: u64, b: u64) -> Pair
+    requires a <= b
+    ensures result.lo <= result.hi
+{
+    match t {
+        Tag::A -> Pair { ok: true, lo: a, hi: b },
+        Tag::B -> Pair { ok: true, lo: a, hi: a }
+    }
+}
+machine diff_if_ok(x: u64, y: u64) -> u64 {
+    let p: Pair = make_cond_pair(x, y);
+    match p.ok {
+        false -> 0u64,
+        _ -> p.hi - p.lo
+    }
+}
+public machine main() -> u8 {
+    let d: u64 = diff_if_ok(10u64, 52u64);
+    let q: Pair = select_pair(Tag::A, 3u64, 7u64);
+    match d == 42u64 && q.lo == 3u64 && q.hi == 7u64 { true -> 42u8, _ -> 1u8 }
+}

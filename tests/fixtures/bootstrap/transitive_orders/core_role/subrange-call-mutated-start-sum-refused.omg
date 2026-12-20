@@ -1,0 +1,17 @@
+machine shrink(buf: @mutable [u64]) -> u64
+    ensures result <= buf.length
+{ 0u64 }
+machine bad(items: @mutable [u64], start: u64, limit: u64) -> u64
+    requires limit <= items.length
+{
+    mutable s: u64 = start;
+    match s < limit {
+        false -> 0u64,
+        true -> {
+            let kept: u64 = shrink(@mutable items[s..limit]);
+            s = limit;
+            s + kept
+        }
+    }
+}
+machine main() -> u8 { 42u8 }

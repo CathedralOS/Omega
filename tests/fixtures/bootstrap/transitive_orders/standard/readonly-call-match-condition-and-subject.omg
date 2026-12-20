@@ -1,0 +1,52 @@
+
+machine bit_for(tag: u8) -> u16
+    requires tag >= 1u8 && tag <= 9u8
+    terminates?
+{
+    1u16 << (tag - 1u8)
+}
+machine tag_class(tag: u8) -> u8
+    requires tag >= 1u8 && tag <= 9u8
+    terminates?
+{
+    match (tag & 1u8) == 1u8 { true -> 1u8, _ -> 0u8 }
+}
+machine count_cond(mask: u16, tag: u8, acc: u64) -> u64
+    requires tag >= 1u8 && tag <= 10u8
+    requires acc <= (tag - 1u8) as u64
+    ensures result <= 9u64
+    terminates?
+{
+    transition tag <= 9u8 {
+        true -> {
+            let next_acc: u64 = match (mask & bit_for(tag)) != 0u16 {
+                true -> acc + 1u64,
+                _ -> acc
+            };
+            count_cond(mask, tag + 1u8, next_acc)
+        },
+        _ -> acc
+    }
+}
+machine count_subj(tag: u8, acc: u64) -> u64
+    requires tag >= 1u8 && tag <= 10u8
+    requires acc <= (tag - 1u8) as u64
+    ensures result <= 9u64
+    terminates?
+{
+    transition tag <= 9u8 {
+        true -> {
+            let next_acc: u64 = match tag_class(tag) {
+                1u8 -> acc + 1u64,
+                _ -> acc
+            };
+            count_subj(tag + 1u8, next_acc)
+        },
+        _ -> acc
+    }
+}
+machine main() -> u8 terminates? {
+    let a: u64 = count_cond(0b10101u16, 1u8, 0u64);
+    let b: u64 = count_subj(1u8, 0u64);
+    match a == 3u64 && b == 5u64 { true -> 42u8, _ -> 1u8 }
+}

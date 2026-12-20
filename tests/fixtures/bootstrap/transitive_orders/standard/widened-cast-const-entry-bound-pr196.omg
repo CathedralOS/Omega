@@ -1,0 +1,24 @@
+
+const MAX_SCRATCH: u64 = 16384u64;
+
+machine step_scratch(rem: u32, acc: u64) -> u64
+    requires (rem as u64) <= MAX_SCRATCH && acc <= MAX_SCRATCH
+{
+    (rem as u64) + acc
+}
+
+machine step_strict_scratch(rem: u32) -> u64
+    requires (rem as u64) < MAX_SCRATCH
+    ensures result <= MAX_SCRATCH
+{
+    (rem as u64) + 1u64
+}
+
+public machine main() -> u8 {
+    let a: u64 = step_scratch(30u32, 12u64);
+    let b: u64 = step_strict_scratch(16383u32);
+    transition a == 42u64 && b == MAX_SCRATCH {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

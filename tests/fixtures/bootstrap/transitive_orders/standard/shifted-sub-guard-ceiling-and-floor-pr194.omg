@@ -1,0 +1,43 @@
+
+data Page [copy] {
+    len: u64;
+}
+
+machine needs_lt_16(cur: u64) -> u64
+    requires cur < 16u64
+{
+    cur + 10u64
+}
+
+machine needs_ge_4(cur: u64) -> u64
+    requires cur >= 4u64
+{
+    cur - 4u64
+}
+
+machine dispatch(page: Page) -> u64
+    requires page.len <= 16u64
+{
+    match page.len == 0u64 {
+        true -> 0u64,
+        false -> {
+            let last_idx: u64 = page.len - 1u64;
+            match last_idx <= 1u64 {
+                true -> needs_lt_16(page.len),
+                false -> match last_idx >= 3u64 {
+                    true -> needs_ge_4(page.len),
+                    false -> 1u64
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let a: u64 = dispatch(Page { len: 2u64 });
+    let b: u64 = dispatch(Page { len: 10u64 });
+    transition a == 12u64 && b == 6u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

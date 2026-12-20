@@ -1,0 +1,26 @@
+
+data Prog { instruction_count: u64; }
+machine bump(p: @mutable Prog) -> bool {
+    p.instruction_count = 45u64;
+    true
+}
+machine measure_span(p: @mutable Prog, start: u64) -> u64 {
+    let before: u64 = p.instruction_count;
+    transition {
+        !bump(p) -> 0u64,
+        p.instruction_count < before -> 0u64,
+        _ -> {
+            transition start <= before {
+                false -> 0u64,
+                true -> {
+                    let span: u64 = p.instruction_count - start;
+                    span
+                }
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    mutable p: Prog = Prog { instruction_count: 10u64 };
+    match measure_span(@mutable p, 3u64) == 42u64 { true -> 42u8, _ -> 1u8 }
+}

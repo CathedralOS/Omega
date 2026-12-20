@@ -1,0 +1,13 @@
+public data ScanState { rem_scans: u64; }
+
+machine bad_step_scans(rem_scans: u64) -> ScanState
+    requires rem_scans <= 1000000000000u64
+    ensures result.rem_scans <= 1000000000000u64
+{
+    ScanState { rem_scans: 1000000000001u64 }
+}
+
+public machine main() -> u8 {
+    let out: ScanState = bad_step_scans(10u64);
+    match out.rem_scans == 0u64 { true -> 42u8, false -> 1u8 }
+}

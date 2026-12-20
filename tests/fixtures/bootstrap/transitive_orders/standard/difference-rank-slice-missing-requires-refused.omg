@@ -1,0 +1,10 @@
+
+machine loop_bad(src: @[u8], i: u64) -> u64
+    terminates by src.length - i
+{
+    transition i < src.length {
+        true -> loop_bad(src, i + 1u64),
+        _ -> i
+    }
+}
+public machine main() -> u8 { let a: [u8; 2] = [1u8, 2u8]; let _x: u64 = loop_bad(@a[..], 0u64); 42u8 }

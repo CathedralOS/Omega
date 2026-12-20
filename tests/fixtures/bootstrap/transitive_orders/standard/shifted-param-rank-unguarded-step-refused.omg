@@ -1,0 +1,4 @@
+machine bad(root: u64, scan: u64) -> u64 requires root < 16u64, scan <= root + 1u64 terminates by (root + 1u64 - scan) {
+    bad(root, scan + 1u64)
+}
+machine main() -> u8 { let _r: u64 = bad(2u64, 0u64); 42 }

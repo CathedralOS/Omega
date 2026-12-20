@@ -1,0 +1,66 @@
+const OP_TRAP: u8 = 1u8;
+const OP_SHL: u8 = 2u8;
+const OP_ROR: u8 = 3u8;
+const OP_ADD: u8 = 4u8;
+
+data Op [copy] {
+    code: u8;
+    shift_amount: u8;
+    flag: u8;
+}
+
+machine use_shift(amount: u8) -> u8
+    requires amount < 64u8
+{
+    amount
+}
+
+machine side_effect(out: @mutable [u8], value: u8) {
+    match out.length > 0u64 {
+        true -> { out[0] = value; },
+        false -> {}
+    }
+}
+
+machine emit_op(out: @mutable [u8], op: @Op) -> u8 {
+    let code: u8 = op.code;
+    let is_trap: bool = code == OP_ROR && op.flag == 1u8;
+    let is_shift: bool = code == OP_SHL || code == OP_ROR;
+    let is_add: bool = code == OP_ADD;
+    let ready: bool = match {
+        is_trap -> op.flag == 1u8,
+        is_shift ->
+            match op.shift_amount < 64u8 {
+                false -> false,
+                true -> {
+                    side_effect(out, op.shift_amount);
+                    true
+                }
+            },
+        is_add -> {
+            side_effect(out, 1u8);
+            true
+        },
+        _ -> false
+    };
+    transition {
+        !ready -> 0u8,
+        code == OP_ROR -> use_shift(op.shift_amount),
+        _ -> 1u8
+    }
+}
+
+public machine main() -> u8 {
+    mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable good: Op;
+    good.code = OP_ROR;
+    good.shift_amount = 42u8;
+    good.flag = 0u8;
+    mutable bad: Op;
+    bad.code = OP_ROR;
+    bad.shift_amount = 64u8;
+    bad.flag = 0u8;
+    let a: u8 = emit_op(@mutable buf[..], @good);
+    let b: u8 = emit_op(@mutable buf[..], @bad);
+    match a == 42u8 && b == 0u8 && buf[0] == 42u8 { true -> 42u8, _ -> 1u8 }
+}

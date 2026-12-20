@@ -1,0 +1,8 @@
+data Env [copy] { complete: bool; s0: u64; s1: u64; }
+machine make_ok() -> Env
+    ensures result.complete
+{ Env { complete: true, s0: 5u64, s1: 2u64 } }
+machine bad() -> Env
+    ensures !result.complete || result.s0 <= result.s1
+{ make_ok() }
+machine main() -> u8 { let _: Env = bad(); 0u8 }

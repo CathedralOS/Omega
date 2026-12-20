@@ -1,0 +1,2 @@
+const BAD: i64 = -9223372036854775808i64 - 1i64;
+public machine main() -> u8 { match BAD == 0i64 { true -> 42u8, _ -> 1u8 } }

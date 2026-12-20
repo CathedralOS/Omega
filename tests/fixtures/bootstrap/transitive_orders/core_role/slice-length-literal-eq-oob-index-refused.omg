@@ -1,0 +1,2 @@
+machine bad(p: @[u8], i: u64) -> u8 requires p.length == 10, i <= 10 { p[i] }
+machine main() -> u8 { bad("0123456789", 0) }

@@ -1,0 +1,19 @@
+
+machine trailing_after_crash(x: u64) -> u64
+    crashes? Trap
+{
+    transition x > 0u64 {
+        true -> x,
+        false -> {
+            crash Trap;
+            let dead: u64 = 1u64;
+        }
+    }
+}
+
+public machine main() -> u8
+    crashes? Trap
+{
+    let v: u64 = trailing_after_crash(1u64);
+    match v == 1u64 { true -> 42u8, _ -> 1u8 }
+}

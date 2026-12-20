@@ -1,0 +1,13 @@
+
+machine use_radix(r: u8) -> u8
+    requires r == 2u8 || r == 8u8 || r == 10u8 || r == 16u8
+{ r }
+machine pick(k: u8) -> u8 {
+    mutable t: u8 = 0u8;
+    let r: u8 = match k == 0u8 {
+        true -> { t = 1u8; 12u8 },
+        _ -> 10u8
+    };
+    use_radix(r)
+}
+machine main() -> u8 { pick(0u8) }

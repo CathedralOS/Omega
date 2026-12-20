@@ -1,0 +1,21 @@
+
+data Cursor [copy] {
+    pos: u64;
+    end: u64;
+}
+
+machine advance(c: Cursor) -> Cursor { c }
+machine allow_step(x: u64) -> bool { x > 0u64 }
+
+machine bad_scan(c: Cursor) -> u64
+    terminates by c.end - c.pos
+    requires c.pos <= c.end
+{
+    let next: Cursor = advance(c);
+    transition allow_step(next.pos) && next.pos <= next.end && next.end - next.pos <= c.end - c.pos {
+        true -> bad_scan(next),
+        false -> c.pos
+    }
+}
+
+public machine main() -> u8 { 0u8 }

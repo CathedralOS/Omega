@@ -1,0 +1,23 @@
+machine read_pair(buf: @[u8], off: u64) -> u8
+    requires off <= buf.length && buf.length - off >= 6u64
+{
+    let sub: @[u8] = @buf[(off + 2u64)..(off + 6u64)];
+    sub[3u64]
+}
+machine check_ne_floor(a: u64, b: u64) -> u8
+    requires a >= b
+{
+    match a != b {
+        true -> {
+            let d: u64 = a - 1u64;
+            match d >= b { true -> 42u8, _ -> 1u8 }
+        },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 {
+    let arr: [u8; 8] = [0u8, 1u8, 2u8, 3u8, 4u8, 42u8, 6u8, 7u8];
+    let x: u8 = read_pair(@arr[..], 0u64);
+    let y: u8 = check_ne_floor(5u64, 3u64);
+    match x == 42u8 && y == 42u8 { true -> 42u8, _ -> 1u8 }
+}

@@ -1,0 +1,4 @@
+data D [copy] { x: u64; }
+machine pair_use(a: @mutable D, b: @D) -> u64 { a.x = b.x; a.x }
+machine bad(xs: @mutable [D]) -> u64 requires xs.length >= 2u64 { pair_use(@mutable xs[0u64], @xs[1u64]) }
+machine main() -> u8 { 42u8 }

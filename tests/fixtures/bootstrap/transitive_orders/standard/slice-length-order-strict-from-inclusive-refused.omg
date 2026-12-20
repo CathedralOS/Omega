@@ -1,0 +1,5 @@
+machine need_lt(path: @[u8], plen: u64) -> u8 requires plen < path.length { path[plen] }
+machine bad(path: @[u8], pref: @[u8]) -> u8 requires pref.length <= path.length {
+    need_lt(path, pref.length)
+}
+machine main() -> u8 { bad("abc", "abc") }

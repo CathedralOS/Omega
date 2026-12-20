@@ -1,0 +1,8 @@
+data R [copy] { status: u8; index: u64; }
+machine find(rows: @[u64]) -> R reaches none
+    ensures result.status != 1u8 || result.index < rows.length
+{ R { status: 0u8, index: 99u64 } }
+machine bad(rows: @[u64]) -> R reaches none
+    ensures result.status != 0u8 || result.index < rows.length
+{ find(rows) }
+machine main() -> u8 reaches none { 42u8 }

@@ -1,0 +1,11 @@
+data R [copy] { next_index: u64; }
+machine adv(s: @[u32], i: u64) -> R requires i <= s.length ensures result.next_index >= i && result.next_index <= s.length { R { next_index: i } }
+machine need(idx: u64, cnt: u64) -> u64 requires cnt <= idx { cnt }
+machine bad(s: @[u32]) -> u64 {
+    mutable start: u64 = 0u64;
+    match start <= s.length {
+        true -> { let scan: R = adv(s, start); start = s.length; need(scan.next_index, start) },
+        false -> 0u64
+    }
+}
+machine main() -> u8 { let a: [u32; 2] = [1u32, 2u32]; let _r: u64 = bad(@a[0..2]); 42 }

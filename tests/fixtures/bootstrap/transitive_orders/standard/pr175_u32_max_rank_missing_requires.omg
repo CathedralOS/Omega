@@ -1,0 +1,14 @@
+
+machine count_u64(index: u64, limit: u64, acc: u64) -> u64
+    terminates by 4294967295 - index
+{
+    match index < limit && index < 4294967295 {
+        true -> count_u64(index + 1u64, limit, acc),
+        false -> acc
+    }
+}
+
+public machine main() -> u8 {
+    let a: u64 = count_u64(0u64, 1u64, 0u64);
+    match a == 0u64 { true -> 42u8, false -> 1u8 }
+}

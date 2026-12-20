@@ -1,0 +1,35 @@
+
+machine bytes_eq(data: @[u8], off: u64, lit: @[u8], idx: u64) -> bool
+    requires off <= data.length
+    requires lit.length <= data.length - off
+    requires idx <= lit.length
+    terminates by lit.length - idx
+{
+    transition idx < lit.length {
+        true -> match data[off + idx] == lit[idx] {
+            true -> bytes_eq(data, off, lit, idx + 1u64),
+            _ -> false
+        },
+        _ -> true
+    }
+}
+
+machine has_mod_suffix(path: @[u8]) -> bool {
+    let suffix: [u8; 8] = [47u8, 109u8, 111u8, 100u8, 46u8, 111u8, 109u8, 103u8];
+    match path.length < 16u64 {
+        true -> false,
+        false -> {
+            let ns_end: u64 = path.length - 8u64;
+            path[ns_end] == 47u8 && bytes_eq(path, ns_end + 1u64, @suffix[1u64..8u64], 0u64)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let ok1: bool = has_mod_suffix("pkg/sub/a/mod.omg");
+    let ok2: bool = !has_mod_suffix("pkg/sub/a/bad.omg");
+    transition ok1 && ok2 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

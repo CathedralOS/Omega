@@ -1,0 +1,16 @@
+machine main() -> u8 { 42u8 }
+data Table {
+    entry_count: u64;
+}
+machine clobber(table: @mutable Table) {
+    table.entry_count = 99u64;
+}
+machine need_le8(table: @mutable Table)
+    requires table.entry_count <= 8u64
+{
+}
+machine bad(table: @mutable Table) {
+    table.entry_count = 3u64;
+    clobber(table);
+    need_le8(table);
+}

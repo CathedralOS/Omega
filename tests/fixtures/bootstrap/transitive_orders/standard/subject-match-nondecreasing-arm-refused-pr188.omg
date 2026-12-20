@@ -1,0 +1,19 @@
+
+machine bad_rank(size: u32) -> u32
+    requires size == 2u32 || size == 4u32 || size == 8u32
+    terminates by size
+{
+    transition size > 2u32 {
+        true -> {
+            let half: u32 = match size {
+                8u32 -> 4u32,
+                4u32 -> 4u32,
+                _ -> 2u32
+            };
+            bad_rank(half)
+        },
+        _ -> size
+    }
+}
+
+public machine main() -> u8 { 42u8 }

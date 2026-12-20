@@ -1,0 +1,7 @@
+machine collect(buf: @[u64]) -> u64 ensures result <= buf.length { buf.length }
+machine clear(dst: @[u64], count: u64) requires count <= dst.length {}
+machine bad(src: @[u64], other: @[u64], dst: @[u64]) requires other.length <= dst.length {
+    let n: u64 = collect(src);
+    clear(dst, n);
+}
+machine main() -> u8 { 42u8 }

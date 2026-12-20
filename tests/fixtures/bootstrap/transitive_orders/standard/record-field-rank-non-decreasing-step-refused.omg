@@ -1,0 +1,5 @@
+data S [copy] { count: u32; }
+machine bad(s: S, i: u32) requires i <= s.count terminates by s.count - i {
+    transition i < s.count { true -> bad(s, i), _ -> {} }
+}
+machine main() -> u8 { let s: S = S { count: 2u32 }; bad(s, 0u32); 42 }

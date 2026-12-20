@@ -1,0 +1,6 @@
+data Env { x: u32; }
+machine take(v: u32) -> u32 { v }
+machine f(env: @mutable Env) -> u32 {
+    match env.x != 0 { true -> take(env.x - 1), false -> 0 }
+}
+machine main() -> u8 { mutable e: Env; e.x = 43; match f(@mutable e) == 42 { true -> 42, _ -> 7 } }

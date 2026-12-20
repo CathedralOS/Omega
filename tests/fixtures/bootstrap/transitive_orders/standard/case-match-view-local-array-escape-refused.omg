@@ -1,0 +1,6 @@
+data Tier [copy] { case A; case B; }
+machine bad(t: Tier) -> @[u8] {
+    let loc: [u8; 2] = [1u8, 2u8];
+    match t { Tier::A -> \"ok\", Tier::B -> @loc[..] }
+}
+machine main() -> u8 { 42u8 }

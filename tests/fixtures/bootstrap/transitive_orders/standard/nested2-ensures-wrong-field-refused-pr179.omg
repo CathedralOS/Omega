@@ -1,0 +1,9 @@
+
+data Fam [copy] { member_count: u64; }
+data RowsMeta [copy] { family: Fam; }
+machine bad_init(fam: Fam) -> RowsMeta
+    ensures result.family.member_count == fam.member_count
+{
+    RowsMeta { family: Fam { member_count: 0u64 } }
+}
+public machine main() -> u8 { 42u8 }

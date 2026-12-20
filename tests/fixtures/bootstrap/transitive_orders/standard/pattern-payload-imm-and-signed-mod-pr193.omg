@@ -1,0 +1,78 @@
+
+data Handle [copy] { arena_index: u32; generation: u32; }
+data App [copy] { member: Handle; }
+data PathS [copy] { start: Handle; }
+data Sel [copy] { case Other; case Name(path: PathS, application: App); }
+data Res [copy] { case Bad; case Ok(v: u64); }
+
+machine touch_arena(arena: @mutable [u8], x: u64) -> Res
+    requires arena.length >= 1u64
+{
+    arena[0u64] = 1u8;
+    Res::Ok { v: x }
+}
+
+machine walk_sel(arena: @mutable [u8], sel: Sel, members: @[u64], remaining: u64) -> u64
+    requires arena.length >= 1u64
+    terminates by remaining
+{
+    transition sel {
+        Sel::Name { path, application } -> {
+            let next: u64 = application.member.arena_index as u64;
+            transition {
+                next > members.length || (next > 0u64 && (remaining == 0u64 || application.member.generation != path.start.generation)) -> 0u64,
+                _ -> {
+                    transition touch_arena(arena, remaining) {
+                        Res::Bad -> 0u64,
+                        Res::Ok { v } -> {
+                            transition next == 0u64 {
+                                true -> 10u64,
+                                false -> walk_sel(arena, Sel::Name {
+                                    path: path,
+                                    application: App { member: Handle { arena_index: 0u32, generation: application.member.generation } }
+                                }, members, remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+machine gcd_step(a: i64, b: i64, steps: u64) -> i64
+    requires a >= 0i64
+    requires b >= 0i64
+    ensures result >= 0i64
+    terminates by steps
+{
+    match b == 0i64 || steps == 0u64 {
+        true -> a,
+        false -> {
+            let rem: i64 = a % b;
+            gcd_step(b, rem, steps - 1u64)
+        }
+    }
+}
+
+machine neg_rem(a: i64, b: i64) -> i64
+    requires a <= 0i64
+    requires b >= 1i64
+    ensures result <= 0i64
+{
+    a % b
+}
+
+public machine main() -> u8 {
+    mutable a: [u8; 4];
+    let m: [u64; 2] = [1u64, 2u64];
+    let h: Handle = Handle { arena_index: 1u32, generation: 7u32 };
+    let w: u64 = walk_sel(@mutable a[..], Sel::Name { path: PathS { start: h }, application: App { member: h } }, @m[..], 2u64);
+    let g: i64 = gcd_step(48i64, 18i64, 10u64);
+    let r: i64 = neg_rem(-17i64, 5i64);
+    transition w == 10u64 && g == 6i64 && r == -2i64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

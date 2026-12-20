@@ -1,0 +1,10 @@
+machine bad(wl: @mutable u64, flag: bool) -> u64 {
+    transition $wl > 0u64 {
+        true -> {
+            match flag { true -> {}, _ -> { $wl = 0u64; } };
+            $wl - 1u64
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 { 42u8 }

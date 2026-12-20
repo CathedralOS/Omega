@@ -1,0 +1,13 @@
+
+data OptWord [copy] { some: bool; val: u64; }
+machine mix(h: u64, v: u64) -> u64 { (h ^ v) & 255u64 }
+machine bad(h: u64, bytes: @[u8], pos: u64, w: OptWord) -> u64
+    requires pos <= bytes.length
+    terminates?
+{
+    transition w.some || bytes.length - pos >= 8u64 {
+        true -> bad(mix(h, w.val), bytes, pos + 8u64, OptWord { some: false, val: 0u64 }),
+        _ -> h
+    }
+}
+machine main() -> u8 terminates? { mutable raw: [u8; 4]; let _: u64 = bad(0u64, @raw[0..4], 0u64, OptWord { some: true, val: 1u64 }); 0 }

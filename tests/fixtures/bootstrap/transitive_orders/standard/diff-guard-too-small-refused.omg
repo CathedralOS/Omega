@@ -1,0 +1,10 @@
+
+machine need_two(src: @[u8], start: u64) -> u8
+requires start + 2 <= src.length terminates? { 42 }
+
+machine bad(src: @[u8], start: u64, end: u64) -> u8
+requires start < end, end <= src.length terminates? {
+    let len: u64 = end - start;
+    transition len >= 1 { true -> need_two(src, start), _ -> 0 }
+}
+machine main() -> u8 terminates? { bad("ab", 0, 2) }

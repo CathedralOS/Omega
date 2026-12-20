@@ -1,0 +1,10 @@
+
+machine need_16(ws: u64) -> u64 requires ws <= 16 terminates? { ws }
+machine bad_shl(bits: u64) -> u64 requires bits <= 1088 terminates? {
+    let ws: u64 = bits / 64;
+    need_16(ws)
+}
+machine main() -> u8 terminates? {
+    let _r: u64 = bad_shl(0);
+    42
+}

@@ -1,0 +1,8 @@
+
+machine bad_max() -> u64
+    ensures result <= 100u64
+{
+    4294967293u64
+}
+
+public machine main() -> u8 { let _v: u64 = bad_max(); 42u8 }

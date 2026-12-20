@@ -1,0 +1,163 @@
+
+data Pair [copy] {
+    count: u64;
+}
+
+machine need_le(a: u64, b: u64) -> u64
+    requires a <= b
+{
+    a
+}
+
+machine need_lt(a: u64, b: u64) -> u64
+    requires a < b
+{
+    a
+}
+
+machine check_joined_expr(flag: bool, r: u64) -> u64
+    requires r <= 100u64
+{
+    let x: u64 = match flag {
+        true -> {
+            let k: u64 = r;
+            k
+        },
+        false -> {
+            let k: u64 = r + 1u64;
+            k
+        }
+    };
+    need_le(x, r + 1u64)
+}
+
+machine check_values_ne(s: u64, n: u64) -> u64
+    requires s < n
+    requires n <= 100u64
+{
+    match s + 1u64 != n {
+        true -> need_lt(s + 1u64, n),
+        false -> 0u64
+    }
+}
+
+machine need_slice_bounds(s: @[u64]) -> u64
+    requires s.length >= 1u64
+    requires s.length <= 1024u64
+{
+    s[0u64]
+}
+
+machine need_slice_ceil(s: @[u64]) -> u64
+    requires s.length <= 1024u64
+{
+    s.length
+}
+
+machine check_subrange(out: @mutable [u64], n: u64) -> u64
+    requires out.length >= 1u64
+    requires out.length <= 1024u64
+    requires n <= out.length
+{
+    let a: u64 = need_slice_bounds(@out[..]);
+    let b: u64 = need_slice_ceil(@out[0u64..n]);
+    match a <= 100u64 && b <= 1024u64 {
+        true -> a + b,
+        false -> 0u64
+    }
+}
+
+machine step_offset(cursor: u64, ver: u64, limit: u64) -> u64
+    requires cursor <= limit
+    requires limit <= 100u64
+    requires ver <= cursor + 2u64
+    terminates by limit - cursor
+{
+    match cursor == limit {
+        true -> ver,
+        false -> {
+            let before: u64 = ver;
+            let next_v: u64 = match cursor % 2u64 == 0u64 {
+                true -> before,
+                false -> before + 1u64
+            };
+            step_offset(cursor + 1u64, next_v, limit)
+        }
+    }
+}
+
+machine drain_wcd(a: u64, b: u64, limit: u64) -> u64
+    requires a <= 8u64
+    requires limit <= 16u64
+    requires b <= limit
+    terminates by 17u64 * (8u64 - a) + b
+{
+    transition b == 0u64 {
+        true -> a,
+        false -> match b == 1u64 && a < 8u64 {
+            true -> drain_wcd(a + 1u64, limit, limit),
+            false -> drain_wcd(a, b - 1u64, limit)
+        }
+    }
+}
+
+machine bsearch_mid(low: u64, half: u64, n: u64) -> u64
+    requires low <= n
+    ensures result <= n
+{
+    match half < n - low {
+        true -> low + half,
+        false -> n
+    }
+}
+
+machine make_pair_slice(s: @[u64]) -> Pair
+    ensures result.count <= s.length
+{
+    Pair { count: s.length }
+}
+
+machine make_pair_n(n: u64) -> Pair
+    ensures result.count <= n
+{
+    Pair { count: n }
+}
+
+machine check_local_field_upper(s: @[u64]) -> u64
+    requires s.length <= 1048576u64
+{
+    let p: Pair = make_pair_slice(s);
+    p.count + 1u64
+}
+
+machine forward_local_field(s: @[u64]) -> Pair
+    ensures result.count <= s.length
+{
+    let p: Pair = make_pair_slice(s);
+    Pair { count: p.count }
+}
+
+machine forward_scalar_to_slice(s: @[u64]) -> Pair
+    ensures result.count <= s.length
+{
+    make_pair_n(s.length)
+}
+
+machine main() -> u8 {
+    let j: u64 = check_joined_expr(false, 4u64);
+    let ne: u64 = check_values_ne(2u64, 5u64);
+    mutable arr: [u64; 3] = [10u64, 20u64, 30u64];
+    let sr: u64 = check_subrange(@mutable arr[..], 2u64);
+    let of: u64 = step_offset(0u64, 1u64, 4u64);
+    let w: u64 = drain_wcd(6u64, 2u64, 2u64);
+    let mid: u64 = bsearch_mid(3u64, 2u64, 10u64);
+    let lf: u64 = check_local_field_upper(@arr[..]);
+    let p1: Pair = forward_local_field(@arr[..]);
+    let p2: Pair = forward_scalar_to_slice(@arr[..]);
+    transition (j == 5u64) && (ne == 3u64) && (sr == 12u64) &&
+        (of == 3u64) && (w == 8u64) && (mid == 5u64) &&
+        (lf == 4u64) && (p1.count == 3u64) && (p2.count == 3u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

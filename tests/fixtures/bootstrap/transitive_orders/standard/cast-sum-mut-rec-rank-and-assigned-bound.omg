@@ -1,0 +1,95 @@
+
+data Table {
+    entries: [u64; 8];
+    slots: [u16; 8];
+    entry_count: u64;
+    promoted: bool;
+}
+
+machine shift_right_strict(v: u64, amt: u64) -> u64
+    requires amt < 64u64
+{
+    v >> amt
+}
+
+machine extract_field(input: u64, shift: u8, width: u8) -> u64
+    requires width >= 1u8 && width <= 63u8 && shift <= 63u8 && (shift as u64) + (width as u64) <= 64u64
+{
+    let shift_u64: u64 = shift as u64;
+    let width_u64: u64 = width as u64;
+    let period_shift: u64 = shift_u64 + width_u64;
+    match period_shift == 64u64 {
+        true -> input >> shift_u64,
+        _ -> shift_right_strict(input, period_shift)
+    }
+}
+
+machine low_bits(input: u64, width: u8) -> u64 {
+    match width >= 1u8 && width <= 63u8 {
+        true -> extract_field(input, 0u8, width),
+        _ -> 0u64
+    }
+}
+
+machine mid_bits(input: u64, shift: u8, width: u8) -> u64 {
+    match shift <= 63u8 && width >= 1u8 && width <= 63u8 && (shift as u64) + (width as u64) <= 64u64 {
+        true -> extract_field(input, shift, width),
+        _ -> 0u64
+    }
+}
+
+machine hash_entry(v: u64) -> u64 {
+    (v ^ 3u64) & 7u64
+}
+
+machine place_slot(slots: @mutable [u16], entry_index: u64, slot_pos: u64)
+    requires entry_index < 8u64 && slot_pos < slots.length
+{
+    slots[slot_pos] = (entry_index + 1u64) as u16;
+}
+
+machine promote_loop(table: @mutable Table, entry_index: u64)
+    requires entry_index <= table.entry_count && table.entry_count <= 8u64
+    terminates by table.entry_count - entry_index
+{
+    transition entry_index == table.entry_count {
+        true -> {},
+        false -> {
+            let start_slot: u64 = hash_entry(table.entries[entry_index]) & 7u64;
+            place_slot(@mutable table.slots[..], entry_index, start_slot);
+            promote_loop(table, entry_index + 1u64)
+        }
+    }
+}
+
+machine push_and_promote(table: @mutable Table, val: u64) -> bool {
+    match table.entry_count < 8u64 {
+        false -> false,
+        true -> {
+            let entry_index: u64 = table.entry_count;
+            table.entries[entry_index] = val;
+            table.entry_count = entry_index + 1u64;
+            match table.entry_count > 1u64 {
+                true -> {
+                    table.promoted = true;
+                    promote_loop(table, 0u64);
+                },
+                false -> {}
+            };
+            true
+        }
+    }
+}
+
+machine main() -> u8 {
+    let a: u64 = low_bits(128u64, 4u8);
+    let b: u64 = mid_bits(256u64, 4u8, 4u8);
+    let c: u64 = mid_bits(256u64, 8u8, 56u8);
+    mutable t: Table;
+    let p1: bool = push_and_promote(@mutable t, 5u64);
+    let p2: bool = push_and_promote(@mutable t, 6u64);
+    match a == 8u64 && b == 1u64 && c == 1u64 && p1 && p2 && t.promoted && t.entry_count == 2u64 && t.slots[6u64] == 1u16 && t.slots[5u64] == 2u16 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

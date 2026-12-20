@@ -1,0 +1,5 @@
+data Span [copy] { start: u64; len: u64; }
+machine bad(pool: @[u8], a: Span, offset: u64) -> u8
+    requires a.start <= pool.length && a.len <= pool.length - a.start && offset <= a.len
+{ pool[a.start + offset] }
+machine main() -> u8 { 42u8 }

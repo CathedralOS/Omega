@@ -1,0 +1,106 @@
+
+data SetBuf {
+    len: u64;
+    spilled: bool;
+    items: [u64; 256];
+    buckets: [u32; 64];
+}
+
+machine spill_only(s: @mutable SetBuf) {
+    s.buckets[0] = 1u32;
+    s.spilled = true;
+}
+
+machine insert_nested(s: @mutable SetBuf, val: u64) -> bool {
+    match s.len >= 256u64 {
+        true -> false,
+        _ -> {
+            match !s.spilled {
+                true -> spill_only(s),
+                _ -> {}
+            };
+            let idx: u64 = s.len;
+            match s.spilled {
+                true -> {
+                    s.items[idx] = val;
+                    s.len = idx + 1u64;
+                    true
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine bsearch_u64(arr: @[u64; 256], target: u64, lo: u64, hi: u64) -> bool
+    requires lo <= hi && hi <= 256u64
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let v: u64 = arr[mid];
+            match v == target {
+                true -> true,
+                _ -> match v < target {
+                    true -> bsearch_u64(arr, target, mid + 1u64, hi),
+                    _ -> bsearch_u64(arr, target, lo, mid)
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine bsearch_u32_shr(arr: @[u64; 256], target: u64, lo: u32, hi: u32) -> bool
+    requires lo <= hi && hi <= 256u32
+    terminates?
+{
+    transition lo < hi {
+        true -> {
+            let mid: u32 = lo + ((hi - lo) >> 1u32);
+            let v: u64 = arr[mid as u64];
+            match v == target {
+                true -> true,
+                _ -> match v < target {
+                    true -> bsearch_u32_shr(arr, target, mid + 1u32, hi),
+                    _ -> bsearch_u32_shr(arr, target, lo, mid)
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine unbounded_mid_step(lo: u64, hi: u64) -> u64
+    requires lo < hi
+{
+    let mid: u64 = lo + ((hi - lo) / 2u64);
+    hi - (mid + 1u64)
+}
+
+machine mid_u32_incl(lo: u32, hi: u32) -> u32
+    requires lo <= hi
+{
+    lo + ((hi - lo) / 2u32)
+}
+
+machine main() -> u8
+    terminates?
+{
+    mutable sb: SetBuf;
+    sb.len = 0u64;
+    sb.spilled = false;
+    let ok1: bool = insert_nested(@mutable sb, 10u64);
+    let ok2: bool = insert_nested(@mutable sb, 20u64);
+    let ok3: bool = insert_nested(@mutable sb, 30u64);
+    let f1: bool = bsearch_u64(@sb.items, 20u64, 0u64, 3u64);
+    let f2: bool = !bsearch_u64(@sb.items, 25u64, 0u64, 3u64);
+    let f3: bool = bsearch_u32_shr(@sb.items, 30u64, 0u32, 3u32);
+    let rem: u64 = unbounded_mid_step(10u64, 20u64);
+    let m32: u32 = mid_u32_incl(100u32, 200u32);
+    match ok1 && ok2 && ok3 && sb.len == 3u64 && f1 && f2 && f3 && rem == 4u64 && m32 == 150u32 {
+        true -> 42,
+        _ -> 1
+    }
+}

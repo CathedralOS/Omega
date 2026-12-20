@@ -1,0 +1,11 @@
+
+machine ro(x: u64) -> u64 terminates? { x & 1u64 }
+machine take_small(v: u64) -> u64 requires v <= 10u64 terminates? { v }
+machine bad(x: u64) -> u64 terminates? {
+    let r: u64 = match ro(x) == 0u64 && x <= 10u64 {
+        true -> x,
+        _ -> 0u64
+    };
+    take_small(r)
+}
+machine main() -> u8 terminates? { (bad(5u64) & 255u64) as u8 }

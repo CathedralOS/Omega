@@ -1,0 +1,6 @@
+
+machine f(a: u8, b: u8) -> u8
+requires a <= 128, b <= 128 terminates? {
+    a + b
+}
+machine main() -> u8 terminates? { f(0, 0) }

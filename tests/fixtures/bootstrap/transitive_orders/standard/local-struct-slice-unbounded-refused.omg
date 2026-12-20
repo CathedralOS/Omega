@@ -1,0 +1,4 @@
+data Pair [copy] { count: u64; }
+machine need_le(s: @[u64], c: u64) -> u64 requires c <= s.length { c }
+machine bad(s: @[u64]) -> u64 { let p: Pair = Pair { count: 1u64 }; need_le(s, p.count) }
+machine main() -> u8 { 42u8 }

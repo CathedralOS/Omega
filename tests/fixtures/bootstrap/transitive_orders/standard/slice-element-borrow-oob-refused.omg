@@ -1,0 +1,4 @@
+data D [copy] { x: u64; }
+machine peek(d: @D) -> u64 { d.x }
+machine bad(xs: @[D], idx: u64) -> u64 { peek(@xs[idx]) }
+machine main() -> u8 { 42u8 }

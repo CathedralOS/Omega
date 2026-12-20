@@ -1,0 +1,9 @@
+const NONE_SLOT: u64 = 18446744073709551615u64;
+
+machine find_bad(xs: @[u64]) -> u64
+    ensures result == NONE_SLOT || result < xs.length
+{
+    xs.length
+}
+
+public machine main() -> u8 { 42u8 }

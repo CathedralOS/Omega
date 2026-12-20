@@ -1,0 +1,4 @@
+machine bad(s: @[u8], a: u64, b: u64) -> u8 {
+    transition { a != 0u64 && b >= s.length -> 0u8, _ -> s[b] }
+}
+machine main() -> u8 { 42u8 }

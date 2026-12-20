@@ -1,0 +1,24 @@
+
+machine upper_bound(entries: @[u64], lo: u64, hi: u64) -> u64
+    requires lo <= hi && hi <= entries.length
+    ensures result >= lo && result <= hi
+{
+    hi
+}
+
+machine bad(entries: @[u64], start: u64) -> u64
+    requires start < entries.length
+{
+    let end_len: u64 = upper_bound(entries, start, entries.length);
+    let pos: u64 = upper_bound(entries, start, end_len);
+    match pos <= end_len {
+        true -> entries[pos],
+        false -> 0u64
+    }
+}
+
+machine main() -> u8 {
+    let a: [u64; 2] = [1u64, 2u64];
+    let _r: u64 = bad(a[0u64..2u64], 0u64);
+    42u8
+}

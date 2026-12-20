@@ -1,0 +1,30 @@
+
+data PrepStack {
+    length: u64;
+}
+
+data PrepState {
+    ok: bool;
+}
+
+machine state_is_ok(st: @PrepState) -> bool {
+    st.ok
+}
+
+machine bad_pop_after_write(stack: @mutable PrepStack, st: @mutable PrepState, fuel: u64) -> u64 {
+    transition fuel == 0u64 || stack.length == 0u64 || !state_is_ok(st) {
+        true -> 0u64,
+        false -> {
+            stack.length = 0u64;
+            let top: u64 = stack.length - 1u64;
+            top
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable stack: PrepStack = PrepStack { length: 1u64 };
+    mutable st: PrepState = PrepState { ok: true };
+    let _v: u64 = bad_pop_after_write(@mutable stack, @mutable st, 2u64);
+    42u8
+}

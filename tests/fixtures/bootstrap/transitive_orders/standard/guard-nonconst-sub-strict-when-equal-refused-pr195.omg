@@ -1,0 +1,23 @@
+
+data Span {
+    start: u64;
+    end: u64;
+}
+
+machine require_lt(a: u64, b: u64) -> u64
+    requires a < b
+{
+    b - a
+}
+
+machine bad_strict(span: Span, byte_count: u64) -> u64 {
+    match span.start <= span.end && byte_count <= span.end - span.start {
+        true -> require_lt(byte_count, span.end),
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    let _v: u64 = bad_strict(Span { start: 0u64, end: 10u64 }, 10u64);
+    42u8
+}

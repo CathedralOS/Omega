@@ -1,0 +1,22 @@
+
+machine copy_and_index(
+    locals: @[u64],
+    slots: @mutable [u64]
+) -> u64
+    requires locals.length == 0u64 || slots.length > 0u64 {
+    0u64
+}
+
+machine merge_bad(
+    locals: @[u64],
+    other: @[u64],
+    slots: @mutable [u64]
+) -> u64 {
+    let o_len: u64 = other.length;
+    transition o_len > 0u64 && slots.length == 0u64 {
+        true -> 0u64,
+        false -> copy_and_index(locals, slots)
+    }
+}
+
+public machine main() -> u8 { 42u8 }

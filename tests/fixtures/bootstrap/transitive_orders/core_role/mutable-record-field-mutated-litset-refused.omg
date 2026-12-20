@@ -1,0 +1,14 @@
+data Box [copy] { r: u8; }
+machine need(b: u64) -> u64 requires b == 2u64 || b == 8u64 || b == 10u64 || b == 16u64 { b }
+machine touch(b: @mutable Box) { b.r = 7u8; }
+public machine main() -> u8 {
+    mutable bx: Box = Box { r: 10u8 };
+    transition bx.r == 2u8 || bx.r == 8u8 || bx.r == 10u8 || bx.r == 16u8 {
+        true -> {
+            touch(@mutable bx);
+            let k: u64 = need(bx.r as u64);
+            match k == 10u64 { true -> 42u8, _ -> 1u8 }
+        },
+        _ -> 1u8
+    }
+}

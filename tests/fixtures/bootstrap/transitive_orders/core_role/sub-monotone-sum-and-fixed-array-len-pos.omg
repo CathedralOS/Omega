@@ -1,0 +1,42 @@
+public const FIXED_CONST: [u64; 3] = [4u64, 5u64, 6u64];
+data Holder [copy] { entries: [u64; 4]; count: u64; }
+public const CONST_HOLDER: Holder = Holder { entries: [1u64, 2u64, 3u64, 4u64], count: 2u64 };
+machine step_sum(a: u64, b: u64) -> u64
+    requires a + b <= 2000000u64
+    ensures result <= 2000000u64
+{ a + b }
+machine shrink_sum(a: u64, b: u64) -> u64
+    requires a + b <= 2000000u64, a > 0u64
+    ensures result <= 2000000u64
+{
+    let next_a: u64 = a - 1u64;
+    let s1: u64 = step_sum(next_a, b);
+    let s2: u64 = next_a + b;
+    match s1 == s2 { true -> s1, false -> 0u64 }
+}
+machine sum_slice(xs: @[u64]) -> u64 ensures result <= xs.length { xs.length }
+machine inspect_holder(h: @Holder, arr: @[u64; 4], hs: @[Holder]) -> u64
+    requires hs.length >= 1u64
+{
+    let c: u64 = match h.count <= h.entries.length {
+        true -> h.count,
+        false -> h.entries.length
+    };
+    let sl: u64 = sum_slice(@h.entries[..c]);
+    let inc: u64 = c + 1u64;
+    let elem: u64 = match c > 0u64 { true -> h.entries[c - 1u64], false -> 0u64 };
+    let total_lens: u64 = sl + inc + arr.length + FIXED_CONST.length + CONST_HOLDER.entries.length + hs[0u64].entries.length;
+    match elem == 20u64 { true -> total_lens, false -> 0u64 }
+}
+machine main() -> u8 {
+    let s: u64 = shrink_sum(10u64, 5u64);
+    let arr: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let h: Holder = Holder { entries: [10u64, 20u64, 30u64, 40u64], count: 2u64 };
+    let hs: [Holder; 1] = [h];
+    let v: u64 = inspect_holder(@h, @arr, @hs[..]);
+    let owned_len: u64 = arr.length + h.entries.length;
+    match s == 14u64 && v == 20u64 && owned_len == 8u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

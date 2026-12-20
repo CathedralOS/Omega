@@ -1,0 +1,53 @@
+
+const MAX_ENT: u64 = 1024u64;
+
+data State [copy] {
+    entry_count: u64;
+}
+
+machine insert_entry(
+    hashes: @mutable [u64],
+    entries: @mutable [u64],
+    state: @mutable State,
+    existing_index: u64
+) -> u64 {
+    let cap_pair: u64 = match hashes.length <= entries.length {
+        true -> hashes.length,
+        false -> entries.length
+    };
+    let entry_cap: u64 = match cap_pair <= MAX_ENT {
+        true -> cap_pair,
+        false -> MAX_ENT
+    };
+    match state.entry_count > entry_cap {
+        true -> 0u64,
+        false ->
+            match existing_index < state.entry_count {
+                true -> {
+                    entries[existing_index] = 42u64;
+                    entries[existing_index]
+                },
+                false ->
+                    match state.entry_count < entry_cap {
+                        false -> 0u64,
+                        true -> {
+                            let idx: u64 = state.entry_count;
+                            hashes[idx] = 42u64;
+                            hashes[idx]
+                        }
+                    }
+            }
+    }
+}
+
+public machine main() -> u8 {
+    mutable h: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable e: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable st: State = State { entry_count: 2u64 };
+    let v1: u64 = insert_entry(@mutable h[..], @mutable e[..], @mutable st, 1u64);
+    let v2: u64 = insert_entry(@mutable h[..], @mutable e[..], @mutable st, 5u64);
+    match v1 == 42u64 && v2 == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

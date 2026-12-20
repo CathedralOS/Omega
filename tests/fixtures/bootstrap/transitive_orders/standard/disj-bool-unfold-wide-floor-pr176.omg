@@ -1,0 +1,26 @@
+
+public const LIMIT: u64 = 16u64;
+machine need_pos(slots: @mutable [u64]) -> u8
+    requires slots.length > 0u64
+{
+    slots[0u64] = 42u64;
+    42u8
+}
+public machine run(slots: @mutable [u64], row_count: u64, flag: bool) -> u8
+    requires row_count < 100u64
+{
+    let next_count: u64 = row_count + 1u64;
+    let needs_open: bool = flag || next_count > LIMIT;
+    match needs_open && slots.length < next_count {
+        true -> 1u8,
+        false ->
+            match next_count > LIMIT {
+                true -> need_pos(slots),
+                false -> 2u8
+            }
+    }
+}
+public machine main() -> u8 {
+    mutable slots: [u64; 20];
+    run(@mutable slots[..], 16u64, false)
+}

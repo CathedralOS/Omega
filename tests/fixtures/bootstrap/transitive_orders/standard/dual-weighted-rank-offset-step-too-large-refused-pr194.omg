@@ -1,0 +1,21 @@
+
+machine bad_enter(rem: u32, pend: u32, acc: u32) -> u32
+    requires (pend as u64) <= 16384u64 && (rem as u64) <= 16384u64
+    terminates by 32770u64 * (rem as u64) + 2u64 * (pend as u64) + 3u64
+{
+    bad_unwind(rem, pend, acc)
+}
+
+machine bad_unwind(rem: u32, pend: u32, acc: u32) -> u32
+    requires (pend as u64) <= 16384u64 && (rem as u64) <= 16384u64
+    terminates by 32770u64 * (rem as u64) + 2u64 * (pend as u64)
+{
+    transition pend == 0u32 {
+        true -> acc,
+        false -> bad_enter(rem, pend - 1u32, acc)
+    }
+}
+
+public machine main() -> u8 {
+    (bad_enter(1u32, 1u32, 0u32) & 255u32) as u8
+}

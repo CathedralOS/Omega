@@ -1,0 +1,6 @@
+
+machine take(s: @[u8]) -> u64 terminates? { s.length }
+machine main() -> u8 terminates? {
+    let e: [u8; 0] = [];
+    (take(@e[0u64..1u64]) & 255u64) as u8
+}

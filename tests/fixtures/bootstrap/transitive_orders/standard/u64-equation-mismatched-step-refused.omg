@@ -1,0 +1,5 @@
+machine u64_eq_succ(s: @[u64], idx: u64, next: u64) -> u64 requires idx < s.length, next == idx + 1u64 { next }
+machine bad(s: @[u64], idx: u64) -> u64 requires idx < s.length {
+    match idx + 1u64 < s.length { true -> u64_eq_succ(s, idx, idx + 2u64), false -> 0u64 }
+}
+machine main() -> u8 { let arr: [u64; 4] = [0u64,1u64,2u64,3u64]; let _r: u64 = bad(@arr[..], 0u64); 42 }

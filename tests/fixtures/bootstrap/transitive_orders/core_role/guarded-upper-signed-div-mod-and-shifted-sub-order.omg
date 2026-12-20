@@ -1,0 +1,105 @@
+
+machine bytes_eq_loop(a: @[u8], b: @[u8], i: u64) -> bool
+    requires i <= a.length && i <= b.length
+    terminates by a.length - i
+{
+    transition a.length != b.length {
+        true -> false,
+        false -> {
+            transition i == a.length {
+                true -> true,
+                false -> {
+                    transition a[i] != b[i] {
+                        true -> false,
+                        false -> bytes_eq_loop(a, b, i + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_sorted(entries: @[u64], count: u64, idx: u64) -> bool
+    requires count <= entries.length
+    requires count >= 2u64
+    requires idx <= count - 1u64
+    terminates by count - idx
+{
+    transition idx < count - 1u64 {
+        false -> true,
+        true -> {
+            match entries[idx] < entries[idx + 1u64] {
+                true -> walk_sorted(entries, count, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine need_lt(a: u64, b: u64) -> u64
+    requires a < b
+{
+    a
+}
+
+machine step_from_sub2(idx: u64, count: u64) -> u64
+    requires count >= 2u64
+{
+    transition idx <= count - 2u64 {
+        true -> need_lt(idx + 1u64, count),
+        false -> 0u64
+    }
+}
+
+machine bit_length_nonneg_loop(v: i64, acc: u64) -> u64
+    requires v >= 0i64 && acc <= 63u64
+    ensures result <= 63u64
+    terminates by 63u64 - acc
+{
+    transition v == 0i64 || acc >= 63u64 {
+        true -> acc,
+        false -> bit_length_nonneg_loop(v / 2i64, acc + 1u64)
+    }
+}
+
+machine need_range(x: i64) -> i64
+    requires x >= 5i64 && x <= 10i64
+{
+    x
+}
+
+machine need_mod_nonneg(x: i64) -> i64
+    requires x >= 0i64 && x <= 7i64
+{
+    x
+}
+
+machine need_mod_signed(x: i64) -> i64
+    requires x >= -7i64 && x <= 7i64
+{
+    x
+}
+
+machine check_signed_div_mod(a: i64, b: i64) -> bool
+    requires a >= 10i64 && a <= 20i64
+{
+    let q: i64 = need_range(a / 2i64);
+    let r1: i64 = need_mod_nonneg(a % 8i64);
+    let r2: i64 = need_mod_signed(b % 8i64);
+    q == 7i64 && r1 == 7i64 && r2 == -3i64
+}
+
+machine main() -> u8 reaches none {
+    let x: [u8; 3] = [1u8, 2u8, 3u8];
+    let y: [u8; 3] = [1u8, 2u8, 3u8];
+    let e: [u64; 3] = [10u64, 20u64, 30u64];
+    let eq_ok: bool = bytes_eq_loop(@x[..], @y[..], 0u64);
+    let sorted_ok: bool = walk_sorted(@e[..], 3u64, 0u64);
+    let step_ok: u64 = step_from_sub2(1u64, 3u64);
+    let bl: u64 = bit_length_nonneg_loop(13i64, 0u64);
+    let dm: bool = check_signed_div_mod(15i64, -11i64);
+    match eq_ok && sorted_ok && step_ok == 2u64 && bl == 4u64 && dm {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

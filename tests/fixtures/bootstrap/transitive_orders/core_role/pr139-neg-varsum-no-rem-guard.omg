@@ -1,0 +1,7 @@
+machine bad(rem: u64, acc: u64, tot: u64) -> u64
+    requires rem <= tot
+    requires acc <= tot - rem
+{
+    acc + 1u64
+}
+machine main() -> u8 { let _: u64 = bad(0u64, 0u64, 0u64); 0u8 }

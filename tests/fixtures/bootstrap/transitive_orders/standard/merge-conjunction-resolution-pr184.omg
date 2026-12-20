@@ -1,0 +1,24 @@
+
+machine merge_pick(a: @[u8], b: @[u8], i: u64, j: u64) -> u8
+    requires i <= a.length
+    requires j <= b.length
+{
+    transition {
+        i == a.length && j == b.length -> 0u8,
+        i < a.length && j == b.length -> a[i],
+        i == a.length && j < b.length -> b[j],
+        _ -> {
+            let av: u8 = a[i];
+            let bv: u8 = b[j];
+            match av <= 100u8 && bv <= 100u8 {
+                true -> av + bv,
+                false -> 0u8
+            }
+        }
+    }
+}
+public machine main() -> u8 {
+    let a: [u8; 2] = [20u8, 1u8];
+    let b: [u8; 2] = [22u8, 2u8];
+    merge_pick(@a[..], @b[..], 0u64, 0u64)
+}

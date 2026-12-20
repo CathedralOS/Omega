@@ -1,0 +1,1062 @@
+use {compiler_cases}/buffer.omg as buf;
+use {compiler_cases}/runner.omg as run;
+use {compiler_cases}/sources.omg as src;
+use {compiler_cases}/wire.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+// Evaluate cross-file constant initializers with unit-local expression rows.
+machine submit_encoded(
+    ready: @|wire|::PacketEncoder,
+    store: |run|::CaseStore,
+    case_name: @[u8],
+    is_exit: bool,
+    code: i32
+) -> |run|::StoreAddOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+    transition ready.packet.length <= pkt_raw.length {
+        false -> |run|::StoreAddOutcome::Failed { store: move store },
+        true ->
+            match is_exit {
+                true -> |run|::case_store_add_exit(move store, case_name, @pkt_raw[0..ready.packet.length], code),
+                false -> |run|::case_store_add_refuse_status(move store, case_name, @pkt_raw[0..ready.packet.length], code)
+            }
+    }
+}
+
+machine finish_encoded(
+    encoded: |wire|::EncodeOutcome,
+    store: |run|::CaseStore,
+    case_name: @[u8],
+    is_exit: bool,
+    code: i32
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition encoded {
+        |wire|::EncodeOutcome::Failed { encoder as kept_encoder } -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+        |wire|::EncodeOutcome::Ok { encoder as ready } -> {
+            let res: |run|::StoreAddOutcome = submit_encoded(@ready, move store, case_name, is_exit, code);
+            transition res {
+                |run|::StoreAddOutcome::Ok { store as ns } -> |run|::StoreAndEncoderOutcome::Ok { store: move ns, encoder: move ready },
+                |run|::StoreAddOutcome::Failed { store as kept_store } -> |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move ready }
+            }
+        }
+    }
+}
+
+machine step_single_exit(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    source_text: @[u8]
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> |run|::case_store_add_single_exit(move store, move encoder, case_name, source_text, 42i32)
+    }
+}
+
+machine step_replace_refuse(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    base_src: @[u8],
+    needle: @[u8],
+    replacement: @[u8],
+    status: i32
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
+            match |buf|::buffer_open(4096u64) {
+                |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                |buf|::BufferOpenOutcome::Ok { buffer as b_init } ->
+                    match |buf|::buffer_replace_all(base_src, needle, replacement, move b_init) {
+                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                            |buf|::buffer_close(move kept_buffer);
+                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                        },
+                        |buf|::BufferGrowOutcome::Ok { buffer as rep_buf } -> {
+                            let res: |run|::StoreAndEncoderOutcome = submit_rep(@rep_buf, move store, move encoder, case_name, status);
+                            |buf|::buffer_close(move rep_buf);
+                            res
+                        }
+                    }
+            }
+    }
+
+    machine submit_rep(
+        rep_buf: @|buf|::ByteBuffer,
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder,
+        case_name: @[u8],
+        status: i32
+    ) -> |run|::StoreAndEncoderOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@rep_buf.run);
+        transition rep_buf.length <= raw.length {
+            false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+            true -> |run|::case_store_add_single_refuse(move store, move encoder, case_name, @raw[0..rep_buf.length], status)
+        }
+    }
+}
+
+machine encode_two_units(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    u0: @[u8],
+    u1: @[u8],
+    is_exit: bool,
+    code: i32
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
+            mutable enc: |wire|::PacketEncoder = move encoder;
+            |wire|::encoder_reset(@mutable enc);
+            transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
+                    match |wire|::encoder_add_unit(move e1, 0u32, u0, "main.omg") {
+                        |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                        |wire|::AddRowOutcome::Ok { encoder as e2, index as _ } ->
+                            match |wire|::encoder_add_unit(move e2, 0u32, u1, "part1.omg") {
+                                |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                |wire|::AddRowOutcome::Ok { encoder as e3, index as _ } ->
+                                    finish_encoded(|wire|::encoder_encode(move e3, 0u32, "main"), move store, case_name, is_exit, code)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine encode_two_const_units(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    u0_prefix: @[u8],
+    u1_prefix: @[u8]
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
+            match |buf|::buffer_open(16384u64) {
+                |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                |buf|::BufferOpenOutcome::Ok { buffer as b0_init } ->
+                    match |buf|::buffer_push_slice(move b0_init, u0_prefix) {
+                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                            |buf|::buffer_close(move kept_buffer);
+                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                        },
+                        |buf|::BufferGrowOutcome::Ok { buffer as b0_a } ->
+                            match |src|::push_constant_chain(0u64, 250u64, move b0_a) {
+                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                    |buf|::buffer_close(move kept_buffer);
+                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                },
+                                |buf|::BufferGrowOutcome::Ok { buffer as b0 } ->
+                                    match |buf|::buffer_open(16384u64) {
+                                        |buf|::BufferOpenOutcome::Failed -> {
+                                            |buf|::buffer_close(move b0);
+                                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                        },
+                                        |buf|::BufferOpenOutcome::Ok { buffer as b1_init } ->
+                                            match |buf|::buffer_push_slice(move b1_init, u1_prefix) {
+                                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                                    |buf|::buffer_close(move kept_buffer);
+                                                    |buf|::buffer_close(move b0);
+                                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                                },
+                                                |buf|::BufferGrowOutcome::Ok { buffer as b1_a } ->
+                                                    match |src|::push_constant_chain(250u64, 250u64, move b1_a) {
+                                                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                                            |buf|::buffer_close(move kept_buffer);
+                                                            |buf|::buffer_close(move b0);
+                                                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                                        },
+                                                        |buf|::BufferGrowOutcome::Ok { buffer as b1 } -> {
+                                                            let out: |run|::StoreAndEncoderOutcome = finish_two(@b0, @b1, move store, move encoder, case_name);
+                                                            |buf|::buffer_close(move b0);
+                                                            |buf|::buffer_close(move b1);
+                                                            out
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine finish_two(
+        b0: @|buf|::ByteBuffer,
+        b1: @|buf|::ByteBuffer,
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder,
+        case_name: @[u8]
+    ) -> |run|::StoreAndEncoderOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let r0: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@b0.run);
+        let r1: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@b1.run);
+        transition b0.length <= r0.length && b1.length <= r1.length {
+            false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+            true ->
+                encode_two_units(
+                    |run|::StoreAndEncoderOutcome::Ok { store: move store, encoder: move encoder },
+                    case_name,
+                    @r0[0..b0.length],
+                    @r1[0..b1.length],
+                    true,
+                    42i32
+                )
+        }
+    }
+}
+
+machine add_later_file_case(
+    state: |run|::StoreAndEncoderOutcome
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
+            let first_pfx: @[u8] = "use part8.omg; data Result=|part8|::Byte; machine main()->Result { |part8|::answer() } public const Seed:u32=41;";
+            let last_pfx: @[u8] = "use main.omg; public data Byte=u8; data Status [copy]{case Ready;case Done;} const Status::SEED:u32=|main|::Seed; public machine answer()->Byte {match Status::SEED==41 {true->42,_->1}}";
+            match |buf|::buffer_open(16384u64) {
+                |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                |buf|::BufferOpenOutcome::Ok { buffer as f_init } ->
+                    match |buf|::buffer_push_slice(move f_init, first_pfx) {
+                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                            |buf|::buffer_close(move kept_buffer);
+                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                        },
+                        |buf|::BufferGrowOutcome::Ok { buffer as f_a } ->
+                            match |src|::push_constant_chain(0u64, 250u64, move f_a) {
+                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                    |buf|::buffer_close(move kept_buffer);
+                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                },
+                                |buf|::BufferGrowOutcome::Ok { buffer as first_buf } ->
+                                    match |buf|::buffer_open(16384u64) {
+                                        |buf|::BufferOpenOutcome::Failed -> {
+                                            |buf|::buffer_close(move first_buf);
+                                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                        },
+                                        |buf|::BufferOpenOutcome::Ok { buffer as l_init } ->
+                                            match |buf|::buffer_push_slice(move l_init, last_pfx) {
+                                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                                    |buf|::buffer_close(move kept_buffer);
+                                                    |buf|::buffer_close(move first_buf);
+                                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                                },
+                                                |buf|::BufferGrowOutcome::Ok { buffer as l_a } ->
+                                                    match |src|::push_constant_chain(250u64, 250u64, move l_a) {
+                                                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                                            |buf|::buffer_close(move kept_buffer);
+                                                            |buf|::buffer_close(move first_buf);
+                                                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                                        },
+                                                        |buf|::BufferGrowOutcome::Ok { buffer as last_buf } -> {
+                                                            let res: |run|::StoreAndEncoderOutcome = finish_later(
+                                                                @first_buf,
+                                                                @last_buf,
+                                                                move store,
+                                                                move encoder
+                                                            );
+                                                            |buf|::buffer_close(move first_buf);
+                                                            |buf|::buffer_close(move last_buf);
+                                                            res
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine finish_later(
+        first_buf: @|buf|::ByteBuffer,
+        last_buf: @|buf|::ByteBuffer,
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder
+    ) -> |run|::StoreAndEncoderOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let fr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@first_buf.run);
+        let lr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@last_buf.run);
+        transition first_buf.length <= fr.length && last_buf.length <= lr.length {
+            false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+            true -> {
+                mutable enc: |wire|::PacketEncoder = move encoder;
+                |wire|::encoder_reset(@mutable enc);
+                transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                    |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                        |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                    |wire|::AddRowOutcome::Ok { encoder as e0, index as _ } ->
+                        match |wire|::encoder_add_unit(move e0, 0u32, @fr[0..first_buf.length], "main.omg") {
+                            |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                            |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
+                                match |wire|::encoder_add_unit(move e1, 0u32, "machine helper1()->u8{1}", "part1.omg") {
+                                    |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                        |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                    |wire|::AddRowOutcome::Ok { encoder as e2, index as _ } ->
+                                        match |wire|::encoder_add_unit(move e2, 0u32, "machine helper2()->u8{2}", "part2.omg") {
+                                            |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                                |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                            |wire|::AddRowOutcome::Ok { encoder as e3, index as _ } ->
+                                                match |wire|::encoder_add_unit(move e3, 0u32, "machine helper3()->u8{3}", "part3.omg") {
+                                                    |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                                        |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                                    |wire|::AddRowOutcome::Ok { encoder as e4, index as _ } ->
+                                                        match |wire|::encoder_add_unit(move e4, 0u32, "machine helper4()->u8{4}", "part4.omg") {
+                                                            |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                                                |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                                            |wire|::AddRowOutcome::Ok { encoder as e5, index as _ } ->
+                                                                match |wire|::encoder_add_unit(move e5, 0u32, "machine helper5()->u8{5}", "part5.omg") {
+                                                                    |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                                                        |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                                                    |wire|::AddRowOutcome::Ok { encoder as e6, index as _ } ->
+                                                                        match |wire|::encoder_add_unit(move e6, 0u32, "machine helper6()->u8{6}", "part6.omg") {
+                                                                            |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                                                                |run|::StoreAndEncoderOutcome::Failed {
+                                                                                    store: move store,
+                                                                                    encoder: move kept_encoder
+                                                                                },
+                                                                            |wire|::AddRowOutcome::Ok { encoder as e7, index as _ } ->
+                                                                                match |wire|::encoder_add_unit(
+                                                                                        move e7,
+                                                                                        0u32,
+                                                                                        "machine helper7()->u8{7}",
+                                                                                        "part7.omg"
+                                                                                    ) {
+                                                                                    |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                                                                        |run|::StoreAndEncoderOutcome::Failed {
+                                                                                            store: move store,
+                                                                                            encoder: move kept_encoder
+                                                                                        },
+                                                                                    |wire|::AddRowOutcome::Ok { encoder as e8, index as _ } ->
+                                                                                        match |wire|::encoder_add_unit(
+                                                                                                move e8,
+                                                                                                0u32,
+                                                                                                @lr[0..last_buf.length],
+                                                                                                "part8.omg"
+                                                                                            ) {
+                                                                                            |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                                                                                |run|::StoreAndEncoderOutcome::Failed {
+                                                                                                    store: move store,
+                                                                                                    encoder: move kept_encoder
+                                                                                                },
+                                                                                            |wire|::AddRowOutcome::Ok { encoder as e9, index as _ } ->
+                                                                                                finish_encoded(
+                                                                                                    |wire|::encoder_encode(move e9, 0u32, "main"),
+                                                                                                    move store,
+                                                                                                    "later-file",
+                                                                                                    true,
+                                                                                                    42i32
+                                                                                                )
+                                                                                        }
+                                                                                }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine add_service_later_data(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    target_decl: @[u8],
+    stale_decl: @[u8],
+    is_exit: bool,
+    code: i32
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
+            match |buf|::buffer_open(294912u64) {
+                |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                |buf|::BufferOpenOutcome::Ok { buffer as m_init } ->
+                    match |buf|::buffer_push_slice(move m_init, "use {dep}/service.omg; use {dep}/stale.omg; machine main()->u8{42}") {
+                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                            |buf|::buffer_close(move kept_buffer);
+                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                        },
+                        |buf|::BufferGrowOutcome::Ok { buffer as m_a } ->
+                            match |src|::push_constant_chain(0u64, 250u64, move m_a) {
+                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                    |buf|::buffer_close(move kept_buffer);
+                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                },
+                                |buf|::BufferGrowOutcome::Ok { buffer as m_b } ->
+                                    match |buf|::buffer_push_repeat(move m_b, 32u8, 262144u64) {
+                                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                            |buf|::buffer_close(move kept_buffer);
+                                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                        },
+                                        |buf|::BufferGrowOutcome::Ok { buffer as main_buf } ->
+                                            match |buf|::buffer_open(16384u64) {
+                                                |buf|::BufferOpenOutcome::Failed -> {
+                                                    |buf|::buffer_close(move main_buf);
+                                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                                },
+                                                |buf|::BufferOpenOutcome::Ok { buffer as t_init } ->
+                                                    match |buf|::buffer_push_slice(move t_init, target_decl) {
+                                                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                                            |buf|::buffer_close(move kept_buffer);
+                                                            |buf|::buffer_close(move main_buf);
+                                                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                                        },
+                                                        |buf|::BufferGrowOutcome::Ok { buffer as t_a } ->
+                                                            match |src|::push_constant_chain(250u64, 250u64, move t_a) {
+                                                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                                                    |buf|::buffer_close(move kept_buffer);
+                                                                    |buf|::buffer_close(move main_buf);
+                                                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                                                },
+                                                                |buf|::BufferGrowOutcome::Ok { buffer as types_buf } -> {
+                                                                    let res: |run|::StoreAndEncoderOutcome = finish_sld(
+                                                                        @main_buf,
+                                                                        @types_buf,
+                                                                        stale_decl,
+                                                                        move store,
+                                                                        move encoder,
+                                                                        case_name,
+                                                                        is_exit,
+                                                                        code
+                                                                    );
+                                                                    |buf|::buffer_close(move main_buf);
+                                                                    |buf|::buffer_close(move types_buf);
+                                                                    res
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine finish_sld(
+        main_buf: @|buf|::ByteBuffer,
+        types_buf: @|buf|::ByteBuffer,
+        stale_decl: @[u8],
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder,
+        case_name: @[u8],
+        is_exit: bool,
+        code: i32
+    ) -> |run|::StoreAndEncoderOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let mr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@main_buf.run);
+        let tr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@types_buf.run);
+        let service_src: @[u8] = "use types.omg; public boundary trait LaterSvc { machine act(x:i32)->|types|::Target reaches LaterSvc; }";
+        transition main_buf.length <= mr.length && types_buf.length <= tr.length {
+            false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+            true -> {
+                mutable enc: |wire|::PacketEncoder = move encoder;
+                |wire|::encoder_reset(@mutable enc);
+                transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                    |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                        |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                    |wire|::AddRowOutcome::Ok { encoder as e0, index as _ } ->
+                        match |wire|::encoder_add_package(move e0, "dep", 0u32) {
+                            |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                            |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
+                                match |wire|::encoder_add_edge(move e1, 0u32, 1u32, "dep") {
+                                    |wire|::EncodeOutcome::Failed { encoder as kept_encoder } ->
+                                        |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                    |wire|::EncodeOutcome::Ok { encoder as e2 } ->
+                                        match |wire|::encoder_add_unit(move e2, 0u32, @mr[0..main_buf.length], "main.omg") {
+                                            |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                                |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                            |wire|::AddRowOutcome::Ok { encoder as e3, index as _ } ->
+                                                match |wire|::encoder_add_unit(move e3, 1u32, service_src, "service.omg") {
+                                                    |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                                        |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                                    |wire|::AddRowOutcome::Ok { encoder as e4, index as _ } ->
+                                                        match |wire|::encoder_add_unit(move e4, 1u32, @tr[0..types_buf.length], "types.omg") {
+                                                            |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                                                |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                                            |wire|::AddRowOutcome::Ok { encoder as e5, index as _ } ->
+                                                                match |wire|::encoder_add_unit(move e5, 1u32, stale_decl, "stale.omg") {
+                                                                    |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                                                        |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                                                    |wire|::AddRowOutcome::Ok { encoder as e6, index as _ } ->
+                                                                        finish_encoded(
+                                                                            |wire|::encoder_encode(move e6, 0u32, "main"),
+                                                                            move store,
+                                                                            case_name,
+                                                                            is_exit,
+                                                                            code
+                                                                        )
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine add_deferred_dep(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    consts_src: @[u8],
+    nested_src: @[u8],
+    is_exit: bool,
+    code: i32
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
+            let main_pfx: @[u8] = "use {dep}/consts.omg as consts;\nuse {dep}/nested.omg as nested;\npublic machine main() -> u8 {\n    let sub: u8 = |nested|::add_nested(10u8, 12u8);\n    transition sub <= 200u8 {\n        true -> match |consts|::BASE + sub == 42u8 { true -> 42u8, _ -> 1u8 },\n        _ -> 1u8\n    }\n}\n";
+            match |buf|::buffer_open(40960u64) {
+                |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                |buf|::BufferOpenOutcome::Ok { buffer as m_init } ->
+                    match |buf|::buffer_push_slice(move m_init, main_pfx) {
+                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                            |buf|::buffer_close(move kept_buffer);
+                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                        },
+                        |buf|::BufferGrowOutcome::Ok { buffer as m_a } ->
+                            match |buf|::buffer_push_repeat(move m_a, 32u8, 33000u64) {
+                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                    |buf|::buffer_close(move kept_buffer);
+                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                },
+                                |buf|::BufferGrowOutcome::Ok { buffer as main_buf } -> {
+                                    let res: |run|::StoreAndEncoderOutcome = finish_def(
+                                        @main_buf,
+                                        consts_src,
+                                        nested_src,
+                                        move store,
+                                        move encoder,
+                                        case_name,
+                                        is_exit,
+                                        code
+                                    );
+                                    |buf|::buffer_close(move main_buf);
+                                    res
+                                }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine finish_def(
+        main_buf: @|buf|::ByteBuffer,
+        consts_src: @[u8],
+        nested_src: @[u8],
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder,
+        case_name: @[u8],
+        is_exit: bool,
+        code: i32
+    ) -> |run|::StoreAndEncoderOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let mr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@main_buf.run);
+        transition main_buf.length <= mr.length {
+            false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+            true -> {
+                mutable enc: |wire|::PacketEncoder = move encoder;
+                |wire|::encoder_reset(@mutable enc);
+                transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                    |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                        |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                    |wire|::AddRowOutcome::Ok { encoder as e0, index as _ } ->
+                        match |wire|::encoder_add_package(move e0, "dep", 0u32) {
+                            |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                            |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
+                                match |wire|::encoder_add_edge(move e1, 0u32, 1u32, "dep") {
+                                    |wire|::EncodeOutcome::Failed { encoder as kept_encoder } ->
+                                        |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                    |wire|::EncodeOutcome::Ok { encoder as e2 } ->
+                                        match |wire|::encoder_add_unit(move e2, 0u32, @mr[0..main_buf.length], "main.omg") {
+                                            |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                                |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                            |wire|::AddRowOutcome::Ok { encoder as e3, index as _ } ->
+                                                match |wire|::encoder_add_unit(move e3, 1u32, consts_src, "consts.omg") {
+                                                    |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                                        |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                                    |wire|::AddRowOutcome::Ok { encoder as e4, index as _ } ->
+                                                        match |wire|::encoder_add_unit(move e4, 1u32, nested_src, "nested.omg") {
+                                                            |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                                                |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                                            |wire|::AddRowOutcome::Ok { encoder as e5, index as _ } ->
+                                                                finish_encoded(
+                                                                    |wire|::encoder_encode(move e5, 0u32, "main"),
+                                                                    move store,
+                                                                    case_name,
+                                                                    is_exit,
+                                                                    code
+                                                                )
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine add_preflight_utf8_parts(
+    state: |run|::StoreAndEncoderOutcome,
+    case_name: @[u8],
+    part_a: @[u8],
+    bad_byte: u8,
+    has_bad: bool,
+    part_b: @[u8],
+    is_exit: bool,
+    code: i32
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
+            |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
+        |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
+            match |buf|::buffer_open(40960u64) {
+                |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+                |buf|::BufferOpenOutcome::Ok { buffer as m_init } ->
+                    match |buf|::buffer_push_slice(move m_init, "use {dep}/dep.omg as dep;\npublic machine main() -> u8 { |dep|::f() }\n") {
+                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                            |buf|::buffer_close(move kept_buffer);
+                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                        },
+                        |buf|::BufferGrowOutcome::Ok { buffer as m_a } ->
+                            match |buf|::buffer_push_repeat(move m_a, 32u8, 33000u64) {
+                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                    |buf|::buffer_close(move kept_buffer);
+                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                },
+                                |buf|::BufferGrowOutcome::Ok { buffer as main_buf } ->
+                                    match |buf|::buffer_open(4096u64) {
+                                        |buf|::BufferOpenOutcome::Failed -> {
+                                            |buf|::buffer_close(move main_buf);
+                                            |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                        },
+                                        |buf|::BufferOpenOutcome::Ok { buffer as d_init } ->
+                                            match |buf|::buffer_push_slice(move d_init, part_a) {
+                                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                                    |buf|::buffer_close(move kept_buffer);
+                                                    |buf|::buffer_close(move main_buf);
+                                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                                },
+                                                |buf|::BufferGrowOutcome::Ok { buffer as d_a } ->
+                                                    match has_bad {
+                                                        true ->
+                                                            match |buf|::buffer_push_byte(move d_a, bad_byte) {
+                                                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                                                    |buf|::buffer_close(move kept_buffer);
+                                                                    |buf|::buffer_close(move main_buf);
+                                                                    |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+                                                                },
+                                                                |buf|::BufferGrowOutcome::Ok { buffer as d_b } ->
+                                                                    finish_tail(
+                                                                        move main_buf,
+                                                                        move d_b,
+                                                                        move store,
+                                                                        move encoder,
+                                                                        case_name,
+                                                                        part_b,
+                                                                        is_exit,
+                                                                        code
+                                                                    )
+                                                            },
+                                                        false ->
+                                                            finish_tail(move main_buf, move d_a, move store, move encoder, case_name, part_b, is_exit, code)
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine finish_tail(
+        main_buf: |buf|::ByteBuffer,
+        d_b: |buf|::ByteBuffer,
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder,
+        case_name: @[u8],
+        part_b: @[u8],
+        is_exit: bool,
+        code: i32
+    ) -> |run|::StoreAndEncoderOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |buf|::buffer_push_slice(move d_b, part_b) {
+            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                |buf|::buffer_close(move kept_buffer);
+                |buf|::buffer_close(move main_buf);
+                |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
+            },
+            |buf|::BufferGrowOutcome::Ok { buffer as dep_buf } -> {
+                let res: |run|::StoreAndEncoderOutcome = finish_pre(@main_buf, @dep_buf, move store, move encoder, case_name, is_exit, code);
+                |buf|::buffer_close(move main_buf);
+                |buf|::buffer_close(move dep_buf);
+                res
+            }
+        }
+    }
+
+    machine finish_pre(
+        main_buf: @|buf|::ByteBuffer,
+        dep_buf: @|buf|::ByteBuffer,
+        store: |run|::CaseStore,
+        encoder: |wire|::PacketEncoder,
+        case_name: @[u8],
+        is_exit: bool,
+        code: i32
+    ) -> |run|::StoreAndEncoderOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let mr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@main_buf.run);
+        let dr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@dep_buf.run);
+        transition main_buf.length <= mr.length && dep_buf.length <= dr.length {
+            false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
+            true -> {
+                mutable enc: |wire|::PacketEncoder = move encoder;
+                |wire|::encoder_reset(@mutable enc);
+                transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                    |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                        |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                    |wire|::AddRowOutcome::Ok { encoder as e0, index as _ } ->
+                        match |wire|::encoder_add_package(move e0, "dep", 0u32) {
+                            |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                            |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
+                                match |wire|::encoder_add_edge(move e1, 0u32, 1u32, "dep") {
+                                    |wire|::EncodeOutcome::Failed { encoder as kept_encoder } ->
+                                        |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                    |wire|::EncodeOutcome::Ok { encoder as e2 } ->
+                                        match |wire|::encoder_add_unit(move e2, 0u32, @mr[0..main_buf.length], "main.omg") {
+                                            |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                                |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                            |wire|::AddRowOutcome::Ok { encoder as e3, index as _ } ->
+                                                match |wire|::encoder_add_unit(move e3, 1u32, @dr[0..dep_buf.length], "dep.omg") {
+                                                    |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
+                                                        |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
+                                                    |wire|::AddRowOutcome::Ok { encoder as e4, index as _ } ->
+                                                        finish_encoded(|wire|::encoder_encode(move e4, 0u32, "main"), move store, case_name, is_exit, code)
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine populate_all(
+    store: |run|::CaseStore,
+    encoder: |wire|::PacketEncoder
+) -> |run|::StoreAndEncoderOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let caller: @[u8] = "use part1.omg;data Result=|part1|::Byte;const Answer:u32=|part1|::Base+Extra;const Extra:u32=20;const Seed:u32=20;machine main()->Result{match Answer==42 {true->42,_->7}}";
+    let provider: @[u8] = "use main.omg;data Byte=u8;const Base:u32=|main|::Seed+2;const Extra:u32=5;";
+    let provider_cycle: @[u8] = "use main.omg;data Byte=u8;const Base:u32=|main|::Answer+2;const Extra:u32=5;";
+    let payload_first: @[u8] = "use part1.omg; data First [copy]{prefix:u8;} data Earlier [copy]{case Empty;case Value(byte:u8);} machine earlier(dummy:u8)->u8{dummy} machine main()->u8{|part1|::score(42)}";
+    let payload_second: @[u8] = "data Packet [copy]{answer:u8;} data Choice [copy]{case Miss;case One(packet:Packet);} public machine score(raw:u8)->u8{let p:Packet=Packet{answer:raw}; let hit:Choice=Choice::One{packet:p}; transition hit{Choice::One{packet as found}->found.answer,_->0}}";
+    let sum_bound_ok: @[u8] = "const LIMIT:u32=64;machine add(a:u32,b:u32)->u32 requires a<LIMIT,b<LIMIT,a+b<LIMIT{a+b}machine main()->u8{let x:u32=20;let y:u32=22;transition x<LIMIT && y<LIMIT && x+y<LIMIT {true->match add(x,y)==42 {true->42,_->1},_->0}}";
+    let bitmask_bound_ok: @[u8] = "const CAP:u32=1024;machine slot(idx:u32)->u8 requires idx<CAP{42}machine main()->u8{let v:u32=9999;let idx:u32=v & 1023;slot(idx)}";
+    let nested_match_sum_ok: @[u8] = "machine take(v:u32)->u8 requires v<65535{match v==42 {true->42,_->1}}machine step(kind:u8,sc:u32,b:u32)->u8{let csc:u32=match kind==2 || kind==3 {true->0,_->match b<=1 && sc<=65533 {true->sc+b,_->65534}};take(csc)}machine main()->u8{step(0,41,1)}";
+
+    let s00: |run|::StoreAndEncoderOutcome = |run|::StoreAndEncoderOutcome::Ok { store: move store, encoder: move encoder };
+    let s01: |run|::StoreAndEncoderOutcome = encode_two_const_units(move s00, "cross-file", caller, provider);
+    let s02: |run|::StoreAndEncoderOutcome = encode_two_const_units(move s01, "linked-payload", payload_first, payload_second);
+    let s03: |run|::StoreAndEncoderOutcome = add_later_file_case(move s02);
+    let s04: |run|::StoreAndEncoderOutcome = step_single_exit(move s03, "named-const-sum-bound", sum_bound_ok);
+    let s05: |run|::StoreAndEncoderOutcome = step_single_exit(move s04, "bitmask-bound", bitmask_bound_ok);
+    let s06: |run|::StoreAndEncoderOutcome = step_single_exit(move s05, "nested-match-bounded-sum", nested_match_sum_ok);
+    let s07: |run|::StoreAndEncoderOutcome = add_service_later_data(
+        move s06,
+        "staged-service-later-data-lifetimes",
+        "public data Target requires false {}",
+        "data Stale<'a> { bytes: @'a [u8]; }",
+        true,
+        42i32
+    );
+    let s08: |run|::StoreAndEncoderOutcome = add_deferred_dep(
+        move s07,
+        "deferred-dep-const-and-nested-params",
+        "public const BASE: u8 = 20u8;\npublic machine unused_helper(v: u8) -> u8 { v }\n",
+        "public machine add_nested(a: u8, b: u8) -> u8 requires a <= 100u8, b <= 100u8 {\n    transition true { true -> combine(a, b) }\n    machine combine(x: u8, y: u8) -> u8 requires x <= 100u8, y <= 100u8 { x + y }\n}\n",
+        true,
+        42i32
+    );
+    let valid_utf8_comment: [u8; 30] = [
+        47u8,
+        47u8,
+        32u8,
+        101u8,
+        109u8,
+        45u8,
+        100u8,
+        97u8,
+        115u8,
+        104u8,
+        32u8,
+        226u8,
+        128u8,
+        148u8,
+        32u8,
+        97u8,
+        110u8,
+        100u8,
+        32u8,
+        101u8,
+        109u8,
+        111u8,
+        106u8,
+        105u8,
+        32u8,
+        240u8,
+        159u8,
+        154u8,
+        128u8,
+        10u8
+    ];
+    let s09: |run|::StoreAndEncoderOutcome = add_preflight_utf8_parts(
+        move s08,
+        "preflight-valid-utf8-comment",
+        @valid_utf8_comment[..],
+        0u8,
+        false,
+        "public machine f() -> u8 { let used: u8 = 42u8; used }\n",
+        true,
+        42i32
+    );
+
+    let s10: |run|::StoreAndEncoderOutcome = encode_two_units(move s09, "cross-file-cycle", caller, provider_cycle, false, 1i32);
+    let s11: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+        move s10,
+        "named-const-sum-bound-unguarded",
+        sum_bound_ok,
+        "x<LIMIT && y<LIMIT && x+y<LIMIT",
+        "x<LIMIT && y<LIMIT",
+        2i32
+    );
+    let s12: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+        move s11,
+        "named-const-sum-bound-wrong-type",
+        sum_bound_ok,
+        "const LIMIT:u32=64;",
+        "const LIMIT:u64=64;",
+        2i32
+    );
+    let s13: |run|::StoreAndEncoderOutcome = step_replace_refuse(move s12, "bitmask-bound-too-wide", bitmask_bound_ok, "v & 1023", "v & 1024", 2i32);
+    let s14: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+        move s13,
+        "nested-match-bounded-sum-overflow",
+        nested_match_sum_ok,
+        "sc<=65533",
+        "sc<=65534",
+        2i32
+    );
+    let s15: |run|::StoreAndEncoderOutcome = step_replace_refuse(
+        move s14,
+        "nested-match-bounded-sum-addend-too-wide",
+        nested_match_sum_ok,
+        "b<=1",
+        "b<=2",
+        2i32
+    );
+    let s16: |run|::StoreAndEncoderOutcome = add_service_later_data(
+        move s15,
+        "staged-service-later-data-missing-lifetime",
+        "public data Target<'a> { bytes: @'a [u8]; }",
+        "data Plain { x: u8; }",
+        false,
+        1i32
+    );
+    let s17: |run|::StoreAndEncoderOutcome = add_deferred_dep(
+        move s16,
+        "deferred-dep-const-bad-initializer",
+        "public const BASE: u8 = true;\npublic machine unused_helper(v: u8) -> u8 { v }\n",
+        "public machine add_nested(a: u8, b: u8) -> u8 requires a <= 100u8, b <= 100u8 {\n    transition true { true -> combine(a, b) }\n    machine combine(x: u8, y: u8) -> u8 requires x <= 100u8, y <= 100u8 { x + y }\n}\n",
+        false,
+        1i32
+    );
+    let s18: |run|::StoreAndEncoderOutcome = add_deferred_dep(
+        move s17,
+        "deferred-dep-nested-param-overflow",
+        "public const BASE: u8 = 20u8;\npublic machine unused_helper(v: u8) -> u8 { v }\n",
+        "public machine add_nested(a: u8, b: u8) -> u8  {\n    transition true { true -> combine(a, b) }\n    machine combine(x: u8, y: u8) -> u8  { x + y }\n}\n",
+        false,
+        2i32
+    );
+    let s19: |run|::StoreAndEncoderOutcome = add_preflight_utf8_parts(
+        move s18,
+        "preflight-invalid-utf8-line-comment",
+        "// bad utf8 ",
+        255u8,
+        true,
+        " here\npublic machine f() -> u8 { 42u8 }\n",
+        false,
+        1i32
+    );
+    let s20: |run|::StoreAndEncoderOutcome = add_preflight_utf8_parts(
+        move s19,
+        "preflight-invalid-utf8-block-comment",
+        "/* bad utf8 ",
+        254u8,
+        true,
+        " here */\npublic machine f() -> u8 { 42u8 }\n",
+        false,
+        1i32
+    );
+    let s21: |run|::StoreAndEncoderOutcome = add_preflight_utf8_parts(
+        move s20,
+        "preflight-invalid-utf8-in-string",
+        "public machine f() -> u8 { let s = \"hi",
+        255u8,
+        true,
+        "\"; 42u8 }\n",
+        false,
+        1i32
+    );
+    let s22: |run|::StoreAndEncoderOutcome = add_preflight_utf8_parts(
+        move s21,
+        "preflight-invalid-utf8-after-lex-error",
+        "public machine f() -> u8 { let s = \"unterminated\n// trailing ",
+        255u8,
+        true,
+        "\n42u8 }\n",
+        false,
+        1i32
+    );
+    add_preflight_utf8_parts(move s22, "preflight-invalid-utf8-outside", "public machine f() -> u8 { ", 128u8, true, " 42u8 }\n", false, 1i32)
+}
+
+public machine main()
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
+    mutable exit_code: i32 = 1i32;
+    match |buf|::buffer_open(4096u64) {
+        |buf|::BufferOpenOutcome::Failed -> {},
+        |buf|::BufferOpenOutcome::Ok { buffer as r_buf } ->
+            match blocks? |src|::find_repo_root(move r_buf) {
+                |src|::RootOutcome::Failed { buffer as kept_root } -> |buf|::buffer_close(move kept_root),
+                |src|::RootOutcome::Ok { buffer as root_buf } -> {
+                    exit_code = blocks? run_with_root(@root_buf);
+                    |buf|::buffer_close(move root_buf);
+                }
+            }
+    };
+    |proc_exit|::ProcessExit::exit_process(exit_code);
+
+    machine run_with_root(
+        root_buf: @|buf|::ByteBuffer
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
+        let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@root_buf.run);
+        transition root_buf.length <= root_raw.length {
+            false -> 1i32,
+            true ->
+                match |run|::case_store_open() {
+                    |run|::CaseStoreOutcome::Failed -> 1i32,
+                    |run|::CaseStoreOutcome::Ok { store } ->
+                        match |wire|::encoder_open() {
+                            |wire|::EncoderOpenOutcome::Failed -> {
+                                |run|::case_store_close(move store);
+                                1i32
+                            },
+                            |wire|::EncoderOpenOutcome::Ok { encoder } ->
+                                match populate_all(move store, move encoder) {
+                                    |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } -> {
+                                        |wire|::encoder_close(move kept_encoder);
+                                        |run|::case_store_close(move kept_store);
+                                        1i32
+                                    },
+                                    |run|::StoreAndEncoderOutcome::Ok { store as ready_store, encoder as ready_enc } -> {
+                                        |wire|::encoder_close(move ready_enc);
+                                        let code: i32 = blocks? |run|::dispatch_runner_cli(@root_raw[0..root_buf.length], @ready_store, false);
+                                        |run|::case_store_close(move ready_store);
+                                        code
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+}

@@ -1,0 +1,40 @@
+
+machine search_suffix(
+    sparse: @[u64],
+    limit: u64
+) -> u64
+    requires limit <= sparse.length
+    ensures result <= limit {
+    transition limit > 0u64 {
+        true -> limit - 1u64,
+        false -> 0u64
+    }
+}
+
+public machine find_idx(
+    sparse: @[u64],
+    count: u64,
+    dense_count: u64,
+    target_id: u64
+) -> u64
+    ensures result <= count {
+    transition {
+        dense_count > count || target_id == 0u64 -> count,
+        target_id <= dense_count -> { target_id - 1u64 },
+        dense_count == count || count - dense_count > sparse.length -> count,
+        _ -> {
+            let suffix_count: u64 = count - dense_count;
+            let position: u64 = search_suffix(sparse, suffix_count);
+            dense_count + position
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let sparse: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
+    let idx: u64 = find_idx(@sparse[..], 43u64, 40u64, 99u64);
+    transition idx == 42u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}

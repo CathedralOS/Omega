@@ -1,0 +1,9 @@
+
+machine need_le64(x: u64) -> u64 requires x <= 64 { x }
+machine bad(step_t: u64) -> u64
+    requires step_t == 58 || step_t == 65
+{ need_le64(step_t) }
+machine main() -> u8 {
+    let _: u64 = bad(58);
+    0
+}

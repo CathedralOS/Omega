@@ -1,0 +1,33 @@
+
+machine walk_const_sub(a: u64, b: u64, acc: u64) -> u64
+    requires a <= 8u64 && b <= 8u64 && acc <= 1000u64
+    terminates by 16u64 - a - b
+{
+    match a < 6u64 {
+        true -> {
+            let next_acc: u64 = match acc <= 990u64 {
+                true -> acc + 5u64,
+                false -> acc
+            };
+            walk_const_sub(a + 1u64, b, next_acc)
+        },
+        false -> match b < 4u64 {
+            true -> {
+                let next_acc: u64 = match acc <= 990u64 {
+                    true -> acc + 3u64,
+                    false -> acc
+                };
+                walk_const_sub(a, b + 1u64, next_acc)
+            },
+            false -> acc
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let total: u64 = walk_const_sub(0u64, 0u64, 0u64);
+    match total == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

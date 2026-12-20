@@ -1,0 +1,44 @@
+public data Inner [copy] { len: u64; }
+public data Outer [copy] { inner: Inner; flag: bool; }
+public data Scan [copy] { count: u64; tag: u32; }
+
+machine check_scan(acc: Scan) -> u64
+    requires acc.count <= 2u64
+{
+    acc.count + 20u64
+}
+
+machine check_inner(loc: Inner) -> u64
+    requires loc.len <= 4u64
+{
+    loc.len + 10u64
+}
+
+machine check_outer(cand: Outer) -> u64
+    requires cand.inner.len <= 4u64
+{
+    cand.inner.len + 6u64
+}
+
+machine use_nested(pair: Outer) -> u64 {
+    transition pair.inner.len <= 4u64 {
+        false -> 0u64,
+        true -> {
+            let a: u64 = check_inner(pair.inner);
+            let copy_loc: Inner = pair.inner;
+            let b: u64 = check_inner(copy_loc);
+            let cand: Outer = Outer { inner: copy_loc, flag: true };
+            let c: u64 = check_outer(cand);
+            let d: u64 = check_scan(Scan { count: 0u64, tag: 1u32 });
+            match a == 12u64 && b == 12u64 && c == 8u64 && d == 20u64 {
+                true -> 42u64,
+                false -> 1u64
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let p: Outer = Outer { inner: Inner { len: 2u64 }, flag: false };
+    match use_nested(p) == 42u64 { true -> 42u8, false -> 1u8 }
+}

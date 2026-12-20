@@ -1,0 +1,6 @@
+data Secret [copy] { x: u8; }
+public data Leaked = [Secret; 4];
+public machine main() -> u8 {
+    mutable v: Leaked;
+    v[0u64].x
+}

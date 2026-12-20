@@ -1,0 +1,7 @@
+machine read_u32(vals: @[u64], idx: u64) -> u32 {
+    match idx < vals.length && vals[idx] <= 4294967296u64 {
+        true -> vals[idx] as u32,
+        _ -> 0u32
+    }
+}
+public machine main() -> u8 { 42u8 }

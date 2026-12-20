@@ -1,0 +1,5 @@
+data Holder [copy] { entries: [u64; 4]; }
+machine bad(h: @Holder) -> u64 {
+    h.entries[h.entries.length]
+}
+machine main() -> u8 { 42u8 }

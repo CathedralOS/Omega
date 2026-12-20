@@ -1,0 +1,18 @@
+
+data Inner [copy] { pos: u64; }
+data Outer [copy] { inner: Inner; }
+machine init_inner(masks: @[u64]) -> Inner ensures result.pos <= masks.length { Inner { pos: 0u64 } }
+machine step(masks: @[u64], cur: Inner) -> Outer
+    requires cur.pos <= masks.length
+    ensures result.inner.pos <= masks.length
+{
+    Outer { inner: cur }
+}
+machine main() -> u8 {
+    let a: [u64; 2] = [0u64, 1u64];
+    let c0: Inner = init_inner(@a[..]);
+    mutable o1: Outer = step(@a[..], c0);
+    o1 = Outer { inner: Inner { pos: 99u64 } };
+    let o2: Outer = step(@a[..], o1.inner);
+    0
+}

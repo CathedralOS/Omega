@@ -1,0 +1,12 @@
+
+public machine bad_push(nodes: @[u64], stack: @mutable [u8]) -> u8
+    requires stack.length >= nodes.length * 4u64
+{
+    stack[0u64] = 42u8;
+    stack[0u64]
+}
+public machine main() -> u8 {
+    mutable nodes: [u64; 1] = [99u64];
+    mutable stack: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    bad_push(@nodes[..], @mutable stack[..])
+}

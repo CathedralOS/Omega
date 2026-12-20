@@ -1,0 +1,5 @@
+data R [copy] { count: u64; index: u64; }
+machine bad(rows: @[u64], extra: u64) -> R reaches none
+    ensures result.count == 0u64 || result.index < rows.length
+{ R { count: 1u64, index: extra } }
+machine main() -> u8 reaches none { 42u8 }

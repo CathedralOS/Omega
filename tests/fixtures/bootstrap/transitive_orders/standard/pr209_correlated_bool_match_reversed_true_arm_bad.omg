@@ -1,0 +1,20 @@
+machine span_width(lo: u64, hi: u64) -> u64
+    requires lo <= hi {
+    hi - lo
+}
+machine update_span(extent: u64, aligned: u64, pad_start: u64, pad_end: u64) -> u64
+    requires pad_start <= pad_end {
+    let next_start: u64 = match extent < aligned {
+        true -> aligned,
+        false -> pad_start
+    };
+    let next_end: u64 = match extent < aligned {
+        true -> extent,
+        false -> pad_end
+    };
+    span_width(next_start, next_end)
+}
+public machine main() -> u8 {
+    let _w: u64 = update_span(10u64, 52u64, 4u64, 8u64);
+    42u8
+}

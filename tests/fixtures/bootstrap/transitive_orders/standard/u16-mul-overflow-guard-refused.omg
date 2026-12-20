@@ -1,0 +1,2 @@
+machine bad(x: u16) -> u16 { match x <= 30000u16 { true -> x * 3u16, _ -> 0u16 } }
+machine main() -> u8 { let _r: u16 = bad(1u16); 42 }

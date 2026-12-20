@@ -1,0 +1,5 @@
+
+machine pick(s: @[u8], cur: u64, k: u64) -> u8 requires cur <= s.length {
+    match k <= cur { true -> s[cur - k], false -> 0u8 }
+}
+machine main() -> u8 { mutable arr: [u8; 2]; pick(@arr[0..2], 2u64, 0u64) }

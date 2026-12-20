@@ -1,0 +1,71 @@
+
+const TBL: [u8; 16] = "\x00\x01\x02\x0a\x0d\x09\x20AZaz09_\"\\";
+const SPLAT_CASE: [u8; 16] = [32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32];
+const SPLAT_A: [u8; 16] = [97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97];
+const SPLAT_SPAN: [u8; 16] = [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25];
+
+asm machine apply_vpor(vlow: @mutable [u8; 16], local_tbl: @[u8; 16], vcase: @[u8; 16]) {
+    vpor $vlow, $local_tbl, $vcase;
+    ret;
+}
+asm machine apply_vpsubb(aoff: @mutable [u8; 16], vlow: @[u8; 16], va: @[u8; 16]) {
+    vpsubb $aoff, $vlow, $va;
+    ret;
+}
+asm machine apply_vpminub(amin: @mutable [u8; 16], aoff: @[u8; 16], vspan: @[u8; 16]) {
+    vpminub $amin, $aoff, $vspan;
+    ret;
+}
+asm machine apply_vpmaxub(amax: @mutable [u8; 16], aoff: @[u8; 16], vspan: @[u8; 16]) {
+    vpmaxub $amax, $aoff, $vspan;
+    ret;
+}
+asm machine apply_vpcmpeqb(is_a: @mutable [u8; 16], amin: @[u8; 16], aoff: @[u8; 16]) {
+    vpcmpeqb $is_a, $amin, $aoff;
+    ret;
+}
+asm machine apply_vpxor(xored: @mutable [u8; 16], local_tbl: @[u8; 16], vcase: @[u8; 16]) {
+    vpxor $xored, $local_tbl, $vcase;
+    ret;
+}
+asm machine apply_vpand(anded: @mutable [u8; 16], local_tbl: @[u8; 16], vcase: @[u8; 16]) {
+    vpand $anded, $local_tbl, $vcase;
+    ret;
+}
+asm machine apply_vpmovmskb(m: @mutable [u32; 1], is_a: @[u8; 16]) {
+    vpmovmskb $m, $is_a;
+    ret;
+}
+
+machine main() -> u8 terminates? {
+    let local_tbl: [u8; 16] = TBL;
+    let vcase: [u8; 16] = SPLAT_CASE;
+    let va: [u8; 16] = SPLAT_A;
+    let vspan: [u8; 16] = SPLAT_SPAN;
+    mutable vlow: [u8; 16];
+    mutable aoff: [u8; 16];
+    mutable amin: [u8; 16];
+    mutable amax: [u8; 16];
+    mutable is_a: [u8; 16];
+    mutable xored: [u8; 16];
+    mutable anded: [u8; 16];
+    mutable m: [u32; 1];
+    apply_vpor(@mutable vlow, @local_tbl, @vcase);
+    apply_vpsubb(@mutable aoff, @vlow, @va);
+    apply_vpminub(@mutable amin, @aoff, @vspan);
+    apply_vpmaxub(@mutable amax, @aoff, @vspan);
+    apply_vpcmpeqb(@mutable is_a, @amin, @aoff);
+    apply_vpxor(@mutable xored, @local_tbl, @vcase);
+    apply_vpand(@mutable anded, @local_tbl, @vcase);
+    apply_vpmovmskb(@mutable m, @is_a);
+    // Lanes 7('A'), 8('Z'), 9('a'), 10('z') are ASCII letters -> bits 7,8,9,10 = 0x0780 = 1920.
+    // TBL[0] == 0, TBL[3] == 10, TBL[14] == 34('"'), TBL[15] == 92('\\').
+    // aoff[0] = (0 | 32) - 97 = 32 - 97 = 191 (mod 256); amin[0] = 25; amax[0] = 191.
+    // xored[7] = 65 ^ 32 = 97; anded[6] = 32 & 32 = 32; anded[7] = 65 & 32 = 0.
+    transition TBL[0] == 0 && TBL[3] == 10 && TBL[14] == 34 && TBL[15] == 92 &&
+        m[0] == 1920u32 && aoff[0] == 191 && amin[0] == 25 && amax[0] == 191 &&
+        xored[7] == 97 && anded[6] == 32 && anded[7] == 0 {
+        true -> 42,
+        _ -> 1
+    }
+}

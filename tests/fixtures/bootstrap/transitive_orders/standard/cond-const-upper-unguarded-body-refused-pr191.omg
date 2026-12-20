@@ -1,0 +1,8 @@
+
+machine bad_body(ac: u64, use_mask: bool) -> u64
+    requires !use_mask || ac <= 64u64
+{
+    64u64 - ac
+}
+
+public machine main() -> u8 { 42u8 }

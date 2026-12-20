@@ -1,0 +1,10 @@
+[
+  {
+    "name": "app",
+    "entry": "main.omg",
+    "files": [
+      "byte_predicates.omg",
+      "main.omg"
+    ]
+  }
+]

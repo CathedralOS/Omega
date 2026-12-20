@@ -1,0 +1,3 @@
+machine need(lim: u64, lit: @[u8]) -> u64 requires lit.length <= lim { lim }
+machine bad(lim: u64, lit: @[u8]) -> u64 { need(lim, lit) }
+machine main() -> u8 { _ = bad(1, "abc"); 0 }

@@ -1,0 +1,5 @@
+data Row [copy] { live: bool; }
+machine bad(rows: @mutable [Row], idx: u64) {
+    rows[idx].live = false;
+}
+machine main() -> u8 { mutable r: [Row; 1] = [Row { live: true }]; bad(@mutable r[..], 0u64); 42 }

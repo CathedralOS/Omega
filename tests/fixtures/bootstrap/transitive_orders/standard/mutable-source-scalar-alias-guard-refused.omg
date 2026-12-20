@@ -1,0 +1,9 @@
+machine main() -> u8 { 42u8 }
+machine bad(limit: u64, cur: u64) -> u64 {
+    mutable base: u64 = cur;
+    let snap: u64 = base;
+    match snap < limit {
+        true -> limit - base,
+        false -> 0u64
+    }
+}

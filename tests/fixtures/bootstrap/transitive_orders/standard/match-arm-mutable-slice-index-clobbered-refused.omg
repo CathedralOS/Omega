@@ -1,0 +1,17 @@
+
+machine bad_write(out: @mutable [u8]) -> u64 terminates? {
+    mutable pos: u64 = 0;
+    match pos < out.length {
+        true -> {
+            pos = 1;
+            out[pos] = 1u8;
+            pos
+        },
+        _ -> 0
+    }
+}
+machine main() -> u8 terminates? {
+    mutable buf: [u8; 1];
+    let _r: u64 = bad_write(@mutable buf[..]);
+    42
+}

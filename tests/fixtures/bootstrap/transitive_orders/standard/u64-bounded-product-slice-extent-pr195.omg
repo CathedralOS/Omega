@@ -1,0 +1,47 @@
+
+machine fill_cell(rows: @mutable [u64], base: u64, wc: u64, w: u64)
+    requires base <= rows.length && wc <= rows.length - base && w <= wc
+    terminates by wc - w
+{
+    transition w < wc {
+        true -> {
+            rows[base + w] = 21u64;
+            fill_cell(rows, base, wc, w + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_matrix(n: u64, wc: u64, rows: @mutable [u64], row_i: u64)
+    requires n <= 1000000u64 && wc >= 1u64 && wc <= 15626u64 && n * wc <= rows.length && row_i <= n
+    terminates by n - row_i
+{
+    transition row_i < n {
+        true -> {
+            let base: u64 = row_i * wc;
+            match base <= rows.length && wc <= rows.length - base {
+                true -> {
+                    fill_cell(rows, base, wc, 0u64);
+                },
+                _ -> {}
+            };
+            fill_matrix(n, wc, rows, row_i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine run_matrix(n: u64, wc: u64, rows: @mutable [u64])
+    requires n <= 1000000u64 && wc >= 1u64 && wc <= 15626u64 && n * wc <= rows.length
+{
+    fill_matrix(n, wc, rows, 0u64)
+}
+
+public machine main() -> u8 {
+    mutable rows: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    run_matrix(2u64, 2u64, @mutable rows[..]);
+    match rows[0u64] == 21u64 && rows[2u64] == 21u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

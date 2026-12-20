@@ -1,0 +1,9 @@
+data Span [copy] { off: u64; count: u64; }
+machine bad(s: @[u64], init: Span, idx: u64) -> u64 {
+    mutable sp: Span = init;
+    match sp.off <= s.length && sp.count <= s.length - sp.off {
+        false -> 0u64,
+        true -> match idx < sp.count { false -> 0u64, true -> { sp.off = s.length; s[sp.off + idx] } }
+    }
+}
+machine main() -> u8 { 42u8 }

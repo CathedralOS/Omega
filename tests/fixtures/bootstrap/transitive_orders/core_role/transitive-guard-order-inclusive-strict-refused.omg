@@ -1,0 +1,5 @@
+machine need(buf: @[u8], pos: u64) -> u8 requires pos < buf.length { buf[pos] }
+machine bad(buf: @[u8], lim: u64, pos: u64) -> u8 {
+    transition lim <= buf.length && pos <= lim { true -> need(buf, pos), _ -> 0 }
+}
+machine main() -> u8 { _ = bad("ab", 2, 2); 0 }

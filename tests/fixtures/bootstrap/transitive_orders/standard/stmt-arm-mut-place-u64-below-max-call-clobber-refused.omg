@@ -1,0 +1,13 @@
+
+data S { depth: u64; max_depth: u64; }
+machine clobber(s: @mutable S) { s.depth = 18446744073709551615u64; }
+machine bad(s: @mutable S) {
+    match s.depth < s.max_depth {
+        true -> {
+            clobber(s);
+            s.depth = s.depth + 1u64;
+        },
+        _ -> {}
+    };
+}
+machine main() -> u8 { mutable s: S; bad(@mutable s); 0 }

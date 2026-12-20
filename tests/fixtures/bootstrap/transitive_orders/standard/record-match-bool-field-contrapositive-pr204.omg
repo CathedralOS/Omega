@@ -1,0 +1,56 @@
+
+data OpenOut {
+    ok: bool;
+    needs_opening: bool;
+}
+
+machine helper(x: u64) -> OpenOut {
+    OpenOut { ok: true, needs_opening: x == 0u64 }
+}
+
+machine check_open(schemas: @[u64], sidx: u64, erased: bool) -> u64 {
+    let open_res: OpenOut = match sidx < schemas.length && !erased {
+        true -> helper(sidx),
+        _ -> OpenOut { ok: true, needs_opening: false }
+    };
+    match !open_res.ok {
+        true -> 0u64,
+        _ -> match open_res.needs_opening {
+            true -> {
+                let s: u64 = schemas[sidx];
+                s
+            },
+            _ -> 0u64
+        }
+    }
+}
+
+machine check_flipped(schemas: @[u64], sidx: u64) -> u64 {
+    let open_res: OpenOut = match sidx >= schemas.length {
+        true -> OpenOut { ok: true, needs_opening: false },
+        _ -> helper(sidx)
+    };
+    match open_res.needs_opening {
+        true -> schemas[sidx],
+        _ -> 0u64
+    }
+}
+
+machine check_direct_lit(schemas: @[u64], sidx: u64) -> u64 {
+    let open_res: OpenOut = OpenOut { ok: true, needs_opening: sidx < schemas.length };
+    match open_res.needs_opening {
+        true -> schemas[sidx],
+        _ -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    let xs: [u64; 1] = [14u64];
+    let a: u64 = check_open(@xs[..], 0u64, false);
+    let b: u64 = check_flipped(@xs[..], 0u64);
+    let c: u64 = check_direct_lit(@xs[..], 0u64);
+    match a == 14u64 && b == 14u64 && c == 14u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

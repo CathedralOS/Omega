@@ -1,0 +1,4 @@
+machine bad(a: i64, b: i64) -> i64 {
+    match b >= 0i64 { true -> a + b, _ -> 0i64 }
+}
+machine main() -> u8 { let _r: i64 = bad(1i64, 2i64); 42 }

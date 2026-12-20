@@ -1,0 +1,23 @@
+
+const MAX_BLOCKS: u64 = 16u64;
+
+data Func [copy] {
+    block_count: u64;
+}
+
+machine need_lt(func: @mutable Func, block_index: u64) -> u64
+    requires func.block_count <= MAX_BLOCKS
+    requires block_index < func.block_count
+{
+    block_index
+}
+
+machine bad_lt(func: @mutable Func, block_count: u64, block_index: u64) -> u64
+    requires func.block_count == block_count
+    requires block_count <= MAX_BLOCKS
+    requires block_index <= block_count
+{
+    need_lt(func, block_index)
+}
+
+public machine main() -> u8 { 42u8 }

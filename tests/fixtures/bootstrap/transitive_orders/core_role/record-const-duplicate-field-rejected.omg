@@ -1,0 +1,3 @@
+data Pair [copy] { a: u32; b: u32; }
+const BAD: Pair = Pair { a: 1u32, a: 2u32 };
+machine main() -> u8 { let _p: Pair = BAD; 42u8 }

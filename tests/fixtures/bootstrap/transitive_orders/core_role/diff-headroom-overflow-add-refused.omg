@@ -1,0 +1,7 @@
+machine bad(buf: @mutable [u8], off: u64) -> u64 requires off <= buf.length {
+    transition buf.length >= 4u64 && off <= buf.length - 4u64 {
+        true -> off + 5u64,
+        _ -> 0u64
+    }
+}
+public machine main() -> u8 { mutable b: [u8; 8]; let r: u64 = bad(@mutable b[0..8], 0u64); match r == 0u64 { true -> 1u8, _ -> 42u8 } }
