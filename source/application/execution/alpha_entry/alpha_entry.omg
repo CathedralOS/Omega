@@ -753,17 +753,21 @@ machine extract_ocreq_subject(
                         !needs_activation && snapshots.root_file_count == 0u64 -> extraction_failure(EXTRACT_EMPTY_SUBJECT, 0u64),
                         !needs_activation && candidate >= snapshots.file_count -> extraction_failure(EXTRACT_REJECT_SUBJECT, |standalone|::OCREQ_HEADER_BYTES),
                         _ ->
-                            SubjectExtraction {
-                                status: match needs_activation {
-                                    true -> EXTRACT_NEEDS_ACTIVATION,
-                                    false -> EXTRACT_OK
-                                },
-                                file_count: snapshots.file_count,
-                                member_count: snapshots.member_count,
-                                edge_count: edges.edge_count,
-                                build_edge_count: edges.build_edge_count,
-                                entry_file_index: candidate,
-                                error_offset: 0u64
+                            match |standalone|::check_commitment(request_bytes, structure) {
+                                |standalone|::Binding::Mismatch { offset } -> extraction_failure(EXTRACT_REJECT_SUBJECT, offset),
+                                |standalone|::Binding::Bound ->
+                                    SubjectExtraction {
+                                        status: match needs_activation {
+                                            true -> EXTRACT_NEEDS_ACTIVATION,
+                                            false -> EXTRACT_OK
+                                        },
+                                        file_count: snapshots.file_count,
+                                        member_count: snapshots.member_count,
+                                        edge_count: edges.edge_count,
+                                        build_edge_count: edges.build_edge_count,
+                                        entry_file_index: candidate,
+                                        error_offset: 0u64
+                                    }
                             }
                     }
                 }

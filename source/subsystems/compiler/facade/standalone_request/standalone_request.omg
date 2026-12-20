@@ -3,6 +3,8 @@
 // arithmetic, and canonical failure-frame encoder matching
 // `wiki/spec/build/compiler_request.md` and `bootstrap/omega/compiler/request/`.
 
+use {omega}/language/core/cryptography/blake3.omg;
+
 public const OCREQ_INT32_MAX: u64 = 2147483647u64;
 public const OCREQ_HEADER_BYTES: u64 = 16u64;
 public const OCREQ_COMMITMENT_BYTES: u64 = 32u64;
@@ -71,6 +73,8 @@ public data RequestStructureResult [copy] {
     complete: bool;
     has_malformed_offset: bool;
     malformed_offset: u64;
+    subject_end: u64;
+    commitment_start: u64;
     // Half-open row ranges exclude both table counts. The edge end is
     // also the coordinate of the selected root package.
     packages_start: u64;
@@ -1081,6 +1085,8 @@ machine structure_malformed(
         complete: false,
         has_malformed_offset: true,
         malformed_offset: offset,
+        subject_end: 0u64,
+        commitment_start: 0u64,
         packages_start: 0u64,
         packages_end: 0u64,
         package_count: 0u32,
@@ -1113,6 +1119,8 @@ machine structure_capacity_refusal(
         complete: false,
         has_malformed_offset: false,
         malformed_offset: 0u64,
+        subject_end: 0u64,
+        commitment_start: 0u64,
         packages_start: 0u64,
         packages_end: 0u64,
         package_count: 0u32,
@@ -1215,6 +1223,8 @@ public machine check_ocreq_structure(
                                                         complete: true,
                                                         has_malformed_offset: false,
                                                         malformed_offset: 0u64,
+                                                        subject_end: envelope.subject_end,
+                                                        commitment_start: after_admissions.cursor,
                                                         packages_start: after_package_count.cursor,
                                                         packages_end: after_packages.cursor,
                                                         package_count: package_count,
@@ -1307,5 +1317,59 @@ public machine encode_ocout_frame(
             };
             OcoutEncodeResult { encoded: true, length: frame_length }
         }
+    }
+}
+
+// Bind the exact subject bytes. No header, invocation or length prefix
+// participates in the hash. Stream the domain so a full-size request
+// never needs a second staging buffer.
+public machine subject_commitment(
+    subject: @[u8]
+) -> [u8; 32]
+    reaches none {
+    mutable hasher: |blake3|::Hasher = |blake3|::init();
+    |blake3|::update_slice(@mutable hasher, "omega.ocreq.subject.blake3.v1");
+    |blake3|::update_byte(@mutable hasher, 0u8);
+    |blake3|::update_slice(@mutable hasher, subject);
+    |blake3|::finalize(@hasher)
+}
+
+public data Binding [copy] {
+    case Bound;
+    case Mismatch(offset: u64);
+}
+
+// Check this after subject admission. The structural pass establishes
+// the two ranges but must not preempt an earlier subject diagnostic.
+public machine check_commitment(
+    bytes: @[u8],
+    structure: RequestStructureResult
+) -> Binding
+    reaches none {
+    transition {
+        !structure.complete || structure.subject_end < OCREQ_HEADER_BYTES || structure.subject_end > bytes.length ->
+            Binding::Mismatch { offset: OCREQ_HEADER_BYTES },
+        structure.commitment_start < structure.subject_end || structure.commitment_start > bytes.length -> Binding::Mismatch { offset: structure.subject_end },
+        bytes.length - structure.commitment_start != OCREQ_COMMITMENT_BYTES -> Binding::Mismatch { offset: structure.commitment_start },
+        _ -> {
+            let digest: [u8; 32] = subject_commitment(@bytes[OCREQ_HEADER_BYTES..structure.subject_end]);
+            compare_commitment(bytes, structure.commitment_start, @digest[..], 0)
+        }
+    }
+}
+
+machine compare_commitment(
+    bytes: @[u8],
+    cursor: u64,
+    digest: @[u8],
+    index: u64
+) -> Binding
+    requires index <= digest.length
+    reaches none
+    terminates by digest.length - index {
+    transition {
+        index == digest.length -> Binding::Bound,
+        cursor >= bytes.length || digest[index] != bytes[cursor] -> Binding::Mismatch { offset: cursor },
+        _ -> compare_commitment(bytes, cursor + 1, digest, index + 1)
     }
 }

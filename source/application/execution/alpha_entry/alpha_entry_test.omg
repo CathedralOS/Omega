@@ -198,7 +198,8 @@ machine put_ocreq_header_and_invocation(
     let after_product: u64 = put_u32_checked(buffer, subject_end, |standalone|::PRODUCT_ALPHA_BOOTSTRAP_TAPE);
     let after_target: u64 = put_len_bytes(buffer, after_product, target_name);
     let after_admissions: u64 = put_u32_checked(buffer, after_target, 0u32);
-    let total_end: u64 = put_zeroes_checked(buffer, after_admissions, 32u64);
+    let digest: [u8; 32] = |standalone|::subject_commitment(@buffer[16u64..subject_end]);
+    let total_end: u64 = put_revision(buffer, after_admissions, digest);
     require_ok(total_end >= subject_end && total_end <= buffer.length && total_end - subject_end <= 4294967295u64);
     _ = put_u32_checked(buffer, 8u64, (subject_end - 16u64) as u32);
     _ = put_u32_checked(buffer, 12u64, (total_end - subject_end) as u32);
@@ -490,6 +491,18 @@ machine check_framing_and_single_file(
     require_ok(compiled.encoded && compiled.exit_code == |entry|::ALPHA_EXIT_COMPLETE && compiled.response_length > 31u64 && compiled.response_length <= |entry|::ALPHA_RESPONSE_CAPACITY);
     require_ok(response[0u64] == 1u8 && response[20u64] == 19u8 && response[21u64] == 31u8 && response[29u64] == 0u8 && response[30u64] == 0u8);
     require_ok(response[compiled.response_length - 1u64] == 20u8 && contains_byte(@response[31u64..compiled.response_length], 42u8, 0u64));
+
+    // A changed commitment must prevent even a well-formed subject from compiling.
+    require_ok(valid_length > 32 && valid_length <= request_buffer.length);
+    request_buffer[valid_length - 1] = request_buffer[valid_length - 1] ^ 1u8;
+    let detached: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
+        @request_buffer[..valid_length],
+        false,
+        workspace,
+        response
+    );
+    require_ok(detached.encoded && detached.exit_code == |entry|::ALPHA_EXIT_REJECT && response[9] == |standalone|::SPACE_REQUEST && response[12] == 1u8);
+    require_ok((response[16] as u64) + (response[17] as u64) * 256u64 == valid_length - 1);
 
     // 5. Negative twin: invalid Omega source fails closed with OCOUT V1 Reject (exit 1).
     let invalid_length: u64 = build_single_file_ocreq(request_buffer, true, "machine main( {", "alpha_bootstrap");
