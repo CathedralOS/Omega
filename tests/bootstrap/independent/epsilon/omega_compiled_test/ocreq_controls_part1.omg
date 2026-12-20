@@ -360,7 +360,7 @@ machine run_group_a(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition case_index >= 9u64 {
+        transition case_index >= 11u64 {
             true -> |runner_mod|::ControlEvalOutcome::Ok { reports_json: move reports_json },
             false -> {
                 let label: @[u8] = match case_index {
@@ -372,15 +372,23 @@ machine run_group_a(
                     5u64 -> "refuse-local-build-no-alpha",
                     6u64 -> "refuse-local-build-duplicate",
                     7u64 -> "refuse-local-build-unknown",
-                    _ -> "refuse-local-build-unexecuted"
+                    8u64 -> "refuse-local-build-unexecuted",
+                    9u64 -> "local-build-anonymous",
+                    _ -> "refuse-local-build-anonymous-no-alpha"
                 };
-                let has_expected: bool = case_index == 0u64 || case_index == 3u64 || case_index == 4u64;
+                let binding_index: u64 = match case_index {
+                    9u64 -> 3u64,
+                    10u64 -> 5u64,
+                    _ -> case_index
+                };
+                let has_expected: bool = binding_index == 0u64 || binding_index == 3u64 || binding_index == 4u64;
                 let expected_exit: u32 = match case_index == 4u64 {
                     true -> 43u32,
                     false -> 42u32
                 };
                 let outcome: |runner_mod|::ControlEvalOutcome = blocks? run_one_a(
-                    case_index,
+                    binding_index,
+                    case_index >= 9u64,
                     label,
                     has_expected,
                     expected_exit,
@@ -403,6 +411,7 @@ machine run_group_a(
 
     machine run_one_a(
         case_index: u64,
+        anonymous: bool,
         label: @[u8],
         has_expected: bool,
         expected_exit: u32,
@@ -431,7 +440,7 @@ machine run_group_a(
             6u64 ->
                 "Build::bind(builder,alpha_bootstrap::ProgramEntry,|one|::entry_start);Build::bind(builder,alpha_bootstrap::ProgramEntry,|one|::entry_start);",
             7u64 -> "Build::bind(builder,alpha_bootstrap::ProgramEntry,|one|::missing);",
-            _ -> "machine unused(builder:@mutable BuildPlan){Build::bind(builder,alpha_bootstrap::ProgramEntry,|one|::entry_start);}"
+            _ -> ""
         };
         let hdr: @[u8] = "use a.omg as one; use other.omg as two;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder,linux_x86_64::ProgramEntry,|two|::entry_start);";
         match |bytes_mod|::buffer_open(1024u64) {
@@ -462,6 +471,7 @@ machine run_group_a(
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as bld_buf } -> {
                                         let bld_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@bld_buf.run);
                                         let outcome: |runner_mod|::ControlEvalOutcome = blocks? run_a_with_build(
+                                            anonymous,
                                             label,
                                             has_expected,
                                             expected_exit,
@@ -485,6 +495,7 @@ machine run_group_a(
     }
 
     machine run_a_with_build(
+        anonymous: bool,
         label: @[u8],
         has_expected: bool,
         expected_exit: u32,
@@ -504,47 +515,20 @@ machine run_group_a(
         crashes? Abort {
         match |bytes_mod|::buffer_open(1024u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
-            |bytes_mod|::BufferOpenOutcome::Ok { buffer as s_init } ->
-                blocks? run_with_b_pre(
-                    build_src,
-                    !has_expected,
-                    move s_init,
-                    repo_root,
-                    work_dir,
-                    omega_exe,
-                    workspace,
-                    label,
-                    has_expected,
-                    expected_exit,
-                    host_kind,
-                    move reports_json,
-                    case_counter
-                )
-        }
-
-        machine run_with_b_pre(
-            build_src: @[u8],
-            include_main: bool,
-            s_init: |bytes_mod|::ByteBuffer,
-            repo_root: @[u8],
-            work_dir: @[u8],
-            omega_exe: @[u8],
-            workspace: @[u8; 32],
-            label: @[u8],
-            has_expected: bool,
-            expected_exit: u32,
-            host_kind: u8,
-            reports_json: |bytes_mod|::ByteBuffer,
-            case_counter: @mutable u64
-        ) -> |runner_mod|::ControlEvalOutcome
-            blocks?
-            terminates?
-            reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-            crashes? Trap
-            crashes? Abort {
-            match include_main {
-                true ->
-                    match build_four_snap_slice(
+            |bytes_mod|::BufferOpenOutcome::Ok { buffer as s_init } -> {
+                let snapshots: |bytes_mod|::BufferGrowOutcome = match has_expected {
+                    true ->
+                        build_three_snap_slice(
+                            "a.omg",
+                            "public machine entry_start() -> u8 { 42 }",
+                            "build.omg",
+                            build_src,
+                            "other.omg",
+                            "public machine entry_start() -> u8 { 43 }",
+                            move s_init
+                        ),
+                    false ->
+                        build_four_snap_slice(
                             "a.omg",
                             "public machine entry_start() -> u8 { 42 }",
                             "build.omg",
@@ -554,73 +538,62 @@ machine run_group_a(
                             "other.omg",
                             "public machine entry_start() -> u8 { 43 }",
                             move s_init
-                        ) {
-                        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                            |bytes_mod|::buffer_close(move kept);
-                            |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
-                        },
-                        |bytes_mod|::BufferGrowOutcome::Ok { buffer as snap_buf } -> {
-                            let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@snap_buf.run);
-                            let outcome: |runner_mod|::ControlEvalOutcome = blocks? |builder_mod|::eval_single_named_pkg(
-                                repo_root,
-                                work_dir,
-                                omega_exe,
-                                label,
-                                "app",
-                                workspace,
-                                "app",
-                                1u32,
-                                2u32,
-                                4u32,
-                                @s_raw[0..|bytes_mod|::min_u64(snap_buf.length, s_raw.length)],
-                                has_expected,
-                                expected_exit,
-                                host_kind,
-                                move reports_json,
-                                case_counter
-                            );
-                            |bytes_mod|::buffer_close(move snap_buf);
-                            outcome
-                        }
+                        )
+                };
+                match snapshots {
+                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |bytes_mod|::buffer_close(move kept);
+                        |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
                     },
-                false ->
-                    match build_three_snap_slice(
-                            "a.omg",
-                            "public machine entry_start() -> u8 { 42 }",
-                            "build.omg",
-                            build_src,
-                            "other.omg",
-                            "public machine entry_start() -> u8 { 43 }",
-                            move s_init
-                        ) {
-                        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                            |bytes_mod|::buffer_close(move kept);
-                            |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
-                        },
-                        |bytes_mod|::BufferGrowOutcome::Ok { buffer as snap_buf } -> {
-                            let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@snap_buf.run);
-                            let outcome: |runner_mod|::ControlEvalOutcome = blocks? |builder_mod|::eval_single_named_pkg(
-                                repo_root,
-                                work_dir,
-                                omega_exe,
-                                label,
-                                "app",
-                                workspace,
-                                "app",
-                                1u32,
-                                2u32,
-                                3u32,
-                                @s_raw[0..|bytes_mod|::min_u64(snap_buf.length, s_raw.length)],
-                                has_expected,
-                                expected_exit,
-                                host_kind,
-                                move reports_json,
-                                case_counter
-                            );
-                            |bytes_mod|::buffer_close(move snap_buf);
-                            outcome
-                        }
+                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as snap_buf } -> {
+                        let count: u32 = match has_expected {
+                            true -> 3u32,
+                            false -> 4u32
+                        };
+                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@snap_buf.run);
+                        let entries: @[u8] = @raw[0..|bytes_mod|::min_u64(snap_buf.length, raw.length)];
+                        let outcome: |runner_mod|::ControlEvalOutcome = match anonymous {
+                            true ->
+                                blocks? |builder_mod|::eval_single_anon_pkg(
+                                    repo_root,
+                                    work_dir,
+                                    omega_exe,
+                                    label,
+                                    2u32,
+                                    1u32,
+                                    2u32,
+                                    count,
+                                    entries,
+                                    has_expected,
+                                    expected_exit,
+                                    host_kind,
+                                    move reports_json,
+                                    case_counter
+                                ),
+                            false ->
+                                blocks? |builder_mod|::eval_single_named_pkg(
+                                    repo_root,
+                                    work_dir,
+                                    omega_exe,
+                                    label,
+                                    "app",
+                                    workspace,
+                                    "app",
+                                    1u32,
+                                    2u32,
+                                    count,
+                                    entries,
+                                    has_expected,
+                                    expected_exit,
+                                    host_kind,
+                                    move reports_json,
+                                    case_counter
+                                )
+                        };
+                        |bytes_mod|::buffer_close(move snap_buf);
+                        outcome
                     }
+                }
             }
         }
     }

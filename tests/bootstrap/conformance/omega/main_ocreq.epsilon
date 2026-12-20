@@ -10,8 +10,9 @@
 //
 // Admitted slice of the route: product `alpha_bootstrap_tape`, target
 // profile `alpha_bootstrap`, empty admissions (the contract assigns no
-// kinds), default-build applications with Product dependencies and named
-// owners with ground local Builds, workspace paths and installed Product suppliers. An authored
+// kinds), default-build applications with Product dependencies, ground local
+// Builds on named owners or the anonymous root, workspace paths and
+// installed Product suppliers. An authored
 // application selects the Alpha entry by executing its Build. The default
 // path retains its main convention. The subject commitment is shape-checked;
 // BLAKE3 verification belongs to the separate commitment phase.

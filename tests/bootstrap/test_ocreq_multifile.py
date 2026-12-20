@@ -22,6 +22,7 @@ class OcreqMultifileTests(unittest.TestCase):
                 "local-build-riscv-entry",
                 "local-build-first",
                 "local-build-second",
+                "local-build-anonymous",
                 "provider-linux-targets",
                 "provider-first",
                 "provider-second",

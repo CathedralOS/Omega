@@ -1515,7 +1515,9 @@ machine OmegaScalarCompiler::load_ocreq_snapshot(
         path_start: i32, path_end: i32, executable: i32,
         content_start: i32, content_end: i32,
         root_files: i32, first_root: i32, main_root: i32) {
-        transition (executable == 0) && (self.parser.sources.packages[pkg].name.end > 0) {
+        // The validated owner ordinal scopes the Build even when the root
+        // has no package name. A dependency can never target that root.
+        transition executable == 0 {
             true -> retain_build(row, total, path_start, path_end, content_start, content_end,
                 root_files, first_root, main_root)
             _ -> fail_at(row_start)

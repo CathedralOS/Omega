@@ -12,7 +12,7 @@ sources, compiles them, and outputs the unwrapped tape on
 Unassigned diagnostics, including service ceiling violations, halt
 without emitting bytes.
 
-For a named application with a local `build.omg`, the compiler executes
+For a named or anonymous application with a local `build.omg`, the compiler executes
 the Build and selects the exact Product file and machine bound to
 `alpha_bootstrap::ProgramEntry`. A preparing Build can select a literal
 `InterpretedBuild` entry in the same snapshot. Each handoff takes that
@@ -228,7 +228,7 @@ never part of its source manifest.
 | Entry | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `main.epsilon` | 1,769 | `bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f` |
-| `main_ocreq.epsilon` | 19,821 | `e8c81706a88efe0070f20cea0f655b007461a6d17451a27a87b14de008edb1a8` |
+| `main_ocreq.epsilon` | 19,841 | `2c3f17c93aa6d37c6267e0ac1bb37bccc106de43d7fc45fc1aafa02a0eacdadc` |
 | `controls.epsilon` | 3,561 | `34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8` |
 | `controls_b.epsilon` | 3,415 | `a203b581fa3ef00b269a260ba70f5a106451343646c11b2506a2becd986861e0` |
 | `controls_c.epsilon` | 2,856 | `4fa109fa4980fd28815ef66d112a2199f63b23a5c401f9c51e220389f84911a6` |
