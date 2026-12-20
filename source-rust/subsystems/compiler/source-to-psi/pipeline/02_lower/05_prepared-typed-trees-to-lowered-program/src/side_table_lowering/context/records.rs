@@ -3,6 +3,81 @@
 use super::*;
 
 impl<'a> SideTableContext<'a> {
+    fn format_canonical_generic_arg(&self, arg: &CanonicalGenericArg) -> String {
+        use application_identity::type_identity::encoding::{atom, compound};
+        use application_identity::type_identity::vocabulary::{Label, TypeForm};
+        match arg {
+            CanonicalGenericArg::ValueIndex => {
+                compound(TypeForm::Named, [atom(Label::Name, "value_index")])
+            }
+            CanonicalGenericArg::ConstU64(value) => {
+                compound(TypeForm::Named, [atom(Label::Name, &value.to_string())])
+            }
+            CanonicalGenericArg::ConstBool(flag) => compound(
+                TypeForm::Named,
+                [atom(Label::Name, if *flag { "true" } else { "false" })],
+            ),
+            CanonicalGenericArg::Raw(raw_arg) => {
+                if let Some(arg_ty) = TypeId::new(*raw_arg)
+                    && let Some(scalar_name) = self.typed.type_pool.scalar_name(arg_ty)
+                {
+                    return compound(TypeForm::Named, [atom(Label::Name, &scalar_name)]);
+                }
+                if let Some(arg_ty) = TypeId::new(*raw_arg)
+                    && let Some(row) = self.typed.type_pool.row(arg_ty)
+                    && row.kind == TypeKind::Data
+                    && let Some(rec_id) = self.record_for_symbol(row.data_first)
+                    && let Some(rec) = self.records.get(rec_id)
+                {
+                    if rec.identity.starts_with("named(") || rec.identity.starts_with("generic(") {
+                        return rec.identity.clone();
+                    }
+                    return compound(TypeForm::Named, [atom(Label::Name, &rec.identity)]);
+                }
+                compound(TypeForm::Named, [atom(Label::Name, &format!("#{raw_arg}"))])
+            }
+            CanonicalGenericArg::GenericInstance { owner_symbol, args } => {
+                let parts = args
+                    .iter()
+                    .map(|child| self.format_canonical_generic_arg(child));
+                compound(
+                    TypeForm::Generic,
+                    std::iter::once(atom(Label::Name, &format!("sym@{owner_symbol}"))).chain(parts),
+                )
+            }
+            CanonicalGenericArg::ConformanceValue {
+                trait_symbol,
+                trait_args,
+                members,
+            } => {
+                let parts = trait_args
+                    .iter()
+                    .map(|child| self.format_canonical_generic_arg(child))
+                    .chain(members.iter().map(|(name, member)| {
+                        compound(
+                            TypeForm::Named,
+                            [atom(Label::Name, &format!("{name}={member:?}"))],
+                        )
+                    }));
+                compound(
+                    TypeForm::Generic,
+                    std::iter::once(atom(Label::Name, &format!("conf@{trait_symbol}")))
+                        .chain(parts),
+                )
+            }
+            CanonicalGenericArg::Reference { access, inner } => compound(
+                TypeForm::Reference,
+                [
+                    atom(Label::Name, &format!("acc#{access}")),
+                    self.format_canonical_generic_arg(inner),
+                ],
+            ),
+            CanonicalGenericArg::Slice(inner) => {
+                compound(TypeForm::Slice, [self.format_canonical_generic_arg(inner)])
+            }
+        }
+    }
+
     /// Both eager declarations and on-demand instantiations use the resolved
     /// owner. The spelling alone can denote unrelated data in different files.
     pub(crate) fn declare_data_record(
@@ -94,7 +169,8 @@ impl<'a> SideTableContext<'a> {
                             TypeKind::GenericInstance => {
                                 if let Some(rec_id) = self.record_for_type(arg_ty)
                                     && let Some(rec) = self.records.get(rec_id)
-                                    && rec.identity.starts_with("generic(")
+                                    && (rec.identity.starts_with("generic(")
+                                        || rec.identity.starts_with("named("))
                                 {
                                     return rec.identity.clone();
                                 }
@@ -109,6 +185,11 @@ impl<'a> SideTableContext<'a> {
                                 }
                             }
                         }
+                    }
+                    let (canonical, substituted) =
+                        self.canonicalize_generic_arg(raw_arg, spec_type_args, 0);
+                    if substituted || !matches!(canonical, CanonicalGenericArg::Raw(_)) {
+                        return self.format_canonical_generic_arg(&canonical);
                     }
                     compound(TypeForm::Named, [atom(Label::Name, &format!("#{raw_arg}"))])
                 })

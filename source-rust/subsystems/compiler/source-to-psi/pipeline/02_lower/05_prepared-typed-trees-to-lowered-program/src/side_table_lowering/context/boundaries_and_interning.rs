@@ -673,8 +673,14 @@ impl<'a> SideTableContext<'a> {
                 access: Some(access),
             }
         };
+        let multiplicity = match access {
+            StructuralAccess::SharedBorrow => StructuralMultiplicity::Unrestricted,
+            StructuralAccess::MutableBorrow
+            | StructuralAccess::WriteOnlyBorrow
+            | StructuralAccess::Owned => StructuralMultiplicity::Affine,
+        };
         for (existing_id, rec) in self.records.iter() {
-            if rec.shape == target_shape {
+            if rec.shape == target_shape && rec.multiplicity == multiplicity {
                 return existing_id;
             }
         }
@@ -688,12 +694,7 @@ impl<'a> SideTableContext<'a> {
             )
         };
         let record_id = self.records.push(RecordType {
-            multiplicity: match access {
-                StructuralAccess::SharedBorrow => StructuralMultiplicity::Unrestricted,
-                StructuralAccess::MutableBorrow
-                | StructuralAccess::WriteOnlyBorrow
-                | StructuralAccess::Owned => StructuralMultiplicity::Affine,
-            },
+            multiplicity,
             cleanup: None,
             identity,
             shape: target_shape,
