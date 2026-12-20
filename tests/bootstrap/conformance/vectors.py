@@ -1400,6 +1400,27 @@ def ocreq_multifile_cases():
             ])])
         yield label.replace("-dep-group", "-app-group"), request, expected
 
+    # A supplier can request private backing for a blocking host test.
+    # Its declared services must resolve even though no test root runs.
+    host = b"machine run() blocks? terminates? reaches |io|::Read + |io|::Write crashes? Trap;"
+    for label, operation, expected in (
+        ("local-build-dep-group-host", host, 42),
+        ("refuse-local-build-dep-group-host-unknown", host.replace(b"Write", b"Missing"), None),
+        ("refuse-local-build-dep-group-host-repeat", host.replace(b"blocks?", b"blocks? blocks?"), None),
+    ):
+        settings = (b"use checks.omg; machine build(builder:@mutable BuildPlan){"
+                    b'builder.product=BuildProduct::Package{name:"pkg"};' + named + private + b"}")
+        checks = b"use io.omg;public trait Checks{" + operation + b"}"
+        services = b"public boundary trait Read{}public boundary trait Write{}"
+        request, _ = ocreq_multi_package_request([
+            dict(name=b"pkg", lineage_payload=ws_lineage(b"pkg"), build=1, role=1,
+                 snapshots=[(2, b"build.omg", (0, settings)),
+                            (2, b"checks.omg", (0, checks)),
+                            (2, b"io.omg", (0, services))]),
+            dict(owner=2, build=2, role=2, snapshots=[(2, b"main.omg", (0, b"machine main()->u8 { 42 }"))]),
+        ], edges=[(1, 1, b"pkg", 0)], root_package=1)
+        yield label, request, expected
+
     # Refusal: executable .omg in dependency package.
     req_exec, _ = ocreq_multi_package_request(
         [

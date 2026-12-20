@@ -8,7 +8,8 @@ machine OmegaScalarCompiler::concrete_unit_signature(@mutable self, source: @[u8
 machine OmegaScalarCompiler::concrete_signature(@mutable self, source: @[u8],
     row: OmegaCallableSignatureSyntax, mutable_only: i32, supplier_test: i32) -> i32 {
     return (row.static_parameter_count == 0) && (row.callback_count == 0) && (row.predicate_count == 0) &&
-        (self.requirement_effects(source, row.first_clause, row.clause_count) >= 0) &&
+        (self.read_requirement_effects(source, row.first_clause, row.clause_count,
+            (supplier_test == 1) && (mutable_only == 0)) >= 0) &&
         (self.signature_result(source, row) > 0) &&
         (self.required_signature_parameters(source, row.first_parameter, row.parameter_count, mutable_only, supplier_test == 0) == 1);
 }
@@ -376,6 +377,14 @@ machine OmegaScalarCompiler::optional_termination(@mutable self, source: @[u8], 
 }
 
 machine OmegaScalarCompiler::requirement_effects(@mutable self, source: @[u8], first: i32, count: i32) -> i32 {
+    return self.read_requirement_effects(source, first, count, 0);
+}
+
+// A Build can validate a test operation's declared host effects without
+// installing them. The executable scalar and callback profiles still
+// require a supported effect comparison before admitting any body.
+machine OmegaScalarCompiler::read_requirement_effects(@mutable self, source: @[u8],
+    first: i32, count: i32, test_declaration: i32) -> i32 {
     transition true { true -> clauses(first, 0) }
     machine clauses(index: i32, flags: i32) {
         transition index < first + count {
@@ -387,11 +396,28 @@ machine OmegaScalarCompiler::requirement_effects(@mutable self, source: @[u8], f
         transition row.kind {
             OmegaMachineClauseKind::Reaches -> reach(index, flags, row)
             OmegaMachineClauseKind::MayCrash -> crash(index, flags, row)
+            OmegaMachineClauseKind::Blocks -> blocking(index, flags)
+            OmegaMachineClauseKind::BlocksFalse -> blocking(index, flags)
             OmegaMachineClauseKind::EventualTermination -> termination(index, flags, row)
             _ -> -1
         }
     }
+    machine blocking(index: i32, flags: i32) {
+        transition test_declaration { 1 -> add(index, flags, 8) _ -> -1 }
+    }
     machine reach(index: i32, flags: i32, row: OmegaMachineClauseSyntax) {
+        transition test_declaration {
+            1 -> service_row(index, flags)
+            _ -> scalar_reach(index, flags, row)
+        }
+    }
+    machine service_row(index: i32, flags: i32) {
+        transition self.check_reach_clause(source, -1, 1, index) {
+            1 -> add(index, flags, 16)
+            _ -> -1
+        }
+    }
+    machine scalar_reach(index: i32, flags: i32, row: OmegaMachineClauseSyntax) {
         transition self.parser.single_named_reach(row) == 1 {
             true -> ceiling(index, flags, self.parser.reach_operands[row.first_reach_operand].name)
             _ -> -1

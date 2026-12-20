@@ -36,8 +36,14 @@ to its successor. The successor imports that package through a Build-purpose
 edge. Each handoff replaces this set. D checks all supplied edges against
 executed registrations before compiling the Product. Using the same supplier
 in the Product requires a Product edge and another registration by the final
-Build. Preparing stages with service grants, staged suppliers and explicit
-provider selections still return Incomplete.
+Build. Preparing stages with service grants or provider selections and
+staged supplier packages still return Incomplete.
+
+The application Build can select concrete local providers by service
+and target. D joins the active target's declarations to complete inline
+blocks and resolves service operations by name. Ordinary implementations
+expose their own members. Boundary calls go through the selected service
+and publish its declared reach even if the body uses fewer services.
 
 Application and dependency Builds can register local Unit requirements.
 A parameterless requirement may use a forwarding adapter. Mutable fixture
@@ -53,7 +59,10 @@ adapter with that ceiling needs a service-free callback. The service
 analysis checks each selected Product implementation against its ceiling,
 including authored services and calls through helpers.
 D checks group-specific provider selections and private filesystem
-settings against the group created by that Build. Ordinary publication
+settings against the group created by that Build. A supplier may register
+a blocking test with an explicit service list. Each service must resolve
+in the requirement's file. The executable scalar and fixture callback
+profiles still require supported effect comparisons. Ordinary publication
 discards the checked test groups. It runs no tests, installs no group
 providers in the Product and grants no filesystem access.
 The smoke program
