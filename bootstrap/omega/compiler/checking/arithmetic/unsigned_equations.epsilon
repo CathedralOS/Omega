@@ -426,7 +426,8 @@ machine OmegaScalarCompiler::prove_equation(@mutable self, source: @[u8], state:
     machine fallbacks() {
         return (self.prove_equation_from_slice_sum_guards(state, before, term, result, first, count, target, guard, truth) == 1) ||
             (self.prove_stepped_equation(source, state, before, term, result, first, count, target, guard, truth) == 1) ||
-            (self.prove_incremented_equation(source, state, before, term, result, first, count, target, guard, truth) == 1);
+            (self.prove_incremented_equation(source, state, before, term, result, first, count, target, guard, truth) == 1) ||
+            (self.prove_cancelled_equation(state, term, result, first, count, target) == 1);
     }
     machine fact(slot: i32, index: i32, held: OmegaEntryBound) {
         transition held.kind {
@@ -1724,5 +1725,131 @@ machine OmegaScalarCompiler::equation_term_preserved(
                 (self.equation_term_preserved(state, before, left, depth + 1) == 1) &&
                 (self.equation_term_preserved(state, before, right, depth + 1) == 1)
         }
+    }
+}
+
+// Simplify an equation Difference term against exact unsigned additions in the call
+// arguments (e.g., (ws + slen + 1) - 1 - ws simplifies to slen). Returns the
+// simplified expression index, or -1 if unproved. Only peels exact additions.
+machine OmegaScalarCompiler::simplify_equation_diff_expr(
+    @mutable self, state: i32, term: i32, first: i32, count: i32, target: i32, depth: i32
+) -> i32 {
+    transition (term >= 0) && (depth > 0) {
+        true -> inspect(self.equation_terms[term])
+        _ -> -1
+    }
+    machine inspect(node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Parameter{slot} -> self.equation_argument(slot, first, count, target)
+            OmegaEquationTerm::Difference{hi_term, lo_term} ->
+                check_diff(self.simplify_equation_diff_expr(state, hi_term, first, count, target, depth - 1), lo_term)
+            _ -> -1
+        }
+    }
+    machine check_diff(hi_expr: i32, lo_term: i32) {
+        transition hi_expr >= 0 {
+            true -> peel_lo(hi_expr, self.equation_terms[lo_term])
+            _ -> -1
+        }
+    }
+    machine peel_lo(hi_expr: i32, lo_node: OmegaEquationTerm) {
+        transition lo_node {
+            OmegaEquationTerm::Constant{value} -> self.exact_add_peel_const(hi_expr, value, 4)
+            OmegaEquationTerm::Parameter{slot} ->
+                self.exact_add_peel_expr(hi_expr, self.equation_argument(slot, first, count, target), 4)
+            _ -> -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::exact_add_peel_const(
+    @mutable self, container: i32, value: i32, depth: i32
+) -> i32 {
+    transition (container >= 0) && (value >= 0) && (depth > 0) {
+        true -> check_kind(self.immutable_value_source(container))
+        _ -> -1
+    }
+    machine check_kind(csrc: i32) {
+        transition omega_unsigned_width(self.cell_types[98304 + csrc]) > 0 {
+            true -> dispatch(csrc)
+            _ -> -1
+        }
+    }
+    machine dispatch(csrc: i32) {
+        transition self.value_kinds[csrc] {
+            OmegaCheckedValueKind::ExactAddition -> check_bin(self.parser.binary_expressions[self.value_payloads[csrc]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[csrc].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[csrc].payload0])
+            _ -> -1
+        }
+    }
+    machine check_word(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> check_bin(row)
+            _ -> -1
+        }
+    }
+    machine check_bin(row: OmegaBinaryExpressionSyntax) {
+        transition self.interval_literal(row.right) == value {
+            true -> row.left
+            _ -> check_left(row)
+        }
+    }
+    machine check_left(row: OmegaBinaryExpressionSyntax) {
+        transition self.interval_literal(row.left) == value {
+            true -> row.right
+            _ -> -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::exact_add_peel_expr(
+    @mutable self, container: i32, target_expr: i32, depth: i32
+) -> i32 {
+    transition (container >= 0) && (target_expr >= 0) && (depth > 0) {
+        true -> check_kind(self.immutable_value_source(container))
+        _ -> -1
+    }
+    machine check_kind(csrc: i32) {
+        transition omega_unsigned_width(self.cell_types[98304 + csrc]) > 0 {
+            true -> dispatch(csrc)
+            _ -> -1
+        }
+    }
+    machine dispatch(csrc: i32) {
+        transition self.value_kinds[csrc] {
+            OmegaCheckedValueKind::ExactAddition -> check_bin(self.parser.binary_expressions[self.value_payloads[csrc]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[csrc].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[csrc].payload0])
+            _ -> -1
+        }
+    }
+    machine check_word(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> check_bin(row)
+            _ -> -1
+        }
+    }
+    machine check_bin(row: OmegaBinaryExpressionSyntax) {
+        transition self.same_scalar_expr(row.right, target_expr) == 1 {
+            true -> row.left
+            _ -> check_left(row)
+        }
+    }
+    machine check_left(row: OmegaBinaryExpressionSyntax) {
+        transition self.same_scalar_expr(row.left, target_expr) == 1 {
+            true -> row.right
+            _ -> -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::prove_cancelled_equation(
+    @mutable self, state: i32, term: i32, result: i32, first: i32, count: i32, target: i32
+) -> i32 {
+    let simplified: i32 = self.simplify_equation_diff_expr(state, term, first, count, target, 4);
+    transition (simplified >= 0) && (self.same_scalar_expr(simplified, result) == 1) {
+        true -> 1
+        _ -> 0
     }
 }

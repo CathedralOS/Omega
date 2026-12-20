@@ -1187,8 +1187,18 @@ machine OmegaScalarCompiler::wide_sum_fits_bounded(@mutable self, source: @[u8],
         transition (cond >= 0) && (self.pure_value(cond) == 1) && (self.stable_predicate(state, cond) == 1) &&
             (self.wide_sum_fits_bounded(source, state, before, left, right, width, cond, ctruth, depth - 1, 0) == 1) {
             true -> 1
+            _ -> enc_check_next(test)
+        }
+    }
+    machine enc_check_next(test: i32) {
+        transition self.enclosing_match_edges[test] {
+            0 -> entry_cap_fallback()
             _ -> enc_next(self.enclosing_match_edges[test])
         }
+    }
+    machine entry_cap_fallback() {
+        return (self.prove_add_under_entry_cap(state, before, left, right, width, guard, truth) == 1) ||
+            (self.prove_add_under_entry_cap(state, before, right, left, width, guard, truth) == 1);
     }
 }
 
@@ -4946,5 +4956,153 @@ machine OmegaScalarCompiler::latest_assigned_place_upper(
             true -> next(base, cursor - 1, active_edge)
             _ -> OmegaWordUpper::Unbounded
         }
+    }
+}
+
+// Prove base + idx fits in width when idx <= cap via a preserved entry order
+// bound (plain parameter or record field) and active/enclosing guard implies
+// cap <= limit - base with limit fitting in width.
+machine OmegaScalarCompiler::prove_add_under_entry_cap(
+    @mutable self, state: i32, before: i32, base: i32, idx: i32, width: i32, guard: i32, truth: i32
+) -> i32 {
+    let idx_slot: i32 = self.sum_operand(state, idx);
+    let ubase: i32 = self.unwrap_unchanged_local_place(state, before, base);
+    transition (idx_slot >= 0) && (self.preserve_entry_place(state, before, idx_slot, 0) == 1) {
+        true -> scan(idx_slot, ubase, 0)
+        _ -> 0
+    }
+    machine scan(islt: i32, ub: i32, bidx: i32) {
+        transition bidx < self.bound_count[state] {
+            true -> inspect(islt, ub, bidx, self.entry_bounds[self.bound_first[state] + bidx])
+            _ -> 0
+        }
+    }
+    machine inspect(islt: i32, ub: i32, bidx: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::StrictOrder -> check_row(islt, ub, bidx, row)
+            OmegaEntryBoundKind::InclusiveOrder -> check_row(islt, ub, bidx, row)
+            OmegaEntryBoundKind::EqualOrder -> check_row(islt, ub, bidx, row)
+            _ -> scan(islt, ub, bidx + 1)
+        }
+    }
+    machine check_row(islt: i32, ub: i32, bidx: i32, row: OmegaEntryBound) {
+        transition (row.root == islt) && (row.offset == 0) && (row.field < 0) &&
+            (row.right >= 0) && (self.preserve_entry_place(state, before, row.right, row.right_offset) == 1) {
+            true -> try_active(islt, ub, bidx, row.right, row.right_offset, row.right_field)
+            _ -> scan(islt, ub, bidx + 1)
+        }
+    }
+    machine try_active(islt: i32, ub: i32, bidx: i32, c_root: i32, c_off: i32, c_fld: i32) {
+        transition (guard >= 0) &&
+            (self.guard_diff_for_cap_cell(state, ub, c_root, c_off, c_fld, width, guard, truth, 8) == 1) {
+            true -> 1
+            _ -> try_enc(islt, ub, bidx, c_root, c_off, c_fld)
+        }
+    }
+    machine try_enc(islt: i32, ub: i32, bidx: i32, c_root: i32, c_off: i32, c_fld: i32) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> enc_next(islt, ub, bidx, c_root, c_off, c_fld, body.first_statement,
+                self.enclosing_match_edges[body.first_statement + before])
+            _ -> scan(islt, ub, bidx + 1)
+        }
+    }
+    machine enc_next(islt: i32, ub: i32, bidx: i32, c_root: i32, c_off: i32, c_fld: i32, fstmt: i32, edge: i32) {
+        transition edge > 0 {
+            true -> enc_test(islt, ub, bidx, c_root, c_off, c_fld, fstmt, edge - 1, 1)
+            _ -> enc_neg(islt, ub, bidx, c_root, c_off, c_fld, fstmt, edge)
+        }
+    }
+    machine enc_neg(islt: i32, ub: i32, bidx: i32, c_root: i32, c_off: i32, c_fld: i32, fstmt: i32, edge: i32) {
+        transition edge < 0 {
+            true -> enc_test(islt, ub, bidx, c_root, c_off, c_fld, fstmt, -1 - edge, 0)
+            _ -> scan(islt, ub, bidx + 1)
+        }
+    }
+    machine enc_test(islt: i32, ub: i32, bidx: i32, c_root: i32, c_off: i32, c_fld: i32, fstmt: i32, test: i32, ctruth: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) &&
+            (self.expr_unchanged_between(state, test - fstmt, before, cond) == 1) &&
+            (self.guard_diff_for_cap_cell(state, ub, c_root, c_off, c_fld, width, cond, ctruth, 8) == 1) {
+            true -> 1
+            _ -> enc_next(islt, ub, bidx, c_root, c_off, c_fld, fstmt, self.enclosing_match_edges[test])
+        }
+    }
+}
+
+machine OmegaScalarCompiler::guard_diff_for_cap_cell(
+    @mutable self, state: i32, ubase: i32, c_root: i32, c_off: i32, c_fld: i32,
+    width: i32, g: i32, t: i32, depth: i32
+) -> i32 {
+    transition (g >= 0) && (depth > 0) {
+        true -> gkind()
+        _ -> 0
+    }
+    machine gkind() {
+        transition self.value_kinds[g] {
+            OmegaCheckedValueKind::LogicalNot ->
+                self.guard_diff_for_cap_cell(state, ubase, c_root, c_off, c_fld, width,
+                    self.parser.unary_expressions[self.parser.expressions[g].payload0].operand, 1 - t, depth - 1)
+            OmegaCheckedValueKind::BooleanBinary -> gbin(self.parser.binary_expressions[self.parser.expressions[g].payload0])
+            _ -> 0
+        }
+    }
+    machine gbin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> (t == 1) &&
+                ((self.guard_diff_for_cap_cell(state, ubase, c_root, c_off, c_fld, width, row.left, 1, depth - 1) == 1) ||
+                 (self.guard_diff_for_cap_cell(state, ubase, c_root, c_off, c_fld, width, row.right, 1, depth - 1) == 1))
+            OmegaBinaryOperatorKind::Or -> (t == 0) &&
+                ((self.guard_diff_for_cap_cell(state, ubase, c_root, c_off, c_fld, width, row.left, 0, depth - 1) == 1) ||
+                 (self.guard_diff_for_cap_cell(state, ubase, c_root, c_off, c_fld, width, row.right, 0, depth - 1) == 1))
+            OmegaBinaryOperatorKind::LessEqual -> gcmp(row.left, row.right, t == 1, row.right, row.left, t == 0)
+            OmegaBinaryOperatorKind::Less -> gcmp(row.left, row.right, t == 1, row.right, row.left, t == 0)
+            OmegaBinaryOperatorKind::GreaterEqual -> gcmp(row.right, row.left, t == 1, row.left, row.right, t == 0)
+            OmegaBinaryOperatorKind::Greater -> gcmp(row.right, row.left, t == 1, row.left, row.right, t == 0)
+            _ -> 0
+        }
+    }
+    machine gcmp(lo1: i32, hi1: i32, ok1: i32, lo2: i32, hi2: i32, ok2: i32) {
+        transition ok1 == 1 {
+            true -> check_cap(lo1, hi1)
+            _ -> check_cap2(ok2, lo2, hi2)
+        }
+    }
+    machine check_cap2(ok: i32, lo: i32, hi: i32) {
+        transition ok == 1 {
+            true -> check_cap(lo, hi)
+            _ -> 0
+        }
+    }
+    machine check_cap(lo: i32, hi: i32) {
+        transition self.value_kinds[lo] {
+            OmegaCheckedValueKind::Place -> check_cap_place(lo, hi)
+            _ -> 0
+        }
+    }
+    machine check_cap_place(lo: i32, hi: i32) {
+        transition (self.place_roots[lo] == c_root) && (self.place_offsets[lo] == c_off) &&
+            (self.place_fields[lo] == c_fld) {
+            true -> check_diff(self.immutable_value_source(hi))
+            _ -> 0
+        }
+    }
+    machine check_diff(d: i32) {
+        transition self.value_kinds[d] {
+            OmegaCheckedValueKind::ExactSubtraction -> check_sub(self.parser.binary_expressions[self.value_payloads[d]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[d].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_word(self.parser.binary_expressions[self.parser.expressions[d].payload0])
+            _ -> 0
+        }
+    }
+    machine check_word(srow: OmegaBinaryExpressionSyntax) {
+        transition srow.operator {
+            OmegaBinaryOperatorKind::Subtract -> check_sub(srow)
+            _ -> 0
+        }
+    }
+    machine check_sub(srow: OmegaBinaryExpressionSyntax) {
+        let lw: i32 = omega_unsigned_width(self.cell_types[98304 + srow.left]);
+        return (lw > 0) && (lw <= width) && (self.same_unsigned_or_place(srow.right, ubase) == 1);
     }
 }
