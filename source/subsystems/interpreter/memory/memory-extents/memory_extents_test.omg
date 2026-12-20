@@ -139,7 +139,17 @@ public machine test_activation_claims_external_loans_and_ordering_events()
     let mrg: |lc|::ClaimLedgerOpResult = |lc|::ledger_merge_claims(@mutable live[..], spl.new_len, spl.next_id, spl.id_a, spl.id_b);
     assert_true(mrg.status == |lc|::LC_OK && mrg.new_len == 1u64);
     assert_true(live[0u64].bound == 64u64 && live[0u64].committed == 40u64);
-    let rel: |lc|::ClaimLedgerOpResult = |lc|::ledger_release(@live[..], mrg.new_len, mrg.next_id, mrg.id_a);
+
+    // Splitting a buried (non-newest) claim while a newer claim stays live must fail LIFO.
+    let est_second: |lc|::ClaimLedgerOpResult = |lc|::ledger_establish(@mutable live[..], mrg.new_len, mrg.next_id, 2u64, 0u64, 32u64, 8u64, 20u64);
+    assert_true(est_second.status == |lc|::LC_OK && est_second.new_len == 2u64);
+    let buried_split: |lc|::ClaimLedgerOpResult = |lc|::ledger_split_claim(@mutable live[..], est_second.new_len, est_second.next_id, mrg.id_a, 16u64, 24u64);
+    assert_true(buried_split.status == |lc|::LC_ERR_NOT_NEWEST && buried_split.new_len == 2u64);
+    assert_true(live[0u64].id == mrg.id_a && live[1u64].id == est_second.id_a);
+    let rel_second: |lc|::ClaimLedgerOpResult = |lc|::ledger_release(@live[..], est_second.new_len, est_second.next_id, est_second.id_a);
+    assert_true(rel_second.status == |lc|::LC_OK && rel_second.new_len == 1u64);
+
+    let rel: |lc|::ClaimLedgerOpResult = |lc|::ledger_release(@live[..], rel_second.new_len, rel_second.next_id, mrg.id_a);
     assert_true(rel.status == |lc|::LC_OK && rel.new_len == 0u64);
 
     // External loan start + completion obligations.

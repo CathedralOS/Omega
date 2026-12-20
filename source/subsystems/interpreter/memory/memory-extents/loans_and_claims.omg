@@ -333,23 +333,7 @@ public machine ledger_release(
     }
 }
 
-machine shift_claims_left_loop(
-    live: @mutable [ActivationClaim],
-    pos: u64,
-    end_len: u64
-)
-    requires pos <= end_len && end_len <= live.length
-    terminates by end_len - pos {
-    transition (end_len == 0u64 || pos >= end_len - 1u64) {
-        true -> {},
-        false -> {
-            live[pos] = live[pos + 1u64];
-            shift_claims_left_loop(live, pos + 1u64, end_len)
-        }
-    }
-}
-
-// Mirrors `ActivationClaimLedger::split_claim`.
+// Mirrors `ActivationClaimLedger::split_claim` (strict LIFO: only the newest live claim may split).
 public machine ledger_split_claim(
     live: @mutable [ActivationClaim],
     live_len: u64,
@@ -370,68 +354,79 @@ public machine ledger_split_claim(
                 id_b: 0u64
             },
         false -> {
-            let claim: ActivationClaim = live[lookup.index];
-            let c_comm: u64 = claim.committed;
-            let c_bound: u64 = claim.bound;
-            transition (committed_at == 0u64 || committed_at >= c_comm || bound_at == 0u64 || bound_at >= c_bound) {
+            transition (lookup.index + 1u64 != live_len) {
                 true -> ClaimLedgerOpResult {
-                        status: LC_ERR_INVALID_SPLIT,
+                        status: LC_ERR_NOT_NEWEST,
                         new_len: live_len,
                         next_id: next_id,
                         id_a: 0u64,
                         id_b: 0u64
                     },
                 false -> {
-                    let rem_comm: u64 = c_comm - committed_at;
-                    let rem_bound: u64 = c_bound - bound_at;
-                    transition (committed_at > bound_at || rem_comm > rem_bound) {
+                    let claim: ActivationClaim = live[lookup.index];
+                    let c_comm: u64 = claim.committed;
+                    let c_bound: u64 = claim.bound;
+                    transition (committed_at == 0u64 || committed_at >= c_comm || bound_at == 0u64 || bound_at >= c_bound) {
                         true -> ClaimLedgerOpResult {
-                                status: LC_ERR_COMMITTED_EXCEEDS_BOUND,
+                                status: LC_ERR_INVALID_SPLIT,
                                 new_len: live_len,
                                 next_id: next_id,
                                 id_a: 0u64,
                                 id_b: 0u64
                             },
                         false -> {
-                            transition (live_len >= live.length || next_id > |ext|::U64_MAX_VALUE - 2u64 || claim.lineage_path.depth >= 64u64) {
-                                true -> ClaimLedgerOpResult {
-                                        status: LC_ERR_CAPACITY,
+                            let rem_comm: u64 = c_comm - committed_at;
+                            let rem_bound: u64 = c_bound - bound_at;
+                            transition (committed_at > bound_at || rem_comm > rem_bound) {
+                                true ->
+                                    ClaimLedgerOpResult {
+                                        status: LC_ERR_COMMITTED_EXCEEDS_BOUND,
                                         new_len: live_len,
                                         next_id: next_id,
                                         id_a: 0u64,
                                         id_b: 0u64
                                     },
                                 false -> {
-                                    shift_claims_left_loop(live, lookup.index, live_len);
-                                    let lower_id: u64 = next_id + 1u64;
-                                    let upper_id: u64 = next_id + 2u64;
-                                    let lower_idx: u64 = live_len - 1u64;
-                                    live[lower_idx] = ActivationClaim {
-                                        id: lower_id,
-                                        site_id: claim.site_id,
-                                        branch_id: claim.branch_id,
-                                        bound: bound_at,
-                                        alignment: claim.alignment,
-                                        committed: committed_at,
-                                        lineage_root: claim.lineage_root,
-                                        lineage_path: |ext|::split_path_push(claim.lineage_path, |ext|::BRANCH_LOWER)
-                                    };
-                                    live[live_len] = ActivationClaim {
-                                        id: upper_id,
-                                        site_id: claim.site_id,
-                                        branch_id: claim.branch_id,
-                                        bound: rem_bound,
-                                        alignment: claim.alignment,
-                                        committed: rem_comm,
-                                        lineage_root: claim.lineage_root,
-                                        lineage_path: |ext|::split_path_push(claim.lineage_path, |ext|::BRANCH_UPPER)
-                                    };
-                                    ClaimLedgerOpResult {
-                                        status: LC_OK,
-                                        new_len: live_len + 1u64,
-                                        next_id: upper_id,
-                                        id_a: lower_id,
-                                        id_b: upper_id
+                                    transition (live_len >= live.length || next_id > |ext|::U64_MAX_VALUE - 2u64 || claim.lineage_path.depth >= 64u64) {
+                                        true -> ClaimLedgerOpResult {
+                                                status: LC_ERR_CAPACITY,
+                                                new_len: live_len,
+                                                next_id: next_id,
+                                                id_a: 0u64,
+                                                id_b: 0u64
+                                            },
+                                        false -> {
+                                            let lower_id: u64 = next_id + 1u64;
+                                            let upper_id: u64 = next_id + 2u64;
+                                            let lower_idx: u64 = live_len - 1u64;
+                                            live[lower_idx] = ActivationClaim {
+                                                id: lower_id,
+                                                site_id: claim.site_id,
+                                                branch_id: claim.branch_id,
+                                                bound: bound_at,
+                                                alignment: claim.alignment,
+                                                committed: committed_at,
+                                                lineage_root: claim.lineage_root,
+                                                lineage_path: |ext|::split_path_push(claim.lineage_path, |ext|::BRANCH_LOWER)
+                                            };
+                                            live[live_len] = ActivationClaim {
+                                                id: upper_id,
+                                                site_id: claim.site_id,
+                                                branch_id: claim.branch_id,
+                                                bound: rem_bound,
+                                                alignment: claim.alignment,
+                                                committed: rem_comm,
+                                                lineage_root: claim.lineage_root,
+                                                lineage_path: |ext|::split_path_push(claim.lineage_path, |ext|::BRANCH_UPPER)
+                                            };
+                                            ClaimLedgerOpResult {
+                                                status: LC_OK,
+                                                new_len: live_len + 1u64,
+                                                next_id: upper_id,
+                                                id_a: lower_id,
+                                                id_b: upper_id
+                                            }
+                                        }
                                     }
                                 }
                             }
