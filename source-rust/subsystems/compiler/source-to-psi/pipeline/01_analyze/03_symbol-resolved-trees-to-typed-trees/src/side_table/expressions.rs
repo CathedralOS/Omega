@@ -1300,6 +1300,35 @@ impl<'input> SideTableTyper<'input> {
         None
     }
 
+    /// Select the type used to check an unannotated record literal's fields.
+    /// A case takes its destination from the enclosing data declaration.
+    fn record_destination(
+        &mut self,
+        literal: &syntax_trees::expression::TableStructLiteral,
+        constructor: SymbolId,
+        variant: Option<(u32, &str)>,
+        expected: Option<TypeId>,
+    ) -> TypeId {
+        let owner = variant.map_or(constructor.raw(), |(owner, _)| owner);
+        if let Some(expected) = expected {
+            let candidate = self
+                .unwrap_layout_storage_value_type(expected)
+                .unwrap_or(expected);
+            if let Some(row) = self.typed.type_pool.row(candidate)
+                && row.data_first == owner
+                && (row.kind == TypeKind::GenericInstance
+                    || (variant.is_some() && row.kind == TypeKind::Data))
+            {
+                return candidate;
+            }
+        }
+        let inferred = match variant {
+            Some((_, case)) => self.infer_locator_literal(owner, case, literal),
+            None => self.symbol_type(constructor),
+        };
+        inferred.unwrap_or_else(|| self.typed.type_pool.intern_data(owner))
+    }
+
     /// Close the three const indices on the installed external binding types.
     /// An unused byte coordinate has zero width. The selected variant still
     /// undergoes ordinary field typing and the host checks the exact layout.
@@ -2222,47 +2251,13 @@ impl<'input> SideTableTyper<'input> {
                 let variant = self
                     .resolved_variant(handle)
                     .map(|entry| (entry.owner_symbol, entry.variant_name));
-                let variant_name = variant.as_ref().map(|(_, name)| *name);
-                let variant_owner_symbol = variant.as_ref().map(|(owner, _)| *owner);
-
+                let variant_name = variant.map(|(_, name)| name);
                 let nominal_type = if struct_literal.application_type.is_valid() {
                     self.lower_type_reference(struct_literal.application_type, span)
-                } else if let Some(owner_sym) = variant_owner_symbol {
-                    expected_type
-                        .and_then(|exp| {
-                            let candidate =
-                                self.unwrap_layout_storage_value_type(exp).unwrap_or(exp);
-                            self.typed
-                                .type_pool
-                                .row(candidate)
-                                .is_some_and(|row| {
-                                    matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
-                                        && row.data_first == owner_sym
-                                })
-                                .then_some(candidate)
-                        })
-                        .or_else(|| {
-                            self.infer_locator_literal(owner_sym, variant_name?, struct_literal)
-                        })
-                        .or_else(|| Some(self.typed.type_pool.intern_data(owner_sym)))
-                } else if let Some(symbol) = constructor {
-                    expected_type
-                        .and_then(|exp| {
-                            let candidate =
-                                self.unwrap_layout_storage_value_type(exp).unwrap_or(exp);
-                            self.typed
-                                .type_pool
-                                .row(candidate)
-                                .is_some_and(|row| {
-                                    row.kind == TypeKind::GenericInstance
-                                        && row.data_first == symbol.raw()
-                                })
-                                .then_some(candidate)
-                        })
-                        .or_else(|| self.symbol_type(symbol))
-                        .or_else(|| Some(self.typed.type_pool.intern_data(symbol.raw())))
                 } else {
-                    None
+                    constructor.map(|symbol| {
+                        self.record_destination(struct_literal, symbol, variant, expected_type)
+                    })
                 };
 
                 let field_lookup_type =
@@ -2272,15 +2267,14 @@ impl<'input> SideTableTyper<'input> {
                     .map(|row| match row.kind {
                         TypeKind::Data => (Some(row.data_first), Vec::new()),
                         TypeKind::GenericInstance => {
-                            let type_args = self
+                            let arguments = self
                                 .typed
                                 .type_pool
-                                .arguments_slice(row.data_second, row.data_third)
-                                .to_vec();
+                                .arguments_slice(row.data_second, row.data_third);
                             let bindings = generic_bindings_for_owner(
                                 &self.generic_params,
                                 row.data_first,
-                                &type_args,
+                                arguments,
                             );
                             (Some(row.data_first), bindings)
                         }
