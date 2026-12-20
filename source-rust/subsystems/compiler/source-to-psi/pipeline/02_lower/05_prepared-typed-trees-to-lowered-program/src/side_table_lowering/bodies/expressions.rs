@@ -838,9 +838,65 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     });
                 }
                 // 4. Machine value reference (`f` passed/stored as a callable value).
-                let result_type = expected
-                    .filter(|ty| matches!(ty, ValueType::Scalar(ScalarType::Callable(_), _)))
-                    .or(result_type);
+                // Prefer the expected contract when concrete, but preserve the machine's own
+                // concrete signature when the expected contract mentions an uninstantiated hidden
+                // package witness so package construction can infer the witness from the machine.
+                let expected_has_package_witness = expected.is_some_and(|ty| {
+                    let ValueType::Scalar(ScalarType::Callable(contract_id), _) = ty else {
+                        return false;
+                    };
+                    if self.context.package_schemas.is_empty() {
+                        return false;
+                    }
+                    let Some(contract) = self.context.callables.contracts.get(contract_id) else {
+                        return false;
+                    };
+                    let is_witness_record =
+                        |rec_id: semantic_vocabulary::StructuralTypeId| -> bool {
+                        let direct = self
+                            .context
+                            .package_schemas
+                            .iter()
+                            .any(|schema| schema.witnesses.contains(&rec_id));
+                        if direct {
+                            return true;
+                        }
+                        let Some(row) = self.context.records.get(rec_id) else {
+                            return false;
+                        };
+                        if let StorageShape::Reference { referent, .. } = row.shape
+                            && self
+                                .context
+                                .package_schemas
+                                .iter()
+                                .any(|schema| schema.witnesses.contains(&referent))
+                        {
+                            return true;
+                        }
+                        self.context.package_schemas.iter().any(|schema| {
+                            schema.witnesses.iter().any(|&w| {
+                                self.context
+                                    .records
+                                    .get(w)
+                                    .is_some_and(|wrow| !wrow.identity.is_empty() && row.identity.contains(&wrow.identity))
+                            })
+                        })
+                    };
+                    contract
+                        .signature
+                        .parameters
+                        .iter()
+                        .chain(contract.signature.result.iter())
+                        .any(|vt| matches!(vt, ValueType::Record(rec_id, ..) if is_witness_record(*rec_id)))
+                });
+                let result_type = if expected_has_package_witness {
+                    result_type.or(expected
+                        .filter(|ty| matches!(ty, ValueType::Scalar(ScalarType::Callable(_), _))))
+                } else {
+                    expected
+                        .filter(|ty| matches!(ty, ValueType::Scalar(ScalarType::Callable(_), _)))
+                        .or(result_type)
+                };
                 if let Some(ValueType::Scalar(ScalarType::Callable(contract_id), _)) = result_type {
                     let target_machine = self
                         .active_spec
