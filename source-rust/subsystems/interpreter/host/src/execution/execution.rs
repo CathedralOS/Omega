@@ -381,9 +381,6 @@ fn execute_installed_with_analysis_mode<'program>(
         .entry_installed(&installation)
         .map_err(TerminalRuntimeError::Requirements)?;
     if let Some(selected) = cohort_entry {
-        // A shared image retains the other tests' exit sites. Installation
-        // checks each one against this invocation's own isolated domain.
-        installation.require_all_exit_sites();
         if installed_entry.machine != selected {
             return Err(TerminalRuntimeError::InvalidProvision(
                 "installed cohort entry disagrees with the selected test entry",
@@ -397,6 +394,10 @@ fn execute_installed_with_analysis_mode<'program>(
             "runtime provisions name another installed executable entry",
         ));
     }
+    // Synchronization checks the whole image. Even a standalone entry can
+    // retain an exit in an unused provider. Resolve every site before asking
+    // this invocation's isolated domain to admit the public requirements.
+    installation.require_all_exit_sites();
     let scalar_admission = request
         .provisions
         .and_then(|provisions| provisions.scalar_applications());

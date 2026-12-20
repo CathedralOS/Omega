@@ -69,6 +69,25 @@ fn the_exit_ends_the_process_with_the_operand_written() {
     exits_with(5, run("exit-other-operand", &other));
 }
 
+#[test]
+fn an_unused_exit_does_not_prevent_a_standalone_entry_from_returning() {
+    let returning = r#"use {omega}/language/core/process/process_exit.omg as process;
+
+public machine quit() reaches |process|::ProcessExit {
+    |process|::ProcessExit::exit_process(9);
+}
+
+public machine main() {}
+"#;
+    exits_with(0, run("exit-unused", returning));
+
+    let exiting = returning.replace(
+        "main() {}",
+        "main() reaches |process|::ProcessExit { quit(); }",
+    );
+    exits_with(9, run("exit-called", &exiting));
+}
+
 /// Nothing after a grouped exit statement runs: `quit` would return 7, and
 /// the process instead ends with the 4 passed to the exit.
 #[test]
