@@ -128,6 +128,46 @@ machine expected_leaves_valid_and_sorted_slice_loop(
     }
 }
 
+machine advance_leaf_below_loop(
+    leaves: @[ExpectedLeaf],
+    leaf_idx: u64,
+    target: u64
+) -> u64
+    requires leaf_idx <= leaves.length
+    ensures result >= leaf_idx && result <= leaves.length
+    terminates by leaves.length - leaf_idx {
+    transition (leaf_idx >= leaves.length) {
+        true -> leaves.length,
+        false -> {
+            transition (leaves[leaf_idx].path_id < target) {
+                true -> advance_leaf_below_loop(leaves, leaf_idx + 1u64, target),
+                false -> leaf_idx
+            }
+        }
+    }
+}
+
+machine expected_dirs_and_leaves_disjoint_loop(
+    dirs: @[u64],
+    leaves: @[ExpectedLeaf],
+    dir_idx: u64,
+    leaf_idx: u64
+) -> bool
+    requires dir_idx <= dirs.length && leaf_idx <= leaves.length
+    terminates by dirs.length - dir_idx {
+    transition (dir_idx >= dirs.length || leaf_idx >= leaves.length) {
+        true -> true,
+        false -> {
+            let d: u64 = dirs[dir_idx];
+            let next_leaf: u64 = advance_leaf_below_loop(leaves, leaf_idx, d);
+            transition (next_leaf < leaves.length && leaves[next_leaf].path_id == d) {
+                true -> false,
+                false -> expected_dirs_and_leaves_disjoint_loop(dirs, leaves, dir_idx + 1u64, next_leaf)
+            }
+        }
+    }
+}
+
 machine check_dest_components_slice_loop(
     kinds: @[u64],
     idx: u64
@@ -148,7 +188,10 @@ machine check_dest_components_slice_loop(
 public machine check_git_destination_components_slice(
     kinds: @[u64]
 ) -> bool {
-    check_dest_components_slice_loop(kinds, 0u64)
+    transition (kinds.length == 0u64) {
+        true -> false,
+        false -> check_dest_components_slice_loop(kinds, 0u64)
+    }
 }
 
 public machine check_git_destination_components(
@@ -494,7 +537,8 @@ public machine verify_captured_snapshot_shape_with_cursor_in_slice(
                 dir_path_clones: 0u64
             },
         false -> {
-            transition (!expected_dirs_strictly_ascending_slice(expected_dirs) || !expected_leaves_valid_and_sorted_slice_loop(expected_leaves, 0u64)) {
+            transition (!expected_dirs_strictly_ascending_slice(expected_dirs) || !expected_leaves_valid_and_sorted_slice_loop(expected_leaves, 0u64)
+                    || !expected_dirs_and_leaves_disjoint_loop(expected_dirs, expected_leaves, 0u64, 0u64)) {
                 true ->
                     CursorShapeOutcome {
                         status: SHAPE_ERR_INVALID_INPUT,

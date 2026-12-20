@@ -306,10 +306,11 @@ fn verify_git_destination_containment(entries: &[GitTreeEntry]) -> Result<(), So
 }
 
 fn verify_git_destination_relative(entry: &GitTreeEntry) -> Result<(), SourceResolveError> {
-    if entry
-        .relative_path
-        .components()
-        .any(|component| !matches!(component, std::path::Component::Normal(_)))
+    if entry.relative_path.as_os_str().is_empty()
+        || entry
+            .relative_path
+            .components()
+            .any(|component| !matches!(component, std::path::Component::Normal(_)))
     {
         return Err(git_tree_invalid(
             &entry.relative_bytes,
@@ -483,10 +484,43 @@ fn verify_captured_git_snapshot_shape(
         if !expected_directories.is_sorted() {
             expected_directories.sort_unstable();
         }
-        expected_directories.dedup();
+        if let Some(pair) = expected_directories
+            .windows(2)
+            .find(|pair| pair[0] == pair[1])
+        {
+            return Err(git_tree_invalid(
+                pair[1],
+                "expected Git tree contains duplicate directory paths",
+            ));
+        }
     }
-    if expected_leaves.len() > 1 && !expected_leaves.is_sorted_by_key(|(path, _)| *path) {
-        expected_leaves.sort_unstable_by_key(|(path, _)| *path);
+    if !expected_leaves.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+        if !expected_leaves.is_sorted_by_key(|(path, _)| *path) {
+            expected_leaves.sort_unstable_by_key(|(path, _)| *path);
+        }
+        if let Some(pair) = expected_leaves
+            .windows(2)
+            .find(|pair| pair[0].0 == pair[1].0)
+        {
+            return Err(git_tree_invalid(
+                pair[1].0,
+                "expected Git tree contains duplicate leaf paths",
+            ));
+        }
+    }
+    let mut dir_index = 0usize;
+    let mut leaf_index = 0usize;
+    while dir_index < expected_directories.len() && leaf_index < expected_leaves.len() {
+        match expected_directories[dir_index].cmp(expected_leaves[leaf_index].0) {
+            std::cmp::Ordering::Equal => {
+                return Err(git_tree_invalid(
+                    expected_directories[dir_index],
+                    "expected Git tree declares the same path as both directory and leaf",
+                ));
+            }
+            std::cmp::Ordering::Less => dir_index += 1,
+            std::cmp::Ordering::Greater => leaf_index += 1,
+        }
     }
     let mut seen_directories = vec![false; expected_directories.len()];
     let mut matched_directories = 0usize;
@@ -694,6 +728,86 @@ mod tests {
         // Missing entry is refused.
         assert!(
             verify_captured_git_snapshot_shape(Path::new("/snap"), &sorted_captured[..4], &entries)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn destination_relative_rejects_empty_path_and_shape_rejects_expected_collisions() {
+        let empty_entry = git_entry("", GitTreeEntryKind::Tree);
+        assert!(verify_git_destination_relative(&empty_entry).is_err());
+
+        // Duplicate expected directory path is rejected.
+        let dup_dirs = vec![
+            git_entry("dir", GitTreeEntryKind::Tree),
+            git_entry("dir", GitTreeEntryKind::Tree),
+        ];
+        let cap_dir = vec![captured_entry("dir", CapturedLocalEntryKind::Directory)];
+        assert!(
+            verify_captured_git_snapshot_shape(Path::new("/snap"), &cap_dir, &dup_dirs).is_err()
+        );
+
+        // Duplicate expected leaf path is rejected even if captured also duplicates it.
+        let dup_leaves = vec![
+            git_entry(
+                "file.omg",
+                GitTreeEntryKind::File {
+                    executable: false,
+                    bytes: GitBlobBytes::empty(),
+                },
+            ),
+            git_entry(
+                "file.omg",
+                GitTreeEntryKind::File {
+                    executable: false,
+                    bytes: GitBlobBytes::empty(),
+                },
+            ),
+        ];
+        let cap_dup_leaves = vec![
+            captured_entry(
+                "file.omg",
+                CapturedLocalEntryKind::File {
+                    executable: false,
+                    bytes: Vec::new().into(),
+                },
+            ),
+            captured_entry(
+                "file.omg",
+                CapturedLocalEntryKind::File {
+                    executable: false,
+                    bytes: Vec::new().into(),
+                },
+            ),
+        ];
+        assert!(
+            verify_captured_git_snapshot_shape(Path::new("/snap"), &cap_dup_leaves, &dup_leaves)
+                .is_err()
+        );
+
+        // Overlapping directory and leaf path is rejected even if captured contains both.
+        let overlapping = vec![
+            git_entry("collide", GitTreeEntryKind::Tree),
+            git_entry(
+                "collide",
+                GitTreeEntryKind::File {
+                    executable: false,
+                    bytes: GitBlobBytes::empty(),
+                },
+            ),
+        ];
+        let cap_overlapping = vec![
+            captured_entry("collide", CapturedLocalEntryKind::Directory),
+            captured_entry(
+                "collide",
+                CapturedLocalEntryKind::File {
+                    executable: false,
+                    bytes: Vec::new().into(),
+                },
+            ),
+        ];
+        assert!(
+            verify_captured_git_snapshot_shape(Path::new("/snap"), &cap_overlapping, &overlapping)
                 .is_err()
         );
     }
