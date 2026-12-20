@@ -901,14 +901,28 @@ pub(crate) fn lower_declarations_and_signatures(
                     .any(|&sh| has_math_fact(syntax.items.state(sh).contracts)))
     };
 
+    // Declaration products can span several user files. An explicitly
+    // selected proof remains an obligation regardless of capture order.
+    let selected_law = |context: &SideTableContext<'_>, decl: &Machine| {
+        declaration_roots
+            && extra_root_symbols.iter().any(|&symbol| {
+                context
+                    .machine_source_for_symbol(symbol)
+                    .and_then(|source| context.machine_decl(source))
+                    .is_some_and(|root| root.name.source_span() == decl.name.source_span())
+            })
+            && super::structural_laws::law_carrier(context, decl).is_some()
+    };
     let is_imported_proof_machine = |context: &SideTableContext<'_>, decl: &Machine| -> bool {
         !skipped_data_symbols.is_empty()
             && has_multiple_sources
             && Some(decl.name.source_span().source_id) != primary_source_id
             && machine_references_skipped_data(context, decl, &skipped_data_symbols)
+            && !selected_law(context, decl)
     };
 
     // Proof steps are checked in the enclosing law's scope, with the actual
+
     // arguments of the transition. They have no independent runtime signature.
     let mut proof_steps = Vec::new();
     if skipped_proof_data || !context.indexed.records.is_empty() {
@@ -961,7 +975,8 @@ pub(crate) fn lower_declarations_and_signatures(
             if let Some(decl) = context.machine_decl(source) {
                 if is_imported_proof_machine(context, decl)
                     || (entry_specialization != Some(spec_id)
-                        && is_quotient_proof_machine(context, decl))
+                        && is_quotient_proof_machine(context, decl)
+                        && !selected_law(context, decl))
                 {
                     if !context
                         .erased_private_machines
