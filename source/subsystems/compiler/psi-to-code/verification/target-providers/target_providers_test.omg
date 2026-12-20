@@ -2169,6 +2169,128 @@ public machine test_target_providers_fail_closed_guards(
         @mutable pre_cnt
     );
     require_true(st_second_fail == |comp|::COMP_ERR_FOLDED_REQ_ABSENT && pre_cnt == 0u64);
+
+    // 10. resolve_service_entry_identity, derive_provider_realization_inventory, and matching_folded_constant_dependencies
+    //     fail closed with COMP_ERR_INVALID_SPAN on out-of-bounds service, schema, receiver, and plan row spans.
+    let one_svc: [|comp|::ServiceDeclSpec; 1] = [|comp|::ServiceDeclSpec { service_id: 50u64, identity_id: 500u64 }];
+    let one_rec: [|si|::ReceiverApplicationSpec; 1] = [|si|::ReceiverApplicationSpec { application_id: 500u64, trait_name_id: 501u64, has_trait_package: false, trait_package_key: |si|::digest_zero(), arg_count: 0u64, lifetime_arg_count: 0u64, req_start: 0u64, req_len: 0u64 }];
+    let good_schema: [|comp|::ServiceSchemaEntry; 1] = [|comp|::ServiceSchemaEntry { schema_declaration_id: 1u64, schema_application_id: 500u64, application_id: 500u64, trait_name_id: 501u64, has_trait_package: false, trait_package_key: |si|::digest_zero(), surface_digest: |si|::digest_zero(), receivers_start: 0u64, receivers_len: 1u64 }];
+    let bad_rec_start_schema: [|comp|::ServiceSchemaEntry; 1] = [|comp|::ServiceSchemaEntry { schema_declaration_id: 1u64, schema_application_id: 500u64, application_id: 500u64, trait_name_id: 501u64, has_trait_package: false, trait_package_key: |si|::digest_zero(), surface_digest: |si|::digest_zero(), receivers_start: 2u64, receivers_len: 1u64 }];
+    let bad_rec_len_schema: [|comp|::ServiceSchemaEntry; 1] = [|comp|::ServiceSchemaEntry { schema_declaration_id: 1u64, schema_application_id: 500u64, application_id: 500u64, trait_name_id: 501u64, has_trait_package: false, trait_package_key: |si|::digest_zero(), surface_digest: |si|::digest_zero(), receivers_start: 0u64, receivers_len: 2u64 }];
+    let svc_ok: |comp|::ServiceEntryResult = |comp|::resolve_service_entry_identity(@one_svc[..], 0u64, 1u64, @good_schema[..], 0u64, 1u64, @one_rec[..], 50u64);
+    require_true(svc_ok.status == |comp|::COMP_OK && svc_ok.entry.application_id == 500u64 && svc_ok.entry.has_declaration && svc_ok.entry.declaration_id == 501u64);
+    let svc_oob_services: |comp|::ServiceEntryResult = |comp|::resolve_service_entry_identity(
+        @one_svc[..],
+        0u64,
+        2u64,
+        @good_schema[..],
+        0u64,
+        1u64,
+        @one_rec[..],
+        50u64
+    );
+    require_true(svc_oob_services.status == |comp|::COMP_ERR_INVALID_SPAN);
+    let svc_oob_schemas: |comp|::ServiceEntryResult = |comp|::resolve_service_entry_identity(
+        @one_svc[..],
+        0u64,
+        1u64,
+        @good_schema[..],
+        0u64,
+        2u64,
+        @one_rec[..],
+        50u64
+    );
+    require_true(svc_oob_schemas.status == |comp|::COMP_ERR_INVALID_SPAN);
+    let svc_oob_rec_start: |comp|::ServiceEntryResult = |comp|::resolve_service_entry_identity(
+        @one_svc[..],
+        0u64,
+        1u64,
+        @bad_rec_start_schema[..],
+        0u64,
+        1u64,
+        @one_rec[..],
+        50u64
+    );
+    require_true(svc_oob_rec_start.status == |comp|::COMP_ERR_INVALID_SPAN);
+    let svc_oob_rec_len: |comp|::ServiceEntryResult = |comp|::resolve_service_entry_identity(
+        @one_svc[..],
+        0u64,
+        1u64,
+        @bad_rec_len_schema[..],
+        0u64,
+        1u64,
+        @one_rec[..],
+        50u64
+    );
+    require_true(svc_oob_rec_len.status == |comp|::COMP_ERR_INVALID_SPAN);
+
+    let st_inv_oob_schemas: u8 = |comp|::derive_provider_realization_inventory(
+        10u64,
+        @bad_callees_machines[..],
+        0u64,
+        1u64,
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_b[..],
+        0u64,
+        0u64,
+        @empty_s[..],
+        0u64,
+        0u64,
+        @empty_schemas[..],
+        0u64,
+        1u64,
+        @valid_receivers[..],
+        @mutable bufs.tp_scratch.comp_scratch.inv_scratch,
+        @mutable inv_slot_count,
+        @mutable inv_entry_count
+    );
+    require_true(st_inv_oob_schemas == |comp|::COMP_ERR_INVALID_SPAN && inv_slot_count == 0u64 && inv_entry_count == 0u64);
+
+    let one_folded: [|comp|::FoldedConstantDependencySpec; 1] = [two_folded[0u64]];
+    let bad_row_span_plans: [|si|::ProviderPlanSpec; 2] = [
+        sync_plan[0u64],
+        |si|::ProviderPlanSpec {
+            name_id: plan_ok.name_id,
+            target_id: plan_ok.target_id,
+            provider_type_id: plan_ok.provider_type_id,
+            has_provider_declaration: plan_ok.has_provider_declaration,
+            provider_declaration_id: plan_ok.provider_declaration_id,
+            has_provider_type_package: plan_ok.has_provider_type_package,
+            provider_type_package_key: plan_ok.provider_type_package_key,
+            has_application_identity: plan_ok.has_application_identity,
+            application_identity: plan_ok.application_identity,
+            has_origin_package: plan_ok.has_origin_package,
+            origin_package_key: plan_ok.origin_package_key,
+            plan_digest: plan_ok.plan_digest,
+            report_fingerprint: plan_ok.report_fingerprint,
+            plan_identity_preimage: plan_ok.plan_identity_preimage,
+            schema_trait_name_id: plan_ok.schema_trait_name_id,
+            has_schema_trait_package: plan_ok.has_schema_trait_package,
+            schema_trait_package_key: plan_ok.schema_trait_package_key,
+            schema_slot_digest: plan_ok.schema_slot_digest,
+            schema_surface_digest: plan_ok.schema_surface_digest,
+            receivers_start: 0u64,
+            receivers_len: 1u64,
+            methods_start: 0u64,
+            methods_len: 1u64,
+            rows_start: 0u64,
+            rows_len: 5u64
+        }
+    ];
+    let st_folded_oob_rows: u8 = |comp|::matching_folded_constant_dependencies(
+        TGT_MACOS_ARM64,
+        true,
+        TGT_MACOS_ARM64,
+        @one_folded[..],
+        @bad_row_span_plans[..],
+        @rows[..],
+        @unparam_cands[..],
+        @mutable bufs.preimages[..],
+        @mutable pre_cnt
+    );
+    require_true(st_folded_oob_rows == |comp|::COMP_ERR_INVALID_SPAN && pre_cnt == 0u64);
 }
 
 machine fill_u64_val(

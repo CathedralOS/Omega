@@ -172,14 +172,19 @@ machine find_schema_receiver_loop(
     }
 }
 
-machine find_schema_receiver_checked(
-    sc: ServiceSchemaEntry,
-    receivers: @[|si|::ReceiverApplicationSpec],
-    application_id: u64
-) -> u64 {
-    transition sc.receivers_start > receivers.length || sc.receivers_len > receivers.length - sc.receivers_start {
-        true -> receivers.length,
-        _ -> find_schema_receiver_loop(receivers, sc.receivers_start, sc.receivers_len, application_id, 0u64)
+public data ServiceEntryResult [copy] {
+    status: u8;
+    entry: |si|::SynchronousEntryIdentity;
+}
+
+machine empty_service_entry(
+) -> |si|::SynchronousEntryIdentity {
+    |si|::SynchronousEntryIdentity {
+        application_id: 0u64,
+        has_declaration: false,
+        declaration_id: 0u64,
+        has_package: false,
+        package_key: |si|::digest_zero()
     }
 }
 
@@ -190,69 +195,80 @@ machine match_service_schema_loop(
     receivers: @[|si|::ReceiverApplicationSpec],
     application_id: u64,
     i: u64
-) -> |si|::SynchronousEntryIdentity
+) -> ServiceEntryResult
     requires start <= schemas.length && len <= schemas.length - start && i <= len
     terminates by len - i {
     transition i < len {
         true -> {
             let sc: ServiceSchemaEntry = schemas[start + i];
-            let rec_idx: u64 = find_schema_receiver_checked(sc, receivers, application_id);
-            transition rec_idx < receivers.length {
-                true -> {
-                    let rec: |si|::ReceiverApplicationSpec = receivers[rec_idx];
-                    let has_decl: bool = rec.arg_count == 0u64 && rec.lifetime_arg_count == 0u64 && rec.trait_name_id != 0u64 && rec.trait_name_id != application_id;
-                    |si|::SynchronousEntryIdentity {
-                        application_id: application_id,
-                        has_declaration: has_decl,
-                        declaration_id: match has_decl {
-                            true -> rec.trait_name_id,
-                            _ -> 0u64
-                        },
-                        has_package: rec.has_trait_package,
-                        package_key: rec.trait_package_key
-                    }
-                },
+            let rec_start: u64 = sc.receivers_start;
+            let rec_len: u64 = sc.receivers_len;
+            transition rec_start > receivers.length || rec_len > receivers.length - rec_start {
+                true -> ServiceEntryResult { status: COMP_ERR_INVALID_SPAN, entry: empty_service_entry() },
                 _ -> {
-                    transition sc.application_id == application_id {
+                    let rec_idx: u64 = find_schema_receiver_loop(receivers, rec_start, rec_len, application_id, 0u64);
+                    transition rec_idx < receivers.length {
                         true -> {
-                            let unparam: bool = match sc.receivers_len != 0u64 && sc.receivers_start < receivers.length {
-                                true -> {
-                                    let first_rec: |si|::ReceiverApplicationSpec = receivers[sc.receivers_start];
-                                    first_rec.arg_count == 0u64 && first_rec.lifetime_arg_count == 0u64
-                                },
-                                _ -> true
-                            };
-                            let has_decl: bool = unparam && sc.trait_name_id != 0u64 && sc.trait_name_id != application_id;
-                            |si|::SynchronousEntryIdentity {
-                                application_id: application_id,
-                                has_declaration: has_decl,
-                                declaration_id: match has_decl {
-                                    true -> sc.trait_name_id,
-                                    _ -> 0u64
-                                },
-                                has_package: sc.has_trait_package,
-                                package_key: sc.trait_package_key
+                            let rec: |si|::ReceiverApplicationSpec = receivers[rec_idx];
+                            let has_decl: bool = rec.arg_count == 0u64 && rec.lifetime_arg_count == 0u64 && rec.trait_name_id != 0u64 && rec.trait_name_id != application_id;
+                            ServiceEntryResult {
+                                status: COMP_OK,
+                                entry: |si|::SynchronousEntryIdentity {
+                                    application_id: application_id,
+                                    has_declaration: has_decl,
+                                    declaration_id: match has_decl {
+                                        true -> rec.trait_name_id,
+                                        _ -> 0u64
+                                    },
+                                    has_package: rec.has_trait_package,
+                                    package_key: rec.trait_package_key
+                                }
                             }
                         },
-                        _ -> match_service_schema_loop(schemas, start, len, receivers, application_id, i + 1u64)
+                        _ -> {
+                            transition sc.application_id == application_id {
+                                true -> {
+                                    let unparam: bool = match rec_len != 0u64 && rec_start < receivers.length {
+                                        true -> {
+                                            let first_rec: |si|::ReceiverApplicationSpec = receivers[rec_start];
+                                            first_rec.arg_count == 0u64 && first_rec.lifetime_arg_count == 0u64
+                                        },
+                                        _ -> true
+                                    };
+                                    let has_decl: bool = unparam && sc.trait_name_id != 0u64 && sc.trait_name_id != application_id;
+                                    ServiceEntryResult {
+                                        status: COMP_OK,
+                                        entry: |si|::SynchronousEntryIdentity {
+                                            application_id: application_id,
+                                            has_declaration: has_decl,
+                                            declaration_id: match has_decl {
+                                                true -> sc.trait_name_id,
+                                                _ -> 0u64
+                                            },
+                                            has_package: sc.has_trait_package,
+                                            package_key: sc.trait_package_key
+                                        }
+                                    }
+                                },
+                                _ -> match_service_schema_loop(schemas, start, len, receivers, application_id, i + 1u64)
+                            }
+                        }
                     }
                 }
             }
         },
         _ ->
-            |si|::SynchronousEntryIdentity {
-                application_id: application_id,
-                has_declaration: false,
-                declaration_id: 0u64,
-                has_package: false,
-                package_key: |si|::digest_zero()
+            ServiceEntryResult {
+                status: COMP_OK,
+                entry: |si|::SynchronousEntryIdentity {
+                    application_id: application_id,
+                    has_declaration: false,
+                    declaration_id: 0u64,
+                    has_package: false,
+                    package_key: |si|::digest_zero()
+                }
             }
     }
-}
-
-public data ServiceEntryResult [copy] {
-    status: u8;
-    entry: |si|::SynchronousEntryIdentity;
 }
 
 public machine resolve_service_entry_identity(
@@ -265,15 +281,9 @@ public machine resolve_service_entry_identity(
     receivers: @[|si|::ReceiverApplicationSpec],
     service_id: u64
 ) -> ServiceEntryResult {
-    let empty_entry: |si|::SynchronousEntryIdentity = |si|::SynchronousEntryIdentity {
-        application_id: 0u64,
-        has_declaration: false,
-        declaration_id: 0u64,
-        has_package: false,
-        package_key: |si|::digest_zero()
-    };
+    let empty_entry: |si|::SynchronousEntryIdentity = empty_service_entry();
     transition svc_start > services.length || svc_len > services.length - svc_start {
-        true -> ServiceEntryResult { status: COMP_ERR_UNKNOWN_SERVICE, entry: empty_entry },
+        true -> ServiceEntryResult { status: COMP_ERR_INVALID_SPAN, entry: empty_entry },
         _ -> {
             let idx: u64 = find_service_decl_loop(services, svc_start, svc_len, service_id, 0u64);
             transition idx >= services.length {
@@ -284,21 +294,8 @@ public machine resolve_service_entry_identity(
                         true -> ServiceEntryResult { status: COMP_ERR_EMPTY_SERVICE_IDENTITY, entry: empty_entry },
                         _ -> {
                             transition sch_start > schemas.length || sch_len > schemas.length - sch_start {
-                                true ->
-                                    ServiceEntryResult {
-                                        status: COMP_OK,
-                                        entry: |si|::SynchronousEntryIdentity {
-                                            application_id: app_id,
-                                            has_declaration: false,
-                                            declaration_id: 0u64,
-                                            has_package: false,
-                                            package_key: |si|::digest_zero()
-                                        }
-                                    },
-                                _ -> {
-                                    let entry: |si|::SynchronousEntryIdentity = match_service_schema_loop(schemas, sch_start, sch_len, receivers, app_id, 0u64);
-                                    ServiceEntryResult { status: COMP_OK, entry: entry }
-                                }
+                                true -> ServiceEntryResult { status: COMP_ERR_INVALID_SPAN, entry: empty_entry },
+                                _ -> match_service_schema_loop(schemas, sch_start, sch_len, receivers, app_id, 0u64)
                             }
                         }
                     }
@@ -495,12 +492,7 @@ machine binary_search_u64_loop(
                         true -> true,
                         _ -> {
                             transition target < current_value {
-                                true -> {
-                                    transition mid_index - low_index < high_index - low_index {
-                                        true -> binary_search_u64_loop(arr, low_index, mid_index, target),
-                                        _ -> false
-                                    }
-                                },
+                                true -> binary_search_u64_loop(arr, low_index, mid_index, target),
                                 _ -> {
                                     let next_low: u64 = mid_index + 1u64;
                                     transition next_low <= high_index && high_index - next_low < high_index - low_index {
@@ -753,12 +745,7 @@ machine binary_search_entry_loop(
                         true -> true,
                         _ -> {
                             transition |si|::entry_lt(target, current_entry) {
-                                true -> {
-                                    transition mid_index - low_index < high_index - low_index {
-                                        true -> binary_search_entry_loop(arr, low_index, mid_index, target),
-                                        _ -> false
-                                    }
-                                },
+                                true -> binary_search_entry_loop(arr, low_index, mid_index, target),
                                 _ -> {
                                     let next_low: u64 = mid_index + 1u64;
                                     transition next_low <= high_index && high_index - next_low < high_index - low_index {
@@ -1328,55 +1315,60 @@ public machine derive_provider_realization_inventory_slices(
 ) -> u8 {
     $out_slot_count = 0u64;
     $out_entry_count = 0u64;
-    transition m_start > machines.length || m_len > machines.length - m_start || bdecl_start > boundaries.length || bdecl_len > boundaries.length - bdecl_start
-            || m_len > visited_scratch.length || m_len > INVENTORY_DFS_MAX_NODES || stack_scratch.length == 0u64 || stack_scratch.length > INVENTORY_DFS_MAX_STACK {
-        true -> COMP_ERR_CAPACITY,
+    transition svc_start > services.length || svc_len > services.length - svc_start || sch_start > schemas.length || sch_len > schemas.length - sch_start {
+        true -> COMP_ERR_INVALID_SPAN,
         _ -> {
-            let root_local: u64 = find_machine_node_loop(machines, m_start, m_len, candidate_machine_id, 0u64);
-            transition root_local >= m_len {
-                true -> COMP_OK,
+            transition m_start > machines.length || m_len > machines.length - m_start || bdecl_start > boundaries.length || bdecl_len > boundaries.length - bdecl_start
+                    || m_len > visited_scratch.length || m_len > INVENTORY_DFS_MAX_NODES || stack_scratch.length == 0u64 || stack_scratch.length > INVENTORY_DFS_MAX_STACK {
+                true -> COMP_ERR_CAPACITY,
                 _ -> {
-                    init_zero_u8_loop(visited_scratch, m_len, 0u64);
-                    stack_scratch[0u64] = root_local;
-                    mutable stack_top: u64 = 1u64;
-                    let dfs_st: u8 = derive_inventory_dfs_loop(
-                        machines,
-                        m_start,
-                        m_len,
-                        callee_ids,
-                        boundary_call_ids,
-                        sync_service_ids,
-                        boundaries,
-                        bdecl_start,
-                        bdecl_len,
-                        services,
-                        svc_start,
-                        svc_len,
-                        schemas,
-                        sch_start,
-                        sch_len,
-                        receivers,
-                        visited_scratch,
-                        stack_scratch,
-                        stack_scratch.length + 1u64,
-                        @mutable stack_top,
-                        out_slots,
-                        out_slot_count,
-                        out_entries,
-                        out_entry_count,
-                        m_len,
-                        1u64
-                    );
-                    transition dfs_st != COMP_OK {
-                        true -> {
-                            $out_slot_count = 0u64;
-                            $out_entry_count = 0u64;
-                            dfs_st
-                        },
+                    let root_local: u64 = find_machine_node_loop(machines, m_start, m_len, candidate_machine_id, 0u64);
+                    transition root_local >= m_len {
+                        true -> COMP_OK,
                         _ -> {
-                            sort_and_dedup_u64(out_slots, out_slot_count);
-                            sort_and_dedup_entries(out_entries, out_entry_count);
-                            dfs_st
+                            init_zero_u8_loop(visited_scratch, m_len, 0u64);
+                            stack_scratch[0u64] = root_local;
+                            mutable stack_top: u64 = 1u64;
+                            let dfs_st: u8 = derive_inventory_dfs_loop(
+                                machines,
+                                m_start,
+                                m_len,
+                                callee_ids,
+                                boundary_call_ids,
+                                sync_service_ids,
+                                boundaries,
+                                bdecl_start,
+                                bdecl_len,
+                                services,
+                                svc_start,
+                                svc_len,
+                                schemas,
+                                sch_start,
+                                sch_len,
+                                receivers,
+                                visited_scratch,
+                                stack_scratch,
+                                stack_scratch.length + 1u64,
+                                @mutable stack_top,
+                                out_slots,
+                                out_slot_count,
+                                out_entries,
+                                out_entry_count,
+                                m_len,
+                                1u64
+                            );
+                            transition dfs_st != COMP_OK {
+                                true -> {
+                                    $out_slot_count = 0u64;
+                                    $out_entry_count = 0u64;
+                                    dfs_st
+                                },
+                                _ -> {
+                                    sort_and_dedup_u64(out_slots, out_slot_count);
+                                    sort_and_dedup_entries(out_entries, out_entry_count);
+                                    dfs_st
+                                }
+                            }
                         }
                     }
                 }
@@ -3446,12 +3438,7 @@ machine binary_search_digest_loop(
                         true -> true,
                         _ -> {
                             transition |si|::digest_lt(target, current_digest) {
-                                true -> {
-                                    transition mid_index - low_index < high_index - low_index {
-                                        true -> binary_search_digest_loop(arr, low_index, mid_index, target),
-                                        _ -> false
-                                    }
-                                },
+                                true -> binary_search_digest_loop(arr, low_index, mid_index, target),
                                 _ -> {
                                     let next_low: u64 = mid_index + 1u64;
                                     transition next_low <= high_index && high_index - next_low < high_index - low_index {
@@ -3612,27 +3599,45 @@ machine match_folded_dep_plans_loop(
     transition pi < plans.length {
         true -> {
             let plan: |si|::ProviderPlanSpec = plans[pi];
-            transition plan.target_id == target_id && |si|::digest_eq(plan.plan_digest, dep.plan_digest) && plan.rows_start <= rows.length && plan.rows_len <= rows.length - plan.rows_start {
-                true -> {
-                    let row_hits: u64 = count_folded_row_matches_loop(dep, plan, rows, plan.rows_start, plan.rows_len, 0u64, candidates, 0u64);
-                    let next_total: u64 = match total_matches >= 2u64 || row_hits >= 2u64 {
-                        true -> 2u64,
-                        _ -> total_matches + row_hits
-                    };
-                    transition row_hits > 0u64 {
-                        true ->
-                            match_folded_dep_plans_loop(
-                                dep,
-                                target_id,
-                                plans,
-                                rows,
-                                candidates,
-                                pi + 1u64,
-                                next_total,
-                                plan.plan_identity_preimage,
-                                out_preimages,
-                                out_count
-                            ),
+            transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
+                true -> COMP_ERR_INVALID_SPAN,
+                _ -> {
+                    transition plan.target_id == target_id && |si|::digest_eq(plan.plan_digest, dep.plan_digest) {
+                        true -> {
+                            let row_hits: u64 = count_folded_row_matches_loop(dep, plan, rows, plan.rows_start, plan.rows_len, 0u64, candidates, 0u64);
+                            let next_total: u64 = match total_matches >= 2u64 || row_hits >= 2u64 {
+                                true -> 2u64,
+                                _ -> total_matches + row_hits
+                            };
+                            transition row_hits > 0u64 {
+                                true ->
+                                    match_folded_dep_plans_loop(
+                                        dep,
+                                        target_id,
+                                        plans,
+                                        rows,
+                                        candidates,
+                                        pi + 1u64,
+                                        next_total,
+                                        plan.plan_identity_preimage,
+                                        out_preimages,
+                                        out_count
+                                    ),
+                                _ ->
+                                    match_folded_dep_plans_loop(
+                                        dep,
+                                        target_id,
+                                        plans,
+                                        rows,
+                                        candidates,
+                                        pi + 1u64,
+                                        next_total,
+                                        matched_preimage,
+                                        out_preimages,
+                                        out_count
+                                    )
+                            }
+                        },
                         _ ->
                             match_folded_dep_plans_loop(
                                 dep,
@@ -3641,14 +3646,13 @@ machine match_folded_dep_plans_loop(
                                 rows,
                                 candidates,
                                 pi + 1u64,
-                                next_total,
+                                total_matches,
                                 matched_preimage,
                                 out_preimages,
                                 out_count
                             )
                     }
-                },
-                _ -> match_folded_dep_plans_loop(dep, target_id, plans, rows, candidates, pi + 1u64, total_matches, matched_preimage, out_preimages, out_count)
+                }
             }
         },
         _ -> {
