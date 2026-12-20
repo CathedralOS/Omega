@@ -1116,7 +1116,8 @@ public machine run_command_with_timeout(
                         }
                     },
                     false -> {
-                        blocks? |time_host|::TimeHost::sleep(POLL_SLEEP_MILLISECONDS);
+                        let absent: |cp|::PipeWriter = |cp|::PipeWriter { handle: 0 };
+                        blocks? |cp|::PipeProbe::wait_activity(@still_running, @out_pipe, @err_pipe, @absent, POLL_SLEEP_MILLISECONDS);
                         blocks? poll_until_done(
                             move still_running,
                             move out_pipe,

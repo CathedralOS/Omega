@@ -117,8 +117,27 @@ public machine posix_process_errno_to_kind(
     }
 }
 
+// Hosted POSIX pollfd: fd, events, revents. Negative descriptors are ignored.
+public data PollDescriptor [copy] {
+    descriptor: i32;
+    events: i16;
+    returned: i16;
+}
+
+public data PollTimeout [copy] {
+    seconds: i64;
+    nanoseconds: i64;
+}
+
 // Unread byte count, or a negative value on failure.
 public boundary trait PosixPipeProbe {
+    machine wait_activity(
+        descriptors: @mutable [PollDescriptor; 3],
+        timeout_ms: u32
+    ) -> i64
+        blocks?
+        reaches none;
+
     machine available(
         fd: i32
     ) -> i64

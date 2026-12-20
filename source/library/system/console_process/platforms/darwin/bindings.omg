@@ -11,6 +11,20 @@ use console_process/platforms/darwin/x86_64/posix_console_process.omg as macos_x
 machine configure(
     builder: @mutable BuildPlan
 ) {
+    Build::bind_native::<|macos_arm64_posix_console_process_impl|::PosixConsoleProcessDarwinArm64::poll>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_poll" }
+        }
+    );
+    Build::bind_native::<|macos_x86_64_posix_console_process_impl|::PosixConsoleProcessDarwinX86::poll>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol { install_name: "/usr/lib/libSystem.B.dylib", symbol: "_poll" }
+        }
+    );
     Build::select_provider::<|console_process|::ConsoleProcessService, |console_process_adapter|::ConsoleProcessPosixProvider>(builder, macos_arm64);
     Build::select_provider::<|console_process|::PipeProbe, |console_process_adapter|::ConsolePipeProbePosixProvider>(builder, macos_arm64);
     Build::select_provider::<|console_process_host|::PosixPipeProbe, |macos_arm64_posix_console_process_impl|::MacosArm64PipeProbe>(builder, macos_arm64);

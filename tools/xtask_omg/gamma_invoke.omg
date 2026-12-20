@@ -778,7 +778,8 @@ machine run_evaluator(
                         EvaluatorRunOutcome::TimedOut { output: move out_buf }
                     },
                     false -> {
-                        blocks? |time_host|::TimeHost::sleep(POLL_SLEEP_MILLISECONDS);
+                        let absent: |cp|::PipeReader = |cp|::PipeReader { handle: 0 };
+                        blocks? |cp|::PipeProbe::wait_activity(@still_running, @stdout_pipe, @absent, @active_stdin, POLL_SLEEP_MILLISECONDS);
                         blocks? drive_loop(
                             move still_running,
                             move active_stdin,
