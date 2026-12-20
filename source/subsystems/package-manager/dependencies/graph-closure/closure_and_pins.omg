@@ -567,20 +567,59 @@ machine mark_reachable_bfs_loop(
     }
 }
 
+machine saturating_add_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    match right > NONE_POS - left {
+        true -> NONE_POS,
+        false -> left + right
+    }
+}
+
+machine total_valid_node_edges_loop(
+    nodes: @[ClosureNode],
+    node_index: u64,
+    node_count: u64,
+    edges_length: u64,
+    total_edges: u64
+) -> u64
+    requires node_count <= nodes.length && node_index <= node_count
+    terminates by node_count - node_index {
+    transition node_index >= node_count {
+        true -> total_edges,
+        false -> {
+            let node: ClosureNode = nodes[node_index];
+            let next_total: u64 = match node.edges_start <= edges_length && node.edges_len <= edges_length - node.edges_start {
+                true -> saturating_add_u64(total_edges, node.edges_len),
+                false -> total_edges
+            };
+            total_valid_node_edges_loop(nodes, node_index + 1u64, node_count, edges_length, next_total)
+        }
+    }
+}
+
 machine any_unreachable_loop(
+    nodes: @[ClosureNode],
     reachable: @[bool],
+    strictly_sorted: bool,
     node_index: u64,
     node_count: u64
 ) -> bool
-    requires node_count <= reachable.length && node_index <= node_count
+    requires node_count <= nodes.length && node_count <= reachable.length && node_index <= node_count
     terminates by node_count - node_index {
     transition node_index >= node_count {
         true -> false,
-        false ->
-            match !reachable[node_index] {
+        false -> {
+            let is_duplicate_entry: bool = match strictly_sorted {
+                true -> false,
+                false -> find_first_node_by_key(nodes, 0u64, node_index, nodes[node_index].key_id) < node_index
+            };
+            match !is_duplicate_entry && !reachable[node_index] {
                 true -> true,
-                false -> any_unreachable_loop(reachable, node_index + 1u64, node_count)
+                false -> any_unreachable_loop(nodes, reachable, strictly_sorted, node_index + 1u64, node_count)
             }
+        }
     }
 }
 
@@ -777,12 +816,14 @@ machine dfs_cycle_step_loop(
 machine find_cycle_outer_loop(
     nodes: @[ClosureNode],
     node_count: u64,
+    strictly_sorted: bool,
     edges: @[ClosureEdge],
     resolved_targets: @[u64],
     color: @mutable [u8],
     stack_node: @mutable [u64],
     stack_edge: @mutable [u64],
     node_index: u64,
+    dfs_fuel: u64,
     cycle_out: @mutable [u32]
 ) -> u64
     requires node_count <= nodes.length
@@ -794,18 +835,30 @@ machine find_cycle_outer_loop(
     terminates by node_count - node_index {
     transition node_index >= node_count {
         true -> 0u64,
-        false ->
-            match color[node_index] != 0u8 {
-                true -> find_cycle_outer_loop(nodes, node_count, edges, resolved_targets, color, stack_node, stack_edge, node_index + 1u64, cycle_out),
+        false -> {
+            let is_duplicate_entry: bool = match strictly_sorted {
+                true -> false,
+                false -> find_first_node_by_key(nodes, 0u64, node_index, nodes[node_index].key_id) < node_index
+            };
+            match is_duplicate_entry || color[node_index] != 0u8 {
+                true ->
+                    find_cycle_outer_loop(
+                        nodes,
+                        node_count,
+                        strictly_sorted,
+                        edges,
+                        resolved_targets,
+                        color,
+                        stack_node,
+                        stack_edge,
+                        node_index + 1u64,
+                        dfs_fuel,
+                        cycle_out
+                    ),
                 false -> {
                     color[node_index] = 1u8;
                     stack_node[0u64] = node_index;
                     stack_edge[0u64] = 0u64;
-                    let safe_limit: u64 = 4611686018427387903u64;
-                    let dfs_fuel: u64 = match node_count <= safe_limit && edges.length <= safe_limit {
-                        true -> node_count * 2u64 + edges.length + 1u64,
-                        false -> NONE_POS
-                    };
                     let cycle_length: u64 = dfs_cycle_step_loop(
                         nodes,
                         node_count,
@@ -820,10 +873,24 @@ machine find_cycle_outer_loop(
                     );
                     match cycle_length > 0u64 {
                         true -> cycle_length,
-                        false -> find_cycle_outer_loop(nodes, node_count, edges, resolved_targets, color, stack_node, stack_edge, node_index + 1u64, cycle_out)
+                        false ->
+                            find_cycle_outer_loop(
+                                nodes,
+                                node_count,
+                                strictly_sorted,
+                                edges,
+                                resolved_targets,
+                                color,
+                                stack_node,
+                                stack_edge,
+                                node_index + 1u64,
+                                dfs_fuel,
+                                cycle_out
+                            )
                     }
                 }
             }
+        }
     }
 }
 
@@ -874,22 +941,26 @@ public machine validate_package_closure_slices(
             reachable_scratch[root_position] = true;
             queue_scratch[0u64] = root_position;
             mark_reachable_bfs_loop(nodes, node_count, edges, resolved_targets_view, PURPOSE_ANY, reachable_scratch, queue_scratch, 0u64, 1u64);
-            match any_unreachable_loop(@reachable_scratch[..], 0u64, node_count) {
+            match any_unreachable_loop(nodes, @reachable_scratch[..], strictly_sorted, 0u64, node_count) {
                 true -> mask_targets | ERR_BIT_UNREACHABLE_PACKAGE,
                 false -> mask_targets
             }
         }
     };
     zero_u8_slice_loop(color_scratch, 0u64, node_count);
+    let total_node_edges: u64 = total_valid_node_edges_loop(nodes, 0u64, node_count, edges.length, 0u64);
+    let dfs_fuel: u64 = saturating_add_u64(saturating_add_u64(node_count, total_node_edges), 1u64);
     let cycle_length: u64 = find_cycle_outer_loop(
         nodes,
         node_count,
+        strictly_sorted,
         edges,
         resolved_targets_view,
         color_scratch,
         stack_node_scratch,
         stack_edge_scratch,
         0u64,
+        dfs_fuel,
         cycle_out
     );
     let mask_final: u32 = match cycle_length > 0u64 {
