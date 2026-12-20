@@ -16,6 +16,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;
 use publication/declaration_tags.omg as tags;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 
 public trait ProviderCandidateTests {
     machine run(
@@ -283,4 +284,93 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
     check(!publish(bufs));
     bufs.input.boundary_machines[0].source.present = false;
     check(publish(bufs) && bufs.scratch.checked_boundary_count == 0 && !bufs.scratch.boundary_sources[0].present && bufs.scratch.calls.summary_count == 0);
+}
+
+public machine test_checked_stream_calls_reopen_with_their_execution(
+    bufs: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ProviderCandidateTests::run
+    crashes? Trap {
+    |fixture|::unit_program(bufs);
+    let input: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "StandardInput");
+    let output: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "StandardOutput");
+    bufs.input.services[0] = |canon|::PublishedServiceSpec { id: 1, name_start: input.start, name_len: input.len, .. };
+    bufs.input.services[1] = |canon|::PublishedServiceSpec { id: 2, name_start: output.start, name_len: output.len, .. };
+    bufs.input.service_count = 2;
+    bufs.input.boundary_service_ids[0] = 1;
+    bufs.input.boundary_service_ids[1] = 2;
+    bufs.input.boundary_service_id_count = 2;
+    stream(bufs, 0, "AlphaConsoleReadBytePrimitive", "i32", |execution|::ALPHA_CONSOLE_READ_BYTE);
+    stream(bufs, 1, "AlphaConsoleWriteBytePrimitive", "unit", |execution|::ALPHA_CONSOLE_WRITE_BYTE);
+    bufs.input.boundary_machine_count = 2;
+    bufs.input.boundary_machines[0].result = |canon|::boundary_call_result_scalar_spec(|canon|::PublishedScalarSpec {
+        kind: |canon|::SCALAR_KIND_SIGNED,
+        width: 32
+    });
+    bufs.input.boundary_machines[1].scalar_param_count = 1;
+    bufs.input.boundary_machines[1].param_order_count = 1;
+    bufs.input.boundary_param_order[0] = |calling|::PARAMETER_KIND_SCALAR;
+    bufs.input.boundary_param_order_count = 1;
+    let byte: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "u8");
+    bufs.input.boundary_parameter_types[0] = byte;
+    check(|canon|::push_boundary_scalar_spec_param(@mutable bufs.input, |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 8 }));
+    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    check(published.ok && published.written <= bufs.artifact.length);
+    let artifact: @[u8] = @bufs.artifact[..published.written];
+    let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |cm|::default_load_limits());
+    let start: u64 = decoded.slices.semantic_start;
+    let length: u64 = decoded.slices.semantic_len;
+    check(decoded.status == |env|::ENV_OK && start <= artifact.length && length <= artifact.length - start);
+    mutable ids: [|prefix|::IdentitySlot; 8192];
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(@artifact[start..start + length], @mutable ids[..], @mutable tables);
+    check(module.status == 0 && module.counts.boundary_machine_count == 2);
+    check(tables.boundary_machines[0].execution.tag == 19 && tables.boundary_machines[1].execution.tag == 20);
+    bufs.input.boundary_machines[0].source.execution.tag = |execution|::ALPHA_CONSOLE_WRITE_BYTE;
+    check(!publish(bufs));
+    bufs.input.boundary_machines[0].source.execution.tag = |execution|::ALPHA_CONSOLE_READ_BYTE;
+    bufs.input.boundary_machines[1].source.present = false;
+    check(!publish(bufs));
+    bufs.input.boundary_machines[1].source.present = true;
+    bufs.input.boundary_scalar_params[0].width_bits = 16;
+    check(!publish(bufs));
+
+    machine stream(
+        bufs: @mutable |fixture|::PublishTestBufs,
+        i: u64,
+        name: @[u8],
+        result: @[u8],
+        tag: u8
+    )
+        crashes? Trap {
+        let path: |wire|::ByteSpan = |program|::text(@mutable bufs.input, name);
+        let output: |wire|::ByteSpan = |program|::text(@mutable bufs.input, result);
+        check(i < 2 && i < bufs.input.boundary_machines.length);
+        bufs.input.boundary_machines[i] = |canon|::PublishedBoundaryMachineSpec {
+            id: i + 1,
+            name_start: path.start,
+            name_len: path.len,
+            owner_start: path.start,
+            owner_len: path.len,
+            role: |calling|::BOUNDARY_ROLE_CALLABLE,
+            kind: |calling|::BOUNDARY_REQUIREMENT_MACHINE,
+            completion: |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+            first_fixed_reach: i,
+            fixed_reach_count: 1,
+            first_service_ceiling: i,
+            service_ceiling_count: 1,
+            source: |canon|::PublishedBoundarySource {
+                present: true,
+                execution: |execution|::Execution { tag: tag, .. },
+                may_block: tag == |execution|::ALPHA_CONSOLE_READ_BYTE,
+                package_key: |program|::sample_digest(17),
+                path: path,
+                requirement: path,
+                result: output,
+                ..
+            },
+            result: |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. },
+            ..
+        };
+    }
 }

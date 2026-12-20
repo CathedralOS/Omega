@@ -114,6 +114,7 @@ machine intern_boundary(
                 !service_names(input, scratch, @input.boundary_service_ids[entries..entries + n], true, @mutable enc, 0) -> false,
                 _ -> {
                     scratch.boundary_sources[slot].present = true;
+                    scratch.boundary_sources[slot].execution = row.execution;
                     scratch.boundary_sources[slot].source.
 
                     machine = scratch.boundary_owner_idx[slot];
