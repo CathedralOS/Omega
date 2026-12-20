@@ -5,7 +5,7 @@
 // pipeline stages never import each other (`check-boundary`).
 // Each one-based lowered instruction ID has a verdict row. The Stage 06
 // capacity tests check the final ID across both representation packages.
-public const MAX_CHECKED_VALUES: u64 = 20480u64;
+public const MAX_CHECKED_VALUES: u64 = 1048576u64;
 
 // Fail-closed Stage 06 lowered-form checker refusal kinds.
 public const CHECK_REFUSAL_NONE: u8 = 0u8;
@@ -84,9 +84,9 @@ public machine unsigned_interval(
 // One-based lowered machine IDs at a rank-compared direct call. Only an
 // edge in a proved recursive component receives a nonzero component ID.
 public data ProgressCall [copy] {
-    caller: u16;
-    callee: u16;
-    component: u16;
+    caller: u32;
+    callee: u32;
+    component: u32;
 }
 
 // At this instruction the dominating edges establish lower <= upper.
@@ -115,10 +115,10 @@ public data BoundedSum [copy] {
 // for termination and service propagation once per machine pair. Slots
 // index LoweredProgram.machines directly. Only an admitted verdict owns
 // a complete graph, including selected providers and resolved callbacks.
-public const MAX_CALL_EDGES: u64 = 1024u64;
+public const MAX_CALL_EDGES: u64 = 131072u64;
 public data CheckedCall [copy] {
-    caller_slot: u16;
-    callee_slot: u16;
+    caller_slot: u32;
+    callee_slot: u32;
 }
 
 public data CheckedCalls {
@@ -127,6 +127,7 @@ public data CheckedCalls {
 }
 
 public data CheckedProgramVerdict {
+    initialized: bool;
     admitted: bool;
     checked_machine_count: u32;
     checked_block_count: u32;
@@ -198,27 +199,15 @@ public machine record_refusal(
 public machine init_checked_verdict(
     verdict: @mutable CheckedProgramVerdict
 ) {
+    let was_initialized: bool = verdict.initialized;
+    verdict.initialized = true;
     verdict.admitted = false;
     verdict.checked_machine_count = 0u32;
     verdict.checked_block_count = 0u32;
     verdict.checked_inst_count = 0u32;
     verdict.discharged_obligations = 0u32;
     verdict.unproved_obligations = 0;
-    // Reused storage must lose every prior proof, including the tail
-    // beyond the next program. Clear the dense columns in bulk.
-    verdict.ranges = zero_value::<[Interval; MAX_CHECKED_VALUES]>();
-    verdict.window_end = zero_value::<[u32; MAX_CHECKED_VALUES]>();
-    verdict.guarded_index = zero_value::<[GuardedIndex; MAX_CHECKED_VALUES]>();
-    verdict.index_minimum_length = zero_value::<[u64; MAX_CHECKED_VALUES]>();
-    verdict.exact_arithmetic_proved = zero_value::<[bool; MAX_CHECKED_VALUES]>();
-    verdict.operand_order = zero_value::<[ValueOrder; MAX_CHECKED_VALUES]>();
-    verdict.bounded_sum = zero_value::<[BoundedSum; MAX_CHECKED_VALUES]>();
-    verdict.moved_into_argument = zero_value::<[u32; MAX_CHECKED_VALUES]>();
-    verdict.moved_into_local = zero_value::<[u32; MAX_CHECKED_VALUES]>();
-    verdict.payload_case = zero_value::<[u32; MAX_CHECKED_VALUES]>();
-    verdict.literal_domain = zero_value::<[u32; MAX_CHECKED_VALUES]>();
     verdict.calls.count = 0;
-    verdict.progress_calls = zero_value::<[ProgressCall; MAX_CHECKED_VALUES]>();
     verdict.refusal = CheckRefusal {
         kind: CHECK_REFUSAL_NONE,
         machine_index: 0u32,
@@ -226,6 +215,25 @@ public machine init_checked_verdict(
         inst_index: 0u32,
         related_id: 0u32,
         evidence: RefusalEvidence::Unknown
+    };
+    match was_initialized {
+        false -> {},
+        true -> {
+            // Reused storage must lose every prior proof, including the tail
+            // beyond the next program. Clear the dense columns in bulk.
+            verdict.ranges = zero_value::<[Interval; MAX_CHECKED_VALUES]>();
+            verdict.window_end = zero_value::<[u32; MAX_CHECKED_VALUES]>();
+            verdict.guarded_index = zero_value::<[GuardedIndex; MAX_CHECKED_VALUES]>();
+            verdict.index_minimum_length = zero_value::<[u64; MAX_CHECKED_VALUES]>();
+            verdict.exact_arithmetic_proved = zero_value::<[bool; MAX_CHECKED_VALUES]>();
+            verdict.operand_order = zero_value::<[ValueOrder; MAX_CHECKED_VALUES]>();
+            verdict.bounded_sum = zero_value::<[BoundedSum; MAX_CHECKED_VALUES]>();
+            verdict.moved_into_argument = zero_value::<[u32; MAX_CHECKED_VALUES]>();
+            verdict.moved_into_local = zero_value::<[u32; MAX_CHECKED_VALUES]>();
+            verdict.payload_case = zero_value::<[u32; MAX_CHECKED_VALUES]>();
+            verdict.literal_domain = zero_value::<[u32; MAX_CHECKED_VALUES]>();
+            verdict.progress_calls = zero_value::<[ProgressCall; MAX_CHECKED_VALUES]>();
+        }
     };
 }
 

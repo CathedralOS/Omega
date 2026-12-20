@@ -7,19 +7,19 @@
 // Derive the active page from machine_count so direct producers and index
 // rebuilds share the same cursor. Keep the page count a power of two.
 public const MACHINE_PAGE_ROWS: u64 = 64u64;
-public const MAX_MACHINE_PAGES: u64 = 16u64;
+public const MAX_MACHINE_PAGES: u64 = 1024u64;
 public const MAX_LOWERED_MACHINES: u64 = MACHINE_PAGE_ROWS * MAX_MACHINE_PAGES;
 // Open-addressed 2x bucket table keeps load factor <= 50% for O(1) spec lookup.
 const MACHINE_SPEC_BUCKETS: u64 = MAX_LOWERED_MACHINES * 2u64;
 const MACHINE_SPEC_MASK: u64 = MACHINE_SPEC_BUCKETS - 1u64;
-public const MAX_LOWERED_LOCALS: u64 = 2048u64;
-public const MAX_LOWERED_BLOCKS: u64 = 2048u64;
+public const MAX_LOWERED_LOCALS: u64 = 262144u64;
+public const MAX_LOWERED_BLOCKS: u64 = 262144u64;
 // One instruction stream and one argument pool cover the entire program.
-// The system Build uses 8,690 instructions and 7,595 arguments across 28 machines;
-// full Product + bundled `{system}` lowering needs headroom above 10,240.
-public const MAX_LOWERED_INSTS: u64 = 20480u64;
-public const MAX_LOWERED_ARGS: u64 = 16384u64;
-public const MAX_LITERAL_BYTES: u64 = 262144u64;
+// Full Product self-hosting (`source/application/build.omg`) lowers ~720k
+// instructions across ~51k prepared bodies.
+public const MAX_LOWERED_INSTS: u64 = 1048576u64;
+public const MAX_LOWERED_ARGS: u64 = 1048576u64;
+public const MAX_LITERAL_BYTES: u64 = 4194304u64;
 
 public const VALUE_NONE: u32 = 0u32;
 public const BLOCK_NONE: u32 = 0u32;
@@ -195,8 +195,8 @@ public data ParameterRelation [copy] {
 
 // The owner is the zero-based machine slot. Both subjects are
 // one-based parameter local IDs in that machine.
-public const MAX_PARAMETER_COMPARISONS: u64 = 640;
-public const MAX_ENSURES_COMPARISONS: u64 = 128;
+public const MAX_PARAMETER_COMPARISONS: u64 = 16384u64;
+public const MAX_ENSURES_COMPARISONS: u64 = 4096u64;
 public data ParameterComparison [copy] {
     relation: ParameterRelation;
     owner: u64;
@@ -228,7 +228,7 @@ public data EntryGuard [copy] {
     predicate: ScalarGuard;
 }
 
-public const MAX_ENTRY_GUARDS: u64 = 512;
+public const MAX_ENTRY_GUARDS: u64 = 16384u64;
 
 public data LoweredLocal [copy] {
     // Only the declared mutable domain is owed back, independently of requires.
@@ -327,7 +327,7 @@ public data LowerRefusal [copy] {
 
 // One lowered row per written crash clause on the file's ClausePage.
 // A guarded route is a possible callee effect, never a blanket permission.
-public const MAX_CRASH_ROUTES: u64 = 128;
+public const MAX_CRASH_ROUTES: u64 = 4096u64;
 public const CRASH_TRAP: u32 = 1;
 public const CRASH_ABORT: u32 = 2;
 
@@ -363,8 +363,8 @@ public data BoundaryProviderSelection [copy] {
     provider_machine: u32;
 }
 
-public const MAX_NATIVE_BINDINGS: u64 = 256u64;
-public const MAX_NATIVE_BINDING_BYTES: u64 = 8192u64;
+public const MAX_NATIVE_BINDINGS: u64 = 4096u64;
+public const MAX_NATIVE_BINDING_BYTES: u64 = 131072u64;
 public const NATIVE_BINDING_NONE: u8 = 0u8;
 public const NATIVE_BINDING_SYSCALL: u8 = 1u8;
 public const NATIVE_BINDING_DLL_IMPORT: u8 = 2u8;
@@ -395,10 +395,10 @@ public data LoweredCrashRoute [copy] {
 // A constraint belongs to a data symbol, independently of its source page.
 // Offsets run from the leaf to the owner. A zero depth retains an obligation
 // outside the scalar fragment, which a write cannot silently discharge.
-public const MAX_FIELD_BOUNDS: u64 = 128;
-const FIELD_BOUND_BUCKETS: u64 = 256u64;
+public const MAX_FIELD_BOUNDS: u64 = 4096u64;
+const FIELD_BOUND_BUCKETS: u64 = 8192u64;
 const FIELD_BOUND_BUCKET_MASK: u64 = FIELD_BOUND_BUCKETS - 1u64;
-const BOUNDARY_MEMBER_BUCKETS: u64 = 128u64;
+const BOUNDARY_MEMBER_BUCKETS: u64 = 4096u64;
 const BOUNDARY_MEMBER_BUCKET_MASK: u64 = BOUNDARY_MEMBER_BUCKETS - 1u64;
 public data FieldBound [copy] {
     // One-based guard slot for a complete disjunction. Neither arm is unconditional.
@@ -423,8 +423,8 @@ public data FieldBound [copy] {
 
 // Machine `requires` bound on a nested record-field projection of a parameter.
 // Checked at every call site (`check_preconditions`) and assumed inside the callee.
-public const MAX_PARAMETER_FIELD_BOUNDS: u64 = 512;
-public const MAX_BOUNDARY_REQUIRES: u64 = 128u64;
+public const MAX_PARAMETER_FIELD_BOUNDS: u64 = 16384u64;
+public const MAX_BOUNDARY_REQUIRES: u64 = 4096u64;
 public const BOUNDARY_REQ_UNPROVED: u8 = 1u8;
 public const BOUNDARY_REQ_SCALAR_BOUND: u8 = 2u8;
 public const BOUNDARY_REQ_FIELD_BOUND: u8 = 3u8;
@@ -470,7 +470,12 @@ public machine field_range_holds(
 // Declaration handles are module-wide. Page-local member indices expire
 // when Stage 05 changes source, so keep the exact field declarations in
 // prepared order. An absent row is distinct from an empty record.
-public const MAX_RECORD_SYMBOLS: u64 = 4096;
+// Match Stage 02 `MAX_SYMBOLS` for symbol-indexed record/domain/callable tables.
+// Sequentially appended case, field, and candidate rows use separate ceilings.
+public const MAX_RECORD_SYMBOLS: u64 = 1310720u64;
+public const MAX_RECORD_CASES: u64 = 65536u64;
+public const MAX_RECORD_FIELDS: u64 = 131072u64;
+public const MAX_RECORD_CANDIDATES: u64 = 65536u64;
 public data RecordCandidate [copy] {
     application: u32;
     owner: u32;
@@ -527,7 +532,7 @@ public data DerefPostcondition [copy] {
 }
 
 // Scalar `ensures result <op> C` range declared on a boundary trait requirement.
-public const MAX_BOUNDARY_RESULT_RANGES: u64 = 64;
+public const MAX_BOUNDARY_RESULT_RANGES: u64 = 2048u64;
 public data BoundaryResultRange [copy] {
     // One-based formal whose value is returned unchanged.
     parameter: u32;
@@ -572,7 +577,7 @@ public data DomainBounds [copy] {
 }
 
 // Element-level bounds on fixed-array domains (`domain [u16; 4]::ZeroTail requires self[3] == 0`).
-public const MAX_DOMAIN_ELEMENT_BOUNDS: u64 = 64u64;
+public const MAX_DOMAIN_ELEMENT_BOUNDS: u64 = 2048u64;
 public data DomainElementBound [copy] {
     domain_symbol: u32;
     element_index: u64;
@@ -584,7 +589,7 @@ public data DomainElementBound [copy] {
 
 // Postcondition bounds on a @mutable parameter field/element or a returned record's
 // field/element path (`ensures holder.items[0] == 7`, `ensures result.items[1].code == code`).
-public const MAX_ENSURES_FIELD_BOUNDS: u64 = 128u64;
+public const MAX_ENSURES_FIELD_BOUNDS: u64 = 4096u64;
 public data EnsuresFieldBound [copy] {
     owner: u64;
     // 0 means `result`; nonzero is a one-based @mutable parameter local ID.
@@ -607,8 +612,8 @@ public data EnsuresFieldBound [copy] {
 
 // Pure single-parameter boolean predicate machine summaries used to expand
 // predicate calls in `requires`, `ensures`, and `domain ... requires` clauses.
-public const MAX_PREDICATE_SUMMARIES: u64 = 64u64;
-public const MAX_PREDICATE_CONJUNCTS: u64 = 128u64;
+public const MAX_PREDICATE_SUMMARIES: u64 = 2048u64;
+public const MAX_PREDICATE_CONJUNCTS: u64 = 4096u64;
 public const PRED_KIND_NONE: u8 = 0u8;
 public const PRED_KIND_ALWAYS_TRUE: u8 = 1u8;
 public const PRED_KIND_ALWAYS_FALSE: u8 = 2u8;
@@ -640,6 +645,7 @@ public data CallableBound [copy] {
 }
 
 public data LoweredProgram {
+    initialized: bool;
     callable_bounds: [CallableBound; MAX_RECORD_SYMBOLS];
     domain_bounds: [DomainBounds; MAX_RECORD_SYMBOLS];
     service_closures: [ServiceClosure; MAX_SERVICE_REACH];
@@ -658,9 +664,9 @@ public data LoweredProgram {
     // The ownership rule survives release of the declaring syntax page.
     affine_records: [bool; MAX_RECORD_SYMBOLS];
     records: [SourceRecord; MAX_RECORD_SYMBOLS];
-    cases: [SourceCase; MAX_RECORD_SYMBOLS];
+    cases: [SourceCase; MAX_RECORD_CASES];
     case_count: u64;
-    fields: [SourceField; MAX_RECORD_SYMBOLS];
+    fields: [SourceField; MAX_RECORD_FIELDS];
     field_count: u64;
     field_bounds: [FieldBound; MAX_FIELD_BOUNDS];
     field_bound_count: u64;
@@ -780,7 +786,7 @@ public data LoweredProgram {
     progress: [MachineProgress; MAX_LOWERED_MACHINES];
     // The declaration page owns the default domain. Its field syntax
     // is no longer available when lowering a body from another file.
-    record_candidates: [RecordCandidate; MAX_RECORD_SYMBOLS];
+    record_candidates: [RecordCandidate; MAX_RECORD_CANDIDATES];
     record_candidate_count: u64;
     empty_records: [bool; MAX_RECORD_SYMBOLS];
     zeroable_records: [bool; MAX_RECORD_SYMBOLS];
@@ -788,9 +794,9 @@ public data LoweredProgram {
     zeroable_applications: [u32; MAX_RECORD_SYMBOLS];
     machines: [LoweredMachine; MAX_LOWERED_MACHINES];
     machine_count: u32;
-    // Epoch-stamped open-addressed spec_id -> machine_id index (upper 16 bits
-    // hold epoch, lower 16 bits hold 1-based machine_id). Stale epochs read empty in O(1).
-    machine_spec_buckets: [u32; MACHINE_SPEC_BUCKETS];
+    // Epoch-stamped open-addressed spec_id -> machine_id index (upper 32 bits
+    // hold epoch, lower 32 bits hold 1-based machine_id). Stale epochs read empty in O(1).
+    machine_spec_buckets: [u64; MACHINE_SPEC_BUCKETS];
     machine_spec_epoch: u16;
     machine_spec_indexed_count: u32;
     locals: [LoweredLocal; MAX_LOWERED_LOCALS];
@@ -1174,22 +1180,15 @@ public machine record_native_binding(
 public machine init_lowered_program(
     program: @mutable LoweredProgram
 ) {
+    let was_initialized: bool = program.initialized;
+    program.initialized = true;
     program.record_candidate_count = 0;
-    program.empty_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
-    program.zeroable_applications = zero_value::<[u32; MAX_RECORD_SYMBOLS]>();
-    program.zeroable_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
     program.requirement_count = 0;
     program.service_closure_count = 0;
-    program.reach.authored = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
-    program.reach.counts = zero_value::<[u64; MAX_LOWERED_MACHINES]>();
-    program.entries.authored = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
-    program.entries.counts = zero_value::<[u64; MAX_LOWERED_MACHINES]>();
     program.literal_count = 0;
     program.machine_count = 0u32;
-    bump_machine_spec_epoch(program);
     program.machine_spec_indexed_count = 0u32;
     program.guard_count = 0;
-    bump_guard_epoch(program);
     program.guard_indexed_count = 0u64;
     program.guard_max_machine_id = 0u32;
     program.comparison_count = 0;
@@ -1198,53 +1197,27 @@ public machine init_lowered_program(
     program.ensures_field_bound_count = 0u64;
     program.predicate_summary_count = 0u64;
     program.predicate_conjunct_count = 0u64;
-    bump_comparison_epoch(program);
     program.comparison_indexed_count = 0u64;
     program.comparison_max_owner = 0u64;
-    program.result_binary = zero_value::<[ResultBinary; MAX_LOWERED_MACHINES]>();
-    program.result_fields = zero_value::<[ResultFieldIdentity; MAX_LOWERED_MACHINES]>();
-    program.result_embeddings = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
-    program.callable_bounds = zero_value::<[CallableBound; MAX_RECORD_SYMBOLS]>();
-    program.guarantees = zero_value::<[ScalarGuarantee; MAX_LOWERED_MACHINES]>();
-    program.domain_bounds = zero_value::<[DomainBounds; MAX_RECORD_SYMBOLS]>();
-    program.result_ranges = zero_value::<[EntryRange; MAX_LOWERED_MACHINES]>();
-    program.result_upper_param = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
-    program.deref_ensures = zero_value::<[DerefPostcondition; MAX_LOWERED_MACHINES]>();
     program.boundary_result_range_count = 0u64;
-    bump_boundary_result_range_epoch(program);
     program.boundary_result_range_indexed_count = 0u64;
-    program.callback_symbols = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
-    program.impossible_return = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
-    program.residual_ensures = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.field_bound_count = 0;
-    bump_field_bound_epoch(program);
     program.field_bound_indexed_count = 0u64;
     program.param_field_bound_count = 0;
-    bump_param_field_bound_epoch(program);
     program.param_field_bound_indexed_count = 0u64;
     program.param_field_bound_max_owner = 0u64;
     program.boundary_requires_count = 0;
-    bump_boundary_requires_epoch(program);
     program.boundary_requires_indexed_count = 0u64;
-    program.affine_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
-    program.records = zero_value::<[SourceRecord; MAX_RECORD_SYMBOLS]>();
     program.field_count = 0;
     program.case_count = 0;
-    program.residual_requires = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
-    program.progress = zero_value::<[MachineProgress; MAX_LOWERED_MACHINES]>();
     program.crash_route_count = 0;
     program.boundary_crash_count = 0;
-    bump_boundary_crash_epoch(program);
     program.boundary_crash_indexed_count = 0u64;
     program.requirement_crash_ceiling_count = 0;
-    program.machine_requirement = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
-    program.machine_result_lifetime_binder = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
-    program.machine_result_lifetime_params = zero_value::<[u64; MAX_LOWERED_MACHINES]>();
     program.case_type_equation_count = 0;
     program.boundary_provider_selection_count = 0;
     program.native_binding_count = 0;
     program.native_binding_bytes_used = 0;
-    bump_crash_route_epoch(program);
     program.crash_route_indexed_count = 0u64;
     program.crash_route_min_machine_id = 0u32;
     program.crash_route_max_machine_id = 0u32;
@@ -1259,6 +1232,46 @@ public machine init_lowered_program(
         span_start: 0u64,
         span_end: 0u64,
         related_symbol: 0u32
+    };
+    bump_machine_spec_epoch(program);
+    bump_guard_epoch(program);
+    bump_comparison_epoch(program);
+    bump_boundary_result_range_epoch(program);
+    bump_field_bound_epoch(program);
+    bump_param_field_bound_epoch(program);
+    bump_boundary_requires_epoch(program);
+    bump_boundary_crash_epoch(program);
+    bump_crash_route_epoch(program);
+    match was_initialized {
+        false -> {},
+        true -> {
+            program.empty_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
+            program.zeroable_applications = zero_value::<[u32; MAX_RECORD_SYMBOLS]>();
+            program.zeroable_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
+            program.reach.authored = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
+            program.reach.counts = zero_value::<[u64; MAX_LOWERED_MACHINES]>();
+            program.entries.authored = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
+            program.entries.counts = zero_value::<[u64; MAX_LOWERED_MACHINES]>();
+            program.result_binary = zero_value::<[ResultBinary; MAX_LOWERED_MACHINES]>();
+            program.result_fields = zero_value::<[ResultFieldIdentity; MAX_LOWERED_MACHINES]>();
+            program.result_embeddings = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+            program.callable_bounds = zero_value::<[CallableBound; MAX_RECORD_SYMBOLS]>();
+            program.guarantees = zero_value::<[ScalarGuarantee; MAX_LOWERED_MACHINES]>();
+            program.domain_bounds = zero_value::<[DomainBounds; MAX_RECORD_SYMBOLS]>();
+            program.result_ranges = zero_value::<[EntryRange; MAX_LOWERED_MACHINES]>();
+            program.result_upper_param = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+            program.deref_ensures = zero_value::<[DerefPostcondition; MAX_LOWERED_MACHINES]>();
+            program.callback_symbols = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+            program.impossible_return = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
+            program.residual_ensures = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
+            program.affine_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
+            program.records = zero_value::<[SourceRecord; MAX_RECORD_SYMBOLS]>();
+            program.residual_requires = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
+            program.progress = zero_value::<[MachineProgress; MAX_LOWERED_MACHINES]>();
+            program.machine_requirement = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+            program.machine_result_lifetime_binder = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
+            program.machine_result_lifetime_params = zero_value::<[u64; MAX_LOWERED_MACHINES]>();
+        }
     };
 }
 
@@ -2566,15 +2579,15 @@ machine machine_spec_index_fresh(
 }
 
 machine machine_spec_bucket_entry(
-    buckets: @[u32],
+    buckets: @[u64],
     epoch: u16,
     bucket: u64
-) -> u16
+) -> u32
     requires bucket < buckets.length {
-    let word: u32 = buckets[bucket];
-    transition (word >> 16u32) == (epoch as u32) {
-        true -> (word & 65535u32) as u16,
-        false -> 0u16
+    let word: u64 = buckets[bucket];
+    transition (word >> 32u64) == (epoch as u64) {
+        true -> (word & 4294967295u64) as u32,
+        false -> 0u32
     }
 }
 
@@ -2586,14 +2599,14 @@ machine bump_machine_spec_epoch(
             program.machine_spec_epoch = program.machine_spec_epoch + 1u16;
         },
         false -> {
-            program.machine_spec_buckets = zero_value::<[u32; MACHINE_SPEC_BUCKETS]>();
+            program.machine_spec_buckets = zero_value::<[u64; MACHINE_SPEC_BUCKETS]>();
             program.machine_spec_epoch = 1u16;
         }
     };
 }
 
 machine insert_machine_spec_bucket(
-    buckets: @mutable [u32],
+    buckets: @mutable [u64],
     epoch: u16,
     start_bucket: u64,
     machine_id: u32
@@ -2602,7 +2615,7 @@ machine insert_machine_spec_bucket(
     place(buckets, epoch, machine_id, start_bucket, 0u64)
 
     machine place(
-        buckets: @mutable [u32],
+        buckets: @mutable [u64],
         epoch: u16,
         machine_id: u32,
         bucket: u64,
@@ -2613,11 +2626,11 @@ machine insert_machine_spec_bucket(
         transition steps == MACHINE_SPEC_BUCKETS {
             true -> {},
             false -> {
-                let word: u32 = buckets[bucket];
-                let occupied: bool = (word >> 16u32) == (epoch as u32) && (word & 65535u32) != 0u32;
+                let word: u64 = buckets[bucket];
+                let occupied: bool = (word >> 32u64) == (epoch as u64) && (word & 4294967295u64) != 0u64;
                 transition occupied {
                     false -> {
-                        buckets[bucket] = ((epoch as u32) << 16u32) | (machine_id & 65535u32);
+                        buckets[bucket] = ((epoch as u64) << 32u64) | (machine_id as u64);
                     },
                     true -> place(buckets, epoch, machine_id, (bucket + 1u64) & MACHINE_SPEC_MASK, steps + 1u64)
                 }
@@ -3074,13 +3087,13 @@ public machine find_machine_by_spec(
         transition steps == MACHINE_SPEC_BUCKETS {
             true -> MACHINE_NONE,
             false -> {
-                let entry: u16 = machine_spec_bucket_entry(@program.machine_spec_buckets[..], program.machine_spec_epoch, bucket);
-                transition entry == 0u16 {
+                let entry: u32 = machine_spec_bucket_entry(@program.machine_spec_buckets[..], program.machine_spec_epoch, bucket);
+                transition entry == 0u32 {
                     true -> MACHINE_NONE,
                     false -> {
                         let slot: u64 = (entry as u64) - 1u64;
                         transition slot < limit && program.machines[slot].spec_id == spec_id {
-                            true -> entry as u32,
+                            true -> entry,
                             false -> probe(program, spec_id, limit, (bucket + 1u64) & MACHINE_SPEC_MASK, steps + 1u64)
                         }
                     }

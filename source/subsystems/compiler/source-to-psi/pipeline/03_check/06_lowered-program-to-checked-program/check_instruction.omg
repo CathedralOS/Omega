@@ -1673,7 +1673,7 @@ machine check_instruction(
                 false -> {}
             };
             // A reused workspace may have a direct call in this slot from a prior check.
-            workspace.calls.callees[inst_slot] = 0u16;
+            workspace.calls.callees[inst_slot] = 0u32;
             |ssa|::check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
             match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < program.insts.length && inst.imm_u64 <= |lpir|::MAX_LOWERED_ARGS {
                 false -> {

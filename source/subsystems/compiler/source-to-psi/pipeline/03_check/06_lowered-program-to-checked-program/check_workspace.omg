@@ -10,7 +10,9 @@ use {stage06_effects}/crashes.omg as s6_crash;
 use {stage06_storage_loans}/conflicts.omg as s6_loans;
 use {stage06_verdict_checks}/verdict.omg as s6_verdict;
 
-const MAX_MACHINE_BLOCKS: u64 = |lpir|::MAX_LOWERED_BLOCKS;
+// Per-machine CFG limit; decoupled from the program-wide block pool so
+// `MachineCheckWorkspace` stays compact when scaling `MAX_LOWERED_BLOCKS`.
+const MAX_MACHINE_BLOCKS: u64 = 4096u64;
 const OFFSET_COUNT: u64 = MAX_MACHINE_BLOCKS + 1u64;
 const MAX_MACHINE_EDGES: u64 = MAX_MACHINE_BLOCKS * 2u64;
 // Each machine reuses the same exit storage. Pack one row of its own
@@ -89,7 +91,7 @@ data MachineCheckWorkspace {
     loan_access: [u64; MAX_ACTIVE_LOANS];
     loan_region: [|s6_loans|::LoanRegionSpec; MAX_ACTIVE_LOANS];
     loan_segments: [|s6_loans|::PathSegment; MAX_ACTIVE_LOANS];
-    loan_root_slots: [u16; MAX_ACTIVE_LOANS];
+    loan_root_slots: [u32; MAX_ACTIVE_LOANS];
     local_loan_bits: [u64; |lpir|::MAX_LOWERED_LOCALS];
     loan_count: u64;
     loan_segment_count: u64;
