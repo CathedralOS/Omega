@@ -1,6 +1,6 @@
-// Diagnostic display of authored Psi names. The caller lends the unused
-// tail of its text pool. Decode there once, then compact the path in place.
-// Only a successful result commits bytes to the caller's pool.
+// display_type and callable_display_path render Psi identities into the
+// unused tail of a report text pool. Only a successful result commits
+// bytes. Escaped compounds also use the tail for the decoded input.
 //
 // callable_display_parser.omg owns escaped atoms and balanced calls.
 // The Rust counterpart is type_identity/callable_display.rs.
@@ -130,11 +130,12 @@ machine copy_atom(
 }
 
 // Source and destination may overlap. Moving left keeps all unread bytes intact.
-machine compact_atom(
+machine compact_bytes(
     text: @mutable [u8],
     destination: u64,
     cursor: u64,
-    end: u64
+    end: u64,
+    unescape: bool
 ) -> u64
     requires destination <= cursor && cursor <= end && end <= text.length
     ensures result >= destination && result <= end
@@ -142,12 +143,12 @@ machine compact_atom(
     transition cursor == end {
         true -> destination,
         false -> {
-            let position: u64 = match text[cursor] == 92 && cursor + 1 < end {
+            let position: u64 = match unescape && text[cursor] == 92 && cursor + 1 < end {
                 true -> cursor + 1,
                 false -> cursor
             };
             text[destination] = text[position];
-            compact_atom(text, destination + 1, position + 1, end)
+            compact_bytes(text, destination + 1, position + 1, end, unescape)
         }
     }
 }
@@ -249,10 +250,10 @@ machine compact_nested_suffix(
             transition {
                 !component.found || component.start > component.end || component.end >= name.start || component.end + 1 >= name.start -> suffix.length,
                 _ -> {
-                    let written: u64 = compact_atom(suffix, 0, component.start, component.end);
+                    let written: u64 = compact_bytes(suffix, 0, component.start, component.end, true);
                     suffix[written] = 58;
                     suffix[written + 1] = 58;
-                    compact_atom(suffix, written + 2, name.start, name.end)
+                    compact_bytes(suffix, written + 2, name.start, name.end, true)
                 }
             }
         }
@@ -266,14 +267,261 @@ machine compact_path(
     transition field.found && field.start <= field.end && field.end <= text.length {
         false -> DisplayResult { ok: true, length: text.length },
         true -> {
-            let written: u64 = compact_atom(text, 0, field.start, field.end);
+            let written: u64 = compact_bytes(text, 0, field.start, field.end, true);
             let length: u64 = compact_nested_machine(@mutable text[0..written]);
             DisplayResult { ok: true, length: length }
         }
     }
 }
 
+// A compound type has one nested element. Only arrays and slices have
+// trailing syntax. Array lengths are index identities, separate from the
+// element type. A missing element leaves the original spelling intact.
+data Prefix [copy] {
+    case Plain;
+    case Shared;
+    case Mutable;
+    case Write;
+    case Constant;
+    case Bracket;
+}
+
+data TypeLayer [copy] {
+    prefix: Prefix;
+    element: Field;
+    bound: Field;
+}
+
+machine same(
+    text: @[u8],
+    expected: @[u8]
+) -> bool {
+    text.length == expected.length && matches_at(text, 0, expected, 0)
+}
+
+machine parameter_layer(
+    text: @[u8],
+    cursor: u64,
+    layer: TypeLayer
+) -> TypeLayer
+    requires cursor <= text.length
+    terminates by text.length - cursor {
+    let part: |parser|::TopLevelPartResult = |parser|::next_top_level_part(text, cursor, cursor == text.length);
+    transition {
+        !part.has_part || part.part_start > part.part_end || part.part_end > text.length -> layer,
+        _ -> {
+            let value: @[u8] = @text[part.part_start..part.part_end];
+            mutable next: TypeLayer = layer;
+            match {
+                same(value, "const(yes)") -> {
+                    next.prefix = Prefix::Constant;
+                },
+                same(value, "const(no)") || same(value, "mutable(yes)") || same(value, "mutable(no)") -> {},
+                _ -> {
+                    next.element = Field { found: true, start: part.part_start, end: part.part_end };
+                }
+            };
+            transition !part.next_done && part.next_offset > cursor && part.next_offset <= text.length {
+                true -> parameter_layer(text, part.next_offset, next),
+                false -> next
+            }
+        }
+    }
+}
+
+// A cheap dispatch before parsing the common simple names. Escaped
+// calls have the same leading tag as unescaped calls.
+machine compound_tag(
+    text: @[u8]
+) -> bool {
+    matches_at(text, 0, "ref", 0) || matches_at(text, 0, "mut-ref", 0) || matches_at(text, 0, "array", 0) || matches_at(text, 0, "slice", 0) || matches_at(
+        text,
+        0,
+        "parameter",
+        0
+    )
+}
+
+machine type_layer(
+    text: @[u8]
+) -> TypeLayer {
+    let call: |parser|::CallBoundsResult = |parser|::parse_call_bounds(text);
+    let plain: TypeLayer = TypeLayer { prefix: Prefix::Plain, .. };
+    transition {
+        !call.ok || call.inner_start == 0 || call.inner_start > call.inner_end || call.inner_end > text.length -> plain,
+        matches_at(text, 0, "slice(", 0) ->
+            TypeLayer {
+                prefix: Prefix::Bracket,
+                element: Field { found: true, start: call.inner_start, end: call.inner_end },
+                ..
+            },
+        matches_at(text, 0, "parameter(", 0) -> parameter_layer(@text[0..call.inner_end], call.inner_start, plain),
+        _ -> {
+            let body: @[u8] = @text[0..call.inner_end];
+            let first: |parser|::TopLevelPartResult = |parser|::next_top_level_part(body, call.inner_start, call.inner_start == call.inner_end);
+            let second: |parser|::TopLevelPartResult = |parser|::next_top_level_part(body, first.next_offset, first.next_done);
+            let element: Field = Field {
+                found: first.has_part,
+                start: first.part_start,
+                end: first.part_end
+            };
+            let extra: Field = Field {
+                found: second.has_part,
+                start: second.part_start,
+                end: second.part_end
+            };
+            transition {
+                !element.found || element.start > element.end || element.end > body.length || !second.next_done -> plain,
+                matches_at(text, 0, "array(", 0) && extra.found -> TypeLayer { prefix: Prefix::Bracket, element: element, bound: extra },
+                matches_at(text, 0, "ref-write(", 0) -> TypeLayer { prefix: Prefix::Write, element: element, .. },
+                matches_at(text, 0, "ref-mut(", 0) || matches_at(text, 0, "mut-ref(", 0) -> TypeLayer { prefix: Prefix::Mutable, element: element, .. },
+                matches_at(text, 0, "ref(", 0) -> {
+                    // Schema regions follow the type. Legacy access flags precede it.
+                    let flag: @[u8] = @text[element.start..element.end];
+                    match {
+                        extra.found && same(flag, "mutable(yes)") -> TypeLayer { prefix: Prefix::Mutable, element: extra, .. },
+                        extra.found && same(flag, "mutable(no)") -> TypeLayer { prefix: Prefix::Shared, element: extra, .. },
+                        _ -> TypeLayer { prefix: Prefix::Shared, element: element, .. }
+                    }
+                },
+                _ -> plain
+            }
+        }
+    }
+}
+
+// Grow prefixes from the left and closing brackets from the right.
+// The gap is the remaining budget for the nested element, so no depth
+// stack or temporary string per type is needed.
+machine write_suffix(
+    text: @[u8],
+    layer: TypeLayer,
+    output: @mutable [u8]
+) -> DisplayResult {
+    let bracket: bool = match layer.prefix {
+        Prefix::Bracket -> true,
+        _ -> false
+    };
+    let bound: Field = layer.bound;
+    transition {
+        !bracket -> DisplayResult { ok: true, .. },
+        output.length == 0 -> DisplayResult { .. },
+        !bound.found -> {
+            output[output.length - 1] = 93;
+            DisplayResult { ok: true, length: 1 }
+        },
+        bound.start > bound.end || bound.end > text.length -> DisplayResult { .. },
+        _ -> {
+            let value: Field = type_payload(text, bound.start, bound.end);
+            transition {
+                !value.found || value.start > value.end || value.end > text.length || output.length < 3 || value.end - value.start > output.length - 3 ->
+                    DisplayResult { .. },
+                _ -> {
+                    let start: u64 = (output.length - 3) - (value.end - value.start);
+                    write_bound(@text[value.start..value.end], @mutable output[start..])
+                }
+            }
+        }
+    }
+}
+
+machine write_bound(
+    value: @[u8],
+    output: @mutable [u8]
+) -> DisplayResult {
+    transition output.length < 3 {
+        true -> DisplayResult { .. },
+        false -> {
+            output[0] = 59;
+            output[1] = 32;
+            let close: u64 = output.length - 1;
+            let bound: DisplayResult = copy_atom(value, @mutable output[0..close], false, 0, 2);
+            output[close] = 93;
+            DisplayResult { ok: bound.ok, length: output.length }
+        }
+    }
+}
+
+machine write_type(
+    text: @[u8],
+    output: @mutable [u8],
+    written: u64,
+    suffix: u64
+) -> DisplayResult
+    requires written <= suffix && suffix <= output.length
+    terminates by text.length {
+    let layer: TypeLayer = match compound_tag(text) {
+        true -> type_layer(text),
+        false -> TypeLayer { prefix: Prefix::Plain, .. }
+    };
+    let element: Field = layer.element;
+    transition {
+        !element.found -> {
+            let leaf: DisplayResult = display_leaf(text, @mutable output[written..suffix]);
+            transition leaf.ok && leaf.length <= suffix - written {
+                false -> DisplayResult { .. },
+                true -> {
+                    let length: u64 = compact_bytes(output, written + leaf.length, suffix, output.length, false);
+                    DisplayResult { ok: true, length: length }
+                }
+            }
+        },
+        element.start == 0 || element.start > element.end || element.end > text.length -> DisplayResult { .. },
+        _ -> {
+            let prefix: @[u8] = match layer.prefix {
+                Prefix::Plain -> "",
+                Prefix::Shared -> "@",
+                Prefix::Mutable -> "@mutable ",
+                Prefix::Write -> "@write ",
+                Prefix::Constant -> "const ",
+                Prefix::Bracket -> "["
+            };
+            let head: DisplayResult = copy_atom(prefix, @mutable output[0..suffix], false, 0, written);
+            transition !head.ok || head.length > suffix {
+                true -> DisplayResult { .. },
+                false -> {
+                    let tail: DisplayResult = write_suffix(text, layer, @mutable output[head.length..suffix]);
+                    transition tail.ok && tail.length <= suffix - head.length {
+                        false -> DisplayResult { .. },
+                        true -> write_type(@text[element.start..element.end], output, head.length, suffix - tail.length)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_decoded(
+    storage: @mutable [u8],
+    boundary: u64
+) -> DisplayResult
+    requires boundary <= storage.length {
+    let result: DisplayResult = write_type(@storage[boundary..], @mutable storage[0..boundary], 0, boundary);
+    result
+}
+
 public machine display_type(
+    identity: @[u8],
+    destination: @mutable [u8]
+) -> DisplayResult {
+    // A whole escaped parameter can arrive as one atom. Decode it into
+    // the unused end of the pool before reading its balanced calls.
+    transition {
+        !compound_tag(identity) -> display_leaf(identity, destination),
+        find_marker(identity, "\\", 0) == identity.length -> write_type(identity, destination, 0, destination.length),
+        identity.length > destination.length -> DisplayResult { .. },
+        _ -> {
+            let boundary: u64 = destination.length - identity.length;
+            let decoded: DisplayResult = copy_atom(identity, destination, true, 0, boundary);
+            transition decoded.ok && decoded.length >= boundary && decoded.length <= destination.length {
+                true -> write_decoded(@mutable destination[0..decoded.length], boundary),
+                false -> DisplayResult { .. }
+            }
+        }
+    }
+}
+
+machine display_leaf(
     identity: @[u8],
     destination: @mutable [u8]
 ) -> DisplayResult {

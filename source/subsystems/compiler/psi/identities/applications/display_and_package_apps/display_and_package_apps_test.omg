@@ -260,3 +260,58 @@ public machine test_display_capacity()
     let primitive: |display|::DisplayResult = |display|::display_type("compiler-type(atom(u8))", @mutable output[0..2]);
     require_true(primitive.ok && primitive.length == 2 && bytes_equal(@output[0..2], "u8", 0));
 }
+
+machine check_type(
+    identity: @[u8],
+    expected: @[u8]
+)
+    crashes? Trap {
+    mutable output: [u8; 256];
+    let result: |display|::DisplayResult = |display|::display_type(identity, @mutable output[..]);
+    require_true(result.ok && result.length <= output.length && bytes_equal(@output[0..result.length], expected, 0));
+}
+
+public machine test_shared_reference_keeps_referent_before_region()
+    satisfies DisplayAndPackageAppsTests::run
+    crashes? Trap {
+    check_type("ref(compiler-type(atom(i64)),region(owner(schema),ordinal(1)))", "@i64");
+    check_type("ref-mut(ref(compiler-type(atom(i64)),region(owner(schema),ordinal(1))),region(owner(schema),ordinal(0)))", "@mutable @i64");
+    check_type("ref(mutable(yes),named(name(Bucket)))", "@mutable Bucket");
+    check_type("ref(mutable(no),named(name(Bucket)))", "@Bucket");
+}
+
+public machine test_parameter_access_and_const()
+    satisfies DisplayAndPackageAppsTests::run
+    crashes? Trap {
+    check_type("parameter(mutable(yes),const(no),ref-write(compiler-type(atom(u8))))", "@write u8");
+    check_type("parameter(mutable(no),const(yes),slice(ref(named(name(Record)))))", "const [@Record]");
+}
+
+public machine test_nested_slice_and_array_display()
+    satisfies DisplayAndPackageAppsTests::run
+    crashes? Trap {
+    check_type("ref(array(named(name(u8)),literal(16)))", "@[u8; 16]");
+    check_type("ref(array(named(name(u8)),const-parameter($T0)))", "@[u8; $T0]");
+    check_type("array(slice(array(ref-mut(named(name(Item))),literal(7))),literal(4))", "[[[@mutable Item; 7]]; 4]");
+    check_type("ref\\(array\\(named\\(name\\(u8\\)\\)\\,literal\\(16\\)\\)\\)", "@[u8; 16]");
+}
+
+public machine test_type_display_preserves_unknown_shapes()
+    satisfies DisplayAndPackageAppsTests::run
+    crashes? Trap {
+    check_type("ref(one,two,three)", "ref(one,two,three)");
+    check_type("array(named(name(Item)))", "array(named(name(Item)))");
+    check_type("parameter(mutable(no),const(no))", "parameter(mutable(no),const(no))");
+    check_type("opaque(ref(array(named(name(u8)),literal(16))))", "opaque(ref(array(named(name(u8)),literal(16))))");
+}
+
+public machine test_compound_display_fits_exactly_or_fails()
+    satisfies DisplayAndPackageAppsTests::run
+    crashes? Trap {
+    let identity: @[u8] = "ref(array(named(name(u8)),literal(16)))";
+    mutable output: [u8; 9];
+    let short: |display|::DisplayResult = |display|::display_type(identity, @mutable output[0..8]);
+    require_true(!short.ok && short.length == 0);
+    let exact: |display|::DisplayResult = |display|::display_type(identity, @mutable output[..]);
+    require_true(exact.ok && exact.length == 9 && bytes_equal(@output[..], "@[u8; 16]", 0));
+}
