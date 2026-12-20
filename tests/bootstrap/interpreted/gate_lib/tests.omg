@@ -247,3 +247,47 @@ public machine test_compiler_halt_is_distinct_from_runner_success()
     require_true(|byte_buffer|::bytes_equal(|wire_frames|::unexpected_compiler_outcome("\x01\x02\x00\x00\x00"), "Evaluator did not report a compiler exit"));
     require_true(|byte_buffer|::bytes_equal(|wire_frames|::unexpected_compiler_outcome("\x00\x02\x00\x00\x01"), "Unexpected compiler exit code"));
 }
+
+public machine test_compiler_refusal_keeps_the_location_and_resource_extents()
+    satisfies GateLibTests::run
+    crashes? Trap {
+    mutable observation: [u8; 54];
+    observation[1] = 2u8;
+    observation[5] = 255u8;
+    observation[6] = 79u8;
+    observation[7] = 67u8;
+    observation[8] = 79u8;
+    observation[9] = 85u8;
+    observation[10] = 84u8;
+    observation[11] = 1u8;
+    observation[13] = 2u8;
+    observation[14] = 4u8;
+    observation[17] = 3u8;
+    observation[21] = 9u8;
+    observation[25] = 1u8;
+    observation[30] = 64u8;
+    observation[37] = 1u8;
+    observation[38] = 64u8;
+    observation[45] = 7u8;
+    observation[50] = 2u8;
+    let source: |wire_frames|::CompilerRefusal = |wire_frames|::compiler_refusal(@observation[..53]);
+    require_true(source.ok && source.tag == 2u8 && source.code == 3u32 && source.space == 4u8);
+    require_true(source.coordinate == 4294967305u64 && source.package_ordinal == 7u32 && source.unit_ordinal == 512u32);
+    require_true(source.limit == 16384u64 && source.requested == 16385u64);
+    require_true(!|wire_frames|::compiler_refusal(@observation[..52]).ok);
+    require_true(!|wire_frames|::compiler_refusal(@observation[..]).ok);
+    observation[14] = 1u8;
+    observation[17] = 26u8;
+    let request: |wire_frames|::CompilerRefusal = |wire_frames|::compiler_refusal(@observation[..45]);
+    require_true(request.ok && request.code == 26u32 && request.space == 1u8);
+    require_true(request.package_ordinal == 0u32 && request.unit_ordinal == 0u32);
+    observation[0] = 1u8;
+    require_true(!|wire_frames|::compiler_refusal(@observation[..45]).ok);
+    observation[0] = 0u8;
+    observation[1] = 1u8;
+    require_true(!|wire_frames|::compiler_refusal(@observation[..45]).ok);
+    observation[1] = 2u8;
+    observation[2] = 1u8;
+    require_true(!|wire_frames|::compiler_refusal(@observation[..45]).ok);
+    require_true(!|wire_frames|::compiler_refusal(@observation[..5]).ok);
+}
