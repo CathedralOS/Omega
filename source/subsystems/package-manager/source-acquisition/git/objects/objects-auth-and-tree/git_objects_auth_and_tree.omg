@@ -823,6 +823,26 @@ public machine flat_git_dir_slice_lookup(
     }
 }
 
+machine all_span_entries_valid_loop(
+    name_pool: @[u8],
+    entries: @[GitDirectorySpanEntry],
+    count: u64,
+    idx: u64
+) -> bool
+    requires idx <= count && count <= entries.length
+    terminates by count - idx {
+    transition idx >= count {
+        true -> true,
+        false -> {
+            let existing: GitDirectorySpanEntry = entries[idx];
+            transition span_in_pool(name_pool, existing.name_start, existing.name_len) {
+                true -> all_span_entries_valid_loop(name_pool, entries, count, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
 public machine flat_git_dir_slice_push_unique(
     header: @mutable FlatGitDirectoryHeader,
     name_pool: @[u8],
@@ -849,30 +869,37 @@ public machine flat_git_dir_slice_push_unique(
                         true -> false,
                         false -> {
                             let h: u64 = hash_git_entry_name_slice(entry_slice);
-                            entries[count] = entry;
-                            entry_hashes[count] = h;
                             match header.index_active {
                                 true -> {
                                     let start_slot: u64 = h % buckets.length;
                                     match insert_bucket_slice_loop(buckets, count, start_slot, 0u64) {
                                         false -> false,
                                         true -> {
+                                            entries[count] = entry;
+                                            entry_hashes[count] = h;
                                             header.entry_count = next_count;
                                             true
                                         }
                                     }
                                 },
                                 false -> {
-                                    header.entry_count = next_count;
-                                    match next_count > GIT_DIR_INDEX_THRESHOLD {
-                                        true -> {
-                                            clear_buckets_slice_loop(buckets, 0u64);
-                                            flat_git_dir_slice_activate_loop(name_pool, @entries[..], entry_hashes, buckets, next_count, 0u64);
-                                            header.index_active = true;
-                                        },
-                                        false -> {}
-                                    };
-                                    true
+                                    transition next_count > GIT_DIR_INDEX_THRESHOLD && !all_span_entries_valid_loop(name_pool, @entries[..], count, 0u64) {
+                                        true -> false,
+                                        false -> {
+                                            entries[count] = entry;
+                                            entry_hashes[count] = h;
+                                            header.entry_count = next_count;
+                                            match next_count > GIT_DIR_INDEX_THRESHOLD {
+                                                true -> {
+                                                    clear_buckets_slice_loop(buckets, 0u64);
+                                                    flat_git_dir_slice_activate_loop(name_pool, @entries[..], entry_hashes, buckets, next_count, 0u64);
+                                                    header.index_active = true;
+                                                },
+                                                false -> {}
+                                            };
+                                            true
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1011,6 +1038,24 @@ public machine flat_git_dir_lookup(
     }
 }
 
+machine all_fixed_entries_valid_loop(
+    entries: @[GitDirectoryEntrySummary; 32],
+    count: u64,
+    idx: u64
+) -> bool
+    requires idx <= count && count <= GIT_DIR_MAX_ENTRIES
+    terminates by count - idx {
+    transition idx >= count {
+        true -> true,
+        false -> {
+            transition entries[idx].name_length <= 16u64 {
+                true -> all_fixed_entries_valid_loop(entries, count, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
 public machine flat_git_dir_push_unique(
     dir: @mutable FlatGitDirectoryIndex,
     entry: GitDirectoryEntrySummary
@@ -1026,8 +1071,6 @@ public machine flat_git_dir_push_unique(
                 true -> false,
                 false -> {
                     let h: u64 = hash_git_entry_name(@entry_name, len);
-                    dir.entries[count] = entry;
-                    dir.entry_hashes[count] = h;
                     let next_count: u64 = count + 1u64;
                     match dir.index_active {
                         true -> {
@@ -1035,22 +1078,31 @@ public machine flat_git_dir_push_unique(
                             match insert_bucket_slice_loop(@mutable dir.buckets[..], count, start_slot, 0u64) {
                                 false -> false,
                                 true -> {
+                                    dir.entries[count] = entry;
+                                    dir.entry_hashes[count] = h;
                                     dir.entry_count = next_count;
                                     true
                                 }
                             }
                         },
                         false -> {
-                            dir.entry_count = next_count;
-                            match next_count > GIT_DIR_INDEX_THRESHOLD {
-                                true -> {
-                                    clear_buckets_slice_loop(@mutable dir.buckets[..], 0u64);
-                                    flat_git_dir_activate_loop(dir, next_count, 0u64);
-                                    dir.index_active = true;
-                                },
-                                false -> {}
-                            };
-                            true
+                            transition next_count > GIT_DIR_INDEX_THRESHOLD && !all_fixed_entries_valid_loop(@dir.entries, count, 0u64) {
+                                true -> false,
+                                false -> {
+                                    dir.entries[count] = entry;
+                                    dir.entry_hashes[count] = h;
+                                    dir.entry_count = next_count;
+                                    match next_count > GIT_DIR_INDEX_THRESHOLD {
+                                        true -> {
+                                            clear_buckets_slice_loop(@mutable dir.buckets[..], 0u64);
+                                            flat_git_dir_activate_loop(dir, next_count, 0u64);
+                                            dir.index_active = true;
+                                        },
+                                        false -> {}
+                                    };
+                                    true
+                                }
+                            }
                         }
                     }
                 }
