@@ -94,8 +94,8 @@ fn package_review_retains_an_independent_provider_export() {
         include_str!("../../fixtures/build_boundaries/run/provider_export/interface/build.omg");
     let service =
         include_str!("../../fixtures/build_boundaries/run/provider_export/interface/main.omg");
-    let review = |supplier: &str| {
-        project::check(
+    let stage = |supplier: &str| {
+        project::stage(
             "independent-export",
             &[
                 ("build.omg", build),
@@ -103,18 +103,46 @@ fn package_review_retains_an_independent_provider_export() {
                 ("interface/build.omg", interface),
                 ("interface/main.omg", service),
             ],
-            &[
-                "packages",
-                "update",
-                "--offline",
-                "--target",
-                "windows_x86_64",
-            ],
         )
     };
-    let (approved, report) = review(source);
+    let update = [
+        "packages",
+        "update",
+        "--offline",
+        "--target",
+        "windows_x86_64",
+    ];
+    let valid = stage(source);
+    let (approved, report) = project::status(&project::omega(valid.path(), &update));
     assert!(approved, "{report}");
-    let (approved, report) = review(&source.replace("machine value", "machine other"));
+
+    // The source-only gate does not exercise retained package evidence.
+    // Read it back and distinguish the export from a static provider slot.
+    let audit = project::omega(
+        valid.path(),
+        &[
+            "packages",
+            "audit",
+            "--details",
+            "--target",
+            "windows_x86_64",
+        ],
+    );
+    assert!(
+        audit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&audit.stderr)
+    );
+    let details = String::from_utf8(audit.stdout).unwrap();
+    assert!(details.contains(r#"provider-export "provider_export"::"main.omg::Writer" schema "output_api"::"main.omg::Output""#), "{details}");
+    assert!(
+        details.contains(r#""Output::value" -> "provider_export"::"main.omg::Writer::value""#),
+        "{details}"
+    );
+    assert!(!details.contains("provider-plan "), "{details}");
+
+    let missing = stage(&source.replace("machine value", "machine other"));
+    let (approved, report) = project::status(&project::omega(missing.path(), &update));
     assert!(!approved, "{report}");
     assert!(report.contains("ContractMismatch"), "{report}");
 }

@@ -947,7 +947,7 @@ public machine test_canonical_acceptance_wire_encode_recover_and_refusals()
     assert_true(|aw|::recover_acceptance_section("acceptance_schema 4\nrows 0\nend_acceptance\n", 1u64, 1024u64, @mutable rows_out[..]).status == |lab|::ERR_UNSUPPORTED_VERSION);
     assert_true(|aw|::recover_acceptance_section("acceptance_schema 8\nrows 0\nend_acceptance\n", 1u64, 1024u64, @mutable rows_out[..]).status == |lab|::ERR_UNSUPPORTED_VERSION);
 
-    // Negative twin 2: Retired `assumed_binding_contract` row kind refuses even with schema 80.
+    // Negative twin 2: Retired `assumed_binding_contract` row kind refuses even with schema 81.
     let retired_wire: @[u8] = "acceptance_schema 81\nrows 1\nrow assumed_binding_contract\nkey 0000000000000000000000000000000000000000000000000000000000000000\nmeaning 2\nx\nend_acceptance\n";
     assert_true(|aw|::recover_acceptance_section(retired_wire, 1u64, 4096u64, @mutable rows_out[..]).status == |lab|::ERR_INVALID_FRAMING);
 
