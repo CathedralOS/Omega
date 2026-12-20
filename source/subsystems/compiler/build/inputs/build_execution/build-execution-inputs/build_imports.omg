@@ -3,6 +3,7 @@
 // imports do not acquire a toolchain identity by sharing a relative path.
 use {omega}/language/core/collections/byte_observation.omg as words;
 use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
 use installed/installed_prelude.omg as installed;
 use installed/installed_core.omg as core;
 use installed/installed_library.omg as optional_files;
@@ -14,7 +15,7 @@ use {build_inputs}/dependency_graph.omg as graph;
 public const PRELUDE_COUNT: u64 = |installed|::UNIT_COUNT + |core|::FILE_COUNT;
 public const CATALOG_FILE_COUNT: u64 = PRELUDE_COUNT + |optional_files|::FILE_COUNT;
 public const FILE_COUNT: u64 = CATALOG_FILE_COUNT;
-public const IMPORT_CAPACITY: u64 = 16384;
+public const IMPORT_CAPACITY: u64 = |sources|::SRC_MAX_IMPORTS;
 public const LOCAL_PATH_CAPACITY: u64 = 4096;
 public const PACKAGE_IMPORT_CAPACITY: u64 = 2048;
 
@@ -276,8 +277,7 @@ public machine select_import_slices(
         index: u64
     ) -> bool
         requires index <= members.length
-        terminates by members.length - index
-    {
+        terminates by members.length - index {
         transition {
             index == members.length -> true,
             !valid(length, source_id, generation, members[index]) -> false,
@@ -290,8 +290,7 @@ public machine select_import_slices(
         slot: u64
     ) -> u64
         requires slot <= FILE_COUNT
-        terminates by FILE_COUNT - slot
-    {
+        terminates by FILE_COUNT - slot {
         transition slot == FILE_COUNT {
             true -> slot,
             false -> {
@@ -361,8 +360,7 @@ machine copy_path(
 )
     requires source.length <= destination.length
     requires index <= source.length
-    terminates by source.length - index
-{
+    terminates by source.length - index {
     // Copy paths and installed source bodies in blocks, then finish the short tail.
     transition {
         index <= MAX_BLOCK_START && index + 64 <= source.length && index + 64 <= destination.length -> {
@@ -386,6 +384,7 @@ machine copy_path(
         },
         _ -> done()
     }
+
     machine done() {
     }
 }
@@ -629,8 +628,7 @@ machine same_bytes(
     index: u64
 ) -> bool
     requires index <= captured.length
-    terminates by captured.length - index
-{
+    terminates by captured.length - index {
     transition {
         captured.length != expected.length -> false,
         index <= MAX_BLOCK_START && index + 64 <= captured.length && index + 64 <= expected.length -> {
@@ -723,8 +721,7 @@ machine lookup_local_slices(
         index: u64
     ) -> u64
         requires index <= paths.length
-        terminates by paths.length - index
-    {
+        terminates by paths.length - index {
         transition index == paths.length {
             true -> index,
             false -> {
@@ -777,8 +774,7 @@ machine clear_bool_slice(
     count: u64
 )
     requires count <= dst.length && index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         true -> {
             dst[index] = false;
@@ -842,8 +838,7 @@ public machine closure_slices(
         i: u64
     ) -> bool
         requires i <= entry_header.count && entry_header.count <= entry_edges.length
-        terminates by entry_header.count - i
-    {
+        terminates by entry_header.count - i {
         transition i == entry_header.count {
             true -> true,
             false -> {
@@ -872,8 +867,7 @@ public machine closure_slices(
         index: u64
     ) -> bool
         requires index <= selection_edges.length
-        terminates by selection_edges.length - index
-    {
+        terminates by selection_edges.length - index {
         transition {
             index == selection_header.count -> true,
             index >= selection_edges.length -> false,
@@ -912,8 +906,7 @@ public machine closure_slices(
         i: u64
     ) -> bool
         requires i <= |optional_files|::IMPORT_COUNT
-        terminates by |optional_files|::IMPORT_COUNT - i
-    {
+        terminates by |optional_files|::IMPORT_COUNT - i {
         transition i == |optional_files|::IMPORT_COUNT {
             true -> true,
             false -> {
@@ -939,8 +932,7 @@ public machine closure_slices(
         i: u64
     ) -> bool
         requires i <= |core|::IMPORT_COUNT
-        terminates by |core|::IMPORT_COUNT - i
-    {
+        terminates by |core|::IMPORT_COUNT - i {
         transition i == |core|::IMPORT_COUNT {
             true -> true,
             false -> {

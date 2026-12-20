@@ -1448,3 +1448,103 @@ public machine test_cross_package_private_constrained_domain_fails_closed()
         |side|::REFUSAL_UNDECLARED_TYPE
     );
 }
+
+// The two importing files may use identical spellings. The last binding
+// crosses the old 256-row batch limit without filling either file's parser.
+public machine test_aliases_are_local_across_large_import_batches()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 2322];
+    mutable imports: [|sources|::SourceImportBinding; 258];
+    fill(@mutable bytes[..], @mutable imports[..], 0);
+    let files: [|custody|::SourceFile; 3] = [
+        file(0, 0, bytes.length),
+        file(1, 0, bytes.length),
+        file(2, 0, 0)
+    ];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 3];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|batch|::parse_selected(@files[..], @bytes[..], @all, 7, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_imported_with_entry(
+        @bytes[..],
+        files[0],
+        @pages[0].parsed.roots,
+        @bytes[..],
+        @pages[1..],
+        |sources|::SourceRoots { private_count: 2, .. },
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::Complete);
+    check(symbols.file_alias_count == imports.length);
+    check(symbols.file_aliases[128].importer == 0 && symbols.file_aliases[257].importer == 1);
+    check(symbols.file_aliases[128].name == symbols.file_aliases[257].name);
+    check(symbols.file_aliases[257].name == |side|::lookup_name_id(@symbols.names, "a128"));
+    check(symbols.file_aliases[257].scope == bindings[1].module_scope && bindings[1].module_scope > |side|::ROOT_SYMBOL);
+
+    // Repeat the last import in the same file instead of the other file.
+    imports[257].importer_source_id = 0;
+    check(|resolve_batch|::resolve_imported_with_entry(
+        @bytes[..],
+        files[0],
+        @pages[0].parsed.roots,
+        @bytes[..],
+        @pages[1..],
+        |sources|::SourceRoots { private_count: 2, .. },
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::InvalidPage);
+
+    machine fill(
+        bytes: @mutable [u8],
+        imports: @mutable [|sources|::SourceImportBinding],
+        i: u64
+    )
+        requires bytes.length == 2322 && imports.length == 258 && i <= 129
+        terminates by 129 - i {
+        transition i < 129 {
+            false -> {},
+            true -> {
+                let start: u64 = i * 18;
+                copy(bytes, start, "use m.omg as a000;", 0);
+                bytes[start + 14] = 48u8 + ((i / 100) as u8);
+                bytes[start + 15] = 48u8 + (((i / 10) % 10) as u8);
+                bytes[start + 16] = 48u8 + ((i % 10) as u8);
+                imports[i] = |sources|::SourceImportBinding {
+                    importer_source_id: 0,
+                    import_ordinal: i,
+                    declaration_source_id: 2
+                };
+                imports[129 + i] = |sources|::SourceImportBinding {
+                    importer_source_id: 1,
+                    import_ordinal: i,
+                    declaration_source_id: 2
+                };
+                fill(bytes, imports, i + 1)
+            }
+        }
+    }
+
+    machine copy(
+        dst: @mutable [u8],
+        start: u64,
+        text: @[u8],
+        i: u64
+    )
+        requires dst.length == 2322 && start <= 2304 && text.length == 18 && i <= 18
+        terminates by 18 - i {
+        transition i < 18 {
+            false -> {},
+            true -> {
+                dst[start + i] = text[i];
+                copy(dst, start, text, i + 1)
+            }
+        }
+    }
+}
