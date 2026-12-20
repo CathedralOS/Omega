@@ -1,5 +1,5 @@
 // Check scalar assembly return registers and x86-64 hardware-entry arrival contracts.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope/src/assembly_returns/assembly_returns.rs` 1:1.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope/src/assembly_returns/assembly_returns.rs`.
 
 use {backend_target}/target_profile.omg as tp;
 use assembly/assembly_versions.omg as av;
@@ -93,7 +93,7 @@ machine scan_exit_kind(
     }
 }
 
-public machine bind_scalar_assembly_return_into(
+public machine bind_scalar_assembly_return(
     summary: AsmMachineSummary,
     struct_param_count: u64,
     blocks: @[|av|::AsmBlockDesc],
@@ -150,7 +150,7 @@ public machine bind_scalar_assembly_return_into(
                                                         version_count: 0u64
                                                     },
                                                 _ -> {
-                                                    let vr: |av|::DeriveVersionsResult = |av|::derive_assembly_register_versions_into(
+                                                    let vr: |av|::DeriveVersionsResult = |av|::derive_assembly_register_versions(
                                                         summary.entry_block_id,
                                                         scan.tag,
                                                         blocks,
@@ -181,33 +181,6 @@ public machine bind_scalar_assembly_return_into(
                     }
             }
     }
-}
-
-// Legacy fixed-16 facade delegating to `bind_scalar_assembly_return_into`.
-public machine bind_scalar_assembly_return(
-    summary: AsmMachineSummary,
-    struct_param_count: u64,
-    blocks: @[|av|::AsmBlockDesc],
-    ops: @[|av|::AsmOpDesc],
-    block_params: @[u64],
-    exit_regs: @[u32],
-    term_args: @[u64],
-    out_versions: @mutable [|av|::AssemblyRegisterVersion]
-) -> ScalarReturnBindResult {
-    mutable incoming_scratch: [|av|::IncomingBinding; 16];
-    mutable arrived_scratch: [|av|::IncomingBinding; 16];
-    bind_scalar_assembly_return_into(
-        summary,
-        struct_param_count,
-        blocks,
-        ops,
-        block_params,
-        exit_regs,
-        term_args,
-        out_versions,
-        @mutable incoming_scratch[..],
-        @mutable arrived_scratch[..]
-    )
 }
 
 machine check_hw_exit_blocks(

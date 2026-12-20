@@ -1,5 +1,5 @@
 // Bind register observations on a linear assembly CFG to the SSA operations that establish them.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope/src/assembly_returns/versions.rs` 1:1.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope/src/assembly_returns/versions.rs`.
 
 public const VER_OK: u8 = 0u8;
 public const VER_ERR_ENTRY_NOT_FIRST: u8 = 1u8;
@@ -272,7 +272,7 @@ machine fill_adjacent_bindings(
     }
 }
 
-public machine derive_assembly_register_versions_into(
+public machine derive_assembly_register_versions(
     entry_block_id: u64,
     result_view: u32,
     blocks: @[AsmBlockDesc],
@@ -288,33 +288,6 @@ public machine derive_assembly_register_versions_into(
         true -> DeriveVersionsResult { status: VER_ERR_ENTRY_NOT_FIRST, count: 0u64 },
         _ -> derive_blocks_loop(result_view, blocks, ops, block_params, exit_regs, term_args, incoming_scratch, arrived_scratch, 0u64, out_versions, 0u64, 0u64)
     }
-}
-
-// Legacy fixed-16 facade delegating to `derive_assembly_register_versions_into`.
-public machine derive_assembly_register_versions(
-    entry_block_id: u64,
-    result_view: u32,
-    blocks: @[AsmBlockDesc],
-    ops: @[AsmOpDesc],
-    block_params: @[u64],
-    exit_regs: @[u32],
-    term_args: @[u64],
-    out_versions: @mutable [AssemblyRegisterVersion]
-) -> DeriveVersionsResult {
-    mutable incoming: [IncomingBinding; 16];
-    mutable arrived: [IncomingBinding; 16];
-    derive_assembly_register_versions_into(
-        entry_block_id,
-        result_view,
-        blocks,
-        ops,
-        block_params,
-        exit_regs,
-        term_args,
-        out_versions,
-        @mutable incoming[..],
-        @mutable arrived[..]
-    )
 }
 
 machine copy_incoming_loop(

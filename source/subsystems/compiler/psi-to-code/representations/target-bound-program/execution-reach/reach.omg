@@ -1,37 +1,32 @@
 // Machines, boundary calls, and callback occurrences reached from one selected native entry.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program/execution-reach/reach.rs` 1:1.
 
-public const REACH_MAX_MACHINES: u64 = 128u64;
-public const REACH_MAX_BOUNDARIES: u64 = 128u64;
-public const REACH_MAX_CALLBACKS: u64 = 64u64;
-
 public data ReachedCallback [copy] {
     application_index: u32;
     terminal_operation: u64;
 }
 
-public data ExecutionReach {
-    machine_count: u64;
-    machines: [u64; 128];
-    boundary_count: u64;
-    boundaries: [u64; 128];
-    callback_count: u64;
-    callbacks: [ReachedCallback; 64];
-}
-
-public data ExecutionReachCounts [copy] {
-    ok: bool;
+// Each count names the live prefix in the caller's corresponding output slice.
+public data ExecutionReach [copy] {
     machine_count: u64;
     boundary_count: u64;
     callback_count: u64;
 }
 
-public machine reach_init(
-    r: @mutable ExecutionReach
-) {
-    r.machine_count = 0u64;
-    r.boundary_count = 0u64;
-    r.callback_count = 0u64;
+// Finalize traversal output in place. Callback occurrences retain their original order.
+public machine finish_reach(
+    machines: @mutable [u64],
+    boundaries: @mutable [u64],
+    callbacks: @[ReachedCallback]
+) -> ExecutionReach
+    ensures result.machine_count == machines.length && result.boundary_count == boundaries.length && result.callback_count == callbacks.length {
+    sort_u64(machines, machines.length);
+    sort_u64(boundaries, boundaries.length);
+    ExecutionReach {
+        machine_count: machines.length,
+        boundary_count: boundaries.length,
+        callback_count: callbacks.length
+    }
 }
 
 machine is_non_decreasing_u64_arr(
@@ -150,7 +145,7 @@ machine sort_u64(
 
 // O(1) 1-based direct-index probe + O(log N) binary search over a sorted `u64`
 // identity slice mirroring `ExecutionReach::contains_{machine,boundary}`.
-public machine reach_contains_sorted_u64_slice(
+public machine contains_id(
     arr: @[u64],
     n: u64,
     target: u64
@@ -206,151 +201,5 @@ public machine reach_contains_sorted_u64_slice(
             },
             _ -> false
         }
-    }
-}
-
-// Unbounded caller-slice builder mirroring `ExecutionReach::new`, lifting the
-// fixed 128-machine / 128-boundary / 64-callback ceilings.
-public machine reach_build_slices(
-    out_machines: @mutable [u64],
-    out_boundaries: @mutable [u64],
-    out_callbacks: @mutable [ReachedCallback],
-    machines: @[u64],
-    boundaries: @[u64],
-    callbacks: @[ReachedCallback]
-) -> ExecutionReachCounts
-    ensures result.machine_count <= out_machines.length
-    ensures result.boundary_count <= out_boundaries.length
-    ensures result.callback_count <= out_callbacks.length {
-    match machines.length <= out_machines.length && boundaries.length <= out_boundaries.length && callbacks.length <= out_callbacks.length {
-        true -> {
-            copy_u64(out_machines, machines, 0u64);
-            sort_u64(out_machines, machines.length);
-            copy_u64(out_boundaries, boundaries, 0u64);
-            sort_u64(out_boundaries, boundaries.length);
-            copy_cbs(out_callbacks, callbacks, 0u64);
-            ExecutionReachCounts {
-                ok: true,
-                machine_count: machines.length,
-                boundary_count: boundaries.length,
-                callback_count: callbacks.length
-            }
-        },
-        _ -> ExecutionReachCounts {
-                ok: false,
-                machine_count: 0u64,
-                boundary_count: 0u64,
-                callback_count: 0u64
-            }
-    }
-
-    machine copy_u64(
-        dst: @mutable [u64],
-        src: @[u64],
-        i: u64
-    )
-        requires i <= src.length && src.length <= dst.length
-        terminates by src.length - i {
-        transition i < src.length {
-            true -> {
-                dst[i] = src[i];
-                copy_u64(dst, src, i + 1u64)
-            },
-            _ -> {}
-        }
-    }
-
-    machine copy_cbs(
-        dst: @mutable [ReachedCallback],
-        src: @[ReachedCallback],
-        i: u64
-    )
-        requires i <= src.length && src.length <= dst.length
-        terminates by src.length - i {
-        transition i < src.length {
-            true -> {
-                dst[i] = src[i];
-                copy_cbs(dst, src, i + 1u64)
-            },
-            _ -> {}
-        }
-    }
-}
-
-public machine reach_build(
-    r: @mutable ExecutionReach,
-    machines: @[u64],
-    boundaries: @[u64],
-    callbacks: @[ReachedCallback]
-) -> bool {
-    match machines.length <= REACH_MAX_MACHINES && boundaries.length <= REACH_MAX_BOUNDARIES && callbacks.length <= REACH_MAX_CALLBACKS {
-        true -> {
-            let built: ExecutionReachCounts = reach_build_slices(
-                @mutable r.machines[..],
-                @mutable r.boundaries[..],
-                @mutable r.callbacks[..],
-                machines,
-                boundaries,
-                callbacks
-            );
-            r.machine_count = built.machine_count;
-            r.boundary_count = built.boundary_count;
-            r.callback_count = built.callback_count;
-            built.ok
-        },
-        _ -> false
-    }
-}
-
-machine linear_contains_u64_arr(
-    arr: @[u64],
-    n: u64,
-    target: u64,
-    idx: u64
-) -> bool
-    requires n <= arr.length && idx <= n
-    terminates by n - idx {
-    transition idx < n {
-        false -> false,
-        true ->
-            match arr[idx] == target {
-                true -> true,
-                _ -> linear_contains_u64_arr(arr, n, target, idx + 1u64)
-            }
-    }
-}
-
-public machine reach_contains_u64_slice_checked(
-    arr: @[u64],
-    n: u64,
-    target: u64
-) -> bool {
-    match n > arr.length {
-        true -> false,
-        false ->
-            match is_non_decreasing_u64_arr(arr, n) {
-                true -> reach_contains_sorted_u64_slice(arr, n, target),
-                _ -> linear_contains_u64_arr(arr, n, target, 0u64)
-            }
-    }
-}
-
-public machine reach_contains_machine(
-    r: @ExecutionReach,
-    machine_id: u64
-) -> bool {
-    match r.machine_count <= REACH_MAX_MACHINES {
-        true -> reach_contains_u64_slice_checked(@r.machines[..], r.machine_count, machine_id),
-        _ -> false
-    }
-}
-
-public machine reach_contains_boundary(
-    r: @ExecutionReach,
-    boundary_id: u64
-) -> bool {
-    match r.boundary_count <= REACH_MAX_BOUNDARIES {
-        true -> reach_contains_u64_slice_checked(@r.boundaries[..], r.boundary_count, boundary_id),
-        _ -> false
     }
 }
