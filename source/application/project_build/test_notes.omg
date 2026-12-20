@@ -5,6 +5,32 @@ use {build_entry}/activation/returned_groups.omg as returned;
 use {compiler_foundation}/test-selection/selection.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console/stderr.omg as err;
+use project_build/source_diagnostics.omg as diagnostics;
+
+// Keep the error usable if the registration is missing or its name is too
+// long. The caller can always report the original reason without a prefix.
+public machine failure_context(
+    groups: @|returned|::Executed,
+    ordinal: u64,
+    target: @[u8],
+    output: @mutable [u8]
+) -> u64 {
+    let name: |selection|::Text = group_name(groups, ordinal);
+    transition name.start < name.end && name.end <= groups.names.bytes.length {
+        false -> 0,
+        true -> |diagnostics|::join_message(output, ": test group `", @groups.names.bytes[name.start..name.end], "` (target `", target, "`)")
+    }
+}
+
+machine group_name(
+    groups: @|returned|::Executed,
+    ordinal: u64
+) -> |selection|::Text {
+    transition ordinal < groups.count && ordinal < groups.rows.length {
+        false -> |selection|::Text { .. },
+        true -> |group_catalog|::requirement(@groups.names, groups.rows[ordinal].request.subject.name)
+    }
+}
 
 public machine write(
     registrations: @|returned|::Executed,
@@ -28,7 +54,7 @@ public machine write(
             _ -> {
                 match unmatched[index] {
                     true -> {
-                        let name: |selection|::Text = |group_catalog|::requirement(@groups.names, groups.rows[index].request.subject.name);
+                        let name: |selection|::Text = group_name(groups, index);
                         match name.start < name.end && name.end <= groups.names.bytes.length {
                             true -> {
                                 |err|::ErrorConsole::write(prefix);

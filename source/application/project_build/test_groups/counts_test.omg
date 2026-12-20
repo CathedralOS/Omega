@@ -14,12 +14,27 @@ public machine test_only_selected_groups_without_entries_are_reported()
     let tested: |counts|::Totals = |counts|::completed(skipped, 2, 3, 1);
     let final: |counts|::Totals = |counts|::completed(tested, 511, 0, 0);
     transition {
-        final.executed != 3 || final.failed != 1 || final.skipped != 1 -> {
+        final.executed != 3 || final.failed != 1 || final.last_failed_group != 2 || final.skipped != 1 -> {
             crash Trap;
         },
         !final.unmatched[0] || final.unmatched[1] || final.unmatched[2] || !final.unmatched[511] -> {
             crash Trap;
         },
         _ -> {}
+    }
+}
+
+public machine test_failure_ordinal_follows_the_last_failing_registration()
+    satisfies GroupCountsTests::run
+    crashes? Trap {
+    let first: |counts|::Totals = |counts|::completed(|counts|::Totals { .. }, 0, 2, 1);
+    let second: |counts|::Totals = |counts|::completed(first, 1, 3, 2);
+    let skipped: |counts|::Totals = |counts|::skip(second);
+    let passed: |counts|::Totals = |counts|::completed(skipped, 3, 1, 0);
+    transition first.failed == 1 && first.last_failed_group == 0 && passed.failed == 3 && passed.last_failed_group == 1 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
     }
 }
