@@ -225,6 +225,73 @@ const LAYOUT_FRAME_RECORD: u8 = 2u8;
 const LAYOUT_FRAME_SUM_ALIGN: u8 = 3u8;
 const LAYOUT_FRAME_SUM_END: u8 = 4u8;
 
+data SymbolicLength [copy] {
+    value: u32;
+    is_length: bool;
+}
+
+machine resolve_window_length(
+    program: @|lpir|::LoweredProgram,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    value: u32,
+    is_length: bool,
+    allow_scalar: bool
+) -> SymbolicLength {
+    let unchanged: SymbolicLength = SymbolicLength { value: value, is_length: is_length };
+    transition !is_length || value == |lpir|::VALUE_NONE {
+        true -> unchanged,
+        false -> {
+            let win_id: u64 = |branch_bounds|::unique_immutable_init(program, value) as u64;
+            transition {
+                win_id == 0u64 || win_id > program.insts.length || program.insts[win_id - 1u64].op != |lpir|::OP_COLLECTION_WINDOW -> unchanged,
+                _ -> {
+                    let win: |lpir|::LoweredInst = program.insts[win_id - 1u64];
+                    let start: u32 = win.arg_b;
+                    let end: u64 = win.imm_u64;
+                    let start_zero: bool = start == 0u32 || ((start as u64) <= verdict.ranges.length && verdict.ranges[(start as u64) - 1u64].known
+                        && verdict.ranges[(start as u64) - 1u64].minimum == 0i128 && verdict.ranges[(start as u64) - 1u64].maximum == 0i128);
+                    transition {
+                        // Full view `@col[..]` or `@col[0..]` preserves the source collection's length.
+                        end == 0u64 && start_zero && win.arg_a != |lpir|::VALUE_NONE -> SymbolicLength { value: win.arg_a, is_length: true },
+                        !allow_scalar || end == 0u64 || end > program.insts.length || (win_id - 1u64) >= verdict.window_end.length || (verdict.window_end[win_id - 1u64] as u64) != end ->
+                            unchanged,
+                        // Prefix `@col[..end]` or `@col[0..end]` has exact u64 length `end`.
+                        start_zero ->
+                            match program.insts[end - 1u64].type_id == |tside|::TYPE_U64 {
+                                true -> SymbolicLength { value: end as u32, is_length: false },
+                                false -> unchanged
+                            },
+                        _ -> {
+                            // Range `@col[start..start + delta]` (or `delta + start`) where `end`
+                            // is a proved exact u64 `OP_ADD` has exact u64 length `delta`.
+                            let end_init: u64 = |branch_bounds|::unique_immutable_init(program, end as u32) as u64;
+                            transition {
+                                end_init == 0u64 || end_init > program.insts.length || (end_init - 1u64) >= verdict.exact_arithmetic_proved.length -> unchanged,
+                                !verdict.exact_arithmetic_proved[end_init - 1u64] || program.insts[end_init - 1u64].op != |lpir|::OP_ADD || program.insts[end_init - 1u64].imm_u64 != 0u64 || program.insts[end_init - 1u64].type_id != |tside|::TYPE_U64 ->
+                                    unchanged,
+                                _ -> {
+                                    let lhs: u32 = program.insts[end_init - 1u64].arg_a;
+                                    let rhs: u32 = program.insts[end_init - 1u64].arg_b;
+                                    let start_local: u32 = |branch_bounds|::stable_local(program, start);
+                                    let lhs_matches: bool = lhs == start || (start_local != |lpir|::LOCAL_NONE && |branch_bounds|::stable_local(program, lhs) == start_local);
+                                    let rhs_matches: bool = rhs == start || (start_local != |lpir|::LOCAL_NONE && |branch_bounds|::stable_local(program, rhs) == start_local);
+                                    match {
+                                        lhs_matches && rhs != |lpir|::VALUE_NONE && (rhs as u64) <= program.insts.length && program.insts[(rhs as u64) - 1u64].type_id == |tside|::TYPE_U64 ->
+                                            SymbolicLength { value: rhs, is_length: false },
+                                        rhs_matches && lhs != |lpir|::VALUE_NONE && (lhs as u64) <= program.insts.length && program.insts[(lhs as u64) - 1u64].type_id == |tside|::TYPE_U64 ->
+                                            SymbolicLength { value: lhs, is_length: false },
+                                        _ -> unchanged
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 data LayoutFrame [copy] {
     kind: u8;
     length: u64;
@@ -2640,28 +2707,42 @@ machine check_preconditions(
         verdict: @|cverdict|::CheckedProgramVerdict
     ) -> bool {
         let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
-        let a: u64 = left as u64;
-        let b: u64 = right as u64;
-        let left_local: u32 = match left_length {
-            true -> |branch_bounds|::stable_collection_local(program, typed, left),
-            false -> |branch_bounds|::stable_local(program, left)
+        let allow_scalar_window: bool = carrier == |tside|::TYPE_U64;
+        let resolved_left: SymbolicLength = resolve_window_length(program, verdict, left, left_length, allow_scalar_window);
+        let resolved_right: SymbolicLength = resolve_window_length(program, verdict, right, right_length, allow_scalar_window);
+        let eff_left: u32 = resolved_left.value;
+        let eff_left_length: bool = resolved_left.is_length;
+        let eff_right: u32 = resolved_right.value;
+        let eff_right_length: bool = resolved_right.is_length;
+        let a: u64 = eff_left as u64;
+        let b: u64 = eff_right as u64;
+        let left_local: u32 = match eff_left_length {
+            true -> |branch_bounds|::stable_collection_local(program, typed, eff_left),
+            false -> |branch_bounds|::stable_local(program, eff_left)
         };
-        let right_local: u32 = match right_length {
-            true -> |branch_bounds|::stable_collection_local(program, typed, right),
-            false -> |branch_bounds|::stable_local(program, right)
+        let right_local: u32 = match eff_right_length {
+            true -> |branch_bounds|::stable_collection_local(program, typed, eff_right),
+            false -> |branch_bounds|::stable_local(program, eff_right)
         };
-        let a_init: u64 = |branch_bounds|::unique_immutable_init(program, left) as u64;
-        let b_init: u64 = |branch_bounds|::unique_immutable_init(program, right) as u64;
-        let same_measured_eq: bool = (!left_length && right_length && a_init > 0 && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_COLLECTION_LENGTH
-            && same_collection_source(program, typed, workspace, program.insts[a_init - 1].arg_a, right)) || (left_length && !right_length && b_init > 0
-            && b_init <= program.insts.length && program.insts[b_init - 1].op == |lpir|::OP_COLLECTION_LENGTH && same_collection_source(
+        let a_init: u64 = |branch_bounds|::unique_immutable_init(program, eff_left) as u64;
+        let b_init: u64 = |branch_bounds|::unique_immutable_init(program, eff_right) as u64;
+        let same_measured_eq: bool = (!eff_left_length && eff_right_length && a_init > 0 && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_COLLECTION_LENGTH
+            && same_collection_source(program, typed, workspace, program.insts[a_init - 1].arg_a, eff_right)) || (eff_left_length && !eff_right_length
+            && b_init > 0 && b_init <= program.insts.length && program.insts[b_init - 1].op == |lpir|::OP_COLLECTION_LENGTH && same_collection_source(
             program,
             typed,
             workspace,
             program.insts[b_init - 1].arg_a,
-            left
+            eff_left
+        )) || (!eff_left_length && !eff_right_length && a_init > 0 && a_init <= program.insts.length && b_init > 0 && b_init <= program.insts.length
+            && program.insts[a_init - 1].op == |lpir|::OP_COLLECTION_LENGTH && program.insts[b_init - 1].op == |lpir|::OP_COLLECTION_LENGTH && same_collection_source(
+            program,
+            typed,
+            workspace,
+            program.insts[a_init - 1].arg_a,
+            program.insts[b_init - 1].arg_a
         ));
-        let sum_le_right: bool = relation in |lpir|::ParameterRelation::LessOrEqual && !left_length && !right_length && block < workspace.dominators.length
+        let sum_le_right: bool = relation in |lpir|::ParameterRelation::LessOrEqual && !eff_left_length && !eff_right_length && block < workspace.dominators.length
             && a_init > 0 && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_ADD && program.insts[a_init - 1].type_id == carrier
             && |guards|::sum_bounded_by(
             program,
@@ -2670,17 +2751,17 @@ machine check_preconditions(
             carrier,
             program.insts[a_init - 1].arg_a,
             program.insts[a_init - 1].arg_b,
-            right,
+            eff_right,
             @workspace.branches[..],
             @workspace.dominators[block].positive
         );
-        let sub_le_right: bool = match relation in |lpir|::ParameterRelation::LessOrEqual && !left_length && !right_length && a_init > 0 && a_init <= program.insts.length
-                && program.insts[a_init - 1].op == |lpir|::OP_SUB && program.insts[a_init - 1].type_id == carrier {
+        let sub_le_right: bool = match relation in |lpir|::ParameterRelation::LessOrEqual && !eff_left_length && !eff_right_length && a_init > 0
+                && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_SUB && program.insts[a_init - 1].type_id == carrier {
             false -> false,
             true -> {
                 let sub_lhs: u32 = program.insts[a_init - 1].arg_a;
                 let sub_lhs_local: u32 = |branch_bounds|::stable_local(program, sub_lhs);
-                sub_lhs == right || (sub_lhs_local != |lpir|::LOCAL_NONE && sub_lhs_local == right_local) || inherited_comparison(
+                sub_lhs == eff_right || (sub_lhs_local != |lpir|::LOCAL_NONE && sub_lhs_local == right_local) || inherited_comparison(
                     program,
                     caller_machine_idx,
                     carrier,
@@ -2697,19 +2778,19 @@ machine check_preconditions(
                 false,
             left_length && right_length && carrier != |tside|::TYPE_U64 -> false,
             a == 0 || b == 0 || a > |cverdict|::MAX_CHECKED_VALUES || b > |cverdict|::MAX_CHECKED_VALUES -> false,
-            relation in |lpir|::ParameterRelation::Equal && !left_length && !right_length && |guards|::payload_equal(program, typed, verdict, left, right) ->
+            relation in |lpir|::ParameterRelation::Equal && !eff_left_length && !eff_right_length && |guards|::payload_equal(program, typed, verdict, eff_left, eff_right) ->
                 true,
             same_measured_eq -> !(relation in |lpir|::ParameterRelation::Less),
             sum_le_right || sub_le_right -> true,
-            left_length == right_length && (a == b || (left_local != |lpir|::LOCAL_NONE && left_local == right_local)) ->
+            eff_left_length == eff_right_length && (a == b || (left_local != |lpir|::LOCAL_NONE && left_local == right_local)) ->
                 !(relation in |lpir|::ParameterRelation::Less),
-            inherited_comparison(program, caller_machine_idx, carrier, relation, left_local, left_length, right_local, right_length) -> true,
+            inherited_comparison(program, caller_machine_idx, carrier, relation, left_local, eff_left_length, right_local, eff_right_length) -> true,
             _ -> {
-                let first: |cverdict|::Interval = match left_length {
+                let first: |cverdict|::Interval = match eff_left_length {
                     true -> workspace.collection_lengths[a - 1],
                     false -> verdict.ranges[a - 1]
                 };
-                let second: |cverdict|::Interval = match right_length {
+                let second: |cverdict|::Interval = match eff_right_length {
                     true -> workspace.collection_lengths[b - 1],
                     false -> verdict.ranges[b - 1]
                 };
@@ -2730,10 +2811,10 @@ machine check_preconditions(
                                     typed,
                                     workspace,
                                     block,
-                                    left,
-                                    left_length,
-                                    right,
-                                    right_length,
+                                    eff_left,
+                                    eff_left_length,
+                                    eff_right,
+                                    eff_right_length,
                                     true,
                                     verdict
                                 ),
@@ -2743,10 +2824,10 @@ machine check_preconditions(
                                     typed,
                                     workspace,
                                     block,
-                                    left,
-                                    left_length,
-                                    right,
-                                    right_length,
+                                    eff_left,
+                                    eff_left_length,
+                                    eff_right,
+                                    eff_right_length,
                                     false,
                                     verdict
                                 )
