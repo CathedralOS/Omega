@@ -189,6 +189,7 @@ fn is_structural_selected_lowering(optimization: Optimization) -> bool {
         Optimization::SelectedAcyclicCallInlining
             | Optimization::SelectedPackedVectorPromotion
             | Optimization::SelectedReductionReassociation
+            | Optimization::SelectedLoopOptimization
             | Optimization::SelectedPressureAwareScheduling
             | Optimization::SelectedBoundedExactExtraction
             | Optimization::SelectedPlacementRevisiting

@@ -412,6 +412,7 @@ machine seed_optimization_enum(
     seed_variant(resolved, optimization, "ColdCallLiveRangeSplitting");
     seed_variant(resolved, optimization, "PostColoringCoalescing");
     seed_variant(resolved, optimization, "TailCallTrampolineBypass");
+    seed_variant(resolved, optimization, "SelectedLoopOptimization");
 }
 
 machine seed_prelude_target_constants(

@@ -76,6 +76,7 @@ impl StructuralRewrite {
             | Self::PackedVectorPromotion
             | Self::GraphSearch(_)
             | Self::ReductionReassociation
+            | Self::LoopOptimization
             | Self::PressureAwareScheduling => None,
         };
         // A folded branch can also remove calls. Use the actual inline decisions

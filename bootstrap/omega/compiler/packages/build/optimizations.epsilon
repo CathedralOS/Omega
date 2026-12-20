@@ -107,6 +107,7 @@ machine OmegaScalarCompiler::build_optimization_tag(@mutable self, source: @[u8]
             74 -> candidate(tag, "ColdCallLiveRangeSplitting")
             75 -> candidate(tag, "PostColoringCoalescing")
             76 -> candidate(tag, "TailCallTrampolineBypass")
+            77 -> candidate(tag, "SelectedLoopOptimization")
             _ -> -1
         }
     }

@@ -26,6 +26,7 @@ the ordinary result when a better legal plan cannot be established.
 | `SelectedExtendedSearchBudget` | Fixed internal limits | Raise extraction rows from 4,096 to 32,768, work from 65,536 to 524,288 and placement steps from 256 to 2,048. Retain 128 classes and 1,024 tiles. |
 | `SelectedRegionLookback` | Rust `region-lookback` feature | Consider a pure producer across independent loads or address operations. Leave intervening instructions in place. |
 | `SelectedReductionReassociation` | Test planner and temporary measurement patch | Reorder eligible operands of a closed unsigned word reduction into producer order. Preserve the minuend of wrapping subtraction. |
+| `SelectedLoopOptimization` | Opt-in in Stage 06 (`selected_rewrites/loop_optimization`) | Target-adaptive counted-loop widening (`Contiguous32` 128-to-256 AVX2 lane pairing with overflow-free guard and odd-count tail). |
 | `SelectedPressureAwareScheduling` | Same test planner | Move ready operations earlier while preserving the call sequence, expression, clobber constraints and pressure limits. |
 | `AdvancedSpillRecovery` | Research frontier | Try eligible victims covering a proved shortage of register homes. |
 | `RematerializationAlternatives` | Research frontier | Prioritize cheap frame addresses in an alternative recovery. |

@@ -540,6 +540,10 @@ name = "simd_autovec_odd_tail"
 path = "tests/native/optimizations/simd_autovec_odd_tail.rs"
 
 [[test]]
+name = "selected_loop_opt_widening"
+path = "tests/native/optimizations/selected_loop_opt_widening.rs"
+
+[[test]]
 name = "fp_and_simd_register_spilling"
 path = "tests/native/optimizations/fp_and_simd_register_spilling.rs"
 

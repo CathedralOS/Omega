@@ -95,6 +95,7 @@ There is no debug/release bundle and no `O0`, `O1`, `O2`, or `O3` alias.
 | `ColdCallLiveRangeSplitting` | AllocationRecovery | Target-independent | Default | `--disable-optimization ColdCallLiveRangeSplitting` | Required |
 | `PostColoringCoalescing` | AllocationRecovery | Target-independent | Default | `--disable-optimization PostColoringCoalescing` | Required |
 | `TailCallTrampolineBypass` | FunctionRelativeLayout | Target-independent | Default | `--disable-optimization TailCallTrampolineBypass` | Required |
+| `SelectedLoopOptimization` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedLoopOptimization` | Required |
 <!-- exact-rule-inventory:end -->
 
 Rows follow numeric tag order. Every entry in the selection vocabulary has an

@@ -39,6 +39,7 @@ pub(crate) enum StructuralRewrite {
     PackedVectorPromotion,
     GraphSearch(crate::aegraph::dp_extract::SearchPolicy),
     ReductionReassociation,
+    LoopOptimization,
     PressureAwareScheduling,
 }
 
@@ -65,6 +66,7 @@ impl StructuralRewrite {
             Self::ScalarCleanup
             | Self::AcyclicCallInlining
             | Self::ReductionReassociation
+            | Self::LoopOptimization
             | Self::PressureAwareScheduling => true,
             Self::GraphSearch(_) => matches!(
                 environment.target().architecture,
@@ -173,6 +175,12 @@ impl StructuralRewrite {
                     environment,
                     Some(contracts),
                 )?;
+                Ok(Vec::new())
+            }
+            Self::LoopOptimization => {
+                if !contracts.allows_opportunistic_vector_registers() {
+                    return Ok(Vec::new());
+                }
                 let _ = crate::selected_rewrites::loop_optimization::optimize_program_loops(
                     functions,
                     environment,
