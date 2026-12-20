@@ -295,6 +295,30 @@ machine main(
 }
 
 #[test]
+fn malformed_source_reports_the_parse_error_without_writing() {
+    let directory = temp_dir_path("syntax_error");
+    std::fs::create_dir_all(&directory).unwrap();
+    let file = directory.join("broken.omg");
+    for source in [
+        b"const BROKEN: u32 =;\n".as_slice(),
+        b"const BROKEN: u32 = ;\n",
+        b"\xff",
+    ] {
+        std::fs::write(&file, source).unwrap();
+        let diagnostic = crate::parse_file(&file).unwrap_err();
+        for check in [true, false] {
+            assert_eq!(format_file(&file, check).unwrap_err(), diagnostic);
+            assert_eq!(std::fs::read(&file).unwrap(), source);
+        }
+        if let Ok(text) = std::str::from_utf8(source) {
+            let message = format_text(text).unwrap_err();
+            assert_eq!(diagnostic, format!("{}:{message}", file.display()));
+        }
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn check_mode_and_in_place_write_work_on_files_and_directories() {
     let dir = temp_dir_path("dir_test");
     std::fs::create_dir_all(&dir).expect("create temp dir");

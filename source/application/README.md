@@ -195,6 +195,11 @@ For malformed input, follow [source diagnostics](project_build/source_diagnostic
 for project builds or [single-file diagnostics](parsed_file.omg). Profile listing stops at the parsed
 root declarations. It never resolves imports or runs the Build.
 
+The [formatter](commands/format.omg) uses the same syntax checks on bytes it
+has already read. It reuses one parser workspace across files. If formatting
+changes the text, the formatter parses the result before reporting changes
+or writing to disk.
+
 Saved compilation and inspection use [snapshot](saved_program/input.omg).
 They read at most 64 KiB at a time and retain one contiguous page allocation
 for random access. The host byte limit applies even when the file grows or
