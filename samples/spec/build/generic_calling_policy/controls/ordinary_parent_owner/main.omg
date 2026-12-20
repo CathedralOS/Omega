@@ -136,7 +136,7 @@ machine scalar_plan(
 machine main()
     reaches LocalEntry
     crashes? Trap {
-    let value: u64 = LocalMap::value();
+    let value: u64 = LocalEntry::value();
     transition value == 42 {
         true -> done(),
         _ -> bad()

@@ -118,7 +118,17 @@ fn check_internal_helper(
         .flatten()
         .filter_map(|entry| entry.policy.as_ref().ok())
         .any(|callable| *callable == terminal_psi::TargetMachineCallable::Machine(instance));
-    let writes_nonempty = if is_calling_policy {
+    let has_writable_borrow_parameter =
+        contract
+            .structural_parameters
+            .iter()
+            .any(|parameter| match parameter.access {
+                terminal_psi::StructuralAccess::MutableBorrow
+                | terminal_psi::StructuralAccess::WriteOnlyBorrow => true,
+                terminal_psi::StructuralAccess::Owned
+                | terminal_psi::StructuralAccess::SharedBorrow => false,
+            });
+    let writes_nonempty = if is_calling_policy || !has_writable_borrow_parameter {
         write_frame.is_some_and(|writes| !writes.is_empty())
     } else {
         write_frame.is_none_or(|writes| !writes.is_empty())
