@@ -143,7 +143,7 @@ fn generic_reflection_queries_require_visible_subjects_and_selected_members() {
         (
             field,
             "field(Ledger::<Balance>::missing)",
-            "lost its selected declaration",
+            "has no member `missing`",
         ),
     ] {
         let main = format!(

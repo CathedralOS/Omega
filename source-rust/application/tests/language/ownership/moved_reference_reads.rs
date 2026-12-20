@@ -51,7 +51,9 @@ machine main() crashes? Trap {
     );
     let (output, report) = program::invoke(&unselected, &["--check"]);
     assert!(
-        !output.status.success() && report.contains(MOVED) && report.contains("main.omg:13:40"),
+        !output.status.success()
+            && report.contains("cannot prove selected case for payload access: the selected case has no such payload")
+            && report.contains("main.omg:13:40"),
         "{report}"
     );
 }
