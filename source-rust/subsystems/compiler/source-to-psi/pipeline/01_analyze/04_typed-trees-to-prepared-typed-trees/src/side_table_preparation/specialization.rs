@@ -245,7 +245,51 @@ pub(super) fn close_specializations(
                     continue;
                 }
 
-                let inherited = typed.trait_default_call(global_slot);
+                let inherited = typed.trait_default_call(global_slot).or_else(|| {
+                    // A bare requirement inside a default's lexical subtree uses
+                    // the selected conformance, including inherited defaults.
+                    if call.receiver.is_valid()
+                        || !call.callee.is_valid()
+                        || specialized_symbol != NONE_SENTINEL
+                            && index.machine_by_symbol(specialized_symbol).is_some()
+                    {
+                        return None;
+                    }
+                    let ExpressionNode::Name { members, .. } =
+                        syntax.expressions.expression(call.callee)
+                    else {
+                        return None;
+                    };
+                    let [name] = syntax.expressions.identifier_path_members(*members) else {
+                        return None;
+                    };
+                    let owner = spec_header.enclosing_method.unwrap_or(caller_spec);
+                    let (conformance, _) =
+                        prepared_source::side_table::decode_conformance_method_symbol(
+                            prepared.specialization(owner)?.declaration_symbol_id,
+                        )?;
+                    let mut candidates =
+                        typed
+                            .inherited_conformance_defaults
+                            .iter()
+                            .filter(|default| {
+                                if default.conformance_symbol != conformance {
+                                    return false;
+                                }
+                                let symbol = synthesized_conformance_method_symbol(
+                                    conformance,
+                                    default.member_index as usize,
+                                );
+                                index
+                                    .machine_by_symbol(symbol)
+                                    .and_then(|method| index.machine_syntax(syntax, method))
+                                    .is_some_and(|candidate| {
+                                        candidate.name.as_str(syntax) == name.as_str(syntax)
+                                    })
+                            });
+                    let selected = candidates.next()?;
+                    candidates.next().is_none().then_some(selected)
+                });
                 let callee_symbol_id = inherited
                     .map(|call| {
                         synthesized_conformance_method_symbol(
@@ -824,6 +868,17 @@ pub(super) fn close_specializations(
 
                 if let Some(callee_template) = direct_or_conformance_template {
                     let callee_machine = index.machine_syntax(syntax, callee_template);
+                    let enclosing_method = if callee_template.is_nested
+                        && matches!(callee_template.body_source, MachineBodySource::RootItem(_))
+                    {
+                        match template_record.body_source {
+                            MachineBodySource::TraitDefault { .. }
+                            | MachineBodySource::ConformanceMember { .. } => Some(caller_spec),
+                            MachineBodySource::RootItem(_) => spec_header.enclosing_method,
+                        }
+                    } else {
+                        None
+                    };
                     if let Some(callee_machine) = callee_machine
                         && let Some((refusal_kind, detail)) = validate_call_static_binder_contracts(
                             ResolvedTraits {
@@ -979,11 +1034,13 @@ pub(super) fn close_specializations(
                             }
                             effective_args.extend_from_slice(&call_type_args);
                             let before_count = prepared.specialization_count();
-                            if let Some(callee_spec_id) = prepared.register_specialization(
+                            if let Some(callee_spec_id) = prepared.register_method_specialization(
+                                enclosing_method,
                                 callee_template.symbol_id,
                                 callee_template.declaration_index,
                                 callee_template.is_nested,
                                 &effective_args,
+                                &[],
                                 0,
                                 0,
                             ) {
@@ -1166,17 +1223,16 @@ pub(super) fn close_specializations(
                             &[]
                         };
                         let before_count = prepared.specialization_count();
-                        if let Some(callee_spec_id) = prepared
-                            .register_specialization_with_arg_refs(
-                                callee_template.symbol_id,
-                                callee_template.declaration_index,
-                                callee_template.is_nested,
-                                callee_spec_args,
-                                arg_refs_slice,
-                                0,
-                                0,
-                            )
-                        {
+                        if let Some(callee_spec_id) = prepared.register_method_specialization(
+                            enclosing_method,
+                            callee_template.symbol_id,
+                            callee_template.declaration_index,
+                            callee_template.is_nested,
+                            callee_spec_args,
+                            arg_refs_slice,
+                            0,
+                            0,
+                        ) {
                             if prepared.specialization_count() > before_count {
                                 worklist.push(callee_spec_id);
                             }

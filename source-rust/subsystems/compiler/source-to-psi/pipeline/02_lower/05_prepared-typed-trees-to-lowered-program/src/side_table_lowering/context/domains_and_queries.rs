@@ -1339,6 +1339,8 @@ impl<'a> SideTableContext<'a> {
         // Inside an instantiated trait default or conformance member, a bare sibling
         // requirement call (e.g. `base()` inside `Metric::doubled`) resolves against the
         // enclosing conformance's member selection or sibling member.
+        let enclosing_method =
+            active_spec.and_then(|spec| self.prepared.specialization(spec)?.enclosing_method);
         let enclosing_conformance = match current_source {
             MachineSource::ConformanceMember {
                 conformance_item, ..
@@ -1346,7 +1348,11 @@ impl<'a> SideTableContext<'a> {
             | MachineSource::TraitDefault {
                 conformance_item, ..
             } => Some(conformance_item),
-            MachineSource::Item(_) => None,
+            MachineSource::Item(_) => enclosing_method.and_then(|method| {
+                let enclosing = self.prepared.specialization(method)?;
+                self.machine_source_for_symbol(enclosing.declaration_symbol_id)?
+                    .conformance()
+            }),
         };
         if let Some(conformance_item) = enclosing_conformance
             && let syntax_trees::expression::ExpressionNode::Call(call) =

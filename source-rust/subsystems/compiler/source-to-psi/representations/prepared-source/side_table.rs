@@ -396,6 +396,8 @@ pub struct ProviderBindingEntry {
 /// headers so frozen syntax trees are never cloned per specialization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SpecializationEntry {
+    /// Method whose conformance selects sibling requirements for a local helper.
+    pub enclosing_method: Option<SpecId>,
     pub declaration_symbol_id: u32,
     pub declaration_index: u32,
     pub is_nested: bool,
@@ -1240,6 +1242,7 @@ impl PreparedSideTable {
     fn spec_slot_matches(
         &self,
         slot_index: usize,
+        enclosing_method: Option<SpecId>,
         key_hash: u64,
         declaration_symbol_id: u32,
         type_arg_count: u32,
@@ -1250,6 +1253,7 @@ impl PreparedSideTable {
             return false;
         };
         entry.key_hash == key_hash
+            && entry.enclosing_method == enclosing_method
             && entry.declaration_symbol_id == declaration_symbol_id
             && entry.type_args.length == type_arg_count
             && entry.type_arg_refs.length == type_arg_refs.len() as u32
@@ -1289,6 +1293,7 @@ impl PreparedSideTable {
                 let slot_index = (raw - 1) as usize;
                 if self.spec_slot_matches(
                     slot_index,
+                    None,
                     key_hash,
                     declaration_symbol_id,
                     type_arg_count,
@@ -1303,6 +1308,7 @@ impl PreparedSideTable {
         for slot_index in 0..self.specs.len() {
             if self.spec_slot_matches(
                 slot_index,
+                None,
                 key_hash,
                 declaration_symbol_id,
                 type_arg_count,
@@ -1360,6 +1366,29 @@ impl PreparedSideTable {
         body_expression_base: u32,
         body_expression_count: u32,
     ) -> Option<SpecId> {
+        self.register_method_specialization(
+            None,
+            declaration_symbol_id,
+            declaration_index,
+            is_nested,
+            type_args,
+            type_arg_refs,
+            body_expression_base,
+            body_expression_count,
+        )
+    }
+
+    pub fn register_method_specialization(
+        &mut self,
+        enclosing_method: Option<SpecId>,
+        declaration_symbol_id: u32,
+        declaration_index: u32,
+        is_nested: bool,
+        type_args: &[u32],
+        type_arg_refs: &[u64],
+        body_expression_base: u32,
+        body_expression_count: u32,
+    ) -> Option<SpecId> {
         if declaration_symbol_id == NONE_SENTINEL {
             return None;
         }
@@ -1395,6 +1424,7 @@ impl PreparedSideTable {
             let slot_index = (raw - 1) as usize;
             if self.spec_slot_matches(
                 slot_index,
+                enclosing_method,
                 key_hash,
                 declaration_symbol_id,
                 type_arg_count,
@@ -1424,6 +1454,7 @@ impl PreparedSideTable {
 
         let spec_id = SpecId::from_zero_based(self.specs.len());
         self.specs.push(SpecializationEntry {
+            enclosing_method,
             declaration_symbol_id,
             declaration_index,
             is_nested,
@@ -2184,6 +2215,26 @@ mod spec_lookup_index_tests {
     }
 
     #[test]
+    fn local_specializations_keep_the_selected_method() {
+        let mut table = PreparedSideTable::new();
+        let first = table
+            .register_monomorphic_specialization(1, 1, false, 0, 0)
+            .unwrap();
+        let second = table
+            .register_monomorphic_specialization(2, 2, false, 0, 0)
+            .unwrap();
+        let mut helper = |owner| {
+            table
+                .register_method_specialization(Some(owner), 3, 3, true, &[8, 2], &[], 0, 0)
+                .unwrap()
+        };
+        let selected = helper(first);
+        assert_ne!(selected, helper(second));
+        assert_eq!(selected, helper(first));
+        assert_eq!(table.find_specialization(3, &[8, 2]), None);
+    }
+
+    #[test]
     fn specialization_index_deduplicates_across_rehashes_and_external_mutation() {
         let mut table = PreparedSideTable::new();
         let mut mono_ids = Vec::new();
@@ -2226,6 +2277,7 @@ mod spec_lookup_index_tests {
         table.spec_type_args.extend_from_slice(&[777, 888]);
         let manual_id = SpecId::from_zero_based(table.specs.len());
         table.specs.push(SpecializationEntry {
+            enclosing_method: None,
             declaration_symbol_id: 900,
             declaration_index: 1,
             is_nested: false,

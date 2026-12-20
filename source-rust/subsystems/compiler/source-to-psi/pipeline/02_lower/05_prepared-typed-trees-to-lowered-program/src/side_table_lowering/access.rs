@@ -524,11 +524,11 @@ fn requirement_schema(name: &str, parameters: &[String], result: &str) -> Option
 }
 
 pub(super) fn publish_conformers(
+    context: &SideTableContext<'_>,
     module: &mut terminal_psi::TerminalModule,
     identities: &mut terminal_psi::TerminalIdentityTableBuilder,
     domains: &[IssuedDomain],
 ) -> Checked<()> {
-    use terminal_psi::{ClosedConformanceCallableResult as ResultKind, TerminalMachineResult};
     for issuer in domains.iter().flat_map(|domain| {
         domain.routes.iter().chain(
             domain
@@ -541,59 +541,154 @@ pub(super) fn publish_conformers(
         let Some((owner, schema)) = &issuer.schema else {
             continue;
         };
-        let requirement = identities.intern(&issuer.name);
         for &body in &issuer.bodies {
-            if module
-                .proofs
-                .closed_conformance_applications
-                .iter()
-                .any(|application| {
-                    application.owner == body
-                        && application
-                            .rows
-                            .iter()
-                            .any(|row| row.public_requirement_identity == requirement)
-                })
-            {
-                continue;
-            }
-            let machine = module
-                .machines
-                .iter()
-                .find(|machine| machine.id == body)
-                .ok_or_else(|| unsupported(body))?;
-            let declaration = machine
-                .declaration
-                .as_ref()
-                .ok_or_else(|| unsupported(body))?;
-            let result = match &machine.result {
-                TerminalMachineResult::Unit => ResultKind::Unit,
-                TerminalMachineResult::Scalar(value) => ResultKind::Scalar(value.scalar_type),
-                TerminalMachineResult::Structural(value) => {
-                    ResultKind::Structural(value.structural_type)
-                }
-            };
-            let trait_identity = identities.intern(owner);
-            let application = crate::declare::direct_application(
-                machine,
+            publish_realization(
+                module,
                 identities,
-                declaration.callable,
-                result,
-                declaration.semantic_declaration,
-                trait_identity,
-                terminal_psi::NominalDeclarationIdentity::new(requirement),
-                requirement,
-                requirement,
-                schema.clone(),
+                body,
+                &issuer.name,
+                owner,
+                schema,
                 Vec::new(),
-                Vec::new(),
-            );
-            module
-                .proofs
-                .closed_conformance_applications
-                .push(application);
+            )?;
         }
     }
+
+    // The enclosing trait's arguments are fixed before the method telescope
+    // opens. A selected default with no local binders has one empty tuple.
+    let syntax = context.syntax;
+    for plan in &context.machine_plans {
+        let MachineSource::TraitDefault {
+            index,
+            conformance_item,
+        } = plan.source
+        else {
+            continue;
+        };
+        if plan.state_index != 0 {
+            continue;
+        }
+        let selected = &context.defaults[index];
+        if !selected.machine.type_parameters.is_empty()
+            || !selected.machine.lifetime_parameters.is_empty()
+        {
+            continue;
+        }
+        let Item::Trait(definition) = syntax.items.item(selected.trait_item) else {
+            return Err(unsupported(plan.machine_id));
+        };
+        let Item::Conformance(conformance) = syntax.items.item(conformance_item) else {
+            return Err(unsupported(plan.machine_id));
+        };
+        if definition.is_boundary {
+            continue;
+        }
+        let owner = definition.name.as_str(syntax);
+        let name = format!("{owner}::{}", selected.machine.name.as_str(syntax));
+        let parameters = syntax
+            .items
+            .state_parameters(selected.state.parameters)
+            .iter()
+            .map(|&handle| {
+                context.format_schema_type_reference(
+                    syntax.items.state_parameter(handle).type_reference,
+                )
+            })
+            .collect::<Vec<_>>();
+        let result = if selected.state.return_type.is_valid() {
+            context.format_schema_type_reference(selected.state.return_type)
+        } else {
+            "unit".to_owned()
+        };
+        let schema = requirement_schema(&name, &parameters, &result)
+            .ok_or_else(|| unsupported(plan.machine_id))?;
+        let arguments = syntax
+            .type_references
+            .type_reference_handles(conformance.trait_arguments)
+            .iter()
+            .map(|&reference| context.format_schema_type_reference(reference))
+            .collect();
+        publish_realization(
+            module,
+            identities,
+            plan.machine_id,
+            &name,
+            owner,
+            &schema,
+            arguments,
+        )?;
+    }
+    Ok(())
+}
+
+fn publish_realization(
+    module: &mut terminal_psi::TerminalModule,
+    identities: &mut terminal_psi::TerminalIdentityTableBuilder,
+    body: MachineId,
+    name: &str,
+    owner: &str,
+    schema: &[u8],
+    arguments: Vec<String>,
+) -> Checked<()> {
+    use terminal_psi::{ClosedConformanceCallableResult as ResultKind, TerminalMachineResult};
+    let requirement = identities.intern(name);
+    if module
+        .proofs
+        .closed_conformance_applications
+        .iter()
+        .any(|application| {
+            application.owner == body
+                && application
+                    .rows
+                    .iter()
+                    .any(|row| row.public_requirement_identity == requirement)
+        })
+    {
+        return Ok(());
+    }
+    let machine = module
+        .machines
+        .iter()
+        .find(|machine| machine.id == body)
+        .ok_or_else(|| unsupported(body))?;
+    let declaration = machine
+        .declaration
+        .as_ref()
+        .ok_or_else(|| unsupported(body))?;
+    let result = match &machine.result {
+        TerminalMachineResult::Unit => ResultKind::Unit,
+        TerminalMachineResult::Scalar(value) => ResultKind::Scalar(value.scalar_type),
+        TerminalMachineResult::Structural(value) => ResultKind::Structural(value.structural_type),
+    };
+    let trait_identity = identities.intern(owner);
+    let identity = terminal_psi::CheckedMachineDeclaration::callable_evidence_identity(
+        identities
+            .text(declaration.callable)
+            .ok_or_else(|| unsupported(body))?,
+        declaration
+            .specialization
+            .as_ref()
+            .map(|specialization| &specialization.commitment),
+    );
+    let callable = identities.intern(&identity);
+    let application = crate::declare::direct_application(
+        machine,
+        identities,
+        callable,
+        result,
+        declaration.semantic_declaration,
+        trait_identity,
+        terminal_psi::NominalDeclarationIdentity::new(requirement),
+        requirement,
+        requirement,
+        schema.to_vec(),
+        Vec::new(),
+        arguments,
+    );
+    module
+        .proofs
+        .closed_conformance_applications
+        .push(application);
     Ok(())
 }
 

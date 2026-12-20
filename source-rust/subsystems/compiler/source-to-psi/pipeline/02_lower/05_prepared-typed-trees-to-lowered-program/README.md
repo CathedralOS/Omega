@@ -8,6 +8,11 @@ named `entry` keeps the target selected by resolution.
 
 For a symbolic array length, [lowering](src/side_table_lowering/context.rs) reads the prepared value for that symbol or the argument at the matching parameter position. Boundary method arguments follow the receiver arguments. An unbound extent stops lowering.
 
+Nested helpers use the enclosing method selected in Stage 04 to resolve
+sibling calls. Their local type parameters occupy the end of the argument
+list. A default with no method binders publishes an empty method tuple
+independently of the enclosing trait arguments.
+
 When a reachable machine uses a constant whose value still needs lowering,
 the reachability walk follows that initializer's resolved dependencies.
 Each call in the initializer uses its own Stage 04 specialization. The walk

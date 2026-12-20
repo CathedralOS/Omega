@@ -7,6 +7,11 @@ representation verifies that computation inputs belong to this source and keep
 their exact declarations before freezing them. Stage 05 depends only on this
 representation crate, not on stage 04 code, and its readers still refuse missing
 specializations, unresolved fields and unsupported shapes.
+A helper nested in a selected method keeps the enclosing specialization in
+its key. Sibling requirements use that conformance even when another method
+has the same type arguments. The prepared argument list puts captured
+parameters before the helper’s own binders.
+
 
 Generic calls that initialize a constant have no enclosing machine. Stage 04
 walks the entire initializer and records each call's specialization by
