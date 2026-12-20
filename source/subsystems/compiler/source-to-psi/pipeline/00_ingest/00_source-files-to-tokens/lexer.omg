@@ -40,7 +40,7 @@ public machine lex_unit_reusing(
         },
         false -> {
             |tokens_ir|::stream_init(tokens, source.length as u32);
-            let result: LexResult = fill_tokens(source, 0u64, tokens, 0u64, 0u64);
+            let result: LexResult = fill_tokens(source, first_token_offset(source), tokens, 0u64, 0u64);
             match result.status == OK {
                 true -> {
                     |tokens_ir|::stream_finish(tokens);
@@ -50,6 +50,19 @@ public machine lex_unit_reusing(
                 }
             };
             result
+        }
+    }
+
+    // Match ByteScanner::new. Skip one UTF-8 signature at byte zero while
+    // keeping all token starts, refusals and EOF relative to the full file.
+    machine first_token_offset(
+        source: @[u8]
+    ) -> u64
+        ensures result <= source.length
+    {
+        match source.length >= 3 && source[0] == 0xEF && source[1] == 0xBB && source[2] == 0xBF {
+            true -> 3,
+            false -> 0
         }
     }
 
