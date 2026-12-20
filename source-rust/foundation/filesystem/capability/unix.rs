@@ -921,32 +921,80 @@ impl DirInner {
         Ok(())
     }
 
-    fn remove_children(&self) -> io::Result<()> {
+    fn drain_non_dirs_and_collect_subdirs(&self) -> io::Result<Vec<CString>> {
         // Best-effort `0o700` so read-only subdirectories can be emptied when owned by us.
         // SAFETY: `self.fd` is a live directory descriptor; ignore chmod failures on read-only mounts.
         let _ = unsafe { libc::fchmod(self.fd.as_raw_fd(), 0o700) };
-        for entry in self.entries()? {
-            let entry = entry?;
-            let name = entry.file_name();
-            let ftype = entry.file_type()?;
-            if ftype.is_dir() {
-                let cname = os_str_to_cstring(&name)?;
-                let sub = DirInner {
-                    fd: openat_dir_nofollow(self.fd.as_raw_fd(), &cname)?,
-                };
-                sub.remove_children()?;
-                // SAFETY: `self.fd` is a live directory fd and `cname` is NUL-terminated.
-                if unsafe {
-                    libc::unlinkat(self.fd.as_raw_fd(), cname.as_ptr(), libc::AT_REMOVEDIR)
-                } != 0
-                {
-                    return Err(io::Error::last_os_error());
+        let mut files = Vec::new();
+        let mut subdirs = Vec::new();
+        // Collect all entry names and close the `DIR*` stream before calling
+        // `unlinkat` or descending: POSIX/APFS does not guarantee `readdir`
+        // sees every remaining entry if entries are unlinked mid-iteration, and
+        // closing the stream keeps active FDs at one per depth level.
+        {
+            for entry in self.entries()? {
+                let entry = entry?;
+                let cname = os_str_to_cstring(&entry.file_name())?;
+                if entry.file_type()?.is_dir() {
+                    subdirs.push(cname);
+                } else {
+                    files.push(cname);
                 }
-            } else {
-                let cname = os_str_to_cstring(&name)?;
-                // SAFETY: `self.fd` is a live directory fd and `cname` is NUL-terminated.
-                if unsafe { libc::unlinkat(self.fd.as_raw_fd(), cname.as_ptr(), 0) } != 0 {
-                    return Err(io::Error::last_os_error());
+            }
+        }
+        for cname in files {
+            // SAFETY: `self.fd` is a live directory fd and `cname` is NUL-terminated.
+            if unsafe { libc::unlinkat(self.fd.as_raw_fd(), cname.as_ptr(), 0) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(subdirs)
+    }
+
+    fn remove_children(&self) -> io::Result<()> {
+        struct PendingDir {
+            dir: DirInner,
+            name: CString,
+            subdirs: Vec<CString>,
+        }
+
+        let mut root_subdirs = self.drain_non_dirs_and_collect_subdirs()?;
+        let mut stack: Vec<PendingDir> = Vec::new();
+        while let Some(child_name) = root_subdirs.pop() {
+            let child_dir = DirInner {
+                fd: openat_dir_nofollow(self.fd.as_raw_fd(), &child_name)?,
+            };
+            let child_subdirs = child_dir.drain_non_dirs_and_collect_subdirs()?;
+            stack.push(PendingDir {
+                dir: child_dir,
+                name: child_name,
+                subdirs: child_subdirs,
+            });
+            while let Some(top) = stack.last_mut() {
+                if let Some(next_sub_name) = top.subdirs.pop() {
+                    let sub_dir = DirInner {
+                        fd: openat_dir_nofollow(top.dir.fd.as_raw_fd(), &next_sub_name)?,
+                    };
+                    let sub_subdirs = sub_dir.drain_non_dirs_and_collect_subdirs()?;
+                    stack.push(PendingDir {
+                        dir: sub_dir,
+                        name: next_sub_name,
+                        subdirs: sub_subdirs,
+                    });
+                } else {
+                    let finished = stack.pop().expect("non-empty removal stack");
+                    // Close the child descriptor before unlinking its directory entry.
+                    drop(finished.dir);
+                    let parent_fd = stack
+                        .last()
+                        .map_or(self.fd.as_raw_fd(), |parent| parent.dir.fd.as_raw_fd());
+                    // SAFETY: `parent_fd` is a live directory fd and `finished.name` is NUL-terminated.
+                    if unsafe {
+                        libc::unlinkat(parent_fd, finished.name.as_ptr(), libc::AT_REMOVEDIR)
+                    } != 0
+                    {
+                        return Err(io::Error::last_os_error());
+                    }
                 }
             }
         }

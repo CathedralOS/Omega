@@ -1243,5 +1243,63 @@ pub mod fs {
                 0o600
             );
         }
+
+        #[cfg(unix)]
+        #[test]
+        fn remove_dir_all_handles_deep_wide_readonly_trees_without_following_symlinks() {
+            let test_directory =
+                TemporaryDirectory::create("capability-remove-deep-wide", false).unwrap();
+            let outside_dir = test_directory.path().join("outside");
+            let outside_keep = outside_dir.join("keep.txt");
+            let root_path = test_directory.path().join("root");
+            std::fs::create_dir_all(&outside_dir).unwrap();
+            std::fs::write(&outside_keep, b"preserved").unwrap();
+            std::fs::create_dir_all(&root_path).unwrap();
+
+            let dir = Dir::open_ambient_dir(&root_path, super::super::ambient_authority()).unwrap();
+            dir.create_dir("target").unwrap();
+            let target = dir.open_dir_nofollow("target").unwrap();
+
+            // 1. Wide directory with 150 files (stresses unlinking after closing readdir).
+            target.create_dir("wide").unwrap();
+            let wide = target.open_dir_nofollow("wide").unwrap();
+            let mut create = OpenOptions::new();
+            create.write(true).create_new(true);
+            for file_index in 0..150usize {
+                drop(
+                    wide.open_with(format!("entry_{file_index:03}.txt"), &create)
+                        .unwrap(),
+                );
+            }
+
+            // 2. Read-only (0o500) subdirectory containing a child file and external symlink.
+            target.create_dir("readonly_sub").unwrap();
+            let readonly_sub = target.open_dir_nofollow("readonly_sub").unwrap();
+            drop(readonly_sub.open_with("inner.txt", &create).unwrap());
+            readonly_sub
+                .symlink_file(&outside_dir, "escape_link")
+                .unwrap();
+            target
+                .set_permissions("readonly_sub", Permissions::from_mode(0o500))
+                .unwrap();
+
+            // 3. Deeply nested directory tree (120 levels, exceeding naive 3-FD-per-level
+            //    recursion under macOS default RLIMIT_NOFILE = 256).
+            let mut current = target.try_clone().unwrap();
+            for depth in 0..120usize {
+                let child_name = format!("d{depth}");
+                current.create_dir(&child_name).unwrap();
+                current = current.open_dir_nofollow(&child_name).unwrap();
+            }
+            drop(current.open_with("leaf.txt", &create).unwrap());
+            drop(current);
+            drop(readonly_sub);
+            drop(wide);
+            drop(target);
+
+            dir.remove_dir_all("target").unwrap();
+            assert!(dir.symlink_metadata("target").is_err());
+            assert_eq!(std::fs::read(&outside_keep).unwrap(), b"preserved");
+        }
     }
 }
