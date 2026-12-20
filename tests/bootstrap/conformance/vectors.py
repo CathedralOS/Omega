@@ -1183,6 +1183,27 @@ def ocreq_multifile_cases():
                 payload, _ = ocreq_multi_package_request(ordered, edges, root)
                 yield case, payload, status
 
+            # The same alias can name different owners in different scopes.
+            # Only the Build supplier contains settings.omg. Only the Product
+            # supplier contains mod.omg.
+            settings = dict(supplier, lineage_payload=ws_lineage(b"src/config"), member=b"src/config",
+                            snapshots=[(2, b"build.omg", (0, supplier_build)),
+                                       (2, b"settings.omg", (0, b"public machine answer()->u8 { 7 }"))])
+            app["snapshots"] = [
+                (2, b"build.omg", (0, first.replace(b"../lib", b"../config"))),
+                (2, b"product.omg", (0, b"use {pkg}/settings.omg;" + build)),
+                (2, b"run.omg", (0, caller)),
+            ]
+            ordered = sorted([app, supplier, settings], key=lambda row: blake3_package_key(row["name"], row["lineage_payload"]))
+            root = ordered.index(app)
+            for label, product_owner, build_owner, expected in (
+                ("local-build-scope-split", supplier, settings, 42),
+                ("refuse-local-build-scope-swapped", settings, supplier, None),
+            ):
+                edges = [(root, 1, alias, ordered.index(product_owner)), (root, 2, alias, ordered.index(build_owner))]
+                payload, _ = ocreq_multi_package_request(ordered, edges, root)
+                yield label, payload, expected
+
     yield from _ocreq_service_cases(ws_lineage)
 
     # psi_artifact_codec registers a requirement and a fixture adapter

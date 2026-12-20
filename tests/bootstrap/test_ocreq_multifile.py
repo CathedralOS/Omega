@@ -29,6 +29,7 @@ class OcreqMultifileTests(unittest.TestCase):
                 "local-build-staged-path",
                 "local-build-scope-only",
                 "local-build-scope-both",
+                "local-build-scope-split",
                 "service-grant",
                 "service-grant-child",
                 "service-grant-transitive",
