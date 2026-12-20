@@ -1,6 +1,8 @@
 // Reads saved Psi bytes under optional host size limits and admits them either as host-pinned trusted artifacts or for contained interpretation.
 use diagnostics::Diagnostic;
 
+const MAX_INITIAL_ARTIFACT_CAPACITY: usize = 16 * 1024 * 1024;
+
 /// The receiving host may bound the encoded bytes before any Psi decoding.
 pub(crate) fn read_artifact(
     path: &std::path::Path,
@@ -15,11 +17,15 @@ pub(crate) fn read_artifact(
                 format!("saved Psi exceeds the host input limit of {limit} bytes"),
             )
         };
-        let file_len = file.metadata()?.len();
-        if file_len > limit {
+        let metadata = file.metadata()?;
+        let file_len = metadata.len();
+        if metadata.is_file() && file_len > limit {
             return Err(exceeded());
         }
-        let mut bytes = Vec::with_capacity(usize::try_from(file_len).unwrap_or(0));
+        let initial_capacity = usize::try_from(file_len)
+            .unwrap_or(MAX_INITIAL_ARTIFACT_CAPACITY)
+            .min(MAX_INITIAL_ARTIFACT_CAPACITY);
+        let mut bytes = Vec::with_capacity(initial_capacity);
         // The file can grow after metadata was read. A stream may report no length.
         file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > limit {
@@ -30,8 +36,10 @@ pub(crate) fn read_artifact(
         let initial_capacity = file
             .metadata()
             .ok()
+            .filter(|meta| meta.is_file())
             .and_then(|meta| usize::try_from(meta.len()).ok())
-            .unwrap_or(0);
+            .unwrap_or(0)
+            .min(MAX_INITIAL_ARTIFACT_CAPACITY);
         let mut bytes = Vec::with_capacity(initial_capacity);
         file.read_to_end(&mut bytes)?;
         Ok(bytes)
@@ -115,4 +123,27 @@ pub(crate) fn open_trusted_program(
                     .with_refusal_kind(diagnostics::CliRefusalKind::SavedProgramInvalid),
             ]
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_artifact;
+    use platform_custody::temporary_directory::TemporaryDirectory;
+    use std::io::ErrorKind;
+
+    #[test]
+    fn read_artifact_enforces_exact_byte_limits_and_reads_unbounded_files() {
+        let temp = TemporaryDirectory::create("saved-program-read", false).unwrap();
+        let file = temp.path().join("sample.psi");
+        std::fs::write(&file, b"0123456789").unwrap();
+
+        assert_eq!(read_artifact(&file, None).unwrap(), b"0123456789");
+        assert_eq!(read_artifact(&file, Some(10)).unwrap(), b"0123456789");
+
+        let error = read_artifact(&file, Some(9)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::FileTooLarge);
+
+        let missing = read_artifact(&temp.path().join("missing.psi"), Some(10)).unwrap_err();
+        assert_eq!(missing.kind(), ErrorKind::NotFound);
+    }
 }

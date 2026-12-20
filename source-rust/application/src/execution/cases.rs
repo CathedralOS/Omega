@@ -81,16 +81,12 @@ pub fn run_project_cases(
     let mut seen_names: Vec<usize> = Vec::with_capacity(request.inputs.len());
     let mut inputs: Vec<InputCase> = Vec::with_capacity(request.inputs.len());
     for path in request.inputs {
-        let name = path
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let insert_at = if name.is_empty() || name.contains(['\t', '\r', '\n']) {
-            None
-        } else {
-            search_seen_case_name(&seen_names, &inputs, name.as_str()).err()
-        };
-        let Some(insert_at) = insert_at else {
+        let insert_at = validate_case_name(&path).and_then(|name| {
+            search_seen_case_name(&seen_names, &inputs, name.as_str())
+                .err()
+                .map(|index| (index, name))
+        });
+        let Some((insert_at, name)) = insert_at else {
             return Err(RunError::StandardInput(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 format!(
@@ -136,7 +132,12 @@ pub fn run_project_cases(
     {
         retained_artifacts::retain(&report, &build_dir)?;
     }
-    std::fs::write(directory.join("results.tsv"), table).map_err(RunError::ReferenceOutput)?;
+    {
+        use std::io::Write as _;
+        std::fs::File::create_new(directory.join("results.tsv"))
+            .and_then(|mut file| file.write_all(table.as_bytes()))
+            .map_err(RunError::ReferenceOutput)?;
+    }
     Ok(CaseRunOutcome { build_dir, cases })
 }
 
@@ -243,5 +244,62 @@ fn search_seen_case_name(
     match middle.binary_search_by(|&existing| inputs[existing].name.as_str().cmp(name)) {
         Ok(offset) => Ok(1 + offset),
         Err(offset) => Err(1 + offset),
+    }
+}
+
+fn validate_case_name(path: &Path) -> Option<String> {
+    let stem = path.file_stem()?.to_str()?;
+    if stem.is_empty()
+        || stem == "."
+        || stem == ".."
+        || stem
+            .chars()
+            .any(|ch| ch.is_ascii_control() || matches!(ch, '/' | '\\'))
+    {
+        return None;
+    }
+    Some(stem.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_case_name;
+    use std::path::Path;
+
+    #[test]
+    fn validate_case_name_accepts_portable_stems_and_rejects_unsafe_ones() {
+        assert_eq!(
+            validate_case_name(Path::new("/inputs/case_01.stdin")).as_deref(),
+            Some("case_01")
+        );
+        assert_eq!(
+            validate_case_name(Path::new("nested/a.b.stdin")).as_deref(),
+            Some("a.b")
+        );
+        for rejected in [
+            "",
+            "..stdin",
+            "...stdin",
+            "bad\tname.stdin",
+            "bad\nname.stdin",
+            "bad\rname.stdin",
+            "bad\x07name.stdin",
+        ] {
+            assert_eq!(
+                validate_case_name(Path::new(rejected)),
+                None,
+                "expected rejection for {rejected:?}"
+            );
+        }
+
+        #[cfg(unix)]
+        {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt;
+
+            assert_eq!(validate_case_name(Path::new("bad\\name.stdin")), None);
+            let non_utf8 = Path::new(OsStr::from_bytes(b"case_\xff.stdin"));
+            assert_eq!(validate_case_name(non_utf8), None);
+        }
     }
 }
