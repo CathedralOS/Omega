@@ -1,0 +1,28 @@
+data Block [copy] {
+    start: u64;
+    count: u64;
+    cap: u64;
+}
+
+machine insert_at(block: @mutable Block, insts: @mutable [u64], insert_pos: u64, inst: u64) {
+    let start: u64 = block.start;
+    let cur_len: u64 = block.count;
+    let cap: u64 = block.cap;
+    match start <= insts.length && cap <= insts.length - start && cur_len < cap && insert_pos <= cur_len {
+        true -> {
+            insts[start + insert_pos] = inst;
+            block.count = cur_len + 1u64;
+        },
+        _ -> {}
+    };
+}
+
+public machine main() -> u8 {
+    mutable b: Block = Block { start: 1u64, count: 1u64, cap: 2u64 };
+    mutable insts: [u64; 4] = [0u64, 1u64, 0u64, 0u64];
+    insert_at(@mutable b, @mutable insts[..], 1u64, 42u64);
+    transition (b.count == 2u64) && (insts[2] == 42u64) {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

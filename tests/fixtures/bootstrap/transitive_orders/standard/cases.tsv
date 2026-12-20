@@ -1964,3 +1964,6 @@ pr313_guard_diff_order_broken_chain_bad	refuse	2	0	+ p.saved_offset
 pr314_let_bool_guard_disjoint_ok	exit	42
 pr314_let_bool_guard_mutated_field_bad	refuse	2	0	+ 1u64;
 pr314_let_bool_guard_wrong_arm_bad	refuse	2	0	+ extra;
+pr315_slice_diff_order_strict_ok	exit	42
+pr315_slice_diff_order_nonstrict_bad	refuse	2	0	insts[start + insert_pos]
+pr315_slice_diff_order_missing_cap_bad	refuse	2	0	+ insert_pos
