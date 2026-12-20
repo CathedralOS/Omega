@@ -1,5 +1,5 @@
 /*
-psi/semantics/descriptor-terminal-flow/storage_and_writes.omg:
+psi/semantics/descriptors/dataflow/terminal-flow/effects/storage_and_writes.omg:
 1:1 Omega port of owned carrier consumption, storage-use escape/local-home
 classification, payload query shape rewriting, and call-argument payload
 invalidation rules from
@@ -18,21 +18,43 @@ public const SHARED_MUTATION_NONE: u8 = 0u8;
 public const SHARED_MUTATION_BOUNDED: u8 = 1u8;
 public const SHARED_MUTATION_UNBOUNDED: u8 = 2u8;
 
-public const OP_OTHER: u8 = 0u8;
-public const OP_STORAGE_ADDRESS: u8 = 1u8;
-public const OP_STORE_STRUCTURAL_FIELD: u8 = 2u8;
-public const OP_MOVE_STRUCTURAL_VALUE: u8 = 3u8;
-public const OP_PRIMITIVE_SCALAR_READ: u8 = 4u8;
-public const OP_STRUCTURAL_LEAF_COPY: u8 = 5u8;
+// The operand and write kind travel together. A selected payload can be
+// known even when a runtime index prevents naming an exact descriptor slot.
+public data StorageOperation [copy] {
+    case Decompose(valid_unit: bool);
+    case Move(source_is_root: bool, access: u8);
+    case TransformContent(access: u8);
+    case Store(destination_is_root: bool, value_is_root: bool, access: u8, plain_owned: bool, exact_slots: bool);
+    case Constructor(access: u8);
+    case PrimitiveScalarRead;
+    case StorageAddress;
+    case StructuralLeafCopy(inline_owned_root: bool);
+    case ByteSequenceWrite;
+    case PayloadWrite;
+    case ReadOnly;
+    case Unknown;
+}
+
+public data OwnedConsumption [copy] {
+    case Retained;
+    case Exact;
+    case IndexedPlain;
+    case UnresolvedDescriptor;
+}
 
 public const PAYLOAD_QUERY_REFUSED: u8 = 0u8;
 public const PAYLOAD_QUERY_KEEP_FULL: u8 = 1u8;
 public const PAYLOAD_QUERY_FOLD_ARRAY_PREFIX: u8 = 2u8;
 public const PAYLOAD_QUERY_APPEND_ANY_ELEMENT: u8 = 3u8;
 
-public const INVALIDATION_SKIP: u8 = 0u8;
-public const INVALIDATION_QUERY: u8 = 1u8;
-public const INVALIDATION_OPAQUE: u8 = 2u8;
+public data Invalidation [copy] {
+    case Skip;
+    case Value;
+    case Payload;
+    case ByteWrite;
+    case Opaque;
+    case InvalidDecomposition;
+}
 
 public data CallArgumentConsumeSpec [copy] {
     argument_access: u8;
@@ -42,8 +64,9 @@ public data CallArgumentConsumeSpec [copy] {
 }
 
 public data CallConsumptionOutcome [copy] {
-    arity_valid: bool;
-    consumed_count: u64;
+    case Consumed(count: u64);
+    case ArityMismatch;
+    case InsufficientSpace;
 }
 
 public data StorageUseFlowDecision [copy] {
@@ -73,9 +96,8 @@ machine collect_consumed_call_arguments_loop(
     argument_index: u64,
     consumed_indices: @mutable [u64],
     consumed_count: u64
-) -> u64
+) -> CallConsumptionOutcome
     requires argument_index <= specs.length && consumed_count <= consumed_indices.length
-    ensures result <= consumed_indices.length
     reaches none
     terminates by specs.length - argument_index {
     match argument_index < specs.length {
@@ -87,13 +109,13 @@ machine collect_consumed_call_arguments_loop(
                             consumed_indices[consumed_count] = argument_index;
                             collect_consumed_call_arguments_loop(specs, argument_index + 1u64, consumed_indices, consumed_count + 1u64)
                         },
-                        _ -> consumed_count
+                        _ -> CallConsumptionOutcome::InsufficientSpace
                     }
                 },
                 _ -> collect_consumed_call_arguments_loop(specs, argument_index + 1u64, consumed_indices, consumed_count)
             }
         },
-        _ -> consumed_count
+        _ -> CallConsumptionOutcome::Consumed { count: consumed_count }
     }
 }
 
@@ -102,42 +124,93 @@ public machine consume_call_arguments(
     parameter_count: u64,
     consumed_indices: @mutable [u64]
 ) -> CallConsumptionOutcome
-    ensures result.consumed_count <= consumed_indices.length
     reaches none {
     match specs.length == parameter_count {
-        true -> {
-            let consumed_count: u64 = collect_consumed_call_arguments_loop(specs, 0u64, consumed_indices, 0u64);
-            CallConsumptionOutcome { arity_valid: true, consumed_count: consumed_count }
-        },
-        _ -> CallConsumptionOutcome { arity_valid: false, consumed_count: 0u64 }
+        true -> collect_consumed_call_arguments_loop(specs, 0u64, consumed_indices, 0u64),
+        _ -> CallConsumptionOutcome::ArityMismatch
     }
 }
 
-// Classify one storage use in `record_storage_uses`:
-// - `StorageAddress` withholds the selected projection from `private_tags`.
-// - Initializing a local (`StoreStructuralField` where destination == root && value != root),
-//   owned move of root, or `PrimitiveScalarRead` do not expose an inline local home.
-// - Unresolved selections conservatively set `may_escape` unless the operation is
-//   `StructuralLeafCopy` or a known primitive-typed projection.
+public machine classify_owned_consumption(
+    operation: StorageOperation,
+    owned_place_retained: bool,
+    has_exact_location: bool,
+    tip_carries_descriptor: bool
+) -> OwnedConsumption
+    reaches none {
+    let consume: bool = match operation {
+        StorageOperation::Move { source_is_root as _root, access } -> access == ACCESS_OWNED,
+        StorageOperation::TransformContent { access } -> access == ACCESS_OWNED,
+        StorageOperation::Store { destination_is_root as _dest, value_is_root as _value, access, plain_owned as _plain, exact_slots as _slots } ->
+            owned_place_retained && access == ACCESS_OWNED,
+        StorageOperation::Constructor { access } -> owned_place_retained && access == ACCESS_OWNED,
+        _ -> false
+    };
+    match consume {
+        false -> OwnedConsumption::Retained,
+        true ->
+            match has_exact_location {
+                true -> OwnedConsumption::Exact,
+                false ->
+                    match tip_carries_descriptor {
+                        true -> OwnedConsumption::UnresolvedDescriptor,
+                        false -> OwnedConsumption::IndexedPlain
+                    }
+            }
+    }
+}
+
+// The storage use and the value transfer independently contribute escape
+// evidence. A plain indexed write still invalidates the selected value.
 public machine classify_storage_use_flow(
-    operation_kind: u8,
+    operation: StorageOperation,
     has_selected_location: bool,
-    has_memory_access: bool,
-    is_primitive_projection: bool,
-    destination_is_root: bool,
-    value_is_root: bool,
-    source_is_root_owned: bool
+    is_primitive_access: bool
 ) -> StorageUseFlowDecision
     reaches none {
-    let exposes_projection: bool = operation_kind != OP_STORAGE_ADDRESS && has_selected_location;
-    let value_only: bool = (operation_kind == OP_STORE_STRUCTURAL_FIELD && destination_is_root && !value_is_root) || (operation_kind == OP_MOVE_STRUCTURAL_VALUE
-        && source_is_root_owned) || operation_kind == OP_PRIMITIVE_SCALAR_READ;
-    let primitive: bool = has_memory_access && is_primitive_projection;
-    let may_escape: bool = !has_selected_location && operation_kind != OP_STRUCTURAL_LEAF_COPY && !primitive;
+    let exposes_projection: bool = match operation {
+        StorageOperation::StorageAddress -> false,
+        _ -> has_selected_location
+    };
+    let value_only: bool = match operation {
+        StorageOperation::Store { destination_is_root, value_is_root, access as _access, plain_owned as _plain, exact_slots as _slots } ->
+            destination_is_root && !value_is_root,
+        StorageOperation::Move { source_is_root, access } -> source_is_root && access == ACCESS_OWNED,
+        StorageOperation::PrimitiveScalarRead -> true,
+        StorageOperation::StructuralLeafCopy { inline_owned_root } -> inline_owned_root,
+        _ -> false
+    };
+    let unresolved: bool = !has_selected_location && !is_primitive_access;
+    let may_escape: bool = match operation {
+        StorageOperation::StructuralLeafCopy { inline_owned_root as _inline } -> false,
+        StorageOperation::Store { destination_is_root as _dest, value_is_root as _value, access, plain_owned, exact_slots } ->
+            unresolved || (!exact_slots && (access != ACCESS_OWNED || !plain_owned)),
+        _ -> unresolved
+    };
     StorageUseFlowDecision {
         exposes_projection_to_private_tags: exposes_projection,
         observes_local_home: !value_only,
         may_escape: may_escape
+    }
+}
+
+public machine classify_op_payload_invalidation(
+    operation: StorageOperation
+) -> Invalidation
+    reaches none {
+    match operation {
+        StorageOperation::Decompose { valid_unit } ->
+            match valid_unit {
+                true -> Invalidation::Skip,
+                false -> Invalidation::InvalidDecomposition
+            },
+        StorageOperation::Move { source_is_root as _root, access as _access } -> Invalidation::Value,
+        StorageOperation::Store { destination_is_root as _dest, value_is_root as _value, access as _access, plain_owned as _plain, exact_slots as _slots } ->
+            Invalidation::Value,
+        StorageOperation::ByteSequenceWrite -> Invalidation::ByteWrite,
+        StorageOperation::PayloadWrite -> Invalidation::Payload,
+        StorageOperation::Unknown -> Invalidation::Opaque,
+        _ -> Invalidation::Skip
     }
 }
 
@@ -212,14 +285,14 @@ public machine classify_payload_query_shape(
 public machine classify_call_argument_invalidation(
     argument_access: u8,
     shared_mutation_kind: u8
-) -> u8
+) -> Invalidation
     reaches none {
     match shared_mutation_kind == SHARED_MUTATION_UNBOUNDED {
-        true -> INVALIDATION_OPAQUE,
+        true -> Invalidation::Opaque,
         _ -> {
             match argument_access == ACCESS_SHARED_BORROW && shared_mutation_kind == SHARED_MUTATION_NONE {
-                true -> INVALIDATION_SKIP,
-                _ -> INVALIDATION_QUERY
+                true -> Invalidation::Skip,
+                _ -> Invalidation::Payload
             }
         }
     }

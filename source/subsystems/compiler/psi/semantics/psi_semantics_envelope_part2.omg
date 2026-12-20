@@ -94,7 +94,6 @@ use {suspension_frontier}/suspension_frontier.omg as sem_p2_092;
 use {suspension_loans}/suspension_loans.omg as sem_p2_093;
 use {synchronization}/kernel.omg as sem_p2_094;
 use {synchronous_calls}/synchronous_calls.omg as sem_p2_095;
-use {terminal_flow_storage_and_writes}/storage_and_writes.omg as sem_p2_096;
 use {terminal_work}/schedule.omg as sem_p2_097;
 use {theorem_data_subjects}/theorem_data_subjects.omg as sem_p2_098;
 use {theorems}/theorems.omg as sem_p2_099;
@@ -487,18 +486,6 @@ machine check_phase5_sync_theorems_and_control(
     let binds095: [|sem_p2_095|::BoundaryBinding; 1] = [|sem_p2_095|::BoundaryBinding { boundary: 7u64, machine: 3u64 }];
     let cal095: |sem_p2_095|::LookupU64 = |sem_p2_095|::lookup_boundary_callee(false, 0u64, 0u64, @binds095[..], 7u64);
     let ok095: bool = cal095.found && cal095.value == 3u64;
-    let use096: |sem_p2_096|::StorageUseResult = |sem_p2_096|::classify_storage_use_step(|sem_p2_096|::StorageUseInput {
-        op_kind: |sem_p2_096|::OP_DECOMPOSE,
-        root: 1u64,
-        store_dest_place: 0u64,
-        store_value_place: 0u64,
-        move_source_place: 0u64,
-        move_source_access: |sem_p2_096|::ACCESS_OWNED,
-        has_selected_location: true,
-        has_access: false,
-        is_primitive_projection: false
-    });
-    let ok096: bool = use096.exposes_selected && !use096.may_escape;
     let sched097: |sem_p2_097|::WorkSchedule = |sem_p2_097|::work_schedule_current();
     let ok097: bool = |sem_p2_097|::schedule_operation_units(sched097, 0u8) == 1u64;
     let srcs098: [|sem_p2_098|::SourceSubjectSpec; 1] = [|sem_p2_098|::SourceSubjectSpec { kind: |sem_p2_098|::SUBJ_SUM, id_or_place: 5u64, scalar_type: 0u32, leaf_start: 0u64, leaf_len: 1u64, structural_type: 1u32 }];
@@ -565,8 +552,8 @@ machine check_phase5_sync_theorems_and_control(
         mask: 0u64,
         value: 1u64
     }).kind == |sem_p2_105|::PRED_NE;
-    ok084 && ok085 && ok086 && ok087 && ok088 && ok089 && ok090 && ok091 && ok092 && ok093 && ok094 && ok095 && ok096 && ok097 && ok098 && ok099
-        && ok100 && ok101 && ok102 && ok103 && ok104 && ok105
+    ok084 && ok085 && ok086 && ok087 && ok088 && ok089 && ok090 && ok091 && ok092 && ok093 && ok094 && ok095 && ok097 && ok098 && ok099 && ok100
+        && ok101 && ok102 && ok103 && ok104 && ok105
 }
 
 public machine admit_psi_semantics_part2_closure(

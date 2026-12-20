@@ -123,6 +123,7 @@ public data DescriptorDataflowVerdict [copy] {
     live_position_count: u64;
     grounded_loan_count: u64;
     selected_boundary_callee: u32;
+    consumed_argument_count: u64;
 }
 
 machine refused_dataflow(
@@ -137,7 +138,8 @@ machine refused_dataflow(
         transported_authority_mask: 0u64,
         live_position_count: 0u64,
         grounded_loan_count: 0u64,
-        selected_boundary_callee: 0u32
+        selected_boundary_callee: 0u32,
+        consumed_argument_count: 0u64
     }
 }
 
@@ -194,6 +196,7 @@ public data DataflowTransportLiveLoansExitScalarConfig [copy] {
     loan_is_live_at_position: bool;
     loan_is_authorized_at_position: bool;
     boundary_target_id: u32;
+    parameter_count: u64;
     return_actual_type_id: u32;
     return_expected_type_id: u32;
     handback_exclusive_borrow: bool;
@@ -732,35 +735,33 @@ public machine verify_dataflow_transport_live_loans_and_exit_slices(
                                         false -> refused_dataflow(DATAFLOW_REFUSED_LOAN_CHOICE_CONFLICT_OR_UNGROUNDED),
                                         true -> {
                                             // Stage 12: Terminal flow — boundary selection, call argument consumption, return exit, and normal-exit handback.
-                                            transition consumed_indices_scratch.length < consume_specs.length {
-                                                true -> refused_dataflow(DATAFLOW_REFUSED_TERMINAL_FLOW_OR_EXIT),
-                                                false -> {
-                                                    let boundary_outcome: |terminal_calls|::BoundarySelectionOutcome = |terminal_calls|::resolve_boundary_call_selection(
-                                                        boundary_rows,
-                                                        config.boundary_target_id
-                                                    );
+                                            let boundary_outcome: |terminal_calls|::BoundarySelectionOutcome = |terminal_calls|::resolve_boundary_call_selection(
+                                                boundary_rows,
+                                                config.boundary_target_id
+                                            );
+                                            let return_outcome: |terminal_exit|::StructuralReturnOutcome = |terminal_exit|::classify_structural_return_exit(
+                                                true,
+                                                config.return_actual_type_id,
+                                                config.return_expected_type_id,
+                                                false
+                                            );
+                                            let handback_valid: bool = |terminal_exit|::validate_normal_exit_unknown_contents(
+                                                config.handback_exclusive_borrow,
+                                                handback_entries
+                                            );
+                                            let stage12_ok: bool = boundary_outcome.status == |terminal_calls|::BOUNDARY_SELECTION_UNIQUE && return_outcome.kind == |terminal_exit|::RETURN_EXIT_NORMAL
+                                                && handback_valid;
+
+                                            transition stage12_ok {
+                                                false -> refused_dataflow(DATAFLOW_REFUSED_TERMINAL_FLOW_OR_EXIT),
+                                                true -> {
                                                     let consume_outcome: |terminal_writes|::CallConsumptionOutcome = |terminal_writes|::consume_call_arguments(
                                                         consume_specs,
-                                                        consume_specs.length,
+                                                        config.parameter_count,
                                                         consumed_indices_scratch
                                                     );
-                                                    let return_outcome: |terminal_exit|::StructuralReturnOutcome = |terminal_exit|::classify_structural_return_exit(
-                                                        true,
-                                                        config.return_actual_type_id,
-                                                        config.return_expected_type_id,
-                                                        false
-                                                    );
-                                                    let handback_valid: bool = |terminal_exit|::validate_normal_exit_unknown_contents(
-                                                        config.handback_exclusive_borrow,
-                                                        handback_entries
-                                                    );
-                                                    let stage12_ok: bool = boundary_outcome.status == |terminal_calls|::BOUNDARY_SELECTION_UNIQUE
-                                                        && consume_outcome.arity_valid && consume_outcome.consumed_count == consume_specs.length
-                                                        && return_outcome.kind == |terminal_exit|::RETURN_EXIT_NORMAL && handback_valid;
-
-                                                    transition stage12_ok {
-                                                        false -> refused_dataflow(DATAFLOW_REFUSED_TERMINAL_FLOW_OR_EXIT),
-                                                        true ->
+                                                    match consume_outcome {
+                                                        |terminal_writes|::CallConsumptionOutcome::Consumed { count } ->
                                                             DescriptorDataflowVerdict {
                                                                 admitted: true,
                                                                 refusal_code: DATAFLOW_ADMITTED,
@@ -770,8 +771,10 @@ public machine verify_dataflow_transport_live_loans_and_exit_slices(
                                                                 transported_authority_mask: after_set.lo,
                                                                 live_position_count: intern_outcome.next_occurrence_count,
                                                                 grounded_loan_count: flat_insert.new_len,
-                                                                selected_boundary_callee: boundary_outcome.callee_machine_id
-                                                            }
+                                                                selected_boundary_callee: boundary_outcome.callee_machine_id,
+                                                                consumed_argument_count: count
+                                                            },
+                                                        _ -> refused_dataflow(DATAFLOW_REFUSED_TERMINAL_FLOW_OR_EXIT)
                                                     }
                                                 }
                                             }
@@ -955,8 +958,9 @@ public machine verify_descriptor_dataflow(
                             callee_machine_id: 99u32
                         }
                     ];
-                    let consume_specs: [|terminal_writes|::CallArgumentConsumeSpec; 1] = [|terminal_writes|::CallArgumentConsumeSpec { argument_access: |terminal_writes|::ACCESS_OWNED, parameter_access: |terminal_writes|::ACCESS_OWNED, parameter_multiplicity: |terminal_writes|::MULTIPLICITY_AFFINE, parameter_contains_reference: false }];
-                    mutable consumed_indices: [u64; 2] = [0u64, 0u64];
+                    // The scalar request carries no call operands.
+                    let consume_specs: [|terminal_writes|::CallArgumentConsumeSpec; 0] = [];
+                    mutable consumed_indices: [u64; 0] = [];
                     let handback_entries: [|terminal_exit|::UnknownContentsHandbackEntry; 1] = [|terminal_exit|::UnknownContentsHandbackEntry { contents_kind: |terminal_exit|::UNKNOWN_CONTENTS_VALUE, ends_with_unknown_contents_segment: request.handback_ends_with_unknown_segment }];
                     let cfg912: DataflowTransportLiveLoansExitScalarConfig = DataflowTransportLiveLoansExitScalarConfig {
                         transport_def_field: request.transport_def_field,
@@ -967,6 +971,7 @@ public machine verify_descriptor_dataflow(
                         loan_is_live_at_position: request.loan_is_live_at_position,
                         loan_is_authorized_at_position: request.loan_is_authorized_at_position,
                         boundary_target_id: request.boundary_target_id,
+                        parameter_count: 0u64,
                         return_actual_type_id: request.return_actual_type_id,
                         return_expected_type_id: request.return_expected_type_id,
                         handback_exclusive_borrow: request.handback_exclusive_borrow

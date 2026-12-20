@@ -210,7 +210,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/synchronization/progress-and-reachability" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/synchronization/adapter" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "invocations/synchronous-calls" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/terminal-flow-storage-and-writes" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "proofs/claims/theorem-data-subjects" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "proofs/claims/theorems" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/type-graph" }));

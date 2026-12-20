@@ -1008,13 +1008,18 @@ public machine test_descriptor_dataflow_stage9_12_unbounded_slices()
     };
     let consume_specs: [|terminal_writes|::CallArgumentConsumeSpec; 6] = [
         consume_spec,
-        consume_spec,
+        |terminal_writes|::CallArgumentConsumeSpec {
+            argument_access: |terminal_writes|::ACCESS_SHARED_BORROW,
+            parameter_access: |terminal_writes|::ACCESS_SHARED_BORROW,
+            parameter_multiplicity: |terminal_writes|::MULTIPLICITY_UNRESTRICTED,
+            parameter_contains_reference: true
+        },
         consume_spec,
         consume_spec,
         consume_spec,
         consume_spec
     ];
-    mutable consumed_idx: [u64; 6];
+    mutable consumed_idx: [u64; 5];
     let handbacks: [|terminal_exit|::UnknownContentsHandbackEntry; 1] = [|terminal_exit|::UnknownContentsHandbackEntry { contents_kind: |terminal_exit|::UNKNOWN_CONTENTS_VALUE, ends_with_unknown_contents_segment: true }];
 
     let cfg: |dataflow_verifier|::DataflowTransportLiveLoansExitScalarConfig = |dataflow_verifier|::DataflowTransportLiveLoansExitScalarConfig {
@@ -1026,6 +1031,7 @@ public machine test_descriptor_dataflow_stage9_12_unbounded_slices()
         loan_is_live_at_position: true,
         loan_is_authorized_at_position: true,
         boundary_target_id: 10u32,
+        parameter_count: 6u64,
         return_actual_type_id: 12u32,
         return_expected_type_id: 12u32,
         handback_exclusive_borrow: true
@@ -1057,7 +1063,8 @@ public machine test_descriptor_dataflow_stage9_12_unbounded_slices()
         @handbacks[..]
     );
     assert_true(ok_res.admitted);
-    assert_true(ok_res.selected_boundary_callee == 999u32);
+    assert_true(ok_res.selected_boundary_callee == 999u32 && ok_res.consumed_argument_count == 5u64);
+    assert_true(consumed_idx[0] == 0u64 && consumed_idx[1] == 2u64 && consumed_idx[4] == 5u64);
 
     // Negative twin: escape_initial_count exceeding worklist fails closed (no silent clamp).
     mutable bad_esc_cfg: |dataflow_verifier|::DataflowTransportLiveLoansExitScalarConfig = cfg;
@@ -1150,7 +1157,7 @@ public machine test_descriptor_dataflow_stage9_12_unbounded_slices()
     assert_true(cyc_loan.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_LOAN_CHOICE_CONFLICT_OR_UNGROUNDED);
     loan_arrivals[10u64] = 10u64;
 
-    // Negative twin: undersized consumed_indices_scratch (2 < 6) fails closed.
+    // Negative twin: undersized consumed_indices_scratch (2 < 5) fails closed.
     let small_cons: |dataflow_verifier|::DescriptorDataflowVerdict = |combined_verifier|::dataflow_and_cells_verify_dataflow_transport_live_loans_and_exit_slices(
         @cfg,
         12u64,
@@ -1176,7 +1183,7 @@ public machine test_descriptor_dataflow_stage9_12_unbounded_slices()
         @mutable consumed_idx[0u64..2u64],
         @handbacks[..]
     );
-    assert_true(!small_cons.admitted);
+    assert_true(!small_cons.admitted && small_cons.consumed_argument_count == 0u64);
     assert_true(small_cons.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_TERMINAL_FLOW_OR_EXIT);
 }
 
