@@ -160,7 +160,9 @@ machine encode_two_const_units(
     state: |run|::StoreAndEncoderOutcome,
     case_name: @[u8],
     u0_prefix: @[u8],
-    u1_prefix: @[u8]
+    u1_prefix: @[u8],
+    is_exit: bool,
+    code: i32
 ) -> |run|::StoreAndEncoderOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -204,7 +206,15 @@ machine encode_two_const_units(
                                                             |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
                                                         },
                                                         |buf|::BufferGrowOutcome::Ok { buffer as b1 } -> {
-                                                            let out: |run|::StoreAndEncoderOutcome = finish_two(@b0, @b1, move store, move encoder, case_name);
+                                                            let out: |run|::StoreAndEncoderOutcome = finish_two(
+                                                                @b0,
+                                                                @b1,
+                                                                move store,
+                                                                move encoder,
+                                                                case_name,
+                                                                is_exit,
+                                                                code
+                                                            );
                                                             |buf|::buffer_close(move b0);
                                                             |buf|::buffer_close(move b1);
                                                             out
@@ -222,7 +232,9 @@ machine encode_two_const_units(
         b1: @|buf|::ByteBuffer,
         store: |run|::CaseStore,
         encoder: |wire|::PacketEncoder,
-        case_name: @[u8]
+        case_name: @[u8],
+        is_exit: bool,
+        code: i32
     ) -> |run|::StoreAndEncoderOutcome
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -237,8 +249,8 @@ machine encode_two_const_units(
                     case_name,
                     @r0[0..b0.length],
                     @r1[0..b1.length],
-                    true,
-                    42i32
+                    is_exit,
+                    code
                 )
         }
     }
@@ -835,9 +847,28 @@ machine populate_all(
     let nested_match_sum_ok: @[u8] = "machine take(v:u32)->u8 requires v<65535{match v==42 {true->42,_->1}}machine step(kind:u8,sc:u32,b:u32)->u8{let csc:u32=match kind==2 || kind==3 {true->0,_->match b<=1 && sc<=65533 {true->sc+b,_->65534}};take(csc)}machine main()->u8{step(0,41,1)}";
 
     let s00: |run|::StoreAndEncoderOutcome = |run|::StoreAndEncoderOutcome::Ok { store: move store, encoder: move encoder };
-    let s01: |run|::StoreAndEncoderOutcome = encode_two_const_units(move s00, "cross-file", caller, provider);
-    let s02: |run|::StoreAndEncoderOutcome = encode_two_const_units(move s01, "linked-payload", payload_first, payload_second);
-    let s03: |run|::StoreAndEncoderOutcome = add_later_file_case(move s02);
+    let s01: |run|::StoreAndEncoderOutcome = encode_two_const_units(move s00, "cross-file", caller, provider, true, 42i32);
+    let s02: |run|::StoreAndEncoderOutcome = encode_two_const_units(move s01, "linked-payload", payload_first, payload_second, true, 42i32);
+    // The two constant chains exhaust the pooled expression table.
+    // Field lifetimes must still be checked by the indexed path.
+    let later: @[u8] = "public data View<'b>{bytes:@'b [u8];}";
+    let invalid: |run|::StoreAndEncoderOutcome = encode_two_const_units(
+        move s02,
+        "indexed-unbound-payload-lifetime",
+        "use part1.omg;data Result<'a>{case Selected(value: |part1|::View<'missing>);}machine main()->u8{42}",
+        later,
+        false,
+        1i32
+    );
+    let scoped: |run|::StoreAndEncoderOutcome = encode_two_const_units(
+        move invalid,
+        "indexed-scoped-payload",
+        "use part1.omg;data Result<'a>{case Selected(value: |part1|::View<'a>);}machine main()->u8{42}",
+        later,
+        false,
+        2i32
+    );
+    let s03: |run|::StoreAndEncoderOutcome = add_later_file_case(move scoped);
     let s04: |run|::StoreAndEncoderOutcome = step_single_exit(move s03, "named-const-sum-bound", sum_bound_ok);
     let s05: |run|::StoreAndEncoderOutcome = step_single_exit(move s04, "bitmask-bound", bitmask_bound_ok);
     let s06: |run|::StoreAndEncoderOutcome = step_single_exit(move s05, "nested-match-bounded-sum", nested_match_sum_ok);

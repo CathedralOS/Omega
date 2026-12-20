@@ -494,7 +494,7 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
     }
     machine after_data(unit: i32) {
         transition self.is_subject_unit(unit) {
-            1 -> field(unit, 0)
+            1 -> parameter(unit, 0)
             _ -> state_item(unit, 0)
         }
     }
@@ -515,30 +515,9 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
         self.construction.data_lifetime_counts[global] = row.lifetime_count;
         transition true { true -> data_item(unit, index + 1) }
     }
-    machine field(unit: i32, index: i32) {
-        transition index < self.parser.data_field_count {
-            true -> field_type(unit, index, self.parser.data_fields[index].type_reference)
-            _ -> payload(unit, 0)
-        }
-    }
-    machine field_type(unit: i32, index: i32, type_index: i32) {
-        transition self.construction_stored_type_supported(source, type_index) == 1 {
-            true -> field(unit, index + 1)
-            _ -> mark_ineligible(unit, self.parser.data_fields[index].start)
-        }
-    }
-    machine payload(unit: i32, index: i32) {
-        transition index < self.parser.data_payload_field_count {
-            true -> payload_type(unit, index, self.parser.data_payload_fields[index].type_reference)
-            _ -> parameter(unit, 0)
-        }
-    }
-    machine payload_type(unit: i32, index: i32, type_index: i32) {
-        transition self.construction_stored_type_supported(source, type_index) == 1 {
-            true -> payload(unit, index + 1)
-            _ -> mark_ineligible(unit, self.parser.data_payload_fields[index].start)
-        }
-    }
+    // Data headers retain the owning syntax. Resolve direct and case
+    // fields together after all suppliers have names and lifetime counts.
+    // A shape test here used to hide invalid bindings behind Incomplete.
     machine parameter(unit: i32, index: i32) {
         transition index < self.parser.machine_parameter_count {
             true -> parameter_type(unit, index)
