@@ -305,7 +305,10 @@ machine validate_git_optional_user(
             validate_identity_string(user_len, max_bytes)
         },
         false -> {
-            VALID_OK
+            transition (has_user == 0u64) {
+                true -> VALID_OK,
+                false -> ERR_UNKNOWN_KIND
+            }
         }
     }
 }
@@ -366,7 +369,10 @@ public machine validate_source_lineage(
                                             ERR_EXTERNAL_LOCAL_NON_UTF8
                                         },
                                         false -> {
-                                            validate_identity_string(s0, maximum_identity_bytes)
+                                            transition (utf8_ok == 1u64) {
+                                                true -> validate_identity_string(s0, maximum_identity_bytes),
+                                                false -> ERR_UNKNOWN_KIND
+                                            }
                                         }
                                     }
                                 },
@@ -561,7 +567,8 @@ public machine validate_root_request(
                 false -> {
                     transition (rk == ROOT_REQ_BUNDLED) {
                         true -> {
-                            transition (sel_name != root.name_id || role != ROLE_PACKAGE || sel_lin_kind != LINEAGE_BUNDLED || nav_kind != NAV_ROOT) {
+                            transition (sel_name != root.name_id || role != ROLE_PACKAGE || sel_lin_kind != LINEAGE_BUNDLED || sel_res_kind != RES_BUNDLED
+                                    || nav_kind != NAV_ROOT) {
                                 true -> {
                                     ERR_ROOT_BUNDLED_MISMATCH
                                 },
@@ -712,7 +719,7 @@ public machine validate_dependency_request(
     request: DependencySourceRequest,
     maximum_request_bytes: u64
 ) -> u64 {
-    transition (request.kind != DEP_REQ_BUNDLED && request.kind != DEP_REQ_PATH && request.kind != DEP_REQ_GIT) {
+    transition (request.kind != DEP_REQ_BUNDLED && request.kind != DEP_REQ_PATH && request.kind != DEP_REQ_GIT || request.has_explicit_alias > 1u64) {
         true -> {
             ERR_UNKNOWN_KIND
         },
@@ -776,7 +783,8 @@ public machine validate_dependency_selection_kind(
                 true -> {
                     transition (sel_lin_kind == LINEAGE_BUNDLED) {
                         true -> {
-                            transition (requester_lineage.kind != LINEAGE_BUNDLED || requester_lineage.aux_id != sel_aux || selected_nav != NAV_ROOT) {
+                            transition (requester_lineage.kind != LINEAGE_BUNDLED || requester_lineage.aux_id != sel_aux || sel_res_kind != RES_BUNDLED
+                                    || requester_res_kind != RES_BUNDLED || selected_nav != NAV_ROOT) {
                                 true -> {
                                     ERR_DEP_BUNDLED_PATH_ESCAPE
                                 },
@@ -788,12 +796,19 @@ public machine validate_dependency_selection_kind(
                         false -> {
                             transition (sel_lin_kind == LINEAGE_WORKSPACE || sel_lin_kind == LINEAGE_EXTERNAL_LOCAL) {
                                 true -> {
-                                    transition (selected_nav != NAV_ROOT) {
+                                    transition (resolution_matches_lineage(sel_lin_kind, sel_res_kind) == 0u64) {
                                         true -> {
-                                            ERR_DEP_PATH_NAV_INVALID
+                                            ERR_RESOLUTION_LINEAGE_MISMATCH
                                         },
                                         false -> {
-                                            VALID_OK
+                                            transition (selected_nav != NAV_ROOT) {
+                                                true -> {
+                                                    ERR_DEP_PATH_NAV_INVALID
+                                                },
+                                                false -> {
+                                                    VALID_OK
+                                                }
+                                            }
                                         }
                                     }
                                 },
