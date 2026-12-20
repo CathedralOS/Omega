@@ -241,7 +241,7 @@ machine init_suspension_births_and_surviving(
 
 machine test_stage6_7_suspension_slices()
     crashes? Trap {
-    // 18 suspension births & surviving entries (> 16 MAX_BIRTHS, > 8 materialized_loans, > 4 legacy cap)
+    // 18 suspension births with one surviving entry per birth.
     // and 10 frontier ops (> 4 legacy cap) with call at pos 6.
     let arg_path: [|suspension_loans|::ArgPathSeg; 0] = [];
     mutable births: [|suspension_loans|::BirthNode; 18];
@@ -290,6 +290,25 @@ machine test_stage6_7_suspension_slices()
         @op_uses[..]
     );
     require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
+
+    // The preceding success left every emitted bit set. A malformed birth
+    // must be refused before those old handles can be observed.
+    let valid_kind: u8 = births[0].kind;
+    births[0].kind = 255u8;
+    let invalid_birth: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_suspension_loans_and_frontier_slices(
+        @cfg,
+        @arg_path[..],
+        @births[..],
+        @mutable surviving[..],
+        @mutable mat_loans[..],
+        @mutable birth_handles[..],
+        @mutable birth_emitted[..],
+        @mutable parent_handles[..],
+        @op_defs[..],
+        @op_uses[..]
+    );
+    require_true(|refusals|::pillar_refusal_code(invalid_birth) == |refusals|::REFUSAL_SUSPENSION_LOAN_DANGLING);
+    births[0].kind = valid_kind;
 
     // Negative twin: undersized materialized_loans scratch (8 < 18) must fail closed
     // instead of silently treating loan_count == 0 as vacuously backed.
