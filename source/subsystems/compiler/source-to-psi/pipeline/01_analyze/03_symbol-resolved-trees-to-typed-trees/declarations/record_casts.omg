@@ -89,7 +89,8 @@ public machine byte_field(
     let value: u64 = base.arena_index as u64;
     transition {
         field == 0 || field > typed.byte_field_domains.length -> false,
-        id == value -> typed.byte_field_domains[field - 1] == 0,
+        id == value ->
+            typed.byte_field_domains[field - 1] == 0 || typed_domain_entry_cast(tables, id, outer.generation, typed.byte_field_domains[field - 1], typed),
         id == 0 || id > typed.expr_types.length || id > typed.membership_domains.length || id > resolved.expr_syms.length || id > tables.expressions.nodes.length ->
             false,
         value == 0 || value > typed.expr_types.length || typed.expr_types[value - 1] != expected -> false,
@@ -126,6 +127,31 @@ machine land_target(
             typed.type_ref_types[target -1] = expected;
             true
         }
+    }
+}
+
+// Accept an already-typed domain entry cast (for example `@"" [..] as + Utf8`)
+// entering a byte-domain field only when its membership domain matches the field
+// declaration exactly.
+machine typed_domain_entry_cast(
+    tables: @|trees|::SyntaxTreeTables,
+    id: u64,
+    generation: u32,
+    expected_domain: u32,
+    typed: @|types|::TypedSyntaxSideTable
+) -> bool {
+    transition id == 0 || id > tables.expressions.count || id > tables.expressions.nodes.length || id > typed.membership_domains.length || expected_domain == 0
+            || typed.membership_domains[id - 1] != expected_domain {
+        true -> false,
+        false ->
+            match tables.expressions.nodes[id - 1] {
+                |exprs|::ExpressionNode::Cast { expression } -> {
+                    let entry: |semantics|::CastEntry = expression.form.entry;
+                    |semantics|::cast_form_has_entry(expression.form) && entry.first && !entry.after_carrier && !entry.slice_element && entry.kind == |semantics|::CAST_ENTRY_ADD
+                        && expression.semantic_domain.arguments.count == 0 && expression.target_type.generation == generation
+                },
+                _ -> false
+            }
     }
 }
 
