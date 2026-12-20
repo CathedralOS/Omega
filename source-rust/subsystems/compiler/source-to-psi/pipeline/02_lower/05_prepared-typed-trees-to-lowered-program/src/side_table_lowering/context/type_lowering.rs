@@ -1537,7 +1537,6 @@ impl<'a> SideTableContext<'a> {
     ) -> Checked<Option<ValueType>> {
         if type_reference.is_valid()
             && self.typed.type_pool.kind(type_id) == Some(TypeKind::Machine)
-            && self.callable_signature_for_type(type_id).is_none()
         {
             let sig_handle = match self.syntax.type_references.type_reference(type_reference) {
                 syntax_trees::types::TypeReferenceNode::Callable { signature } => Some(*signature),
@@ -1558,7 +1557,30 @@ impl<'a> SideTableContext<'a> {
                     }),
             };
             if let Some(signature) = sig_handle {
-                self.bind_callable_signature(type_id, signature);
+                if self.callable_signature_for_type(type_id).is_none() {
+                    self.bind_callable_signature(type_id, signature);
+                }
+                // Distinct callable aliases (for example `CloseSync<S>` vs `SettleAsync<S>`)
+                // share one `TypeId` in `TypePool::intern_machine`, which keys only on
+                // parameter and return types. Lower the referenced alias's exact signature
+                // directly so its effects and contracts are never replaced by a colliding alias.
+                let is_finite_family = self
+                    .prepared
+                    .finite_callable_rows
+                    .iter()
+                    .any(|&(raw, _, _)| raw == type_id.raw());
+                if !is_finite_family {
+                    let contract_id = self.lower_callable_row_with_signature(
+                        machine_id,
+                        type_id,
+                        Some(signature),
+                        spec_type_args,
+                    )?;
+                    if self.callable_contract_for_type(type_id).is_none() {
+                        self.bind_type_callable_contract(type_id, contract_id);
+                    }
+                    return Ok(Some(ValueType::plain(ScalarType::Callable(contract_id))));
+                }
             }
         }
         if type_reference.is_valid()
@@ -2527,28 +2549,39 @@ impl<'a> SideTableContext<'a> {
         type_id: TypeId,
         spec_type_args: &[u32],
     ) -> Checked<CallableContractId> {
+        self.lower_callable_row_with_signature(machine_id, type_id, None, spec_type_args)
+    }
+
+    pub(super) fn lower_callable_row_with_signature(
+        &mut self,
+        machine_id: MachineId,
+        type_id: TypeId,
+        explicit_signature: Option<StateSignatureHandle>,
+        spec_type_args: &[u32],
+    ) -> Checked<CallableContractId> {
+        let resolved_signature =
+            explicit_signature.or_else(|| self.callable_signature_for_type(type_id));
         let row = self.typed.type_pool.row(type_id).expect("machine type");
         let raw_params: Vec<u32> = self
             .typed
             .type_pool
             .arguments_slice(row.data_first, row.data_second)
             .to_vec();
-        let sig_param_refs: Vec<TypeReferenceHandle> =
-            if let Some(sig_handle) = self.callable_signature_for_type(type_id) {
-                let state_sig = self.syntax.items.state_signature(sig_handle);
-                self.syntax
-                    .items
-                    .state_parameters(state_sig.parameters)
-                    .iter()
-                    .map(|&handle| self.syntax.items.state_parameter(handle))
-                    .filter(|param| param.relevance != language_core::BindingRelevance::Erased)
-                    .map(|param| param.type_reference)
-                    .collect()
-            } else {
-                Vec::new()
-            };
-        let sig_return_ref = self
-            .callable_signature_for_type(type_id)
+        let sig_param_refs: Vec<TypeReferenceHandle> = if let Some(sig_handle) = resolved_signature
+        {
+            let state_sig = self.syntax.items.state_signature(sig_handle);
+            self.syntax
+                .items
+                .state_parameters(state_sig.parameters)
+                .iter()
+                .map(|&handle| self.syntax.items.state_parameter(handle))
+                .filter(|param| param.relevance != language_core::BindingRelevance::Erased)
+                .map(|param| param.type_reference)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let sig_return_ref = resolved_signature
             .map(|sig_handle| self.syntax.items.state_signature(sig_handle).return_type)
             .filter(|reference| reference.is_valid());
         let mut parameters = Vec::with_capacity(raw_params.len());
@@ -2611,7 +2644,7 @@ impl<'a> SideTableContext<'a> {
         } else {
             None
         };
-        if let Some(sig_handle) = self.callable_signature_for_type(type_id) {
+        if let Some(sig_handle) = resolved_signature {
             let tparam_span = self
                 .syntax
                 .items
@@ -2672,7 +2705,7 @@ impl<'a> SideTableContext<'a> {
         };
         let mut requires_origins = Vec::new();
         let mut invocations = Vec::new();
-        if let Some(sig_handle) = self.callable_signature_for_type(type_id) {
+        if let Some(sig_handle) = resolved_signature {
             let state_sig = self.syntax.items.state_signature(sig_handle);
             contract_sig.termination = if state_sig.terminates_guarantee {
                 Termination::Promised
@@ -2714,7 +2747,7 @@ impl<'a> SideTableContext<'a> {
             )?;
         }
         let mut lifetime_inputs = Vec::new();
-        if let Some(handle) = self.callable_signature_for_type(type_id) {
+        if let Some(handle) = resolved_signature {
             let signature = self.syntax.items.state_signature(handle);
             let mut result_lifetimes = Vec::new();
             super::super::declarations::written_lifetimes(
