@@ -1,0 +1,24 @@
+data Cell [copy] {
+    count: u64;
+}
+
+data Row [copy] {
+    cells: [Cell; 3];
+}
+
+data Table {
+    rows: [Row; 4];
+}
+
+machine remaining(
+    table: @Table,
+    row: u64,
+    column: u64,
+    used: u64
+) -> u64
+    requires row < 4 && column < 3 && used <= table.rows[row].cells[column].count {
+    table.rows[row].cells[column].count - used
+}
+
+machine main() {
+}

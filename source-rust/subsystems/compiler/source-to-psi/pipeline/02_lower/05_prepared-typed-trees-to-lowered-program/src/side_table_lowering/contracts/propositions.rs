@@ -1329,22 +1329,28 @@ pub(super) fn lower_scalar_term(
                     _ => {}
                 }
             }
-            let ((root_place, path), field_ty) =
-                resolve_member_place(context, scope, member.receiver, &member.member).ok_or_else(
-                    || {
-                        refuse(
-                            scope.machine_id,
-                            Construct::Machine,
-                            Unserved::Expression("unresolved member projection in contract clause"),
-                        )
-                    },
-                )?;
+            let Some(((root_place, path), field_ty)) =
+                resolve_member_place(context, scope, member.receiver, &member.member)
+            else {
+                if let Some(read) = try_lower_indexed_read(context, scope, expr_handle)? {
+                    return Ok(read);
+                }
+                let mut error = refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("unresolved member projection in contract clause"),
+                );
+                error.source_span = Some(member.member.source_span());
+                return Err(error);
+            };
             let scalar_type = field_ty.scalar().ok_or_else(|| {
-                refuse(
+                let mut error = refuse(
                     scope.machine_id,
                     Construct::Machine,
                     Unserved::Expression("non-scalar member projection in contract clause"),
-                )
+                );
+                error.source_span = Some(member.member.source_span());
+                error
             })?;
             Ok((
                 scalar_field_term(scope.place_version, root_place, path, scalar_type),
@@ -1376,8 +1382,7 @@ pub(super) fn lower_scalar_term(
                     scalar_type,
                 ));
             }
-            if let Some((term, scalar_type)) =
-                try_lower_dynamic_indexed_scalar(context, scope, indexed.collection, indexed.index)?
+            if let Some((term, scalar_type)) = try_lower_indexed_read(context, scope, expr_handle)?
             {
                 return Ok((term, scalar_type));
             }
@@ -1868,34 +1873,55 @@ pub(super) fn resolve_indexed_place(
     let (root_place, mut path, owner_record) =
         resolve_structural_place(context, scope, collection_expr)?;
     let record = context.records.get(owner_record)?;
-    let StorageShape::FixedArray {
-        element,
-        qualification,
-        ..
-    } = record.shape
-    else {
+    if !matches!(record.shape, StorageShape::FixedArray { .. }) {
         return None;
-    };
+    }
     let raw_index = match context.syntax.expressions.expression(index_expr) {
         ExpressionNode::Integer(literal) => literal.value_u64()?,
         _ => u64::try_from(try_eval_const_int_expr(context, scope, index_expr)?).ok()?,
     };
     path.push(CanonicalStructuralPathSegment::FixedIndex(raw_index));
-    let elem_value_type = match context.records.get(element).map(|row| &row.shape) {
-        Some(StorageShape::PrimitiveScalar {
+    Some((
+        (root_place, path),
+        collection_element_type(context, &record.shape)?,
+    ))
+}
+
+pub(super) fn collection_element_type(
+    context: &SideTableContext<'_>,
+    collection: &StorageShape,
+) -> Option<ValueType> {
+    let (element, qualification) = match *collection {
+        StorageShape::FixedArray {
+            element,
+            qualification,
+            ..
+        }
+        | StorageShape::ElementView {
+            element,
+            qualification,
+            ..
+        } => (element, qualification),
+        StorageShape::ByteSequence(_) => {
+            let byte = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8");
+            return Some(ValueType::plain(ScalarType::Integer(byte)));
+        }
+        _ => return None,
+    };
+    match context.records.get(element)?.shape {
+        StorageShape::PrimitiveScalar {
             scalar_type,
-            qualification: elem_qual,
-        }) => ValueType::Scalar(
-            *scalar_type,
+            qualification: element_qualification,
+        } => Some(ValueType::Scalar(
+            scalar_type,
             if qualification.is_none() {
-                *elem_qual
+                element_qualification
             } else {
                 qualification
             },
-        ),
-        _ => ValueType::Record(element, qualification, Regions::NONE),
-    };
-    Some(((root_place, path), elem_value_type))
+        )),
+        _ => Some(ValueType::Record(element, qualification, Regions::NONE)),
+    }
 }
 
 pub(super) fn resolve_member_place(
@@ -1904,9 +1930,29 @@ pub(super) fn resolve_member_place(
     object_expr: ExpressionHandle,
     field_ident: &Identifier,
 ) -> Option<((PlaceId, Vec<CanonicalStructuralPathSegment>), ValueType)> {
-    let field_name = field_ident.as_str(context.syntax);
     let (root_place, mut path, owner_record) =
         resolve_structural_place(context, scope, object_expr)?;
+    let field_ty = project_member(
+        context,
+        scope,
+        object_expr,
+        field_ident,
+        owner_record,
+        &mut path,
+    )?;
+    Some(((root_place, path), field_ty))
+}
+
+// Static places and indexed reads use the same field, case and borrow paths.
+pub(super) fn project_member<Segment: From<CanonicalStructuralPathSegment>>(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    object_expr: ExpressionHandle,
+    field_ident: &Identifier,
+    owner_record: StructuralTypeId,
+    path: &mut Vec<Segment>,
+) -> Option<ValueType> {
+    let field_name = field_ident.as_str(context.syntax);
     let owner_record = match context.records.get(owner_record)?.shape {
         StorageShape::Reference {
             referent,
@@ -1914,7 +1960,7 @@ pub(super) fn resolve_member_place(
                 terminal_psi::StructuralAccess::SharedBorrow
                 | terminal_psi::StructuralAccess::MutableBorrow,
         } => {
-            path.push(CanonicalStructuralPathSegment::Referent);
+            path.push(Segment::from(CanonicalStructuralPathSegment::Referent));
             referent
         }
         _ => owner_record,
@@ -1937,8 +1983,8 @@ pub(super) fn resolve_member_place(
     };
     let (extra_segments, field_ty) =
         lookup_record_or_sum_field(context, owner_record, field_name, effective_case)?;
-    path.extend(extra_segments);
-    Some(((root_place, path), field_ty))
+    path.extend(extra_segments.into_iter().map(Segment::from));
+    Some(field_ty)
 }
 
 pub(super) fn active_case_from_proposition(prop: &Proposition) -> Option<StructuralCaseId> {
