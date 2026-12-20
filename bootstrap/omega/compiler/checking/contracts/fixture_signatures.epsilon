@@ -269,8 +269,9 @@ machine OmegaScalarCompiler::registration_fixture(@mutable self, source: @[u8], 
         _ -> required.parameter_count == 0
     }
     machine adapter(item: OmegaMachineSyntax) {
-        transition (required.parameter_count > 0) && (self.parser.sources.unit_at(item.start) == file) &&
-            (item.state_count > 0) {
+        // A callback can take no arguments. Compare arity and effects at
+        // the callable signature, including for parameterless requirements.
+        transition (self.parser.sources.unit_at(item.start) == file) && (item.state_count > 0) {
             true -> header(item, self.parser.machine_states[item.first_state])
             _ -> 0
         }
