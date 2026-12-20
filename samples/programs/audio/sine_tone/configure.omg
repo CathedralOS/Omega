@@ -1,6 +1,6 @@
 use {omega}/build/dependency.omg;
 use main.omg as app;
-use {audio_playback}/audio_playback/audio_playback.omg;
+use {system}/audio/audio.omg as sound;
 use {wav_output}/wav_output/wav_output.omg as output;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/authority/process_authority.omg;
@@ -16,7 +16,8 @@ machine build(
         Build::service::<|authority|::FilesystemMetadataMutation>(builder),
         Build::service::<|authority|::FilesystemNamespaceMutation>(builder)
     ];
-    let system_reach: [BoundaryServiceReference; 6] = [
+    let system_reach: [BoundaryServiceReference; 7] = [
+        Build::service::<|sound|::AudioOutput>(builder),
         Build::service::<|process_exit|::ProcessExit>(builder),
         Build::service::<|process_authority|::StandardOutput>(builder),
         filesystem[0],
@@ -31,10 +32,10 @@ machine build(
         filesystem[2],
         filesystem[3]
     ];
-    let audio: [BoundaryServiceReference; 1] = [Build::service::<|audio_playback|::AudioPlayback>(builder)];
+    let audio: [BoundaryServiceReference; 1] = [Build::service::<|sound|::AudioOutput>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @system_reach[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../wav_output" }), @wav[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../audio_playback" }), @audio[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "audio" }), @audio[..]);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
