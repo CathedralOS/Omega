@@ -1,0 +1,215 @@
+// Positive and negative twin tests for `storage/synchronization/linear/`.
+
+use {sync_model}/token_wait.omg as tw;
+use verdict.omg as vd;
+use linear.omg as lin;
+
+public trait LinearSyncTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap {
+    transition condition {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap {
+        crash Trap;
+    }
+}
+
+machine make_path(
+    root: u64
+) -> |tw|::PlacePath {
+    |tw|::PlacePath { root: root, start: 0u64, length: 0u64 }
+}
+
+machine make_token(
+    point: u64,
+    kind: u64,
+    held_root: u64,
+    internal_wait: bool,
+    target_root: u64
+) -> |tw|::LiveToken {
+    |tw|::LiveToken {
+        point: point,
+        kind: kind,
+        held: make_path(held_root),
+        recoverable_crash: false,
+        unranked_back_edge: false,
+        stored_shared: false,
+        passed_foreign: false,
+        may_block: false,
+        may_suspend: false,
+        internal_wait: internal_wait,
+        target: make_path(target_root)
+    }
+}
+
+machine make_meta(
+    machine_id: u64,
+    operation_id: u64
+) -> |lin|::TokenSiteMeta {
+    |lin|::TokenSiteMeta {
+        machine_id: machine_id,
+        operation_id: operation_id,
+        is_callback: false,
+        is_unknown_callback: false,
+        is_missing_import: false
+    }
+}
+
+public machine test_linear_summary_scope_and_rules()
+    satisfies LinearSyncTests::run
+    crashes? Trap {
+    let projections: [|tw|::Projection; 0] = [];
+    let no_handlers: [|tw|::PlacePath; 0] = [];
+    mutable edges: [|tw|::WaitEdge; 8] = [
+        |tw|::WaitEdge {
+            held: make_path(0u64),
+            target: make_path(0u64),
+            incoming: 0u64,
+            removed: false
+        },
+        |tw|::WaitEdge {
+            held: make_path(0u64),
+            target: make_path(0u64),
+            incoming: 0u64,
+            removed: false
+        },
+        |tw|::WaitEdge {
+            held: make_path(0u64),
+            target: make_path(0u64),
+            incoming: 0u64,
+            removed: false
+        },
+        |tw|::WaitEdge {
+            held: make_path(0u64),
+            target: make_path(0u64),
+            incoming: 0u64,
+            removed: false
+        },
+        |tw|::WaitEdge {
+            held: make_path(0u64),
+            target: make_path(0u64),
+            incoming: 0u64,
+            removed: false
+        },
+        |tw|::WaitEdge {
+            held: make_path(0u64),
+            target: make_path(0u64),
+            incoming: 0u64,
+            removed: false
+        },
+        |tw|::WaitEdge {
+            held: make_path(0u64),
+            target: make_path(0u64),
+            incoming: 0u64,
+            removed: false
+        },
+        |tw|::WaitEdge {
+            held: make_path(0u64),
+            target: make_path(0u64),
+            incoming: 0u64,
+            removed: false
+        }
+    ];
+
+    // 1. Ordered Guard(10) -> Wait(11) passes and reports OpenInterface scope.
+    let ordered_tokens: [|tw|::LiveToken; 1] = [make_token(1u64, |tw|::GUARD, 10u64, true, 11u64)];
+    let ordered_sites: [|lin|::TokenSiteMeta; 1] = [make_meta(1u64, 5u64)];
+    require_true(|lin|::invocation_scope(@ordered_tokens[..], @ordered_sites[..]) == |vd|::SCOPE_OPEN_INTERFACE);
+    let ok_verdict: |vd|::PrivateWaitFailure = |lin|::verify_token_summary(
+        @ordered_tokens[..],
+        @ordered_sites[..],
+        @projections[..],
+        @no_handlers[..],
+        @mutable edges[..]
+    );
+    require_true(!ok_verdict.failed && ok_verdict.cause == |vd|::FAIL_NONE);
+
+    // 2. Mixed Guard(10) -> Obligation(11) and Obligation(11) -> Guard(10) fails with LockOrderCycle.
+    let cyclic_tokens: [|tw|::LiveToken; 2] = [
+        make_token(1u64, |tw|::GUARD, 10u64, true, 11u64),
+        make_token(2u64, |tw|::OBLIGATION, 11u64, true, 10u64)
+    ];
+    let cyclic_sites: [|lin|::TokenSiteMeta; 2] = [make_meta(1u64, 5u64), make_meta(2u64, 6u64)];
+    let cyc_verdict: |vd|::PrivateWaitFailure = |lin|::verify_token_summary(
+        @cyclic_tokens[..],
+        @cyclic_sites[..],
+        @projections[..],
+        @no_handlers[..],
+        @mutable edges[..]
+    );
+    require_true(cyc_verdict.failed && cyc_verdict.cause == |vd|::FAIL_LOCK_ORDER_CYCLE);
+
+    // 3. External blocks? I/O under Guard is permitted, while under InterruptMaskGuard is MaskedWait.
+    let ext_io_guard: [|tw|::LiveToken; 1] = [|tw|::LiveToken { point: 3u64, kind: |tw|::GUARD, held: make_path(10u64), recoverable_crash: false, unranked_back_edge: false, stored_shared: false, passed_foreign: false, may_block: true, may_suspend: false, internal_wait: false, target: make_path(0u64) }];
+    let ext_io_masked: [|tw|::LiveToken; 1] = [|tw|::LiveToken { point: 3u64, kind: |tw|::INTERRUPT_MASK_GUARD, held: make_path(10u64), recoverable_crash: false, unranked_back_edge: false, stored_shared: false, passed_foreign: false, may_block: true, may_suspend: false, internal_wait: false, target: make_path(0u64) }];
+    require_true(|lin|::invocation_scope(@ext_io_guard[..], @ordered_sites[..]) == |vd|::SCOPE_EXECUTABLE);
+    require_true(!|lin|::verify_token_summary(@ext_io_guard[..], @ordered_sites[..], @projections[..], @no_handlers[..], @mutable edges[..]).failed);
+    let masked_verdict: |vd|::PrivateWaitFailure = |lin|::verify_token_summary(
+        @ext_io_masked[..],
+        @ordered_sites[..],
+        @projections[..],
+        @no_handlers[..],
+        @mutable edges[..]
+    );
+    require_true(masked_verdict.failed && masked_verdict.cause == |vd|::FAIL_MASKED_WAIT && |vd|::failure_is_violation(masked_verdict.cause));
+
+    // 4. Executable scope masks entry input roots (< input_count) to UNKNOWN_ROOT -> TokenAlias.
+    mutable exec_tokens: [|tw|::LiveToken; 1] = [make_token(1u64, |tw|::GUARD, 0u64, true, 1u64)];
+    |lin|::apply_executable_scope(@mutable exec_tokens[..], |vd|::SCOPE_EXECUTABLE, 2u64);
+    let alias_verdict: |vd|::PrivateWaitFailure = |lin|::verify_token_summary(
+        @exec_tokens[..],
+        @ordered_sites[..],
+        @projections[..],
+        @no_handlers[..],
+        @mutable edges[..]
+    );
+    require_true(alias_verdict.failed && alias_verdict.cause == |vd|::FAIL_TOKEN_ALIAS);
+
+    // 5. Missing import / unknown callback fails closed with exact cause.
+    let missing_import_sites: [|lin|::TokenSiteMeta; 1] = [|lin|::TokenSiteMeta { machine_id: 7u64, operation_id: 9u64, is_callback: true, is_unknown_callback: false, is_missing_import: true }];
+    let imp_verdict: |vd|::PrivateWaitFailure = |lin|::verify_token_summary(
+        @ordered_tokens[..],
+        @missing_import_sites[..],
+        @projections[..],
+        @no_handlers[..],
+        @mutable edges[..]
+    );
+    require_true(imp_verdict.failed && imp_verdict.machine_id == 7u64 && imp_verdict.operation_id == 9u64 && imp_verdict.cause == |vd|::FAIL_UNPROVED_IMPORT);
+}
+
+public machine test_readiness_continuation_validation()
+    satisfies LinearSyncTests::run
+    crashes? Trap {
+    let valid_steps: [|lin|::ReadinessStepRow; 2] = [
+        |lin|::ReadinessStepRow {
+            call: |vd|::PausedCall { machine_id: 1u64, block_id: 0u64, operation_id: 3u64 },
+            matches_expected_machine: true,
+            callee_kind: |lin|::CALLEE_MACHINE,
+            callee_id: 2u64
+        },
+        |lin|::ReadinessStepRow {
+            call: |vd|::PausedCall { machine_id: 2u64, block_id: 1u64, operation_id: 4u64 },
+            matches_expected_machine: true,
+            callee_kind: |lin|::CALLEE_BOUNDARY,
+            callee_id: 55u64
+        }
+    ];
+    require_true(!|lin|::validate_readiness_chain(@valid_steps[..], 1u64, 55u64).failed);
+
+    // Wrong parked boundary refuses with FAIL_UNPROVED_CONTINUATION.
+    let bad_boundary: |vd|::PrivateWaitFailure = |lin|::validate_readiness_chain(@valid_steps[..], 1u64, 99u64);
+    require_true(bad_boundary.failed && bad_boundary.machine_id == 2u64 && bad_boundary.cause == |vd|::FAIL_UNPROVED_CONTINUATION);
+}

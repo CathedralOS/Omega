@@ -1,0 +1,86 @@
+// 1:1 Omega port of `source-rust/subsystems/compiler/psi/semantics/src/storage/synchronization/verdict.rs`.
+// Shared synchronization scopes, verdicts, and readiness call-stack frames.
+
+use {sync_model}/token_wait.omg as tw;
+
+public const SCOPE_OPEN_INTERFACE: u8 = 0u8;
+public const SCOPE_EXECUTABLE: u8 = 1u8;
+
+public const FAIL_NONE: u8 = 0u8;
+public const FAIL_DEADLOCK: u8 = 1u8;
+public const FAIL_TOKEN_CRASH: u8 = 2u8;
+public const FAIL_TOKEN_BACK_EDGE: u8 = 3u8;
+public const FAIL_TOKEN_ESCAPE: u8 = 4u8;
+public const FAIL_MASKED_WAIT: u8 = 5u8;
+public const FAIL_TOKEN_ALIAS: u8 = 6u8;
+public const FAIL_UNKNOWN_CALLBACK: u8 = 7u8;
+public const FAIL_UNPROVED: u8 = 8u8;
+public const FAIL_UNPROVED_EXTERNAL: u8 = 9u8;
+public const FAIL_UNPROVED_IMPORT: u8 = 10u8;
+public const FAIL_UNPROVED_CONTINUATION: u8 = 11u8;
+public const FAIL_LOCK_ORDER_CYCLE: u8 = 12u8;
+public const FAIL_CIRCULAR_COMPLETION: u8 = 13u8;
+public const FAIL_CAPACITY_EXHAUSTED: u8 = 14u8;
+
+public data PausedCall [copy] {
+    machine_id: u64;
+    block_id: u64;
+    operation_id: u64;
+}
+
+public data PrivateWaitFailure [copy] {
+    failed: bool;
+    machine_id: u64;
+    operation_id: u64;
+    cause: u8;
+}
+
+public machine ok_wait_result(
+) -> PrivateWaitFailure {
+    PrivateWaitFailure {
+        failed: false,
+        machine_id: 0u64,
+        operation_id: 0u64,
+        cause: FAIL_NONE
+    }
+}
+
+public machine wait_failure(
+    machine_id: u64,
+    operation_id: u64,
+    cause: u8
+) -> PrivateWaitFailure {
+    PrivateWaitFailure {
+        failed: true,
+        machine_id: machine_id,
+        operation_id: operation_id,
+        cause: cause
+    }
+}
+
+// Mirrors `PrivateWaitFailure::fmt` header classification: distinguishes hard
+// synchronization violations from unproved progress obligations.
+public machine failure_is_violation(
+    cause: u8
+) -> bool {
+    cause == FAIL_DEADLOCK || cause == FAIL_TOKEN_CRASH || cause == FAIL_TOKEN_BACK_EDGE || cause == FAIL_TOKEN_ESCAPE || cause == FAIL_MASKED_WAIT
+}
+
+public machine map_token_wait_status(
+    status: u32,
+    missing_import: bool
+) -> u8 {
+    match status {
+        |tw|::PROVED -> FAIL_NONE,
+        |tw|::RECOVERABLE_CRASH -> FAIL_TOKEN_CRASH,
+        |tw|::UNRANKED_BACK_EDGE -> FAIL_TOKEN_BACK_EDGE,
+        |tw|::TOKEN_ESCAPE -> FAIL_TOKEN_ESCAPE,
+        |tw|::MASKED_BLOCKING -> FAIL_MASKED_WAIT,
+        |tw|::WAIT_CYCLE -> FAIL_LOCK_ORDER_CYCLE,
+        _ ->
+            match missing_import {
+                true -> FAIL_UNPROVED_IMPORT,
+                false -> FAIL_TOKEN_ALIAS
+            }
+    }
+}
