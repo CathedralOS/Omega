@@ -209,6 +209,44 @@ fn a_token_free_poll_can_run_on_zero_initialized_supplied_storage() {
 }
 
 #[test]
+fn unsupported_synchronization_cannot_publish_or_replace_a_psi_image() {
+    let source = r#"
+        use {omega}/language/core/concurrency/atomic.omg;
+        use {omega}/language/core/concurrency/fence_ordering.omg;
+        public machine main() {
+            |atomic|::fence(|fence_ordering|::FenceOrdering::Receive);
+        }
+    "#;
+    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "omega-publication-refusal",
+        false,
+    )
+    .unwrap();
+    let output = scratch.path().join("program.psi");
+    let path = output.to_str().unwrap();
+    for arguments in [
+        &["--emit-psi", path][..],
+        &["psi", "inspect", "--machine", "main", "--output", path][..],
+    ] {
+        let before = std::fs::read(&output).ok();
+        let (result, report) = program::invoke(source, arguments);
+        assert!(!result.status.success(), "{report}");
+        // @Volatile: wire tag 76 is the Psi fence opcode; update if `encoding.md` renumbers it.
+        assert!(
+            report.contains("Psi synchronization admission refused machine")
+                && report.contains("tag 76"),
+            "{report}"
+        );
+        assert_eq!(std::fs::read(&output).ok(), before);
+        if before.is_none() {
+            let (result, report) = program::invoke("public machine main() {}", arguments);
+            assert!(result.status.success(), "{report}");
+            assert!(output.is_file());
+        }
+    }
+}
+
+#[test]
 fn unranked_poll_cannot_publish_or_replace_a_psi_image() {
     let source = SOURCE
         .replace(" terminates?", "")
