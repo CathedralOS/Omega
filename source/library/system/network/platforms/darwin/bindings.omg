@@ -1,3 +1,4 @@
+use network/local.omg as local_streams;
 use {omega}/language/core/process/external_binding.omg as native;
 use network/platforms/darwin/posix_network_native.omg as darwin_network;
 use network/platforms/posix/network_adapter.omg as posix_network_adapter;
@@ -12,7 +13,9 @@ machine configure(
     builder: @mutable BuildPlan
 ) {
     Build::select_provider::<|network|::NetworkService, |posix_network_adapter|::NetworkPosixProvider>(builder, macos_arm64);
+    Build::select_provider::<|local_streams|::LocalStreams, |posix_network_adapter|::LocalProvider>(builder, macos_arm64);
     Build::select_provider::<|network|::NetworkService, |posix_network_adapter|::NetworkPosixProvider>(builder, macos_x86_64);
+    Build::select_provider::<|local_streams|::LocalStreams, |posix_network_adapter|::LocalProvider>(builder, macos_x86_64);
     Build::select_provider::<|posix_network_host|::PosixNetworkHost, |macos_arm64_posix_network|::MacosArm64PosixNetwork>(builder, macos_arm64);
     Build::select_provider::<|posix_network_host|::PosixNetworkHost, |macos_x86_64_posix_network|::MacosX8664PosixNetwork>(builder, macos_x86_64);
     Build::select_provider::<|posix_network_host|::PosixNetworkTarget, |darwin_network|::DarwinPosixNetworkTarget>(builder, macos_arm64);

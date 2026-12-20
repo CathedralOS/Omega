@@ -1,3 +1,4 @@
+use network/local.omg as local_streams;
 use {omega}/language/core/process/external_binding.omg as native;
 use network/platforms/linux/posix_network_native.omg as linux_network;
 use network/platforms/posix/network_adapter.omg as posix_network_adapter;
@@ -12,7 +13,9 @@ machine configure(
     builder: @mutable BuildPlan
 ) {
     Build::select_provider::<|network|::NetworkService, |posix_network_adapter|::NetworkPosixProvider>(builder, linux_x86_64);
+    Build::select_provider::<|local_streams|::LocalStreams, |posix_network_adapter|::LocalProvider>(builder, linux_x86_64);
     Build::select_provider::<|network|::NetworkService, |posix_network_adapter|::NetworkPosixProvider>(builder, linux_arm64);
+    Build::select_provider::<|local_streams|::LocalStreams, |posix_network_adapter|::LocalProvider>(builder, linux_arm64);
     Build::select_provider::<|posix_network_host|::PosixNetworkHost, |linux_x86_64_posix_network|::LinuxX8664PosixNetwork>(builder, linux_x86_64);
     Build::select_provider::<|posix_network_host|::PosixNetworkHost, |linux_arm64_posix_network|::LinuxArm64PosixNetwork>(builder, linux_arm64);
     Build::select_provider::<|posix_network_host|::PosixNetworkTarget, |linux_network|::LinuxPosixNetworkTarget>(builder, linux_x86_64);

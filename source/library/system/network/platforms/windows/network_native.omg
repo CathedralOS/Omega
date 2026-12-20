@@ -41,7 +41,7 @@ boundary trait WindowsNetworkIo {
 
     machine connect(
         sock: u64,
-        addr: @[u8; 28],
+        addr: @[u8; 110],
         addrlen: i32
     ) -> i32
         reaches |authority|::NetworkInitiateContact
@@ -49,7 +49,7 @@ boundary trait WindowsNetworkIo {
 
     machine bind(
         sock: u64,
-        addr: @[u8; 28],
+        addr: @[u8; 110],
         addrlen: i32
     ) -> i32
         reaches |authority|::Network
@@ -164,41 +164,42 @@ machine neg_wsa_error(
     }
 }
 
-machine copy_to_28(
-    src: @[u8],
-    dst: @mutable [u8; 28]
+machine copy_address(
+    source: @[u8],
+    destination: @mutable [u8]
 ) -> i32
+    requires destination.length <= 110
     reaches none {
-    let n: u64 = clamp_u64(src.length, 28);
-    walk(src, dst, 0, n);
-    n as i32
+    let count: u64 = clamp_u64(source.length, destination.length);
+    walk(source, destination, 0, count);
+    count as i32
 
     machine walk(
-        src: @[u8],
-        dst: @mutable [u8; 28],
-        i: u64,
-        n: u64
+        source: @[u8],
+        destination: @mutable [u8],
+        index: u64,
+        count: u64
     )
-        requires n <= src.length && n <= 28 && i <= n
+        requires count <= source.length && count <= destination.length && index <= count
         reaches none
-        terminates by n - i {
-        transition i < n {
-            true -> step(src, dst, i, n),
+        terminates by count - index {
+        transition index < count {
+            true -> step(source, destination, index, count),
             false -> {}
         }
     }
 
     machine step(
-        src: @[u8],
-        dst: @mutable [u8; 28],
-        i: u64,
-        n: u64
+        source: @[u8],
+        destination: @mutable [u8],
+        index: u64,
+        count: u64
     )
-        requires n <= src.length && n <= 28 && i < n
+        requires count <= source.length && count <= destination.length && index < count
         reaches none
-        terminates by n - i {
-        dst[i] = src[i];
-        walk(src, dst, i + 1, n)
+        terminates by count - index {
+        destination[index] = source[index];
+        walk(source, destination, index + 1, count)
     }
 }
 
@@ -420,12 +421,17 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
     ) -> i32
         reaches |authority|::NetworkInitiateContact
         blocks? {
-        mutable buf: [u8; 28];
-        let len: i32 = copy_to_28(sockaddr, @mutable buf);
-        let rc: i32 = blocks? WindowsNetworkIo::connect(sock, @buf, len);
-        transition rc == 0 {
-            true -> 0,
-            false -> neg_wsa_error()
+        transition sockaddr.length <= 110 {
+            true -> {
+                mutable buf: [u8; 110];
+                let len: i32 = copy_address(sockaddr, @mutable buf[..]);
+                let rc: i32 = blocks? WindowsNetworkIo::connect(sock, @buf, len);
+                transition rc == 0 {
+                    true -> 0,
+                    false -> neg_wsa_error()
+                }
+            },
+            false -> -10022
         }
     }
 
@@ -435,12 +441,17 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
     ) -> i32
         reaches |authority|::Network
         blocks? {
-        mutable buf: [u8; 28];
-        let len: i32 = copy_to_28(sockaddr, @mutable buf);
-        let rc: i32 = blocks? WindowsNetworkIo::bind(sock, @buf, len);
-        transition rc == 0 {
-            true -> 0,
-            false -> neg_wsa_error()
+        transition sockaddr.length <= 110 {
+            true -> {
+                mutable buf: [u8; 110];
+                let len: i32 = copy_address(sockaddr, @mutable buf[..]);
+                let rc: i32 = blocks? WindowsNetworkIo::bind(sock, @buf, len);
+                transition rc == 0 {
+                    true -> 0,
+                    false -> neg_wsa_error()
+                }
+            },
+            false -> -10022
         }
     }
 
@@ -556,7 +567,7 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
             mutable buf: [u8; 65536];
             copy_to_64k(bytes, @mutable buf, bytes.length);
             mutable to: [u8; 28];
-            let tolen: i32 = copy_to_28(dest_addr, @mutable to);
+            let tolen: i32 = copy_address(dest_addr, @mutable to[..]);
             let rc: i32 = blocks? WindowsNetworkIo::sendto(sock, @buf, bytes.length as i32, flags, @to, tolen);
             transition rc >= 0 {
                 true -> rc,
