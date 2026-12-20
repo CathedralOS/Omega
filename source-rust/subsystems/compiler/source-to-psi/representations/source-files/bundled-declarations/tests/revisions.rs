@@ -3,6 +3,47 @@
 
 use bundled_declarations::bytes;
 use language_core::bundled_files::{BundledFile, core_revision};
+use language_core::cpu_features::{Aarch64TargetFeature, X86TargetFeature};
+
+#[test]
+fn installed_hardware_declarations_match_library_bytes_and_feature_order() {
+    let installed = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../../../../source/subsystems/compiler/source-to-psi/representations/source-files/bundled-declarations/hardware.omg"
+    ));
+    let x86 = X86TargetFeature::ALL.map(X86TargetFeature::source_case);
+    let arm = Aarch64TargetFeature::ALL.map(Aarch64TargetFeature::source_case);
+    for (file, provider, cases) in [
+        (BundledFile::CoreX86_64, "x86_64_bytes", x86.as_slice()),
+        (BundledFile::CoreAarch64, "aarch64_bytes", arm.as_slice()),
+    ] {
+        let library = std::str::from_utf8(bytes(file)).unwrap();
+        let declared = library
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("case ")?.strip_suffix(';'));
+        assert!(
+            declared.eq(cases.iter().copied()),
+            "{}",
+            file.core_relative_path()
+        );
+
+        // Each provider returns the complete source as one escaped literal.
+        let (_, body) = installed
+            .split_once(&format!("public machine {provider}("))
+            .unwrap();
+        let literal = body
+            .lines()
+            .map(str::trim)
+            .find(|line| line.starts_with('"'))
+            .unwrap();
+        assert_eq!(
+            literal,
+            format!("{library:?}"),
+            "{}",
+            file.core_relative_path()
+        );
+    }
+}
 
 #[test]
 fn saved_program_owners_match_the_producers_canonical_revisions() {
