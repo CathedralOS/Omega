@@ -10659,100 +10659,38 @@ fn attach_side_table_closed_reach_applications(
         let template_entry_id = identities.intern(machine_name);
         let template_callable = identities.intern(&format!("callable::{machine_name}"));
 
-        let (
-            base_commitment,
-            published_may_suspend,
-            published_may_block,
-            published_crashes,
-            published_may_diverge,
-        ) = {
-            let machine = &module.machines[machine_index];
-            let Some(decl) = machine.declaration.as_ref() else {
-                continue;
-            };
-            let mut may_trap = false;
-            let mut may_abort = false;
-            for route in &machine.crash_routes {
-                match route.cause {
-                    semantic_vocabulary::CrashCause::Trap => may_trap = true,
-                    semantic_vocabulary::CrashCause::Abort => may_abort = true,
-                }
-            }
-            (
-                decl.contract,
-                decl.published_may_suspend,
-                decl.published_may_block,
-                [may_trap, may_abort],
-                machine.contract.termination != semantic_vocabulary::Termination::Terminates,
-            )
-        };
-
-        let any_cb_suspend = called_binders.iter().any(|&b| {
-            matches!(
-                telescope.get(b as usize),
-                Some(ClosedReachParameter::Machine(m)) if m.selected_may_suspend
-            )
-        });
-        let any_cb_block = called_binders.iter().any(|&b| {
-            matches!(
-                telescope.get(b as usize),
-                Some(ClosedReachParameter::Machine(m)) if m.selected_may_block
-            )
-        });
-        let any_cb_trap = called_binders.iter().any(|&b| {
-            matches!(
-                telescope.get(b as usize),
-                Some(ClosedReachParameter::Machine(m)) if m.selected_crashes[0]
-            )
-        });
-        let any_cb_abort = called_binders.iter().any(|&b| {
-            matches!(
-                telescope.get(b as usize),
-                Some(ClosedReachParameter::Machine(m)) if m.selected_crashes[1]
-            )
-        });
-        let any_cb_diverge = called_binders.iter().any(|&b| {
-            matches!(
-                telescope.get(b as usize),
-                Some(ClosedReachParameter::Machine(m)) if !m.selected_terminates
-            )
-        });
-
-        let suspension_dependency = ContractDependency {
-            concrete: published_may_suspend && !any_cb_suspend,
-            parameters: called_binders.clone(),
-        };
-        let blocking_dependency = ContractDependency {
-            concrete: published_may_block && !any_cb_block,
-            parameters: called_binders.clone(),
-        };
-        let crash_dependencies = [
-            ContractDependency {
-                concrete: published_crashes[0] && !any_cb_trap,
-                parameters: called_binders.clone(),
-            },
-            ContractDependency {
-                concrete: published_crashes[1] && !any_cb_abort,
-                parameters: called_binders.clone(),
-            },
-        ];
-        let termination_dependency = ContractDependency {
-            concrete: published_may_diverge && !any_cb_diverge,
-            parameters: called_binders.clone(),
-        };
         let machine = &module.machines[machine_index];
-        let write_frame_dependency = terminal_semantics::closed_reach::body_write_dependency(
-            module,
-            machine,
-            &forwarded_calls,
-        )
-        .map_err(|detail| {
+        let Some(decl) = machine.declaration.as_ref() else {
+            continue;
+        };
+        let base_commitment = decl.contract;
+        let invalid_dependency = |detail| {
             terminal_check_tables::Refusal::at(
                 terminal_check_tables::RefusalReason::ForeignIdentity,
                 machine.id.into(),
                 detail,
             )
-        })?;
+        };
+        let [
+            suspension_dependency,
+            blocking_dependency,
+            trap,
+            abort,
+            termination_dependency,
+        ] = terminal_semantics::calls::operational_dependencies::direct_with_forwarded(
+            module,
+            machine,
+            &forwarded_calls,
+            |position| telescope.get(position as usize),
+        )
+        .map_err(invalid_dependency)?;
+        let crash_dependencies = [trap, abort];
+        let write_frame_dependency = terminal_semantics::closed_reach::body_write_dependency(
+            module,
+            machine,
+            &forwarded_calls,
+        )
+        .map_err(invalid_dependency)?;
 
         let service_identities: Vec<(ServiceId, String)> = module
             .interfaces

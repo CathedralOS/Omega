@@ -165,12 +165,26 @@ fn invocation_may_diverge(
     true
 }
 
-pub fn direct_with_forwarded(
+/// Derive fixed and binder-dependent effects before specialization. A direct
+/// effect remains fixed even when a selected callback also contributes it.
+pub fn direct_with_forwarded<'a>(
     module: &TerminalModule,
     machine: &TerminalMachine,
     forwarded_calls: &[ClosedForwardedCall],
-    binder_bounds: impl Fn(u32) -> Option<[bool; 5]>,
+    parameter: impl Fn(u32) -> Option<&'a ClosedReachParameter>,
 ) -> Result<[ContractDependency<bool, Vec<u32>>; 5], &'static str> {
+    let binder_bounds = |position| {
+        let ClosedReachParameter::Machine(binding) = parameter(position)? else {
+            return None;
+        };
+        Some([
+            binding.upper_bound_may_suspend,
+            binding.upper_bound_may_block,
+            binding.upper_bound_crashes[0],
+            binding.upper_bound_crashes[1],
+            !binding.upper_bound_terminates,
+        ])
+    };
     let mut terms: [ContractDependency<bool, Vec<u32>>; 5] = Default::default();
     let own_crashes = direct_machine_crashes(machine);
     let mut fixed = [false, false, own_crashes[0], own_crashes[1], false];
@@ -352,16 +366,7 @@ pub(super) fn validate_body(
 ) -> Result<(), &'static str> {
     let required =
         direct_with_forwarded(module, machine, &application.forwarded_calls, |position| {
-            let ClosedReachParameter::Machine(binding) = application.parameter(position)? else {
-                return None;
-            };
-            Some([
-                binding.upper_bound_may_suspend,
-                binding.upper_bound_may_block,
-                binding.upper_bound_crashes[0],
-                binding.upper_bound_crashes[1],
-                !binding.upper_bound_terminates,
-            ])
+            application.parameter(position)
         })?;
     for (published, required) in [
         &application.suspension_dependency,
