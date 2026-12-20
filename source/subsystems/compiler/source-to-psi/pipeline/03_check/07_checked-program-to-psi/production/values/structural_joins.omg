@@ -249,15 +249,14 @@ public machine receive(
     slot: u64,
     place: |projection|::Place,
     roots: @mutable |cleanup|::BlockRoots,
-    moved: @mutable [bool]
+    moved: @mutable [bool; |codec|::CANONICAL_MAX_STRUCTURAL_PLACES]
 ) -> bool {
     let storage: u64 = place.storage;
     transition {
         place.id == 0 -> true,
         storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> false,
         input.structural_types[storage - 1].multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED -> true,
-        first_block >= slot || slot >= input.blocks.rows.length || place.id > |codec|::CANONICAL_MAX_STRUCTURAL_PLACES || place.id > 4294967295 || moved.length < |codec|::CANONICAL_MAX_STRUCTURAL_PLACES ->
-            false,
+        first_block >= slot || slot >= input.blocks.rows.length || place.id > |codec|::CANONICAL_MAX_STRUCTURAL_PLACES || place.id > 4294967295 -> false,
         _ -> {
             let target: u64 = slot - first_block + 1;
             let end: u64 = input.block_ext_count;
@@ -307,7 +306,7 @@ machine incoming(
     input: @|codec|::CanonicalPublishInput,
     first_block: u64,
     target: u64,
-    moved: @mutable [bool],
+    moved: @mutable [bool; |codec|::CANONICAL_MAX_STRUCTURAL_PLACES],
     end: u64,
     found: bool
 ) -> bool
