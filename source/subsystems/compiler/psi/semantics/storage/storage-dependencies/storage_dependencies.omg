@@ -9,6 +9,7 @@ public const SHAPE_REFERENCE: u8 = 5u8;
 public const SHAPE_ELEMENT_VIEW: u8 = 6u8;
 public const SHAPE_BORROWED_BYTE_VIEW: u8 = 7u8;
 public const SHAPE_PRIMITIVE_SCALAR: u8 = 8u8;
+public const SHAPE_TARGET_SUM: u8 = 9u8;
 
 public const EXTENT_OK: u8 = 0u8;
 public const EXTENT_ERR_MISSING_DECL: u8 = 1u8;
@@ -242,7 +243,7 @@ machine enqueue_children(
     requires types.length == links.length {
     let start: u64 = node.fields_start;
     match {
-        node.shape_kind > SHAPE_PRIMITIVE_SCALAR -> PendingTypes { head: 0, status: EXTENT_ERR_FIELDS },
+        node.shape_kind > SHAPE_TARGET_SUM -> PendingTypes { head: 0, status: EXTENT_ERR_FIELDS },
         node.shape_kind == SHAPE_FIXED_ARRAY -> enqueue_type(types, links, head, node.child_or_referent),
         node.fields_len == 0u64 -> PendingTypes { head: head, status: EXTENT_OK },
         start > fields.length || node.fields_len > fields.length - start -> PendingTypes { head: 0, status: EXTENT_ERR_FIELDS },
