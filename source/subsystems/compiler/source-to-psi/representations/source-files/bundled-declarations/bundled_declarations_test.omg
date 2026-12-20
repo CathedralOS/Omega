@@ -261,6 +261,19 @@ public machine test_sealed_intrinsics_recognition_and_rejection(
     assert_true(!|bd|::classify_sealed_intrinsic("collections/byte_observation.omg", "Lookalike::valid_utf8", @src[..], @src[..]).found);
     assert_true(!|bd|::classify_sealed_intrinsic("collections/byte_observation.omg", "unknown_predicate", @src[..], @src[..]).found);
 
+    // The byte streams are standalone primitives in the pinned core file.
+    let alpha: @[u8] = |bf|::bundled_file_core_relative_path(|bf|::BF_CORE_ALPHA_PRIMITIVES);
+    let read: @[u8] = "AlphaConsoleReadBytePrimitive";
+    let write: @[u8] = "AlphaConsoleWriteBytePrimitive";
+    let input: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic(alpha, read, @src[..], @src[..]);
+    assert_true(input.found && input.intrinsic.tag == |si|::SI_ALPHA_PRIMITIVE && input.intrinsic.sub == |si|::ALPHA_OP_CONSOLE_READ_BYTE);
+    assert_true(!|bd|::classify_sealed_intrinsic(alpha, read, @edited[..], @src[..]).found);
+    assert_true(!|bd|::classify_sealed_intrinsic("copy/alpha_primitives.omg", write, @src[..], @src[..]).found);
+    let pin: [u8; 32] = |sp|::source_content_digest(@mutable bufs.enc, @src[..]);
+    let output: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic_by_digest(@mutable bufs.enc, alpha, write, @src[..], src.length, pin);
+    assert_true(output.found && output.intrinsic.tag == |si|::SI_ALPHA_PRIMITIVE && output.intrinsic.sub == |si|::ALPHA_OP_CONSOLE_WRITE_BYTE);
+    assert_true(!|bd|::classify_sealed_intrinsic_by_digest(@mutable bufs.enc, alpha, write, @edited[1..], src.length, pin).found);
+
     // Console declarations have no sealed identity even at their original site.
     assert_true(!|bd|::classify_sealed_intrinsic("console.omg", "Console::read_byte", @src[..], @src[..]).found);
     assert_true(!|bd|::classify_sealed_intrinsic("console.omg", "ConsoleHost::write_byte", @src[..], @src[..]).found);
