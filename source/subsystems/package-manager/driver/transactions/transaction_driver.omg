@@ -365,16 +365,6 @@ machine starts_with(
     }
 }
 
-machine ends_with(
-    text: @[u8],
-    suffix: @[u8]
-) -> bool {
-    transition text.length >= suffix.length {
-        false -> false,
-        true -> |review_render|::bytes_eq(@text[text.length - suffix.length..text.length], suffix)
-    }
-}
-
 machine extract_proposal_targets_scan(
     proposal_bytes: @[u8],
     cursor: u64,
@@ -571,12 +561,43 @@ public machine render_policy_review_document(
     }
 }
 
-machine strip_cr(
-    line: @[u8]
-) -> @[u8] {
-    transition line.length > 0u64 && line[line.length - 1u64] == CR_BYTE {
-        true -> @line[0u64..line.length - 1u64],
-        false -> line
+data ReviewLine [copy] {
+    body_end: u64;
+    next_cursor: u64;
+}
+
+// Split exactly like split_inclusive('\n') in commands/packages/packages.rs.
+// A final bare CR belongs to the body. Keep the original ending as a slice.
+machine review_line(
+    document: @[u8],
+    cursor: u64
+) -> ReviewLine
+    requires cursor < document.length
+    ensures cursor <= result.body_end && result.body_end <= result.next_cursor
+    ensures cursor < result.next_cursor && result.next_cursor <= document.length {
+    let newline: u64 = find_lf(document, cursor);
+    transition newline < document.length {
+        false -> ReviewLine { body_end: document.length, next_cursor: document.length },
+        true -> {
+            let body_end: u64 = match newline > cursor && document[newline - 1u64] == CR_BYTE {
+                true -> newline - 1u64,
+                false -> newline
+            };
+            ReviewLine { body_end: body_end, next_cursor: newline + 1u64 }
+        }
+    }
+}
+
+// The two delimiters must enclose a nonempty subject.
+machine has_decision_value(
+    body: @[u8],
+    value: @[u8]
+) -> bool
+    ensures !result || value.length <= body.length {
+    let prefix: @[u8] = "decision ";
+    transition body.length > prefix.length && body.length - prefix.length > value.length {
+        false -> false,
+        true -> starts_with(body, prefix) && |review_render|::bytes_eq(@body[body.length - value.length..], value)
     }
 }
 
@@ -600,34 +621,25 @@ machine inspect_decisions_loop(
             }
         },
         true -> {
-            let lf: u64 = find_lf(doc, cursor);
-            let raw_line: @[u8] = @doc[cursor..lf];
-            let line: @[u8] = strip_cr(raw_line);
-            let next_cursor: u64 = match lf < doc.length {
-                true -> lf + 1u64,
-                false -> doc.length
-            };
-            transition next_cursor > cursor && next_cursor <= doc.length && doc.length - next_cursor < doc.length - cursor {
-                false -> |txn_state|::RECOVER_PARSE_ERROR,
-                true -> {
+            let bounds: ReviewLine = review_line(doc, cursor);
+            let line: @[u8] = @doc[cursor..bounds.body_end];
+            let next_cursor: u64 = bounds.next_cursor;
+            transition {
+                cursor == 0u64 ->
+                    match |review_render|::bytes_eq(line, "omega-policy-decisions 2") {
+                        true -> inspect_decisions_loop(doc, next_cursor, true, false, false, false),
+                        false -> |txn_state|::RECOVER_PARSE_ERROR
+                    },
+                |review_render|::bytes_eq(line, "end") -> inspect_decisions_loop(doc, next_cursor, saw_header, true, saw_rejected, saw_pending),
+                starts_with(line, "decision ") -> {
                     transition {
-                        cursor == 0u64 ->
-                            match |review_render|::bytes_eq(line, "omega-policy-decisions 2") {
-                                true -> inspect_decisions_loop(doc, next_cursor, true, false, false, false),
-                                false -> |txn_state|::RECOVER_PARSE_ERROR
-                            },
-                        |review_render|::bytes_eq(line, "end") -> inspect_decisions_loop(doc, next_cursor, saw_header, true, saw_rejected, saw_pending),
-                        starts_with(line, "decision ") -> {
-                            transition {
-                                ends_with(line, " accept") -> inspect_decisions_loop(doc, next_cursor, saw_header, saw_end, saw_rejected, saw_pending),
-                                ends_with(line, " reject") -> inspect_decisions_loop(doc, next_cursor, saw_header, saw_end, true, saw_pending),
-                                ends_with(line, " pending") -> inspect_decisions_loop(doc, next_cursor, saw_header, saw_end, saw_rejected, true),
-                                _ -> |txn_state|::RECOVER_PARSE_ERROR
-                            }
-                        },
-                        _ -> inspect_decisions_loop(doc, next_cursor, saw_header, saw_end, saw_rejected, saw_pending)
+                        has_decision_value(line, " accept") -> inspect_decisions_loop(doc, next_cursor, saw_header, saw_end, saw_rejected, saw_pending),
+                        has_decision_value(line, " reject") -> inspect_decisions_loop(doc, next_cursor, saw_header, saw_end, true, saw_pending),
+                        has_decision_value(line, " pending") -> inspect_decisions_loop(doc, next_cursor, saw_header, saw_end, saw_rejected, true),
+                        _ -> |txn_state|::RECOVER_PARSE_ERROR
                     }
-                }
+                },
+                _ -> inspect_decisions_loop(doc, next_cursor, saw_header, saw_end, saw_rejected, saw_pending)
             }
         }
     }
@@ -644,75 +656,47 @@ public machine inspect_policy_review_document(
 }
 
 machine accept_pending_loop(
-    doc: @[u8],
+    document: @[u8],
     cursor: u64,
     writer: @mutable |review_render|::TextWriter,
     output: @mutable [u8],
     accepted_count: u64
 ) -> AcceptDecisionsOutcome
-    requires cursor <= doc.length
+    requires cursor <= document.length
     requires accepted_count <= cursor
     ensures result.written <= output.length
-    terminates by doc.length - cursor {
-    transition cursor < doc.length {
-        false -> {
-            transition writer.len <= output.length {
-                true -> AcceptDecisionsOutcome {
-                        ok: true,
-                        accepted_count: accepted_count,
-                        written: writer.len
-                    },
-                false -> AcceptDecisionsOutcome { ok: false, accepted_count: 0u64, written: 0u64 }
-            }
-        },
-        true -> {
-            let lf: u64 = find_lf(doc, cursor);
-            let has_lf: bool = lf < doc.length;
-            let raw_line: @[u8] = @doc[cursor..lf];
-            let has_cr: bool = raw_line.length > 0u64 && raw_line[raw_line.length - 1u64] == CR_BYTE;
-            let body: @[u8] = strip_cr(raw_line);
-            let next_cursor: u64 = match has_lf {
-                true -> lf + 1u64,
-                false -> doc.length
-            };
-            transition next_cursor > cursor && next_cursor <= doc.length && doc.length - next_cursor < doc.length - cursor {
-                false -> AcceptDecisionsOutcome { ok: false, accepted_count: 0u64, written: 0u64 },
+    terminates by document.length - cursor {
+    transition {
+        writer.len > output.length -> zero_value::<AcceptDecisionsOutcome>(),
+        cursor == document.length -> AcceptDecisionsOutcome {
+                ok: true,
+                accepted_count: accepted_count,
+                written: writer.len
+            },
+        _ -> {
+            let line: ReviewLine = review_line(document, cursor);
+            let pending: @[u8] = " pending";
+            let body: @[u8] = @document[cursor..line.body_end];
+            let edit: bool = has_decision_value(body, pending);
+            let written: bool = match edit {
+                false -> |review_render|::writer_push(writer, output, @document[cursor..line.next_cursor]) == |review_render|::RENDER_OK,
                 true -> {
-                    let is_pending_decision: bool = starts_with(body, "decision ") && ends_with(body, " pending");
-                    let write_ok: bool = match is_pending_decision && body.length >= 8u64 {
-                        true -> {
-                            let prefix_len: u64 = body.length - 8u64;
-                            |review_render|::writer_push(writer, output, @body[0u64..prefix_len]) == |review_render|::RENDER_OK && |review_render|::writer_push(
-                                writer,
-                                output,
-                                " accept"
-                            ) == |review_render|::RENDER_OK
-                        },
-                        false -> |review_render|::writer_push(writer, output, body) == |review_render|::RENDER_OK
+                    let subject_end: u64 = body.length - pending.length;
+                    |review_render|::writer_push(writer, output, @body[..subject_end]) == |review_render|::RENDER_OK && |review_render|::writer_push(
+                        writer,
+                        output,
+                        " accept"
+                    ) == |review_render|::RENDER_OK && |review_render|::writer_push(writer, output, @document[line.body_end..line.next_cursor]) == |review_render|::RENDER_OK
+                }
+            };
+            transition written {
+                false -> zero_value::<AcceptDecisionsOutcome>(),
+                true -> {
+                    let next_count: u64 = match edit {
+                        true -> accepted_count + 1u64,
+                        false -> accepted_count
                     };
-                    let ending_ok: bool = match !write_ok {
-                        true -> false,
-                        false -> {
-                            let cr_ok: bool = match has_cr {
-                                true -> |review_render|::writer_push(writer, output, "\r") == |review_render|::RENDER_OK,
-                                false -> true
-                            };
-                            match cr_ok && has_lf {
-                                true -> |review_render|::writer_push(writer, output, "\n") == |review_render|::RENDER_OK,
-                                false -> cr_ok
-                            }
-                        }
-                    };
-                    transition !ending_ok {
-                        true -> AcceptDecisionsOutcome { ok: false, accepted_count: 0u64, written: 0u64 },
-                        false -> {
-                            let next_accepted: u64 = match is_pending_decision && body.length >= 8u64 {
-                                true -> accepted_count + 1u64,
-                                false -> accepted_count
-                            };
-                            accept_pending_loop(doc, next_cursor, writer, output, next_accepted)
-                        }
-                    }
+                    accept_pending_loop(document, line.next_cursor, writer, output, next_count)
                 }
             }
         }
