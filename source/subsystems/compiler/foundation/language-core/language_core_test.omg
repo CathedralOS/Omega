@@ -613,6 +613,27 @@ public machine test_register_operations_and_hardware_contracts()
     }
 }
 
+public machine test_alpha_stream_primitives()
+    satisfies LanguageCoreTests::run
+    crashes? Trap {
+    let file: |bfiles|::BundledFileResult = |bfiles|::bundled_file_from_core_relative_path("alpha_primitives.omg");
+    require_true(file.found && file.file == |bfiles|::BF_CORE_ALPHA_PRIMITIVES && |bfiles|::bundled_file_has_pinned_revision(file.file));
+    let read: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(file.file, "AlphaConsoleReadBytePrimitive");
+    let write: |si|::SealedIntrinsicResult = |si|::sealed_intrinsic_classify_bundled(file.file, "AlphaConsoleWriteBytePrimitive");
+    require_true(read.found && |si|::sealed_intrinsic_eq(
+        read.intrinsic,
+        |si|::sealed_intrinsic_new(|si|::SI_ALPHA_PRIMITIVE, |si|::ALPHA_OP_CONSOLE_READ_BYTE, 0u8)
+    ));
+    require_true(write.found && |si|::sealed_intrinsic_eq(
+        write.intrinsic,
+        |si|::sealed_intrinsic_new(|si|::SI_ALPHA_PRIMITIVE, |si|::ALPHA_OP_CONSOLE_WRITE_BYTE, 0u8)
+    ));
+    require_true(!|si|::sealed_intrinsic_specializes_bodyless_header(read.intrinsic) && !|si|::sealed_intrinsic_specializes_bodyless_header(write.intrinsic));
+    require_true(!|si|::sealed_intrinsic_classify_bundled(file.file, "Console::AlphaConsoleReadBytePrimitive").found);
+    require_true(!|si|::sealed_intrinsic_classify_bundled(|bfiles|::BF_CORE_WASM_PRIMITIVES, "AlphaConsoleWriteBytePrimitive").found);
+    require_true(|si|::alpha_is_target("alpha_bootstrap") && !|si|::alpha_is_target("alpha_bootstrap_v5") && !|si|::alpha_is_target("linux_x86_64"));
+}
+
 // Tests for `sealed_intrinsics.omg` CPU hints, cpu_supports, slice native borrows, and wasm_is_target.
 public machine test_sealed_intrinsics_cpu_hints_supports_and_slice_borrows()
     satisfies LanguageCoreTests::run

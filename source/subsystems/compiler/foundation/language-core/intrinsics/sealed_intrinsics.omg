@@ -33,6 +33,7 @@ public const SI_FIXED_IMAGE_REALIZATION: u8 = 22u8;
 public const SI_WASM_REQUIREMENT: u8 = 23u8;
 public const SI_WASM_REALIZATION: u8 = 24u8;
 public const SI_UEFI_HANDOFF_TERMINATION: u8 = 25u8;
+public const SI_ALPHA_PRIMITIVE: u8 = 26u8;
 
 // --- CompilerPrimitive sub-kinds (stored in `sub`, detail in `aux`) ---------
 
@@ -147,6 +148,9 @@ public const WASM_OP_ATOMIC_NOTIFY: u8 = 3u8;
 public const WASM_OP_ATOMIC_CELL_WAIT64: u8 = 4u8;
 public const WASM_OP_ATOMIC_CELL_NOTIFY: u8 = 5u8;
 
+public const ALPHA_OP_CONSOLE_READ_BYTE: u8 = 0u8;
+public const ALPHA_OP_CONSOLE_WRITE_BYTE: u8 = 1u8;
+
 public const UEFI_HANDOFF_TRANSFER: u8 = 0u8;
 public const UEFI_HANDOFF_FIRMWARE_RETURN: u8 = 1u8;
 
@@ -228,6 +232,13 @@ public machine sealed_intrinsic_specializes_bodyless_header(
     reaches none {
     si.tag == SI_OWNED_ACTIVATION || si.tag == SI_EMPTY_RUN_RELEASE || si.tag == SI_STATIC_INTERRUPT || (si.tag == SI_COMPILER_PRIMITIVE && (si.sub == CP_RUN_PARTITION
         || si.sub == CP_RUN_SLICE || si.sub == CP_BYTE_RUN || si.sub == CP_ZEROED_RUN || si.sub == CP_COLLECTION))
+}
+
+public machine alpha_is_target(
+    target: @[u8]
+) -> bool
+    reaches none {
+    bytes_eq(target, "alpha_bootstrap")
 }
 
 public machine wasm_is_target(
@@ -617,6 +628,14 @@ public machine sealed_intrinsic_classify_bundled(
                 true -> found_si(SI_COMPILER_PRIMITIVE, CP_CPU_SUPPORTS, |cf|::CPU_ARCH_X86_64),
                 _ -> none_si()
             },
+        // BF_CORE_ALPHA_PRIMITIVES (53)
+        53u8 -> {
+            transition {
+                bytes_eq(declaration, "AlphaConsoleReadBytePrimitive") -> found_si(SI_ALPHA_PRIMITIVE, ALPHA_OP_CONSOLE_READ_BYTE, 0u8),
+                bytes_eq(declaration, "AlphaConsoleWriteBytePrimitive") -> found_si(SI_ALPHA_PRIMITIVE, ALPHA_OP_CONSOLE_WRITE_BYTE, 0u8),
+                _ -> none_si()
+            }
+        },
         _ -> none_si()
     }
 }
