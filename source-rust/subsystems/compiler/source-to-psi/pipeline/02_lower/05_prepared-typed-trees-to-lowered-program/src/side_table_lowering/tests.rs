@@ -6440,6 +6440,48 @@ fn existential_some_data_record_lowers_opaque_witness_and_generic_data_fails_clo
 }
 
 #[test]
+fn boundary_boolean_argument_identity_keeps_mixed_operands_in_order() {
+    use super::boundary_method_operands;
+    use application_identity::type_identity::compiler_type_identity;
+    use semantic_vocabulary::CallingOperandKind::{Const, Type};
+    use typed_trees::side_table::TypePool;
+
+    let mut pool = TypePool::new();
+    let bit = pool.intern_boolean(1).unwrap();
+    let wide = pool.intern_boolean((1 << 32) + 1).unwrap();
+    let count = pool.intern_const_u64(7);
+    let args = [
+        bit.raw(),
+        count.raw(),
+        TypeId::U8.raw(),
+        wide.raw(),
+        TypeId::BOOL.raw(),
+    ];
+    let operands = boundary_method_operands(&pool, &args, &[]).unwrap();
+    assert_eq!(operands.len(), args.len());
+    assert_eq!(operands[0], (Type, compiler_type_identity("bool1")));
+    assert_eq!(operands[1].0, Const);
+    assert_eq!(operands[2], (Type, compiler_type_identity("u8")));
+    assert_eq!(
+        operands[3],
+        (Type, compiler_type_identity("bool4294967297"))
+    );
+    assert_eq!(operands[4], (Type, compiler_type_identity("bool")));
+
+    // An explicit override can supply a missing constant, never a missing type.
+    let mut missing = args;
+    missing[1] = TypeId::NONE;
+    assert!(boundary_method_operands(&pool, &missing, &[]).is_none());
+    assert_eq!(
+        boundary_method_operands(&pool, &missing, &[(1, 7)]).unwrap(),
+        operands
+    );
+    assert!(boundary_method_operands(&pool, &[bit.raw(), TypeId::STR.raw()], &[]).is_none());
+    pool.rows[bit.zero_based_index()].data_first = 1;
+    assert!(boundary_method_operands(&pool, &args, &[]).is_none());
+}
+
+#[test]
 fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fails_closed() {
     use syntax_trees::expression::{StaticMachineArgument, TableCallExpression};
     use syntax_trees::item::{StateSignature, TraitDefinition, TypeParameter, TypeParameterKind};
