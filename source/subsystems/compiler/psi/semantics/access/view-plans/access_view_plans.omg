@@ -13,6 +13,7 @@ public const SHAPE_FIXED_ARRAY: u32 = 2u32;
 public const SHAPE_RECORD: u32 = 3u32;
 public const SHAPE_SUM: u32 = 4u32;
 public const SHAPE_MIXED: u32 = 5u32;
+public const SHAPE_TARGET_SUM: u32 = 6u32;
 
 public const STORAGE_PLAIN: u32 = 0u32;
 public const STORAGE_ACCESS_VIEW: u32 = 1u32;
@@ -361,7 +362,7 @@ public machine contains_access_carrier(
                     true -> true,
                     false -> {
                         let row: TypeDecl = types[index];
-                        match plan_carriers[index] || row.shape > SHAPE_MIXED || (row.shape == SHAPE_RECORD && row.storage != STORAGE_PLAIN) {
+                        match plan_carriers[index] || row.shape > SHAPE_TARGET_SUM || (row.shape == SHAPE_RECORD && row.storage != STORAGE_PLAIN) {
                             true -> true,
                             false ->
                                 match expand(row, children, stack, size - 1, visited) {
@@ -387,7 +388,7 @@ public machine contains_access_carrier(
         visited: @mutable [bool]
     ) -> Pending
         requires size <= stack.length {
-        match row.shape == SHAPE_RECORD || row.shape == SHAPE_SUM || row.shape == SHAPE_MIXED {
+        match row.shape == SHAPE_RECORD || row.shape == SHAPE_SUM || row.shape == SHAPE_MIXED || row.shape == SHAPE_TARGET_SUM {
             true ->
                 match row.child_start <= children.length && row.child_len <= children.length - row.child_start {
                     true -> push(@children[row.child_start..row.child_start + row.child_len], 0, stack, size, visited),
