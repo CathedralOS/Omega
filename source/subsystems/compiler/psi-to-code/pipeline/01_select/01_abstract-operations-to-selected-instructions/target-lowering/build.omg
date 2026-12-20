@@ -5,15 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "backend_target_lowering" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls/boundary_custody_and_writes" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls/control_flow_and_calls" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selection/dense_id_tables" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selection/floats_scalars_and_interrupts" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls/function_signature_and_abi" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/observations_and_references" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/origins_interrupts_and_borrows" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selection/preparation" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/structural_layout" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/unit_stores_and_case" }));
     _ = builder.tests.group::<|tltest|::TargetLoweringTests::run, |tltest|::with_tl_bufs>();
 }

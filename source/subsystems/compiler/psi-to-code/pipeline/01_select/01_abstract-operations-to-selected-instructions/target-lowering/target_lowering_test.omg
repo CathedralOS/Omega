@@ -6,7 +6,6 @@ use calls/coordination_and_signatures.omg as cs;
 use selection/scalar_operations.omg as so;
 use storage/atomic_access.omg as aa;
 use target_lowering.omg as tl;
-use target_lowering_entrypoints.omg as tlep;
 use target_lowering_pipeline_orchestration.omg as tlo;
 use descriptor_input.omg as di;
 
@@ -1310,46 +1309,16 @@ public machine test_atomic_access_lowering_and_validation(
     require_ok(bufs.doms.length == 8u64);
 }
 
-public machine test_stage01_target_lowering_envelope(
-    bufs: @mutable TlTestBufs
+public machine test_scalar_call_inputs(
+    _bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
     crashes? Trap {
-    let ok_res: |tl|::Stage01TargetLoweringEnvelopeResult = |tl|::validate_stage01_target_lowering_envelope(0u64);
-    require_ok(ok_res.status == |tl|::TL_OK);
-    require_ok(ok_res.dense_header_valid && ok_res.empty_shape_bytes == 0u32 && ok_res.invalid_shape_flag);
-    require_ok(|tl|::stage01_target_lowering_ready());
-    require_ok(bufs.doms.length == 8u64);
-}
-
-public machine test_stage01_target_lowering_closure_phases(
-    bufs: @mutable TlTestBufs
-)
-    satisfies TargetLoweringTests::run
-    crashes? Trap {
-    let base: |tl|::Stage01TargetLoweringSpec = |tl|::default_stage01_target_lowering_spec(0u64);
-    let ok: |tl|::Stage01TargetLoweringEnvelopeResult = |tl|::admit_stage01_target_lowering_closure(base);
-    require_ok(ok.status == |tl|::TL_OK);
-    require_ok(ok.dense_header_valid && ok.empty_shape_bytes == 0u32 && ok.invalid_shape_flag);
-
-    // Phase 1 negative twin: suspension crossing refuses calls/custody admission.
-    mutable p1_spec: |tl|::Stage01TargetLoweringSpec = base;
-    p1_spec.accessor_has_suspension_crossing = true;
-    let p1: |tl|::Stage01TargetLoweringEnvelopeResult = |tl|::admit_stage01_target_lowering_closure(p1_spec);
-    require_ok(p1.status == |tl|::TL_ERR_CALLS_AND_CUSTODY);
-
-    // Phase 2 negative twin: unexpected scalar source kind refuses scalar/reference admission.
-    mutable p2_spec: |tl|::Stage01TargetLoweringSpec = base;
-    p2_spec.expected_scalar_source_kind = 9u8;
-    let p2: |tl|::Stage01TargetLoweringEnvelopeResult = |tl|::admit_stage01_target_lowering_closure(p2_spec);
-    require_ok(p2.status == |tl|::TL_ERR_SCALAR_AND_REFERENCES);
-
-    // Phase 3 negative twin: conflicting lattice root collapses to bottom and refuses preparation/roots admission.
-    mutable p3_spec: |tl|::Stage01TargetLoweringSpec = base;
-    p3_spec.right_lattice_root = 8u32;
-    let p3: |tl|::Stage01TargetLoweringEnvelopeResult = |tl|::admit_stage01_target_lowering_closure(p3_spec);
-    require_ok(p3.status == |tl|::TL_ERR_PREPARATION_AND_ROOTS);
-    require_ok(bufs.doms.length == 8u64);
+    require_ok(|tl|::scalar_call_arity(2, 0, 2));
+    require_ok(!|tl|::scalar_call_arity(1, 1, 2));
+    require_ok(!|tl|::scalar_call_arity(2, 0, 1));
+    require_ok(|tl|::fits_scalar_input(8) && |tl|::fits_scalar_input(64));
+    require_ok(!|tl|::fits_scalar_input(128));
 }
 
 public machine test_csr_rpo_dominator_tree_and_backedge_detection(
@@ -1512,7 +1481,7 @@ public machine test_unbounded_csr_dominator_tree_and_euler_queries(
     mutable aux: [u32; 80];
 
     // Positive twin: 80-block asymmetric join DAG with 79 reachable blocks and 1 unreachable block.
-    let dag: |dt|::DomTreeSummary = |tl|::stage01_build_dominator_tree_csr_into(
+    let dag: |dt|::DomTreeSummary = |dt|::build_dominator_tree_csr_into(
         80u64,
         0u64,
         @in_offsets[..],
@@ -1538,15 +1507,15 @@ public machine test_unbounded_csr_dominator_tree_and_euler_queries(
     require_ok(child_offsets[0u64] == 0u32 && child_offsets[1u64] == 2u32 && child_targets[0u64] == 1u32 && child_targets[1u64] == 78u32);
     require_ok(preorder[0u64].block_id == 0u32 && preorder[77u64].block_id == 77u32 && preorder[78u64].block_id == 78u32);
     // O(1) Euler dominance checks: 0 dominates 77 & 78; 1 strictly dominates 77 but does NOT dominate 78; unreachable 79 is not dominated.
-    require_ok(|tl|::stage01_dominates_euler(@tin[..], @tout[..], 0u64, 0u64));
-    require_ok(!|tl|::stage01_strictly_dominates_euler(@tin[..], @tout[..], 0u64, 0u64));
-    require_ok(|tl|::stage01_strictly_dominates_euler(@tin[..], @tout[..], 0u64, 78u64));
-    require_ok(|tl|::stage01_strictly_dominates_euler(@tin[..], @tout[..], 1u64, 77u64));
-    require_ok(!|tl|::stage01_dominates_euler(@tin[..], @tout[..], 1u64, 78u64));
-    require_ok(!|tl|::stage01_dominates_euler(@tin[..], @tout[..], 0u64, 79u64));
+    require_ok(|dt|::dominates_euler(@tin[..], @tout[..], 0u64, 0u64));
+    require_ok(!|dt|::strictly_dominates_euler(@tin[..], @tout[..], 0u64, 0u64));
+    require_ok(|dt|::strictly_dominates_euler(@tin[..], @tout[..], 0u64, 78u64));
+    require_ok(|dt|::strictly_dominates_euler(@tin[..], @tout[..], 1u64, 77u64));
+    require_ok(!|dt|::dominates_euler(@tin[..], @tout[..], 1u64, 78u64));
+    require_ok(!|dt|::dominates_euler(@tin[..], @tout[..], 0u64, 79u64));
 
     // Negative twin 1: undersized scratch slice fails closed.
-    let short_buf: |dt|::DomTreeSummary = |tl|::stage01_build_dominator_tree_csr_into(
+    let short_buf: |dt|::DomTreeSummary = |dt|::build_dominator_tree_csr_into(
         80u64,
         0u64,
         @in_offsets[..],
@@ -1570,7 +1539,7 @@ public machine test_unbounded_csr_dominator_tree_and_euler_queries(
 
     // Negative twin 2: out-of-range CSR target fails closed.
     out_targets[0u64] = 80u32;
-    let bad_target: |dt|::DomTreeSummary = |tl|::stage01_build_dominator_tree_csr_into(
+    let bad_target: |dt|::DomTreeSummary = |dt|::build_dominator_tree_csr_into(
         80u64,
         0u64,
         @in_offsets[..],
@@ -1593,7 +1562,7 @@ public machine test_unbounded_csr_dominator_tree_and_euler_queries(
     require_ok(!bad_target.ok);
 }
 
-public machine test_stage01_wired_body_lowering_pipeline(
+public machine test_body_selection_and_storage_checks(
     bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
@@ -1669,8 +1638,7 @@ public machine test_stage01_wired_body_lowering_pipeline(
         outcome_already_live: false
     };
 
-    // 1. Positive end-to-end wired body lowering across all 5 Stage 01 modules.
-    let ok_res: |tl|::Stage01BodyLoweringOutcome = |tl|::stage01_lower_and_validate_function_body(
+    let dom: |dt|::DomTreeSummary = |dt|::build_dominator_tree(
         3u64,
         0u64,
         @edge_from[..],
@@ -1681,41 +1649,10 @@ public machine test_stage01_wired_body_lowering_pipeline(
         @mutable rpo_rank[..],
         @mutable child_offsets[..],
         @mutable child_targets[..],
-        @mutable preorder[..],
-        @settlements_ok[..],
-        @calls_ok[..],
-        @left_refs[..],
-        1u64,
-        @right_refs[..],
-        1u64,
-        @mutable merged_refs[..],
-        @dest_places_ok[..],
-        @dest_paths_ok[..],
-        @mutable bufs.rep_rows[..],
-        1u64,
-        @mutable bufs.scratch[..],
-        @mutable bufs.out[..],
-        op_const_ok,
-        @mutable scalar_vals[..],
-        atomic_ok
+        @mutable preorder[..]
     );
-    require_ok(ok_res.status == |tl|::TL_BODY_OK);
-    require_ok(ok_res.reachable_blocks == 3u32 && !ok_res.has_backedge);
-    require_ok(ok_res.merged_ref_count == 2u64 && ok_res.coverage_interval_count == 1u64);
-    require_ok(ok_res.scalar_handled && ok_res.atomic_output_kind == |aa|::OUT_ATOMIC_ACCESS);
-
-    // 2. Direct wired helpers: byte_view_referent_size & remove_moved_leaves.
-    let bv: |so|::OptU32Val = |tl|::stage01_byte_view_referent_size(|so|::CARRIER_BORROWED_VIEW, 0u64);
-    require_ok(bv.some && bv.value == 16u32);
-    let moved_p: [u32; 1] = [1u32];
-    let moved_h: [u64; 1] = [10u64];
-    mutable pruned: [|rst|::RefStorageRow; 4];
-    let pr: |rst|::TableOpResult = |tl|::stage01_remove_moved_leaves(@merged_refs[..], 2u64, @moved_p[..], @moved_h[..], @mutable pruned[..]);
-    require_ok(pr.ok && pr.count == 1u64 && pruned[0u64].place == 2u32);
-
-    // 3. Fail-closed gates:
-    // 3a. Unreachable block rejected by dominator tree.
-    let bad_dom: |tl|::Stage01BodyLoweringOutcome = |tl|::stage01_lower_and_validate_function_body(
+    require_ok(dom.ok && dom.reachable_count == 3 && !dom.has_backedge);
+    require_ok(!|dt|::build_dominator_tree(
         4u64,
         0u64,
         @edge_from[..],
@@ -1726,159 +1663,35 @@ public machine test_stage01_wired_body_lowering_pipeline(
         @mutable rpo_rank[..],
         @mutable child_offsets[..],
         @mutable child_targets[..],
-        @mutable preorder[..],
-        @settlements_ok[..],
-        @calls_ok[..],
-        @left_refs[..],
-        1u64,
-        @right_refs[..],
-        1u64,
-        @mutable merged_refs[..],
-        @dest_places_ok[..],
-        @dest_paths_ok[..],
-        @mutable bufs.rep_rows[..],
-        1u64,
-        @mutable bufs.scratch[..],
-        @mutable bufs.out[..],
-        op_const_ok,
-        @mutable scalar_vals[..],
-        atomic_ok
-    );
-    require_ok(bad_dom.status == |tl|::TL_BODY_ERR_DOMINATOR_TREE);
-
-    // 3b. Missing settlement rejected by settlement roster check.
+        @mutable preorder[..]
+    ).ok);
     let empty_settlements: [u32; 0] = [];
-    let bad_roster: |tl|::Stage01BodyLoweringOutcome = |tl|::stage01_lower_and_validate_function_body(
-        3u64,
-        0u64,
-        @edge_from[..],
-        @edge_to[..],
-        @mutable bufs.doms[..],
-        @mutable bufs.idoms[..],
-        @mutable rpo[..],
-        @mutable rpo_rank[..],
-        @mutable child_offsets[..],
-        @mutable child_targets[..],
-        @mutable preorder[..],
-        @empty_settlements[..],
-        @calls_ok[..],
-        @left_refs[..],
-        1u64,
-        @right_refs[..],
-        1u64,
-        @mutable merged_refs[..],
-        @dest_places_ok[..],
-        @dest_paths_ok[..],
-        @mutable bufs.rep_rows[..],
-        1u64,
-        @mutable bufs.scratch[..],
-        @mutable bufs.out[..],
-        op_const_ok,
-        @mutable scalar_vals[..],
-        atomic_ok
-    );
-    require_ok(bad_roster.status == |tl|::TL_BODY_ERR_SETTLEMENT_ROSTER && bad_roster.sub_code == |dt|::ROSTER_MISSING);
-
-    // 3c. Overlapping destination places rejected.
+    require_ok(|dt|::validate_settlement_roster(@settlements_ok[..], @calls_ok[..]) == |dt|::ROSTER_OK);
+    require_ok(|dt|::validate_settlement_roster(@empty_settlements[..], @calls_ok[..]) == |dt|::ROSTER_MISSING);
+    let merged: |rst|::TableOpResult = |rst|::merge_reference_arrivals(@left_refs[..], 1, @right_refs[..], 1, @mutable merged_refs[..]);
+    require_ok(merged.ok && merged.count == 2);
     let dup_places: [u32; 2] = [1u32, 1u32];
     let dup_paths: [u64; 2] = [10u64, 10u64];
-    let bad_dest: |tl|::Stage01BodyLoweringOutcome = |tl|::stage01_lower_and_validate_function_body(
-        3u64,
-        0u64,
-        @edge_from[..],
-        @edge_to[..],
-        @mutable bufs.doms[..],
-        @mutable bufs.idoms[..],
-        @mutable rpo[..],
-        @mutable rpo_rank[..],
-        @mutable child_offsets[..],
-        @mutable child_targets[..],
-        @mutable preorder[..],
-        @settlements_ok[..],
-        @calls_ok[..],
-        @left_refs[..],
-        1u64,
-        @right_refs[..],
-        1u64,
-        @mutable merged_refs[..],
-        @dup_places[..],
-        @dup_paths[..],
-        @mutable bufs.rep_rows[..],
-        1u64,
-        @mutable bufs.scratch[..],
-        @mutable bufs.out[..],
-        op_const_ok,
-        @mutable scalar_vals[..],
-        atomic_ok
-    );
-    require_ok(bad_dest.status == |tl|::TL_BODY_ERR_OVERLAPPING_DESTINATIONS);
-
-    // 3d. Duplicate scalar result slot rejected (scalar_vals[0] was already filled in step 1).
-    let bad_scalar: |tl|::Stage01BodyLoweringOutcome = |tl|::stage01_lower_and_validate_function_body(
-        3u64,
-        0u64,
-        @edge_from[..],
-        @edge_to[..],
-        @mutable bufs.doms[..],
-        @mutable bufs.idoms[..],
-        @mutable rpo[..],
-        @mutable rpo_rank[..],
-        @mutable child_offsets[..],
-        @mutable child_targets[..],
-        @mutable preorder[..],
-        @settlements_ok[..],
-        @calls_ok[..],
-        @left_refs[..],
-        1u64,
-        @right_refs[..],
-        1u64,
-        @mutable merged_refs[..],
-        @dest_places_ok[..],
-        @dest_paths_ok[..],
-        @mutable bufs.rep_rows[..],
-        1u64,
-        @mutable bufs.scratch[..],
-        @mutable bufs.out[..],
-        op_const_ok,
-        @mutable scalar_vals[..],
-        atomic_ok
-    );
-    require_ok(bad_scalar.status == |tl|::TL_BODY_ERR_SCALAR_OP && bad_scalar.sub_code == |so|::SC_ERR_DUPLICATE_VALUE);
-
-    // 3e. Illegal Release ordering on atomic load rejected.
-    scalar_vals[0u64] = |so|::empty_slot();
+    require_ok(|rst|::destinations_are_disjoint(@dest_places_ok[..], @dest_paths_ok[..]));
+    require_ok(!|rst|::destinations_are_disjoint(@dup_places[..], @dup_paths[..]));
+    let cov: |dc|::CoverageResult = |dc|::compute_repetition_coverage(@mutable bufs.rep_rows[..], 1, @mutable bufs.scratch[..], @mutable bufs.out[..]);
+    require_ok(cov.ok && cov.count == 1);
+    let sc: |so|::LowerOpResult = |so|::lower_integer_operation(op_const_ok, @mutable scalar_vals[..]);
+    require_ok(sc.error == |so|::SC_OK && sc.handled);
+    require_ok(|so|::lower_integer_operation(op_const_ok, @mutable scalar_vals[..]).error == |so|::SC_ERR_DUPLICATE_VALUE);
+    let at: |aa|::AtomicLoweringResult = |aa|::lower_atomic_event(atomic_ok);
+    require_ok(at.error_code == |aa|::ERR_OK && at.output_kind == |aa|::OUT_ATOMIC_ACCESS);
     mutable atomic_bad: |aa|::AtomicEventSpec = atomic_ok;
     atomic_bad.ordering = |aa|::ORD_RELEASE;
-    let bad_atomic: |tl|::Stage01BodyLoweringOutcome = |tl|::stage01_lower_and_validate_function_body(
-        3u64,
-        0u64,
-        @edge_from[..],
-        @edge_to[..],
-        @mutable bufs.doms[..],
-        @mutable bufs.idoms[..],
-        @mutable rpo[..],
-        @mutable rpo_rank[..],
-        @mutable child_offsets[..],
-        @mutable child_targets[..],
-        @mutable preorder[..],
-        @settlements_ok[..],
-        @calls_ok[..],
-        @left_refs[..],
-        1u64,
-        @right_refs[..],
-        1u64,
-        @mutable merged_refs[..],
-        @dest_places_ok[..],
-        @dest_paths_ok[..],
-        @mutable bufs.rep_rows[..],
-        1u64,
-        @mutable bufs.scratch[..],
-        @mutable bufs.out[..],
-        op_const_ok,
-        @mutable scalar_vals[..],
-        atomic_bad
-    );
-    require_ok(bad_atomic.status == |tl|::TL_BODY_ERR_ATOMIC_EVENT);
+    require_ok(|aa|::lower_atomic_event(atomic_bad).error_code != |aa|::ERR_OK);
+
+    let bv: |so|::OptU32Val = |so|::byte_view_referent_size(|so|::CARRIER_BORROWED_VIEW, 0u64);
+    require_ok(bv.some && bv.value == 16u32);
+    let moved_p: [u32; 1] = [1u32];
+    let moved_h: [u64; 1] = [10u64];
+    mutable pruned: [|rst|::RefStorageRow; 4];
+    let pr: |rst|::TableOpResult = |rst|::remove_moved_leaves(@merged_refs[..], 2u64, @moved_p[..], @moved_h[..], @mutable pruned[..]);
+    require_ok(pr.ok && pr.count == 1u64 && pruned[0u64].place == 2u32);
 }
 
 public machine test_target_lowering_context_provider_binding_coordination_and_replay(
@@ -1889,27 +1702,28 @@ public machine test_target_lowering_context_provider_binding_coordination_and_re
     require_ok(bufs.out[0u64].start <= 4294967295u32);
 
     // 1. require_lowering_context: X86ScaledIndexedLoad permitted on x86_64, rejected on aarch64
-    mutable ctx: |tlo|::LoweringContextSpec;
+    mutable ctx: |tlo|::LoweringContext;
     ctx.target_arch = |tlo|::ARCH_X86_64;
-    ctx.rule_count = 2u64;
-    ctx.rules[0u64] = |tlo|::OPT_UNSIGNED_POW2_REM_MASK;
-    ctx.rules[1u64] = |tlo|::OPT_X86_SCALED_INDEXED_LOAD;
+    let rules: [u8; 2] = [
+        |tlo|::OPT_UNSIGNED_POW2_REM_MASK,
+        |tlo|::OPT_X86_SCALED_INDEXED_LOAD
+    ];
     ctx.facts_context_ok = true;
     ctx.runtime_evidence_ok = true;
     ctx.plan_psi = 42u64;
     ctx.native_callbacks_psi = 42u64;
     ctx.installed_interrupts_psi = 42u64;
-    require_ok(|tlo|::require_lowering_context(@ctx) == |tlo|::LERR_OK);
+    require_ok(|tlo|::require_lowering_context(@ctx, @rules[..]) == |tlo|::LERR_OK);
 
     ctx.target_arch = |tlo|::ARCH_AARCH64;
-    require_ok(|tlo|::require_lowering_context(@ctx) == |tlo|::LERR_TARGET_OPT_ARCHITECTURE);
+    require_ok(|tlo|::require_lowering_context(@ctx, @rules[..]) == |tlo|::LERR_TARGET_OPT_ARCHITECTURE);
     ctx.target_arch = |tlo|::ARCH_X86_64;
     ctx.installed_interrupts_psi = 99u64;
-    require_ok(|tlo|::require_lowering_context(@ctx) == |tlo|::LERR_FOREIGN_INSTALLED_INTERRUPT_COHORT);
+    require_ok(|tlo|::require_lowering_context(@ctx, @rules[..]) == |tlo|::LERR_FOREIGN_INSTALLED_INTERRUPT_COHORT);
     ctx.installed_interrupts_psi = 42u64;
 
     // 2. bind_provider_executions: zero identity fails closed, valid provider + builtin passes
-    mutable setts: [|tlo|::AdmittedSettlementSpec; 16];
+    mutable setts: [|tlo|::AdmittedSettlementSpec; 1];
     setts[0u64] = |tlo|::AdmittedSettlementSpec {
         boundary_id: 7u64,
         boundary_known_in_plan: true,
@@ -1920,16 +1734,16 @@ public machine test_target_lowering_context_provider_binding_coordination_and_re
         normalized_root_id: 4u64,
         boundary_contract_fp: 5u64
     };
-    require_ok(|tlo|::bind_provider_executions(@setts, 1u64).err == |tlo|::LERR_PROVIDER_EXECUTION_BINDING);
+    require_ok(|tlo|::bind_provider_executions(@setts[..]).err == |tlo|::LERR_PROVIDER_EXECUTION_BINDING);
     setts[0u64].provider_plan_id = 1u64;
-    require_ok(|tlo|::bind_provider_executions(@setts, 1u64).err == |tlo|::LERR_OK);
+    require_ok(|tlo|::bind_provider_executions(@setts[..]).err == |tlo|::LERR_OK);
 
     // 3. coordinate_target_lowering: FMA picks minimum op id, unsupported scalar boundary gated
-    mutable coord: |tlo|::CoordinationPlanSpec;
+    mutable coord: |tlo|::CoordinationPlan;
     coord.entry_machine = 10u64;
-    coord.plan_func_count = 2u64;
+    mutable funcs: [|tlo|::CoordinationFuncSpec; 2];
     coord.unit_func_count = 2u64;
-    coord.funcs[0u64] = |tlo|::CoordinationFuncSpec {
+    funcs[0u64] = |tlo|::CoordinationFuncSpec {
         machine_id: 10u64,
         unit_machine_id: 10u64,
         has_fma_op: true,
@@ -1939,7 +1753,7 @@ public machine test_target_lowering_context_provider_binding_coordination_and_re
         unsupported_scalar_boundary_id: 0u64,
         lower_ok: true
     };
-    coord.funcs[1u64] = |tlo|::CoordinationFuncSpec {
+    funcs[1u64] = |tlo|::CoordinationFuncSpec {
         machine_id: 20u64,
         unit_machine_id: 20u64,
         has_fma_op: true,
@@ -1956,24 +1770,22 @@ public machine test_target_lowering_context_provider_binding_coordination_and_re
     coord.contract_retain_ok = true;
     coord.call_origins_retain_ok = true;
 
-    let fma_out: |tlo|::CoordinationOut = |tlo|::coordinate_target_lowering(@coord);
+    let fma_out: |tlo|::CoordinationOut = |tlo|::coordinate_target_lowering(@coord, @funcs[..]);
     require_ok(fma_out.err == |tlo|::LERR_UNSUPPORTED_FMA_REALIZATION && fma_out.failing_op_id == 12u64);
 
-    coord.funcs[0u64].has_fma_op = false;
-    coord.funcs[1u64].has_fma_op = false;
-    coord.funcs[1u64].has_unsupported_scalar_boundary_call = true;
-    coord.funcs[1u64].unsupported_scalar_op_id = 88u64;
-    let sc_out: |tlo|::CoordinationOut = |tlo|::coordinate_target_lowering(@coord);
+    funcs[0u64].has_fma_op = false;
+    funcs[1u64].has_fma_op = false;
+    funcs[1u64].has_unsupported_scalar_boundary_call = true;
+    funcs[1u64].unsupported_scalar_op_id = 88u64;
+    let sc_out: |tlo|::CoordinationOut = |tlo|::coordinate_target_lowering(@coord, @funcs[..]);
     require_ok(sc_out.err == |tlo|::LERR_SCALAR_BOUNDARY_REQUIRES_NATIVE && sc_out.failing_op_id == 88u64);
-    coord.funcs[1u64].has_unsupported_scalar_boundary_call = false;
+    funcs[1u64].has_unsupported_scalar_boundary_call = false;
 
     // 4. End-to-end lower_abstract_body_pipeline with replay sealing
-    mutable pipe: |tlo|::AbstractBodyPipelineSpec;
+    mutable pipe: |tlo|::AbstractBodyPlan;
     pipe.admit_abstract_body_ok = true;
-    pipe.context_spec = ctx;
-    pipe.settlement_count = 1u64;
-    pipe.settlements = setts;
-    pipe.coord_spec = coord;
+    pipe.context_header = ctx;
+    pipe.coord_header = coord;
     pipe.prepare_plan_ok = true;
     pipe.retain_original = true;
     pipe.replay_spec = |tlo|::ReplaySealSpec {
@@ -2004,22 +1816,19 @@ public machine test_target_lowering_context_provider_binding_coordination_and_re
         receipt_schedule: 5u64,
         issue_audit_ok: true
     };
-    let ok_pipe: |tlo|::AbstractBodyPipelineOut = |tlo|::lower_abstract_body_pipeline(@pipe);
+    let ok_pipe: |tlo|::AbstractBodyPipelineOut = |tlo|::lower_abstract_body_pipeline(@pipe, @rules[..], @setts[..], @funcs[..]);
     require_ok(ok_pipe.err == |tlo|::LERR_OK && ok_pipe.retained_replay && ok_pipe.lowered_func_count == 2u64);
 
     // Negative twin: mismatched receipt schedule fails publication seal
     pipe.replay_spec.receipt_schedule = 99u64;
-    require_ok(|tlo|::lower_abstract_body_pipeline(@pipe).err == |tlo|::LERR_PUBLICATION);
+    require_ok(|tlo|::lower_abstract_body_pipeline(@pipe, @rules[..], @setts[..], @funcs[..]).err == |tlo|::LERR_PUBLICATION);
 
     // 5. Retained private references sorted & deduplicated
-    mutable f_cbs: [u64; 16];
-    f_cbs[0u64] = 30u64;
-    f_cbs[1u64] = 10u64;
-    mutable i_cbs: [u64; 16];
-    i_cbs[0u64] = 20u64;
-    i_cbs[1u64] = 10u64;
-    let pref: |tlo|::PrivateRefSet = |tlo|::collect_retained_private_references(@f_cbs, 2u64, @i_cbs, 2u64);
-    require_ok(pref.count == 3u64 && pref.ids[0u64] == 10u64 && pref.ids[1u64] == 20u64 && pref.ids[2u64] == 30u64);
+    let f_cbs: [u64; 2] = [30, 10];
+    let i_cbs: [u64; 2] = [20, 10];
+    mutable ids: [u64; 3];
+    let pref: |tlo|::PrivateRefWriteOut = |tlo|::collect_retained_private_references_into(@f_cbs[..], @i_cbs[..], @mutable ids[..]);
+    require_ok(pref.count == 3 && ids[0] == 10 && ids[1] == 20 && ids[2] == 30);
 }
 
 public machine test_emission_facts_projection_and_legalized_roster_derivation(
@@ -2030,7 +1839,7 @@ public machine test_emission_facts_projection_and_legalized_roster_derivation(
     require_ok(bufs.out[0u64].start <= 4294967295u32);
 
     // 1. emission_facts::project_emission_function_facts across all fact categories
-    mutable ops: [|tlo|::EmissionOpSpec; 32];
+    mutable ops: [|tlo|::EmissionOpSpec; 8];
     ops[0u64] = |tlo|::EmissionOpSpec { kind: |tlo|::EF_OP_BOUNDARY_CALL, has_scalar_result: true };
     ops[1u64] = |tlo|::EmissionOpSpec {
         kind: |tlo|::EF_OP_EXTERNAL_COMPLETION,
@@ -2048,62 +1857,57 @@ public machine test_emission_facts_projection_and_legalized_roster_derivation(
         kind: |tlo|::EF_OP_ESTABLISH_ACCESS_REF,
         has_scalar_result: false
     };
-    let ef: |tlo|::EmissionFactsSummary = |tlo|::project_emission_function_facts(@ops, 8u64);
+    let ef: |tlo|::EmissionFactsSummary = |tlo|::project_emission_function_facts(@ops[..]);
     require_ok(ef.occurrence_count == 8u64 && ef.boundary_site_count == 2u64);
     require_ok(ef.descriptor_count == 3u64 && ef.primitive_local_count == 1u64);
     require_ok(ef.scalar_call_result_count == 2u64 && ef.ram_obligation_count == 3u64);
 
     // 2. derive_function_roster_projection: skips CleanupCall, attributes failing op with (machine, op_id)
-    mutable rows: [|tlo|::RosterRowSpec; 32];
+    mutable rows: [|tlo|::RosterRowSpec; 3];
     rows[0u64] = |tlo|::RosterRowSpec { is_cleanup_call: false, project_ok: true, op_id: 1u64 };
     rows[1u64] = |tlo|::RosterRowSpec { is_cleanup_call: true, project_ok: false, op_id: 2u64 };
     rows[2u64] = |tlo|::RosterRowSpec { is_cleanup_call: false, project_ok: true, op_id: 3u64 };
-    mutable p_ok: [bool; 16];
+    mutable p_ok: [bool; 2];
     p_ok[0u64] = true;
     p_ok[1u64] = true;
-    let r_ok: |tlo|::LegalizedRosterOut = |tlo|::derive_function_roster_projection(77u64, true, @rows, 3u64, @p_ok, 2u64, true, true);
+    let r_ok: |tlo|::LegalizedRosterOut = |tlo|::derive_function_roster_projection(77u64, true, @rows[..], @p_ok[..], true, true);
     require_ok(r_ok.diag.kind == |tlo|::LEG_OK && r_ok.projected_instruction_count == 2u64 && r_ok.projected_param_count == 2u64);
 
     // Negative twin: failing non-cleanup row attributes SourceCustodyMismatch to (machine=77, op=3)
     rows[2u64].project_ok = false;
-    let r_err: |tlo|::LegalizedRosterOut = |tlo|::derive_function_roster_projection(77u64, true, @rows, 3u64, @p_ok, 2u64, true, true);
+    let r_err: |tlo|::LegalizedRosterOut = |tlo|::derive_function_roster_projection(77u64, true, @rows[..], @p_ok[..], true, true);
     require_ok(r_err.diag.kind == |tlo|::LEG_ERR_SOURCE_CUSTODY_MISMATCH && r_err.diag.has_machine && r_err.diag.machine == 77u64);
     require_ok(r_err.diag.has_operation && r_err.diag.operation == 3u64);
 }
 
-public machine test_target_lowering_entrypoints(
+public machine test_lowering_context_callbacks_and_descriptor_inputs(
     _bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
     crashes? Trap {
-    // target_lowering
-    require_ok(|tlep|::stage01_target_lowering_ready());
-    let env_ok: |tl|::Stage01TargetLoweringEnvelopeResult = |tlep|::validate_stage01_target_lowering_envelope(0u64);
-    require_ok(env_ok.status == |tl|::TL_OK && env_ok.dense_header_valid);
-
-    // target_lowering_pipeline_orchestration
-    mutable bad_ctx: |tlo|::LoweringContextSpec;
+    let empty_rules: [u8; 0] = [];
+    mutable bad_ctx: |tlo|::LoweringContext;
     bad_ctx.facts_context_ok = false;
-    require_ok(|tlep|::require_lowering_context(@bad_ctx) == |tlo|::LERR_FOREIGN_LOWERING_FACTS);
-    mutable good_ctx: |tlo|::LoweringContextSpec;
+    require_ok(|tlo|::require_lowering_context(@bad_ctx, @empty_rules[..]) == |tlo|::LERR_FOREIGN_LOWERING_FACTS);
+    mutable good_ctx: |tlo|::LoweringContext;
     good_ctx.facts_context_ok = true;
     good_ctx.runtime_evidence_ok = true;
     good_ctx.plan_psi = 1u64;
     good_ctx.native_callbacks_psi = 1u64;
     good_ctx.installed_interrupts_psi = 1u64;
-    require_ok(|tlep|::require_lowering_context(@good_ctx) == |tlo|::LERR_OK);
+    require_ok(|tlo|::require_lowering_context(@good_ctx, @empty_rules[..]) == |tlo|::LERR_OK);
 
     // calls/boundaries_and_callbacks
     let empty_rows: [|bc|::AdmittedCallbackRow; 0] = [];
     let empty_calls: [|bc|::RegistrarCallSite; 0] = [];
-    require_ok(|tlep|::validate_native_callback_arguments(@empty_rows[..], @empty_calls[..]) == 0u32);
+    require_ok(|bc|::validate_native_callback_arguments(@empty_rows[..], @empty_calls[..]) == 0u32);
 
     // calls/coordination_and_signatures
     let shape_a: |cs|::AbiShape = |cs|::AbiShape { class_kind: 1u8, byte_size: 8u32, alignment: 8u16 };
     let shape_b: |cs|::AbiShape = |cs|::AbiShape { class_kind: 1u8, byte_size: 8u32, alignment: 8u16 };
     let shape_c: |cs|::AbiShape = |cs|::AbiShape { class_kind: 1u8, byte_size: 4u32, alignment: 4u16 };
-    require_ok(|tlep|::abi_shape_eq(shape_a, shape_b));
-    require_ok(!|tlep|::abi_shape_eq(shape_a, shape_c));
+    require_ok(|cs|::shape_eq(shape_a, shape_b));
+    require_ok(!|cs|::shape_eq(shape_a, shape_c));
 }
 
 public machine test_descriptor_input_guard_and_nested_coverage(
@@ -2168,16 +1972,16 @@ public machine test_descriptor_input_guard_and_nested_coverage(
         closure_present: 1u32,
         closure_matches: 0u32
     };
-    let w_u32: |di|::ScalarWidthResult = |tlep|::tl_descriptor_scalar_prefix_byte_width(u32_spec);
+    let w_u32: |di|::ScalarWidthResult = |di|::descriptor_scalar_prefix_byte_width(u32_spec);
     require_ok(w_u32.status == |di|::GUARD_STATUS_SOME && w_u32.byte_width == 4u32);
-    let w_bool: |di|::ScalarWidthResult = |tlep|::tl_descriptor_scalar_prefix_byte_width(bool_spec);
+    let w_bool: |di|::ScalarWidthResult = |di|::descriptor_scalar_prefix_byte_width(bool_spec);
     require_ok(w_bool.status == |di|::GUARD_STATUS_SOME && w_bool.byte_width == 1u32);
-    let w_f64: |di|::ScalarWidthResult = |tlep|::tl_descriptor_scalar_prefix_byte_width(f64_spec);
+    let w_f64: |di|::ScalarWidthResult = |di|::descriptor_scalar_prefix_byte_width(f64_spec);
     require_ok(w_f64.status == |di|::GUARD_STATUS_SOME && w_f64.byte_width == 8u32);
-    require_ok(|tlep|::tl_descriptor_scalar_prefix_byte_width(addr_spec).status == |di|::GUARD_STATUS_ERR_SCALAR);
-    require_ok(|tlep|::tl_descriptor_scalar_prefix_byte_width(i13_spec).status == |di|::GUARD_STATUS_ERR_SCALAR);
-    require_ok(|tlep|::tl_descriptor_scalar_prefix_byte_width(unclosed_spec).status == |di|::GUARD_STATUS_ERR_SCALAR);
-    require_ok(|tlep|::tl_descriptor_scalar_prefix_byte_width(changed_spec).status == |di|::GUARD_STATUS_ERR_SCALAR);
+    require_ok(|di|::descriptor_scalar_prefix_byte_width(addr_spec).status == |di|::GUARD_STATUS_ERR_SCALAR);
+    require_ok(|di|::descriptor_scalar_prefix_byte_width(i13_spec).status == |di|::GUARD_STATUS_ERR_SCALAR);
+    require_ok(|di|::descriptor_scalar_prefix_byte_width(unclosed_spec).status == |di|::GUARD_STATUS_ERR_SCALAR);
+    require_ok(|di|::descriptor_scalar_prefix_byte_width(changed_spec).status == |di|::GUARD_STATUS_ERR_SCALAR);
 
     // 2. Nested 2D struct-of-scalars [[{a: u32, b: u32}; 4]; 8] = 256 bytes,
     // followed by an opaque tail starting at offset 256.
@@ -2233,7 +2037,7 @@ public machine test_descriptor_input_guard_and_nested_coverage(
     mutable interval_buf: [|dc|::ByteInterval; 16];
     mutable frame_buf: [|di|::CoverageFrame; 8];
 
-    let prefix_2d: |di|::ScalarPrefixResult = |tlep|::tl_descriptor_compute_scalar_prefix(
+    let prefix_2d: |di|::ScalarPrefixResult = |di|::descriptor_compute_scalar_prefix(
         320u32,
         @opaque_tail[..],
         @no_discs[..],
@@ -2247,7 +2051,7 @@ public machine test_descriptor_input_guard_and_nested_coverage(
 
     // Discriminator at offset 128 clamps the writable scalar prefix to 128.
     let disc_128: [|di|::DiscriminatorSpec; 1] = [|di|::DiscriminatorSpec { byte_offset: 128u32, has_zero_repetition: 0u32 }];
-    let prefix_clamped: |di|::ScalarPrefixResult = |tlep|::tl_descriptor_compute_scalar_prefix(
+    let prefix_clamped: |di|::ScalarPrefixResult = |di|::descriptor_compute_scalar_prefix(
         320u32,
         @opaque_tail[..],
         @disc_128[..],
@@ -2298,7 +2102,7 @@ public machine test_descriptor_input_guard_and_nested_coverage(
         result_scalar_bits: 64u32,
         has_layout: 1u32
     };
-    let guard_posix: |di|::DescriptorInputGuardResult = |tlep|::tl_descriptor_derive_input_guard_for_decl(
+    let guard_posix: |di|::DescriptorInputGuardResult = |di|::descriptor_derive_input_guard_for_decl(
         @posix_decl,
         @posix_binding,
         4000016u32,
@@ -2346,7 +2150,7 @@ public machine test_descriptor_input_guard_and_nested_coverage(
         result_scalar_bits: 32u32,
         has_layout: 1u32
     };
-    let guard_win: |di|::DescriptorInputGuardResult = |tlep|::tl_descriptor_derive_input_guard_for_call(
+    let guard_win: |di|::DescriptorInputGuardResult = |di|::descriptor_derive_input_guard_for_call(
         @win_call,
         @win_binding,
         320u32,
@@ -2363,7 +2167,7 @@ public machine test_descriptor_input_guard_and_nested_coverage(
     // Fail-closed twin A: missing exact structural type on call -> ERR_PATH_TIP.
     mutable bad_tip_call: |di|::DescriptorCallSpec = win_call;
     bad_tip_call.has_exact_structural_type = 0u32;
-    require_ok(|tlep|::tl_descriptor_derive_input_guard_for_call(
+    require_ok(|di|::descriptor_derive_input_guard_for_call(
         @bad_tip_call,
         @win_binding,
         320u32,
@@ -2379,7 +2183,7 @@ public machine test_descriptor_input_guard_and_nested_coverage(
     // Fail-closed twin B: wrong ABI count width (64 instead of 32 on WindowsCrt) -> ERR_ABI.
     mutable bad_abi_call: |di|::DescriptorCallSpec = win_call;
     bad_abi_call.scalar1_bits = 64u32;
-    require_ok(|tlep|::tl_descriptor_derive_input_guard_for_call(
+    require_ok(|di|::descriptor_derive_input_guard_for_call(
         @bad_abi_call,
         @win_binding,
         320u32,
@@ -2394,7 +2198,7 @@ public machine test_descriptor_input_guard_and_nested_coverage(
 
     // Fail-closed twin C: insufficient frame stack capacity for 2D nesting -> ERR_SCRATCH.
     mutable tiny_frames: [|di|::CoverageFrame; 2];
-    require_ok(|tlep|::tl_descriptor_compute_scalar_prefix(
+    require_ok(|di|::descriptor_compute_scalar_prefix(
         320u32,
         @opaque_tail[..],
         @no_discs[..],
@@ -2409,7 +2213,7 @@ public machine test_descriptor_input_guard_and_nested_coverage(
     let rep_overflow: [|di|::RepetitionDimSpec; 1] = [|di|::RepetitionDimSpec { path_hash: 1u64, rep_length: 100000000u64, byte_stride: 8u32, path_valid: 1u32 }];
     let field_overflow: [|di|::LayoutFieldSpec; 1] = [|di|::LayoutFieldSpec { byte_offset: 4000000000u32, has_zero_repetition: 0u32, is_unrestricted: 1u32, logical_matches_stored: 1u32, stored_scalar: f64_spec, rep_start: 0u32, rep_count: 1u32 }];
     let no_opaque: [|di|::OpaqueRegionSpec; 0] = [];
-    require_ok(|tlep|::tl_descriptor_compute_scalar_prefix(
+    require_ok(|di|::descriptor_compute_scalar_prefix(
         4294967295u32,
         @no_opaque[..],
         @no_discs[..],
@@ -2426,10 +2230,10 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
 )
     satisfies TargetLoweringTests::run
     crashes? Trap {
-    // 1. Rules past MAX_RULES = 8 (12 rules) & Settlements past MAX_SETTLEMENTS = 16 (20 settlements).
+    // Check all 12 rules and all 20 settlements.
     mutable rules: [u8; 12];
     init_rules(@mutable rules[..], 0u64);
-    let ctx_hdr: |tlo|::FlatLoweringContextHeader = |tlo|::FlatLoweringContextHeader {
+    let ctx_hdr: |tlo|::LoweringContext = |tlo|::LoweringContext {
         plan_psi: 77u64,
         native_callbacks_psi: 77u64,
         installed_interrupts_psi: 77u64,
@@ -2437,9 +2241,9 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
         facts_context_ok: true,
         runtime_evidence_ok: true
     };
-    require_ok(|tlep|::require_lowering_context_with_rules(@ctx_hdr, @rules[..]) == |tlo|::LERR_OK);
+    require_ok(|tlo|::require_lowering_context(@ctx_hdr, @rules[..]) == |tlo|::LERR_OK);
     // Negative twin: 12th rule is OPT_X86_SCALED_INDEXED_LOAD on AArch64 -> LERR_TARGET_OPT_ARCHITECTURE.
-    let arm_hdr: |tlo|::FlatLoweringContextHeader = |tlo|::FlatLoweringContextHeader {
+    let arm_hdr: |tlo|::LoweringContext = |tlo|::LoweringContext {
         plan_psi: 77u64,
         native_callbacks_psi: 77u64,
         installed_interrupts_psi: 77u64,
@@ -2447,33 +2251,33 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
         facts_context_ok: true,
         runtime_evidence_ok: true
     };
-    require_ok(|tlep|::require_lowering_context_with_rules(@arm_hdr, @rules[..]) == |tlo|::LERR_TARGET_OPT_ARCHITECTURE);
+    require_ok(|tlo|::require_lowering_context(@arm_hdr, @rules[..]) == |tlo|::LERR_TARGET_OPT_ARCHITECTURE);
 
     mutable settlements: [|tlo|::AdmittedSettlementSpec; 20];
     init_settlements(@mutable settlements[..], 0u64);
-    let bind_ok: |tlo|::ProviderBindingOut = |tlep|::bind_provider_executions_from(@settlements[..]);
+    let bind_ok: |tlo|::ProviderBindingOut = |tlo|::bind_provider_executions(@settlements[..]);
     require_ok(bind_ok.err == |tlo|::LERR_OK && bind_ok.bound_count == 20u64);
     // Negative twin: 20th settlement missing provider_exec_fp -> LERR_PROVIDER_EXECUTION_BINDING at boundary 119.
     settlements[19u64].provider_exec_fp = 0u64;
-    let bind_bad: |tlo|::ProviderBindingOut = |tlep|::bind_provider_executions_from(@settlements[..]);
+    let bind_bad: |tlo|::ProviderBindingOut = |tlo|::bind_provider_executions(@settlements[..]);
     require_ok(bind_bad.err == |tlo|::LERR_PROVIDER_EXECUTION_BINDING && bind_bad.failing_boundary == 119u64 && bind_bad.bound_count == 19u64);
     settlements[19u64].provider_exec_fp = 500u64;
 
-    // 2. Retained private references past MAX_PRIV_REFS = 16 (12 foreign + 12 interrupt with 4 overlap -> 20 sorted unique).
+    // Four overlapping callbacks leave 20 distinct references.
     mutable f_cbs: [u64; 12];
     mutable i_cbs: [u64; 12];
     init_priv_refs(@mutable f_cbs[..], @mutable i_cbs[..], 0u64);
     mutable priv_out: [u64; 20];
-    let priv_ok: |tlo|::PrivateRefWriteOut = |tlep|::collect_retained_private_references_into(@f_cbs[..], @i_cbs[..], @mutable priv_out[..]);
+    let priv_ok: |tlo|::PrivateRefWriteOut = |tlo|::collect_retained_private_references_into(@f_cbs[..], @i_cbs[..], @mutable priv_out[..]);
     require_ok(!priv_ok.overflowed && priv_ok.count == 20u64 && priv_out[0u64] == 100u64 && priv_out[19u64] == 119u64);
     // Negative twin: undersized output slice (19 < 20) reports overflowed == true without writing out of bounds.
-    let priv_bad: |tlo|::PrivateRefWriteOut = |tlep|::collect_retained_private_references_into(@f_cbs[..], @i_cbs[..], @mutable priv_out[0u64..19u64]);
+    let priv_bad: |tlo|::PrivateRefWriteOut = |tlo|::collect_retained_private_references_into(@f_cbs[..], @i_cbs[..], @mutable priv_out[0u64..19u64]);
     require_ok(priv_bad.overflowed && priv_bad.count == 19u64);
 
-    // 3. Coordination & full abstract-body pipeline past MAX_FUNCS = 16 (20 functions).
+    // Coordinate all 20 functions.
     mutable funcs: [|tlo|::CoordinationFuncSpec; 20];
     init_funcs(@mutable funcs[..], 0u64);
-    let coord_hdr: |tlo|::FlatCoordinationPlanHeader = |tlo|::FlatCoordinationPlanHeader {
+    let coord_hdr: |tlo|::CoordinationPlan = |tlo|::CoordinationPlan {
         entry_machine: 219u64,
         unit_func_count: 20u64,
         has_profile: true,
@@ -2486,7 +2290,7 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
         contract_retain_ok: true,
         call_origins_retain_ok: true
     };
-    let coord_ok: |tlo|::CoordinationOut = |tlep|::coordinate_target_lowering_from(@coord_hdr, @funcs[..]);
+    let coord_ok: |tlo|::CoordinationOut = |tlo|::coordinate_target_lowering(@coord_hdr, @funcs[..]);
     require_ok(coord_ok.err == |tlo|::LERR_OK && coord_ok.lowered_func_count == 20u64);
 
     let replay_ok: |tlo|::ReplaySealSpec = |tlo|::ReplaySealSpec {
@@ -2517,7 +2321,7 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
         receipt_schedule: 6u64,
         issue_audit_ok: true
     };
-    let pipe_hdr: |tlo|::FlatAbstractBodyPipelineHeader = |tlo|::FlatAbstractBodyPipelineHeader {
+    let pipe_hdr: |tlo|::AbstractBodyPlan = |tlo|::AbstractBodyPlan {
         context_header: ctx_hdr,
         coord_header: coord_hdr,
         replay_spec: replay_ok,
@@ -2525,38 +2329,41 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
         prepare_plan_ok: true,
         retain_original: true
     };
-    let pipe_ok: |tlo|::AbstractBodyPipelineOut = |tlep|::lower_abstract_body_pipeline_from(@pipe_hdr, @rules[..], @settlements[..], @funcs[..]);
+    let pipe_ok: |tlo|::AbstractBodyPipelineOut = |tlo|::lower_abstract_body_pipeline(@pipe_hdr, @rules[..], @settlements[..], @funcs[..]);
     require_ok(pipe_ok.err == |tlo|::LERR_OK && pipe_ok.retained_replay && pipe_ok.lowered_func_count == 20u64);
 
     // Negative twin: 20th function carries an unsupported FMA op (id 42) -> LERR_UNSUPPORTED_FMA_REALIZATION.
     funcs[19u64].has_fma_op = true;
     funcs[19u64].min_fma_op_id = 42u64;
-    let fma_bad: |tlo|::CoordinationOut = |tlep|::coordinate_target_lowering_from(@coord_hdr, @funcs[..]);
+    let fma_bad: |tlo|::CoordinationOut = |tlo|::coordinate_target_lowering(@coord_hdr, @funcs[..]);
     require_ok(fma_bad.err == |tlo|::LERR_UNSUPPORTED_FMA_REALIZATION && fma_bad.failing_op_id == 42u64);
     funcs[19u64].has_fma_op = false;
 
-    // 4. Emission facts past MAX_OPS = 32 (40 ops).
+    // Project 40 operations.
     mutable e_ops: [|tlo|::EmissionOpSpec; 40];
     init_emission_ops(@mutable e_ops[..], 0u64);
-    let ef: |tlo|::EmissionFactsSummary = |tlep|::project_emission_function_facts_from(@e_ops[..]);
+    let ef: |tlo|::EmissionFactsSummary = |tlo|::project_emission_function_facts(@e_ops[..]);
     require_ok(ef.occurrence_count == 40u64 && ef.boundary_site_count == 20u64 && ef.descriptor_count == 10u64 && ef.primitive_local_count == 10u64
         && ef.scalar_call_result_count == 20u64 && ef.ram_obligation_count == 20u64);
 
-    // 5. Legalized function roster projection past MAX_OPS = 32 (40 rows) & MAX_ROSTER_PARAMS = 16 (20 params).
+    // Check the last of 40 rows and the last of 20 parameters.
     mutable r_rows: [|tlo|::RosterRowSpec; 40];
     mutable r_params: [bool; 20];
     init_roster_rows(@mutable r_rows[..], 0u64);
     init_roster_params(@mutable r_params[..], 0u64);
-    let ros_ok: |tlo|::LegalizedRosterOut = |tlep|::derive_function_roster_projection_from(900u64, true, @r_rows[..], @r_params[..], true, true);
+    let no_geometry: |tlo|::LegalizedRosterOut = |tlo|::derive_function_roster_projection(900u64, false, @r_rows[..], @r_params[..], true, true);
+    require_ok(no_geometry.diag.kind == |tlo|::LEG_ERR_SOURCE_CUSTODY_MISMATCH && no_geometry.diag.has_machine && no_geometry.diag.machine == 900
+        && !no_geometry.diag.has_operation);
+    let ros_ok: |tlo|::LegalizedRosterOut = |tlo|::derive_function_roster_projection(900u64, true, @r_rows[..], @r_params[..], true, true);
     require_ok(ros_ok.diag.kind == |tlo|::LEG_OK && ros_ok.projected_instruction_count == 36u64 && ros_ok.projected_param_count == 20u64);
     // Negative twin 1: 40th row fails projection -> attributed LEG_ERR_SOURCE_CUSTODY_MISMATCH on op 5039.
     r_rows[39u64].project_ok = false;
-    let ros_bad_row: |tlo|::LegalizedRosterOut = |tlep|::derive_function_roster_projection_from(900u64, true, @r_rows[..], @r_params[..], true, true);
+    let ros_bad_row: |tlo|::LegalizedRosterOut = |tlo|::derive_function_roster_projection(900u64, true, @r_rows[..], @r_params[..], true, true);
     require_ok(ros_bad_row.diag.kind == |tlo|::LEG_ERR_SOURCE_CUSTODY_MISMATCH && ros_bad_row.diag.has_operation && ros_bad_row.diag.operation == 5039u64);
     r_rows[39u64].project_ok = true;
     // Negative twin 2: 20th param invalid -> LEG_ERR_SOURCE_CUSTODY_MISMATCH.
     r_params[19u64] = false;
-    let ros_bad_param: |tlo|::LegalizedRosterOut = |tlep|::derive_function_roster_projection_from(900u64, true, @r_rows[..], @r_params[..], true, true);
+    let ros_bad_param: |tlo|::LegalizedRosterOut = |tlo|::derive_function_roster_projection(900u64, true, @r_rows[..], @r_params[..], true, true);
     require_ok(ros_bad_param.diag.kind == |tlo|::LEG_ERR_SOURCE_CUSTODY_MISMATCH && ros_bad_param.projected_param_count == 0u64);
 
     machine init_rules(
@@ -2800,13 +2607,13 @@ public machine test_collect_retained_private_references_large_reverse_and_compac
     fill_reverse_range(@mutable interrupt_cbs[..], 132u64, 64u64, 0u64);
 
     mutable exact_out: [u64; 96];
-    let exact_res: |tlo|::PrivateRefWriteOut = |tlep|::collect_retained_private_references_into(@foreign_cbs[..], @interrupt_cbs[..], @mutable exact_out[..]);
+    let exact_res: |tlo|::PrivateRefWriteOut = |tlo|::collect_retained_private_references_into(@foreign_cbs[..], @interrupt_cbs[..], @mutable exact_out[..]);
     require_ok(!exact_res.overflowed && exact_res.count == 96u64);
     verify_contiguous_u64(@exact_out[..], 100u64, 96u64, 0u64);
 
     // Negative twin: undersized 95-slot buffer overflows cleanly with 95 sorted unique entries.
     mutable short_out: [u64; 95];
-    let short_res: |tlo|::PrivateRefWriteOut = |tlep|::collect_retained_private_references_into(@foreign_cbs[..], @interrupt_cbs[..], @mutable short_out[..]);
+    let short_res: |tlo|::PrivateRefWriteOut = |tlo|::collect_retained_private_references_into(@foreign_cbs[..], @interrupt_cbs[..], @mutable short_out[..]);
     require_ok(short_res.overflowed && short_res.count == 95u64);
     verify_strictly_ascending_u64(@short_out[..], 95u64, 1u64);
 
