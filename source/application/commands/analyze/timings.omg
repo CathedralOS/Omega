@@ -1,0 +1,215 @@
+// Progress and measured work for one source analyze invocation. Only this
+// adapter reads the clock. No measurements enter a finding or wire report.
+use arguments/invocation.omg as args;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega_source}/source.omg as src;
+use {source_analysis}/timings.omg as counters;
+use {system}/console/stderr.omg as err;
+use {system}/time/time.omg;
+use {system}/time/time_host.omg;
+
+public data Stage [copy] {
+    case Initial;
+    case BuildPlan;
+    case Publication;
+    case ArtifactRead;
+    case ArtifactDecode;
+    case InspectPsi;
+    case Render;
+    case WireEncode;
+    case WireWrite;
+    case ReleaseInput;
+}
+
+public data Trace {
+    enabled: bool;
+    current: Stage;
+    started: |time|::Instant;
+    stage_started: |time|::Instant;
+    parts: |counters|::Timings;
+}
+
+machine stage_name(
+    stage: Stage
+) -> @[u8] {
+    match stage {
+        Stage::Initial -> "",
+        Stage::BuildPlan -> "build_plan",
+        Stage::Publication -> "publication",
+        Stage::ArtifactRead -> "artifact_read",
+        Stage::ArtifactDecode -> "artifact_decode",
+        Stage::InspectPsi -> "inspect_psi",
+        Stage::Render -> "render",
+        Stage::WireEncode -> "wire_encode",
+        Stage::WireWrite -> "wire_write",
+        Stage::ReleaseInput -> "release_input"
+    }
+}
+
+machine elapsed_ns(
+    start: |time|::Instant
+) -> u64
+    reaches |time_host|::TimeHost {
+    let elapsed: |time|::Duration = |time|::elapsed_since(start);
+    match |time|::duration_checked_as_nanoseconds(@elapsed) {
+        |time|::TotalResult::Ok { total } -> total,
+        |time|::TotalResult::Overflow -> 18446744073709551615u64
+    }
+}
+
+machine write_count(
+    value: u64
+)
+    reaches |process|::StandardError {
+    mutable digits: [u8; 20];
+    let end: u64 = |src|::append_u64_decimal(@mutable digits[..], 0, value);
+    |err|::ErrorConsole::write(@digits[..end]);
+}
+
+machine end_stage(
+    trace: @Trace
+)
+    reaches |process|::StandardError + |time_host|::TimeHost {
+    let elapsed: u64 = elapsed_ns(trace.stage_started);
+    |err|::ErrorConsole::write("analysis end ");
+    |err|::ErrorConsole::write(stage_name(trace.current));
+    |err|::ErrorConsole::write(" elapsed_ns=");
+    write_count(elapsed);
+    |err|::ErrorConsole::write_line("");
+}
+
+// Announce before doing the work, so a refusal retains the last stage reached.
+public machine begin(
+    trace: @mutable Trace,
+    stage: Stage
+)
+    reaches |process|::StandardError + |time_host|::TimeHost {
+    match trace.enabled {
+        false -> {},
+        true -> {
+            match trace.current in Stage::Initial {
+                true -> {
+                    trace.started = |time|::instant_now();
+                },
+                false -> end_stage(trace)
+            };
+            |err|::ErrorConsole::write("analysis begin ");
+            |err|::ErrorConsole::write_line(stage_name(stage));
+            trace.current = stage;
+            trace.stage_started = |time|::instant_now();
+        }
+    };
+}
+
+public data Sample [copy] {
+    case Disabled;
+    case Started(instant: |time|::Instant);
+}
+
+public machine sample(
+    enabled: bool
+) -> Sample
+    reaches |time_host|::TimeHost {
+    match enabled {
+        false -> Sample::Disabled,
+        true -> Sample::Started { instant: |time|::instant_now() }
+    }
+}
+
+public machine record(
+    part: @mutable |counters|::StageTiming,
+    start: Sample,
+    peak_bytes: u64
+)
+    reaches |time_host|::TimeHost {
+    match start {
+        Sample::Disabled -> {},
+        Sample::Started { instant } -> {
+            $part = |counters|::stage_record_measurement($part, true, elapsed_ns(instant), peak_bytes);
+        }
+    };
+}
+
+// The hosted graph walk visits each cycle in place. Exclude time already
+// charged to its sparse and allocation rules from the control_flow row.
+public machine rule_time(
+    trace: @Trace
+) -> u64 {
+    trace.parts.sparse.elapsed_nanos +% trace.parts.allocations.elapsed_nanos
+}
+
+public machine record_machine(
+    trace: @mutable Trace,
+    start: Sample,
+    before_rules: u64
+)
+    reaches |time_host|::TimeHost {
+    match start {
+        Sample::Disabled -> {},
+        Sample::Started { instant } -> {
+            let nested: u64 = rule_time(trace) -| before_rules;
+            let elapsed: u64 = elapsed_ns(instant) -| nested;
+            trace.parts.cycles = |counters|::stage_record_measurement(trace.parts.cycles, true, elapsed, 0);
+        }
+    };
+}
+
+machine row(
+    name: @[u8],
+    part: |counters|::StageTiming,
+    scratch: bool
+)
+    reaches |process|::StandardError {
+    |err|::ErrorConsole::write("analysis part ");
+    |err|::ErrorConsole::write(name);
+    |err|::ErrorConsole::write(" elapsed_ns=");
+    write_count(part.elapsed_nanos);
+    |err|::ErrorConsole::write(" calls=");
+    write_count(part.calls);
+    match scratch {
+        true -> {
+            |err|::ErrorConsole::write(" peak_scratch_bytes=");
+            write_count(part.peak_scratch_bytes);
+        },
+        false -> {}
+    };
+    |err|::ErrorConsole::write_line("");
+}
+
+public machine finish(
+    trace: @Trace,
+    request: |args|::AnalyzeRequest
+)
+    reaches |process|::StandardError + |time_host|::TimeHost {
+    match trace.enabled {
+        false -> {},
+        true -> {
+            end_stage(trace);
+            let total: u64 = elapsed_ns(trace.started);
+            match request.padding || request.sparse {
+                true -> row("layout", trace.parts.layout, false),
+                false -> {}
+            };
+            match request.sparse || request.allocations {
+                true -> row("control_flow", trace.parts.cycles, false),
+                false -> {}
+            };
+            match request.padding {
+                true -> row("layout.padding", trace.parts.padding, true),
+                false -> {}
+            };
+            match request.sparse {
+                true -> row("access.sparse_fields", trace.parts.sparse, true),
+                false -> {}
+            };
+            match request.allocations {
+                true -> row("allocation.in_loop", trace.parts.allocations, true),
+                false -> {}
+            };
+            row("report", trace.parts.report, false);
+            |err|::ErrorConsole::write("analysis total elapsed_ns=");
+            write_count(total);
+            |err|::ErrorConsole::write_line("");
+        }
+    };
+}

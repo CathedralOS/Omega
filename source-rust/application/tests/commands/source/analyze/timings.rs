@@ -1,7 +1,8 @@
 // We verify that `omega source analyze --timings` writes stage and rule counters to
 // stderr only, leaves report and wire output unchanged, and skips unneeded stages on
 // refusals or filtered runs.
-use super::{RECORD, TemporaryDirectory, fs, invoke, success};
+use super::{RECORD, TemporaryDirectory, fs, invoke, invoke_with, success};
+use std::path::Path;
 
 fn measured(options: &[&str]) -> (Vec<u8>, String) {
     let mut args = vec!["source", "analyze", "--timings"];
@@ -23,6 +24,81 @@ fn counter(trace: &str, row: &str, name: &str) -> u64 {
             (key == name).then(|| value.parse().unwrap())
         })
         .unwrap_or_else(|| panic!("missing {name} in {line}"))
+}
+
+fn check_trace(trace: &str, stages: &[&str], machines: u64, cycles: u64) {
+    let mut sum = 0;
+    for stage in stages {
+        assert!(
+            trace.contains(&format!("analysis begin {stage}\n")),
+            "{trace}"
+        );
+        sum += counter(trace, &format!("analysis end {stage} "), "elapsed_ns");
+    }
+    assert!(sum <= counter(trace, "analysis total ", "elapsed_ns"));
+    let calls = |name| counter(trace, &format!("analysis part {name} "), "calls");
+    assert_eq!(calls("layout"), 1);
+    assert_eq!(calls("control_flow"), machines);
+    assert_eq!(calls("layout.padding"), 1);
+    assert_eq!(calls("access.sparse_fields"), cycles);
+    assert_eq!(calls("allocation.in_loop"), cycles + 1);
+    assert_eq!(calls("report"), 1);
+    assert!(!trace.contains("analysis metrics flow="), "{trace}");
+}
+
+// OMEGA_HOSTED_CLI exercises the same checked input and counters. Each command
+// reports the elapsed time and scratch capacity of its own implementation.
+#[test]
+fn saved_artifact_trace_preserves_report_and_counts() {
+    let scratch = TemporaryDirectory::create("artifact-trace", false).unwrap();
+    let artifact = scratch.path().join("record.psi");
+    let file = artifact.to_str().unwrap();
+    success(&["--emit-psi", file, RECORD]);
+    let stages = [
+        "artifact_read",
+        "artifact_decode",
+        "inspect_psi",
+        "release_input",
+        "wire_encode",
+        "wire_write",
+        "render",
+    ];
+    let check = |binary: &Path, label: &str| {
+        let plain = invoke_with(binary, &["source", "analyze", "--artifact", file]);
+        assert!(
+            plain.status.success() && plain.stderr.is_empty(),
+            "{plain:?}"
+        );
+        let path = scratch.path().join(label);
+        let timed = invoke_with(
+            binary,
+            &[
+                "source",
+                "analyze",
+                "--artifact",
+                file,
+                "--timings",
+                "--wire",
+                path.to_str().unwrap(),
+            ],
+        );
+        let trace = String::from_utf8(timed.stderr).unwrap();
+        assert!(timed.status.success(), "{trace}");
+        assert_eq!(timed.stdout, plain.stdout);
+        assert!(
+            !trace.contains("build_plan") && !trace.contains("publication"),
+            "{trace}"
+        );
+        let bytes = fs::read(path).unwrap();
+        let report = omega_source::analysis::wire::decode(&bytes).unwrap();
+        check_trace(&trace, &stages, report.machines, report.cycles);
+        (plain.stdout, bytes)
+    };
+    let reference = check(Path::new(env!("CARGO_BIN_EXE_omega")), "rust.omanalysis");
+    if let Some(hosted) = std::env::var_os("OMEGA_HOSTED_CLI") {
+        let binary = fs::canonicalize(hosted).expect("resolve OMEGA_HOSTED_CLI");
+        assert_eq!(check(&binary, "hosted.omanalysis"), reference);
+    }
 }
 
 #[test]
@@ -55,22 +131,7 @@ fn timings_leave_the_report_and_wire_unchanged() {
         "wire_write",
         "render",
     ];
-    let mut sum = 0;
-    for stage in stages {
-        assert!(
-            trace.contains(&format!("analysis begin {stage}\n")),
-            "{trace}"
-        );
-        sum += counter(&trace, &format!("analysis end {stage} "), "elapsed_ns");
-    }
-    assert!(sum <= counter(&trace, "analysis total ", "elapsed_ns"));
-    let calls = |name| counter(&trace, &format!("analysis part {name} "), "calls");
-    assert_eq!(calls("layout"), 1);
-    assert_eq!(calls("control_flow"), report.machines);
-    assert_eq!(calls("layout.padding"), 1);
-    assert_eq!(calls("access.sparse_fields"), report.cycles);
-    assert_eq!(calls("allocation.in_loop"), report.cycles + 1);
-    assert_eq!(calls("report"), 1);
+    check_trace(&trace, &stages, report.machines, report.cycles);
     for rule in ["layout.padding", "access.sparse_fields"] {
         assert!(
             counter(

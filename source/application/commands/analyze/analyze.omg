@@ -72,6 +72,9 @@ use {system}/virtual_memory/virtual_memory.omg as vmem;
 use commands/inspect/inspection_error.omg;
 use arguments/invocation.omg as args;
 use commands/analyze/render.omg;
+use commands/analyze/timings.omg;
+use {system}/time/time_host.omg;
+use {omega_source}/source.omg as src;
 
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
 const MAX_TYPES: u64 = 256u64;
@@ -350,76 +353,24 @@ machine append_u64_text(
     pool: @mutable [u8],
     used: u32,
     prefix_bytes: @[u8],
-    val: u64
-) -> |model|::AppendTextOutcome
-    terminates? {
-    let start: u32 = used;
-    let p_res: |model|::AppendTextOutcome = |model|::append_text_bytes(pool, used, prefix_bytes);
-    transition !p_res.ok {
-        true -> p_res,
-        false -> {
-            mutable digits: [u8; 24];
-            let count: u64 = match val == 0u64 {
-                true -> {
-                    digits[0u64] = 48u8;
-                    1u64
-                },
-                false -> u64_to_rev_digits(val, @mutable digits[..], 0u64)
-            };
-            mutable ordered: [u8; 24];
-            match count <= 24u64 {
-                true -> {
-                    reverse_digits(@digits[..], @mutable ordered[..], 0u64, count);
-                    let d_res: |model|::AppendTextOutcome = |model|::append_text_bytes(pool, p_res.next_used, @ordered[0..count]);
-                    match d_res.ok && d_res.next_used >= start {
-                        true ->
-                            |model|::AppendTextOutcome {
-                                ok: true,
-                                slice: |model|::TextSlice { offset: start, length: d_res.next_used - start },
-                                next_used: d_res.next_used
-                            },
-                        false -> d_res
-                    }
-                },
-                false -> |model|::AppendTextOutcome {
-                        ok: false,
-                        slice: |model|::TextSlice { offset: start, length: 0u32 },
-                        next_used: start
-                    }
-            }
-        }
-    }
-}
-
-machine u64_to_rev_digits(
-    val: u64,
-    digits: @mutable [u8],
-    count: u64
-) -> u64
-    requires count <= digits.length
-    terminates by digits.length - count {
-    transition val == 0u64 || count >= digits.length {
-        true -> count,
-        false -> {
-            digits[count] = 48u8 + ((val % 10u64) as u8);
-            u64_to_rev_digits(val / 10u64, digits, count + 1u64)
-        }
-    }
-}
-
-machine reverse_digits(
-    src: @[u8],
-    dst: @mutable [u8],
-    idx: u64,
-    count: u64
-)
-    requires count <= src.length, count <= dst.length, idx <= count
-    terminates by count - idx {
-    match idx < count {
-        false -> {},
+    value: u64
+) -> |model|::AppendTextOutcome {
+    let prefix: |model|::AppendTextOutcome = |model|::append_text_bytes(pool, used, prefix_bytes);
+    transition prefix.ok {
+        false -> prefix,
         true -> {
-            dst[idx] = src[count - 1u64 - idx];
-            reverse_digits(src, dst, idx + 1u64, count)
+            mutable digits: [u8; 20];
+            let count: u64 = |src|::append_u64_decimal(@mutable digits[..], 0, value);
+            let number: |model|::AppendTextOutcome = |model|::append_text_bytes(pool, prefix.next_used, @digits[..count]);
+            match number.ok && number.next_used >= used {
+                true ->
+                    |model|::AppendTextOutcome {
+                        ok: true,
+                        slice: |model|::TextSlice { offset: used, length: number.next_used - used },
+                        next_used: number.next_used
+                    },
+                false -> number
+            }
         }
     }
 }
@@ -4961,10 +4912,7 @@ machine extract_sparse_block_ops_loop(
                         scalar_op_count: next_sc,
                         param_fwd_count: st.param_fwd_count
                     };
-                    transition next_st.op_count <= 1024u64 && next_st.seg_count <= 2048u64 && next_st.scalar_op_count <= 1024u64 {
-                        true -> extract_sparse_block_ops_loop(reader, semantic, rem - 1u64, blk_id, pcount, tcount, next_st, scratch),
-                        false -> st
-                    }
+                    extract_sparse_block_ops_loop(reader, semantic, rem - 1u64, blk_id, pcount, tcount, next_st, scratch)
                 }
             }
         }
@@ -5274,6 +5222,7 @@ data CyclePassState [copy] {
 }
 
 machine count_machine_cycles_loop(
+    trace: @mutable |timings|::Trace,
     rem: u64,
     bcount: u64,
     midx: u64,
@@ -5293,6 +5242,7 @@ machine count_machine_cycles_loop(
     requires mcount <= 512u64, midx < mcount, boundary_count <= 512u64, id_count <= 16384u64
     requires lit_count <= 2048u64, claim_count <= 512u64, place_count <= 1024u64
     requires lctx.type_count <= MAX_TYPES, lctx.record_count <= MAX_TYPES
+    reaches |time_host|::TimeHost
     terminates? {
     transition rem == 0u64 {
         true -> ps,
@@ -5301,6 +5251,7 @@ machine count_machine_cycles_loop(
             transition root >= bcount || scratch.assigned[root] {
                 true ->
                     count_machine_cycles_loop(
+                        trace,
                         rem - 1u64,
                         bcount,
                         midx,
@@ -5344,6 +5295,7 @@ machine count_machine_cycles_loop(
                             let mach_id: u64 = scratch.tables.machines[midx].body.machine_id;
                             let mname: |model|::TextSlice = scratch.machine_names[midx];
                             // 1. Sparse field access rule
+                            let sparse_start: |timings|::Sample = |timings|::sample(trace.enabled && config.sparse);
                             let sp_out: |access_rule|::SparseCollectOutcome = match config.sparse {
                                 false ->
                                     |access_rule|::SparseCollectOutcome {
@@ -5412,6 +5364,7 @@ machine count_machine_cycles_loop(
                                     }
                                 }
                             };
+                            |timings|::record(@mutable trace.parts.sparse, sparse_start, sp_out.peak_scratch_bytes);
                             // 2. Repeated storage requests rule
                             match config.allocations {
                                 false ->
@@ -5422,6 +5375,7 @@ machine count_machine_cycles_loop(
                                         sparse_fields_used: sp_out.sparse_fields_used
                                     },
                                 true -> {
+                                    let allocation_start: |timings|::Sample = |timings|::sample(trace.enabled);
                                     let se: SiteExtractState = extract_cycle_alloc_sites_loop(
                                         0u64,
                                         comp_size,
@@ -5460,6 +5414,7 @@ machine count_machine_cycles_loop(
                                         @mutable scratch.findings[..],
                                         sp_out.finding_count
                                     );
+                                    |timings|::record(@mutable trace.parts.allocations, allocation_start, 0);
                                     CyclePassState {
                                         cycles: next_cyc,
                                         finding_count: aloc.finding_count,
@@ -5471,6 +5426,7 @@ machine count_machine_cycles_loop(
                         }
                     };
                     count_machine_cycles_loop(
+                        trace,
                         rem - 1u64,
                         bcount,
                         midx,
@@ -5493,6 +5449,7 @@ machine count_machine_cycles_loop(
 }
 
 machine analyze_single_machine_cycles(
+    trace: @mutable |timings|::Trace,
     midx: u64,
     mcount: u64,
     boundary_count: u64,
@@ -5506,6 +5463,7 @@ machine analyze_single_machine_cycles(
 ) -> CyclePassState
     requires mcount <= 512u64, midx < mcount, boundary_count <= 512u64, id_count <= 16384u64, claim_count <= 512u64
     requires lctx.type_count <= MAX_TYPES, lctx.record_count <= MAX_TYPES
+    reaches |time_host|::TimeHost
     terminates? {
     let m: |catalog|::MachineEntryRow = scratch.tables.machines[midx];
     mutable r: |wire|::WireReader = |wire|::WireReader { offset: m.body.blocks_start };
@@ -5547,6 +5505,7 @@ machine analyze_single_machine_cycles(
                                 false -> 0u64
                             };
                             count_machine_cycles_loop(
+                                trace,
                                 dfs.finished_count,
                                 g.block_count,
                                 midx,
@@ -5571,6 +5530,7 @@ machine analyze_single_machine_cycles(
 }
 
 machine analyze_all_machine_cycles_loop(
+    trace: @mutable |timings|::Trace,
     idx: u64,
     mcount: u64,
     boundary_count: u64,
@@ -5584,12 +5544,28 @@ machine analyze_all_machine_cycles_loop(
 ) -> CyclePassState
     requires mcount <= 512u64, idx <= mcount, boundary_count <= 512u64, id_count <= 16384u64, claim_count <= 512u64
     requires lctx.type_count <= MAX_TYPES, lctx.record_count <= MAX_TYPES
+    reaches |time_host|::TimeHost
     terminates? {
     transition idx >= mcount {
         true -> ps,
         false -> {
-            let next_ps: CyclePassState = analyze_single_machine_cycles(idx, mcount, boundary_count, id_count, claim_count, lctx, config, semantic, ps, scratch);
-            analyze_all_machine_cycles_loop(idx + 1u64, mcount, boundary_count, id_count, claim_count, lctx, config, semantic, next_ps, scratch)
+            let graph_start: |timings|::Sample = |timings|::sample(trace.enabled);
+            let before_rules: u64 = |timings|::rule_time(trace);
+            let next_ps: CyclePassState = analyze_single_machine_cycles(
+                trace,
+                idx,
+                mcount,
+                boundary_count,
+                id_count,
+                claim_count,
+                lctx,
+                config,
+                semantic,
+                ps,
+                scratch
+            );
+            |timings|::record_machine(trace, graph_start, before_rules);
+            analyze_all_machine_cycles_loop(trace, idx + 1u64, mcount, boundary_count, id_count, claim_count, lctx, config, semantic, next_ps, scratch)
         }
     }
 }
@@ -5619,16 +5595,18 @@ machine read_arg_into(
 }
 
 machine execute_artifact(
+    trace: @mutable |timings|::Trace,
     req: |args|::AnalyzeRequest,
     ws: @mutable AnalyzeWorkspace
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
     let target_profile: u8 = |target_option|::resolve(req.has_target, req.target_arg_index, req.verbose);
     transition target_profile == |targets|::PROFILE_NONE {
         true -> 1i32,
         false -> {
+            |timings|::begin(trace, |timings|::Stage::ArtifactRead);
             let path_read: ArgReadResult = read_arg_into(req.artifact_arg_index, @mutable ws.scratch.path_buf[..]);
             let path_length: u64 = path_read.len;
             transition !path_read.ok || path_length > ws.scratch.path_buf.length {
@@ -5653,7 +5631,7 @@ machine execute_artifact(
                                     req.has_max_bytes,
                                     req.max_bytes
                                 ) {
-                                true -> blocks? inspect_and_analyze(req, target_profile, false, 0u64, @ws.artifact_bytes[..length], @mutable ws.scratch),
+                                true -> blocks? inspect_and_analyze(trace, req, target_profile, false, 0u64, @ws.artifact_bytes[..length], @mutable ws.scratch),
                                 false ->
                                     |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::saved_program_error_outcome(|report_metrics|::SavedProgramErrorKind::Diagnostics))
                             }
@@ -5668,6 +5646,7 @@ machine execute_artifact(
 // Both inputs reach this point as Psi bytes. Only a source publication
 // supplies a line count and only a saved artifact may specify an input cap.
 machine inspect_and_analyze(
+    trace: @mutable |timings|::Trace,
     req: |args|::AnalyzeRequest,
     target_profile: u8,
     has_source_lines: bool,
@@ -5675,9 +5654,13 @@ machine inspect_and_analyze(
     artifact_bytes: @[u8],
     scratch: @mutable AnalyzeScratch
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
+    match req.artifact_arg_index != 0 {
+        true -> |timings|::begin(trace, |timings|::Stage::ArtifactDecode),
+        false -> {}
+    };
     let defaults: |closed|::PsiLoadLimits = |closed|::default_load_limits();
     let limits: |closed|::PsiLoadLimits = match req.has_max_bytes {
         true -> |closed|::PsiLoadLimits {
@@ -5697,7 +5680,7 @@ machine inspect_and_analyze(
     );
     match inspected {
         |mi|::ModuleInspection::Module { summary } ->
-            blocks? run_analysis_on_module(req, target_profile, has_source_lines, source_lines, summary, artifact_bytes, scratch),
+            blocks? run_analysis_on_module(trace, req, target_profile, has_source_lines, source_lines, summary, artifact_bytes, scratch),
         other -> {
             |inspection_error|::report(other);
             |inspection_error|::refusal_exit_status(
@@ -5721,6 +5704,7 @@ machine profile_to_layout_family(
 }
 
 machine run_analysis_on_module(
+    trace: @mutable |timings|::Trace,
     req: |args|::AnalyzeRequest,
     target_profile: u8,
     has_source_lines: bool,
@@ -5729,9 +5713,10 @@ machine run_analysis_on_module(
     artifact_bytes: @[u8],
     scratch: @mutable AnalyzeScratch
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
+    |timings|::begin(trace, |timings|::Stage::InspectPsi);
     let sem_start: u64 = summary.sections.semantic_start;
     let sem_len: u64 = summary.sections.semantic_len;
     let type_count: u64 = summary.counts.structural_type_count;
@@ -5796,6 +5781,7 @@ machine run_analysis_on_module(
                     mutable finding_count: u32 = 0u32;
                     mutable pfields_used: u32 = 0u32;
                     mutable porders_used: u32 = 0u32;
+                    let layout_start: |timings|::Sample = |timings|::sample(trace.enabled && (config.padding || config.sparse));
                     let built: |layout|::BuildLayoutsOutcome = match config.padding || config.sparse {
                         true ->
                             |layout|::build_layouts(
@@ -5813,8 +5799,10 @@ machine run_analysis_on_module(
                                 placement_count: 0u64
                             }
                     };
+                    |timings|::record(@mutable trace.parts.layout, layout_start, 0);
                     match config.padding && built.status == |layout|::LAYOUT_OK && built.record_count <= MAX_TYPES {
                         true -> {
+                            let padding_start: |timings|::Sample = |timings|::sample(trace.enabled);
                             let cres: |constraints|::ConstraintsOutcome = |constraints|::collect_constrained_declarations(
                                 @scratch.constraint_nodes[..type_count],
                                 type_count,
@@ -5847,6 +5835,7 @@ machine run_analysis_on_module(
                                 porders_used,
                                 cres.peak_scratch_bytes
                             );
+                            |timings|::record(@mutable trace.parts.padding, padding_start, pad.peak_scratch_bytes);
                             finding_count = pad.finding_count;
                             pfields_used = pad.padding_fields_used;
                             porders_used = pad.padding_orders_used;
@@ -5861,6 +5850,7 @@ machine run_analysis_on_module(
                     };
                     let claim_count: u64 = match config.allocations {
                         true -> {
+                            let index_start: |timings|::Sample = |timings|::sample(trace.enabled);
                             let cc: u64 = collect_all_activation_claims_loop(
                                 0u64,
                                 machine_count,
@@ -5869,6 +5859,12 @@ machine run_analysis_on_module(
                                 scratch
                             );
                             |alloc_rule|::sort_activation_claims(@mutable scratch.claims[..], 0u64, cc);
+                            // As in AllocationIndex::scratch_bytes, count the capacity of the claim index.
+                            |timings|::record(
+                                @mutable trace.parts.allocations,
+                                index_start,
+                                scratch.claims.length *% size_of::<|alloc_rule|::ActivationClaim>()
+                            );
                             cc
                         },
                         false -> 0u64
@@ -5885,6 +5881,7 @@ machine run_analysis_on_module(
                     let cyc_res: CyclePassState = match config.sparse || config.allocations {
                         true ->
                             analyze_all_machine_cycles_loop(
+                                trace,
                                 0u64,
                                 machine_count,
                                 boundary_count,
@@ -5912,6 +5909,7 @@ machine run_analysis_on_module(
                     finding_count = cyc_res.finding_count;
                     est.text_used = cyc_res.text_used;
                     // 4. Sort and deduplicate findings
+                    let report_start: |timings|::Sample = |timings|::sample(trace.enabled);
                     let before_cnt: u64 = finding_count as u64;
                     mutable empty_paths: [|model|::TextSlice; 1];
                     let after_cnt: u64 = match before_cnt <= scratch.findings.length {
@@ -5944,6 +5942,7 @@ machine run_analysis_on_module(
                         },
                         false -> 0u64
                     };
+                    |timings|::record(@mutable trace.parts.report, report_start, 0);
                     let duplicates: u64 = before_cnt - after_cnt;
                     // 5. Check --finding bounds
                     transition req.view_kind == |args|::ANALYZE_VIEW_FINDING && req.finding_number > after_cnt {
@@ -5968,6 +5967,7 @@ machine run_analysis_on_module(
                                 finding_count: after_cnt as u32
                             };
                             // 6. Render report in memory before optional --wire verification & write
+                            |timings|::begin(trace, |timings|::Stage::Render);
                             let r_out: |render|::RenderOutcome = |render|::render_report(
                                 @mutable scratch.render_buf[..],
                                 header,
@@ -5988,16 +5988,12 @@ machine run_analysis_on_module(
                                     // 7. Optional --wire <new-file> (round-trip verified before printing stdout)
                                     let wire_ok: bool = match req.has_wire {
                                         false -> true,
-                                        true -> blocks? emit_wire_report(req.wire_arg_index, header, scratch)
+                                        true -> blocks? emit_wire_report(trace, req.wire_arg_index, header, scratch)
                                     };
                                     transition !wire_ok {
                                         true ->
                                             |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::saved_program_error_outcome(|report_metrics|::SavedProgramErrorKind::Output)),
                                         false -> {
-                                            match req.timings {
-                                                true -> emit_analysis_metrics_trace(artifact_bytes.length, req.has_wire, header.finding_count as u64),
-                                                false -> {}
-                                            };
                                             write_stdout_chunked(@scratch.render_buf[0..r_out.bytes_written], 0u64);
                                             |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::CompilerOutcomeKind::Complete)
                                         }
@@ -6029,60 +6025,21 @@ machine clear_type_shapes_loop(
 }
 
 machine write_err_u64(
-    val: u64
+    value: u64
 )
-    reaches |process|::StandardError
-    terminates? {
-    mutable digits: [u8; 24];
-    let count: u64 = match val == 0u64 {
-        true -> {
-            digits[0u64] = 48u8;
-            1u64
-        },
-        false -> u64_to_rev_digits(val, @mutable digits[..], 0u64)
-    };
-    mutable ordered: [u8; 24];
-    match count <= 24u64 {
-        true -> {
-            reverse_digits(@digits[..], @mutable ordered[..], 0u64, count);
-            |err|::ErrorConsole::write(@ordered[0..count]);
-        },
-        false -> {}
-    }
-}
-
-machine emit_analysis_metrics_trace(
-    input_bytes: u64,
-    wrote_wire: bool,
-    finding_count: u64
-)
-    reaches |process|::StandardError
-    terminates? {
-    let boundary_flow: |report_metrics|::BoundaryFlowKind = |report_metrics|::classify_boundary_flow(true, wrote_wire);
-    let emits_rate: bool = |report_metrics|::should_emit_boundary_rate(true, input_bytes, 1u64);
-    let rate_units: u64 = |report_metrics|::compute_units_per_second(input_bytes, 1u64);
-    let rate_tier: |report_metrics|::RateDisplayTier = |report_metrics|::classify_rate_tier(rate_units);
-    |err|::ErrorConsole::write("analysis metrics flow=");
-    |err|::ErrorConsole::write(|report_metrics|::boundary_flow_label(boundary_flow));
-    |err|::ErrorConsole::write(" input_bytes=");
-    write_err_u64(input_bytes);
-    |err|::ErrorConsole::write(" findings=");
-    write_err_u64(finding_count);
-    match emits_rate {
-        true -> {
-            |err|::ErrorConsole::write(" rate_unit=");
-            |err|::ErrorConsole::write_line(|report_metrics|::rate_tier_label(rate_tier));
-        },
-        false -> |err|::ErrorConsole::write_line("")
-    }
+    reaches |process|::StandardError {
+    mutable digits: [u8; 20];
+    let length: u64 = |src|::append_u64_decimal(@mutable digits[..], 0, value);
+    |err|::ErrorConsole::write(@digits[..length]);
 }
 
 machine emit_wire_report(
+    trace: @mutable |timings|::Trace,
     wire_arg_index: u64,
     header: |model|::ReportHeader,
     scratch: @mutable AnalyzeScratch
 ) -> bool
-    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
     let wread: ArgReadResult = read_arg_into(wire_arg_index, @mutable scratch.wire_path_buf[..]);
@@ -6093,6 +6050,7 @@ machine emit_wire_report(
             false
         },
         false -> {
+            |timings|::begin(trace, |timings|::Stage::WireEncode);
             let enc: |wire_enc|::EncodeOutcome = |wire_enc|::encode_report(
                 header,
                 @scratch.text_pool[..],
@@ -6126,7 +6084,8 @@ machine emit_wire_report(
                             |err|::ErrorConsole::write_line("cannot analyze program: binary report verification failed");
                             false
                         },
-                        false ->
+                        false -> {
+                            |timings|::begin(trace, |timings|::Stage::WireWrite);
                             match blocks? create_new_file(@scratch.wire_path_buf[0..wlen], @scratch.wire_buf[0..enc.bytes_written]) {
                                 FileCreateOutcome::Ok -> true,
                                 FileCreateOutcome::InvalidPath -> {
@@ -6146,6 +6105,7 @@ machine emit_wire_report(
                                     false
                                 }
                             }
+                        }
                     }
                 }
             }
@@ -6154,14 +6114,15 @@ machine emit_wire_report(
 }
 
 machine run_artifact_in_slots(
+    trace: @mutable |timings|::Trace,
     req: |args|::AnalyzeRequest,
     slots: @mutable [AnalyzeWorkspace]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
     match slots.length >= 1u64 {
-        true -> blocks? execute_artifact(req, @mutable slots[0u64]),
+        true -> blocks? execute_artifact(trace, req, @mutable slots[0u64]),
         false -> 1i32
     }
 }
@@ -6169,7 +6130,7 @@ machine run_artifact_in_slots(
 public machine run_artifact(
     req: |args|::AnalyzeRequest
 )
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    reaches |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     crashes? Trap
     crashes? Abort
@@ -6185,14 +6146,21 @@ public machine run_artifact(
             transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
                 |vmem|::VirtualMemoryResult::Ok { extent } -> {
                     mutable storage: |run|::Run<AnalyzeWorkspace in AnalyzeWorkspace::AnalyzeMemory, AnalyzeWorkspace> in |run|::Run::Live<AnalyzeWorkspace in AnalyzeWorkspace::AnalyzeMemory, AnalyzeWorkspace> = |run|::Run::initialize_zeroed::<AnalyzeWorkspace in AnalyzeWorkspace::AnalyzeMemory, AnalyzeWorkspace>(move extent);
+                    mutable trace: |timings|::Trace;
+                    trace.enabled = req.timings;
                     let code: i32 = blocks? run_artifact_in_slots(
+                        @mutable trace,
                         req,
                         |run|::Run::as_mut_slice::<AnalyzeWorkspace in AnalyzeWorkspace::AnalyzeMemory, AnalyzeWorkspace>(@mutable storage)
                     );
+                    match code == 0i32 {
+                        true -> |timings|::begin(@mutable trace, |timings|::Stage::ReleaseInput),
+                        false -> {}
+                    };
                     let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<AnalyzeWorkspace in AnalyzeWorkspace::AnalyzeMemory, AnalyzeWorkspace>(move storage);
                     |vmem|::VirtualMemoryHost::deallocate(move ext);
                     match code == 0i32 {
-                        true -> {},
+                        true -> |timings|::finish(@trace, req),
                         false -> {
                             |process_exit|::ProcessExit::exit_process(code);
                         }
@@ -6298,6 +6266,7 @@ machine report_source_check_refusal(
 }
 
 machine publish_and_analyze_checked(
+    trace: @mutable |timings|::Trace,
     workspace: @|frontend|::Stage06Workspace,
     target_profile: u8,
     source_lines: u64,
@@ -6305,10 +6274,11 @@ machine publish_and_analyze_checked(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     analysis: @mutable AnalyzeWorkspace
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
     crashes? Trap {
+    |timings|::begin(trace, |timings|::Stage::Publication);
     mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
     custody.requested_target_id = target_profile as u32;
     custody.selection_target_id = target_profile as u32;
@@ -6327,11 +6297,13 @@ machine publish_and_analyze_checked(
             |diagnostics|::report_error("could not publish source program to checked Psi", req.verbose);
             1i32
         },
-        true -> blocks? inspect_and_analyze(req, target_profile, true, source_lines, @analysis.artifact_bytes[..artifact_length], @mutable analysis.scratch)
+        true ->
+            blocks? inspect_and_analyze(trace, req, target_profile, true, source_lines, @analysis.artifact_bytes[..artifact_length], @mutable analysis.scratch)
     }
 }
 
 machine compile_and_analyze_source(
+    trace: @mutable |timings|::Trace,
     inventory: @|capture|::Inventory,
     root: @[u8],
     prefix: @[u8],
@@ -6342,7 +6314,7 @@ machine compile_and_analyze_source(
     req: |args|::AnalyzeRequest,
     ws: @mutable SourceAnalyzeWorkspace
 ) -> i32
-    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    reaches |time_host|::TimeHost + |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -6371,6 +6343,7 @@ machine compile_and_analyze_source(
                         |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
                             mutable slabs: |page_slabs|::ProjectSlabs = move owned_slabs;
                             let status: i32 = blocks? analyze_build_with_slabs(
+                                trace,
                                 command,
                                 display_path,
                                 logical_path,
@@ -6414,6 +6387,7 @@ machine compile_and_analyze_source(
                                 },
                                 true ->
                                     blocks? publish_and_analyze_checked(
+                                        trace,
                                         @ws.frontend_workspace,
                                         target_profile,
                                         source_lines,
@@ -6431,6 +6405,7 @@ machine compile_and_analyze_source(
 }
 
 machine analyze_build_with_slabs(
+    trace: @mutable |timings|::Trace,
     command: |project|::SourceCommand,
     display_path: @[u8],
     logical_path: @[u8],
@@ -6446,7 +6421,7 @@ machine analyze_build_with_slabs(
     ws: @mutable SourceAnalyzeWorkspace,
     slabs: @mutable |page_slabs|::ProjectSlabs
 ) -> i32
-    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    reaches |time_host|::TimeHost + |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -6508,6 +6483,7 @@ machine analyze_build_with_slabs(
                 false -> 1i32,
                 true ->
                     blocks? publish_and_analyze_checked(
+                        trace,
                         @ws.bound.checked,
                         target_profile,
                         source_lines,
@@ -6521,11 +6497,12 @@ machine analyze_build_with_slabs(
 }
 
 machine execute_analyze_source(
+    trace: @mutable |timings|::Trace,
     inventory: @|capture|::Inventory,
     req: |args|::AnalyzeRequest,
     ws: @mutable SourceAnalyzeWorkspace
 ) -> i32
-    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    reaches |time_host|::TimeHost + |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -6534,6 +6511,7 @@ machine execute_analyze_source(
     transition target_profile == |targets|::PROFILE_NONE {
         true -> 1i32,
         false -> {
+            |timings|::begin(trace, |timings|::Stage::BuildPlan);
             let path_read: ArgReadResult = read_arg_into(req.root_arg_index, @mutable ws.analysis.scratch.path_buf[..]);
             let path_len: u64 = path_read.len;
             transition !path_read.ok || path_len > ws.analysis.scratch.path_buf.length {
@@ -6577,6 +6555,7 @@ machine execute_analyze_source(
                                                     let code: i32 = match length <= storage.length {
                                                         true ->
                                                             blocks? compile_and_analyze_source(
+                                                                trace,
                                                                 inventory,
                                                                 @resolved_path[..root_end],
                                                                 @resolved_path[..name_start],
@@ -6637,17 +6616,18 @@ machine copy_bytes_into(
 }
 
 machine run_source_in_slots(
+    trace: @mutable |timings|::Trace,
     inventory: @|capture|::Inventory,
     req: |args|::AnalyzeRequest,
     slots: @mutable [SourceAnalyzeWorkspace]
 ) -> i32
-    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    reaches |time_host|::TimeHost + |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort {
     match slots.length >= 1u64 {
-        true -> blocks? execute_analyze_source(inventory, req, @mutable slots[0u64]),
+        true -> blocks? execute_analyze_source(trace, inventory, req, @mutable slots[0u64]),
         false -> 1i32
     }
 }
@@ -6656,7 +6636,7 @@ public machine run_source(
     inventory: @|capture|::Inventory,
     req: |args|::AnalyzeRequest
 )
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |vmem|::OsPageMemory
+    reaches |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |vmem|::OsPageMemory
     blocks?
     crashes? Trap
     crashes? Abort
@@ -6672,15 +6652,22 @@ public machine run_source(
             transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
                 |vmem|::VirtualMemoryResult::Ok { extent } -> {
                     mutable storage: |run|::Run<SourceAnalyzeWorkspace in SourceAnalyzeWorkspace::SourceAnalyzeMemory, SourceAnalyzeWorkspace> in |run|::Run::Live<SourceAnalyzeWorkspace in SourceAnalyzeWorkspace::SourceAnalyzeMemory, SourceAnalyzeWorkspace> = |run|::Run::initialize_zeroed::<SourceAnalyzeWorkspace in SourceAnalyzeWorkspace::SourceAnalyzeMemory, SourceAnalyzeWorkspace>(move extent);
+                    mutable trace: |timings|::Trace;
+                    trace.enabled = req.timings;
                     let code: i32 = blocks? run_source_in_slots(
+                        @mutable trace,
                         inventory,
                         req,
                         |run|::Run::as_mut_slice::<SourceAnalyzeWorkspace in SourceAnalyzeWorkspace::SourceAnalyzeMemory, SourceAnalyzeWorkspace>(@mutable storage)
                     );
+                    match code == 0i32 {
+                        true -> |timings|::begin(@mutable trace, |timings|::Stage::ReleaseInput),
+                        false -> {}
+                    };
                     let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<SourceAnalyzeWorkspace in SourceAnalyzeWorkspace::SourceAnalyzeMemory, SourceAnalyzeWorkspace>(move storage);
                     |vmem|::VirtualMemoryHost::deallocate(move ext);
                     match code == 0i32 {
-                        true -> {},
+                        true -> |timings|::finish(@trace, req),
                         false -> {
                             |process_exit|::ProcessExit::exit_process(code);
                         }
