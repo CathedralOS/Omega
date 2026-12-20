@@ -6021,7 +6021,21 @@ machine OmegaScalarCompiler::prove_index_via_guarded_field(
         transition (iroot >= 0) && (guard >= 0) &&
             (self.cond_find_field_upper(source, state_index, before, iroot, slot, guard, truth, guard, truth, strict, 8) == 1) {
             true -> 1
+            _ -> start_facts(iroot, self.operand_fact_count)
+        }
+    }
+    machine start_facts(iroot: i32, count: i32) {
+        transition (iroot >= 0) && (count > self.first_operand_fact) {
+            true -> check_fact(iroot, count - 1, self.operand_facts[count - 1])
             _ -> start_arms(iroot)
+        }
+    }
+    machine check_fact(iroot: i32, idx: i32, fact: OmegaBranchFact) {
+        transition (fact.condition >= 0) && (self.pure_value(fact.condition) == 1) &&
+            (self.cond_find_field_upper(source, state_index, before, iroot, slot,
+                fact.condition, fact.truth, guard, truth, strict, 8) == 1) {
+            true -> 1
+            _ -> start_facts(iroot, idx)
         }
     }
     machine start_arms(iroot: i32) {
@@ -6121,11 +6135,15 @@ machine OmegaScalarCompiler::cond_find_field_upper(
     machine verify_pair(cand: i32, proot: i32, poff: i32, pfld: i32) {
         let i_lt_p: i32 = ((guard >= 0) &&
                 (self.guard_implies(OmegaGuardGoal::PlaceOrder(iroot, 0, -1, proot, poff, pfld, strict), guard, truth) == 1)) ||
+            (self.operand_facts_imply_goal(OmegaGuardGoal::PlaceOrder(iroot, 0, -1, proot, poff, pfld, strict)) == 1) ||
             (self.statement_arm_place_pair_goal(state_index, before,
                 iroot, 0, -1, 64, proot, poff, pfld, 64,
                 OmegaGuardGoal::PlaceOrder(iroot, 0, -1, proot, poff, pfld, strict)) == 1);
         let p_le_s: i32 = (i_lt_p == 1) &&
-            ((self.statement_arm_place_pair_goal(state_index, before,
+            (((guard >= 0) &&
+                (self.guard_implies(OmegaGuardGoal::PlaceOrder(proot, poff, pfld, slot, 8, -1, 0), guard, truth) == 1)) ||
+             (self.operand_facts_imply_goal(OmegaGuardGoal::PlaceOrder(proot, poff, pfld, slot, 8, -1, 0)) == 1) ||
+             (self.statement_arm_place_pair_goal(state_index, before,
                 proot, poff, pfld, 64, slot, 8, -1, 64,
                 OmegaGuardGoal::PlaceOrder(proot, poff, pfld, slot, 8, -1, 0)) == 1) ||
              ((proot < 65536) && (slot < 65536) &&

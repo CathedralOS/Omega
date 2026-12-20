@@ -1,0 +1,50 @@
+machine clamp_i128_to_i64(v: i128, lo: i64, hi: i64) -> i64
+    requires lo <= hi {
+    match v < (lo as i128) {
+        true -> lo,
+        _ ->
+            match v > (hi as i128) {
+                true -> hi,
+                _ -> v as i64
+            }
+    }
+}
+
+machine need_strict_lt(a: i64, b: i64) -> i64
+    requires a < b {
+    clamp_i128_to_i64(0i128, a, b)
+}
+
+machine need_eq(a: i64, b: i64) -> i64
+    requires a == b {
+    clamp_i128_to_i64(0i128, b, a)
+}
+
+machine walk(cmin: i64, cmax: i64, v: i128) -> i64
+    requires cmin <= cmax {
+    clamp_i128_to_i64(v, cmin, cmax)
+}
+
+machine dispatch(lo: i64, hi: i64, v: i128) -> i64 {
+    match lo > hi {
+        true -> 0i64,
+        _ -> walk(lo, hi, v)
+    }
+}
+
+public machine main() -> u8 {
+    let a: i64 = dispatch(-10i64, 50i64, 20i128);
+    let b: i64 = clamp_i128_to_i64(100i128, -5i64, 22i64);
+    let c: i64 = match -3i64 < 5i64 {
+        true -> need_strict_lt(-3i64, 5i64),
+        false -> 99i64
+    };
+    let d: i64 = match 7i64 == 7i64 {
+        true -> need_eq(7i64, 7i64),
+        false -> 99i64
+    };
+    match a == 20i64 && b == 22i64 && c == 0i64 && d == 7i64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

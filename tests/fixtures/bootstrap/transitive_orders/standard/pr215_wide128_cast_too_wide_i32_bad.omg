@@ -1,0 +1,14 @@
+machine bad_narrow(v: i128, lo: i64, hi: i64) -> i32 {
+    match v < (lo as i128) {
+        true -> 0i32,
+        _ ->
+            match v > (hi as i128) {
+                true -> 0i32,
+                _ -> v as i32
+            }
+    }
+}
+
+public machine main() -> u8 {
+    match bad_narrow(0i128, -10i64, 10i64) == 0i32 { true -> 42u8, false -> 1u8 }
+}

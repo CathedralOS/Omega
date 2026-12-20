@@ -100,6 +100,7 @@ data OmegaEntryBoundKind {
     case SignedRange(has_min: i32, has_max: i32);
     case SignedNotEqual;
     case WideSignedBound(is_upper: i32);
+    case SignedOrder(strict_mode: i32);
     case StrictOrder;
     case InclusiveOrder;
     case EqualOrder;
@@ -16890,7 +16891,7 @@ machine OmegaScalarCompiler::check_wide128_cond(
         transition self.value_kinds[inner] {
             OmegaCheckedValueKind::Literal -> cmp_cast_lit32(op, self.value_payloads[inner], is_signed, is_unsigned, flipped)
             OmegaCheckedValueKind::WideLiteral -> cmp_cast_lit64(op, self.value_payloads[inner], self.wide_literal_highs[inner], is_signed, is_unsigned, flipped)
-            _ -> cmp_cast_special(op, inner, flipped)
+            _ -> cmp_cast_special(op, inner, itype, flipped)
         }
     }
     machine cmp_cast_lit32(op: OmegaBinaryOperatorKind, w0: i32, is_signed: i32, is_unsigned: i32, flipped: i32) {
@@ -16907,16 +16908,71 @@ machine OmegaScalarCompiler::check_wide128_cond(
             _ -> 0
         }
     }
-    machine cmp_cast_special(op: OmegaBinaryOperatorKind, inner: i32, flipped: i32) {
+    machine cmp_cast_special(op: OmegaBinaryOperatorKind, inner: i32, itype: i32, flipped: i32) {
         transition (kind == 129) && (self.is_i64_min_literal(inner) == 1) {
             true -> cmp_limbs(op, 0, -2147483648, -1, -1, flipped)
-            _ -> cmp_cast_max(op, inner, flipped)
+            _ -> cmp_cast_max(op, inner, itype, flipped)
         }
     }
-    machine cmp_cast_max(op: OmegaBinaryOperatorKind, inner: i32, flipped: i32) {
+    machine cmp_cast_max(op: OmegaBinaryOperatorKind, inner: i32, itype: i32, flipped: i32) {
         transition self.is_i64_max_literal(inner) == 1 {
             true -> cmp_limbs(op, -1, 2147483647, 0, 0, flipped)
+            _ -> cmp_cast_range(op, omega_signed_width(itype), omega_unsigned_width(itype), flipped)
+        }
+    }
+    machine cmp_cast_range(op: OmegaBinaryOperatorKind, sw: i32, uw: i32, flipped: i32) {
+        transition (sw > 0) && (sw <= 64) {
+            true -> cmp_cast_signed_range(op, sw, flipped)
+            _ -> cmp_cast_unsigned_range(op, uw, flipped)
+        }
+    }
+    machine cmp_cast_signed_range(op: OmegaBinaryOperatorKind, sw: i32, flipped: i32) {
+        transition is_upper {
+            1 -> cmp_cast_signed_max(op, sw, flipped)
+            _ -> cmp_cast_signed_min(op, sw, flipped)
+        }
+    }
+    machine cmp_cast_signed_max(op: OmegaBinaryOperatorKind, sw: i32, flipped: i32) {
+        transition sw {
+            8 -> cmp_limbs(op, 127, 0, 0, 0, flipped)
+            16 -> cmp_limbs(op, 32767, 0, 0, 0, flipped)
+            32 -> cmp_limbs(op, 2147483647, 0, 0, 0, flipped)
+            64 -> cmp_limbs(op, -1, 2147483647, 0, 0, flipped)
             _ -> 0
+        }
+    }
+    machine cmp_cast_signed_min(op: OmegaBinaryOperatorKind, sw: i32, flipped: i32) {
+        transition kind == 128 {
+            true -> cmp_limbs(op, 0, 0, 0, 0, flipped)
+            _ -> cmp_cast_signed_min_i128(op, sw, flipped)
+        }
+    }
+    machine cmp_cast_signed_min_i128(op: OmegaBinaryOperatorKind, sw: i32, flipped: i32) {
+        transition sw {
+            8 -> cmp_limbs(op, -128, -1, -1, -1, flipped)
+            16 -> cmp_limbs(op, -32768, -1, -1, -1, flipped)
+            32 -> cmp_limbs(op, -2147483648, -1, -1, -1, flipped)
+            64 -> cmp_limbs(op, 0, -2147483648, -1, -1, flipped)
+            _ -> 0
+        }
+    }
+    machine cmp_cast_unsigned_range(op: OmegaBinaryOperatorKind, uw: i32, flipped: i32) {
+        transition (uw > 0) && (uw <= 64) {
+            true -> cmp_cast_unsigned_side(op, uw, flipped)
+            _ -> 0
+        }
+    }
+    machine cmp_cast_unsigned_side(op: OmegaBinaryOperatorKind, uw: i32, flipped: i32) {
+        transition is_upper {
+            0 -> cmp_limbs(op, 0, 0, 0, 0, flipped)
+            _ -> cmp_cast_unsigned_max(op, uw, flipped)
+        }
+    }
+    machine cmp_cast_unsigned_max(op: OmegaBinaryOperatorKind, uw: i32, flipped: i32) {
+        transition uw {
+            64 -> cmp_limbs(op, -1, -1, 0, 0, flipped)
+            32 -> cmp_limbs(op, -1, 0, 0, 0, flipped)
+            _ -> cmp_limbs(op, omega_subword_ceiling(uw), 0, 0, 0, flipped)
         }
     }
     machine cmp_lit(op: OmegaBinaryOperatorKind, slot: i32, flipped: i32) {
@@ -16974,7 +17030,21 @@ machine OmegaScalarCompiler::prove_wide128_bound(
             (self.check_wide128_cond(expr, kind, is_upper, b0, b1, b2, b3,
                 self.value_guard.condition, self.value_guard.truth, 0) == 1) {
             true -> 1
+            _ -> check_operand_facts(self.first_operand_fact)
+        }
+    }
+    machine check_operand_facts(cursor: i32) {
+        transition cursor < self.operand_fact_count {
+            true -> check_operand_one(cursor, self.operand_facts[cursor])
             _ -> check_enclosing()
+        }
+    }
+    machine check_operand_one(cursor: i32, fact: OmegaBranchFact) {
+        transition (fact.condition >= 0) &&
+            (self.check_wide128_cond(expr, kind, is_upper, b0, b1, b2, b3,
+                fact.condition, fact.truth, 0) == 1) {
+            true -> 1
+            _ -> check_operand_facts(cursor + 1)
         }
     }
     machine check_enclosing() {
