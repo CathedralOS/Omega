@@ -472,7 +472,7 @@ public machine fixed_array_indices_cover_extent(
     requires entry_count <= observed_indices.length
     requires array_length <= 64u64 {
     transition (array_length == 0u64) {
-        true -> FixedArrayIndexCoverage { malformed: false, covered: false },
+        true -> FixedArrayIndexCoverage { malformed: entry_count > 0u64, covered: false },
         false -> fixed_array_indices_cover_extent_step(observed_indices, entry_count, array_length, 0u64, 0u64, 0u64)
     }
 }
@@ -537,7 +537,7 @@ public machine fixed_array_indices_cover_extent_with_scratch(
 ) -> FixedArrayIndexCoverage
     requires entry_count <= observed_indices.length {
     transition (array_length == 0u64) {
-        true -> FixedArrayIndexCoverage { malformed: false, covered: false },
+        true -> FixedArrayIndexCoverage { malformed: entry_count > 0u64, covered: false },
         false -> {
             transition (array_length <= 64u64) {
                 true -> fixed_array_indices_cover_extent_step(observed_indices, entry_count, array_length, 0u64, 0u64, 0u64),
