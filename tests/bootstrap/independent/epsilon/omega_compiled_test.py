@@ -59,8 +59,9 @@ def installed_controls(closure, evaluator):
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
         library = root / "source/library"
-        for name in ("core/defaults/build.omg", "core/types/never.omg", "core/process/process_exit.omg",
-                     "core/process/process_exit_native.omg", "system/process_exit/process_exit.omg"):
+        for name in ("core/defaults/build.omg", "core/types/never.omg", "core/authority/process_authority.omg",
+                     "core/process/process_exit.omg", "core/process/process_exit_native.omg",
+                     "system/arguments/arguments.omg", "system/process_exit/process_exit.omg"):
             dest = library / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes((ROOT / "source/library" / name).read_bytes())
@@ -74,10 +75,11 @@ def installed_controls(closure, evaluator):
         # Only the provider imports the core primitive. The Build selects
         # its implementation without pulling in that private dependency.
         supplier.write_bytes(
-            b'use clock.omg;'
+            b'use clock.omg;use arguments/arguments.omg;'
             b'use {omega}/language/core/process/process_exit.omg as slot;'
             b'use process_exit/process_exit.omg as native;'
             b'machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:"system"};'
+            b'Build::select_provider::<|arguments|::CommandLine,|arguments|::EmptyCommandLine>(builder,alpha_bootstrap);'
             b'Build::select_provider::<|clock|::Clock,|clock|::First>(builder,alpha_bootstrap);'
             b'Build::select_provider::<|slot|::ProcessExit,|native|::NativeProcessExit>(builder,alpha_bootstrap);}')
         driver, image = deploy(entry, root)

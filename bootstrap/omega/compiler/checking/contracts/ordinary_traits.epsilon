@@ -306,7 +306,7 @@ machine OmegaScalarCompiler::check_provider_operation(@mutable self, source: @[u
 machine OmegaScalarCompiler::check_service_member(@mutable self, source: @[u8],
     item: OmegaMachineSyntax, required: OmegaCallableSignatureSyntax) -> i32 {
     transition (required.static_parameter_count == 0) && (required.callback_count == 0) &&
-        (required.predicate_count == 0) && (self.signature_result(source, required) > 0) &&
+        (required.predicate_count <= 1) && (self.signature_result(source, required) > 0) &&
         (self.required_signature_parameters(source, required.first_parameter, required.parameter_count, 0, 1) == 1) {
         true -> clause(0, 0)
         _ -> unsupported(required.name.start)
@@ -358,9 +358,33 @@ machine OmegaScalarCompiler::check_service_member(@mutable self, source: @[u8],
         transition true { true -> restore(effects, self.signature_result(source, required)) }
     }
     machine restore(effects: i32, result: i32) {
+        transition required.predicate_count {
+            0 -> implementation(effects, result, -1)
+            _ -> bound(effects, result, self.operation_length_bound(source, result,
+                self.parser.requirements[required.first_predicate], required.first_parameter, required.parameter_count))
+        }
+    }
+    machine bound(effects: i32, result: i32, slot: i32) {
+        transition slot >= 0 {
+            true -> implementation(effects, result, slot)
+            _ -> unsupported(required.name.start)
+        }
+    }
+    machine implementation(effects: i32, result: i32, slot: i32) {
         transition self.select_construction_unit(source, self.parser.sources.unit_at(item.start)) {
-            1 -> self.check_signature_implementation(source, item, -3, required, effects, result)
+            1 -> compare_bound(effects, result, slot, self.parser.machine_states[self.local_state_row(item.first_state)])
             _ -> 0
+        }
+    }
+    // The ordinary result checker discharges the matched postcondition at
+    // each return. A precondition cannot take its place.
+    machine compare_bound(effects: i32, result: i32, slot: i32, state: OmegaMachineStateSyntax) {
+        transition (state.requirement_count == required.predicate_count) &&
+            ((slot < 0) || ((state.parameter_count > slot) &&
+             (self.operation_length_bound(source, result, self.parser.requirements[state.first_requirement],
+                self.parameter_syntax_row(state.first_parameter), state.parameter_count) == slot))) {
+            true -> self.check_signature_implementation(source, item, -3, required, effects, result)
+            _ -> unsupported(item.start)
         }
     }
     machine unsupported(site: i32) { self.record_incomplete(4, site); return 0; }
@@ -641,7 +665,7 @@ machine OmegaScalarCompiler::check_signature_implementation(@mutable self, sourc
         transition kind > 0 { true -> reject(item.start) _ -> unsupported(item.start) }
     }
     machine conditions(state: OmegaMachineStateSyntax, effects: i32) {
-        transition (state.static_parameter_count == 0) && (state.requirement_count == 0) {
+        transition (state.static_parameter_count == 0) && ((index == -3) || (state.requirement_count == 0)) {
             true -> annotations(item.first_clause, effects, 0)
             _ -> unsupported(item.start)
         }

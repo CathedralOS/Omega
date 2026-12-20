@@ -1687,9 +1687,9 @@ machine OmegaScalarCompiler::resolve_exit_upper_param(
     }
 }
 
-machine OmegaScalarCompiler::resolve_exit_upper_slice(
-    @mutable self, source: @[u8], state_index: i32, expr: i32
-) -> i32 {
+// Return the base name's member index. The owner of the signature
+// resolves it to a parameter slot and checks the carrier and access.
+machine OmegaScalarCompiler::length_parameter_name(@mutable self, source: @[u8], expr: i32) -> i32 {
     let node: OmegaExpressionSyntax = self.parser.expressions[expr];
     transition node.kind {
         OmegaExpressionKind::Path -> path_kind(node)
@@ -1702,12 +1702,23 @@ machine OmegaScalarCompiler::resolve_exit_upper_slice(
         }
     }
     machine check_members(item: OmegaExpressionSyntax) {
-        let len_span: OmegaRelativeSpan = self.parser.members[item.payload0 + 1];
-        transition (item.payload1 == 2) && (item.payload2 == 0) && (item.payload3 == 1) &&
-            (self.span_equals(source, len_span.start, len_span.end, "length") == 1) {
-            true -> check_slot(self.pre_find_param(source, state_index, self.parser.members[item.payload0]))
+        transition (item.payload1 == 2) && (item.payload2 == 0) && (item.payload3 == 1) {
+            true -> field(item.payload0, self.parser.members[item.payload0 + 1])
             _ -> -1
         }
+    }
+    machine field(base: i32, name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "length") { 1 -> base _ -> -1 }
+    }
+}
+
+machine OmegaScalarCompiler::resolve_exit_upper_slice(
+    @mutable self, source: @[u8], state_index: i32, expr: i32
+) -> i32 {
+    let base: i32 = self.length_parameter_name(source, expr);
+    transition base >= 0 {
+        true -> check_slot(self.pre_find_param(source, state_index, self.parser.members[base]))
+        _ -> -1
     }
     machine check_slot(slot: i32) {
         transition (slot >= 0) && (self.immutable_slice_length_cell(state_index, slot, 8, -1) == 1) {
