@@ -499,12 +499,8 @@ public machine test_package_review_transitive_closure_and_direct_retention()
     mutable checked: |facade|::CheckedPackageSource;
     checked.has_subject = true;
     checked.subject = root_pkg;
-    checked.declarations_id = 42u64;
-    checked.published_artifact_id = 55u64;
     checked.artifact_producer_trusted = true;
     checked.independent_packages_valid = true;
-    checked.direct_supplier_count = 1u64;
-    checked.direct_suppliers[0u64] = direct_pkg;
     checked.emits_component_description = true;
 
     mutable desc_direct: |facade|::ExportedComponentDescription;
@@ -513,8 +509,8 @@ public machine test_package_review_transitive_closure_and_direct_retention()
     desc_direct.actual_subject = subject_digest;
     desc_direct.schema_version = |facade|::COMPONENT_DESCRIPTION_SCHEMA_V3;
     desc_direct.verification_valid = true;
-    desc_direct.independent_supplier_count = 1u64;
-    desc_direct.independent_suppliers[0u64] = transitive_pkg;
+    desc_direct.independent_supplier_count = 2u64;
+    desc_direct.independent_supplier_start = 0u64;
     desc_direct.assumption_offset = 0u64;
     desc_direct.assumption_count = 1u64;
 
@@ -524,7 +520,8 @@ public machine test_package_review_transitive_closure_and_direct_retention()
     desc_transitive.actual_subject = subject_digest;
     desc_transitive.schema_version = |facade|::COMPONENT_DESCRIPTION_SCHEMA_V3;
     desc_transitive.verification_valid = true;
-    desc_transitive.independent_supplier_count = 0u64;
+    desc_transitive.independent_supplier_count = 1u64;
+    desc_transitive.independent_supplier_start = 1u64;
     desc_transitive.assumption_offset = 1u64;
     desc_transitive.assumption_count = 1u64;
 
@@ -544,20 +541,112 @@ public machine test_package_review_transitive_closure_and_direct_retention()
         }
     ];
 
-    mutable reviewed: |facade|::ReviewedPackageProviders;
-    |facade|::review_package_providers(checked, root_pkg, descriptions[0u64..2u64], assumption_pool[0u64..2u64], 88u64, @mutable reviewed);
-    require_true(reviewed.ok);
-    // Consent covers the full transitive closure (both direct and transitive assumptions)
-    require_true(reviewed.component_assumptions.row_count == 2u64);
-    // Only immediate direct supplier is retained for provider slots
-    require_true(reviewed.direct_imported_count == 1u64);
-    require_true(|consent|::digest32_equals(reviewed.direct_imported[0u64].package_identity, direct_pkg));
-    require_true(reviewed.has_component_description);
+    // A self-edge and a cycle through another package need only one pending slot.
+    let suppliers: [|consent|::Digest32; 2] = [transitive_pkg, direct_pkg];
+    mutable pending: [|consent|::Digest32; 1];
+    mutable imported: [|facade|::ImportedPackageEntry; 2];
+    mutable gathered: [|consent|::ComponentAssumptionInput; 2];
+    mutable direct_out: [|facade|::ImportedPackageEntry; 2];
+    mutable assumptions: [|consent|::PackagePolicyComponentAssumption; 2];
+    mutable selected: [|consent|::Digest32; 2];
+    let independent: |facade|::SideTableProviderSelectionRow = |facade|::SideTableProviderSelectionRow {
+        target_profile_id: 1,
+        is_independent_composition: true,
+        has_provider_package: true,
+        provider_package: direct_pkg
+    };
+    let selections: [|facade|::SideTableProviderSelectionRow; 4] = [
+        independent,
+        independent,
+        |facade|::SideTableProviderSelectionRow { target_profile_id: 1, is_independent_composition: false, .. },
+        |facade|::SideTableProviderSelectionRow { target_profile_id: 2, is_independent_composition: true, .. }
+    ];
+    let reviewed: |facade|::ReviewedPackageProviders = |facade|::review_package_providers_via_side_tables(
+        checked,
+        @selections[..],
+        1,
+        root_pkg,
+        @descriptions[..],
+        @suppliers[..],
+        @assumption_pool[..],
+        88,
+        @mutable selected[..],
+        @mutable pending[..],
+        @mutable imported[..],
+        @mutable gathered[..],
+        @mutable direct_out[..],
+        @mutable assumptions[..]
+    );
+    require_true(reviewed.ok && reviewed.has_component_description && reviewed.provider_selection_id == 88);
+    require_true(reviewed.direct_imported_count == 1 && reviewed.component_assumption_count == 2);
+    require_true(|consent|::digest32_equals(direct_out[0].package_identity, direct_pkg));
+    require_true(assumptions[0].assumption_id == 1 && assumptions[1].assumption_id == 2);
 
-    // Subject mismatch must fail with CompilerOrchestrationFailed
     let wrong_root: |consent|::Digest32 = |consent|::digest32_filled(99u8);
-    |facade|::review_package_providers(checked, wrong_root, descriptions[0u64..2u64], assumption_pool[0u64..2u64], 88u64, @mutable reviewed);
-    require_true(!reviewed.ok && reviewed.diagnostic.refusal_kind == |outcome|::REFUSAL_KIND_DRIVER_COMPILER_ORCHESTRATION_FAILED);
+    let wrong: |facade|::ReviewedPackageProviders = |facade|::review_package_providers(
+        checked,
+        @suppliers[..],
+        wrong_root,
+        @descriptions[..],
+        @suppliers[..],
+        @assumption_pool[..],
+        88,
+        @mutable selected[..],
+        @mutable imported[..],
+        @mutable gathered[..],
+        @mutable direct_out[..],
+        @mutable assumptions[..]
+    );
+    require_true(!wrong.ok && wrong.diagnostic.message_code == |facade|::COMPILER_ERROR_SUBJECT_MISMATCH);
+    let reversed: |facade|::ReviewedPackageProviders = |facade|::review_package_providers(
+        checked,
+        @suppliers[..],
+        root_pkg,
+        @descriptions[..],
+        @suppliers[..],
+        @assumption_pool[..],
+        88,
+        @mutable selected[..],
+        @mutable imported[..],
+        @mutable gathered[..],
+        @mutable direct_out[..],
+        @mutable assumptions[..]
+    );
+    require_true(reversed.ok && reversed.direct_imported_count == 2);
+    require_true(|consent|::digest32_equals(direct_out[0].package_identity, direct_pkg));
+    require_true(|consent|::digest32_equals(direct_out[1].package_identity, transitive_pkg));
+    // The catalog describes two edges. A truncated supplier pool must fail.
+    let invalid_span: |facade|::ReviewedPackageProviders = |facade|::review_package_providers(
+        checked,
+        @suppliers[..],
+        root_pkg,
+        @descriptions[..],
+        @suppliers[..1],
+        @assumption_pool[..],
+        88,
+        @mutable selected[..],
+        @mutable imported[..],
+        @mutable gathered[..],
+        @mutable direct_out[..],
+        @mutable assumptions[..]
+    );
+    require_true(!invalid_span.ok && invalid_span.diagnostic.message_code == |facade|::COMPILER_ERROR_COMPONENT_VERIFICATION_FAILED);
+    checked.artifact_producer_trusted = false;
+    let untrusted: |facade|::ReviewedPackageProviders = |facade|::review_package_providers(
+        checked,
+        @suppliers[..],
+        root_pkg,
+        @descriptions[..],
+        @suppliers[..],
+        @assumption_pool[..],
+        88,
+        @mutable selected[..],
+        @mutable imported[..],
+        @mutable gathered[..],
+        @mutable direct_out[..],
+        @mutable assumptions[..]
+    );
+    require_true(!untrusted.ok && untrusted.diagnostic.message_code == |facade|::COMPILER_ERROR_PRODUCER_AUTHORIZATION_FAILED);
 }
 
 public machine test_source_free_runtime_consent_and_verify_entry()
@@ -770,137 +859,6 @@ public machine test_source_free_runtime_consent_and_verify_entry()
         @text_pool[..]
     );
     require_true(!verified_invalid_assumption.ok && verified_invalid_assumption.diagnostic.message_code == |consent|::CONSENT_ERROR_INVALID_COMPONENT_ASSUMPTION);
-}
-
-public machine test_side_table_package_review()
-    satisfies CompilerFacadeTests::run
-    crashes? Trap {
-    let root_package: |consent|::Digest32 = |consent|::digest32_filled(1u8);
-    let direct_package: |consent|::Digest32 = |consent|::digest32_filled(2u8);
-    let transitive_package: |consent|::Digest32 = |consent|::digest32_filled(3u8);
-    let subject_digest: |consent|::Digest32 = |consent|::digest32_filled(9u8);
-
-    mutable source_summary: |facade|::SideTableStageSourceSummary;
-    source_summary.has_subject = true;
-    source_summary.subject = root_package;
-    source_summary.product_stage_eligible = true;
-    source_summary.compile_ok = true;
-    source_summary.compile_error = |outcome|::diagnostic_note(|facade|::COMPILER_OK);
-    source_summary.accepted_summary_id = 301u64;
-    source_summary.published_artifact_id = 302u64;
-    source_summary.runtime_declarations_id = 303u64;
-    source_summary.artifact_producer_trusted = true;
-    source_summary.external_provider_count = 0u64;
-    source_summary.unsafe_service_count = 0u64;
-    source_summary.has_reach_policy_edges = false;
-    source_summary.emits_component_description = true;
-    source_summary.provider_work_count = 2u64;
-    source_summary.provider_work[0u64] = |facade|::SideTableProviderWorkRow {
-        target_profile_id: 1u64,
-        work_kind: |facade|::SIDE_TABLE_PROVIDER_WORK_READY
-    };
-    source_summary.provider_work[1u64] = |facade|::SideTableProviderWorkRow {
-        target_profile_id: 2u64,
-        work_kind: |facade|::SIDE_TABLE_PROVIDER_WORK_PREPARE_LAYOUTS
-    };
-    // Duplicate independent selection on target 1 + non-independent selection + other target selection
-    source_summary.provider_selection_count = 4u64;
-    source_summary.provider_selections[0u64] = |facade|::SideTableProviderSelectionRow {
-        target_profile_id: 1u64,
-        is_independent_composition: true,
-        has_provider_package: true,
-        provider_package: direct_package
-    };
-    source_summary.provider_selections[1u64] = |facade|::SideTableProviderSelectionRow {
-        target_profile_id: 1u64,
-        is_independent_composition: true,
-        has_provider_package: true,
-        provider_package: direct_package
-    };
-    source_summary.provider_selections[2u64] = |facade|::SideTableProviderSelectionRow {
-        target_profile_id: 1u64,
-        is_independent_composition: false,
-        has_provider_package: false,
-        provider_package: |consent|::digest32_zero()
-    };
-    source_summary.provider_selections[3u64] = |facade|::SideTableProviderSelectionRow {
-        target_profile_id: 2u64,
-        is_independent_composition: true,
-        has_provider_package: false,
-        provider_package: |consent|::digest32_zero()
-    };
-
-    mutable direct_description: |facade|::ExportedComponentDescription;
-    direct_description.package_identity = direct_package;
-    direct_description.expected_subject = subject_digest;
-    direct_description.actual_subject = subject_digest;
-    direct_description.schema_version = |facade|::COMPONENT_DESCRIPTION_SCHEMA_V3;
-    direct_description.verification_valid = true;
-    direct_description.independent_supplier_count = 1u64;
-    direct_description.independent_suppliers[0u64] = transitive_package;
-    direct_description.assumption_offset = 0u64;
-    direct_description.assumption_count = 1u64;
-
-    mutable transitive_description: |facade|::ExportedComponentDescription;
-    transitive_description.package_identity = transitive_package;
-    transitive_description.expected_subject = subject_digest;
-    transitive_description.actual_subject = subject_digest;
-    transitive_description.schema_version = |facade|::COMPONENT_DESCRIPTION_SCHEMA_V3;
-    transitive_description.verification_valid = true;
-    transitive_description.independent_supplier_count = 0u64;
-    transitive_description.assumption_offset = 1u64;
-    transitive_description.assumption_count = 1u64;
-
-    let descriptions: [|facade|::ExportedComponentDescription; 2] = [direct_description, transitive_description];
-    let assumption_pool: [|consent|::ComponentAssumptionInput; 2] = [
-        |consent|::ComponentAssumptionInput {
-            component: direct_package,
-            assumption_id: 1u64,
-            bound_rows_hash: 100u64,
-            valid: true
-        },
-        |consent|::ComponentAssumptionInput {
-            component: transitive_package,
-            assumption_id: 2u64,
-            bound_rows_hash: 200u64,
-            valid: true
-        }
-    ];
-
-    mutable reviewed: |facade|::SideTableReviewedPackage;
-    |facade|::review_package_via_side_tables(@source_summary, 1u64, root_package, @descriptions[..], @assumption_pool[..], 88u64, @mutable reviewed);
-    require_true(reviewed.ok && reviewed.checked.ok);
-    require_true(|facade|::side_table_psi_has_no_external_providers(@reviewed.checked));
-    require_true(|facade|::side_table_provider_work_ready(@reviewed.checked, 1u64));
-    require_true(!|facade|::side_table_provider_work_ready(@reviewed.checked, 2u64));
-    require_true(reviewed.component_assumptions.row_count == 2u64);
-    require_true(reviewed.direct_imported_count == 1u64);
-    require_true(|consent|::digest32_equals(reviewed.direct_imported[0u64].package_identity, direct_package));
-
-    // Negative twin 1: independent supplier without package owner on target 2 fails closed
-    mutable missing_owner_providers: |facade|::ReviewedPackageProviders;
-    |facade|::review_package_providers_via_side_tables(
-        @reviewed.checked,
-        2u64,
-        root_package,
-        @descriptions[..],
-        @assumption_pool[..],
-        88u64,
-        @mutable missing_owner_providers
-    );
-    require_true(!missing_owner_providers.ok && missing_owner_providers.diagnostic.message_code == |facade|::COMPILER_ERROR_SUPPLIER_REQUIRES_PACKAGE_OWNER);
-
-    // Negative twin 2: ineligible side-table source fails closed before compilation
-    mutable ineligible_source: |facade|::SideTableStageSourceSummary = source_summary;
-    ineligible_source.product_stage_eligible = false;
-    mutable ineligible_checked: |facade|::SideTableCheckedPackageSource;
-    |facade|::review_package_source_via_side_tables(@ineligible_source, root_package, @mutable ineligible_checked);
-    require_true(!ineligible_checked.ok && ineligible_checked.diagnostic.message_code == |facade|::COMPILER_ERROR_SIDE_TABLE_SOURCE_INELIGIBLE);
-
-    // Negative twin 3: subject mismatch fails closed
-    let wrong_root: |consent|::Digest32 = |consent|::digest32_filled(77u8);
-    |facade|::review_package_source_via_side_tables(@source_summary, wrong_root, @mutable ineligible_checked);
-    require_true(!ineligible_checked.ok && ineligible_checked.diagnostic.message_code == |facade|::COMPILER_ERROR_SUBJECT_MISMATCH);
 }
 
 public machine test_facade_psi_synchronization_and_calling_policy_wiring()
@@ -1976,7 +1934,7 @@ public machine test_live_cli_facade_stage_target_and_driver_wiring()
 
 machine fill_unbounded_facade_review_graph(
     idx: u64,
-    descriptions: @mutable [|facade|::ExportedComponentDescriptionSlice],
+    descriptions: @mutable [|facade|::ExportedComponentDescription],
     supplier_pool: @mutable [|consent|::Digest32],
     assumption_pool: @mutable [|consent|::ComponentAssumptionInput],
     selections: @mutable [|facade|::SideTableProviderSelectionRow]
@@ -1996,7 +1954,7 @@ machine fill_unbounded_facade_review_graph(
             };
             match idx < 20u64 {
                 true -> {
-                    descriptions[idx] = |facade|::ExportedComponentDescriptionSlice {
+                    descriptions[idx] = |facade|::ExportedComponentDescription {
                         package_identity: pkg,
                         expected_subject: subj,
                         actual_subject: subj,
@@ -2012,7 +1970,7 @@ machine fill_unbounded_facade_review_graph(
                     let edge_slot: u64 = idx - 20u64;
                     let child_pkg: |consent|::Digest32 = |consent|::digest32_filled((edge_slot + 1u64) as u8);
                     supplier_pool[edge_slot] = child_pkg;
-                    descriptions[idx] = |facade|::ExportedComponentDescriptionSlice {
+                    descriptions[idx] = |facade|::ExportedComponentDescription {
                         package_identity: pkg,
                         expected_subject: subj,
                         actual_subject: subj,
@@ -2041,18 +1999,16 @@ machine fill_unbounded_facade_review_graph(
 public machine test_unbounded_csr_provider_review_and_runtime_consent_over_32()
     satisfies CompilerFacadeTests::run
     crashes? Trap {
-    mutable descriptions: [|facade|::ExportedComponentDescriptionSlice; 40];
+    mutable descriptions: [|facade|::ExportedComponentDescription; 40];
     mutable supplier_pool: [|consent|::Digest32; 20];
     mutable assumption_pool: [|consent|::ComponentAssumptionInput; 40];
     mutable selections: [|facade|::SideTableProviderSelectionRow; 20];
     fill_unbounded_facade_review_graph(0u64, @mutable descriptions[..], @mutable supplier_pool[..], @mutable assumption_pool[..], @mutable selections[..]);
 
     let root_pkg: |consent|::Digest32 = |consent|::digest32_filled(250u8);
-    let checked_hdr: |facade|::CheckedPackageSourceHeader = |facade|::CheckedPackageSourceHeader {
+    let checked_hdr: |facade|::CheckedPackageSource = |facade|::CheckedPackageSource {
         has_subject: true,
         subject: root_pkg,
-        declarations_id: 77u64,
-        published_artifact_id: 88u64,
         artifact_producer_trusted: true,
         independent_packages_valid: true,
         emits_component_description: true
@@ -2066,7 +2022,7 @@ public machine test_unbounded_csr_provider_review_and_runtime_consent_over_32()
     mutable assumptions_out: [|consent|::PackagePolicyComponentAssumption; 40];
 
     // 1. Positive twin: 20 direct suppliers (> 16 cap), 40 transitive packages & 40 assumptions (> 32 cap).
-    let ok_res: |facade|::ReviewedPackageProvidersSummary = |entrypoints|::review_package_providers_via_side_tables_csr(
+    let ok_res: |facade|::ReviewedPackageProviders = |facade|::review_package_providers_via_side_tables(
         checked_hdr,
         @selections[..],
         2u64,
@@ -2089,7 +2045,7 @@ public machine test_unbounded_csr_provider_review_and_runtime_consent_over_32()
     ));
 
     // 2. Negative twin: undersized imported_scratch fails closed with WORKLIST_CAPACITY_EXCEEDED.
-    let small_res: |facade|::ReviewedPackageProvidersSummary = |entrypoints|::review_package_providers_via_side_tables_csr(
+    let small_res: |facade|::ReviewedPackageProviders = |facade|::review_package_providers_via_side_tables(
         checked_hdr,
         @selections[..],
         2u64,
@@ -2109,7 +2065,7 @@ public machine test_unbounded_csr_provider_review_and_runtime_consent_over_32()
 
     // 3. Negative twin: independent selection missing package owner fails closed.
     selections[5u64].has_provider_package = false;
-    let no_owner_res: |facade|::ReviewedPackageProvidersSummary = |entrypoints|::review_package_providers_via_side_tables_csr(
+    let no_owner_res: |facade|::ReviewedPackageProviders = |facade|::review_package_providers_via_side_tables(
         checked_hdr,
         @selections[..],
         2u64,
@@ -2201,8 +2157,8 @@ public machine test_unbounded_csr_provider_review_and_runtime_consent_over_32()
 
 machine fill_sorted_and_reversed_catalog(
     idx: u64,
-    sorted_desc: @mutable [|facade|::ExportedComponentDescriptionSlice],
-    rev_desc: @mutable [|facade|::ExportedComponentDescriptionSlice],
+    sorted_desc: @mutable [|facade|::ExportedComponentDescription],
+    rev_desc: @mutable [|facade|::ExportedComponentDescription],
     sup_pool: @mutable [|consent|::Digest32],
     assump_pool: @mutable [|consent|::ComponentAssumptionInput]
 )
@@ -2223,9 +2179,9 @@ machine fill_sorted_and_reversed_catalog(
             // Nodes 0..15: leaves
             // Nodes 16..31: depend on (idx - 16) (monotone strictly smaller -> descending fast path)
             // Nodes 32..47: depend on (idx - 16) AND shared node 0 (diamond duplicate -> exercises re-sort + dedup)
-            let desc: |facade|::ExportedComponentDescriptionSlice = match idx < 16u64 {
+            let desc: |facade|::ExportedComponentDescription = match idx < 16u64 {
                 true ->
-                    |facade|::ExportedComponentDescriptionSlice {
+                    |facade|::ExportedComponentDescription {
                         package_identity: pkg,
                         expected_subject: subj,
                         actual_subject: subj,
@@ -2241,7 +2197,7 @@ machine fill_sorted_and_reversed_catalog(
                         true -> {
                             let e: u64 = idx - 16u64;
                             sup_pool[e] = |consent|::digest32_filled((e + 1u64) as u8);
-                            |facade|::ExportedComponentDescriptionSlice {
+                            |facade|::ExportedComponentDescription {
                                 package_identity: pkg,
                                 expected_subject: subj,
                                 actual_subject: subj,
@@ -2257,7 +2213,7 @@ machine fill_sorted_and_reversed_catalog(
                             let base: u64 = 16u64 + (idx - 32u64) * 2u64;
                             sup_pool[base] = |consent|::digest32_filled((idx - 16u64 + 1u64) as u8);
                             sup_pool[base + 1u64] = |consent|::digest32_filled(1u8);
-                            |facade|::ExportedComponentDescriptionSlice {
+                            |facade|::ExportedComponentDescription {
                                 package_identity: pkg,
                                 expected_subject: subj,
                                 actual_subject: subj,
@@ -2296,8 +2252,8 @@ machine fill_direct_16(
 public machine test_csr_sorted_bsearch_and_unsorted_fallback_twins()
     satisfies CompilerFacadeTests::run
     crashes? Trap {
-    mutable sorted_desc: [|facade|::ExportedComponentDescriptionSlice; 48];
-    mutable rev_desc: [|facade|::ExportedComponentDescriptionSlice; 49];
+    mutable sorted_desc: [|facade|::ExportedComponentDescription; 48];
+    mutable rev_desc: [|facade|::ExportedComponentDescription; 49];
     mutable sup_pool: [|consent|::Digest32; 48];
     mutable assump_pool: [|consent|::ComponentAssumptionInput; 48];
     fill_sorted_and_reversed_catalog(0u64, @mutable sorted_desc[..], @mutable rev_desc[..], @mutable sup_pool[..], @mutable assump_pool[..]);
@@ -2309,11 +2265,9 @@ public machine test_csr_sorted_bsearch_and_unsorted_fallback_twins()
     fill_direct_16(0u64, @mutable direct_16[..]);
 
     let root_pkg: |consent|::Digest32 = |consent|::digest32_filled(251u8);
-    let checked_hdr: |facade|::CheckedPackageSourceHeader = |facade|::CheckedPackageSourceHeader {
+    let checked_hdr: |facade|::CheckedPackageSource = |facade|::CheckedPackageSource {
         has_subject: true,
         subject: root_pkg,
-        declarations_id: 11u64,
-        published_artifact_id: 22u64,
         artifact_producer_trusted: true,
         independent_packages_valid: true,
         emits_component_description: true
@@ -2326,7 +2280,7 @@ public machine test_csr_sorted_bsearch_and_unsorted_fallback_twins()
     mutable assumptions_out: [|consent|::PackagePolicyComponentAssumption; 48];
 
     // 1. Positive twin: strictly sorted catalog uses O(log C) binary search and resolves all 48 packages.
-    let sorted_res: |facade|::ReviewedPackageProvidersSummary = |entrypoints|::review_package_providers_csr(
+    let sorted_res: |facade|::ReviewedPackageProviders = |facade|::review_package_providers(
         checked_hdr,
         @direct_16[..],
         root_pkg,
@@ -2344,12 +2298,12 @@ public machine test_csr_sorted_bsearch_and_unsorted_fallback_twins()
         direct_out[0u64].package_identity,
         |consent|::digest32_filled(33u8)
     ) && |consent|::digest32_equals(direct_out[15u64].package_identity, |consent|::digest32_filled(48u8)));
-    let pkg_hit: |facade|::PackageSearchResult = |entrypoints|::search_imported_package_slice(@direct_out[..], 16u64, |consent|::digest32_filled(48u8));
-    let pkg_miss: |facade|::PackageSearchResult = |entrypoints|::search_imported_package_slice(@direct_out[..], 16u64, |consent|::digest32_filled(200u8));
+    let pkg_hit: |facade|::PackageSearchResult = |facade|::search_imported_package(@direct_out[..], |consent|::digest32_filled(48u8));
+    let pkg_miss: |facade|::PackageSearchResult = |facade|::search_imported_package(@direct_out[..], |consent|::digest32_filled(200u8));
     require_true(pkg_hit.found && pkg_hit.slot_index == 15u64 && !pkg_miss.found);
 
     // 2. Positive twin: reversed catalog with trailing invalid duplicate uses linear fallback and preserves first-match semantics.
-    let rev_res: |facade|::ReviewedPackageProvidersSummary = |entrypoints|::review_package_providers_csr(
+    let rev_res: |facade|::ReviewedPackageProviders = |facade|::review_package_providers(
         checked_hdr,
         @direct_16[..],
         root_pkg,
@@ -2367,7 +2321,7 @@ public machine test_csr_sorted_bsearch_and_unsorted_fallback_twins()
 
     // 3. Negative twin: missing package fails closed in both sorted binary search and unsorted linear fallback.
     let missing_direct: [|consent|::Digest32; 1] = [|consent|::digest32_filled(200u8)];
-    let sorted_miss: |facade|::ReviewedPackageProvidersSummary = |entrypoints|::review_package_providers_csr(
+    let sorted_miss: |facade|::ReviewedPackageProviders = |facade|::review_package_providers(
         checked_hdr,
         @missing_direct[..],
         root_pkg,
@@ -2383,7 +2337,7 @@ public machine test_csr_sorted_bsearch_and_unsorted_fallback_twins()
     );
     require_true(!sorted_miss.ok && sorted_miss.diagnostic.message_code == |facade|::COMPILER_ERROR_MISSING_EXPORTED_DESCRIPTION);
 
-    let rev_miss: |facade|::ReviewedPackageProvidersSummary = |entrypoints|::review_package_providers_csr(
+    let rev_miss: |facade|::ReviewedPackageProviders = |facade|::review_package_providers(
         checked_hdr,
         @missing_direct[..],
         root_pkg,
