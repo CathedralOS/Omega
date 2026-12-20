@@ -112,8 +112,32 @@ public machine validate_move_field_qualifications(
     }
 }
 
+machine all_matching_owners_restorable_slice(
+    owners: @[EnclosingOwner],
+    owner_index: u64,
+    owner_count: u64,
+    hole_identity: u64
+) -> bool
+    requires owner_count <= owners.length
+    requires owner_index <= owner_count
+    terminates by owner_count - owner_index {
+    transition (owner_index >= owner_count) {
+        true -> true,
+        false -> {
+            let owner: EnclosingOwner = owners[owner_index];
+            let matches_hole: bool = owner.present && owner.opaque_identity == hole_identity && owner.is_prefix_of_hole;
+            transition (matches_hole && !owner.restorable) {
+                true -> false,
+                false -> all_matching_owners_restorable_slice(owners, owner_index + 1u64, owner_count, hole_identity)
+            }
+        }
+    }
+}
+
 // Mirrors `execute_store_structural_field` enclosing-membership repair:
-// skips the entire call-stack/owner scan when `is_aggregate_view == true`.
+// skips the entire call-stack/owner scan when `is_aggregate_view == true`,
+// and preflights restorability across all matching owners so a rejected store
+// never partially mutates earlier owners.
 public machine repair_enclosing_memberships(
     owners: [EnclosingOwner; 8],
     owner_count: u64,
@@ -139,8 +163,18 @@ public machine repair_enclosing_memberships(
             transition is_aggregate_view {
                 true -> repair,
                 false -> {
-                    repair_owners_loop(@mutable repair, 0u64, owner_count, hole_identity, new_whole_mask, new_proj_mask);
-                    repair
+                    transition all_matching_owners_restorable_slice(@owners[..], 0u64, owner_count, hole_identity) {
+                        false -> MembershipRepairResult {
+                                status: MUT_MEMBERSHIP_MISMATCH,
+                                owners: owners,
+                                repaired_count: 0u64,
+                                skipped_aggregate_scan: false
+                            },
+                        true -> {
+                            repair_owners_loop(@mutable repair, 0u64, owner_count, hole_identity, new_whole_mask, new_proj_mask);
+                            repair
+                        }
+                    }
                 }
             }
         }
@@ -321,7 +355,16 @@ public machine repair_enclosing_memberships_slice(
                         repaired_count: 0u64,
                         skipped_aggregate_scan: true
                     },
-                false -> repair_owners_slice_loop(owners, 0u64, owner_count, hole_identity, new_whole_mask, new_proj_mask, 0u64)
+                false -> {
+                    transition (all_matching_owners_restorable_slice(@owners[..], 0u64, owner_count, hole_identity)) {
+                        false -> MembershipRepairSliceOutcome {
+                                status: MUT_MEMBERSHIP_MISMATCH,
+                                repaired_count: 0u64,
+                                skipped_aggregate_scan: false
+                            },
+                        true -> repair_owners_slice_loop(owners, 0u64, owner_count, hole_identity, new_whole_mask, new_proj_mask, 0u64)
+                    }
+                }
             }
         }
     }
