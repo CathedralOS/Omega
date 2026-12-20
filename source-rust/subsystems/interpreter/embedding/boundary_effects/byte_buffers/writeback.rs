@@ -64,6 +64,18 @@ pub(crate) struct BoundaryByteBufferBinding {
     source: ByteSequenceBinding,
 }
 
+fn checked_writeback_range(
+    offset: usize,
+    length: usize,
+    backing_length: usize,
+) -> Result<std::ops::Range<usize>, TerminalInterpretError> {
+    let end = offset.checked_add(length).ok_or(malformed())?;
+    if end > backing_length {
+        return Err(malformed());
+    }
+    Ok(offset..end)
+}
+
 impl BoundaryByteBufferBinding {
     pub(crate) fn capture(
         execution: &TerminalExecution,
@@ -207,8 +219,19 @@ impl BoundaryByteBufferBinding {
         buffer: TerminalBoundaryByteBuffer,
     ) -> Result<(), TerminalInterpretError> {
         match self.source {
-            ByteSequenceBinding::MutableArray { array, offset, .. } => {
+            ByteSequenceBinding::MutableArray {
+                array,
+                offset,
+                length,
+                ..
+            } => {
                 let start = usize::try_from(offset).map_err(|_| malformed())?;
+                let expected_length = usize::try_from(length).map_err(|_| malformed())?;
+                if buffer.bytes().len() != expected_length {
+                    return Err(malformed());
+                }
+                let backing_length = execution.stored_byte_array_length(&array)?;
+                let _ = checked_writeback_range(start, buffer.bytes().len(), backing_length)?;
                 for (byte_offset, byte) in buffer.bytes().iter().copied().enumerate() {
                     execution.stored_byte_array_write(
                         &array,
@@ -243,7 +266,8 @@ impl BoundaryByteBufferBinding {
                         .bytes_mut()
                         .write()
                         .map_err(TerminalInterpretError::ResidentStorage)?;
-                    let target = guard.get_mut(offset..offset + length).ok_or(malformed())?;
+                    let range = checked_writeback_range(offset, length, guard.len())?;
+                    let target = guard.get_mut(range).ok_or(malformed())?;
                     target.copy_from_slice(buffer.bytes());
                 } else if !buffer.bytes().is_empty() {
                     return Err(malformed());
@@ -254,5 +278,24 @@ impl BoundaryByteBufferBinding {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writeback_range_rejects_overflow_and_backing_overrun() {
+        assert_eq!(checked_writeback_range(2, 4, 6), Ok(2..6));
+        assert_eq!(checked_writeback_range(6, 0, 6), Ok(6..6));
+        assert!(matches!(
+            checked_writeback_range(usize::MAX, 1, usize::MAX),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+        assert!(matches!(
+            checked_writeback_range(4, 3, 6),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
     }
 }

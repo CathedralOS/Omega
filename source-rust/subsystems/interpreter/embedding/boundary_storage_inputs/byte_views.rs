@@ -175,6 +175,11 @@ impl BoundaryStorageInputs {
                 return Err(malformed());
             }
             if let Some(array) = binding.array_window()? {
+                if buffer.access == StructuralAccess::SharedBorrow
+                    && binding.original.bytes().len() != array.length
+                {
+                    return Err(malformed());
+                }
                 let end = array.offset.checked_add(array.length).ok_or(malformed())?;
                 let mut mutable_storage =
                     (buffer.access == StructuralAccess::MutableBorrow).then(|| PrimitiveStorage {
@@ -186,10 +191,13 @@ impl BoundaryStorageInputs {
                     });
                 for (relative, index) in (array.offset..end).enumerate() {
                     let current = execution.stored_byte_array_read(&array.array, index)?;
-                    if buffer.access == StructuralAccess::SharedBorrow
-                        && current != binding.original.bytes()[relative]
-                    {
-                        return Err(malformed());
+                    if buffer.access == StructuralAccess::SharedBorrow {
+                        validate_shared_array_snapshot(
+                            binding.original.bytes(),
+                            array.length,
+                            relative,
+                            current,
+                        )?;
                     }
                     if let Some(storage) = mutable_storage.as_mut() {
                         if let PrimitiveStorageEndpoint::ArrayElement {
@@ -338,5 +346,40 @@ impl BoundaryByteViewBinding {
             | ByteSequenceBinding::MutableField { .. }
             | ByteSequenceBinding::MutableOwner { .. } => Err(malformed()),
         }
+    }
+}
+
+fn validate_shared_array_snapshot(
+    expected: &[u8],
+    window_length: usize,
+    relative: usize,
+    current: u8,
+) -> Result<(), TerminalInterpretError> {
+    if expected.len() != window_length || expected.get(relative) != Some(&current) {
+        return Err(malformed());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_array_snapshot_validation_rejects_length_mismatch_without_panicking() {
+        assert!(validate_shared_array_snapshot(&[10, 20], 2, 0, 10).is_ok());
+        assert!(validate_shared_array_snapshot(&[10, 20], 2, 1, 20).is_ok());
+        assert!(matches!(
+            validate_shared_array_snapshot(&[10, 20], 2, 1, 99),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+        assert!(matches!(
+            validate_shared_array_snapshot(&[10], 2, 1, 20),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+        assert!(matches!(
+            validate_shared_array_snapshot(&[10, 20, 30], 2, 0, 10),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
     }
 }
