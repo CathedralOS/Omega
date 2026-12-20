@@ -123,8 +123,7 @@ public machine read(
 
 machine flush(
     input: @mutable Input
-)
-    terminates? {
+) {
     transition input.active && input.count < 19 {
         true -> store(input),
         false -> other(input)
@@ -133,8 +132,7 @@ machine flush(
     machine store(
         input: @mutable Input
     )
-        requires input.count < 19
-        terminates? {
+        requires input.count < 19 {
         input.values[input.count] = input.number;
         input.count = input.count + 1;
         input.number = 0 as + |numeric_policy|::Wrapping;
@@ -143,8 +141,7 @@ machine flush(
 
     machine other(
         input: @mutable Input
-    )
-        terminates? {
+    ) {
         transition input.active {
             true -> invalid(input),
             false -> done()

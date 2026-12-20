@@ -65,7 +65,7 @@ public ActualMixProvider satisfies MixProvider {
         double_b: f64,
         single_b: f32
     ) -> u64 in |numeric_policy|::Wrapping {
-        let int_mix: u64 in |numeric_policy|::Wrapping = (wide_a * 3u64) + (wide_b * 5u64) + ((narrow_a as u64 + |numeric_policy|::Wrapping) * 11u64) + ((narrow_b as u64 + |numeric_policy|::Wrapping) * 13u64);
+        let int_mix: u64 in |numeric_policy|::Wrapping = (wide_a * 3u64) + (wide_b * 5u64) + (((narrow_a as - |numeric_policy|::Wrapping) as u64 + |numeric_policy|::Wrapping) * 11u64) + (((narrow_b as - |numeric_policy|::Wrapping) as u64 + |numeric_policy|::Wrapping) * 13u64);
         let signed_diff: i64 in |numeric_policy|::Wrapping = (signed_a * 7) - (signed_b * 3);
         let signed_part: u64 in |numeric_policy|::Wrapping = signed_to_u64(signed_diff);
         let float_part_a: u64 in |numeric_policy|::Wrapping = float_bucket(double_a, single_a);
@@ -77,7 +77,7 @@ public ActualMixProvider satisfies MixProvider {
         value: i64 in |numeric_policy|::Wrapping
     ) -> u64 in |numeric_policy|::Wrapping {
         transition value >= 0 {
-            true -> value as u64 + |numeric_policy|::Wrapping,
+            true -> (value as - |numeric_policy|::Wrapping) as u64 + |numeric_policy|::Wrapping,
             false -> negative_to_u64(value)
         }
     }
@@ -313,7 +313,7 @@ machine write_hex_u64(
 )
     reaches |process_authority|::StandardOutput {
     mutable digits: [u8; 16];
-    let raw: u64 = value as u64;
+    let raw: u64 = value as - |numeric_policy|::Wrapping;
     fill_digits(@mutable digits, raw, 0u64);
     |console|::Console::write(@digits[..]);
 
