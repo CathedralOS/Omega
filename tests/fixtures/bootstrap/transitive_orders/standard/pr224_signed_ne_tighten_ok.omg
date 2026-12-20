@@ -1,0 +1,25 @@
+machine abs_minus_one_i64(d: i64) -> i64
+    requires d != 0i64 && d > -9223372036854775807i64
+    ensures result >= 0i64 {
+    match d < 0i64 {
+        true -> (0i64 - d) - 1i64,
+        _ -> d - 1i64
+    }
+}
+
+machine neg_minus_one_i64(d: i64) -> i64
+    requires d != 0i64 && d <= 0i64 && d > -9223372036854775807i64
+    ensures result <= -1i64 {
+    d
+}
+
+public machine main() -> u8 {
+    match abs_minus_one_i64(43i64) == 42i64
+        && abs_minus_one_i64(-43i64) == 42i64
+        && abs_minus_one_i64(1i64) == 0i64
+        && abs_minus_one_i64(-1i64) == 0i64
+        && neg_minus_one_i64(-5i64) == -5i64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

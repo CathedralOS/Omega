@@ -1,0 +1,6 @@
+machine bad_ne_one(d: i64) -> i64
+    requires d != 1i64 && d >= 0i64 && d <= 100i64
+    ensures result >= 0i64 {
+    d - 1i64
+}
+public machine main() -> u8 { 42u8 }

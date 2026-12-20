@@ -1,0 +1,23 @@
+data Cur [copy] { run_count: u64; }
+machine bump(a: @mutable [u32], cursors: @mutable Cur) -> bool
+    requires cursors.run_count <= a.length
+    ensures cursors.run_count <= a.length {
+    match cursors.run_count < a.length {
+        true -> { cursors.run_count = cursors.run_count + 1u64; true },
+        _ -> false
+    }
+}
+machine bad_repack(a: @mutable [u32], cursors: @mutable Cur, n: u64)
+    requires cursors.run_count <= a.length && a.length < 100u64
+    ensures cursors.run_count <= a.length
+    terminates by n {
+    transition n > 0u64 {
+        true -> {
+            _ = bump(a, cursors);
+            cursors.run_count = 100u64;
+            bad_repack(a, cursors, n - 1u64)
+        },
+        _ -> {}
+    }
+}
+public machine main() -> u8 { 42u8 }

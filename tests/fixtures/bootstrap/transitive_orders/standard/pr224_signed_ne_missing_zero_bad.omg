@@ -1,0 +1,9 @@
+machine bad_abs_minus_one(d: i64) -> i64
+    requires d > -9223372036854775807i64
+    ensures result >= 0i64 {
+    match d < 0i64 {
+        true -> (0i64 - d) - 1i64,
+        _ -> d - 1i64
+    }
+}
+public machine main() -> u8 { 42u8 }
