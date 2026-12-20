@@ -357,3 +357,63 @@ fn emitted_reloc_section_matches_the_planned_data_rva() {
         }
     }
 }
+
+#[test]
+fn rejects_empty_text_invalid_bss_alignment_and_out_of_bounds_or_misaligned_entry() {
+    // 1. Empty .text is refused so .rdata/.data cannot collide with .text at TEXT_RVA.
+    let mut empty_text = returning_image();
+    empty_text.memory.text.clear();
+    assert!(emit_pe_executable(empty_text, 3, target::WINDOWS_LOADER_STACK_RESERVE_BYTES).is_err());
+
+    // 2. Non-power-of-two BSS alignment and BSS alignment exceeding SECTION_ALIGNMENT (4096) are refused.
+    for (bss_size, bss_alignment) in [(0, 0), (16, 3), (16, 8192)] {
+        let mut bad_bss = returning_image();
+        bad_bss.memory.bss_size = bss_size;
+        bad_bss.memory.bss_alignment = bss_alignment;
+        assert!(
+            emit_pe_executable(bad_bss, 3, target::WINDOWS_LOADER_STACK_RESERVE_BYTES).is_err(),
+            "bss_size={bss_size}, bss_alignment={bss_alignment} must be rejected"
+        );
+    }
+    let mut page_aligned_bss = returning_image();
+    page_aligned_bss.memory.bss_size = 16;
+    page_aligned_bss.memory.bss_alignment = 4096;
+    assert!(
+        emit_pe_executable(
+            page_aligned_bss,
+            3,
+            target::WINDOWS_LOADER_STACK_RESERVE_BYTES
+        )
+        .is_ok()
+    );
+
+    // 3. Entry offset past .text (x64) or misaligned / straddling (ARM64) is refused.
+    let mut x64_past_end = returning_image();
+    let entry_handle = x64_past_end.symbol_table.entry_symbol;
+    x64_past_end
+        .symbol_table
+        .symbols
+        .get_mut(entry_handle)
+        .offset = x64_past_end.memory.text.len();
+    assert!(
+        emit_pe_executable(x64_past_end, 3, target::WINDOWS_LOADER_STACK_RESERVE_BYTES).is_err()
+    );
+
+    for bad_arm64_offset in [2usize, 6, 8] {
+        let mut arm64_bad = returning_image_for(NativeTarget::windows_arm64());
+        let entry_handle = arm64_bad.symbol_table.entry_symbol;
+        arm64_bad.symbol_table.symbols.get_mut(entry_handle).offset = bad_arm64_offset;
+        assert!(
+            emit_pe_executable(arm64_bad, 3, target::WINDOWS_LOADER_STACK_RESERVE_BYTES).is_err(),
+            "ARM64 entry offset {bad_arm64_offset} into 8-byte .text must be rejected"
+        );
+    }
+    let mut arm64_valid = returning_image_for(NativeTarget::windows_arm64());
+    let entry_handle = arm64_valid.symbol_table.entry_symbol;
+    arm64_valid
+        .symbol_table
+        .symbols
+        .get_mut(entry_handle)
+        .offset = 4;
+    assert!(emit_pe_executable(arm64_valid, 3, target::WINDOWS_LOADER_STACK_RESERVE_BYTES).is_ok());
+}

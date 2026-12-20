@@ -85,6 +85,15 @@ pub(crate) fn build_unwind_tables(
             return Err(Diagnostic::error("PE unwind row names a non-text symbol")
                 .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
         }
+        if symbol.size == 0
+            || symbol
+                .offset
+                .checked_add(symbol.size)
+                .is_none_or(|end| end > image.memory.text.len())
+        {
+            return Err(Diagnostic::error("PE unwind row symbol span exceeds .text")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+        }
         let begin = rva(TEXT_RVA, symbol.offset)?;
         let end = rva(begin, symbol.size)?;
         functions.push(FunctionRange {

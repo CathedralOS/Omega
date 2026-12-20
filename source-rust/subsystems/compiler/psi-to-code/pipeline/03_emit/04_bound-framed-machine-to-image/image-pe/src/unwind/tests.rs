@@ -1054,3 +1054,69 @@ fn x64_and_arm64_reject_unsorted_out_of_bounds_and_misaligned_prologues() {
     .expect("aligned ARM64 function emits");
     assert!(read_pe_function_frames(&aligned.bytes).is_ok());
 }
+
+#[test]
+fn unwind_emitter_and_reader_validate_text_bounds_optional_header_and_chained_parent_info() {
+    // 1. Unwind emitter rejects a function symbol whose offset + size exceeds .text.
+    let frame = FunctionFrameUnwind {
+        prologue: vec![step(4, FrameProtocolEffect::AdjustStack { bytes: 32 })],
+        epilogue: Vec::new(),
+        epilogue_offsets: Vec::new(),
+    };
+    let mut past_text = image_with(NativeTarget::windows_x64(), 32, frame);
+    let sym = past_text.function_unwinds[0].symbol;
+    past_text.symbol_table.symbols.get_mut(sym).size = 64;
+    assert!(emit_pe_executable(past_text, 3, target::WINDOWS_LOADER_STACK_RESERVE_BYTES).is_err());
+
+    // 2. Reader rejects non-PE32+ optional magic, truncated optional header, and omitted directory 3.
+    let mut prologue = Vec::new();
+    for page in 0..24 {
+        prologue.push(step(
+            11 * page + 7,
+            FrameProtocolEffect::AdjustStack { bytes: 4_096 },
+        ));
+        prologue.push(step(11 * page + 11, FrameProtocolEffect::Unchanged));
+    }
+    let chained = emit_pe_executable(
+        image_with(
+            NativeTarget::windows_x64(),
+            320,
+            FunctionFrameUnwind {
+                prologue,
+                epilogue: Vec::new(),
+                epilogue_offsets: Vec::new(),
+            },
+        ),
+        3,
+        target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
+    )
+    .expect("emit chained x64 image");
+    assert!(read_pe_function_frames(&chained.bytes).is_ok());
+
+    let pe_offset = u32_at(&chained.bytes, 0x3c) as usize;
+    let optional_header = pe_offset + 24;
+
+    let mut pe32_magic = chained.bytes.to_vec();
+    pe32_magic[optional_header..optional_header + 2].copy_from_slice(&0x010bu16.to_le_bytes());
+    assert!(read_pe_function_frames(&pe32_magic).is_err());
+
+    let mut short_optional = chained.bytes.to_vec();
+    short_optional[pe_offset + 20..pe_offset + 22].copy_from_slice(&128u16.to_le_bytes());
+    assert!(read_pe_function_frames(&short_optional).is_err());
+
+    let mut small_rva_count = chained.bytes.to_vec();
+    small_rva_count[optional_header + 108..optional_header + 112]
+        .copy_from_slice(&3u32.to_le_bytes());
+    assert!(read_pe_function_frames(&small_rva_count).is_err());
+
+    // 3. Reader rejects chained UNWIND_INFO whose parent UNWIND_INFO RVA does not match the preceding row.
+    let mut bad_parent_info = chained.bytes.to_vec();
+    let (dir_rva, _) = exception_directory(&bad_parent_info);
+    let second_row = file_offset(&bad_parent_info, dir_rva) + 12;
+    let chained_info = file_offset(&bad_parent_info, u32_at(&bad_parent_info, second_row + 8));
+    let slot_count = usize::from(bad_parent_info[chained_info + 2]);
+    let parent_off = chained_info + 4 + 2 * slot_count.next_multiple_of(2);
+    let mutated_info = u32_at(&bad_parent_info, parent_off + 8).wrapping_add(4);
+    bad_parent_info[parent_off + 8..parent_off + 12].copy_from_slice(&mutated_info.to_le_bytes());
+    assert!(read_pe_function_frames(&bad_parent_info).is_err());
+}
