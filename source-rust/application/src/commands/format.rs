@@ -1,15 +1,15 @@
 // Console adapter for `omega source format`. The source subsystem owns
 // formatting and file updates. Check mode only reports changed inputs.
 
+use crate::arguments::FormatInput;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-pub(crate) fn run(paths: &[PathBuf], check: bool, stdin: bool) -> ExitCode {
-    let result = if stdin {
-        format_stdin(check)
-    } else {
-        format_files(paths, check)
+pub(crate) fn run(input: &FormatInput, check: bool) -> ExitCode {
+    let result = match input {
+        FormatInput::StandardInput => format_stdin(check),
+        FormatInput::Paths(paths) => format_files(paths, check),
     };
     result.unwrap_or_else(|error| {
         eprintln!("{error}");

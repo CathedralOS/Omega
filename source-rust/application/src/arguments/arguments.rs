@@ -65,15 +65,20 @@ pub(crate) struct RewriteSourceArguments {
     pub check: bool,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FormatInput {
+    Paths(Vec<std::path::PathBuf>),
+    StandardInput,
+}
+
 pub(crate) enum Invocation {
     ListProfiles(std::path::PathBuf),
     Compile(CompileArguments),
     Run(RunArguments),
     ParseSource(std::path::PathBuf),
     FormatSource {
-        paths: Vec<std::path::PathBuf>,
+        input: FormatInput,
         check: bool,
-        stdin: bool,
     },
     Analyze(analyze::Request),
     Complexity(source::ComplexityArguments),
@@ -513,7 +518,7 @@ fn parse_build_input(
 
 #[cfg(test)]
 mod tests {
-    use super::{InspectTerminalArguments, Invocation, parse};
+    use super::{FormatInput, InspectTerminalArguments, Invocation, parse};
     use std::ffi::OsString;
 
     fn parse_slice(arguments: &[&str]) -> Result<Invocation, String> {
@@ -1225,67 +1230,35 @@ mod tests {
 
     #[test]
     fn source_format_accepts_paths_check_stdin_and_double_dash() {
-        let Invocation::FormatSource {
-            paths,
-            check,
-            stdin,
-        } = parse_slice(&["source", "format", "main.omg"]).unwrap()
-        else {
-            panic!("expected FormatSource");
-        };
-        assert_eq!(paths, vec![std::path::PathBuf::from("main.omg")]);
-        assert!(!check);
-        assert!(!stdin);
-        let Invocation::FormatSource {
-            paths,
-            check,
-            stdin,
-        } = parse_slice(&["source", "format", "--check", "a.omg", "dir"]).unwrap()
-        else {
-            panic!("expected FormatSource with --check");
+        let request = |flags: &[&str]| {
+            let Invocation::FormatSource { input, check } = parse_slice(flags).unwrap() else {
+                panic!("expected FormatSource for {flags:?}");
+            };
+            (input, check)
         };
         assert_eq!(
-            paths,
-            vec![
-                std::path::PathBuf::from("a.omg"),
-                std::path::PathBuf::from("dir")
-            ]
+            request(&["source", "format", "main.omg"]),
+            (FormatInput::Paths(vec!["main.omg".into()]), false)
         );
-        assert!(check);
-        assert!(!stdin);
-        let Invocation::FormatSource {
-            paths,
-            check,
-            stdin,
-        } = parse_slice(&["source", "format", "--stdin"]).unwrap()
-        else {
-            panic!("expected FormatSource with --stdin");
-        };
-        assert!(paths.is_empty());
-        assert!(!check);
-        assert!(stdin);
-        let Invocation::FormatSource {
-            paths,
-            check,
-            stdin,
-        } = parse_slice(&["source", "format", "--check", "--stdin"]).unwrap()
-        else {
-            panic!("expected FormatSource with --check --stdin");
-        };
-        assert!(paths.is_empty());
-        assert!(check);
-        assert!(stdin);
-        let Invocation::FormatSource {
-            paths,
-            check,
-            stdin,
-        } = parse_slice(&["source", "format", "--", "-dash.omg"]).unwrap()
-        else {
-            panic!("expected FormatSource after --");
-        };
-        assert_eq!(paths, vec![std::path::PathBuf::from("-dash.omg")]);
-        assert!(!check);
-        assert!(!stdin);
+        assert_eq!(
+            request(&["source", "format", "--check", "a.omg", "dir"]),
+            (FormatInput::Paths(vec!["a.omg".into(), "dir".into()]), true)
+        );
+        assert_eq!(
+            request(&["source", "format", "--stdin"]),
+            (FormatInput::StandardInput, false)
+        );
+        assert_eq!(
+            request(&["source", "format", "--check", "--stdin"]),
+            (FormatInput::StandardInput, true)
+        );
+        assert_eq!(
+            request(&["source", "format", "--", "-dash.omg", "--stdin"]),
+            (
+                FormatInput::Paths(vec!["-dash.omg".into(), "--stdin".into()]),
+                false
+            )
+        );
         assert!(matches!(
             parse_slice(&["source", "format", "--help"]).unwrap(),
             Invocation::Help(_)

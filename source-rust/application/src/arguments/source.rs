@@ -1,5 +1,5 @@
 // Support submodule for `arguments`: parses `omega source` subcommands (`parse`, `format`, `analyze`, `complexity`, and `rewrite`).
-use super::{Arguments, Invocation, RewriteSourceArguments, UsageError};
+use super::{Arguments, FormatInput, Invocation, RewriteSourceArguments, UsageError};
 use compiler::SourceRewriteQuery;
 use omega_source::RewriteRule;
 use std::ffi::OsStr;
@@ -14,7 +14,7 @@ pub(super) fn parse(arguments: &mut Arguments) -> Result<Invocation, UsageError>
     let action = arguments.next_argument();
     match action.as_deref().and_then(std::ffi::OsStr::to_str) {
         Some("parse") => parse_file(arguments),
-        Some("format") => format_files(arguments),
+        Some("format") => format_source(arguments),
         Some("analyze") => Ok(super::finish_subcommand(
             super::analyze::parse(arguments),
             super::analyze::USAGE,
@@ -257,14 +257,13 @@ fn parse_file(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
     Ok(Invocation::ParseSource(first.into()))
 }
 
-fn format_files(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
+fn format_source(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
     let usage = || UsageError {
         message: FORMAT.to_owned(),
         exit: 2,
     };
     let mut check = false;
-    let mut stdin = false;
-    let mut paths: Vec<PathBuf> = Vec::new();
+    let mut input = None;
     let mut saw_double_dash = false;
 
     while let Some(arg) = if saw_double_dash {
@@ -279,7 +278,7 @@ fn format_files(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
                     continue;
                 }
                 Some("--help") => {
-                    if check || stdin || !paths.is_empty() || arguments.next_argument().is_some() {
+                    if check || input.is_some() || arguments.next_argument().is_some() {
                         return Err(usage());
                     }
                     return Ok(Invocation::Help(FORMAT));
@@ -292,10 +291,10 @@ fn format_files(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
                     continue;
                 }
                 Some("--stdin") => {
-                    if stdin {
+                    if input.is_some() {
                         return Err(usage());
                     }
-                    stdin = true;
+                    input = Some(FormatInput::StandardInput);
                     continue;
                 }
                 Some(text) if text.starts_with('-') => return Err(usage()),
@@ -303,19 +302,15 @@ fn format_files(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
                 _ => {}
             }
         }
-        paths.push(arg.into());
-    }
-
-    if stdin {
-        if !paths.is_empty() {
-            return Err(usage());
+        match input.get_or_insert_with(|| {
+            FormatInput::Paths(Vec::with_capacity(1 + arguments.remaining.len()))
+        }) {
+            FormatInput::Paths(paths) => paths.push(arg.into()),
+            FormatInput::StandardInput => return Err(usage()),
         }
-    } else if paths.is_empty() {
-        return Err(usage());
     }
     Ok(Invocation::FormatSource {
-        paths,
+        input: input.ok_or_else(usage)?,
         check,
-        stdin,
     })
 }

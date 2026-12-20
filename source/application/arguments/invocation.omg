@@ -2,6 +2,7 @@
 use arguments/build_inputs.omg as capture;
 use {omega_package_manager}/driver/planning/command_plan.omg as planning;
 use {cli_options}/compile.omg;
+use {cli_options}/format.omg;
 use {cli_options}/build_section.omg as section;
 
 public data InspectUsageReason [copy] {
@@ -228,7 +229,7 @@ public data Invocation [copy] {
     case ParseUsage;
     case FormatHelp;
     case FormatUsage;
-    case FormatSource(check: bool, start_index: u64);
+    case FormatSource(input: |format|::Input, check: bool);
     case AnalyzeHelp;
     case AnalyzeUsage(reason: AnalyzeUsageReason);
     case AnalyzeArtifact(request: AnalyzeRequest);

@@ -170,7 +170,7 @@ data CommandWorkspace {
 domain<T> T::CommandMemory;
 
 public machine run()
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |time_host|::TimeHost + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |time_host|::TimeHost + |vm|::OsPageMemory
     blocks?
     crashes? Trap
     crashes? Abort
@@ -202,7 +202,7 @@ public machine run()
 machine dispatch(
     slots: @mutable [CommandWorkspace]
 )
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |time_host|::TimeHost + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |time_host|::TimeHost + |vm|::OsPageMemory
     blocks?
     crashes? Trap
     crashes? Abort
@@ -219,7 +219,7 @@ machine dispatch(
 machine execute(
     work: @mutable CommandWorkspace
 )
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |time_host|::TimeHost + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |time_host|::TimeHost + |vm|::OsPageMemory
     blocks?
     crashes? Trap
     crashes? Abort
@@ -296,8 +296,8 @@ machine execute(
             |usage|::format(true);
             |process_exit|::ProcessExit::exit_process(2);
         },
-        |args|::Invocation::FormatSource { check, start_index } -> {
-            blocks? |format_cmd|::run_format(start_index, check);
+        |args|::Invocation::FormatSource { input, check } -> {
+            blocks? |format_cmd|::run_format(input, check);
         },
         |args|::Invocation::AnalyzeHelp -> {
             |usage|::analyze(false);
