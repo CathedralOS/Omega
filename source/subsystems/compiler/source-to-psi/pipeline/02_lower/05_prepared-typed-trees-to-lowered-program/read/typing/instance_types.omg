@@ -27,17 +27,17 @@ public machine lookup(
 public machine bind(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
-    specs: @|pside|::SpecializationTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     spec_id: u32,
     bindings: @mutable Substitution
 ) {
-    bind_into(resolved, typed, specs, spec_id, spec_id, bindings)
+    bind_into(resolved, typed, prepared, spec_id, spec_id, bindings)
 }
 
 public machine bind_into(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
-    specs: @|pside|::SpecializationTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     spec_id: u32,
     destination_id: u32,
     bindings: @mutable Substitution
@@ -48,11 +48,11 @@ public machine bind_into(
     bindings.active = true;
     bindings.limit = 0;
     transition {
-        destination == 0 || destination > specs.count as u64 || destination > |pside|::MAX_SPECS || id == 0 || id >(specs.count as u64) || id > |pside|::MAX_SPECS || count > |tside|::MAX_TYPES -> {},
-        specs.arg_count[id - 1] == 0 -> {
+        destination == 0 || destination > prepared.specs.count as u64 || destination > |pside|::MAX_SPECS || id == 0 || id >(prepared.specs.count as u64) || id > |pside|::MAX_SPECS || count > |tside|::MAX_TYPES -> {},
+        prepared.specs.arg_count[id - 1] == 0 -> {
             bindings.active = false;
         },
-        _ -> project(resolved, typed, specs, id - 1, destination - 1, 0, count, bindings)
+        _ -> project(resolved, typed, prepared, id - 1, destination - 1, 0, count, bindings)
     }
 }
 
@@ -63,7 +63,7 @@ const MAX_INLINE_GENERIC_ARGS: u64 = 32;
 machine project(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
-    specs: @|pside|::SpecializationTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     spec: u64,
     destination: u64,
     slot: u64,
@@ -79,7 +79,8 @@ machine project(
             let a: u32 = typed.pool.data_a[slot];
             let original: u32 = (slot + 1) as u32;
             let image: u32 = match {
-                kind == |tside|::TY_KIND_GENERIC_PARAM -> |pside|::argument_type(specs, argument_position(resolved, specs, spec, a), @typed.sym_types[..]),
+                kind == |tside|::TY_KIND_GENERIC_PARAM ->
+                    |pside|::argument_type(@prepared.specs, argument_position(resolved, @prepared.specs, spec, a), @typed.sym_types[..]),
                 kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY -> {
                     let child: u32 = lookup(bindings, a);
                     match {
@@ -92,13 +93,14 @@ machine project(
                     let owner: u64 = a as u64;
                     match {
                         owner == 0 || owner > |rside|::MAX_SYMBOLS || owner >(resolved.symbol_count as u64) -> |tside|::TYPE_NONE,
+                        |tside|::boolean_family(resolved, a) -> boolean_image(resolved, typed, prepared, spec, slot),
                         resolved.symbol_kind[owner - 1] == |rside|::KIND_CONFORMANCE ->
                             match resolved.type_parameters[owner - 1].count == typed.pool.data_c[slot] {
                                 true ->
                                     implementation_image(
                                         resolved,
                                         @typed.pool,
-                                        specs,
+                                        @prepared.specs,
                                         spec,
                                         destination,
                                         slot,
@@ -120,7 +122,43 @@ machine project(
             };
             bindings.ids[slot] = image;
             bindings.limit = slot + 1;
-            project(resolved, typed, specs, spec, destination, slot + 1, limit, bindings)
+            project(resolved, typed, prepared, spec, destination, slot + 1, limit, bindings)
+        }
+    }
+}
+
+// The static width belongs to the source specialization, even when
+// projecting a call result into a different caller. Reuse the prepared
+// value lookup for literal, inferred and named arguments.
+machine boolean_image(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    spec: u64,
+    slot: u64
+) -> u32
+    requires spec < |pside|::MAX_SPECS && slot < |tside|::MAX_TYPES {
+    let start: u64 = typed.pool.data_b[slot] as u64;
+    transition {
+        typed.pool.data_c[slot] != 1 || start >= typed.pool.args_count as u64 || start >= typed.pool.args.length -> |tside|::TYPE_NONE,
+        _ -> {
+            let argument: u32 = typed.pool.args[start];
+            transition |tside|::type_kind(@typed.pool, argument) == |tside|::TY_KIND_GENERIC_PARAM {
+                true -> {
+                    let binder: u32 = |tside|::type_data_a(@typed.pool, argument);
+                    let position: u64 = argument_position(resolved, @prepared.specs, spec, binder);
+                    let width: |pside|::ConstValue = argument_constant(@typed.pool, prepared, position);
+                    match width.kind == |pside|::CONST_UINT {
+                        true -> |tside|::find_boolean(@typed.pool, width.u64_val),
+                        false -> |tside|::TYPE_NONE
+                    }
+                },
+                false ->
+                    match |tside|::argument_extent(@typed.pool, argument) {
+                        |tside|::FixedArrayLength::Literal { value } -> |tside|::find_boolean(@typed.pool, value),
+                        _ -> |tside|::TYPE_NONE
+                    }
+            }
         }
     }
 }
@@ -388,18 +426,23 @@ public machine name_constant(
         id == 0 || id > resolved.symbol_kind.length -> |pside|::const_none(),
         resolved.symbol_kind[id - 1] != |rside|::KIND_GENERIC_PARAM -> |pside|::get_sym_const(prepared, symbol),
         owner == 0 || owner > prepared.specs.count as u64 || owner > |pside|::MAX_SPECS -> |pside|::const_none(),
-        _ -> {
-            let position: u64 = argument_position(resolved, @prepared.specs, owner - 1, symbol);
-            transition {
-                position >= |pside|::MAX_SPEC_ARGS || position >= prepared.specs.type_args_count as u64 -> |pside|::const_none(),
-                prepared.specs.has_const_value[position] -> |pside|::argument_const_value(@prepared.specs, position),
-                prepared.specs.structured_types[position] != 0 ->
-                    match |tside|::argument_extent(@typed.pool, prepared.specs.structured_types[position]) {
-                        |tside|::FixedArrayLength::Literal { value } -> |pside|::const_uint(value),
-                        _ -> |pside|::const_none()
-                    },
-                _ -> |pside|::get_sym_const(prepared, prepared.specs.type_args[position])
-            }
-        }
+        _ -> argument_constant(@typed.pool, prepared, argument_position(resolved, @prepared.specs, owner - 1, symbol))
+    }
+}
+
+machine argument_constant(
+    pool: @|tside|::TypePool,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    position: u64
+) -> |pside|::ConstValue {
+    transition {
+        position >= |pside|::MAX_SPEC_ARGS || position >= prepared.specs.type_args_count as u64 -> |pside|::const_none(),
+        prepared.specs.has_const_value[position] -> |pside|::argument_const_value(@prepared.specs, position),
+        prepared.specs.structured_types[position] != 0 ->
+            match |tside|::argument_extent(pool, prepared.specs.structured_types[position]) {
+                |tside|::FixedArrayLength::Literal { value } -> |pside|::const_uint(value),
+                _ -> |pside|::const_none()
+            },
+        _ -> |pside|::get_sym_const(prepared, prepared.specs.type_args[position])
     }
 }

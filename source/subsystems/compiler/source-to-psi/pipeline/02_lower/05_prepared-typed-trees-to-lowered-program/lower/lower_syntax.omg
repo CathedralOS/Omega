@@ -2347,7 +2347,7 @@ machine specialized_result(
     transition valid {
         true -> {
             mutable bindings: |instance_types|::Substitution;
-            |instance_types|::bind_into(resolved, typed, @prepared.specs, spec, owner, @mutable bindings);
+            |instance_types|::bind_into(resolved, typed, prepared, spec, owner, @mutable bindings);
             instance_type(@bindings, declared, program)
         },
         false -> {
@@ -5208,7 +5208,7 @@ machine lower_instance(
 ) {
     mutable val_map: ExprValueMap = zero_value::<ExprValueMap>();
     val_map.owner_spec = spec_id;
-    |instance_types|::bind(resolved, typed, @prepared.specs, spec_id, @mutable val_map.substitutions);
+    |instance_types|::bind(resolved, typed, prepared, spec_id, @mutable val_map.substitutions);
     let result: u32 = |tside|::type_data_c(@typed.pool, get_sym_type(typed, machine_sym));
     let ret_ty: u32 = runtime_carrier(typed, instance_type(@val_map.substitutions, result, program));
     match |lpir|::is_ok(program) && spec_id != |pside|::SPEC_NONE && declaration.ranking_subjects.count != 0 {

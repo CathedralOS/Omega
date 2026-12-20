@@ -933,6 +933,17 @@ public machine type_data_c(
     }
 }
 
+// Typing and specialization must recognize the same resolved family.
+// A user declaration with this spelling has no built-in width semantics.
+public machine boolean_family(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    let index: u64 = symbol as u64;
+    index > 0 && index <= resolved.symbol_count as u64 && index <= resolved.symbol_kind.length && resolved.symbol_kind[index - 1] == |symbols|::KIND_BUILTIN_TYPE
+        && |symbols|::name_equals(@resolved.names, resolved.symbol_name[index - 1], "bool")
+}
+
 // Closed Boolean rows use the low and high width words in data_b and
 // data_c. The seeded truth row keeps both words zero.
 public machine intern_boolean(
@@ -942,6 +953,16 @@ public machine intern_boolean(
     transition width == 0 {
         true -> TYPE_NONE,
         false -> intern_type(pool, TY_KIND_BOOL, 0, (width & 4294967295u64) as u32, (width >> 32u64) as u32)
+    }
+}
+
+public machine find_boolean(
+    pool: @TypePool,
+    width: u64
+) -> u32 {
+    transition width == 0 {
+        true -> TYPE_NONE,
+        false -> find_type(pool, TY_KIND_BOOL, 0, (width & 4294967295u64) as u32, (width >> 32u64) as u32)
     }
 }
 
