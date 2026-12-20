@@ -19,6 +19,23 @@ impl TestSelection {
     }
 }
 
+/// Index the selected Product declarations without checking disabled tests.
+pub fn index_test_declarations(
+    source: &crate::StageSource<'_>,
+    timings: &mut crate::CompileTimings,
+) -> Result<symbol_resolved_trees::side_table::ResolvedSyntaxProgram, Vec<Diagnostic>> {
+    let request = crate::SideTablePipelineRequest::from_stage_source(source, None, timings)?;
+    let indexed =
+        syntax_trees_to_symbol_resolved_trees::index_product_declarations(request.resolution);
+    if !indexed.is_ok() {
+        return Err(crate::driver::side_table_pipeline::resolution_diagnostics(
+            &indexed,
+            Some(&source.parsed.files),
+        ));
+    }
+    Ok(indexed)
+}
+
 /// One concrete test machine discovered directly from frozen `SyntaxTrees` +
 /// Stage 02/04 additive side-tables without constructing legacy `TypedTrees`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -194,16 +211,6 @@ pub struct SideTableCompiledAdaptedTest {
     pub has_target_entry_contract: bool, // True when the target's `ProgramEntry` contract was attached and verified.
 }
 
-fn split_adapter_qualifier(raw: &str) -> (Option<&str>, &str) {
-    if let Some(stripped) = raw.strip_prefix('|')
-        && let Some((alias, tail)) = stripped.split_once("|::")
-    {
-        (Some(alias), tail)
-    } else {
-        (None, raw)
-    }
-}
-
 /// Compiles and checks one adapter-wrapped registered test (`adapter::<test>()`)
 /// end-to-end through Stages `02 -> 07` additive side-tables, enforcing the spec
 /// obligation that the adapter calls `test` on every normal return path.
@@ -244,7 +251,6 @@ pub fn compile_adapted_cohort(
     )?;
     let optimization = request.optimization.clone();
     let proof_policy = request.proof_policy;
-    let top_level_bindings = request.resolution.top_level_bindings.clone();
 
     let resolved = timings.record_scope(stages::RESOLVE_SOURCE, |_| {
         syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution)
@@ -271,7 +277,6 @@ pub fn compile_adapted_cohort(
     let mut test_symbols = Vec::with_capacity(tests.len());
     for adapted in tests {
         let rejoined_test_span = rejoin(adapted.test_span);
-        let mut test_candidates = Vec::new();
         let mut exact_test_symbol = None;
         for &handle in resolved.ast.root_item_handles() {
             let Item::Machine(machine) = resolved.ast.root_item(handle) else {
@@ -309,44 +314,33 @@ pub fn compile_adapted_cohort(
                 exact_test_symbol = Some(sym);
                 break;
             }
-            test_candidates.push(sym);
         }
-        let test_symbol = exact_test_symbol
-            .or_else(|| (test_candidates.len() == 1).then(|| test_candidates[0]))
-            .ok_or_else(|| {
-                vec![
-                    Diagnostic::error(format!(
-                        "registered test `{}` could not be resolved to a unique product machine",
-                        adapted.test_name,
-                    ))
-                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
-                    .with_source_span(adapted.test_span),
-                ]
-            })?;
+        let test_symbol = exact_test_symbol.ok_or_else(|| {
+            vec![
+                Diagnostic::error(format!(
+                    "registered test `{}` could not be resolved to a unique product machine",
+                    adapted.test_name,
+                ))
+                .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
+                .with_source_span(adapted.test_span),
+            ]
+        })?;
 
         test_symbols.push(test_symbol);
         let rejoined_adapter_span = rejoin(adapted.adapter_span);
         // 2. Resolve and validate the adapter machine (body + single `const` machine parameter).
-        let (adapter_qualifier, adapter_leaf) = split_adapter_qualifier(adapted.adapter_path);
-        let adapter_target_source = adapter_qualifier.and_then(|alias| {
-            top_level_bindings
-                .iter()
-                .find_map(|binding| {
-                    if binding.reference_source() != rejoined_adapter_span.source_id
-                        && binding.reference_source() != adapted.adapter_span.source_id
-                    {
-                        return None;
-                    }
-                    let (bound_alias, target) = binding.file_alias_target()?;
-                    (bound_alias == alias).then_some(target)
-                })
-                .or_else(|| {
-                    top_level_bindings.iter().find_map(|binding| {
-                        let (bound_alias, target) = binding.file_alias_target()?;
-                        (bound_alias == alias).then_some(target)
-                    })
-                })
-        });
+        let (adapter_target_source, adapter_leaf) = crate::compile_product::ProductNames {
+            sources: files,
+            resolved: &resolved.side_table,
+        }
+        .resolve(adapted.adapter_span.source_id, adapted.adapter_path)
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)
+                    .with_source_span(adapted.adapter_span),
+            ]
+        })?;
         let owner_package = files
             .get(rejoined_adapter_span.source_id)
             .and_then(|file| file.package_identity)
@@ -1042,7 +1036,8 @@ pub fn compile_adapted_cohort(
         .zip(adapter_specs)
         .zip(adapters)
     {
-        let adapter_display_name = split_adapter_qualifier(adapted.adapter_path).1;
+        let adapter_display_name = semantic_vocabulary::SourceLocator::parse(adapted.adapter_path)
+            .map_or(adapted.adapter_path, |path| path.declaration);
         let selected_test_machine = extra_root_machines.machine_for_symbol(test_symbol.raw());
         let refuse_adapter = |why: &str| {
             vec![

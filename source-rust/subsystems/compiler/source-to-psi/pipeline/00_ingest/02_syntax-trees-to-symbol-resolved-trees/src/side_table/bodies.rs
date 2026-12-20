@@ -1114,6 +1114,30 @@ fn check_interface_type(
     }
 }
 
+/// The declared trait belongs to the machine header. Its type arguments
+/// and executable body can remain deferred during test discovery.
+pub(super) fn resolve_satisfied_traits(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    machine_scope: SymbolId,
+    machine: &Machine,
+) {
+    let source_id = machine.name.source_span().source_id;
+    for clause in ast.items.satisfies_clauses(machine.satisfies) {
+        let span = clause.trait_name.source_span();
+        if let QualifiedNameLookup::Resolved { symbol, .. } = symbols.resolve_path_str(
+            sink.side_table,
+            machine_scope,
+            source_id,
+            clause.trait_name.as_str(ast),
+            NS_TYPE,
+        ) {
+            sink.side_table.satisfied_traits.push((span, symbol));
+        }
+    }
+}
+
 fn resolve_machine_body(
     ast: &SyntaxTrees,
     sink: &mut ResolveSink<'_>,
@@ -1234,18 +1258,7 @@ fn resolve_machine_body_inner(
         }
     }
 
-    for clause in ast.items.satisfies_clauses(machine.satisfies) {
-        let span = clause.trait_name.source_span();
-        if let QualifiedNameLookup::Resolved { symbol, .. } = symbols.resolve_path_str(
-            sink.side_table,
-            machine_scope,
-            source_id,
-            clause.trait_name.as_str(ast),
-            NS_TYPE,
-        ) {
-            sink.side_table.satisfied_traits.push((span, symbol));
-        }
-    }
+    resolve_satisfied_traits(ast, sink, symbols, machine_scope, machine);
 
     for &reach in ast
         .type_references

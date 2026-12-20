@@ -32,7 +32,7 @@ pub struct ProductNames<'source> {
 }
 
 impl ProductNames<'_> {
-    pub(crate) fn resolve(
+    pub fn resolve(
         self,
         author: source_text::SourceId,
         path: &str,

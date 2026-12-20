@@ -421,6 +421,22 @@ fn resolve(
         );
         declarations::index_all_declarations(ast, &mut sink, &mut symbol_index, sources.as_deref());
         if index_only {
+            // Wait until all files are indexed so forward and imported traits
+            // have the same identity as they do during full body resolution.
+            for &handle in ast.root_item_handles() {
+                if let Some(machine) = ast.root_item(handle).as_machine()
+                    && !machine.satisfies.is_empty()
+                    && let Some(scope) = sink.item_symbol(handle)
+                {
+                    bodies::resolve_satisfied_traits(
+                        ast,
+                        &mut sink,
+                        &mut symbol_index,
+                        scope,
+                        machine,
+                    );
+                }
+            }
             symbol_index.publish_intrinsics(sink.side_table);
             return program;
         }
