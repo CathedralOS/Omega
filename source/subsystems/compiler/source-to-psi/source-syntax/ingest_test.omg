@@ -649,6 +649,10 @@ public machine test_root_constants_fill_the_file_and_rewind()
     mutable source: [u8; 12288];
     let capacity: u64 = file.roots.items.length;
     let full: u64 = write_constants(@mutable source[..], 0, capacity);
+    // Even at capacity a dangling modifier is a syntax error.
+    let dangling: u64 = |src|::append_bytes(@mutable source[..], full, "public");
+    check(|syntax|::parse_text(@source[..dangling], @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.count == 0 && file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.count == 0);
     let extra: u64 = |src|::append_bytes(@mutable source[..], full, "const extra:u8=0;");
     check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
     check(file.roots.count == 0 && file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.count == 0);
@@ -682,9 +686,10 @@ public machine test_parameters_fill_across_machine_bodies()
     mutable file: |syntax|::ParsedText;
     mutable source: [u8; |types|::TYPE_NODE_CAPACITY * 8];
     let capacity: u64 = file.roots.parameters.items.length;
-    // Twelve parameters per body keep the child count below the separate
-    // nested-machine limit, even when the full type page is in use.
-    let pairs: u64 = capacity / 24;
+    // Sixteen parameters per body fill the 7,168 slots exactly and keep
+    // the child count below the separate nested-machine limit.
+    let pairs: u64 = capacity / 32;
+    check(pairs * 32 == capacity);
     let full: u64 = write_machines(@mutable source[..], 0, pairs);
     let extra: u64 = |src|::append_bytes(@mutable source[..], full, "machine extra(x:u8) {}");
     check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
@@ -694,7 +699,7 @@ public machine test_parameters_fill_across_machine_bodies()
     check(file.roots.count == pairs && (file.roots.tables.nested_machines.used as u64) == pairs);
     check((file.roots.parameters.used as u64) == capacity && (file.roots.parameters.items[capacity - 1].type_reference.arena_index as u64) == capacity);
     let child: |signatures|::Machine = file.roots.tables.nested_machines.items[pairs - 1];
-    check((child.parameters.start.arena_index as u64) == capacity - 11 && child.parameters.start.generation == 1 && child.parameters.count == 12);
+    check((child.parameters.start.arena_index as u64) == capacity - 15 && child.parameters.start.generation == 1 && child.parameters.count == 16);
 
     machine write_machines(
         output: @mutable [u8],
@@ -712,7 +717,7 @@ public machine test_parameters_fill_across_machine_bodies()
                 let next: u64 = |src|::append_bytes(
                     output,
                     name,
-                    "(a:u8,b:u8,c:u8,d:u8,e:u8,f:u8,g:u8,h:u8,i:u8,j:u8,k:u8,l:u8) { machine child(a:u8,b:u8,c:u8,d:u8,e:u8,f:u8,g:u8,h:u8,i:u8,j:u8,k:u8,l:u8) {} } "
+                    "(a:u8,b:u8,c:u8,d:u8,e:u8,f:u8,g:u8,h:u8,i:u8,j:u8,k:u8,l:u8,m:u8,n:u8,o:u8,p:u8) { machine child(a:u8,b:u8,c:u8,d:u8,e:u8,f:u8,g:u8,h:u8,i:u8,j:u8,k:u8,l:u8,m:u8,n:u8,o:u8,p:u8) {} } "
                 );
                 write_machines(output, next, remaining - 1)
             }
