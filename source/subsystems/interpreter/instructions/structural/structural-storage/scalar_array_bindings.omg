@@ -97,7 +97,7 @@ public machine bindings_get_backing(
 public machine bindings_has_retired(
     state: BindingsState
 ) -> bool {
-    state.row_len != state.live_count
+    state.row_len > state.live_count
 }
 
 // Mirrors `ScalarArrayBindings::publish`: refuses rebinding any occupied (live
@@ -115,7 +115,7 @@ public machine bindings_publish(
     transition (hit.found) {
         true -> BindingsOpResult { status: SAB_ERR_OCCUPIED, state: state },
         false -> {
-            transition (state.row_len >= rows.length || state.live_count >= 18446744073709551615u64) {
+            transition (state.live_count > state.row_len || state.row_len >= rows.length || state.live_count >= 18446744073709551615u64) {
                 true -> BindingsOpResult { status: SAB_ERR_CAPACITY, state: state },
                 false -> {
                     transition (payload_cells >= 18446744073709551615u64) {
@@ -196,17 +196,19 @@ machine compact_retired_loop(
     old_len: u64,
     read_idx: u64,
     write_idx: u64,
+    kept_live_count: u64,
     has_retained: bool,
     retained_place_id: u64,
     freed_cells: u64
 ) -> BindingsState
-    requires old_len <= rows.length && write_idx <= read_idx && read_idx <= old_len
+    requires old_len <= rows.length && kept_live_count <= write_idx && write_idx <= read_idx && read_idx <= old_len
     ensures result.row_len <= rows.length
     terminates by old_len - read_idx {
     transition (read_idx >= old_len) {
-        true -> BindingsState {
+        true ->
+            BindingsState {
                 row_len: write_idx,
-                live_count: 0u64,
+                live_count: kept_live_count,
                 budget: CellBudget { live_cells: freed_cells, peak_cells: 0u64, limit_cells: 0u64 }
             },
         false -> {
@@ -215,12 +217,16 @@ machine compact_retired_loop(
             transition (keep) {
                 true -> {
                     rows[write_idx] = row;
-                    compact_retired_loop(rows, old_len, read_idx + 1u64, write_idx + 1u64, has_retained, retained_place_id, freed_cells)
+                    let next_live: u64 = match row.live {
+                        true -> kept_live_count + 1u64,
+                        false -> kept_live_count
+                    };
+                    compact_retired_loop(rows, old_len, read_idx + 1u64, write_idx + 1u64, next_live, has_retained, retained_place_id, freed_cells)
                 },
                 false -> {
                     let row_cost: u64 = safe_inc_u64(row.payload_cells);
                     let next_freed: u64 = safe_add_u64(freed_cells, row_cost);
-                    compact_retired_loop(rows, old_len, read_idx + 1u64, write_idx, has_retained, retained_place_id, next_freed)
+                    compact_retired_loop(rows, old_len, read_idx + 1u64, write_idx, kept_live_count, has_retained, retained_place_id, next_freed)
                 }
             }
         }
@@ -261,12 +267,12 @@ public machine bindings_collect_retired(
     transition (!bindings_has_retired(state)) {
         true -> state,
         false -> {
-            let compacted: BindingsState = compact_retired_loop(rows, state.row_len, 0u64, 0u64, has_retained, retained_place_id, 0u64);
+            let compacted: BindingsState = compact_retired_loop(rows, state.row_len, 0u64, 0u64, 0u64, has_retained, retained_place_id, 0u64);
             let freed: u64 = compacted.budget.live_cells;
             let remaining_cells: u64 = sat_sub_u64(state.budget.live_cells, freed);
             BindingsState {
                 row_len: compacted.row_len,
-                live_count: state.live_count,
+                live_count: compacted.live_count,
                 budget: CellBudget {
                     live_cells: remaining_cells,
                     peak_cells: state.budget.peak_cells,

@@ -69,6 +69,33 @@ public machine paths_equal(
     a_len == b_len && path_is_prefix(a_len, a_seg0, a_seg1, b_len, b_seg0, b_seg1)
 }
 
+// Fail-closed prefix check for deep paths (> 2 segments): matches depth 0/1/2
+// prefixes accurately against deeper descendants and conservatively treats any
+// prefix deeper than the 2-segment representation as potentially matching.
+machine path_may_be_prefix_fail_closed(
+    prefix_len: u64,
+    p_seg0: u64,
+    p_seg1: u64,
+    full_len: u64,
+    f_seg0: u64,
+    f_seg1: u64
+) -> bool {
+    transition (prefix_len > full_len) {
+        true -> false,
+        false -> {
+            transition (prefix_len == 0u64) {
+                true -> true,
+                false -> {
+                    transition (prefix_len == 1u64) {
+                        true -> p_seg0 == f_seg0,
+                        false -> p_seg0 == f_seg0 && p_seg1 == f_seg1
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Binary search for first index where `rows[i].opaque_identity >= target_id`.
 machine lower_bound_identity_loop(
     rows: @[HostAtomRow],
@@ -120,14 +147,8 @@ machine check_lent_overlap_loop(
             transition (row.opaque_identity != changed_id) {
                 true -> SS_OK,
                 false -> {
-                    let overlaps: bool = path_is_prefix(row.path_len, row.seg0, row.seg1, changed_len, changed_seg0, changed_seg1) || path_is_prefix(
-                        changed_len,
-                        changed_seg0,
-                        changed_seg1,
-                        row.path_len,
-                        row.seg0,
-                        row.seg1
-                    );
+                    let overlaps: bool = path_may_be_prefix_fail_closed(row.path_len, row.seg0, row.seg1, changed_len, changed_seg0, changed_seg1)
+                        || path_may_be_prefix_fail_closed(changed_len, changed_seg0, changed_seg1, row.path_len, row.seg0, row.seg1);
                     transition (overlaps) {
                         true -> SS_ERR_OPAQUE_COMPONENT_LOAN,
                         false -> check_lent_overlap_loop(lent, lent_len, idx + 1u64, changed_id, changed_len, changed_seg0, changed_seg1)
@@ -187,7 +208,7 @@ machine invalidate_atoms_loop(
             transition (row.opaque_identity != changed_id) {
                 true -> acc,
                 false -> {
-                    let is_ancestor: bool = path_is_prefix(row.path_len, row.seg0, row.seg1, changed_len, changed_seg0, changed_seg1);
+                    let is_ancestor: bool = path_may_be_prefix_fail_closed(row.path_len, row.seg0, row.seg1, changed_len, changed_seg0, changed_seg1);
                     transition (is_ancestor) {
                         true -> {
                             atoms[idx] = HostAtomRow {
@@ -285,7 +306,7 @@ machine export_atom_scan_loop(
                                 new_path_len: 0u64
                             },
                         false -> {
-                            let mod_anc: bool = saw_modified_ancestor || (row.payload_kind == HOST_MODIFIED && path_is_prefix(
+                            let mod_anc: bool = saw_modified_ancestor || (row.payload_kind == HOST_MODIFIED && path_may_be_prefix_fail_closed(
                                 row.path_len,
                                 row.seg0,
                                 row.seg1,
