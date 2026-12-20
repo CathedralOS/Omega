@@ -1450,7 +1450,17 @@ mod tests {
             .tree()
             .read_to_string(std::path::Path::new("float/float.omg"))
             .unwrap();
-        for substituted in [false, true] {
+        let edited: Arc<str> = original.replacen(' ', "\t", 1).into();
+        assert_eq!(edited.len(), original.len());
+        assert_ne!(edited, original);
+        for (text, substituted) in [
+            (original.clone(), false),
+            (edited, true),
+            (
+                format!("{original}\n// different parsed source bytes\n").into(),
+                true,
+            ),
+        ] {
             let mut storage = SourceStorage::for_package_compilation(
                 core.parent().unwrap().join("capture-admission-consumer"),
                 semantic_vocabulary::PackageKeyIdentity::from_digest([31; 32]).unwrap(),
@@ -1460,11 +1470,6 @@ mod tests {
             let mut catalogue =
                 source_compiler::representations::source_inputs::SourceCatalogue::default();
             storage.sources = catalogue.begin_selection();
-            let text: std::sync::Arc<str> = if substituted {
-                format!("{original}\n// different parsed source bytes\n").into()
-            } else {
-                original.clone()
-            };
             storage
                 .admit_source(
                     source_admission::SourceContents {

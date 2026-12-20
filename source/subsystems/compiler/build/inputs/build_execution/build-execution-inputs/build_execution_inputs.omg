@@ -8,6 +8,7 @@
 // - `local_sources.omg`          — local workspace source ingestion
 // - `prelude_sources.omg`        — bundled prelude source assembly
 // - `restricted_requests.omg`    — restricted execution request guards
+// - `source_bytes.omg`           — exact comparison and copying of paths and source text
 // - `successor_sources.omg`      — successor package source preparation
 // - `installed/`                 — embedded bundled-source catalogs (`installed_core`, `installed_library`, `installed_math`, `installed_prelude`, `installed_wire_and_crypto`)
 // - `tests/`                     — package test suites

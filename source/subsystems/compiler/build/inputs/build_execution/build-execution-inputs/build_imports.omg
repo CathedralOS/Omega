@@ -1,7 +1,7 @@
 // Resolve the parsed root and path, leaving alias spelling to Stage 02.
 // Each authored page contributes its own ordinals. Local and package
 // imports do not acquire a toolchain identity by sharing a relative path.
-use {omega}/language/core/collections/byte_observation.omg as words;
+use source_bytes.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
 use installed/installed_prelude.omg as installed;
@@ -295,7 +295,7 @@ public machine select_import_slices(
             true -> slot,
             false -> {
                 let path: @[u8] = unit_path(slot);
-                transition path.length == name.length +| 4 && path.length >= 4 && same_bytes(@path[..path.length - 4], name, 0) && |bytes|::bytes_equal(
+                transition path.length == name.length +| 4 && path.length >= 4 && |source_bytes|::equal(@path[..path.length - 4], name) && |bytes|::bytes_equal(
                         @path[path.length - 4..],
                         ".omg"
                     ) {
@@ -350,45 +350,6 @@ public machine select_import(
     ok
 }
 
-const MAX_BLOCK_START: u64 = 18446744073709551615u64 - 64u64;
-const MAX_WORD_START: u64 = 18446744073709551615u64 - 8u64;
-
-machine copy_path(
-    destination: @mutable [u8],
-    source: @[u8],
-    index: u64
-)
-    requires source.length <= destination.length
-    requires index <= source.length
-    terminates by source.length - index {
-    // Copy paths and installed source bodies in blocks, then finish the short tail.
-    transition {
-        index <= MAX_BLOCK_START && index + 64 <= source.length && index + 64 <= destination.length -> {
-            |words|::store_u64_le(destination, index, |words|::load_u64_le(source, index));
-            |words|::store_u64_le(destination, index + 8, |words|::load_u64_le(source, index + 8));
-            |words|::store_u64_le(destination, index + 16, |words|::load_u64_le(source, index + 16));
-            |words|::store_u64_le(destination, index + 24, |words|::load_u64_le(source, index + 24));
-            |words|::store_u64_le(destination, index + 32, |words|::load_u64_le(source, index + 32));
-            |words|::store_u64_le(destination, index + 40, |words|::load_u64_le(source, index + 40));
-            |words|::store_u64_le(destination, index + 48, |words|::load_u64_le(source, index + 48));
-            |words|::store_u64_le(destination, index + 56, |words|::load_u64_le(source, index + 56));
-            copy_path(destination, source, index + 64)
-        },
-        index <= MAX_WORD_START && index + 8 <= source.length && index + 8 <= destination.length -> {
-            |words|::store_u64_le(destination, index, |words|::load_u64_le(source, index));
-            copy_path(destination, source, index + 8)
-        },
-        index < source.length -> {
-            destination[index] = source[index];
-            copy_path(destination, source, index + 1)
-        },
-        _ -> done()
-    }
-
-    machine done() {
-    }
-}
-
 // Append a normalized file name. Until the caller commits the new
 // cursor, any partial bytes remain outside the visible prefix.
 machine write_path(
@@ -401,8 +362,8 @@ machine write_path(
     transition {
         used >= end || end > paths.length || end >= limit || used >= limit || limit > paths.length || end - used != name.length || limit - end != 4 -> 0,
         _ -> {
-            copy_path(@mutable paths[used..end], name, 0);
-            copy_path(@mutable paths[end..limit], ".omg", 0);
+            |source_bytes|::copy(@mutable paths[used..end], name);
+            |source_bytes|::copy(@mutable paths[end..limit], ".omg");
             match |files|::is_normal_relative_omg(@paths[used..limit]) {
                 true -> limit,
                 false -> 0
@@ -456,7 +417,7 @@ machine pending_package_slices(
             transition limit > start {
                 false -> false,
                 true -> {
-                    copy_path(@mutable paths[used..start], root, 0);
+                    |source_bytes|::copy(@mutable paths[used..start], root);
                     packages_buf[at] = PendingPackage {
                         source_id: source_id,
                         generation: generation,
@@ -621,53 +582,15 @@ machine reserve_slices(
     }
 }
 
-// Compare paths and source bodies byte for byte, including the final partial block.
-machine same_bytes(
-    captured: @[u8],
-    expected: @[u8],
-    index: u64
-) -> bool
-    requires index <= captured.length
-    terminates by captured.length - index {
-    transition {
-        captured.length != expected.length -> false,
-        index <= MAX_BLOCK_START && index + 64 <= captured.length && index + 64 <= expected.length -> {
-            transition |words|::load_u64_le(captured, index) == |words|::load_u64_le(expected, index) && |words|::load_u64_le(captured, index + 8) == |words|::load_u64_le(
-                    expected,
-                    index + 8
-                ) && |words|::load_u64_le(captured, index + 16) == |words|::load_u64_le(expected, index + 16) && |words|::load_u64_le(captured, index + 24) == |words|::load_u64_le(
-                    expected,
-                    index + 24
-                ) && |words|::load_u64_le(captured, index + 32) == |words|::load_u64_le(expected, index + 32) && |words|::load_u64_le(captured, index + 40) == |words|::load_u64_le(
-                    expected,
-                    index + 40
-                ) && |words|::load_u64_le(captured, index + 48) == |words|::load_u64_le(expected, index + 48) && |words|::load_u64_le(captured, index + 56) == |words|::load_u64_le(
-                    expected,
-                    index + 56
-                ) {
-                false -> false,
-                true -> same_bytes(captured, expected, index + 64)
-            }
-        },
-        index <= MAX_WORD_START && index + 8 <= captured.length && index + 8 <= expected.length -> {
-            transition |words|::load_u64_le(captured, index) == |words|::load_u64_le(expected, index) {
-                false -> false,
-                true -> same_bytes(captured, expected, index + 8)
-            }
-        },
-        index <= expected.length -> |bytes|::bytes_equal(@captured[index..], @expected[index..]),
-        _ -> false
-    }
-}
-
 machine matches_path(
     path: @[u8],
     name: @[u8],
     stem: bool
 ) -> bool {
     transition stem {
-        false -> same_bytes(path, name, 0),
-        true -> path.length > 4 && path.length - 4 == name.length && same_bytes(@path[..path.length - 4], name, 0) && |files|::is_normal_relative_omg(path)
+        false -> |source_bytes|::equal(path, name),
+        true ->
+            path.length > 4 && path.length - 4 == name.length && |source_bytes|::equal(@path[..path.length - 4], name) && |files|::is_normal_relative_omg(path)
     }
 }
 

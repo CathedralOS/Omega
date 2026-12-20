@@ -2,6 +2,7 @@
 // File zero is the entry. The capture queue appends a file only on the
 // first use of its path, but every alias keeps its own parser ordinal.
 use build_imports.omg as authored;
+use source_bytes.omg;
 use {build_inputs}/dependency_graph.omg as graph;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {build_inputs_import_resolution}/file_imports.omg as routes;
@@ -21,7 +22,7 @@ public machine begin_slices(
         header.count != 0 || header.local_count != 0 || header.package_count != 0 || header.used != 0 || header.entry_length != 0 -> false,
         path.length == 0 || path.length > paths.length || !|routes|::is_normal_relative_omg(path) -> false,
         _ -> {
-            |authored|::copy_path(paths, path, 0);
+            |source_bytes|::copy(paths, path);
             header.entry_length = path.length;
             header.used = path.length;
             true
@@ -324,8 +325,7 @@ machine installed_only(
     index: u64
 ) -> bool
     requires index <= edges.length
-    terminates by edges.length - index
-{
+    terminates by edges.length - index {
     transition index == edges.length {
         true -> true,
         false -> {
@@ -536,8 +536,7 @@ machine append(
     index: u64
 ) -> bool
     requires index <= edges.length
-    terminates by edges.length - index
-{
+    terminates by edges.length - index {
     transition index == edges.length {
         true -> true,
         false -> {
@@ -721,8 +720,7 @@ machine admitted_slices(
     index: u64
 ) -> bool
     requires index <= files.length
-    terminates by files.length - index
-{
+    terminates by files.length - index {
     transition index == files.length {
         true -> true,
         false -> {
@@ -767,8 +765,7 @@ machine bind_slices(
     index: u64
 ) -> bool
     requires index <= edges.length
-    terminates by edges.length - index
-{
+    terminates by edges.length - index {
     transition {
         index == edges.length -> reached == total && index >= authored_count,
         index >= rows.length -> false,

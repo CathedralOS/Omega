@@ -1,4 +1,5 @@
 use {build_inputs}/dependency_graph.omg as graph;
+use source_bytes.omg;
 use build_imports.omg as authored;
 use prelude_sources.omg as prelude;
 use local_sources.omg;
@@ -17,13 +18,49 @@ machine check(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     transition !ok {
         true -> {
             crash Trap;
         },
         false -> {}
+    }
+}
+
+public machine test_source_bytes_cover_blocks_words_and_partial_tails()
+    satisfies LocalSourceTests::run
+    crashes? Trap {
+    let original: @[u8] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-+0123456789!";
+    mutable storage: [u8; 77];
+    storage[0] = 19;
+    storage[76] = 23;
+    |source_bytes|::copy(@mutable storage[1..], original);
+    check(storage[0] == 19 && storage[76] == 23);
+    check(|source_bytes|::equal("", ""));
+    check(!|source_bytes|::equal("", "x"));
+    check(!|source_bytes|::equal(original, @storage[1..75]));
+    check(!|source_bytes|::equal(original, @storage[1..]));
+    check(|source_bytes|::equal(original, @storage[1..76]));
+    check_changes(original, @mutable storage[1..76], 0);
+
+    machine check_changes(
+        original: @[u8],
+        copy: @mutable [u8],
+        offset: u64
+    )
+        requires original.length == copy.length, offset <= copy.length
+        crashes? Trap
+        terminates by copy.length - offset {
+        transition offset < copy.length {
+            true -> {
+                check(copy[offset] == original[offset]);
+                copy[offset] = ~original[offset];
+                check(!|source_bytes|::equal(original, copy));
+                copy[offset] = original[offset];
+                check_changes(original, copy, offset + 1)
+            },
+            false -> {}
+        }
     }
 }
 
@@ -53,8 +90,7 @@ machine file(
 
 public machine test_aliases_and_cycles_share_one_page_per_captured_path()
     satisfies LocalSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable input: |authored|::EntryImports;
     check(request("a", 0, 1, 1, @mutable input));
     check(request("a", 0, 1, 3, @mutable input));
@@ -81,8 +117,7 @@ public machine test_aliases_and_cycles_share_one_page_per_captured_path()
 
 public machine test_self_imports_and_back_edges_bind_the_captured_entry()
     satisfies LocalSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable input: |authored|::EntryImports;
     check(!|local_sources|::begin("../main.omg", @mutable input));
     check(|local_sources|::begin("main.omg", @mutable input));
@@ -98,7 +133,7 @@ public machine test_self_imports_and_back_edges_bind_the_captured_entry()
     check(|prelude|::install_product_locals(@captured[..], @mutable files[..], 0));
     mutable rows: |prelude|::PreparedSources;
     mutable pool: [u8; 13];
-    |authored|::copy_path(@mutable pool[..], "main.omga.omg", 0);
+    |source_bytes|::copy(@mutable pool[..], "main.omga.omg");
     check(|local_sources|::assemble(@input, @mutable files[..], 2, @mutable pool[..], 13, @mutable rows));
     check(rows.file_count == 2 && rows.byte_count == 13 && rows.import_count == 4);
     check(rows.roots.deferred_bodies in |sources|::DeferredBodies::None);
@@ -116,8 +151,7 @@ public machine test_self_imports_and_back_edges_bind_the_captured_entry()
 
 public machine test_only_current_product_pages_can_satisfy_an_import()
     satisfies LocalSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable input: |authored|::EntryImports;
     check(request("a", 0, 1, 0, @mutable input));
     let pool: @[u8] = "main.omga.omg";
@@ -155,8 +189,7 @@ machine entry(
     files: @mutable [|custody|::SourceFile],
     pool: @mutable [u8]
 )
-    requires files.length > 0 && pool.length >= 8
-{
+    requires files.length > 0 && pool.length >= 8 {
     files[0] = file(0, 8);
     copy_name(pool, "main.omg", 0)
 
@@ -166,8 +199,7 @@ machine entry(
         i: u64
     )
         requires i <= name.length
-        terminates by name.length - i
-    {
+        terminates by name.length - i {
         transition i < name.length && i < bytes.length {
             true -> {
                 bytes[i] = name[i];
@@ -180,8 +212,7 @@ machine entry(
 
 public machine test_bound_member_selects_core_without_opening_another_local_file()
     satisfies LocalSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable input: |authored|::EntryImports;
     mutable files: [|custody|::SourceFile; 32];
     mutable bytes: [u8; 1048576];
@@ -213,8 +244,7 @@ public machine test_bound_member_selects_core_without_opening_another_local_file
 
 public machine test_product_core_aliases_share_a_page_and_retain_nested_imports()
     satisfies LocalSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable input: |authored|::EntryImports;
     let root: |ids|::Identifier = token(5, 10);
     let leaf: [|ids|::Identifier; 4] = [token(12, 20), token(21, 25), token(26, 31), token(32, 36)];
@@ -255,8 +285,7 @@ public machine test_product_core_aliases_share_a_page_and_retain_nested_imports(
         id: u64,
         path: @[u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         check(id > 0 && page.source_id.index == id && page.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN);
         check(page.dependency_scope == |provenance|::DEP_SCOPE_PRODUCT && page.resolution_stratum == |custody|::STRATUM_BASE && !page.has_package_identity);
         check(page.source.len > 0 && page.source.start <= pool.length && page.source.len <= pool.length - page.source.start);
@@ -266,8 +295,7 @@ public machine test_product_core_aliases_share_a_page_and_retain_nested_imports(
 
 public machine test_product_rejects_unavailable_and_build_only_imports()
     satisfies LocalSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable input: |authored|::EntryImports;
     let root: |ids|::Identifier = token(5, 10);
     let leaf: [|ids|::Identifier; 4] = [token(12, 20), token(21, 25), token(26, 31), token(32, 36)];
@@ -290,8 +318,7 @@ public machine test_product_rejects_unavailable_and_build_only_imports()
 
 public machine test_named_product_keeps_one_owner_across_imports()
     satisfies LocalSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable input: |authored|::EntryImports;
     check(|local_sources|::begin("main.omg", @mutable input));
     check(request("a", 0, 1, 0, @mutable input));
@@ -300,7 +327,7 @@ public machine test_named_product_keeps_one_owner_across_imports()
     check(|local_sources|::request("use {omega}/language/core/types/drop.omg;", 0, 1, root, @leaf[..], 1, @mutable input));
     mutable files: [|custody|::SourceFile; 3];
     mutable pool: [u8; 4096];
-    |authored|::copy_path(@mutable pool[..], "main.omga.omg", 0);
+    |source_bytes|::copy(@mutable pool[..], "main.omga.omg");
     files[0] = file(0, 8);
     files[1] = file(8, 5);
     files[1].source_id.index = 1;
@@ -336,8 +363,7 @@ public machine test_named_product_keeps_one_owner_across_imports()
 
 public machine test_product_paths_are_scoped_to_the_issuing_package()
     satisfies LocalSourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable packages: [|graph|::PackageKeyDigest; 3];
     packages[0].bytes[31] = 1;
     packages[1].bytes[31] = 2;
@@ -394,7 +420,7 @@ public machine test_product_paths_are_scoped_to_the_issuing_package()
     // match the queue before publishing a single import binding.
     mutable files: [|custody|::SourceFile; 3];
     mutable pool: [u8; 32];
-    |authored|::copy_path(@mutable pool[..], "main.omgmain.omgmain.omg", 0);
+    |source_bytes|::copy(@mutable pool[..], "main.omgmain.omgmain.omg");
     files[0] = file(0, 8);
     files[1] = file(8, 8);
     files[2] = file(16, 8);
