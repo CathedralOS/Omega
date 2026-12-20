@@ -64,13 +64,16 @@ impl PublicationRejection {
 /// program, and the advisories of every accepted part for whoever reports the
 /// compilation.
 ///
-/// Outside `test-support`, `judge_publication` is Stage 06's only checking entry:
+/// The lower-level checking helpers are private in production. The `test-support`
+/// feature exposes them for constructing and checking test fixtures.
 ///
-/// ```compile_fail,E0603
+#[cfg_attr(not(feature = "test-support"), doc = "```compile_fail,E0603")]
+#[cfg_attr(feature = "test-support", doc = "```")]
 /// use lowered_program_to_checked_program::discharge;
 /// ```
 ///
-/// ```compile_fail,E0432
+#[cfg_attr(not(feature = "test-support"), doc = "```compile_fail,E0432")]
+#[cfg_attr(feature = "test-support", doc = "```")]
 /// use lowered_program_to_checked_program::judge_compilation_with_policy;
 /// ```
 pub fn judge_publication<Input: CompilationForPublication>(
