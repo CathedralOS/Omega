@@ -15,13 +15,15 @@
 // duplicate slots, identity collisions, incomplete coverage, and competing
 // inherited receivers (comparing calling promises so distinct policies
 // publishing the same promise still conflict). Parallel arrays
-// (`plan_report_fingerprints`, `plan_digests`, `plan_schema_digests`) stay
+// (`plan_digests`, `plan_schema_digests`) stay
 // index-aligned with `plans` so `plan_index_of` can recover precomputed digests
 // via pointer offset without rehashing when given a borrowed slice element.
 // `SelectedProviderPlanCandidate::validate` replays the full construction and
 // requires exact normalized equality before re-admitting a persisted closure.
 
-use crate::plans::{ProviderBinding, ProviderPlan, ProviderPlanDigest, ServiceSchemaDigest};
+use crate::plans::{
+    ProviderBinding, ProviderPlan, ProviderPlanDigest, ServiceSchemaDigest, report_key,
+};
 use terminal_psi::{TerminalIdentityIndex, TerminalIdentityTable};
 use wire::digest_encoder::DomainDigestEncoder;
 
@@ -56,35 +58,27 @@ pub struct SelectedProviderPlanCandidate {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedProviderPlanFacts {
     plans: Vec<ProviderPlan>, // Sorted by `ProviderPlan::selection_order`; no duplicate slots or competing inherited receivers.
-    plan_report_fingerprints: Vec<u64>, // Index-aligned with `plans`; every entry is nonzero and unique.
     plan_digests: Vec<ProviderPlanDigest>, // Index-aligned with `plans`; cached `plan.identity_digest()`.
     plan_schema_digests: Vec<ServiceSchemaDigest>, // Index-aligned with `plans`; cached `plan.schema_identity_digest()`.
-    report_fingerprint: u64, // Streaming FNV-1a over plans + all attached evidence tables.
     closure_digest: SelectedProviderClosureDigest, // Domain-separated BLAKE3 (`v6`) binding plans, custody fields, and all evidence tables.
     installation_reach_resolutions: Vec<InstallationReachResolution>, // Sorted by `(requirement_text, plan_report_identity)`.
     specialized_requirement_rows: Vec<SelectedRequirementSpecialization>, // Sorted by `(requirement_text, plan_report_identity, machine_text)`; unique `requirement_identity`.
     external_requirement_applications: Vec<SelectedExternalRequirementApplication>, // Sorted by `requirement_text`; disjoint from specializations and plan rows.
-    toolchain_settled_identities: Vec<u64>, // Strictly sorted subset of `plan_report_fingerprints` added via `with_toolchain_settled_plan`.
+    toolchain_settled_identities: Vec<u64>, // Strictly sorted subset of plan report keys added via `with_toolchain_settled_plan`.
     identities: terminal_psi::TerminalIdentityTable, // Owns all `TerminalIdentityIndex` handles in the three evidence tables above.
 }
 
 impl Default for SelectedProviderPlanFacts {
     fn default() -> Self {
-        static EMPTY_DIGESTS: std::sync::OnceLock<(u64, SelectedProviderClosureDigest)> =
+        static EMPTY_DIGEST: std::sync::OnceLock<SelectedProviderClosureDigest> =
             std::sync::OnceLock::new();
         let identities = terminal_psi::TerminalIdentityTable::default();
-        let &(report_fingerprint, closure_digest) = EMPTY_DIGESTS.get_or_init(|| {
-            (
-                selected_plan_fingerprints_report_fingerprint(&[]),
-                selected_closure_identity_digest(&[], &[], &[], &[], &[], &identities),
-            )
-        });
+        let closure_digest = *EMPTY_DIGEST
+            .get_or_init(|| selected_closure_identity_digest(&[], &[], &[], &[], &[], &identities));
         Self {
             plans: Vec::new(),
-            plan_report_fingerprints: Vec::new(),
             plan_digests: Vec::new(),
             plan_schema_digests: Vec::new(),
-            report_fingerprint,
             closure_digest,
             installation_reach_resolutions: Vec::new(),
             specialized_requirement_rows: Vec::new(),
@@ -247,14 +241,32 @@ fn earliest_duplicate_key_index<K: Ord>(
     earliest
 }
 
+fn plan_key(digest: &ProviderPlanDigest) -> u64 {
+    report_key(digest.as_bytes())
+}
+
+// Sort before splitting so both construction and joins preserve the exact
+// correspondence between the public plan slice and its cached digests.
+fn ordered_plans(
+    entries: impl Iterator<Item = (ProviderPlan, ProviderPlanDigest, ServiceSchemaDigest)>,
+) -> (
+    Vec<ProviderPlan>,
+    Vec<ProviderPlanDigest>,
+    Vec<ServiceSchemaDigest>,
+) {
+    let mut entries: Vec<_> = entries.collect();
+    entries.sort_by(|(left, l, _), (right, r, _)| {
+        left.selection_order_with_fingerprints(plan_key(l), right, plan_key(r))
+    });
+    entries.into_iter().collect()
+}
+
 impl SelectedProviderPlanFacts {
     pub fn recovery_candidate(&self) -> SelectedProviderPlanCandidate {
         let Self {
             plans,
-            plan_report_fingerprints: _,
             plan_digests: _,
             plan_schema_digests: _,
-            report_fingerprint,
             closure_digest: _,
             installation_reach_resolutions,
             specialized_requirement_rows,
@@ -264,7 +276,7 @@ impl SelectedProviderPlanFacts {
         } = self;
         SelectedProviderPlanCandidate {
             plans: plans.clone(),
-            report_fingerprint: *report_fingerprint,
+            report_fingerprint: self.report_fingerprint(),
             installation_reach_resolutions: installation_reach_resolutions.clone(),
             specialized_requirement_rows: specialized_requirement_rows.clone(),
             external_requirement_applications: external_requirement_applications.clone(),
@@ -277,45 +289,25 @@ impl SelectedProviderPlanFacts {
         if plans.is_empty() {
             return Ok(Self::default());
         }
-        let mut entries: Vec<(ProviderPlan, u64, ProviderPlanDigest, ServiceSchemaDigest)> = plans
-            .into_iter()
-            .map(|plan| {
-                let fingerprint = plan.report_fingerprint();
+        let (plans, plan_digests, plan_schema_digests) =
+            ordered_plans(plans.into_iter().map(|plan| {
                 let plan_digest = plan.identity_digest();
                 let schema_digest = plan.schema_identity_digest();
-                (plan, fingerprint, plan_digest, schema_digest)
-            })
-            .collect();
-        if entries.len() > 1
-            && !entries.is_sorted_by(|(left, left_fp, _, _), (right, right_fp, _, _)| {
-                left.selection_order_with_fingerprints(*left_fp, right, *right_fp)
-                    != std::cmp::Ordering::Greater
-            })
-        {
-            entries.sort_by(|(left, left_fp, _, _), (right, right_fp, _, _)| {
-                left.selection_order_with_fingerprints(*left_fp, right, *right_fp)
-            });
-        }
-        let mut plans = Vec::with_capacity(entries.len());
-        let mut plan_report_fingerprints = Vec::with_capacity(entries.len());
-        let mut plan_digests = Vec::with_capacity(entries.len());
-        let mut plan_schema_digests = Vec::with_capacity(entries.len());
-        for (plan, fingerprint, plan_digest, schema_digest) in entries {
-            plans.push(plan);
-            plan_report_fingerprints.push(fingerprint);
-            plan_digests.push(plan_digest);
-            plan_schema_digests.push(schema_digest);
-        }
-
+                (plan, plan_digest, schema_digest)
+            }));
         let first_identity_collision =
-            earliest_duplicate_key_index(plan_report_fingerprints.iter().copied());
+            earliest_duplicate_key_index(plan_digests.iter().map(plan_key));
         let first_slot_collision = earliest_duplicate_key_index(
             plans
                 .iter()
                 .map(|plan| plan.schema.selection_slot_identity()),
         );
         let mut previous: Option<(&ProviderPlan, u64)> = None;
-        for (index, (plan, &identity)) in plans.iter().zip(&plan_report_fingerprints).enumerate() {
+        for (index, (plan, identity)) in plans
+            .iter()
+            .zip(plan_digests.iter().map(plan_key))
+            .enumerate()
+        {
             if previous.is_some_and(|(prev_plan, prev_identity)| {
                 prev_identity == identity && prev_plan == plan
             }) {
@@ -367,8 +359,6 @@ impl SelectedProviderPlanFacts {
             }
         }
 
-        let report_fingerprint =
-            selected_plan_fingerprints_report_fingerprint(&plan_report_fingerprints);
         let mut requirement_identities = terminal_psi::TerminalIdentityTableBuilder::default();
         for plan in &plans {
             for row in &plan.rows {
@@ -380,10 +370,8 @@ impl SelectedProviderPlanFacts {
             selected_closure_identity_digest(&plans, &plan_digests, &[], &[], &[], &identities);
         Ok(Self {
             plans,
-            plan_report_fingerprints,
             plan_digests,
             plan_schema_digests,
-            report_fingerprint,
             closure_digest,
             installation_reach_resolutions: Vec::new(),
             specialized_requirement_rows: Vec::new(),
@@ -411,14 +399,19 @@ impl SelectedProviderPlanFacts {
                 errors.join("; ")
             ));
         }
-        let identity = plan.report_fingerprint();
+        let plan_digest = plan.identity_digest();
+        let identity = plan_key(&plan_digest);
         if identity == 0 {
             return Err(format!(
                 "toolchain-settled provider plan `{}` produced the reserved zero identity",
                 plan.name
             ));
         }
-        if self.plan_report_fingerprints.contains(&identity) {
+        if self
+            .plan_digests
+            .iter()
+            .any(|digest| plan_key(digest) == identity)
+        {
             return Err(format!(
                 "toolchain-settled provider plan `{}` collides with a selected plan at identity {identity:#018x}",
                 plan.name
@@ -445,7 +438,7 @@ impl SelectedProviderPlanFacts {
             if plan.selection_order_with_fingerprints(
                 identity,
                 &self.plans[mid],
-                self.plan_report_fingerprints[mid],
+                plan_key(&self.plan_digests[mid]),
             ) == std::cmp::Ordering::Less
             {
                 hi = mid;
@@ -454,10 +447,8 @@ impl SelectedProviderPlanFacts {
             }
         }
         let position = lo;
-        let plan_digest = plan.identity_digest();
         let schema_digest = plan.schema_identity_digest();
         self.plans.insert(position, plan);
-        self.plan_report_fingerprints.insert(position, identity);
         self.plan_digests.insert(position, plan_digest);
         self.plan_schema_digests.insert(position, schema_digest);
         if let Err(insert_at) = lookup_sorted_insert(&self.toolchain_settled_identities, &identity)
@@ -469,7 +460,7 @@ impl SelectedProviderPlanFacts {
                     .insert(insert_at, identity);
             }
         }
-        self.refresh_report_fingerprint();
+        self.refresh_closure_digest();
         Ok(self)
     }
 
@@ -477,10 +468,8 @@ impl SelectedProviderPlanFacts {
         if self.toolchain_settled_identities.is_empty() {
             return false;
         }
-        self.plans
-            .iter()
-            .zip(&self.plan_report_fingerprints)
-            .any(|(member, &fingerprint)| {
+        self.plans_with_report_fingerprints()
+            .any(|(member, fingerprint)| {
                 contains_sorted(&self.toolchain_settled_identities, &fingerprint) && member == plan
             })
     }
@@ -492,7 +481,7 @@ impl SelectedProviderPlanFacts {
     pub fn plans_with_report_fingerprints(&self) -> impl Iterator<Item = (&ProviderPlan, u64)> {
         self.plans
             .iter()
-            .zip(self.plan_report_fingerprints.iter().copied())
+            .zip(self.plan_digests.iter().map(plan_key))
     }
 
     pub fn plan_digests(&self) -> &[ProviderPlanDigest] {
@@ -545,67 +534,25 @@ impl SelectedProviderPlanFacts {
         if self.plans.is_empty() {
             return Ok(checked);
         }
-        if !self.plans.is_empty() && !checked.plans.is_empty() {
-            if self.plans.len().saturating_mul(checked.plans.len()) <= 64 {
-                for (plan, &plan_fingerprint) in
-                    checked.plans.iter().zip(&checked.plan_report_fingerprints)
-                {
-                    if self.plans.iter().zip(&self.plan_report_fingerprints).any(
-                        |(existing, &existing_fingerprint)| {
-                            existing_fingerprint == plan_fingerprint
-                                || (existing.schema.declaration.trait_package_identity
-                                    == plan.schema.declaration.trait_package_identity
-                                    && existing
-                                        .schema
-                                        .identity_text(existing.schema.declaration.trait_name)
-                                        == plan
-                                            .schema
-                                            .identity_text(plan.schema.declaration.trait_name))
-                        },
-                    ) {
-                        return Err(format!(
-                            "direct boundary callable `{}` collides with an existing selected plan",
-                            plan.name
-                        ));
-                    }
-                }
-            } else {
-                let mut existing_fps = self.plan_report_fingerprints.clone();
-                if existing_fps.len() > 1 && !existing_fps.is_sorted() {
-                    existing_fps.sort_unstable();
-                }
-                let mut existing_slots: Vec<_> = self
-                    .plans
-                    .iter()
-                    .map(|existing| {
-                        (
-                            existing.schema.declaration.trait_package_identity,
-                            existing
-                                .schema
-                                .identity_text(existing.schema.declaration.trait_name),
-                        )
-                    })
-                    .collect();
-                if existing_slots.len() > 1 && !existing_slots.is_sorted() {
-                    existing_slots.sort_unstable();
-                }
-                for (plan, &plan_fingerprint) in
-                    checked.plans.iter().zip(&checked.plan_report_fingerprints)
-                {
-                    let slot = (
-                        plan.schema.declaration.trait_package_identity,
-                        plan.schema
-                            .identity_text(plan.schema.declaration.trait_name),
-                    );
-                    if contains_sorted(&existing_fps, &plan_fingerprint)
-                        || contains_sorted(&existing_slots, &slot)
-                    {
-                        return Err(format!(
-                            "direct boundary callable `{}` collides with an existing selected plan",
-                            plan.name
-                        ));
-                    }
-                }
+        // A direct callable occupies the entire named boundary, including
+        // any other applications of that trait.
+        fn boundary(
+            plan: &ProviderPlan,
+        ) -> (Option<semantic_vocabulary::PackageKeyIdentity>, &str) {
+            let (package, name, _) = plan.schema.selection_slot_identity();
+            (package, name)
+        }
+        let mut keys: Vec<_> = self.plan_digests.iter().map(plan_key).collect();
+        let mut boundaries: Vec<_> = self.plans.iter().map(boundary).collect();
+        keys.sort_unstable();
+        boundaries.sort_unstable();
+        for (plan, key) in checked.plans_with_report_fingerprints() {
+            if keys.binary_search(&key).is_ok() || boundaries.binary_search(&boundary(plan)).is_ok()
+            {
+                return Err(format!(
+                    "direct boundary callable `{}` collides with an existing selected plan",
+                    plan.name
+                ));
             }
         }
         let mut identities = std::mem::take(&mut self.identities).into_builder();
@@ -615,58 +562,35 @@ impl SelectedProviderPlanFacts {
             }
         }
         self.identities = identities.build();
-        let mut entries: Vec<(ProviderPlan, u64, ProviderPlanDigest, ServiceSchemaDigest)> = self
+        let entries = self
             .plans
             .into_iter()
-            .zip(self.plan_report_fingerprints)
             .zip(self.plan_digests)
             .zip(self.plan_schema_digests)
-            .map(|(((plan, fp), digest), schema_digest)| (plan, fp, digest, schema_digest))
             .chain(
                 checked
                     .plans
                     .into_iter()
-                    .zip(checked.plan_report_fingerprints)
                     .zip(checked.plan_digests)
-                    .zip(checked.plan_schema_digests)
-                    .map(|(((plan, fp), digest), schema_digest)| (plan, fp, digest, schema_digest)),
+                    .zip(checked.plan_schema_digests),
             )
-            .collect();
-        if entries.len() > 1
-            && !entries.is_sorted_by(|(left, left_fp, _, _), (right, right_fp, _, _)| {
-                left.selection_order_with_fingerprints(*left_fp, right, *right_fp)
-                    != std::cmp::Ordering::Greater
-            })
-        {
-            entries.sort_by(|(left, left_fp, _, _), (right, right_fp, _, _)| {
-                left.selection_order_with_fingerprints(*left_fp, right, *right_fp)
-            });
-        }
-        self.plans = Vec::with_capacity(entries.len());
-        self.plan_report_fingerprints = Vec::with_capacity(entries.len());
-        self.plan_digests = Vec::with_capacity(entries.len());
-        self.plan_schema_digests = Vec::with_capacity(entries.len());
-        for (plan, fingerprint, plan_digest, schema_digest) in entries {
-            self.plans.push(plan);
-            self.plan_report_fingerprints.push(fingerprint);
-            self.plan_digests.push(plan_digest);
-            self.plan_schema_digests.push(schema_digest);
-        }
-        self.refresh_report_fingerprint();
+            .map(|((plan, digest), schema)| (plan, digest, schema));
+        (self.plans, self.plan_digests, self.plan_schema_digests) = ordered_plans(entries);
+        self.refresh_closure_digest();
         Ok(self)
     }
 
     fn plan_index_by_report_fingerprint(&self, report_fingerprint: u64) -> Option<usize> {
-        self.plan_report_fingerprints
+        self.plan_digests
             .iter()
-            .position(|&fingerprint| fingerprint == report_fingerprint)
+            .position(|digest| plan_key(digest) == report_fingerprint)
     }
 
     fn sorted_plan_indices_by_fingerprint(&self) -> Vec<(u64, usize)> {
         let mut plan_indices: Vec<(u64, usize)> = self
-            .plan_report_fingerprints
+            .plan_digests
             .iter()
-            .copied()
+            .map(plan_key)
             .enumerate()
             .map(|(plan_index, fingerprint)| (fingerprint, plan_index))
             .collect();
@@ -682,26 +606,17 @@ impl SelectedProviderPlanFacts {
         report_identity: u64,
         exact_plan: &ProviderPlan,
     ) -> Option<&ProviderPlan> {
-        self.plans
-            .iter()
-            .zip(&self.plan_report_fingerprints)
-            .find_map(|(plan, &fingerprint)| {
+        self.plans_with_report_fingerprints()
+            .find_map(|(plan, fingerprint)| {
                 (fingerprint == report_identity && plan == exact_plan).then_some(plan)
             })
     }
 
     pub const fn report_fingerprint(&self) -> u64 {
-        self.report_fingerprint
+        report_key(self.closure_digest.as_bytes())
     }
 
-    fn refresh_report_fingerprint(&mut self) {
-        self.report_fingerprint = selected_closure_report_fingerprint(
-            &self.plan_report_fingerprints,
-            &self.installation_reach_resolutions,
-            &self.specialized_requirement_rows,
-            &self.external_requirement_applications,
-            &self.identities,
-        );
+    fn refresh_closure_digest(&mut self) {
         self.closure_digest = selected_closure_identity_digest(
             &self.plans,
             &self.plan_digests,
@@ -710,10 +625,6 @@ impl SelectedProviderPlanFacts {
             &self.external_requirement_applications,
             &self.identities,
         );
-    }
-
-    pub const fn compatibility_report_identity(&self) -> u64 {
-        self.report_fingerprint
     }
 
     pub const fn identity_digest(&self) -> SelectedProviderClosureDigest {
@@ -856,7 +767,7 @@ impl SelectedProviderPlanFacts {
             }
         }
         self.installation_reach_resolutions = resolutions;
-        self.refresh_report_fingerprint();
+        self.refresh_closure_digest();
         Ok(self)
     }
 
@@ -1019,7 +930,7 @@ impl SelectedProviderPlanFacts {
             }
         }
         self.specialized_requirement_rows = rows;
-        self.refresh_report_fingerprint();
+        self.refresh_closure_digest();
         Ok(self)
     }
 
@@ -1034,7 +945,11 @@ impl SelectedProviderPlanFacts {
         }
         if previous_len > 1 {
             let mut checked_adapter_rows: Vec<(u64, &str)> = Vec::new();
-            for (plan, &fingerprint) in self.plans.iter().zip(&self.plan_report_fingerprints) {
+            for (plan, fingerprint) in self
+                .plans
+                .iter()
+                .zip(self.plan_digests.iter().map(plan_key))
+            {
                 for row in &plan.rows {
                     if matches!(
                         row.binding,
@@ -1065,8 +980,11 @@ impl SelectedProviderPlanFacts {
             });
         } else {
             self.specialized_requirement_rows.retain(|specialization| {
-                !self.plans.iter().zip(&self.plan_report_fingerprints).any(
-                    |(plan, &fingerprint)| {
+                !self
+                    .plans
+                    .iter()
+                    .zip(self.plan_digests.iter().map(plan_key))
+                    .any(|(plan, fingerprint)| {
                         fingerprint == specialization.provider_plan_report_identity
                             && plan.rows.iter().any(|row| {
                                 matches!(
@@ -1077,12 +995,11 @@ impl SelectedProviderPlanFacts {
                                         .identities
                                         .text(specialization.selected_requirement_identity)
                             })
-                    },
-                )
+                    })
             });
         }
         if self.specialized_requirement_rows.len() != previous_len {
-            self.refresh_report_fingerprint();
+            self.refresh_closure_digest();
         }
         self
     }
@@ -1382,7 +1299,7 @@ impl SelectedProviderPlanFacts {
             }
         }
         self.external_requirement_applications = rows;
-        self.refresh_report_fingerprint();
+        self.refresh_closure_digest();
         Ok(self)
     }
 
@@ -1563,7 +1480,7 @@ impl SelectedProviderPlanCandidate {
             self.external_requirement_applications.clone(),
             &self.identities,
         )?;
-        if recovered.report_fingerprint != self.report_fingerprint
+        if recovered.report_fingerprint() != self.report_fingerprint
             || recovered.installation_reach_resolutions != self.installation_reach_resolutions
             || recovered.specialized_requirement_rows != self.specialized_requirement_rows
             || recovered.external_requirement_applications != self.external_requirement_applications
@@ -1684,71 +1601,6 @@ fn selected_closure_identity_digest(
         encoder.string(identity_text(identities, row.requirement_identity));
     }
     SelectedProviderClosureDigest(encoder.finish())
-}
-
-fn selected_plan_fingerprints_report_fingerprint(plan_fingerprints: &[u64]) -> u64 {
-    let mut hash = wire::fnv1a::Fnv1a::new();
-    hash.u64(plan_fingerprints.len() as u64);
-    for &fingerprint in plan_fingerprints {
-        hash.u64(fingerprint);
-    }
-    hash.finish()
-}
-
-fn selected_closure_report_fingerprint(
-    plan_fingerprints: &[u64],
-    resolutions: &[InstallationReachResolution],
-    specialization_rows: &[SelectedRequirementSpecialization],
-    external_applications: &[SelectedExternalRequirementApplication],
-    identities: &terminal_psi::TerminalIdentityTable,
-) -> u64 {
-    let mut hash = wire::fnv1a::Fnv1a::resume(selected_plan_fingerprints_report_fingerprint(
-        plan_fingerprints,
-    ));
-    for resolution in resolutions {
-        hash.bytes(identity_text(identities, resolution.requirement_identity).as_bytes());
-        hash.u64(resolution.provider_plan_report_identity);
-        hash.u64(resolution.upper_bound.len() as u64);
-        for service in &resolution.upper_bound {
-            hash.bytes_terminated(service.as_bytes(), 0);
-        }
-        hash.u64(resolution.resolved_row.len() as u64);
-        for service in &resolution.resolved_row {
-            hash.bytes_terminated(service.as_bytes(), 0);
-        }
-    }
-    for row in specialization_rows {
-        hash.u64(row.provider_plan_report_identity);
-        hash.bytes_terminated(
-            identity_text(identities, row.selected_requirement_identity).as_bytes(),
-            0,
-        );
-        hash.bytes_terminated(
-            identity_text(identities, row.selected_machine_identity).as_bytes(),
-            0,
-        );
-        hash.bytes_terminated(
-            identity_text(identities, row.requirement_identity).as_bytes(),
-            0,
-        );
-        hash.bytes_terminated(
-            identity_text(identities, row.machine_identity).as_bytes(),
-            0,
-        );
-    }
-    for row in external_applications {
-        hash.u64(row.provider_plan_report_identity);
-        hash.bytes(row.provider_plan_digest.as_bytes());
-        hash.bytes_terminated(
-            identity_text(identities, row.selected_requirement_identity).as_bytes(),
-            0,
-        );
-        hash.bytes_terminated(
-            identity_text(identities, row.requirement_identity).as_bytes(),
-            0,
-        );
-    }
-    hash.finish()
 }
 
 #[cfg(test)]

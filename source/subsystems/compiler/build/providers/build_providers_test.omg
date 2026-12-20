@@ -31,8 +31,6 @@ public data BuildProvidersTestBufs {
     enc: |dde|::DomainDigestEncoder;
     schema_a: |ss|::ServiceSchemaCallingTable;
     schema_b: |ss|::ServiceSchemaCallingTable;
-    plan_a: |pl|::ProviderPlanRecord;
-    plan_b: |pl|::ProviderPlanRecord;
 }
 
 public trait BuildProvidersTests {
@@ -48,6 +46,15 @@ public machine with_build_providers_bufs<const Test: BuildProvidersTestFn>()
     crashes? Trap {
     mutable bufs: BuildProvidersTestBufs;
     Test(@mutable bufs);
+}
+
+machine short_text(
+    text: @[u8]
+) -> |pl|::ShortText
+    crashes? Trap {
+    mutable out: |pl|::ShortText;
+    require_true(|pl|::try_make_short_text(text, @mutable out));
+    out
 }
 
 machine require_true(
@@ -395,63 +402,33 @@ public machine test_service_schema_calling_applications_and_binding_digests(
     let ff_d: [u8; 32] = |eb|::evaluated_function_field_identity(@TARGET_X64_NAME[..], fill32(5u8), @mutable bufs.enc);
     require_true(!|acc|::digest32_is_zero(@ff_d[..]));
 
-    mutable b1: |ss|::ProviderBindingSummary = |ss|::ProviderBindingSummary {
-        kind: |ss|::BIND_SYSCALL,
-        number_or_slot: 60i64,
-        text_a_len: 0u64,
-        text_b_len: 0u64,
-        has_package: false,
-        ..
-    };
+    mutable b1: |pl|::ProviderBindingRecord = |pl|::ProviderBindingRecord { kind: |ss|::BIND_SYSCALL, number_or_slot: 60i64, .. };
     |ss|::provider_plan_encoder_init(@mutable bufs.enc);
-    require_true(|ss|::encode_provider_binding_summary(@mutable bufs.enc, @b1));
+    require_true(|pl|::encode_provider_binding(@mutable bufs.enc, "", @b1));
     let d_sys60: [u8; 32] = |dde|::dde_finish(@bufs.enc);
 
     b1.number_or_slot = 61i64;
     |ss|::provider_plan_encoder_init(@mutable bufs.enc);
-    require_true(|ss|::encode_provider_binding_summary(@mutable bufs.enc, @b1));
+    require_true(|pl|::encode_provider_binding(@mutable bufs.enc, "", @b1));
     let d_sys61: [u8; 32] = |dde|::dde_finish(@bufs.enc);
     require_true(!|acc|::digest32_eq(@d_sys60[..], @d_sys61[..]));
 
-    // BIND_INTRINSIC encodes tag 3 + text_a only (matching `plans::encode_provider_binding_full`, unaffected by receipt_digest).
-    mutable intr: |ss|::ProviderBindingSummary = |ss|::ProviderBindingSummary {
-        kind: |ss|::BIND_INTRINSIC,
-        number_or_slot: 0i64,
-        text_a_len: 4u64,
-        text_b_len: 0u64,
-        has_package: false,
-        receipt_digest: fill32(1u8),
-        ..
-    };
-    intr.text_a[0u64] = 101u8;
-    intr.text_a[1u64] = 120u8;
-    intr.text_a[2u64] = 105u8;
-    intr.text_a[3u64] = 116u8;
+    // Intrinsic identity includes only the tag and machine name.
+    mutable intr: |pl|::ProviderBindingRecord = |pl|::ProviderBindingRecord { kind: |ss|::BIND_INTRINSIC, receipt_digest: fill32(1u8), .. };
     |ss|::provider_plan_encoder_init(@mutable bufs.enc);
-    require_true(|ss|::encode_provider_binding_summary(@mutable bufs.enc, @intr));
+    require_true(|pl|::encode_provider_binding(@mutable bufs.enc, "exit", @intr));
     let d_intr_a: [u8; 32] = |dde|::dde_finish(@bufs.enc);
 
     intr.receipt_digest = fill32(9u8);
     |ss|::provider_plan_encoder_init(@mutable bufs.enc);
-    require_true(|ss|::encode_provider_binding_summary(@mutable bufs.enc, @intr));
+    require_true(|pl|::encode_provider_binding(@mutable bufs.enc, "exit", @intr));
     let d_intr_b: [u8; 32] = |dde|::dde_finish(@bufs.enc);
     require_true(|acc|::digest32_eq(@d_intr_a[..], @d_intr_b[..]));
 
-    mutable intr_full: |pl|::ProviderBindingRecord;
-    intr_full.kind = |ss|::BIND_INTRINSIC;
-    let exit_bytes: [u8; 4] = "exit";
-    intr_full.text_a = |pl|::make_short_text(@exit_bytes[..]);
-    |ss|::provider_plan_encoder_init(@mutable bufs.enc);
-    require_true(|pl|::encode_provider_binding_full_checked(@mutable bufs.enc, @intr_full));
-    let d_intr_full: [u8; 32] = |dde|::dde_finish(@bufs.enc);
-    require_true(|acc|::digest32_eq(@d_intr_a[..], @d_intr_full[..]));
-
-    // Unknown binding kind and oversized text_a_len fail closed in `encode_provider_binding_summary`.
     intr.kind = 99u8;
-    require_true(!|ss|::encode_provider_binding_summary(@mutable bufs.enc, @intr));
-    intr.kind = |ss|::BIND_INTRINSIC;
-    intr.text_a_len = |acc|::MAX_TEXT_LEN + 1u64;
-    require_true(!|ss|::encode_provider_binding_summary(@mutable bufs.enc, @intr));
+    require_true(!|pl|::encode_provider_binding(@mutable bufs.enc, "exit", @intr));
+    let after_refusal: [u8; 32] = |dde|::dde_finish(@bufs.enc);
+    require_true(|acc|::digest32_eq(@d_intr_b[..], @after_refusal[..]));
 }
 
 public machine test_provider_plan_schema_and_selection_validation(
@@ -651,6 +628,121 @@ public machine test_installation_reach_and_requirement_resolution(
     require_true(r777.status == |sel|::REACH_ERR_UNRESOLVED);
 }
 
+// The service tables below are bytes 133..547 of checked-provider.v8,
+// verified against the Rust writer in plans/retained_inputs_tests.rs.
+// Encode the header and the checked-adapter row independently here.
+public machine test_retained_provider_identity(
+    bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap {
+    let tables: @[u8] = "\x01\0\0\0\0\0\0\0\x10\0\0\0\0\0\0\0Boundary<opaque>\x08\0\0\0\0\0\0\0Boundary\0\x01\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0opaque\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x19\0\0\0\0\0\0\0Boundary::consume(opaque)\x01\0\0\0\0\0\0\0\x07\0\0\0\0\0\0\0consume\x08\0\0\0\0\0\0\0Boundary\0\x19\0\0\0\0\0\0\0Boundary::consume(opaque)\x01\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0opaque\0\0\0\0\0\0\0\0\0\x01\x01\x06\0\0\0\0\0\0\0opaque\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\x05\0\0\0\0\0\0\0field\x02\x04\0\0\0\0\0\0\0case\x03I\0\0\0\0\0\0\0\x08\0\0\0\0\0\0\0domain-A\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\0\x02\x09\0\0\0\0\0\0\0scheduler\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0[G|\xe1N\xa6\xb7\xa9+\x0a\xd3\xc8ZK:\xf2M\x96\x07M@\xe3\xd5\xb9&\x14r\x15s\x8c@p";
+    let expected: [u8; 32] = [
+        125,
+        119,
+        84,
+        222,
+        215,
+        12,
+        199,
+        111,
+        200,
+        225,
+        21,
+        151,
+        134,
+        109,
+        11,
+        118,
+        155,
+        183,
+        117,
+        165,
+        233,
+        28,
+        129,
+        229,
+        216,
+        225,
+        31,
+        165,
+        155,
+        228,
+        132,
+        104
+    ];
+    mutable header: |pl|::ProviderPlanHeader = |pl|::ProviderPlanHeader {
+        name: short_text("selected-provider"),
+        provider_type: short_text("Provider"),
+        provider_application: short_text("Provider<opaque>"),
+        target: short_text("linux_x86_64"),
+        trait_name: short_text("Boundary"),
+        schema_digest: [
+            223,
+            58,
+            44,
+            170,
+            4,
+            167,
+            23,
+            185,
+            177,
+            187,
+            120,
+            45,
+            222,
+            170,
+            4,
+            255,
+            230,
+            103,
+            60,
+            23,
+            244,
+            233,
+            132,
+            146,
+            236,
+            196,
+            133,
+            63,
+            241,
+            61,
+            215,
+            128
+        ],
+        ..
+    };
+    let requirement: |pl|::ShortText = short_text("Boundary::consume(opaque)");
+    let rows: [|pl|::ProviderPlanRowRecord; 1] = [|pl|::ProviderPlanRowRecord { method: short_text("consume"), requirement_identity: requirement, declared_requirement_identity: requirement, binding_target: short_text("Provider::consume(opaque)"), binding: |pl|::ProviderBindingRecord { kind: |ss|::BIND_CHECKED_ADAPTER,.. },.. }];
+    mutable order: [u64; 1];
+    mutable digest: [u8; 32];
+    require_true(|pl|::provider_plan_identity(@header, tables, @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest));
+    require_true(|acc|::digest32_eq(@digest[..], @expected[..]));
+    require_true(|pl|::report_key(@digest) == 8054420579863000957u64);
+    header.provider_application = short_text("Provider<other>");
+    require_true(|pl|::provider_plan_identity(@header, tables, @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest));
+    require_true(|pl|::report_key(@digest) != 8054420579863000957u64);
+    header.schema_digest[0] = 0;
+    require_true(!|pl|::provider_plan_identity(@header, tables, @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest));
+    require_true(|acc|::digest32_is_zero(@digest[..]));
+}
+
+// No receivers or methods. These encoder tests vary row payloads separately
+// from schema admission. The retained plan test exercises a full contract.
+const EMPTY_TABLES: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+machine empty_schema(
+    name: @[u8],
+    enc: @mutable |dde|::DomainDigestEncoder
+) -> [u8; 32] {
+    |ss|::service_schema_encoder_init(enc);
+    |dde|::dde_bytes(enc, name);
+    |dde|::dde_byte(enc, 0u8);
+    |dde|::dde_raw(enc, @EMPTY_TABLES[..]);
+    |dde|::dde_finish(enc)
+}
+
 public machine test_provider_plan_digests_report_fingerprint_and_selection_order(
     bufs: @mutable BuildProvidersTestBufs
 )
@@ -668,12 +760,12 @@ public machine test_provider_plan_digests_report_fingerprint_and_selection_order
     let req_close: [u8; 11] = "Fs::close()";
     let adapter_name: [u8; 22] = "PosixFs::close_adapter";
     let pkg_d: [u8; 32] = fill32(26u8);
-    let schema_d: [u8; 32] = fill32(42u8);
+    let schema_d: [u8; 32] = empty_schema(@trait_fs[..], @mutable bufs.enc);
 
     mutable row_open: |pl|::ProviderPlanRowRecord;
-    row_open.method = |pl|::make_short_text(@m_open[..]);
-    row_open.requirement_identity = |pl|::make_short_text(@req_open[..]);
-    row_open.declared_requirement_identity = |pl|::make_short_text(@req_open[..]);
+    row_open.method = short_text(@m_open[..]);
+    row_open.requirement_identity = short_text(@req_open[..]);
+    row_open.declared_requirement_identity = short_text(@req_open[..]);
     row_open.has_calling_signature = false;
     row_open.calling_signature = 0u64;
     row_open.lifetime_partition[0u64] = 0u32;
@@ -684,95 +776,74 @@ public machine test_provider_plan_digests_report_fingerprint_and_selection_order
     row_open.binding.number_or_slot = 5i64;
 
     mutable row_close: |pl|::ProviderPlanRowRecord;
-    row_close.method = |pl|::make_short_text(@m_close[..]);
-    row_close.requirement_identity = |pl|::make_short_text(@req_close[..]);
-    row_close.declared_requirement_identity = |pl|::make_short_text(@req_close[..]);
+    row_close.method = short_text(@m_close[..]);
+    row_close.requirement_identity = short_text(@req_close[..]);
+    row_close.declared_requirement_identity = short_text(@req_close[..]);
     row_close.has_calling_signature = false;
     row_close.calling_signature = 0u64;
     row_close.lifetime_partition_len = 0u64;
     row_close.admitted_same_stack_bytes = 0u64;
     row_close.binding.kind = |ss|::BIND_CHECKED_ADAPTER;
-    row_close.binding.text_a = |pl|::make_short_text(@adapter_name[..]);
+    row_close.binding_target = short_text(@adapter_name[..]);
     row_close.binding.package_identity = |pl|::some_digest32(pkg_d);
 
-    // Populate plan_a (forward rows: open, close) and plan_b (reversed rows: close, open).
-    bufs.plan_a.name = |pl|::make_short_text(@name_posix[..]);
-    bufs.plan_a.provider_type = |pl|::make_short_text(@ptype[..]);
-    bufs.plan_a.provider_application = |pl|::make_short_text(@papp[..]);
-    bufs.plan_a.provider_type_package_identity = |pl|::some_digest32(pkg_d);
-    bufs.plan_a.has_provider_declaration = false;
-    bufs.plan_a.target = |pl|::make_short_text(@target_arm[..]);
-    bufs.plan_a.trait_name = |pl|::make_short_text(@trait_fs[..]);
-    bufs.plan_a.trait_package_identity = |pl|::none_digest32();
-    bufs.plan_a.schema_digest = schema_d;
-    bufs.plan_a.origin_package_identity = |pl|::some_digest32(pkg_d);
-    bufs.plan_a.rows[0u64] = row_open;
-    bufs.plan_a.rows[1u64] = row_close;
-    bufs.plan_a.row_count = 2u64;
-
-    bufs.plan_b.name = bufs.plan_a.name;
-    bufs.plan_b.provider_type = bufs.plan_a.provider_type;
-    bufs.plan_b.provider_application = bufs.plan_a.provider_application;
-    bufs.plan_b.provider_type_package_identity = bufs.plan_a.provider_type_package_identity;
-    bufs.plan_b.has_provider_declaration = false;
-    bufs.plan_b.target = bufs.plan_a.target;
-    bufs.plan_b.trait_name = bufs.plan_a.trait_name;
-    bufs.plan_b.trait_package_identity = bufs.plan_a.trait_package_identity;
-    bufs.plan_b.schema_digest = schema_d;
-    bufs.plan_b.origin_package_identity = bufs.plan_a.origin_package_identity;
-    bufs.plan_b.rows[0u64] = row_close;
-    bufs.plan_b.rows[1u64] = row_open;
-    bufs.plan_b.row_count = 2u64;
-
-    // 1. Order-independent identity digest & streaming FNV-1a report fingerprint match across reversed rows.
-    let d_fwd: [u8; 32] = |pl|::provider_plan_identity_digest(@bufs.plan_a, @mutable bufs.enc);
-    let d_rev: [u8; 32] = |pl|::provider_plan_identity_digest(@bufs.plan_b, @mutable bufs.enc);
+    mutable header: |pl|::ProviderPlanHeader;
+    header.name = short_text(@name_posix[..]);
+    header.provider_type = short_text(@ptype[..]);
+    header.provider_application = short_text(@papp[..]);
+    header.provider_type_package_identity = |pl|::some_digest32(pkg_d);
+    header.has_provider_declaration = false;
+    header.target = short_text(@target_arm[..]);
+    header.trait_name = short_text(@trait_fs[..]);
+    header.trait_package_identity = |pl|::none_digest32();
+    header.schema_digest = schema_d;
+    header.origin_package_identity = |pl|::some_digest32(pkg_d);
+    mutable other: |pl|::ProviderPlanHeader = header;
+    let forward: [|pl|::ProviderPlanRowRecord; 2] = [row_open, row_close];
+    let reverse: [|pl|::ProviderPlanRowRecord; 2] = [row_close, row_open];
+    mutable order: [u64; 2];
+    mutable d_fwd: [u8; 32];
+    mutable d_rev: [u8; 32];
+    require_true(|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @forward[..], @mutable order[..], @mutable bufs.enc, @mutable d_fwd));
+    require_true(|pl|::provider_plan_identity(@other, @EMPTY_TABLES[..], @reverse[..], @mutable order[..], @mutable bufs.enc, @mutable d_rev));
     require_true(|acc|::digest32_eq(@d_fwd[..], @d_rev[..]) && !|acc|::digest32_is_zero(@d_fwd[..]));
+    let fp_fwd: u64 = |pl|::report_key(@d_fwd);
+    require_true(fp_fwd == |pl|::report_key(@d_rev) && fp_fwd != 0u64);
+    require_true(|pl|::same_selected_provider(@header, @other));
 
-    let fp_fwd: u64 = |pl|::provider_plan_report_fingerprint(@bufs.plan_a);
-    let fp_rev: u64 = |pl|::provider_plan_report_fingerprint(@bufs.plan_b);
-    require_true(fp_fwd == fp_rev && fp_fwd != 0u64);
-    require_true(|pl|::same_selected_provider(@bufs.plan_a, @bufs.plan_b));
-
-    // 2. Field mutation immediately changes both identity digest and report fingerprint, and orders deterministically.
-    bufs.plan_b.name = |pl|::make_short_text(@name_beta[..]);
-    let d_mut: [u8; 32] = |pl|::provider_plan_identity_digest(@bufs.plan_b, @mutable bufs.enc);
-    let fp_mut: u64 = |pl|::provider_plan_report_fingerprint(@bufs.plan_b);
+    other.name = short_text(@name_beta[..]);
+    mutable d_mut: [u8; 32];
+    require_true(|pl|::provider_plan_identity(@other, @EMPTY_TABLES[..], @reverse[..], @mutable order[..], @mutable bufs.enc, @mutable d_mut));
+    let fp_mut: u64 = |pl|::report_key(@d_mut);
     require_true(!|acc|::digest32_eq(@d_fwd[..], @d_mut[..]) && fp_fwd != fp_mut);
-    // "beta" < "posix.fs"
-    require_true(|pl|::selection_order_with_fingerprints(@bufs.plan_b, fp_mut, @bufs.plan_a, fp_fwd) == |pl|::CMP_LESS);
-    require_true(|pl|::selection_order_with_fingerprints(@bufs.plan_a, fp_fwd, @bufs.plan_b, fp_mut) == |pl|::CMP_GREATER);
+    require_true(|pl|::selection_order_with_fingerprints(@other, fp_mut, @header, fp_fwd) == |pl|::CMP_LESS);
+    require_true(|pl|::selection_order_with_fingerprints(@header, fp_fwd, @other, fp_mut) == |pl|::CMP_GREATER);
 
     // 3. Full Import locator variant distinction (PE by name vs ELF versioned).
     mutable imp_a: |pl|::ProviderBindingRecord;
     imp_a.kind = |ss|::BIND_IMPORT;
     imp_a.locator_kind = |pl|::LOCATOR_PE_BY_NAME;
-    imp_a.text_a = |pl|::make_short_text(@TARGET_X64_NAME[..]);
-    imp_a.text_b = |pl|::make_short_text(@m_open[..]);
-    imp_a.text_c = |pl|::make_short_text(@m_close[..]);
+    imp_a.locator_first = short_text(@m_open[..]);
+    imp_a.locator_second = short_text(@m_close[..]);
     imp_a.receipt_digest = fill32(7u8);
 
     mutable imp_b: |pl|::ProviderBindingRecord = imp_a;
     imp_b.locator_kind = |pl|::LOCATOR_ELF_VERSIONED;
 
-    |ss|::provider_plan_encoder_init(@mutable bufs.enc);
-    |pl|::encode_provider_binding_full(@mutable bufs.enc, @imp_a);
-    let da: [u8; 32] = |dde|::dde_finish(@bufs.enc);
-
-    |ss|::provider_plan_encoder_init(@mutable bufs.enc);
-    |pl|::encode_provider_binding_full(@mutable bufs.enc, @imp_b);
-    let db: [u8; 32] = |dde|::dde_finish(@bufs.enc);
-    require_true(!|acc|::digest32_eq(@da[..], @db[..]));
+    mutable imports: [|pl|::ProviderPlanRowRecord; 1] = [row_open];
+    imports[0].binding_target = short_text(@TARGET_X64_NAME[..]);
+    imports[0].binding = imp_a;
+    require_true(|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @imports[..], @mutable order[..], @mutable bufs.enc, @mutable d_fwd));
+    imports[0].binding = imp_b;
+    require_true(|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @imports[..], @mutable order[..], @mutable bufs.enc, @mutable d_rev));
+    require_true(!|acc|::digest32_eq(@d_fwd[..], @d_rev[..]));
 }
 
 public machine test_provider_review_indexed_lookups(
-    bufs: @mutable BuildProvidersTestBufs
+    _bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
     crashes? Trap {
-    // Touch bufs to keep test fixture signature uniform.
-    bufs.plan_a.row_count = 0u64;
-
     // 1. Omitted generic method admission mirrors `preparation.rs`.
     require_true(|ri|::may_omit_unreached_generic_method(true, true, false, false));
     require_true(!|ri|::may_omit_unreached_generic_method(false, true, false, false));
@@ -839,12 +910,10 @@ public machine test_provider_review_indexed_lookups(
 }
 
 public machine test_sorted_subset_and_installation_reach_lookup(
-    bufs: @mutable BuildProvidersTestBufs
+    _bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
     crashes? Trap {
-    bufs.plan_a.row_count = 0u64;
-
     let empty_slice: [u64; 0] = [];
     let haystack: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
     let sub_ok: [u64; 3] = [10u64, 30u64, 50u64];
@@ -1019,12 +1088,10 @@ public machine test_sorted_subset_and_installation_reach_lookup(
 }
 
 public machine test_root_service_reach_and_earliest_duplicate(
-    bufs: @mutable BuildProvidersTestBufs
+    _bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
     crashes? Trap {
-    bufs.plan_a.row_count = 0u64;
-
     // 1. earliest_duplicate_key_index returns smallest repeated index or length when unique.
     let unique_keys: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
     require_true(|sel|::earliest_duplicate_key_index(@unique_keys[..]) == 4u64);
@@ -1185,7 +1252,7 @@ public machine test_provider_plan_soundness_rejections_and_function_field_finger
     let bad_kinds: [u8; 5] = [4u8, 5u8, 7u8, 8u8, 99u8];
     check_bad_kinds(@methods[..], @bad_kinds[..], 0u64);
 
-    // 2. `provider_plan_report_fingerprint` includes FunctionField selector_digest
+    // 2. The plan includes FunctionField selector_digest
     // and receipt_digest so mutations change the fingerprint.
     let name_ff: [u8; 7] = "ff.plan";
     let ptype: [u8; 6] = "FfHost";
@@ -1194,103 +1261,92 @@ public machine test_provider_plan_soundness_rejections_and_function_field_finger
     let m_call: [u8; 4] = "call";
     let req_call: [u8; 9] = "Api::call";
     let pkg_d: [u8; 32] = fill32(11u8);
-    let schema_d: [u8; 32] = fill32(22u8);
+    let schema_d: [u8; 32] = empty_schema(@trait_n[..], @mutable bufs.enc);
 
     mutable ff_row: |pl|::ProviderPlanRowRecord;
-    ff_row.method = |pl|::make_short_text(@m_call[..]);
-    ff_row.requirement_identity = |pl|::make_short_text(@req_call[..]);
-    ff_row.declared_requirement_identity = |pl|::make_short_text(@req_call[..]);
+    ff_row.method = short_text(@m_call[..]);
+    ff_row.requirement_identity = short_text(@req_call[..]);
+    ff_row.declared_requirement_identity = short_text(@req_call[..]);
     ff_row.has_calling_signature = false;
     ff_row.calling_signature = 0u64;
     ff_row.lifetime_partition_len = 0u64;
     ff_row.admitted_same_stack_bytes = 0u64;
     ff_row.binding.kind = |ss|::BIND_FUNCTION_FIELD;
-    ff_row.binding.text_a = |pl|::make_short_text(@TARGET_X64_NAME[..]);
+    ff_row.binding_target = short_text(@TARGET_X64_NAME[..]);
     ff_row.binding.selector_digest = fill32(31u8);
     ff_row.binding.receipt_digest = fill32(41u8);
 
-    bufs.plan_a.name = |pl|::make_short_text(@name_ff[..]);
-    bufs.plan_a.provider_type = |pl|::make_short_text(@ptype[..]);
-    bufs.plan_a.provider_application = |pl|::make_short_text(@papp[..]);
-    bufs.plan_a.provider_type_package_identity = |pl|::some_digest32(pkg_d);
-    bufs.plan_a.has_provider_declaration = false;
-    bufs.plan_a.target = |pl|::make_short_text(@TARGET_X64_NAME[..]);
-    bufs.plan_a.trait_name = |pl|::make_short_text(@trait_n[..]);
-    bufs.plan_a.trait_package_identity = |pl|::none_digest32();
-    bufs.plan_a.schema_digest = schema_d;
-    bufs.plan_a.origin_package_identity = |pl|::some_digest32(pkg_d);
-    bufs.plan_a.rows[0u64] = ff_row;
-    bufs.plan_a.row_count = 1u64;
+    mutable header: |pl|::ProviderPlanHeader;
+    header.name = short_text(@name_ff[..]);
+    header.provider_type = short_text(@ptype[..]);
+    header.provider_application = short_text(@papp[..]);
+    header.provider_type_package_identity = |pl|::some_digest32(pkg_d);
+    header.has_provider_declaration = false;
+    header.target = short_text(@TARGET_X64_NAME[..]);
+    header.trait_name = short_text(@trait_n[..]);
+    header.trait_package_identity = |pl|::none_digest32();
+    header.schema_digest = schema_d;
+    header.origin_package_identity = |pl|::some_digest32(pkg_d);
+    mutable rows: [|pl|::ProviderPlanRowRecord; 1] = [ff_row];
+    mutable order: [u64; 1];
+    mutable digest_out: [u8; 32];
 
-    let fp_base: u64 = |pl|::provider_plan_report_fingerprint(@bufs.plan_a);
-    bufs.plan_a.rows[0u64].binding.selector_digest = fill32(32u8);
-    let fp_sel_mut: u64 = |pl|::provider_plan_report_fingerprint(@bufs.plan_a);
+    require_true(|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest_out));
+    let fp_base: u64 = |pl|::report_key(@digest_out);
+    rows[0u64].binding.selector_digest = fill32(32u8);
+    require_true(|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest_out));
+    let fp_sel_mut: u64 = |pl|::report_key(@digest_out);
     require_true(fp_base != fp_sel_mut);
 
-    bufs.plan_a.rows[0u64].binding.selector_digest = fill32(31u8);
-    bufs.plan_a.rows[0u64].binding.receipt_digest = fill32(42u8);
-    let fp_rcpt_mut: u64 = |pl|::provider_plan_report_fingerprint(@bufs.plan_a);
+    rows[0u64].binding.selector_digest = fill32(31u8);
+    rows[0u64].binding.receipt_digest = fill32(42u8);
+    require_true(|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest_out));
+    let fp_rcpt_mut: u64 = |pl|::report_key(@digest_out);
     require_true(fp_base != fp_rcpt_mut);
 
-    // 3. `provider_plan_identity_digest_checked` accepts well-formed plans and
-    // refuses oversized lengths or unknown binding/locator discriminants.
-    mutable digest_out: [u8; 32];
-    let raw_d: [u8; 32] = |pl|::provider_plan_identity_digest(@bufs.plan_a, @mutable bufs.enc);
-    require_true(|pl|::provider_plan_identity_digest_checked(@bufs.plan_a, @mutable bufs.enc, @mutable digest_out));
-    require_true(|acc|::digest32_eq(@digest_out[..], @raw_d[..]) && !|acc|::digest32_is_zero(@digest_out[..]));
-
-    // Oversized row_count.
-    bufs.plan_a.row_count = |pl|::MAX_PLAN_ROWS + 1u64;
-    require_true(!|pl|::provider_plan_identity_digest_checked(@bufs.plan_a, @mutable bufs.enc, @mutable digest_out));
+    // 3. A changed or truncated contract must fail before producing a key.
+    mutable changed: [u8; 16] = EMPTY_TABLES;
+    changed[0] = 1;
+    require_true(!|pl|::provider_plan_identity(@header, @changed[..], @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest_out));
     require_true(|acc|::digest32_is_zero(@digest_out[..]));
-    bufs.plan_a.row_count = 1u64;
+    require_true(!|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..15], @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest_out));
 
     // Oversized ShortText length.
-    let saved_name_len: u64 = bufs.plan_a.name.len;
-    bufs.plan_a.name.len = |pl|::MAX_SHORT_TEXT + 1u64;
-    require_true(!|pl|::provider_plan_identity_digest_checked(@bufs.plan_a, @mutable bufs.enc, @mutable digest_out));
+    let saved_name_len: u64 = header.name.len;
+    header.name.len = |pl|::MAX_SHORT_TEXT + 1u64;
+    require_true(!|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest_out));
     require_true(|acc|::digest32_is_zero(@digest_out[..]));
-    bufs.plan_a.name.len = saved_name_len;
+    header.name.len = saved_name_len;
 
     // Oversized lifetime_partition_len.
-    bufs.plan_a.rows[0u64].lifetime_partition_len = |pl|::MAX_LIFETIME_PARTS + 1u64;
-    require_true(!|pl|::provider_plan_identity_digest_checked(@bufs.plan_a, @mutable bufs.enc, @mutable digest_out));
+    rows[0u64].lifetime_partition_len = |pl|::MAX_LIFETIME_PARTS + 1u64;
+    require_true(!|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest_out));
     require_true(|acc|::digest32_is_zero(@digest_out[..]));
-    bufs.plan_a.rows[0u64].lifetime_partition_len = 0u64;
+    rows[0u64].lifetime_partition_len = 0u64;
 
     // Unknown binding kind discriminant.
-    bufs.plan_a.rows[0u64].binding.kind = 99u8;
-    require_true(!|pl|::provider_plan_identity_digest_checked(@bufs.plan_a, @mutable bufs.enc, @mutable digest_out));
+    rows[0u64].binding.kind = 99u8;
+    require_true(!|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest_out));
     require_true(|acc|::digest32_is_zero(@digest_out[..]));
 
     // Import with unknown locator kind discriminant.
-    bufs.plan_a.rows[0u64].binding.kind = |ss|::BIND_IMPORT;
-    bufs.plan_a.rows[0u64].binding.locator_kind = |pl|::LOCATOR_WASM_IMPORT + 1u8;
-    require_true(!|pl|::provider_plan_identity_digest_checked(@bufs.plan_a, @mutable bufs.enc, @mutable digest_out));
+    rows[0u64].binding.kind = |ss|::BIND_IMPORT;
+    rows[0u64].binding.locator_kind = |pl|::LOCATOR_WASM_IMPORT + 1u8;
+    require_true(!|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest_out));
     require_true(|acc|::digest32_is_zero(@digest_out[..]));
 
     // Valid Import locator succeeds for both checked identity digest and checked report fingerprint.
-    bufs.plan_a.rows[0u64].binding.locator_kind = |pl|::LOCATOR_WASM_IMPORT;
-    require_true(|pl|::provider_plan_identity_digest_checked(@bufs.plan_a, @mutable bufs.enc, @mutable digest_out));
+    rows[0u64].binding.locator_kind = |pl|::LOCATOR_WASM_IMPORT;
+    require_true(|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows[..], @mutable order[..], @mutable bufs.enc, @mutable digest_out));
     require_true(!|acc|::digest32_is_zero(@digest_out[..]));
 
-    mutable fp_out: u64 = 0u64;
-    require_true(|pl|::provider_plan_report_fingerprint_checked(@bufs.plan_a, @mutable fp_out));
-    require_true(fp_out != 0u64);
-    bufs.plan_a.rows[0u64].binding.kind = 99u8;
-    require_true(!|pl|::provider_plan_report_fingerprint_checked(@bufs.plan_a, @mutable fp_out));
-    require_true(fp_out == 0u64);
-    require_true(!|pl|::encode_provider_binding_full_checked(@mutable bufs.enc, @bufs.plan_a.rows[0u64].binding));
-    bufs.plan_a.rows[0u64].binding.kind = |ss|::BIND_IMPORT;
-    bufs.plan_a.rows[0u64].binding.locator_kind = |pl|::LOCATOR_WASM_IMPORT + 1u8;
-    require_true(!|pl|::encode_provider_binding_full_checked(@mutable bufs.enc, @bufs.plan_a.rows[0u64].binding));
-    bufs.plan_a.rows[0u64].binding.locator_kind = |pl|::LOCATOR_WASM_IMPORT;
+    require_true(|pl|::report_key(@digest_out) != 0u64);
 
     // 4. `try_make_short_text` rejects >64-byte inputs atomically; `cmp_short_text`,
     // `same_selected_provider`, and `cmp_plan_row_canonical` fail closed on oversized lengths.
     mutable ok_src: [u8; 64];
     mutable over_src: [u8; 65];
-    mutable st_out: |pl|::ShortText = |pl|::make_short_text(@name_ff[..]);
+    mutable st_out: |pl|::ShortText = short_text(@name_ff[..]);
     require_true(!|pl|::try_make_short_text(@over_src[..], @mutable st_out));
     require_true(st_out.len == 7u64);
     require_true(|pl|::try_make_short_text(@ok_src[..], @mutable st_out));
@@ -1300,40 +1356,14 @@ public machine test_provider_plan_soundness_rejections_and_function_field_finger
     bad_st.len = |pl|::MAX_SHORT_TEXT + 1u64;
     require_true(|pl|::cmp_short_text(@bad_st, @bad_st) == |pl|::CMP_INVALID);
     require_true(|pl|::cmp_short_text(@bad_st, @st_out) == |pl|::CMP_INVALID);
-    require_true(|pl|::same_selected_provider(@bufs.plan_a, @bufs.plan_a));
-    bufs.plan_a.provider_type.len = |pl|::MAX_SHORT_TEXT + 1u64;
-    require_true(!|pl|::same_selected_provider(@bufs.plan_a, @bufs.plan_a));
-    bufs.plan_a.provider_type.len = 6u64;
+    require_true(|pl|::same_selected_provider(@header, @header));
+    header.provider_type.len = |pl|::MAX_SHORT_TEXT + 1u64;
+    require_true(!|pl|::same_selected_provider(@header, @header));
+    header.provider_type.len = 6u64;
 
     mutable bad_row: |pl|::ProviderPlanRowRecord = ff_row;
     bad_row.lifetime_partition_len = |pl|::MAX_LIFETIME_PARTS + 1u64;
     require_true(|pl|::cmp_plan_row_canonical(@bad_row, @bad_row) == |pl|::CMP_INVALID);
-
-    // 5. Direct `encode_provider_binding_full` never forges tag 4 or tag 7 for unknown tags.
-    mutable loc_valid: |pl|::ProviderBindingRecord;
-    loc_valid.kind = |ss|::BIND_IMPORT;
-    loc_valid.locator_kind = |pl|::LOCATOR_WASM_IMPORT;
-    mutable loc_unknown: |pl|::ProviderBindingRecord = loc_valid;
-    loc_unknown.locator_kind = 5u8;
-    |dde|::dde_init(@mutable bufs.enc, @name_ff[..]);
-    |pl|::encode_provider_binding_full(@mutable bufs.enc, @loc_valid);
-    let d_loc_valid: [u8; 32] = |dde|::dde_finish(@bufs.enc);
-    |dde|::dde_init(@mutable bufs.enc, @name_ff[..]);
-    |pl|::encode_provider_binding_full(@mutable bufs.enc, @loc_unknown);
-    let d_loc_unknown: [u8; 32] = |dde|::dde_finish(@bufs.enc);
-    require_true(!|acc|::digest32_eq(@d_loc_valid[..], @d_loc_unknown[..]));
-
-    mutable kind_valid: |pl|::ProviderBindingRecord;
-    kind_valid.kind = |ss|::BIND_CHECKED_ADAPTER;
-    mutable kind_unknown: |pl|::ProviderBindingRecord = kind_valid;
-    kind_unknown.kind = 99u8;
-    |dde|::dde_init(@mutable bufs.enc, @name_ff[..]);
-    |pl|::encode_provider_binding_full(@mutable bufs.enc, @kind_valid);
-    let d_kind_valid: [u8; 32] = |dde|::dde_finish(@bufs.enc);
-    |dde|::dde_init(@mutable bufs.enc, @name_ff[..]);
-    |pl|::encode_provider_binding_full(@mutable bufs.enc, @kind_unknown);
-    let d_kind_unknown: [u8; 32] = |dde|::dde_finish(@bufs.enc);
-    require_true(!|acc|::digest32_eq(@d_kind_valid[..], @d_kind_unknown[..]));
 
     machine check_bad_kinds(
         methods: @[|sel|::SchemaMethodSummary],
@@ -1730,7 +1760,7 @@ public machine test_wired_provider_plan_admission_and_closure_recovery(
 }
 
 public machine test_wired_all_direct_build_providers_modules(
-    bufs: @mutable BuildProvidersTestBufs
+    _bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
     crashes? Trap {
@@ -1748,8 +1778,6 @@ public machine test_wired_all_direct_build_providers_modules(
         result_text_bytes: 0u64
     };
     require_true(|pe|::prov_evaluated_binding_usage_validate(@good_usage) == |eb|::EVAL_BIND_OK);
-    let empty_st: |pl|::ShortText = |pe|::prov_empty_short_text();
-    require_true(empty_st.len == 0u64);
     let empty_u64: [u64; 0] = [];
     mutable ext_apps: [|cr|::ExternalApplicationCheck; 8];
     mutable svcs: [u64; 8];
@@ -1793,7 +1821,6 @@ public machine test_wired_all_direct_build_providers_modules(
     d1[0u64] = 5u8;
     let cp: |ss|::ServiceCallingPlan = |ss|::ServiceCallingPlan { report_fingerprint: 7u64, commitment: d1, promise: d1 };
     require_true(|pe|::prov_calling_plan_agrees(@cp, @cp, |ss|::AGREE_EXACT_APPLICATION));
-    require_true(bufs.plan_a.name.len <= 64u64);
 }
 
 machine fill_unbounded_calling_apps(
@@ -1847,20 +1874,10 @@ machine fill_unbounded_plan_rows(
             req_st.bytes[0u64] = 114u8; // 'r'
             req_st.bytes[1u64] = (65u64 + idx) as u8;
             req_st.len = 2u64;
-            mutable zero32: [u8; 32];
             let binding: |pl|::ProviderBindingRecord = |pl|::ProviderBindingRecord {
                 kind: |ss|::BIND_SYSCALL,
-                locator_kind: 0u8,
-                ordinal: 0u16,
                 number_or_slot: (1000u64 + idx) as i64,
-                text_a: |pl|::empty_short_text(),
-                text_b: |pl|::empty_short_text(),
-                text_c: |pl|::empty_short_text(),
-                text_d: |pl|::empty_short_text(),
-                package_identity: |pl|::none_digest32(),
-                selector_digest: zero32,
-                receipt_digest: zero32,
-                compat_fingerprint: 0u64
+                ..
             };
             mutable lp: [u32; 8];
             let row: |pl|::ProviderPlanRowRecord = |pl|::ProviderPlanRowRecord {
@@ -1872,6 +1889,7 @@ machine fill_unbounded_plan_rows(
                 lifetime_partition: lp,
                 lifetime_partition_len: 0u64,
                 admitted_same_stack_bytes: 0u64,
+                binding_target: |pl|::empty_short_text(),
                 binding: binding
             };
             rows_fwd[idx] = row;
@@ -1907,18 +1925,17 @@ public machine test_unbounded_service_schemas_and_provider_plan_slices(
     apps_rev[0u64].plan.report_fingerprint = 777777u64;
     require_true(!|pe|::prov_schema_calling_matches_slice(@apps_fwd[..], 147u32, @apps_rev[..], 147u32, |ss|::AGREE_EXACT_APPLICATION));
 
-    // 2. Provider plans: 24 rows (> MAX_PLAN_ROWS = 16) with order-independent BLAKE3 digest and FNV-1a fingerprint.
-    mutable schema_digest: [u8; 32];
-    schema_digest[0u64] = 42u8;
+    // 2. All 24 rows contribute to the digest in canonical order.
+    let schema_digest: [u8; 32] = empty_schema("Sys", @mutable bufs.enc);
     let header: |pl|::ProviderPlanHeader = |pl|::ProviderPlanHeader {
-        name: |pl|::make_short_text("plan24"),
-        provider_type: |pl|::make_short_text("SysProv"),
-        provider_application: |pl|::make_short_text("SysProv"),
+        name: short_text("plan24"),
+        provider_type: short_text("SysProv"),
+        provider_application: short_text("SysProv"),
         provider_type_package_identity: |pl|::none_digest32(),
         has_provider_declaration: false,
         provider_declaration: |pl|::empty_short_text(),
-        target: |pl|::make_short_text("linux_x86_64"),
-        trait_name: |pl|::make_short_text("Sys"),
+        target: short_text("linux_x86_64"),
+        trait_name: short_text("Sys"),
         trait_package_identity: |pl|::none_digest32(),
         schema_digest: schema_digest,
         origin_package_identity: |pl|::none_digest32()
@@ -1930,37 +1947,26 @@ public machine test_unbounded_service_schemas_and_provider_plan_slices(
     mutable scratch24: [u64; 24];
     mutable d_fwd: [u8; 32];
     mutable d_rev: [u8; 32];
-    mutable fp_fwd: u64 = 0u64;
-    mutable fp_rev: u64 = 0u64;
-    require_true(|pe|::prov_plan_identity_digest_slice_checked(@header, @rows_fwd[..], @mutable scratch24[..], @mutable bufs.enc, @mutable d_fwd));
-    require_true(|pe|::prov_plan_identity_digest_slice_checked(@header, @rows_rev[..], @mutable scratch24[..], @mutable bufs.enc, @mutable d_rev));
+    require_true(|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows_fwd[..], @mutable scratch24[..], @mutable bufs.enc, @mutable d_fwd));
+    require_true(|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows_rev[..], @mutable scratch24[..], @mutable bufs.enc, @mutable d_rev));
     require_true(|acc|::digest32_eq(@d_fwd[..], @d_rev[..]));
-    require_true(|pe|::prov_plan_report_fingerprint_slice_checked(@header, @rows_fwd[..], @mutable scratch24[..], @mutable fp_fwd));
-    require_true(|pe|::prov_plan_report_fingerprint_slice_checked(@header, @rows_rev[..], @mutable scratch24[..], @mutable fp_rev));
-    require_true(fp_fwd == fp_rev && fp_fwd != 0u64);
-    let d_direct: [u8; 32] = |pe|::prov_plan_identity_digest_slice(@header, @rows_fwd[..], @mutable scratch24[..], @mutable bufs.enc);
-    require_true(|acc|::digest32_eq(@d_direct[..], @d_fwd[..]));
-    require_true(|pe|::prov_plan_report_fingerprint_slice(@header, @rows_fwd[..], @mutable scratch24[..]) == fp_fwd);
-
-    // Mutating row 23 (past fixed-16 cap) changes both BLAKE3 digest and FNV-1a report fingerprint.
+    let fp_fwd: u64 = |pl|::report_key(@d_fwd);
+    require_true(fp_fwd == |pl|::report_key(@d_rev) && fp_fwd != 0u64);
+    // The final row contributes to both identities.
     rows_fwd[23u64].binding.number_or_slot = 9999i64;
     mutable d_mut: [u8; 32];
-    mutable fp_mut: u64 = 0u64;
-    require_true(|pe|::prov_plan_identity_digest_slice_checked(@header, @rows_fwd[..], @mutable scratch24[..], @mutable bufs.enc, @mutable d_mut));
-    require_true(|pe|::prov_plan_report_fingerprint_slice_checked(@header, @rows_fwd[..], @mutable scratch24[..], @mutable fp_mut));
-    require_true(!|acc|::digest32_eq(@d_fwd[..], @d_mut[..]) && fp_mut != fp_fwd);
+    require_true(|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows_fwd[..], @mutable scratch24[..], @mutable bufs.enc, @mutable d_mut));
+    require_true(!|acc|::digest32_eq(@d_fwd[..], @d_mut[..]) && |pl|::report_key(@d_mut) != fp_fwd);
 
     // Negative twin 1: undersized order_scratch (16 < 24) fails closed and zeroes outputs.
     mutable short_scratch: [u64; 16];
-    require_true(!|pe|::prov_plan_identity_digest_slice_checked(@header, @rows_fwd[..], @mutable short_scratch[..], @mutable bufs.enc, @mutable d_mut));
+    require_true(!|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows_fwd[..], @mutable short_scratch[..], @mutable bufs.enc, @mutable d_mut));
     require_true(|acc|::digest32_is_zero(@d_mut[..]));
-    require_true(!|pe|::prov_plan_report_fingerprint_slice_checked(@header, @rows_fwd[..], @mutable short_scratch[..], @mutable fp_mut));
-    require_true(fp_mut == 0u64);
+    require_true(|pl|::report_key(@d_mut) == 0u64);
 
     // Negative twin 2: unknown binding discriminant on row 23 fails closed.
     rows_fwd[23u64].binding.kind = 99u8;
-    require_true(!|pe|::prov_plan_identity_digest_slice_checked(@header, @rows_fwd[..], @mutable scratch24[..], @mutable bufs.enc, @mutable d_mut));
-    require_true(!|pe|::prov_plan_report_fingerprint_slice_checked(@header, @rows_fwd[..], @mutable scratch24[..], @mutable fp_mut));
+    require_true(!|pl|::provider_plan_identity(@header, @EMPTY_TABLES[..], @rows_fwd[..], @mutable scratch24[..], @mutable bufs.enc, @mutable d_mut));
 }
 
 machine fill_unbounded_acceptance_inputs(
@@ -2678,8 +2684,8 @@ machine fill_long_text_96(
     }
 }
 
-public machine test_service_schemas_indexed_and_unbounded_binding_summary(
-    bufs: @mutable BuildProvidersTestBufs
+public machine test_service_schemas_indexed_and_binding_targets(
+    _bufs: @mutable BuildProvidersTestBufs
 )
     satisfies BuildProvidersTests::run
     crashes? Trap {
@@ -2802,76 +2808,26 @@ public machine test_service_schemas_indexed_and_unbounded_binding_summary(
         @mutable a_slots_exact[0u64..40u64]
     ));
 
-    // 3. encode_provider_binding_summary_slices lifts the 64-byte MAX_TEXT_LEN cap and matches legacy digest.
+    // The same binding writer handles machine names beyond the short-text limit.
     mutable long_text: [u8; 96];
     fill_long_text_96(@mutable long_text[..], 0u64);
-    mutable pkg_d: [u8; 32];
-    mutable rec_d: [u8; 32];
-    mutable sel_d: [u8; 32];
-    pkg_d[0u64] = 11u8;
-    rec_d[0u64] = 22u8;
-    sel_d[0u64] = 33u8;
-
-    mutable enc_long: |dde|::DomainDigestEncoder;
-    |ss|::provider_plan_encoder_init(@mutable enc_long);
-    require_true(|pe|::prov_encode_provider_binding_summary_slices(
-        @mutable enc_long,
-        |ss|::BIND_CHECKED_ADAPTER,
-        0i64,
-        @long_text[..],
-        true,
-        @pkg_d[..],
-        @rec_d[..],
-        @sel_d[..]
-    ));
-    let long_digest: [u8; 32] = |dde|::dde_finish(@enc_long);
-    require_true(!|acc|::digest32_is_zero(@long_digest[..]));
-
-    // Exact digest parity with legacy encode_provider_binding_summary for 32-byte text_a.
-    mutable leg_b: |ss|::ProviderBindingSummary;
-    leg_b.kind = |ss|::BIND_FUNCTION_FIELD;
-    leg_b.text_a_len = 8u64;
-    leg_b.text_a[0u64] = 65u8;
-    leg_b.text_a[1u64] = 66u8;
-    leg_b.text_a[2u64] = 67u8;
-    leg_b.text_a[3u64] = 68u8;
-    leg_b.text_a[4u64] = 69u8;
-    leg_b.text_a[5u64] = 70u8;
-    leg_b.text_a[6u64] = 71u8;
-    leg_b.text_a[7u64] = 72u8;
-    leg_b.receipt_digest = rec_d;
-    leg_b.selector_digest = sel_d;
-    mutable enc_a: |dde|::DomainDigestEncoder;
-    mutable enc_b: |dde|::DomainDigestEncoder;
-    |ss|::provider_plan_encoder_init(@mutable enc_a);
-    |ss|::provider_plan_encoder_init(@mutable enc_b);
-    require_true(|ss|::encode_provider_binding_summary(@mutable enc_a, @leg_b));
-    require_true(|pe|::prov_encode_provider_binding_summary_slices(
-        @mutable enc_b,
-        |ss|::BIND_FUNCTION_FIELD,
-        0i64,
-        @long_text[0u64..8u64],
-        false,
-        @pkg_d[..],
-        @rec_d[..],
-        @sel_d[..]
-    ));
-    let da: [u8; 32] = |dde|::dde_finish(@enc_a);
-    let db: [u8; 32] = |dde|::dde_finish(@enc_b);
-    require_true(|acc|::digest32_eq(@da[..], @db[..]));
-
-    // Fail-closed negative twins: invalid kind and short digest slice return false.
-    require_true(!|pe|::prov_encode_provider_binding_summary_slices(@mutable enc_b, 99u8, 0i64, @long_text[..], false, @pkg_d[..], @rec_d[..], @sel_d[..]));
-    require_true(!|pe|::prov_encode_provider_binding_summary_slices(
-        @mutable enc_b,
-        |ss|::BIND_IMPORT,
-        0i64,
-        @long_text[..],
-        false,
-        @pkg_d[0u64..16u64],
-        @rec_d[..],
-        @sel_d[..]
-    ));
+    mutable binding: |pl|::ProviderBindingRecord = |pl|::ProviderBindingRecord {
+        kind: |ss|::BIND_CHECKED_ADAPTER,
+        package_identity: |pl|::some_digest32(fill32(11u8)),
+        ..
+    };
+    mutable enc: |dde|::DomainDigestEncoder;
+    |ss|::provider_plan_encoder_init(@mutable enc);
+    require_true(|pl|::encode_provider_binding(@mutable enc, @long_text[..], @binding));
+    let full: [u8; 32] = |dde|::dde_finish(@enc);
+    long_text[95] = 0u8;
+    |ss|::provider_plan_encoder_init(@mutable enc);
+    require_true(|pl|::encode_provider_binding(@mutable enc, @long_text[..], @binding));
+    let changed: [u8; 32] = |dde|::dde_finish(@enc);
+    require_true(!|acc|::digest32_eq(@full[..], @changed[..]));
+    binding.kind = |ss|::BIND_IMPORT;
+    binding.locator_kind = |pl|::LOCATOR_WASM_IMPORT + 1u8;
+    require_true(!|pl|::encode_provider_binding(@mutable enc, @long_text[..], @binding));
 }
 
 public machine test_selection_matches_schema_with_trait_key(
