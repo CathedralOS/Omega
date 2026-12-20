@@ -2,6 +2,16 @@
 
 [Canonical publication](publish_canonical_psiart.omg) maps the admitted lowered program and its [verdict](../../../representations/checked-program/checked_program_verdict.omg) to Psi machine bodies and proof evidence.
 
+## Publication path
+
+Start at [the public entry points and workspace](publish_canonical_psiart.omg). The publisher checks [custody and boundary discharge](production/publication/publication_checks.omg) and collects [native bindings](production/publication/native_bindings.omg) in boundary order. It seals the completed input and verifies the closed module.
+
+Follow [machine numbering and signatures](production/publication/machines.omg) into [block translation](production/publication/blocks.omg) and [instruction dispatch](production/publication/instructions.omg). Each block threads [operation and value IDs](production/publication/block_state.omg) through the emitters. [Value bindings](production/publication/value_bindings.omg) reset the remap tables and resolve operands. [Crash routes](production/publication/crash_routes.omg) determine which exits a machine can publish.
+
+- [Scalar operations](production/publication/scalar_operations.omg) attach checked arithmetic and conversion evidence.
+- [Place translation](production/publication/places.omg) uses [storage uses](production/publication/place_uses.omg), [scalar homes](production/publication/scalar_homes.omg) and [replacements](production/publication/place_updates.omg) to preserve storage identity.
+- [Array construction](production/publication/arrays.omg), [indexed access](production/publication/indexed_access.omg), [view reads](production/publication/view_reads.omg) and [view writes](production/publication/view_writes.omg) carry bounds and descriptor evidence.
+
 ## Layout queries
 
 Stage 07 publishes a size or alignment as an integer constant only when the

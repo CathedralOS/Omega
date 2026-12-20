@@ -1,0 +1,157 @@
+use publish_canonical_psiart.omg as publisher;
+use production/publication/block_state.omg;
+use production/publication/value_bindings.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg;
+use production/storage_types.omg as storage;
+use production/values/field_projection.omg as projection;
+use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {checked_program}/checked_program_verdict.omg as checked_verdict;
+
+// Each array owns its own place and ordered list of operands. The u8
+// constants are immutable and can be shared within a single basic block.
+// Only borrowed literals consume byte-sequence destination ordinals.
+data ByteArrayEmission [copy] {
+    place: u64;
+    constants: u64;
+}
+
+machine emit_byte_array(
+    bytes: @[u8],
+    storage: u64,
+    state: |block_state|::MachineBlockState,
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    constants: @mutable [u64]
+) -> ByteArrayEmission {
+    let first: u64 = input.struct_id_count;
+    let target: u64 = input.op_count;
+    transition {
+        first > input.struct_ids.length || bytes.length > input.struct_ids.length - first -> ByteArrayEmission { .. },
+        !append_bytes(bytes, 0, state, input, constants, target) -> ByteArrayEmission { .. },
+        _ -> {
+            let added: u64 = input.op_count -| target;
+            let place: u64 = |canonical_publish|::push_fixed_array(input, state.next_op_id +| added, storage, first, bytes.length);
+            ByteArrayEmission { place: place, constants: added }
+        }
+    }
+
+    machine append_bytes(
+        data_bytes: @[u8],
+        index: u64,
+        base: |block_state|::MachineBlockState,
+        output: @mutable |canonical_publish|::CanonicalPublishInput,
+        constants: @mutable [u64],
+        start: u64
+    ) -> bool
+        requires index <= data_bytes.length
+        terminates by data_bytes.length - index {
+        let op: u64 = output.op_count;
+        let arg: u64 = output.struct_id_count;
+        transition {
+            index == data_bytes.length -> true,
+            op >= output.ops.length || arg >= output.struct_ids.length -> false,
+            _ -> {
+                let byte: u64 = data_bytes[index] as u64;
+                transition byte < constants.length {
+                    false -> false,
+                    true -> {
+                        match constants[byte] == 0 {
+                            true -> {
+                                let added: u64 = op -| start;
+                                let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
+                                    id: base.next_value_id +| added,
+                                    scalar_type: |scalar_body|::unsigned_type(8)
+                                };
+                                output.ops[op] = |scalar_body|::integer_constant(base.next_op_id +| added, value, byte, 0);
+                                output.op_count = op + 1;
+                                constants[byte] = value.id;
+                            },
+                            false -> {}
+                        };
+                        output.struct_ids[arg] = constants[byte];
+                        output.struct_id_count = arg + 1;
+                        append_bytes(data_bytes, index + 1, base, output, constants, start)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The same declared array backs a parameter, a local and a constructor.
+// Only copy elements can be reused without a checked ownership transfer.
+machine emit_array(
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    inst: |lowered_ir|::LoweredInst,
+    id: u64,
+    producer: u64,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> u64 {
+    let first: u64 = workspace.input.struct_id_count;
+    let count: u64 = inst.arg_b as u64;
+    transition {
+        id == 0 || id > workspace.input.structural_types.length -> 0,
+        _ -> {
+            let array: |canonical_publish|::PublishedStructuralTypeSpec = workspace.input.structural_types[id - 1];
+            let element: u32 = |typed_table|::type_data_a(@typed.pool, inst.type_id);
+            let storage: u64 = match |storage|::scalar_referent(typed, element) {
+                true -> 0,
+                false -> array.target_type
+            };
+            transition {
+                array.array_length != count -> 0,
+                !emit_array_elements(verdict, program, element, storage, array.multiplicity == |declaration|::MULTIPLICITY_AFFINE, inst.arg_a as u64, count, workspace) ->
+                    0,
+                _ -> |canonical_publish|::push_fixed_array(@mutable workspace.input, producer, id, first, count)
+            }
+        }
+    }
+}
+
+machine emit_array_elements(
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    element: u32,
+    storage: u64,
+    consume: bool,
+    first: u64,
+    count: u64,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> bool
+    terminates by count {
+    let slot: u64 = workspace.input.struct_id_count;
+    transition {
+        count == 0 -> true,
+        first >= program.arg_count as u64 || first >= program.args.length || slot >= workspace.input.struct_ids.length -> false,
+        _ -> {
+            let source: u64 = program.args[first] as u64;
+            let value: u64 = match {
+                storage == 0 -> |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], program.args[first]),
+                source == 0 || source > program.insts.length || source > workspace.value_places.length || program.insts[source - 1].type_id != element -> 0,
+                source > verdict.moved_into_argument.length || source > verdict.moved_into_local.length -> 0,
+                verdict.moved_into_local[source - 1] != 0 -> 0,
+                consume && verdict.moved_into_argument[source - 1] as u64 != first + 1 -> 0,
+                !consume && verdict.moved_into_argument[source - 1] != 0 -> 0,
+                _ -> {
+                    let place: |projection|::Place = workspace.value_places[source - 1];
+                    match place.storage == storage && place.access == |declaration|::ACCESS_OWNED {
+                        true -> |projection|::whole(place),
+                        false -> 0
+                    }
+                }
+            };
+            transition value != 0 {
+                false -> false,
+                true -> {
+                    workspace.input.struct_ids[slot] = value;
+                    workspace.input.struct_id_count = slot + 1;
+                    emit_array_elements(verdict, program, element, storage, consume, first + 1, count - 1, workspace)
+                }
+            }
+        }
+    }
+}
