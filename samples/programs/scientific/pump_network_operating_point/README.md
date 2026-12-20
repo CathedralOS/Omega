@@ -105,5 +105,6 @@ the package manager publishes the lock, build and replay the solver:
 ```sh
 out=$(mktemp -d)
 omega build --target linux_x86_64 --build-dir "$out/native" build.omg
-python3 validation/check_cases.py "$out/native/omega-program"
+omega build --build-dir "$out/check" validation/check_cases/build.omg
+"$out/check/omega-program" "$out/native/omega-program" --project . --scratch "$out/scratch"
 ```
