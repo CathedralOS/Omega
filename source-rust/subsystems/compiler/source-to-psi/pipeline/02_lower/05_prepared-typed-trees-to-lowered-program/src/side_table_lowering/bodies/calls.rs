@@ -317,6 +317,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     )? {
                         return Ok(field_expr);
                     }
+                    self.check_unqualified_carrier_requires(machine_id, call, source)?;
                     CallTarget::Machine(machine_id)
                 }
                 ResolvedSideTableCall::Boundary(boundary_id) => CallTarget::Boundary {
@@ -1243,5 +1244,231 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             suspension_position,
         );
         Ok(expression)
+    }
+
+    fn check_unqualified_carrier_requires(
+        &self,
+        callee_machine_id: MachineId,
+        call: &syntax_trees::expression::TableCallExpression,
+        source: SourceOrigin,
+    ) -> Checked<()> {
+        let Some(plan) = self
+            .context
+            .machine_plans
+            .iter()
+            .find(|plan| plan.machine_id == callee_machine_id)
+        else {
+            return Ok(());
+        };
+        let Some(callee_decl) = self.context.machine_decl(plan.source) else {
+            return Ok(());
+        };
+        let syntax = self.context.syntax;
+        let type_params = syntax.items.type_parameters(callee_decl.type_parameters);
+        if type_params.is_empty() {
+            return Ok(());
+        }
+        let call_args: &[syntax_trees::expression::StaticMachineArgument] =
+            if !call.machine_arguments.is_empty() {
+                &call.machine_arguments
+            } else if call.callee.is_valid()
+                && let ExpressionNode::Name {
+                    application: Some(app),
+                    ..
+                } = syntax.expressions.expression(call.callee)
+            {
+                &app.arguments
+            } else {
+                return Ok(());
+            };
+        if call_args.is_empty() {
+            return Ok(());
+        }
+
+        fn collect_unqualified_carrier_params<'s>(
+            context: &SideTableContext<'s>,
+            expr: ExpressionHandle,
+            out: &mut Vec<&'s str>,
+            depth: usize,
+        ) {
+            if !expr.is_valid() || depth >= 16 {
+                return;
+            }
+            match context.syntax.expressions.expression(expr) {
+                ExpressionNode::Binary(binary)
+                    if binary.operator == syntax_trees::expression::BinaryOperator::And =>
+                {
+                    collect_unqualified_carrier_params(context, binary.left, out, depth + 1);
+                    collect_unqualified_carrier_params(context, binary.right, out, depth + 1);
+                }
+                ExpressionNode::Unary(unary)
+                    if unary.operator == syntax_trees::expression::UnaryOperator::LogicalNot =>
+                {
+                    let ExpressionNode::Member(member) =
+                        context.syntax.expressions.expression(unary.operand)
+                    else {
+                        return;
+                    };
+                    if member.member.as_str(context.syntax) != "qualified" {
+                        return;
+                    }
+                    let ExpressionNode::Call(carrier_call) =
+                        context.syntax.expressions.expression(member.receiver)
+                    else {
+                        return;
+                    };
+                    let is_carrier = context
+                        .resolved
+                        .expression_symbol(context.dense_index, member.receiver)
+                        .and_then(|sym| context.resolved.intrinsic(sym.raw()))
+                        == Some(
+                            symbol_resolved_trees::side_table::IntrinsicDeclaration::IntegerCarrier,
+                        );
+                    if !is_carrier {
+                        return;
+                    }
+                    let arg = carrier_call.machine_arguments.first().or_else(|| {
+                        if carrier_call.callee.is_valid()
+                            && let ExpressionNode::Name {
+                                application: Some(app),
+                                ..
+                            } = context.syntax.expressions.expression(carrier_call.callee)
+                        {
+                            app.arguments.first()
+                        } else {
+                            None
+                        }
+                    });
+                    let Some(arg) = arg else {
+                        return;
+                    };
+                    if arg.type_reference.is_valid()
+                        && let syntax_trees::types::TypeReferenceNode::Named(ident) = context
+                            .syntax
+                            .type_references
+                            .type_reference(arg.type_reference)
+                    {
+                        out.push(ident.as_str(context.syntax));
+                    } else if let [ident] = arg.path.as_ref() {
+                        out.push(ident.as_str(context.syntax));
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        fn type_ref_is_qualified(
+            context: &SideTableContext<'_>,
+            mut tr: syntax_trees::types::TypeReferenceHandle,
+        ) -> bool {
+            for _ in 0..16 {
+                if !tr.is_valid() {
+                    return false;
+                }
+                match context.syntax.type_references.type_reference(tr) {
+                    syntax_trees::types::TypeReferenceNode::Constrained { .. } => return true,
+                    syntax_trees::types::TypeReferenceNode::Named(_) => {
+                        if let Some(sym) = context.resolved.type_symbol(context.dense_index, tr)
+                            && let Some(item) = context.item_for_symbol(sym.raw())
+                            && let syntax_trees::item::Item::TypeAlias(alias) =
+                                context.syntax.items.item(item)
+                        {
+                            tr = if alias.expansion.is_valid() {
+                                alias.expansion
+                            } else {
+                                alias.authored_expansion
+                            };
+                            continue;
+                        }
+                        return false;
+                    }
+                    _ => return false,
+                }
+            }
+            false
+        }
+
+        let mut required_unqualified = Vec::new();
+        let entry_contracts = syntax
+            .items
+            .state_handles(callee_decl.states)
+            .first()
+            .map(|&state_h| {
+                syntax
+                    .items
+                    .capability_contracts(syntax.items.state(state_h).contracts)
+            })
+            .unwrap_or(&[]);
+        for contract in syntax
+            .items
+            .capability_contracts(callee_decl.contracts)
+            .iter()
+            .chain(entry_contracts.iter())
+        {
+            if !matches!(
+                contract.kind,
+                syntax_trees::item::CapabilityContractKind::Requires
+            ) {
+                continue;
+            }
+            for fact in syntax.items.proof_facts(contract.facts) {
+                if let syntax_trees::item::ProofFact::Expression(fact_expr) = fact {
+                    collect_unqualified_carrier_params(
+                        self.context,
+                        *fact_expr,
+                        &mut required_unqualified,
+                        0,
+                    );
+                }
+            }
+        }
+        if required_unqualified.is_empty() {
+            return Ok(());
+        }
+        for (ordinal, param) in type_params.iter().enumerate() {
+            let param_name = param.name.as_str(syntax);
+            if !required_unqualified.contains(&param_name) {
+                continue;
+            }
+            let Some(call_arg) = call_args.get(ordinal) else {
+                continue;
+            };
+            let is_qualified = if call_arg.type_reference.is_valid() {
+                type_ref_is_qualified(self.context, call_arg.type_reference)
+                    || self
+                        .context
+                        .type_reference_type(call_arg.type_reference)
+                        .and_then(|ty| self.context.typed.type_pool.row(ty))
+                        .is_some_and(|row| {
+                            row.kind == typed_trees::side_table::TypeKind::PolicyInteger
+                        })
+            } else if let Some(sym) = self
+                .context
+                .resolved
+                .static_argument_symbol(self.context.dense_index, call_arg)
+                && let Some(item) = self.context.item_for_symbol(sym.raw())
+                && let syntax_trees::item::Item::TypeAlias(alias) = syntax.items.item(item)
+            {
+                let expansion = if alias.expansion.is_valid() {
+                    alias.expansion
+                } else {
+                    alias.authored_expansion
+                };
+                type_ref_is_qualified(self.context, expansion)
+            } else {
+                false
+            };
+            if is_qualified {
+                return Err(crate::reject(
+                    self.machine_id,
+                    source,
+                    format!(
+                        "call to `{}` violates `carrier().fixed_width && !carrier().qualified`: qualified integer carrier is not allowed",
+                        callee_decl.name.as_str(syntax),
+                    ),
+                ));
+            }
+        }
+        Ok(())
     }
 }

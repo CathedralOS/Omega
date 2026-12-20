@@ -374,6 +374,151 @@ pub(super) fn collect_static_call_args(
             }
             continue;
         }
+        // Resolve parameterized width types (`u<N>` / `i<N>`) whether stored in
+        // `static_arg.type_reference` (`TypeReferenceNode::Generic`) or as an applied
+        // `static_arg.path` (`["u"]` + `application: Some([N])`).
+        let width_ctor_spec: Option<(bool, u64)> = if static_arg.type_reference.is_valid()
+            && let TypeReferenceNode::Generic {
+                base_name,
+                arguments,
+                ..
+            } = syntax
+                .type_references
+                .type_reference(static_arg.type_reference)
+            && matches!(base_name.as_str(syntax), "u" | "i")
+            && let &[width_ref] = syntax.type_references.type_reference_handles(*arguments)
+        {
+            let width_bits = match syntax.type_references.type_reference(width_ref) {
+                TypeReferenceNode::Named(_) => resolved
+                    .type_symbol(dense_index, width_ref)
+                    .and_then(|sym| {
+                        spec_const_env
+                            .iter()
+                            .find(|(param, _)| *param == sym)
+                            .and_then(|&(_, const_id)| match prepared.const_value(const_id)? {
+                                PreparedConstValue::Uint(v) => Some(v),
+                                PreparedConstValue::Int(v) if v >= 0 => Some(v as u64),
+                                PreparedConstValue::Int(_)
+                                | PreparedConstValue::Bool(_)
+                                | PreparedConstValue::FloatBits(_)
+                                | PreparedConstValue::NullaryCase { .. }
+                                | PreparedConstValue::EvaluatedRef { .. } => None,
+                            })
+                    }),
+                TypeReferenceNode::ConstExpression(expr) => evaluate_const_expression_in_env(
+                    inputs,
+                    prepared,
+                    *expr,
+                    ConstEvalContext {
+                        require_const: false,
+                        owner_symbol_id,
+                        spec_const_env,
+                    },
+                )
+                .and_then(|const_id| match prepared.const_value(const_id)? {
+                    PreparedConstValue::Uint(v) => Some(v),
+                    PreparedConstValue::Int(v) if v >= 0 => Some(v as u64),
+                    PreparedConstValue::Int(_)
+                    | PreparedConstValue::Bool(_)
+                    | PreparedConstValue::FloatBits(_)
+                    | PreparedConstValue::NullaryCase { .. }
+                    | PreparedConstValue::EvaluatedRef { .. } => None,
+                }),
+                TypeReferenceNode::Reference { .. }
+                | TypeReferenceNode::Constrained { .. }
+                | TypeReferenceNode::FixedArray { .. }
+                | TypeReferenceNode::Slice { .. }
+                | TypeReferenceNode::Generic { .. }
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_)
+                | TypeReferenceNode::Callable { .. }
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => None,
+            };
+            width_bits.map(|bits| (base_name.as_str(syntax) == "i", bits))
+        } else if let [base] = static_arg.path.as_ref()
+            && matches!(base.as_str(syntax), "u" | "i")
+            && let Some(app) = &static_arg.application
+            && let [width_arg] = app.arguments.as_ref()
+        {
+            let width_bits = evaluate_static_const_arg(
+                inputs,
+                prepared,
+                width_arg,
+                spec_const_env,
+                owner_symbol_id,
+            )
+            .and_then(|const_id| match prepared.const_value(const_id)? {
+                PreparedConstValue::Uint(v) => Some(v),
+                PreparedConstValue::Int(v) if v >= 0 => Some(v as u64),
+                PreparedConstValue::Int(_)
+                | PreparedConstValue::Bool(_)
+                | PreparedConstValue::FloatBits(_)
+                | PreparedConstValue::NullaryCase { .. }
+                | PreparedConstValue::EvaluatedRef { .. } => None,
+            })
+            .or_else(|| {
+                let width_name = if let [id] = width_arg.path.as_ref() {
+                    Some(id.as_str(syntax))
+                } else if width_arg.type_reference.is_valid()
+                    && let TypeReferenceNode::Named(id) = syntax
+                        .type_references
+                        .type_reference(width_arg.type_reference)
+                {
+                    Some(id.as_str(syntax))
+                } else {
+                    None
+                }?;
+                caller_type_params
+                    .iter()
+                    .position(|param| param.name.as_str(syntax) == width_name)
+                    .and_then(|pos| active_spec_args.get(pos).copied())
+                    .and_then(decode_spec_const_value)
+                    .and_then(|const_id| match prepared.const_value(const_id)? {
+                        PreparedConstValue::Uint(v) => Some(v),
+                        PreparedConstValue::Int(v) if v >= 0 => Some(v as u64),
+                        PreparedConstValue::Int(_)
+                        | PreparedConstValue::Bool(_)
+                        | PreparedConstValue::FloatBits(_)
+                        | PreparedConstValue::NullaryCase { .. }
+                        | PreparedConstValue::EvaluatedRef { .. } => None,
+                    })
+            });
+            width_bits.map(|bits| (base.as_str(syntax) == "i", bits))
+        } else {
+            None
+        };
+        if let Some((signed, bits)) = width_ctor_spec
+            && bits > 0
+            && let Ok(bits_u16) = u16::try_from(bits)
+        {
+            let want_signed = u32::from(signed);
+            if let Some(existing_raw) =
+                typed
+                    .type_pool
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .find_map(|(slot_idx, row)| {
+                        (row.kind == TypeKind::Int
+                            && row.data_first == want_signed
+                            && row.data_second == u32::from(bits_u16))
+                        .then(|| TypeId::from_zero_based(slot_idx).raw())
+                    })
+            {
+                out.push(existing_raw);
+                continue;
+            }
+            if let Some(encoded) = prepared.syntax_argument(
+                prepared_source::side_table::StaticSyntaxArgument::FixedWidthInt {
+                    signed,
+                    bits: bits_u16,
+                },
+            ) {
+                out.push(encoded);
+                continue;
+            }
+        }
         if let Some(application) =
             call_slot.and_then(|slot| typed.applied_call_argument(slot, ordinal as u32))
         {

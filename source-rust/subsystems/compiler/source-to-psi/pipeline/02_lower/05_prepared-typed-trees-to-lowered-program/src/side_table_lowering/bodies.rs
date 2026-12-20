@@ -230,6 +230,7 @@ pub(crate) fn lower_open_generic_layout_body(
     machine_id: MachineId,
     item_handle: syntax_trees::item::ItemHandle,
     state: &syntax_trees::item::State,
+    spec_type_args: &[u32],
     open_generic_layout_slots: Vec<(
         symbol_resolved_trees::side_table::SymbolId,
         terminal_psi::LayoutMeasurement,
@@ -245,6 +246,7 @@ pub(crate) fn lower_open_generic_layout_body(
         ));
     };
     scratch.reset_for_machine(signature);
+    scratch.spec_type_args.extend_from_slice(spec_type_args);
     let param_handles: Vec<_> = context
         .syntax
         .items

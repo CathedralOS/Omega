@@ -2356,27 +2356,55 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 None
             }
         });
-        let (type_arg_ref, concrete_type_id) = if let Some(first_arg) = first_static_arg
-            && first_arg.type_reference.is_valid()
-            && let Some(raw_type_id) = self.context.type_reference_type(first_arg.type_reference)
-        {
+        let direct_fixed_width = self.spec_type_args.first().copied().and_then(|raw_arg| {
+            if let Some(prepared_source::side_table::StaticSyntaxArgument::FixedWidthInt {
+                signed,
+                bits,
+            }) = self.context.prepared.decode_syntax_argument(raw_arg)
+            {
+                let sign = if signed {
+                    IntegerSign::Signed
+                } else {
+                    IntegerSign::Unsigned
+                };
+                IntegerType::new(sign, bits)
+                    .ok()
+                    .map(|int_ty| ValueType::plain(ScalarType::Integer(int_ty)))
+            } else {
+                None
+            }
+        });
+        let (type_arg_ref, lowered_ty) = if let Some(fixed_ty) = direct_fixed_width {
             (
-                first_arg.type_reference,
-                substitute_generic_param_type(self.context, raw_type_id, self.spec_type_args),
+                syntax_trees::types::TypeReferenceHandle::default(),
+                fixed_ty,
             )
-        } else if let Some(spec_ty) = self.spec_type_args.first().copied().and_then(TypeId::new) {
-            (syntax_trees::types::TypeReferenceHandle::default(), spec_ty)
         } else {
-            return Ok(None);
-        };
-        let Some(lowered_ty) = self.context.lower_type_for_reference(
-            self.machine_id,
-            type_arg_ref,
-            concrete_type_id,
-            self.spec_type_args,
-        )?
-        else {
-            return Ok(None);
+            let (type_arg_ref, concrete_type_id) = if let Some(first_arg) = first_static_arg
+                && first_arg.type_reference.is_valid()
+                && let Some(raw_type_id) =
+                    self.context.type_reference_type(first_arg.type_reference)
+            {
+                (
+                    first_arg.type_reference,
+                    substitute_generic_param_type(self.context, raw_type_id, self.spec_type_args),
+                )
+            } else if let Some(spec_ty) = self.spec_type_args.first().copied().and_then(TypeId::new)
+            {
+                (syntax_trees::types::TypeReferenceHandle::default(), spec_ty)
+            } else {
+                return Ok(None);
+            };
+            let Some(lowered_ty) = self.context.lower_type_for_reference(
+                self.machine_id,
+                type_arg_ref,
+                concrete_type_id,
+                self.spec_type_args,
+            )?
+            else {
+                return Ok(None);
+            };
+            (type_arg_ref, lowered_ty)
         };
         let field_name = member.member.as_str(self.context.syntax);
         if query_kind == IntrinsicDeclaration::IntegerBounds {
@@ -2386,28 +2414,37 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             if !qual.is_none() {
                 return Ok(None);
             }
-            let Some(bits) = int_ty.bits() else {
+            let _bits = int_ty.bits().ok_or_else(|| {
+                crate::refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    crate::Unserved::Expression("bounds requires fixed-width integer"),
+                )
+            });
+            if _bits.is_err() {
                 return Ok(None);
-            };
-            let val = match (field_name, int_ty.sign(), bits) {
-                ("minimum", IntegerSign::Unsigned, _) => IntegerValue::Unsigned(0),
-                ("maximum", IntegerSign::Unsigned, 128) => IntegerValue::Unsigned(u128::MAX),
-                ("maximum", IntegerSign::Unsigned, b) if b < 128 => {
-                    IntegerValue::Unsigned((1u128 << b) - 1)
-                }
-                ("minimum", IntegerSign::Signed, 128) => IntegerValue::Signed(i128::MIN),
-                ("minimum", IntegerSign::Signed, b) if b < 128 => {
-                    IntegerValue::Signed(-(1i128 << (b - 1)))
-                }
-                ("maximum", IntegerSign::Signed, 128) => IntegerValue::Signed(i128::MAX),
-                ("maximum", IntegerSign::Signed, b) if b < 128 => {
-                    IntegerValue::Signed((1i128 << (b - 1)) - 1)
-                }
+            }
+            let compact = match field_name {
+                "minimum" => int_ty.minimum_value(),
+                "maximum" => int_ty.maximum_value(),
                 _ => return Ok(None),
+            };
+            let kind = if let Some(val) = compact {
+                ExpressionKind::Integer(val)
+            } else {
+                let big = match field_name {
+                    "minimum" => int_ty.minimum_big(),
+                    "maximum" => int_ty.maximum_big(),
+                    _ => return Ok(None),
+                };
+                let Some(big) = big else {
+                    return Ok(None);
+                };
+                ExpressionKind::WideInteger(Box::new(big))
             };
             return Ok(Some(Expression {
                 call_context: None,
-                kind: ExpressionKind::Integer(val),
+                kind,
                 result: Some(result_type.unwrap_or(lowered_ty)),
                 source,
             }));
@@ -2417,15 +2454,47 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
         ));
         let bool_ty = ValueType::plain(ScalarType::Boolean);
+        let mut is_ref_qualified = false;
+        let mut cursor = type_arg_ref;
+        for _ in 0..16 {
+            if !cursor.is_valid() {
+                break;
+            }
+            match self.context.syntax.type_references.type_reference(cursor) {
+                syntax_trees::types::TypeReferenceNode::Constrained { .. } => {
+                    is_ref_qualified = true;
+                    break;
+                }
+                syntax_trees::types::TypeReferenceNode::Named(_) => {
+                    if let Some(sym) = self
+                        .context
+                        .resolved
+                        .type_symbol(self.context.dense_index, cursor)
+                        && let Some(item) = self.context.item_for_symbol(sym.raw())
+                        && let syntax_trees::item::Item::TypeAlias(alias) =
+                            self.context.syntax.items.item(item)
+                    {
+                        cursor = if alias.expansion.is_valid() {
+                            alias.expansion
+                        } else {
+                            alias.authored_expansion
+                        };
+                        continue;
+                    }
+                    break;
+                }
+                _ => break,
+            }
+        }
         let (is_int, is_signed, is_fixed, is_qual, width_bits) = match lowered_ty {
             ValueType::Scalar(ScalarType::Integer(int_ty), qual) if !int_ty.is_address() => (
                 true,
                 int_ty.sign() == IntegerSign::Signed,
                 int_ty.bits().is_some(),
-                !qual.is_none(),
+                !qual.is_none() || is_ref_qualified,
                 u64::from(int_ty.bits().unwrap_or(0)),
             ),
-            _ => (false, false, false, false, 0u64),
+            _ => (false, false, false, is_ref_qualified, 0u64),
         };
         let expr = match field_name {
             "integer" => Expression {

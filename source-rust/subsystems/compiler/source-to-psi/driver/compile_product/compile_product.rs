@@ -3024,8 +3024,15 @@ fn compile_product_for_extent_target(
         &prepared_defaults,
     );
 
+    let declaration_user_sources: Vec<source_text::SourceId> = source
+        .parsed
+        .files
+        .selected_files()
+        .filter(|file| is_subject_root_file(file, source.product.subject, false))
+        .map(|file| file.source_id)
+        .collect();
     let declaration_forms =
-        prepared_typed_trees_to_lowered_program::lower_side_table_declaration_forms(
+        prepared_typed_trees_to_lowered_program::lower_side_table_declaration_forms_for_sources(
             prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
                 syntax: &typed.ast,
                 dense_index: &typed.dense_index,
@@ -3035,6 +3042,7 @@ fn compile_product_for_extent_target(
                 entry_specialization,
             },
             target,
+            &declaration_user_sources,
         )
         .map_err(|refusal| {
             vec![diagnostics::Diagnostic::error(format!(

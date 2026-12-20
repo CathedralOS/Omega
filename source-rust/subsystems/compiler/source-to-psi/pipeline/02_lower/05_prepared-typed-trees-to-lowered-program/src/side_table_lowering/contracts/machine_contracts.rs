@@ -373,7 +373,7 @@ pub(crate) fn lower_machine_contracts(
                     }
                     if matches!(&requires_clauses[before..], [Proposition::Falsehood])
                         && let Some(reason) =
-                            array_equation_mismatch(context, &requires_scope, &fact)
+                            type_equation_mismatch(context, &requires_scope, &fact)
                     {
                         rendered.pieces = vec![crate::Piece::Text(reason)];
                     }
@@ -665,6 +665,35 @@ pub(crate) fn format_domain_membership_statement(
         .iter()
         .map(|param| param.name.as_str(syntax).to_owned())
         .collect();
+    let width_param_name = domain_width_param_name(context, definition);
+    let carrier_width_label = carrier_label.and_then(|label| {
+        label
+            .strip_prefix("u<")
+            .or_else(|| label.strip_prefix("i<"))
+            .and_then(|rest| rest.strip_suffix('>'))
+            .or_else(|| {
+                let rest = label
+                    .strip_prefix('u')
+                    .or_else(|| label.strip_prefix('i'))?;
+                (!rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())).then_some(rest)
+            })
+    });
+    let mut effective_arguments: Vec<String> = Vec::with_capacity(const_param_names.len());
+    let mut explicit_cursor = 0usize;
+    for param_name in &const_param_names {
+        if width_param_name.as_deref() == Some(param_name.as_str()) {
+            if let Some(width_label) = carrier_width_label {
+                effective_arguments.push(width_label.to_owned());
+            } else {
+                effective_arguments.push(param_name.clone());
+            }
+        } else if let Some(arg) = const_arguments.get(explicit_cursor) {
+            effective_arguments.push(arg.clone());
+            explicit_cursor += 1;
+        } else {
+            effective_arguments.push(param_name.clone());
+        }
+    }
     let rendered_facts: Vec<String> = facts
         .iter()
         .map(|fact| {
@@ -675,7 +704,7 @@ pub(crate) fn format_domain_membership_statement(
                 match piece {
                     crate::Piece::Text(text) => rendered.push_str(text),
                     crate::Piece::Formal(position) => {
-                        if let Some(arg) = const_arguments.get(*position) {
+                        if let Some(arg) = effective_arguments.get(*position) {
                             rendered.push_str(arg);
                         } else if let Some(param_name) = const_param_names.get(*position) {
                             rendered.push_str(param_name);

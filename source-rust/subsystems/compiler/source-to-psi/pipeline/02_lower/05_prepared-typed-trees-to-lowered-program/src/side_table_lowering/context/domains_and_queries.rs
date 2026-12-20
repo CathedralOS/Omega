@@ -792,7 +792,9 @@ impl<'a> SideTableContext<'a> {
             .domain_items
             .iter()
             .filter_map(|(symbol, declared, handle)| {
-                if *declared != name && !self.resolved.domain_named(*symbol, name) {
+                let short = declared.rsplit("::").next().unwrap_or(declared);
+                if *declared != name && short != name && !self.resolved.domain_named(*symbol, name)
+                {
                     return None;
                 }
                 let Item::Domain(definition) = self.syntax.items.item(*handle) else {
@@ -804,19 +806,45 @@ impl<'a> SideTableContext<'a> {
         if candidates.clone().next().is_none() {
             return Some(first);
         }
+        let all_candidates: Vec<&'a DomainDefinition> =
+            std::iter::once(first).chain(candidates).collect();
         // When multiple carriers declare the same domain name, peel reference and
         // arithmetic-policy wrappers so we match the domain's declared target carrier.
-        let mut subject = carrier?;
-        while let Some(row) = self.typed.type_pool.row(subject)
-            && matches!(row.kind, TypeKind::Reference | TypeKind::PolicyInteger)
-        {
-            subject = TypeId::new(row.data_first)?;
+        let subject = carrier.and_then(|mut subject| {
+            while let Some(row) = self.typed.type_pool.row(subject)
+                && matches!(row.kind, TypeKind::Reference | TypeKind::PolicyInteger)
+            {
+                subject = TypeId::new(row.data_first)?;
+            }
+            Some(subject)
+        });
+        if let Some(subject) = subject {
+            let mut exact = all_candidates.iter().copied().filter(|definition| {
+                self.type_reference_type(definition.target_type) == Some(subject)
+            });
+            if let Some(selected) = exact.next()
+                && exact.next().is_none()
+            {
+                return Some(selected);
+            }
+            // Fall back to a width-indexed (`u<N>::Tag`) or carrier-generic (`domain<T> T::NonZero`) domain.
+            let mut generic_matches = all_candidates.iter().copied().filter(|definition| {
+                super::super::contracts::domain_carrier_type_param_name(self, definition).is_some()
+                    || (super::super::contracts::domain_width_param_name(self, definition)
+                        .is_some()
+                        && self
+                            .typed
+                            .type_pool
+                            .row(subject)
+                            .is_some_and(|row| row.kind == TypeKind::Int && row.data_second > 0))
+            });
+            if let Some(selected) = generic_matches.next()
+                && generic_matches.next().is_none()
+            {
+                return Some(selected);
+            }
         }
-        let mut matching = std::iter::once(first)
-            .chain(candidates)
-            .filter(|definition| self.type_reference_type(definition.target_type) == Some(subject));
-        let selected = matching.next()?;
-        matching.next().is_none().then_some(selected)
+        None
     }
 
     pub(crate) fn is_declared_domain_name(&self, name: &str) -> bool {

@@ -689,13 +689,67 @@ impl<'a> SideTableContext<'a> {
                     _ => None,
                 }
             }
+            syntax_trees::expression::ExpressionNode::Member(member) => {
+                if let syntax_trees::expression::ExpressionNode::Call(call) =
+                    self.syntax.expressions.expression(member.receiver)
+                    && self
+                        .resolved
+                        .expression_symbol(self.dense_index, member.receiver)
+                        .and_then(|sym| self.resolved.intrinsic(sym.raw()))
+                        == Some(
+                            symbol_resolved_trees::side_table::IntrinsicDeclaration::IntegerCarrier,
+                        )
+                    && member.member.as_str(self.syntax) == "width_bits"
+                {
+                    let first_static_arg = call.machine_arguments.first().or_else(|| {
+                        if call.callee.is_valid()
+                            && let syntax_trees::expression::ExpressionNode::Name {
+                                application: Some(app),
+                                ..
+                            } = self.syntax.expressions.expression(call.callee)
+                        {
+                            app.arguments.first()
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some(arg) = first_static_arg
+                        && let Some(ty) = if arg.type_reference.is_valid() {
+                            self.type_reference_type(arg.type_reference)
+                        } else {
+                            None
+                        }
+                    {
+                        let resolved_ty = if let Some((_, spec_args)) = specialization {
+                            super::super::declarations::substitute_generic_param_type(
+                                self, ty, spec_args,
+                            )
+                        } else {
+                            ty
+                        };
+                        if let Some(row) = self.typed.type_pool.row(resolved_ty)
+                            && row.kind == TypeKind::Int
+                            && row.data_second > 0
+                        {
+                            return Some(EvaluatedConstArg::U64(u64::from(row.data_second)));
+                        }
+                    }
+                    if let Some(&(_, _, EvaluatedConstArg::U64(bits))) =
+                        env.iter().rev().find(|&&(_, n, _)| n == "__carrier_width")
+                    {
+                        return Some(EvaluatedConstArg::U64(bits));
+                    }
+                }
+                None
+            }
             syntax_trees::expression::ExpressionNode::Call(call) => {
-                if !call.evidence_arguments.is_empty() || !call.callee.is_valid() {
+                if !call.evidence_arguments.is_empty() {
                     return None;
                 }
-                let callee_sym = if let Some(sym) = self
-                    .resolved
-                    .expression_symbol(self.dense_index, call.callee)
+                let callee_sym = if call.callee.is_valid()
+                    && let Some(sym) = self
+                        .resolved
+                        .expression_symbol(self.dense_index, call.callee)
                 {
                     if let Some(&(_, _, EvaluatedConstArg::Machine(bound_machine))) =
                         env.iter().rev().find(|&&(param, _, _)| param == Some(sym))
@@ -704,8 +758,9 @@ impl<'a> SideTableContext<'a> {
                     } else {
                         sym.raw()
                     }
-                } else if let syntax_trees::expression::ExpressionNode::Name { members, .. } =
-                    self.syntax.expressions.expression(call.callee)
+                } else if call.callee.is_valid()
+                    && let syntax_trees::expression::ExpressionNode::Name { members, .. } =
+                        self.syntax.expressions.expression(call.callee)
                     && let [single] = self.syntax.expressions.identifier_path_members(*members)
                     && let Some(&(_, _, EvaluatedConstArg::Machine(bound_machine))) = env
                         .iter()
@@ -722,13 +777,25 @@ impl<'a> SideTableContext<'a> {
                 let Item::Machine(machine) = self.syntax.items.item(item) else {
                     return None;
                 };
+                let has_non_ensures_contract = self
+                    .syntax
+                    .items
+                    .capability_contracts(machine.contracts)
+                    .iter()
+                    .any(|contract| {
+                        !matches!(
+                            contract.kind,
+                            syntax_trees::item::CapabilityContractKind::Ensures
+                                | syntax_trees::item::CapabilityContractKind::Requires
+                        )
+                    });
                 if machine.bodyless
                     || machine.boundary
                     || machine.blocks
                     || machine.suspends
                     || !machine.invokes.is_empty()
                     || !machine.service_reaches.is_empty()
-                    || !machine.contracts.is_empty()
+                    || has_non_ensures_contract
                 {
                     return None;
                 }
@@ -736,7 +803,19 @@ impl<'a> SideTableContext<'a> {
                     return None;
                 };
                 let state = self.syntax.items.state(*entry);
-                if !state.contracts.is_empty() {
+                let state_has_non_ensures = self
+                    .syntax
+                    .items
+                    .capability_contracts(state.contracts)
+                    .iter()
+                    .any(|contract| {
+                        !matches!(
+                            contract.kind,
+                            syntax_trees::item::CapabilityContractKind::Ensures
+                                | syntax_trees::item::CapabilityContractKind::Requires
+                        )
+                    });
+                if state_has_non_ensures {
                     return None;
                 }
                 let [statement] = self.syntax.items.statements(state.statements) else {
@@ -762,17 +841,83 @@ impl<'a> SideTableContext<'a> {
                 let static_args: &[syntax_trees::expression::StaticMachineArgument] =
                     if !call.machine_arguments.is_empty() {
                         &call.machine_arguments
-                    } else if let syntax_trees::expression::ExpressionNode::Name {
-                        application: Some(application),
-                        ..
-                    } = self.syntax.expressions.expression(call.callee)
+                    } else if call.callee.is_valid()
+                        && let syntax_trees::expression::ExpressionNode::Name {
+                            application: Some(application),
+                            ..
+                        } = self.syntax.expressions.expression(call.callee)
                     {
                         &application.arguments
                     } else {
                         &[]
                     };
+                if machine.name.as_str(self.syntax) == "width_bits"
+                    && let [arg] = static_args
+                {
+                    if arg.type_reference.is_valid()
+                        && let Some(raw_ty) = self.type_reference_type(arg.type_reference)
+                    {
+                        let concrete_ty = if let Some((_, spec_args)) = specialization {
+                            super::super::declarations::substitute_generic_param_type(
+                                self, raw_ty, spec_args,
+                            )
+                        } else {
+                            raw_ty
+                        };
+                        if let Some(row) = self.typed.type_pool.row(concrete_ty)
+                            && row.kind == TypeKind::Int
+                            && row.data_second > 0
+                        {
+                            return Some(EvaluatedConstArg::U64(u64::from(row.data_second)));
+                        }
+                    }
+                    let type_name = if arg.type_reference.is_valid()
+                        && let syntax_trees::types::TypeReferenceNode::Named(ident) = self
+                            .syntax
+                            .type_references
+                            .type_reference(arg.type_reference)
+                    {
+                        Some(ident.as_str(self.syntax))
+                    } else if let [ident] = arg.path.as_ref() {
+                        Some(ident.as_str(self.syntax))
+                    } else {
+                        None
+                    };
+                    if let Some(name) = type_name
+                        && let Some(rest) =
+                            name.strip_prefix('u').or_else(|| name.strip_prefix('i'))
+                        && !rest.is_empty()
+                        && rest.bytes().all(|b| b.is_ascii_digit())
+                        && let Ok(bits) = rest.parse::<u64>()
+                        && bits > 0
+                    {
+                        return Some(EvaluatedConstArg::U64(bits));
+                    }
+                }
                 let type_params = self.syntax.items.type_parameters(machine.type_parameters);
                 for (param, static_arg) in type_params.iter().zip(static_args.iter()) {
+                    if matches!(param.kind, syntax_trees::item::TypeParameterKind::Type)
+                        && static_arg.type_reference.is_valid()
+                        && let Some(raw_ty) = self.type_reference_type(static_arg.type_reference)
+                    {
+                        let concrete_ty = if let Some((_, spec_args)) = specialization {
+                            super::super::declarations::substitute_generic_param_type(
+                                self, raw_ty, spec_args,
+                            )
+                        } else {
+                            raw_ty
+                        };
+                        if let Some(row) = self.typed.type_pool.row(concrete_ty)
+                            && row.kind == TypeKind::Int
+                            && row.data_second > 0
+                        {
+                            callee_env.push((
+                                None,
+                                "__carrier_width",
+                                EvaluatedConstArg::U64(u64::from(row.data_second)),
+                            ));
+                        }
+                    }
                     if let Some(param_sym) =
                         self.resolved.parameter_symbol(param.name.source_span())
                     {

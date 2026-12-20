@@ -1276,6 +1276,63 @@ pub(super) fn close_specializations(
                                     },
                                 );
                             }
+                        } else if !call_type_args.is_empty()
+                            && let Some(callee_m) = callee_machine
+                            && {
+                                let callee_tparams =
+                                    syntax.items.type_parameters(callee_m.type_parameters);
+                                call_type_args.len() < callee_tparams.len()
+                                    && callee_tparams[call_type_args.len()..].iter().all(|param| {
+                                        matches!(param.kind, TypeParameterKind::Const { .. })
+                                    })
+                                    && !callee_m.contracts.is_empty()
+                            }
+                        {
+                            // A call like `size::<bool>()` omitted a trailing const index whose
+                            // `requires` type-equation (`T == First::<N> || T == Second::<N>`)
+                            // did not match `T`. Supply a sentinel `0u64` so Stage 05/06 lowers
+                            // the `requires` predicate and emits the exact contract refusal.
+                            let callee_tparams_len =
+                                syntax.items.type_parameters(callee_m.type_parameters).len();
+                            let zero_id = prepared.push_const_value(PreparedConstValue::Uint(0));
+                            let zero_arg = encode_spec_const_value(zero_id);
+                            while call_type_args.len() < callee_tparams_len {
+                                call_type_args.push(zero_arg);
+                            }
+                            effective_args.clear();
+                            if callee_template.enclosing_generic_param_count > 0
+                                && active_spec_args.len()
+                                    >= callee_template.enclosing_generic_param_count
+                            {
+                                effective_args.extend_from_slice(
+                                    &active_spec_args
+                                        [..callee_template.enclosing_generic_param_count],
+                                );
+                            }
+                            effective_args.extend_from_slice(&call_type_args);
+                            let before_count = prepared.specialization_count();
+                            if let Some(callee_spec_id) = prepared
+                                .register_specialization_with_arg_refs(
+                                    callee_template.symbol_id,
+                                    callee_template.declaration_index,
+                                    callee_template.is_nested,
+                                    &effective_args,
+                                    &[],
+                                    0,
+                                    0,
+                                )
+                            {
+                                if prepared.specialization_count() > before_count {
+                                    worklist.push(callee_spec_id);
+                                }
+                                prepared.record_closed_call(
+                                    caller_spec,
+                                    local_index,
+                                    PreparedCallTarget::Machine {
+                                        spec_id: callee_spec_id,
+                                    },
+                                );
+                            }
                         } else {
                             let (span_start, span_end) = expression_span_bounds(syntax, expression);
                             prepared.record_refusal(PrepareRefusal {

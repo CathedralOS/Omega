@@ -896,9 +896,9 @@ pub(crate) struct SideTableContext<'a> {
     /// Builtin generic `Atomic<T>` owner symbols (no user `Item::Data`).
     builtin_atomic_generic_symbols: Vec<u32>,
     /// Builtin generic unsigned fixed-width `u<N>` owner symbols.
-    builtin_unsigned_width_symbols: Vec<u32>,
+    pub(crate) builtin_unsigned_width_symbols: Vec<u32>,
     /// Builtin generic signed fixed-width `i<N>` owner symbols.
-    builtin_signed_width_symbols: Vec<u32>,
+    pub(crate) builtin_signed_width_symbols: Vec<u32>,
     /// Active existential `some T` witness records `(param_index, witness_record_id)` while
     /// materializing a `DataDefinition` with `TypeParameterKind::SomeType` binders.
     pub(super) active_some_witnesses: Vec<(usize, StructuralTypeId)>,

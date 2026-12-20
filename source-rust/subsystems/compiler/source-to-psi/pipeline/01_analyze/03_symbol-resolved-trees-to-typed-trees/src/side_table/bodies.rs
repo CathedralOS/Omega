@@ -385,6 +385,7 @@ impl<'input> SideTableTyper<'input> {
                         });
                     }
                     self.type_proof_facts(domain.facts);
+                    self.validate_carrier_generic_domain_facts(domain);
                     self.local_bindings.truncate(saved_locals);
                     self.active_generic_params.truncate(saved_generics);
                 }
@@ -527,6 +528,7 @@ impl<'input> SideTableTyper<'input> {
             self.push_generic_parameters(generic_owner, machine.type_parameters)
         };
 
+        let saved_carrier_families = self.push_machine_carrier_families(machine);
         let saved_states_len = self.active_machine_states.len();
         for &state_handle in self.ast.items.state_handles(machine.states) {
             let state = self.ast.items.state(state_handle);
@@ -669,6 +671,8 @@ impl<'input> SideTableTyper<'input> {
         self.active_const_equations.truncate(saved_const_equations);
         self.active_type_equations.truncate(saved_machine_equations);
         self.active_machine_states.truncate(saved_states_len);
+        self.active_carrier_families
+            .truncate(saved_carrier_families);
         self.active_generic_params.truncate(saved_generics);
         self.active_lifetimes.truncate(saved_lifetimes);
         self.active_generic_params.truncate(saved_owner_generics);

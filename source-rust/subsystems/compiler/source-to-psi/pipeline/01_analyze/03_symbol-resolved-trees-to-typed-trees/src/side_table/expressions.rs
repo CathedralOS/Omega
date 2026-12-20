@@ -61,9 +61,101 @@ impl<'input> SideTableTyper<'input> {
         value: Option<ExpressionHandle>,
         imported: Option<&syntax_trees::identifier::Identifier>,
     ) {
+        let carrier = self.typed.type_pool.peel_references(actual);
+        let carrier = self
+            .unwrap_layout_storage_value_type(carrier)
+            .unwrap_or(carrier);
+        let domain_short_name = imported
+            .map(|member| member.as_str(self.ast).to_owned())
+            .or_else(|| {
+                self.domain_definition(domain).map(|def| {
+                    let full = def.name.as_str(self.ast);
+                    full.rsplit("::").next().unwrap_or(full).to_owned()
+                })
+            });
+        // Carrier-generic domains (`domain<T> T::NonZero requires |integer|::is_integer::<T>() && ...`):
+        // check carrier-family eligibility before the value predicate (and before
+        // `domain_carrier_types`, which may omit open generic type parameters).
+        if let Some(domain_def) = self.domain_definition(domain)
+            && self.domain_carrier_type_param(domain_def).is_some()
+        {
+            if let Some(required_family) = self.domain_carrier_integer_family(domain_def) {
+                let name = domain_short_name.as_deref().unwrap_or("domain");
+                if self.is_generic_parameter_type(carrier) {
+                    let carrier_sym = self.typed.type_pool.row(carrier).map(|row| row.data_first);
+                    let established = carrier_sym.is_some_and(|sym| {
+                        self.active_carrier_families
+                            .iter()
+                            .any(|&(param_sym, fam)| {
+                                param_sym == sym
+                                    && Self::carrier_family_satisfies(fam, required_family)
+                            })
+                    });
+                    if !established {
+                        self.record_diagnostic(
+                            TypeRefusalKind::DomainConstraint,
+                            span,
+                            None,
+                            Some(actual),
+                            format!(
+                                "declaration does not establish admission requirement of domain `{name}`"
+                            ),
+                        );
+                    }
+                } else if !self.carrier_matches_integer_family(carrier, required_family) {
+                    self.record_diagnostic(
+                        TypeRefusalKind::TypeMismatch,
+                        span,
+                        None,
+                        Some(actual),
+                        format!(
+                            "domain `{name}` requires an eligible integer carrier: an ineligible carrier application is rejected, not an empty domain"
+                        ),
+                    );
+                }
+            }
+            return;
+        }
         let Some(&required) = self.domain_carrier_types.get(domain.raw()) else {
             return;
         };
+        // Width-indexed integer domains (`domain<const N: u64> u<N>::Tag`,
+        // `domain<const N: u64, const Limit: u64> u<N>::Bound<Limit>`): match
+        // any same-signedness fixed-width or width-parameterized integer carrier
+        // without binding explicit domain arguments onto the carrier width `N`.
+        if let Some(required_signed) = self.is_generic_width_integer(required) {
+            let compatible = self.is_generic_parameter_type(carrier)
+                || self.is_generic_width_integer(carrier) == Some(required_signed)
+                || self.typed.type_pool.row(carrier).is_some_and(|row| {
+                    row.kind == TypeKind::Int
+                        && row.data_first == required_signed
+                        && row.data_second > 0
+                });
+            if !compatible {
+                let message = if let (Some(name), Some(actual_desc)) = (
+                    domain_short_name.as_deref(),
+                    self.type_description(carrier, 0, None),
+                ) {
+                    format!("domain `{name}` does not apply to type `{actual_desc}`")
+                } else {
+                    self.refusal_message(
+                        TypeRefusalKind::TypeMismatch,
+                        Some(required),
+                        Some(actual),
+                        refusals::Destination::DomainMembership,
+                        value,
+                    )
+                };
+                self.record_diagnostic(
+                    TypeRefusalKind::TypeMismatch,
+                    span,
+                    Some(required),
+                    Some(actual),
+                    message,
+                );
+            }
+            return;
+        }
         // Domain parameters and the caller's parameters have distinct
         // symbols. Compare the applied carrier, not the open declaration.
         let required = if arguments.is_empty() {
@@ -79,10 +171,6 @@ impl<'input> SideTableTyper<'input> {
             let bindings = generic_bindings_for_owner(&self.generic_params, domain.raw(), &types);
             substitute_type(&mut self.typed.type_pool, required, &bindings)
         };
-        let carrier = self.typed.type_pool.peel_references(actual);
-        let carrier = self
-            .unwrap_layout_storage_value_type(carrier)
-            .unwrap_or(carrier);
         if !self.is_generic_parameter_type(carrier)
             && self
                 .typed

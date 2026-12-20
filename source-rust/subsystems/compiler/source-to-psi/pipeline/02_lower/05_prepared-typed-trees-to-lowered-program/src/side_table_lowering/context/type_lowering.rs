@@ -1427,6 +1427,37 @@ impl<'a> SideTableContext<'a> {
                 self.resident_qualification(machine_id, scalar, type_reference, spec_type_args)?;
             return Ok(Some(ValueType::Scalar(scalar, qualification)));
         }
+        if type_reference.is_valid()
+            && let syntax_trees::types::TypeReferenceNode::Generic {
+                base_name,
+                arguments,
+                ..
+            } = self.syntax.type_references.type_reference(type_reference)
+            && matches!(base_name.as_str(self.syntax), "u" | "i")
+            && let &[width_ref] = self
+                .syntax
+                .type_references
+                .type_reference_handles(*arguments)
+            && let syntax_trees::types::TypeReferenceNode::ConstExpression(width_expr) =
+                self.syntax.type_references.type_reference(width_ref)
+            && let Some(bits) = self.evaluate_extent_expression(
+                *width_expr,
+                true,
+                0,
+                Some((machine_id, spec_type_args)),
+            )
+            && bits > 0
+            && let Ok(width_bits) = u16::try_from(bits)
+        {
+            let sign = if base_name.as_str(self.syntax) == "i" {
+                IntegerSign::Signed
+            } else {
+                IntegerSign::Unsigned
+            };
+            if let Ok(int_ty) = IntegerType::new(sign, width_bits) {
+                return Ok(Some(ValueType::plain(ScalarType::Integer(int_ty))));
+            }
+        }
         // The type pool interns constrained arguments by carrier. Recover the exact
         // resident from this reference before consulting the carrier-only cache.
         if type_reference.is_valid()
@@ -2653,6 +2684,22 @@ impl<'a> SideTableContext<'a> {
                 let spec_index =
                     self.generic_param_spec_index(Some(machine_id), row, spec_type_args.len());
                 if let Some(&raw_arg) = spec_type_args.get(spec_index) {
+                    if let Some(
+                        prepared_source::side_table::StaticSyntaxArgument::FixedWidthInt {
+                            signed,
+                            bits,
+                        },
+                    ) = self.prepared.decode_syntax_argument(raw_arg)
+                    {
+                        let sign = if signed {
+                            IntegerSign::Signed
+                        } else {
+                            IntegerSign::Unsigned
+                        };
+                        if let Ok(int_ty) = IntegerType::new(sign, bits) {
+                            return Ok(Some(ValueType::plain(ScalarType::Integer(int_ty))));
+                        }
+                    }
                     if (raw_arg & 0xC000_0000) != 0 {
                         return Ok(None);
                     }

@@ -45,7 +45,9 @@ pub(super) use math_and_types::static_callback;
 pub(super) use propositions::{is_identity, lookup_record_or_sum_field, scalar_type_from_type_id};
 
 use domains::*;
-pub(super) use domains::{domain_width_const_binding, domain_width_param_name};
+pub(super) use domains::{
+    domain_carrier_type_param_name, domain_width_const_binding, domain_width_param_name,
+};
 use inheritance::*;
 use inlining::*;
 use machine_contracts::*;
