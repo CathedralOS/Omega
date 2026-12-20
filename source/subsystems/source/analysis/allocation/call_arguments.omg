@@ -1,0 +1,64 @@
+// Borrow the scalar IDs of a validated call from the semantic module.
+// The offset is in bytes. The count and parameter ordinals are in IDs.
+use {wire}/codec_bytes.omg;
+
+public data ScalarArguments [copy] {
+    byte_offset: u64;
+    count: u64;
+}
+
+// A counted list starts after its four-byte length, so even an empty list
+// has a nonzero byte offset. Zero indicates a missing or incomplete list.
+public machine read_counted(
+    bytes: @[u8],
+    offset: u64
+) -> ScalarArguments {
+    transition offset <= bytes.length && bytes.length - offset >= 4 {
+        false -> ScalarArguments { .. },
+        true -> {
+            let arguments: ScalarArguments = ScalarArguments {
+                byte_offset: offset + 4,
+                count: |codec_bytes|::u32_at(bytes, offset).value as u64
+            };
+            transition end_offset(bytes, arguments) == 0 {
+                true -> ScalarArguments { .. },
+                false -> arguments
+            }
+        }
+    }
+}
+
+// The wire count is a u32. Check the entire span before advancing the
+// call reader or resolving even the first argument of a truncated list.
+public machine end_offset(
+    bytes: @[u8],
+    arguments: ScalarArguments
+) -> u64 {
+    transition arguments.count <= 4294967295 {
+        true -> checked_end(arguments.byte_offset, arguments.count * 8, bytes.length),
+        false -> 0
+    }
+
+    machine checked_end(
+        start: u64,
+        byte_count: u64,
+        limit: u64
+    ) -> u64 {
+        transition start != 0 && start <= limit && byte_count <= limit - start {
+            true -> start + byte_count,
+            false -> 0
+        }
+    }
+}
+
+// Zero is never a value identity.
+public machine value_id(
+    bytes: @[u8],
+    arguments: ScalarArguments,
+    ordinal: u64
+) -> u64 {
+    transition ordinal < arguments.count && ordinal <= 4294967295 && arguments.byte_offset <= bytes.length && end_offset(bytes, arguments) != 0 {
+        true -> |codec_bytes|::u64_at(@bytes[arguments.byte_offset..], ordinal * 8).value,
+        false -> 0
+    }
+}

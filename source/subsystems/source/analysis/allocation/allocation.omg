@@ -4,6 +4,7 @@
 
 use model.omg;
 use timings.omg;
+use allocation/call_arguments.omg;
 use allocation/lifetime.omg;
 use allocation/visits.omg;
 
@@ -34,8 +35,7 @@ public data AllocationSiteOp [copy] {
     has_structural_result: bool;
     callee_machine_id: u64;
     declared_path: |model|::TextSlice;
-    scalar_args_start: u64;
-    scalar_args_count: u64;
+    scalar_arguments: |call_arguments|::ScalarArguments;
     structural_args_count: u64;
     lifetime_op: |lifetime|::LifetimeOp;
     has_location: bool;
@@ -51,6 +51,21 @@ public data LibraryKindMatch [copy] {
 public data AllocationCollectOutcome [copy] {
     finding_count: u32;
     text_pool_used: u32;
+}
+
+machine argument_literal(
+    argument_bytes: @[u8],
+    arguments: |call_arguments|::ScalarArguments,
+    ordinal: u64,
+    literals: @[|visits|::ScalarLiteral],
+    literal_count: u64
+) -> |visits|::OptU64
+    requires literal_count <= literals.length {
+    let identity: u64 = |call_arguments|::value_id(argument_bytes, arguments, ordinal);
+    transition identity == 0 {
+        true -> |visits|::OptU64 { .. },
+        false -> |visits|::lookup_scalar_literal(literals, 0, literal_count, identity)
+    }
 }
 
 // Mirrors `allocation.rs::eligible`:
@@ -526,7 +541,7 @@ machine emit_callee_claims(
     checked_rankings: bool,
     max_visits: |visits|::VisitsBoundOutcome,
     site: AllocationSiteOp,
-    call_scalar_args: @[u64],
+    argument_bytes: @[u8],
     literals: @[|visits|::ScalarLiteral],
     literal_count: u64,
     claims: @[ActivationClaim],
@@ -549,29 +564,12 @@ machine emit_callee_claims(
             transition claim.machine_id != site.callee_machine_id {
                 true -> AllocationCollectOutcome { finding_count: finding_count, text_pool_used: text_used },
                 false -> {
-                    let arg_resolved: bool = !claim.has_requested && claim.has_parameter_ordinal && claim.parameter_ordinal < site.scalar_args_count
-                        && site.scalar_args_start <= call_scalar_args.length && site.scalar_args_count <= call_scalar_args.length - site.scalar_args_start;
-                    let arg_lit: u64 = match arg_resolved {
-                        true -> call_scalar_args[site.scalar_args_start + claim.parameter_ordinal],
-                        _ -> 0u64
+                    let requested: |visits|::OptU64 = match {
+                        claim.has_requested -> |visits|::OptU64 { present: true, value: claim.requested },
+                        claim.has_parameter_ordinal -> argument_literal(argument_bytes, site.scalar_arguments, claim.parameter_ordinal, literals, literal_count),
+                        _ -> |visits|::OptU64 { .. }
                     };
-                    let has_req: bool = match claim.has_requested {
-                        true -> true,
-                        _ ->
-                            match arg_resolved {
-                                true -> |visits|::lookup_scalar_literal(literals, 0u64, literal_count, arg_lit).present,
-                                _ -> false
-                            }
-                    };
-                    let req_val: u64 = match claim.has_requested {
-                        true -> claim.requested,
-                        _ ->
-                            match arg_resolved {
-                                true -> |visits|::lookup_scalar_literal(literals, 0u64, literal_count, arg_lit).value,
-                                _ -> 0u64
-                            }
-                    };
-                    transition !allocation_eligible(has_req, req_val, true, claim.bound, config.min_allocation) || (finding_count as u64) >= findings_out.length
+                    transition !allocation_eligible(requested.present, requested.value, true, claim.bound, config.min_allocation) || (finding_count as u64) >= findings_out.length
                             || finding_count == 4294967295u32 {
                         true ->
                             emit_callee_claims(
@@ -581,7 +579,7 @@ machine emit_callee_claims(
                                 checked_rankings,
                                 max_visits,
                                 site,
-                                call_scalar_args,
+                                argument_bytes,
                                 literals,
                                 literal_count,
                                 claims,
@@ -604,7 +602,7 @@ machine emit_callee_claims(
                                         checked_rankings,
                                         max_visits,
                                         site,
-                                        call_scalar_args,
+                                        argument_bytes,
                                         literals,
                                         literal_count,
                                         claims,
@@ -638,8 +636,8 @@ machine emit_callee_claims(
                                             operation: site.operation_id,
                                             cycle: cycle_representative_block_id,
                                             kind: |model|::ALLOCATION_ACTIVATION,
-                                            has_requested: has_req,
-                                            requested: req_val,
+                                            has_requested: requested.present,
+                                            requested: requested.value,
                                             has_bound: true,
                                             bound: claim.bound,
                                             has_via: true,
@@ -654,7 +652,7 @@ machine emit_callee_claims(
                                         checked_rankings,
                                         max_visits,
                                         site,
-                                        call_scalar_args,
+                                        argument_bytes,
                                         literals,
                                         literal_count,
                                         claims,
@@ -685,7 +683,7 @@ machine collect_allocation_sites_step(
     sites: @[AllocationSiteOp],
     cursor: u64,
     site_count: u64,
-    call_scalar_args: @[u64],
+    argument_bytes: @[u8],
     literals: @[|visits|::ScalarLiteral],
     literal_count: u64,
     lifetime_blocks: @[|lifetime|::LifetimeBlock],
@@ -730,7 +728,7 @@ machine collect_allocation_sites_step(
                                 sites,
                                 cursor + 1u64,
                                 site_count,
-                                call_scalar_args,
+                                argument_bytes,
                                 literals,
                                 literal_count,
                                 lifetime_blocks,
@@ -799,7 +797,7 @@ machine collect_allocation_sites_step(
                                 sites,
                                 cursor + 1u64,
                                 site_count,
-                                call_scalar_args,
+                                argument_bytes,
                                 literals,
                                 literal_count,
                                 lifetime_blocks,
@@ -822,24 +820,15 @@ machine collect_allocation_sites_step(
                 },
                 false -> {
                     // Check library request first if it has a structural result and declared path.
-                    let lib_match: LibraryKindMatch = match site.site_kind == ALLOC_SITE_DECLARED_CALL && site.has_structural_result && site.scalar_args_count > 0u64 {
-                        true -> classify_library_kind(@text_pool[..], site.declared_path, site.scalar_args_count, site.structural_args_count),
+                    let lib_match: LibraryKindMatch = match site.site_kind == ALLOC_SITE_DECLARED_CALL && site.has_structural_result && site.scalar_arguments.count > 0u64 {
+                        true -> classify_library_kind(@text_pool[..], site.declared_path, site.scalar_arguments.count, site.structural_args_count),
                         _ -> LibraryKindMatch { matched: false, allocation_kind: 0u8, element_width: 0u64 }
                     };
                     transition lib_match.matched {
                         true -> {
-                            let has_first_arg: bool = site.scalar_args_start < call_scalar_args.length;
-                            let first_arg_id: u64 = match has_first_arg {
-                                true -> call_scalar_args[site.scalar_args_start],
-                                _ -> 0u64
-                            };
-                            let first_lit_present: bool = has_first_arg && |visits|::lookup_scalar_literal(literals, 0u64, literal_count, first_arg_id).present;
-                            let first_lit_value: u64 = match first_lit_present {
-                                true -> |visits|::lookup_scalar_literal(literals, 0u64, literal_count, first_arg_id).value,
-                                _ -> 0u64
-                            };
-                            let scaled: CheckedMulU64 = match first_lit_present {
-                                true -> checked_mul_u64(first_lit_value, lib_match.element_width),
+                            let first: |visits|::OptU64 = argument_literal(argument_bytes, site.scalar_arguments, 0, literals, literal_count);
+                            let scaled: CheckedMulU64 = match first.present {
+                                true -> checked_mul_u64(first.value, lib_match.element_width),
                                 _ -> CheckedMulU64 { ok: false, value: 0u64 }
                             };
                             transition !allocation_eligible(scaled.ok, scaled.value, false, 0u64, config.min_allocation) || (finding_count as u64) >= findings_out.length
@@ -854,7 +843,7 @@ machine collect_allocation_sites_step(
                                         sites,
                                         cursor + 1u64,
                                         site_count,
-                                        call_scalar_args,
+                                        argument_bytes,
                                         literals,
                                         literal_count,
                                         lifetime_blocks,
@@ -923,7 +912,7 @@ machine collect_allocation_sites_step(
                                         sites,
                                         cursor + 1u64,
                                         site_count,
-                                        call_scalar_args,
+                                        argument_bytes,
                                         literals,
                                         literal_count,
                                         lifetime_blocks,
@@ -955,7 +944,7 @@ machine collect_allocation_sites_step(
                                         checked_rankings,
                                         max_visits,
                                         site,
-                                        call_scalar_args,
+                                        argument_bytes,
                                         literals,
                                         literal_count,
                                         claims,
@@ -976,7 +965,7 @@ machine collect_allocation_sites_step(
                                         sites,
                                         cursor + 1u64,
                                         site_count,
-                                        call_scalar_args,
+                                        argument_bytes,
                                         literals,
                                         literal_count,
                                         lifetime_blocks,
@@ -1005,7 +994,7 @@ machine collect_allocation_sites_step(
                                         sites,
                                         cursor + 1u64,
                                         site_count,
-                                        call_scalar_args,
+                                        argument_bytes,
                                         literals,
                                         literal_count,
                                         lifetime_blocks,
@@ -1041,7 +1030,7 @@ public machine collect_allocation_findings(
     max_visits: |visits|::VisitsBoundOutcome,
     sites: @[AllocationSiteOp],
     site_count: u64,
-    call_scalar_args: @[u64],
+    argument_bytes: @[u8],
     literals: @[|visits|::ScalarLiteral],
     literal_count: u64,
     lifetime_blocks: @[|lifetime|::LifetimeBlock],
@@ -1073,7 +1062,7 @@ public machine collect_allocation_findings(
         sites,
         0u64,
         site_count,
-        call_scalar_args,
+        argument_bytes,
         literals,
         literal_count,
         lifetime_blocks,
