@@ -4,6 +4,29 @@ use {system}/filesystem/filesystem_host.omg as paths;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/process/process_exit.omg as exit;
 
+machine acknowledge(pending: @mutable |watch|::Watch, created: bool) -> bool
+    blocks?
+    reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+    mutable buffer: [u8; 1024];
+    transition blocks? |watch|::DirectoryChanges::advance(pending, @mutable buffer[..]) {
+        |watch|::Batch::Rescan -> true,
+        |watch|::Batch::Entries { count } -> match count <= 1024 {
+            true -> match |watch|::entry(@buffer[0..count], 0) {
+                |watch|::Entry::Item { kind, start, length, next, .. } -> {
+                    let correct: bool = match created {
+                        true -> kind in |watch|::EventKind::Created,
+                        false -> kind in |watch|::EventKind::Removed
+                    };
+                    correct && start == 16 && length == 17 && next <= count && buffer[16] == 111 && buffer[32] == 121
+                },
+                _ -> false
+            },
+            false -> false
+        },
+        _ -> false
+    }
+}
+
 machine exercise(
     armed: |watch|::Watch
 ) -> bool
@@ -14,13 +37,20 @@ machine exercise(
     let made: |fs|::UnitResult = blocks? |fs|::Filesystem::create_dir("omega-watch-entry" as + |paths|::Path);
     let changed: |watch|::Change = blocks? |watch|::DirectoryChanges::wait(@mutable pending, 1000);
     let latched: |watch|::Change = blocks? |watch|::DirectoryChanges::wait(@mutable pending, 0);
-    let closed: bool = blocks? |watch|::DirectoryChanges::close(pending);
+    let advanced: bool = blocks? acknowledge(@mutable pending, true);
+    let idle: |watch|::Change = blocks? |watch|::DirectoryChanges::wait(@mutable pending, 0);
     transition made {
         |fs|::UnitResult::Ok -> {
             let removed: |fs|::UnitResult = blocks? |fs|::Filesystem::remove_dir("omega-watch-entry" as + |paths|::Path);
-            (initial in |watch|::Change::Timeout) && (changed in |watch|::Change::Rescan) && (latched in |watch|::Change::Rescan) && closed && (removed in |fs|::UnitResult::Ok)
+            let again: |watch|::Change = blocks? |watch|::DirectoryChanges::wait(@mutable pending, 1000);
+            let deletion: bool = blocks? acknowledge(@mutable pending, false);
+            let closed: bool = blocks? |watch|::DirectoryChanges::close(pending);
+            advanced && deletion && (idle in |watch|::Change::Timeout) && (again in |watch|::Change::Rescan) && (initial in |watch|::Change::Timeout) && (changed in |watch|::Change::Rescan) && (latched in |watch|::Change::Rescan) && closed && (removed in |fs|::UnitResult::Ok)
         },
-        _ -> false
+        _ -> {
+            _ = blocks? |watch|::DirectoryChanges::close(pending);
+            false
+        }
     }
 }
 

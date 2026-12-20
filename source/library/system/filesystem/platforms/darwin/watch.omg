@@ -88,7 +88,7 @@ public Notifications satisfies |watch|::DirectoryChanges {
                                 let change: Event = Event {
                                     ident: fd as u64,
                                     filter: -4,
-                                    flags: 17,
+                                    flags: 33, // EV_ADD | EV_CLEAR
                                     notes: 99,
                                     data_word: 0,
                                     user_data: 0
@@ -145,7 +145,7 @@ public Notifications satisfies |watch|::DirectoryChanges {
                 };
                 mutable output: Event;
                 let received: i32 = blocks? Events::wait(watch.subscription.notification, 0, 0, @mutable output, 1, @duration);
-                let status: i32 = match (output.flags & 16384) == 0 {
+                let status: i32 = match (output.flags & 49152) == 0 && (output.notes & 97) == 0 {
                     true -> received,
                     false -> -1
                 };
@@ -159,6 +159,21 @@ public Notifications satisfies |watch|::DirectoryChanges {
                 }
             },
             _ -> |watch|::Change::Error
+        }
+    }
+
+    machine advance(
+        watch: @mutable |watch|::Watch,
+        buffer: @mutable [u8]
+    ) -> |watch|::Batch
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        transition watch.subscription.signalled {
+            true -> {
+                watch.subscription.signalled = false;
+                |watch|::Batch::Rescan
+            },
+            false -> |watch|::Batch::Error
         }
     }
 
