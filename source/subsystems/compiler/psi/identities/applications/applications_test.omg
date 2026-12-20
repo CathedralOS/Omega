@@ -9,6 +9,7 @@ use opaque_representations.omg as orep;
 use conformance_identity.omg as ci;
 use callback_declarations.omg as cb;
 use applications_entrypoints.omg as aep;
+use {psi_application_identity_display_and_package_apps}/callable_display.omg as cdisp;
 
 public data AppIdTestBufs {
     dde: |dde|::DomainDigestEncoder;
@@ -384,4 +385,61 @@ public machine test_wired_all_applications_direct_modules(
     // 5. opaque_representations.omg (fail-closed invalid origin tag)
     let bad_op: |orep|::OpaqueCommitmentResult = |aep|::apps_selected_application_commitment(@mutable bufs.dde, zero_commit, 255u8, 255u8, 255u8);
     require_true(!bad_op.ok);
+}
+
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    match left.length == right.length {
+        false -> false,
+        true -> check_bytes(left, right, 0u64)
+    }
+
+    machine check_bytes(
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires left.length == right.length && byte_index <= left.length
+        terminates by left.length - byte_index {
+        transition byte_index < left.length {
+            false -> true,
+            true ->
+                match left[byte_index] == right[byte_index] {
+                    true -> check_bytes(left, right, byte_index + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+public machine test_callable_display_unwraps_side_table_nominal_owners(
+    _bufs: @mutable AppIdTestBufs
+)
+    satisfies PsiApplicationIdentityTests::run
+    crashes? Trap {
+    // Mirrors `#24501` `callable_display/tests.rs`.
+    mutable output: [u8; 256];
+    let expected: @[u8] = "main.omg::release::entry";
+    let unescaped: @[u8] = "side_table::nominal(package-owner(32:0123456789abcdef),path(main.omg::release::entry))#1501";
+    let r1: |cdisp|::DisplayResult = |cdisp|::callable_display_path(unescaped, @mutable output[..]);
+    require_true(r1.ok && r1.length <= output.length && bytes_equal(@output[0..r1.length], expected));
+
+    let prefixed: @[u8] = "machine side_table::nominal(package-owner(32:0123456789abcdef),path(main.omg::release::entry))#1501";
+    let r2: |cdisp|::DisplayResult = |cdisp|::callable_display_path(prefixed, @mutable output[..]);
+    require_true(r2.ok && r2.length <= output.length && bytes_equal(@output[0..r2.length], expected));
+
+    let no_ordinal: @[u8] = "side_table::nominal(toolchain-owner,path(main.omg::release::entry))";
+    let r3: |cdisp|::DisplayResult = |cdisp|::callable_display_path(no_ordinal, @mutable output[..]);
+    require_true(r3.ok && r3.length <= output.length && bytes_equal(@output[0..r3.length], expected));
+
+    let wrapped: @[u8] = "named-callable(path(side_table::nominal\\(toolchain-owner\\,path\\(main.omg::release::entry\\)\\)#1501),parameters())";
+    let r4: |cdisp|::DisplayResult = |cdisp|::callable_display_path(wrapped, @mutable output[..]);
+    require_true(r4.ok && r4.length <= output.length && bytes_equal(@output[0..r4.length], expected));
+
+    // Malformed nominal input falls back verbatim instead of stripping prefixes blindly.
+    let malformed: @[u8] = "side_table::nominal(toolchain-owner";
+    let r5: |cdisp|::DisplayResult = |cdisp|::callable_display_path(malformed, @mutable output[..]);
+    require_true(r5.ok && r5.length <= output.length && bytes_equal(@output[0..r5.length], malformed));
 }

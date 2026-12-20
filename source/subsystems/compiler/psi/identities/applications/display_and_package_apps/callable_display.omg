@@ -541,6 +541,74 @@ machine display_leaf(
     }
 }
 
+machine find_last_hash_index(
+    text: @[u8],
+    cursor: u64,
+    found: bool,
+    last_index: u64
+) -> Field
+    requires cursor <= text.length
+    requires !found || last_index < text.length
+    ensures !result.found || result.start < text.length
+    terminates by text.length - cursor {
+    transition cursor == text.length {
+        true -> Field { found: found, start: last_index, end: text.length },
+        false ->
+            match text[cursor] == 35u8 {
+                true -> find_last_hash_index(text, cursor + 1, true, cursor),
+                false -> find_last_hash_index(text, cursor + 1, found, last_index)
+            }
+    }
+}
+
+machine all_ascii_digits(
+    text: @[u8],
+    cursor: u64
+) -> bool
+    requires cursor <= text.length
+    terminates by text.length - cursor {
+    transition cursor == text.length {
+        true -> true,
+        false ->
+            match text[cursor] >= 48u8 && text[cursor] <= 57u8 {
+                true -> all_ascii_digits(text, cursor + 1),
+                false -> false
+            }
+    }
+}
+
+machine strip_nominal_wrappers(
+    path: @[u8]
+) -> Field {
+    let machine_prefix: @[u8] = "machine ";
+    let without_kind_start: u64 = match path.length >= machine_prefix.length && matches_at(path, 0, machine_prefix, 0) {
+        true -> machine_prefix.length,
+        false -> 0
+    };
+    let side_prefix: @[u8] = "side_table::";
+    let candidate_start: u64 = match path.length - without_kind_start >= side_prefix.length && matches_at(path, without_kind_start, side_prefix, 0) {
+        true -> without_kind_start + side_prefix.length,
+        false -> without_kind_start
+    };
+    let hash_field: Field = find_last_hash_index(@path[candidate_start..], 0, false, 0);
+    let candidate_end: u64 = match hash_field.found && hash_field.start < path.length - candidate_start {
+        false -> path.length,
+        true -> {
+            let hash_offset: u64 = candidate_start + hash_field.start;
+            let digits_start: u64 = hash_offset + 1;
+            match digits_start < path.length && all_ascii_digits(path, digits_start) {
+                true -> hash_offset,
+                false -> path.length
+            }
+        }
+    };
+    Field {
+        found: candidate_start <= candidate_end && candidate_end <= path.length,
+        start: candidate_start,
+        end: candidate_end
+    }
+}
+
 public machine callable_display_path(
     identity: @[u8],
     destination: @mutable [u8]
@@ -548,7 +616,30 @@ public machine callable_display_path(
     let head: @[u8] = "named-callable(path(";
     let marker: u64 = find_marker(identity, head, 0);
     transition head.length > identity.length - marker {
-        true -> copy_atom(identity, destination, false, 0, 0),
+        true -> {
+            let machine_prefix: @[u8] = "machine ";
+            let bare_start: u64 = match identity.length >= machine_prefix.length && matches_at(identity, 0, machine_prefix, 0) {
+                true -> machine_prefix.length,
+                false -> 0
+            };
+            let side_prefix: @[u8] = "side_table::";
+            match identity.length - bare_start >= side_prefix.length && matches_at(identity, bare_start, side_prefix, 0) {
+                false -> copy_atom(identity, destination, false, 0, 0),
+                true -> {
+                    let wrapped: Field = strip_nominal_wrappers(identity);
+                    match wrapped.found && wrapped.start <= wrapped.end && wrapped.end <= identity.length {
+                        false -> copy_atom(identity, destination, false, 0, 0),
+                        true -> {
+                            let path: Field = field_at(@identity[0..wrapped.end], wrapped.start, "nominal", "path");
+                            match path.found && path.start <= path.end && path.end <= identity.length {
+                                true -> copy_atom(@identity[path.start..path.end], destination, true, 0, 0),
+                                false -> copy_atom(identity, destination, false, 0, 0)
+                            }
+                        }
+                    }
+                }
+            }
+        },
         false -> {
             let start: u64 = marker + head.length;
             let encoded: @[u8] = @identity[start..identity.length];
@@ -560,7 +651,11 @@ public machine callable_display_path(
                     transition decoded.ok && decoded.length <= destination.length {
                         false -> DisplayResult { .. },
                         true -> {
-                            let path: Field = field_at(@destination[0..decoded.length], 0, "nominal", "path");
+                            let wrapped: Field = strip_nominal_wrappers(@destination[0..decoded.length]);
+                            let path: Field = match wrapped.found && wrapped.start <= wrapped.end && wrapped.end <= decoded.length {
+                                true -> field_at(@destination[0..wrapped.end], wrapped.start, "nominal", "path"),
+                                false -> Field { .. }
+                            };
                             compact_path(@mutable destination[0..decoded.length], path)
                         }
                     }

@@ -3845,3 +3845,158 @@ public machine recover_shifted_product(
         }
     }
 }
+
+// --- #24488 Multi-parameter eliminated loop header cleanup and alias checks ---
+
+public const CLEANUP_RETIRE_HOME: u8 = 0u8;
+public const CLEANUP_DISCARD_ROOT: u8 = 1u8;
+public const CLEANUP_DISCARD_RESIDUAL: u8 = 2u8;
+public const CLEANUP_INVOKE_OWNED: u8 = 3u8;
+
+public data LoopHeaderCleanupAction [copy] {
+    kind: u8;
+    place_id: u64;
+}
+
+// Mirrors `#24488` `fact_transport/lengths.rs::Descriptor::cleanup_matches`:
+// forbids touching tracked root/parameter places, forbids Discard/InvokeOwned,
+// allows retiring the single shared backedge copy exactly once, and allows
+// sibling `RetireHome` actions only when `parameter_count > 1`.
+public machine loop_header_cleanup_matches(
+    actions: @[LoopHeaderCleanupAction],
+    tracked_root_place_id: u64,
+    tracked_parameter_place_id: u64,
+    has_copy: bool,
+    copy_place_id: u64,
+    parameter_count: u64
+) -> bool
+    reaches none {
+    scan_actions(actions, 0u64, tracked_root_place_id, tracked_parameter_place_id, has_copy, copy_place_id, parameter_count, false)
+
+    machine scan_actions(
+        actions: @[LoopHeaderCleanupAction],
+        action_index: u64,
+        tracked_root_place_id: u64,
+        tracked_parameter_place_id: u64,
+        has_copy: bool,
+        copy_place_id: u64,
+        parameter_count: u64,
+        retired_copy: bool
+    ) -> bool
+        requires action_index <= actions.length
+        terminates by actions.length - action_index {
+        match action_index == actions.length {
+            true -> !has_copy || retired_copy,
+            false -> {
+                let action: LoopHeaderCleanupAction = actions[action_index];
+                let touches_tracked: bool = action.place_id == tracked_root_place_id || action.place_id == tracked_parameter_place_id;
+                match touches_tracked {
+                    true -> false,
+                    false ->
+                        match action.kind {
+                            0u8 ->
+                                match has_copy && action.place_id == copy_place_id {
+                                    true ->
+                                        match retired_copy {
+                                            true -> false,
+                                            false ->
+                                                scan_actions(
+                                                    actions,
+                                                    action_index + 1u64,
+                                                    tracked_root_place_id,
+                                                    tracked_parameter_place_id,
+                                                    has_copy,
+                                                    copy_place_id,
+                                                    parameter_count,
+                                                    true
+                                                )
+                                        },
+                                    false ->
+                                        match parameter_count == 1u64 {
+                                            true -> false,
+                                            false ->
+                                                scan_actions(
+                                                    actions,
+                                                    action_index + 1u64,
+                                                    tracked_root_place_id,
+                                                    tracked_parameter_place_id,
+                                                    has_copy,
+                                                    copy_place_id,
+                                                    parameter_count,
+                                                    retired_copy
+                                                )
+                                        }
+                                },
+                            1u8 -> false,
+                            2u8 -> false,
+                            3u8 -> false,
+                            _ -> false
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#24488` `fact_transport/lengths.rs`: no sibling structural argument
+// on a multi-parameter loop edge may alias the tracked root, parameter, or copy.
+public machine loop_header_siblings_disjoint(
+    argument_places: @[u64],
+    tracked_slot: u64,
+    tracked_root_place_id: u64,
+    tracked_parameter_place_id: u64,
+    has_copy: bool,
+    copy_place_id: u64
+) -> bool
+    reaches none {
+    match tracked_slot >= argument_places.length {
+        true -> false,
+        false -> scan_siblings(argument_places, 0u64, tracked_slot, tracked_root_place_id, tracked_parameter_place_id, has_copy, copy_place_id)
+    }
+
+    machine scan_siblings(
+        argument_places: @[u64],
+        slot_index: u64,
+        tracked_slot: u64,
+        tracked_root_place_id: u64,
+        tracked_parameter_place_id: u64,
+        has_copy: bool,
+        copy_place_id: u64
+    ) -> bool
+        requires slot_index <= argument_places.length
+        terminates by argument_places.length - slot_index {
+        match slot_index == argument_places.length {
+            true -> true,
+            false ->
+                match slot_index == tracked_slot {
+                    true ->
+                        scan_siblings(
+                            argument_places,
+                            slot_index + 1u64,
+                            tracked_slot,
+                            tracked_root_place_id,
+                            tracked_parameter_place_id,
+                            has_copy,
+                            copy_place_id
+                        ),
+                    false -> {
+                        let place_id: u64 = argument_places[slot_index];
+                        let aliases: bool = place_id == tracked_root_place_id || place_id == tracked_parameter_place_id || (has_copy && place_id == copy_place_id);
+                        match aliases {
+                            true -> false,
+                            false ->
+                                scan_siblings(
+                                    argument_places,
+                                    slot_index + 1u64,
+                                    tracked_slot,
+                                    tracked_root_place_id,
+                                    tracked_parameter_place_id,
+                                    has_copy,
+                                    copy_place_id
+                                )
+                        }
+                    }
+                }
+        }
+    }
+}
