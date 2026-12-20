@@ -2,13 +2,141 @@
 // reused. The schema order is independent of the record's field order.
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg as layouts;
 use {compiler_compile_time_fixed_layouts_schema}/schema.omg as checked_schema;
+use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg;
+use {psi_layouts_geometry}/overlay.omg;
 use validation.omg;
 
 public const OK: u8 = 0;
 public const INVALID: u8 = 1;
 public const FULL: u8 = 2;
 
-public machine retain(
+public data Outcome [copy] {
+    status: u8;
+    error: u8;
+    first_key: u64;
+    second_key: u64;
+}
+
+// The language ABI returns an entire FieldEntry array, including the
+// inactive tail. Only header.entry_count entries describe storage. Keep
+// scratch and the validation result together until retention completes.
+public machine validate_and_retain(
+    plans: @mutable |layouts|::Plans,
+    application: |layouts|::Application,
+    target: |layouts|::Target,
+    header: |validation|::ReturnedRecordHeader,
+    size_is_dynamic: bool,
+    entries: @[|validation|::ReturnedRecordEntry],
+    schema: @[|checked_schema|::CheckedSchemaField],
+    positions: @[u32],
+    declarations: @[|reflection|::ReflectedTypeRow],
+    retired: @[u64],
+    spans: @mutable [|overlay|::FieldBits]
+) -> Outcome {
+    let error: u8 = |validation|::validate_returned_plan_header(header.entry_count, entries.length, size_is_dynamic, header.size, header.align);
+    let facts: |reflection|::LayoutTargetFacts = |reflection|::LayoutTargetFacts {
+        pointer_size: target.pointer_size,
+        pointer_alignment: target.pointer_alignment,
+        case_tag_size: target.case_tag_size,
+        case_tag_alignment: target.case_tag_alignment
+    };
+    mutable fields: [|validation|::RecordSchemaField; 64];
+    transition {
+        error != |validation|::VAL_ERR_NONE -> Outcome { status: INVALID, error: error, .. },
+        schema.length > fields.length -> Outcome { status: FULL, error: |validation|::VAL_ERR_CAPACITY, .. },
+        schema.length != positions.length || schema.length != declarations.length -> Outcome { status: INVALID, .. },
+        !describe(schema, positions, declarations, facts, @mutable fields[..], 0) -> Outcome { status: INVALID, .. },
+        _ -> {
+            mutable index: [|validation|::KeyIndex; 64];
+            mutable grouped: [bool; 64];
+            mutable groups: [u64; 64];
+            mutable placements: [|validation|::FieldEntryRow; 64];
+            mutable offsets: [u64; 64];
+            mutable keys: [u64; 64];
+            mutable overlays: [u64; 64];
+            let checked: |validation|::RecordPlanOutcome = |validation|::validate_record_plan_slice(
+                header,
+                entries,
+                @fields[..schema.length],
+                target.little_endian,
+                @mutable index[..],
+                @mutable grouped[..],
+                @mutable groups[..],
+                @mutable placements[..],
+                spans,
+                @mutable offsets[..],
+                @mutable keys[..],
+                @mutable overlays[..]
+            );
+            let status: u8 = match checked.error {
+                |validation|::VAL_ERR_CAPACITY -> FULL,
+                |validation|::VAL_ERR_NONE -> retain(plans, application, target, header, checked, schema, positions, retired, @placements[..]),
+                _ -> INVALID
+            };
+            Outcome {
+                status: status,
+                error: checked.error,
+                first_key: checked.first_key,
+                second_key: checked.second_key
+            }
+        }
+    }
+}
+
+// Numbered members can move in the checked schema. Read their types in
+// declaration order, and use the same geometry for validation and storage.
+machine describe(
+    schema: @[|checked_schema|::CheckedSchemaField],
+    positions: @[u32],
+    declarations: @[|reflection|::ReflectedTypeRow],
+    target: |reflection|::LayoutTargetFacts,
+    fields: @mutable [|validation|::RecordSchemaField],
+    index: u64
+) -> bool
+    requires index <= schema.length
+    terminates by schema.length - index {
+    transition {
+        index == schema.length -> true,
+        index >= fields.length || index >= positions.length || (positions[index] as u64) >= declarations.length -> false,
+        _ -> {
+            let field: |checked_schema|::CheckedSchemaField = schema[index];
+            let row: |reflection|::ReflectedTypeRow = declarations[positions[index] as u64];
+            let bits: u64 = |reflection|::representation_bits(row, target);
+            transition {
+                !matches_field(row, field, target, bits) -> false,
+                _ -> {
+                    fields[index] = |validation|::record_schema_field(field.key, field.size, field.align, bits != 0, bits);
+                    describe(schema, positions, declarations, target, fields, index + 1)
+                }
+            }
+        }
+    }
+}
+
+machine matches_field(
+    row: |reflection|::ReflectedTypeRow,
+    field: |checked_schema|::CheckedSchemaField,
+    target: |reflection|::LayoutTargetFacts,
+    bits: u64
+) -> bool {
+    transition {
+        // Composite geometry is already part of the checked schema. Neither
+        // an array nor a nested record is itself a numeric carrier.
+        row.kind == |reflection|::TYPE_KIND_FIXED_ARRAY -> field.kind == |checked_schema|::FIELD_KIND_REPEATED,
+        row.kind == |reflection|::TYPE_KIND_DATA_DEF -> field.kind == |checked_schema|::FIELD_KIND_NESTED,
+        _ -> {
+            let result: |reflection|::FieldGeometryOutcome = |reflection|::leaf_type_geometry(row, target);
+            transition {
+                result.error != |reflection|::REFL_OK || result.geometry.byte_size != field.size || result.geometry.byte_alignment != field.align -> false,
+                row.kind == |reflection|::TYPE_KIND_PLAN_LAID -> field.kind == |checked_schema|::FIELD_KIND_NESTED,
+                row.kind == |reflection|::TYPE_KIND_PRIMITIVE_ADDR && bits == 0 -> false,
+                _ -> field.kind == |checked_schema|::FIELD_KIND_SCALAR
+            }
+        }
+    }
+}
+
+machine retain(
     plans: @mutable |layouts|::Plans,
     application: |layouts|::Application,
     target: |layouts|::Target,
