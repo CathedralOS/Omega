@@ -1403,3 +1403,102 @@ public machine classify_exact_issuer_identity(
         false -> ISSUER_IDENTITY_DYNAMIC_SPECIALIZATION
     }
 }
+
+// --- #24315, #24385, #24354, #24360, #24381 Export layout scopes, target-family admission, and handoff cache ---
+
+public const INTRINSIC_FAMILY_NONE: u8 = 0u8;
+public const INTRINSIC_FAMILY_HOSTED: u8 = 1u8;
+public const INTRINSIC_FAMILY_WASM: u8 = 2u8;
+public const INTRINSIC_FAMILY_FIXED_IMAGE: u8 = 3u8;
+
+public const HANDOFF_CACHE_VERSION: u32 = 5u32;
+
+// Mirrors `#24315` `prepare_roster_from_side_tables`:
+// per-target layout scopes include `Build::export_native` machines, exported
+// constants, and bound callback implementations in addition to entry roots.
+public machine target_layout_scope_includes_root(
+    is_program_entry: bool,
+    is_claimed_native_supply: bool,
+    is_native_export_machine: bool,
+    is_native_export_constant: bool,
+    is_bound_callback_implementation: bool
+) -> bool
+    reaches none {
+    is_program_entry || is_claimed_native_supply || is_native_export_machine || is_native_export_constant || is_bound_callback_implementation
+}
+
+// Mirrors `#24385` `plan_realization.rs::external_provider_applies_to_target`:
+// filters sealed external-provider conformances by target family, failing closed
+// on unknown intrinsic family tags.
+public machine external_provider_applies_to_target(
+    intrinsic_family: u8,
+    has_pinned_target: bool,
+    pinned_target_matches: bool,
+    target_is_wasm: bool,
+    target_is_fixed_image: bool
+) -> bool
+    reaches none {
+    let target_ok: bool = !has_pinned_target || pinned_target_matches;
+    match intrinsic_family {
+        0u8 -> target_ok,
+        1u8 -> target_ok,
+        2u8 -> target_is_wasm && target_ok,
+        3u8 -> target_is_fixed_image && target_ok,
+        _ -> false
+    }
+}
+
+// Mirrors `#24354` `package_selections.rs::validate_native_access_provider_arguments`:
+// allows source-anchored alias lookup fallback when index-only handoff capture
+// leaves `resolved.type_symbol` or `resolved.constraint_domain` unpopulated,
+// while preserving fail-closed `NativeAccess` validation.
+public machine validate_native_access_with_alias_fallback(
+    resolved_storage_valid: bool,
+    alias_fallback_storage_valid: bool,
+    resolved_policy_valid: bool,
+    alias_fallback_policy_valid: bool,
+    carrier_matches_semantic_type: bool
+) -> bool
+    reaches none {
+    let storage_ok: bool = resolved_storage_valid || alias_fallback_storage_valid;
+    let policy_ok: bool = resolved_policy_valid || alias_fallback_policy_valid;
+    storage_ok && policy_ok && carrier_matches_semantic_type
+}
+
+// Mirrors `#24360` `native_services.rs::service_surface_for_declaration`:
+// non-generic package-owned boundary traits retain their declaring source file's
+// package identity; toolchain traits remain unowned (`0`).
+public machine native_service_package_owner_id(
+    is_toolchain_trait: bool,
+    declaring_package_id: u64
+) -> u64
+    reaches none {
+    match is_toolchain_trait {
+        true -> 0u64,
+        false -> declaring_package_id
+    }
+}
+
+// Mirrors `#24360` `host_imports.rs`:
+// record `installed.descriptors` when binding a filesystem-delegated `NativeImport`
+// whose filesystem reports `descriptor_io() == true`.
+public machine should_record_filesystem_native_import_descriptor(
+    is_filesystem_delegated_native_import: bool,
+    filesystem_supports_descriptor_io: bool
+) -> bool
+    reaches none {
+    is_filesystem_delegated_native_import && filesystem_supports_descriptor_io
+}
+
+// Mirrors `#24381` `handoff_cache::Entry::new` (`v5`):
+// cache hits require matching format version, source key, and compiler binary identity.
+public machine handoff_cache_entry_matches(
+    entry_version: u32,
+    entry_source_key: u64,
+    current_source_key: u64,
+    entry_compiler_binary_id: u64,
+    current_compiler_binary_id: u64
+) -> bool
+    reaches none {
+    entry_version == HANDOFF_CACHE_VERSION && entry_source_key == current_source_key && entry_compiler_binary_id != 0u64 && entry_compiler_binary_id == current_compiler_binary_id
+}
